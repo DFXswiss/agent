@@ -145,7 +145,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): reasons, the closed list of what only a person can do; the runner refuses a human.question, human.approval or person.request of a main session whose reason is none of them with question_needs_reason, and hands the rule with the start of a main session to a guest of the change WORK-THROUGH, which refuses AskUserQuestion with the same text instead of passing it on; the runner has no rule of its own; null while the switch is off and absent from an older hub, and then nothing is checked and every question passes as before; a value the runner cannot read is handed to no start and logged with each start it concerns (runner.rules question_rule_unusable), never applied as a rule of the device's own; such a session is unchecked until its next start"
+          "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): reasons, the closed list of what only a person can do; the runner refuses a person.request of a main session whose reason is none of them with question_needs_reason, and hands the rule with the start of a main session to a guest of the change WORK-THROUGH; a human.question, a human.approval and AskUserQuestion are refused whatever the rule (ADR-2911); the runner has no rule of its own; null while the switch is off and absent from an older hub, and then the reason of a person.request is not checked; a value the runner cannot read is handed to no start and logged with each start it concerns (runner.rules question_rule_unusable), never applied as a rule of the device's own; such a session is unchecked until its next start"
         },
         "run_vm_lifetime": {
           "anyOf": [
@@ -559,6 +559,46 @@
           "minItems": 0,
           "maxItems": 1000
         },
+        "org_names": {
+          "type": "array",
+          "description": "ADR-2813 (agent_hub.orgs.device_state): the names in the addresses (/o/<name>) of the organizations whose content the device reads (assigned to a workgroup) and that have or had a name, by organization ID. A runner writes the current name, or the ID while there is none, into a link of its own to the organization; the former names tell it that a configured address is the organization's. Absent while no such organization has or had a name, and from an older hub: a configured address stays as it is",
+          "items": {
+            "type": "object",
+            "properties": {
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "unique_name": {
+                "description": "the current name, null after a removal",
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/org_unique_name"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "former_names": {
+                "type": "array",
+                "description": "every other name the organization ever had, newest first",
+                "items": {
+                  "$ref": "../common.json#/$defs/org_unique_name"
+                },
+                "maxItems": 20,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "org_id",
+              "unique_name",
+              "former_names"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1000
+        },
         "assigned": {
           "type": "array",
           "items": {
@@ -756,6 +796,34 @@
               "orchestrator_kept": {
                 "type": "boolean",
                 "description": "the main session of a hosted orchestrator's task (ADR-320 section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM to a new golden; absent means false"
+              },
+              "orchestrator_gate": {
+                "type": "object",
+                "description": "only on the main session of a hosted orchestrator's task whose newest orchestrator agent is active, or was revoked because its claim was lost (ADR-320 section 4, contracts/changes/ORCHESTRATOR-RESTORE-GATE.md): the runner hands the session no prompt while the VM it runs on now serves no claimed orchestrator, by the runner's own measurement in that VM; absent means no hold (a first pairing, any other session, an older hub)",
+                "additionalProperties": false,
+                "required": [
+                  "hold_s",
+                  "since"
+                ],
+                "properties": {
+                  "hold_s": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600,
+                    "description": "how long the runner holds the prompts, counted from the first one it holds in the present VM; afterwards they are handed over with a sentence that names the missing tools; 0: the claim is lost, nothing is restored any more"
+                  },
+                  "since": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "when the claim was first reported missing, null before such a report"
+                  }
+                }
               },
               "rest_at_limit": {
                 "const": true,
@@ -2297,6 +2365,28 @@
           "type": "boolean",
           "description": "ML-20 (agent_hub.ciplace): sent with ci_placements and only with it; true only while the feature ci_check_anywhere is on, so the controller's device asks POST /v1/device/ci-placements/room and hands a check to the hub only then; false while the feature is off and ci_placements is sent only for the placements on the device that have not ended"
         },
+        "measuring": {
+          "type": "array",
+          "maxItems": 1000,
+          "description": "ADR-2852 (agent_hub.measuring): the VMs of the measuring runs placed on the device, only for a runner that announced ci.measuring; the device starts each with POST /v1/device/measuring-jobs/{id}/start and gets its order there, and ends the VM of a job that is listed no more or with another placement",
+          "items": {
+            "type": "object",
+            "properties": {
+              "job_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "placement": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "job_id",
+              "placement"
+            ],
+            "additionalProperties": false
+          }
+        },
         "ci_retry": {
           "type": "object",
           "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. Absent (an older hub): no check is repeated",
@@ -2423,6 +2513,71 @@
                       "org_id",
                       "owner_id",
                       "boot_key",
+                      "family",
+                      "access",
+                      "grant_id"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "runs": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "description": "ADR-2970: the live placed test runs that asked for model access and whose VM named its key; the executor issues at most one grant for each and ends it once the run is listed no more, so the runs with a grant come first, then the oldest. A run whose grant another executor issued is not listed. Absent from an older hub",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "placement_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "session_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "org_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "owner_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "run_key": {
+                        "$ref": "../common.json#/$defs/b64u_32"
+                      },
+                      "model": {
+                        "$ref": "../common.json#/$defs/run_model"
+                      },
+                      "family": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                      },
+                      "access": {
+                        "anyOf": [
+                          {
+                            "$ref": "../common.json#/$defs/access_order"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "the current access order of the run's session; null while it has none"
+                      },
+                      "grant_id": {
+                        "anyOf": [
+                          {
+                            "$ref": "../common.json#/$defs/uuid"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "placement_id",
+                      "session_id",
+                      "org_id",
+                      "owner_id",
+                      "run_key",
+                      "model",
                       "family",
                       "access",
                       "grant_id"

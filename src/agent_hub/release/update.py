@@ -35,6 +35,7 @@ import psycopg
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
+from agent_hub.auth.approval_keys import OF_APPROVAL
 from agent_hub.errors import HubError
 from agent_hub.launcher.orders import platform_device
 from agent_hub.release import approvals, gate, rollout
@@ -78,11 +79,11 @@ _OPEN = (
     " ORDER BY u.ordered_at DESC LIMIT 1"
 )
 _SIGNATURES = (
-    "SELECT a.fingerprint, a.signature FROM hub.release_approval a JOIN hub.approval_passkey p"
-    " ON p.credential_id = a.credential_id AND p.user_id = a.person_id AND p.retired_at IS NULL"
-    " WHERE a.release_id = %s AND a.at <= %s ORDER BY a.at, a.id LIMIT %s"
+    "SELECT a.fingerprint, a.signature FROM hub.release_approval a WHERE a.release_id = %s AND a.at <= %s"
+    f" AND EXISTS ({OF_APPROVAL}) ORDER BY a.at, a.id LIMIT %s"
 )
-"""The approvals from before the order alone, so its content stays the same while the device works on it."""
+"""The approvals from before the order alone, so its content stays the same while the device works on it; each only
+while its key is an active approval key of its person (a sign-in passkey or a dedicated one)."""
 _REPORTED = (
     "UPDATE hub.release_update SET state = %(state)s, reason = %(reason)s, exit_status = %(exit)s,"
     " runner_sha = %(runner)s, updated_at = %(now)s WHERE release_id = %(release)s AND device_id = %(device)s"
@@ -108,6 +109,9 @@ SENTENCES = {
     "tree_mismatch": "The device refused the release: its files are not the approved ones.",
     "installed_unknown": "The device could not tell which release it runs.",
     "older_than_installed": "The device refused the release: it is older than the installed one.",
+    "check_unanswered": "The device could not finish its checks of the release.",
+    "start_failed": "The device could not start the update.",
+    "busy": "Another release run held the device for too long.",
     "interrupted": "The update of the device was interrupted; its state is not known.",
 }
 """One sentence for each reason of the hub and of the update service; the reasons of `runner_update.py` are named."""
@@ -224,16 +228,23 @@ def _expire(connection: Connection, asked: Request, device: UUID, now: datetime,
     return Outcome(False, failure(reason, None))
 
 
+def _overdue(found: Update, now: datetime) -> str | None:
+    """Which of the command's time limits the update is over, the same for the command and for a report."""
+    if found.state == "ordered" and now >= found.ordered_at + START_MAX:
+        return "not_started"
+    if found.state == "started" and now >= found.updated_at + END_MAX:
+        return "not_ended"
+    return None
+
+
 def _state(
     connection: Connection, asked: Request, found: Update, device: UUID, *, now: datetime, online: int
 ) -> Outcome:
     """What became of an update that was ordered before."""
     if found.state == "ordered" and _taken(connection, device):
         return TAKEN
-    if found.state == "ordered" and now >= found.ordered_at + START_MAX:
-        return _expire(connection, asked, device, now, "not_started")
-    if found.state == "started" and now >= found.updated_at + END_MAX:
-        return _expire(connection, asked, device, now, "not_ended")
+    if (late := _overdue(found, now)) is not None:
+        return _expire(connection, asked, device, now, late)
     if found.state == "failed":
         return Outcome(False, failure(str(found.reason), found.exit_code))
     if found.state == "done":
@@ -305,13 +316,17 @@ def report(
     now: datetime,
 ) -> None:
     """Store the device's word on its update; `404 not_found` for a request it has no update of. A repeated report and
-    one after the end change nothing."""
+    one after the end change nothing; one after a time limit ends the update by that limit, also when the command did
+    not ask since."""
     if not platform_device(connection, device):
         raise HubError("forbidden")
     asked = _request(connection, request)
     found = None if asked is None else _row(connection, asked.release, device)
     if asked is None or found is None:
         raise HubError("not_found")
+    if (late := _overdue(found, now)) is not None:  # first, so a repeated `started` keeps no overdue update open
+        _expire(connection, asked, device, now, late)
+        return
     if state not in NEXT.get(found.state, ()):
         unchanged()
         return

@@ -10,20 +10,25 @@ import { CeremonyCancelled } from '../../../../core/account/ceremony';
 import {
   FIELD_WORDS,
   STEP_CONFIRMATION,
-  STEP_WORDS,
   type StepConfirmation,
   type StepField,
   confirmStep,
   declineStep,
   loadConfirmations,
+  stepWords,
 } from '../../../../core/account/stepConfirmations';
 import { loadAgents } from '../../../../core/agents/list';
 import { exactTime } from '../../../../core/calm/time';
+import { CARD_BODY } from '../../../calm/Card';
+import { Info } from '../../../calm/Info';
 import { NameWithId } from '../../../calm/NameWithId';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { knownPersonName } from '../../../names/names';
+import { useDirectory, useOrgView } from '../../../screens/tasks/hooks';
+import { SectionHead } from '../../SectionHead';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
 
@@ -31,6 +36,18 @@ const REFRESH_MS = 5_000;
 const BUTTON =
   'min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-60';
 const PRIMARY = 'min-h-11 rounded-lg bg-blue-700 px-4 text-sm font-medium text-white disabled:opacity-60';
+
+/** The organization a request names in its target. */
+const orgOf = (target: string) => /^\/v1\/orgs\/([^/?]+)\//.exec(target)?.[1] ?? '';
+
+/** The account a request makes an admin: its name in that organization when one is known, and always its ID in full,
+ *  because a name may be given by somebody else and the person confirms exactly this account. */
+function Account({ org, id }: { readonly org: string; readonly id: string }) {
+  const { t } = useI18n();
+  const directory = useDirectory(org, useOrgView(org).state !== null);
+  const name = knownPersonName(t, directory, id);
+  return <>{name === undefined ? id : `${name} · ${id}`}</>;
+}
 
 export function ConfirmationsSection() {
   const { app, credentials } = useAppEnv();
@@ -56,7 +73,7 @@ export function ConfirmationsSection() {
     agents.entries?.find((entry) => entry.agentId === row.agentId)?.label?.name ?? t('confirmations.agent-unknown');
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const words = (row: StepConfirmation) => {
-    const key = STEP_WORDS[`${row.method} ${row.route}`];
+    const key = stepWords(row);
     return key === undefined ? `${row.method} ${row.route}` : t(`confirmations.step.${key}`);
   };
   const fieldName = (name: string) => (FIELD_WORDS.has(name) ? t(`confirmations.field.${name}`) : name);
@@ -81,68 +98,84 @@ export function ConfirmationsSection() {
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-4" data-testid="confirmations.section">
-      <p className="text-sm text-gray-700">{t('confirmations.explain')}</p>
-      {rows !== null && rows.length === 0 && (
-        <p className="text-sm text-gray-500" data-testid="confirmations.none">
-          {t('confirmations.none')}
-        </p>
-      )}
-      {rows?.map((row) => (
-        <div
-          key={row.id}
-          className="flex min-w-0 flex-col gap-2 rounded-lg border border-gray-200 p-4"
-          data-testid="confirmations.item"
-          data-confirmation={row.id}
-        >
-          <p className="text-sm font-medium text-gray-900">{words(row)}</p>
-          <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-gray-700">
-            <NameWithId name={agentName(row)} id={row.agentId} testId="confirmations.agent">
-              {t('confirmations.agent', { agent: agentName(row) })}
-            </NameWithId>
-            <span className="break-all">· {row.target}</span>
+    <>
+      <SectionHead
+        id="confirmations"
+        title={t('confirmations.title')}
+        info={
+          <Info topic={t('confirmations.title')} testId="confirmations.info">
+            {t('confirmations.explain')}
+          </Info>
+        }
+      />
+      <div className={CARD_BODY} data-testid="confirmations.section">
+        {rows !== null && rows.length === 0 && (
+          <p className="text-sm text-gray-500" data-testid="confirmations.none">
+            {t('confirmations.none')}
           </p>
-          {row.fields.length > 0 && (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="confirmations.fields">
-              {row.fields.map(([name, value]) => (
-                <div key={name} className="contents" data-field={name}>
-                  <dt className="text-gray-700">{fieldName(name)}</dt>
-                  <dd className="break-all font-medium text-gray-900">{fieldValue(value)}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          <p className="text-xs text-gray-500">
-            {t('confirmations.expires', { time: exactTime(row.expiresAt, { locale, timeZone }) })}
-          </p>
-          <div className="flex flex-wrap gap-4">
-            <button
-              type="button"
-              className={PRIMARY}
-              onClick={() => void act(row, true)}
-              disabled={busy !== null}
-              data-testid="confirmations.confirm"
-            >
-              {t('confirmations.confirm')}
-            </button>
-            <button
-              type="button"
-              className={BUTTON}
-              onClick={() => void act(row, false)}
-              disabled={busy !== null}
-              data-testid="confirmations.decline"
-            >
-              {t('confirmations.decline')}
-            </button>
+        )}
+        {rows?.map((row) => (
+          <div
+            key={row.id}
+            className="flex min-w-0 flex-col gap-2 rounded-lg border border-gray-200 p-4"
+            data-testid="confirmations.item"
+            data-confirmation={row.id}
+          >
+            <p className="text-sm font-medium text-gray-900">{words(row)}</p>
+            <p className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-gray-700">
+              <NameWithId name={agentName(row)} id={row.agentId} testId="confirmations.agent">
+                {t('confirmations.agent', { agent: agentName(row) })}
+              </NameWithId>
+              <span className="break-all">· {row.target}</span>
+            </p>
+            {row.fields.length > 0 && (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="confirmations.fields">
+                {row.fields.map(([name, value]) => (
+                  <div key={name} className="contents" data-field={name}>
+                    <dt className="text-gray-700">{fieldName(name)}</dt>
+                    <dd className="break-all font-medium text-gray-900">
+                      {name === 'account' && typeof value === 'string' ? (
+                        <Account org={orgOf(row.target)} id={value} />
+                      ) : (
+                        fieldValue(value)
+                      )}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            <p className="text-xs text-gray-500">
+              {t('confirmations.expires', { time: exactTime(row.expiresAt, { locale, timeZone }) })}
+            </p>
+            <div className="flex flex-wrap gap-4">
+              <button
+                type="button"
+                className={PRIMARY}
+                onClick={() => void act(row, true)}
+                disabled={busy !== null}
+                data-testid="confirmations.confirm"
+              >
+                {t('confirmations.confirm')}
+              </button>
+              <button
+                type="button"
+                className={BUTTON}
+                onClick={() => void act(row, false)}
+                disabled={busy !== null}
+                data-testid="confirmations.decline"
+              >
+                {t('confirmations.decline')}
+              </button>
+            </div>
           </div>
-        </div>
-      ))}
-      {notice !== null && (
-        <p role="status" className="text-sm text-gray-700" data-testid="confirmations.notice">
-          {notice}
-        </p>
-      )}
-    </div>
+        ))}
+        {notice !== null && (
+          <p role="status" className="text-sm text-gray-700" data-testid="confirmations.notice">
+            {notice}
+          </p>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -152,5 +185,6 @@ export const section: SettingsSection = {
   order: 13,
   titleKey: 'confirmations.title',
   feature: STEP_CONFIRMATION,
+  ownHead: true,
   Component: ConfirmationsSection,
 };

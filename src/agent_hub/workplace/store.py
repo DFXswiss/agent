@@ -36,7 +36,9 @@ keys the source reads from its own verified logs) and have a known class. Every 
   `work.placed`; `withdraw`, called by `agent_hub.capacity.starts.dispatch`).
 
 The switch gates only new placements (`admit` runs only while it is on): `report`, `cancel` and `orders` serve every
-placement that exists, so a placement made while it was on is settled after it went off.
+placement that exists, so a placement made while it was on is settled after it went off. While it is off the job
+`workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running placement, whose VM no session can call then,
+and an unstarted one whose source fell silent: `cancelled` with the reason `switched_off`.
 
 Only metadata is written: IDs, devices, the size, states, reasons and times. The session's calls, their input and output
 and the workspace pass between the two devices as sealed records (`agent_runner.workvm.remote`) and are kept nowhere
@@ -60,6 +62,8 @@ from agent_hub.capacity import disk, room
 from agent_hub.capacity.room import booked_many as booked
 from agent_hub.crypto import ids
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device.features import WORK_PLACED, announced
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, Switches
@@ -699,14 +703,15 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
     # without a placement no other device had room for the start now: nothing waits for the session's device alone
     if result == starts.IMPOSSIBLE:
         return starts._end(db, seq, reason, starts.impossible(None, disk_need, req.cpus), now, elsewhere=False)
-    if reason in starts.BOUNDED and now - created >= starts.BACKSTOP:
+    rollout, counted_from = starts._rollout(db, seq, created, now)
+    if reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP:
         answered = starts.waited(None, disk_need, req.cpus, now - created, reason)
         return starts._end(db, seq, reason, answered, now, elsewhere=False)
     db.execute(
         f"UPDATE hub.work_start SET retry_at = %s, reason = %s, {starts.ELSEWHERE_SQL} WHERE seq = %s",
         (now + starts.RETRY, reason, False, False, seq),
     )
-    return {"state": "waiting"}
+    return {"state": "waiting", **rollout}
 
 
 ORDERS_SQL = (
@@ -719,11 +724,16 @@ ORDERS_SQL = (
 `work_placement_target` (one statement)."""
 
 
+def orders_read(device: UUID) -> Read:
+    """The read of `orders`."""
+    return Read(ORDERS_SQL, (device, WORK_PLACED))
+
+
 def orders(db: Connection, device: UUID) -> list[dict[str, Any]] | None:
     """`work_placements` of the device's desired state, None for a device that did not announce `work.placed`: its live
     placements with what it needs to hold the VM - the source to serve and to read the call key from, the session and
     task the VM is billed to, the cores; never a command, a workspace or a credential."""
-    rows = db.execute(ORDERS_SQL, (device, WORK_PLACED)).fetchall()
+    rows = kept.rows(db, orders_read(device))
     if not rows:
         return None
     return [

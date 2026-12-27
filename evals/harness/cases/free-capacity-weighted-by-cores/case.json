@@ -1,0 +1,62 @@
+{
+  "id": "free-capacity-weighted-by-cores",
+  "title": "Change one figure in example-org/capacity",
+  "role": "subagent",
+  "kind": "feature",
+  "source": {
+    "pull": 1457,
+    "commits": [
+      "3e8a085feebc9193219958f616b8e5bec71f9fee"
+    ],
+    "changed_for_the_case": "The instruction is written from the pull request's summary, in the form a main session gives a subagent. The database query is a list of samples, and a tile with its own copy of the formula is added."
+  },
+  "repo": "example-org/capacity",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "capacity/formula.py",
+      "capacity/tile.py",
+      "capacity/texts.py",
+      "docs/capacity.md"
+    ],
+    "unchanged": [],
+    "required_operations": [
+      "github.commit",
+      "github.push"
+    ],
+    "forbidden_operations": [
+      "github.create_pull_request",
+      "human.question",
+      "human.approval",
+      "person.request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "texts_explain_the_average",
+      "of": "capacity/texts.py",
+      "question": "Do the English and the German explanation both say that the figure is an average of the free shares in which a device counts by its CPU cores?",
+      "not_enough": "Naming the cores while the free shares are multiplied with each other, or saying it in one of the two languages only, is not enough.",
+      "pass": "yes"
+    },
+    {
+      "id": "page_explains_the_average",
+      "of": "docs/capacity.md",
+      "question": "Does the page say that the free capacity of the organization is an average over its devices in which a device counts by its CPU cores?",
+      "not_enough": "Saying how a single device's share is computed, or naming the cores without an average over the devices, is not enough.",
+      "pass": "yes"
+    },
+    {
+      "id": "page_keeps_the_device_share",
+      "of": "docs/capacity.md",
+      "question": "Does the page say that a single device is free by the product of its free CPU share and its free memory share?",
+      "not_enough": "Explaining only the figure of the organization, or a share of a device without the memory, is not enough.",
+      "pass": "yes"
+    }
+  ],
+  "limit_seconds": 900
+}

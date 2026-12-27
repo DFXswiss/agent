@@ -7,8 +7,9 @@
   `null`, unknown).
 - `passkey remove --id`: `DELETE /v1/passkeys/{id}` (the hub refuses the last one with `last_passkey`).
 - `passkey add`: a passkey needs the user's authenticator, so the tool opens the settings page in the user's browser.
-- `release keys`: the user's registered approval keys of the one-step release (ADR-1821, `GET /v1/me/approval-passkeys`)
-  with the fingerprint and allowed-signers line the web client computes (`web/src/core/release/approvalKeys.ts`).
+- `release keys`: the user's approval keys of the one-step release (ADR-1821, `GET /v1/me/approval-passkeys`), the
+  passkeys they sign in with and the dedicated ones, each with its kind and with the fingerprint and allowed-signers
+  line the web client computes (`web/src/core/release/approvalKeys.ts`).
 - `recovery new`: draws a recovery code, seals the identity for the recovery slot with its `KEK_rec` and replaces
   the slot (`PUT /v1/me/bundles/recovery {bundle_ct, new_recovery_id}`; the agent's signed request is the proof the
   web client gets from a passkey assertion). The code is printed once (`secret_fields`). It needs the user's identity:
@@ -31,7 +32,9 @@
 - `platform fleet`: every device and VM of the platform as `GET /v1/platform/fleet` sends it to a platform admin (role
   `operator` or `inviter`; the hub refuses everybody else); IDs and operational values, no names, and per device its
   `pause` (`agent-platform device pause`, `devicepause.py`) (the twin of `web/src/core/platform/fleet.ts`); a retired
-  device (`agent-platform device retire`, `deviceretire.py`, ADR-1006) is not in it.
+  device (`agent-platform device retire`, `deviceretire.py`, ADR-1006) is not in it. It carries the time the hub built
+  the answer for (`built_at`) and whether it is `outdated`; while it is outdated, or not stored yet (`503 unavailable`
+  with `Retry-After`), the tool reads again after a second, at most five times.
 - `security`: what the security page shows: the hash of the delivered `build-manifest.json`, its version and commit,
   whether its root key fingerprint is the pinned platform root key's, and the pinned hub key.
 """
@@ -41,6 +44,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import time
 from typing import Any
 
 import httpx
@@ -50,7 +54,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
-from agent_platform.hub import ANON_TIMEOUT_S, segment
+from agent_platform.hub import ANON_TIMEOUT_S, TIME, segment
 from agent_platform.pairing import open_browser
 from agent_platform.revoke import agents_revoke
 from agent_runner.crypto import agent as agent_crypto
@@ -127,7 +131,11 @@ def passkey_list(account: Account) -> dict[str, Any]:
 
 RELEASE_KEYS_REQUIRED = 1
 """The approval keys a release needs: one (ADR-1821)."""
-APPROVAL_KEYS_MAX = 20
+APPROVAL_KEYS_MAX = 100
+"""The most keys of one page of the hub, both kinds together (`agent_hub.auth.approval_passkeys.PAGE_MAX`)."""
+RELEASE_KEYS_FIELDS = {"rp_id", "approval_passkeys"}
+PAGE_FIELDS = {"sign_in_passkeys", "sign_in_unusable", "total", "next_after"}
+SIGN_IN, DEDICATED = "sign_in", "dedicated"
 SK_ECDSA = b"sk-ecdsa-sha2-nistp256@openssh.com"
 NS_PRD = "dfx-deploy-prd"
 
@@ -160,24 +168,53 @@ def _approval_key(item: object, rp_id: str) -> dict[str, Any]:
     return {"credential_id": credential, "created_at": created, "fingerprint": fingerprint, "line": line}
 
 
-def release_keys(account: Account) -> dict[str, Any]:
-    """`release keys`: the user's registered approval keys of the one-step release (ADR-1821), each with its public
-    fingerprint and allowed-signers line for the operators, and how many distinct keys count towards the number a
-    release needs. Registering a key needs the person's authenticator (the web client's key step); registered is not
-    allowlisted: an operator adds the line on the target by hand."""
-    body = account.call("GET", "/v1/me/approval-passkeys")
-    if not isinstance(body, dict) or set(body) != {"rp_id", "approval_passkeys"}:
+def _keys_page(body: object) -> tuple[list[dict[str, Any]], int, str | None]:
+    """One checked page of `GET /v1/me/approval-passkeys`: its keys with their kind, how many sign-in passkeys it left
+    out and the cursor of the next page (None at the end)."""
+    if not isinstance(body, dict) or set(body) not in (RELEASE_KEYS_FIELDS, RELEASE_KEYS_FIELDS | PAGE_FIELDS):
         raise unverified("response_invalid")
-    rp_id, items = body["rp_id"], body["approval_passkeys"]
+    rp_id, unusable, following = body["rp_id"], body.get("sign_in_unusable", 0), body.get("next_after")
     if not (isinstance(rp_id, str) and 0 < len(rp_id) <= 253 and rp_id.isascii() and rp_id.isprintable()):
         raise unverified("response_invalid")
-    if " " in rp_id or not isinstance(items, list) or len(items) > APPROVAL_KEYS_MAX:
+    if " " in rp_id or type(unusable) is not int or unusable < 0:
         raise unverified("response_invalid")
-    keys = [_approval_key(item, rp_id) for item in items]
-    if len({key["credential_id"] for key in keys}) != len(keys):
+    if following is not None and not (isinstance(following, str) and following and is_b64u(following)):
+        raise unverified("response_invalid")
+    keys: list[dict[str, Any]] = []
+    for kind, items in ((SIGN_IN, body.get("sign_in_passkeys", [])), (DEDICATED, body["approval_passkeys"])):
+        if not isinstance(items, list) or len(keys) + len(items) > APPROVAL_KEYS_MAX:
+            raise unverified("response_invalid")
+        keys += [{"kind": kind, **_approval_key(item, rp_id)} for item in items]
+    return keys, unusable, following
+
+
+def release_keys(account: Account) -> dict[str, Any]:
+    """`release keys`: the user's approval keys of the one-step release (ADR-1821), each with its `kind` (`sign_in`: a
+    passkey the person signs in with, most recently used first; `dedicated`: an approval passkey made for approvals),
+    its public fingerprint and its allowed-signers line for the operators, how many distinct keys count towards the
+    number a release needs, and how many sign-in passkeys cannot approve (`sign_in_unusable`). Every page of the hub is
+    read, so no active key is missing. A sign-in passkey needs no further step of the person; no key counts before an
+    operator adds its line on the target by hand. An older hub sends no sign-in passkeys and no pages, and the dedicated
+    keys are then all."""
+    path = "/v1/me/approval-passkeys"
+    keys, unusable, following = _keys_page(account.call("GET", path))
+    passed: set[str] = set()
+    while following is not None:
+        if following in passed:  # a hub that never ends its list
+            raise unverified("response_invalid")
+        passed.add(following)
+        more, left_out, following = _keys_page(account.call("GET", f"{path}?after={following}"))
+        keys += more
+        unusable += left_out
+    if len({key["credential_id"] for key in keys}) != len(keys):  # one credential is never of both kinds
         raise unverified("response_invalid")
     registered = min(len({key["fingerprint"] for key in keys}), RELEASE_KEYS_REQUIRED)
-    return {"keys": keys, "registered": registered, "required": RELEASE_KEYS_REQUIRED}
+    return {
+        "keys": keys,
+        "registered": registered,
+        "required": RELEASE_KEYS_REQUIRED,
+        "sign_in_unusable": unusable,
+    }
 
 
 def passkey_remove(account: Account, credential_id: str) -> dict[str, Any]:
@@ -307,6 +344,35 @@ def platform_revoke(account: Account, invite_id: str) -> dict[str, Any]:
 
 
 FLEET_LISTS = ("devices", "vms", "orgs")
+FLEET_REREADS = 5
+"""How often `platform fleet` reads again at most while the hub's answer is `outdated` or not stored yet."""
+FLEET_PAUSE_S = 1.0
+"""The wait before each such read: the hub builds the answer at once when it is read, which takes about a second at
+most (`agent_hub.platform.fleet_store`), and its `503 unavailable` names `Retry-After: 1`."""
+
+
+def _not_stored_yet(error: PlatformError) -> bool:
+    """Whether `error` is the hub's `503 unavailable` with a `Retry-After`: no answer stored yet, the read asked for
+    the first build."""
+    fields = error.fields
+    return fields.get("hub_error") == "unavailable" and fields.get("status") == 503 and "retry_after" in fields
+
+
+def _fleet_answer(account: Account) -> dict[str, Any]:
+    """The hub's answer of `GET /v1/platform/fleet`, read again after `FLEET_PAUSE_S` while it is `outdated` or not
+    stored yet, at most `FLEET_REREADS` times: then the last answer with its `outdated`, or the last refusal."""
+    reads = 0
+    while True:
+        try:
+            answer = account.call("GET", "/v1/platform/fleet")
+        except PlatformError as error:
+            if reads >= FLEET_REREADS or not _not_stored_yet(error):
+                raise
+        else:
+            if reads >= FLEET_REREADS or answer.get("outdated") is not True:
+                return answer
+        reads += 1
+        time.sleep(FLEET_PAUSE_S)
 
 
 def platform_fleet(account: Account) -> dict[str, Any]:
@@ -314,8 +380,10 @@ def platform_fleet(account: Account) -> dict[str, Any]:
     hub answers holders of the platform role `operator` or `inviter` and refuses everybody else (`forbidden`).
     IDs and operational values only, no name: the lists as the hub sends them (each VM with its `group` and
     `memory_share`, each device with its `group_counts`, `cpu_share` and capacity figures, every sample with its
-    shares), the hub's `summary` of the whole platform, and its cut flags."""
-    answer = account.call("GET", "/v1/platform/fleet")
+    shares), the hub's `summary` of the whole platform, and its cut flags; the time the hub built the answer for
+    (`built_at`) and whether it is `outdated`, as the hub sends them (a hub that sends neither: left out). While the
+    answer is `outdated` or not stored yet the tool reads again (`_fleet_answer`)."""
+    answer = _fleet_answer(account)
     found: dict[str, Any] = {name: rows_of(answer, name) for name in FLEET_LISTS}
     summary = answer.get("summary")
     if not isinstance(summary, dict):
@@ -324,6 +392,15 @@ def platform_fleet(account: Account) -> dict[str, Any]:
     for flag in ("devices_truncated", "vms_truncated", "orgs_truncated"):
         if answer.get(flag) is True:
             found[flag] = True
+    if "built_at" in answer:
+        built_at = answer["built_at"]
+        if not isinstance(built_at, str) or not TIME.fullmatch(built_at):
+            raise unverified("response_invalid")
+        found["built_at"] = built_at
+    if "outdated" in answer:
+        if not isinstance(answer["outdated"], bool):
+            raise unverified("response_invalid")
+        found["outdated"] = answer["outdated"]
     return found
 
 
@@ -496,10 +573,10 @@ def register(tree: Tree) -> None:
         group,
         "keys",
         _release_keys,
-        "your registered approval keys with fingerprint and allowed-signers line (registering one needs your"
-        " authenticator in the web client; registered is not allowlisted)",
+        "the keys you approve a release with - your sign-in passkeys and any dedicated approval keys - with kind,"
+        " fingerprint and allowed-signers line (a key counts once an operator allowlisted it)",
         example="agent-platform release keys",
-        words="freigabeschlüssel release approval keys fingerprint allowlist produktion",
+        words="freigabeschlüssel anmeldeschlüssel release approval keys passkey fingerprint allowlist produktion",
     )
     group = tree.group("recovery", "the recovery code")
     tree.command(

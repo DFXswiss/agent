@@ -139,10 +139,7 @@ def child_device(
     also for a parent's device below the minimum runner version (KONZEPT E-89, `placement.below_minimum`) - is its
     decision by the switch `child_anywhere` (`agent_hub.operations.placement`, module docstring)."""
     setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
-    if placement.outdated_parent(connection, task, parent.device_id):
-        return None
-    if setting and placement.outdated_for_setting(connection, parent.device_id):
-        return None
+    # `device_for` answers None for both outdated parents first, so they are not asked here as well (ADR-1191)
     return placement.device_for(
         connection,
         task,
@@ -241,8 +238,8 @@ def create_child(
         on_behalf_of=triggered_by,
     )
     if combination is not None and requested_model is not None:
-        # a review subagent of the accepted second program (ADR-1882): its own combination, read by its access below;
-        # such a child never waits without a device (`placement.device_for` with `runtime`)
+        # a review subagent of the accepted second program (ADR-1882): its own combination, read by its access below,
+        # or, while it waits without a device, by the sweep that places it (`child_retry.waiting_candidates`)
         review_child.pin(connection, child, combination, requested_model, now)
     if target is not None:
         # the hub decides the model access of the child it places (ADR-818 section 1); a waiting one when it is placed

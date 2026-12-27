@@ -143,7 +143,8 @@ COORDINATOR_REVIEW1_SCOPE = "coordinator_review1_scope"
 """The scope of Review 1 of a later round in the working mode `coordinator` (ADR-1476, `agent_hub.coordinator.scope`):
 the hub writes the interdiff since the last reviewed head, the touched files and the earlier findings into the mode's
 driver state, and the job `review_1` and its fixed prompt name them. While it is off the hub scopes nothing and every
-Review 1 reviews the whole diff, as ADR-1417 version 1; Review 2 always does."""
+Review 1 reviews the whole diff, as ADR-1417 version 1; Review 2 always does, except the reduced review of a conflict
+resolution (ADR-3099)."""
 COORDINATOR_CHECK_TRIAGE = "coordinator_check_triage"
 """The coordinator of the working mode `coordinator` triages a red check before it wakes the model (ADR-1467,
 `agent_hub.coordinator.checks`): it leaves out the failures of an older head on the head and has a red run re-run once.
@@ -222,10 +223,11 @@ with the origin `coordinator`; the executor revalidates it and merges nothing wh
 job enqueues nothing. No route is behind it."""
 HUB_PR_LIVE = "hub_pr_live"
 """Step 5 of ADR-1661 (`agent_hub.prflow.live`): while `hub_pr_orchestration` is on too, the job `prflow.live` carries
-out the recorded GitHub writes of the orchestration (status, Ready, back to draft, dispatch, re-run, cancel) through
-the writer the hub's start registered for each pull request's own organization (`prflow.live.OrgWriters`), over that
-organization's existing installation and its authorized repository scope; an organization without one is never written
-for. Off, the job reads and writes nothing. No route is behind it."""
+out the recorded GitHub writes of the orchestration (the status, back to draft, the dispatch, re-run, cancel and
+approval of workflow runs) through the writer the hub's start registered for each pull request's own organization
+(`prflow.live.OrgWriters`, `prflow.full_writer`), over that organization's existing installation and its authorized
+repository scope; an organization without one is never written for. The hub's own Ready keeps its job `prflow.ready` and
+goes through the same writer. Off, the job reads and writes nothing. No route is behind it."""
 E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
 """KONZEPT E-93, ADR-1869 part 1: the job `evaluation.decide` keeps one stored decision per open pull request of a core
 repository in `hub.core_pull_decision`, assessed as the merge executor assesses (`agent_hub.mergepolicy.engine`) and
@@ -397,8 +399,10 @@ reports it (`POST /v1/device/work-placements/report`), the source ends it (`POST
 Off, no new placement is made: every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`),
 also for a caller with the feature, and the admission reads nothing more for it. The switch gates only new placements:
 a placement made while it was on is settled after it went off - an unstarted one is withdrawn at its ticket's next
-poll or close, a running one keeps its reports, its cancel and its target's `work_placements` until its VM ends - so
-switching off never strands a live placement. It stays off until the session's calls can reach a placed VM between two
+poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more, and
+an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it runs no statement); the reports, the
+cancel and the target's `work_placements` are served meanwhile - so switching off never strands a live placement. It
+stays off until the session's calls can reach a placed VM between two
 devices (the stream of #1776, the runner's wiring)."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
@@ -558,15 +562,15 @@ PULL_RECORDS_OUTSIDE_HUB = "pull_records_outside_hub"
 hub acts outside the core repositories"; `agent_hub.records.outside_read`, `agent_hub.records.outside_write`). It acts
 only while `pull_records` and `pull_records_all_repositories` are on as well. On, the reader `pulls.read` reads the open
 rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a Ready of
-such a pull request from that read and its review records instead of `not_coordinated`, the job
-`records.outside_write` marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of
-its light checks, which the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's
-start registers the Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`, not while
-`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. While `merge_executor` is on as
-well, the reader builds the facts of auto-merge of such a pull request and the job `records.outside_merge` asks the one
-merge executor for its merge on the rule and the conditions of a core pull request (`agent_hub.records.outside_merge`).
-Off, all of that is exactly as before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no
-record marks a start, no writer is registered and nothing is merged."""
+such a pull request from that read and its review records instead of `not_coordinated`, the job `records.outside_write`
+marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of its light checks, which
+the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's start registers the
+Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`; while `hub_pr_live` is on the
+full one, which writes Ready alike), which also lets the hub write Ready in the core repositories. While
+`merge_executor` is on as well, the reader builds the facts of auto-merge of such a pull request and the job
+`records.outside_merge` asks the one merge executor for its merge on the rule and the conditions of a core pull request
+(`agent_hub.records.outside_merge`). Off, all of that is exactly as before: nothing reads GitHub for such a pull
+request, H3e answers `not_coordinated`, no record marks a start, no writer is registered and nothing is merged."""
 ORG_KAS = "org_kas"
 """The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
 ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,
@@ -586,14 +590,15 @@ tool and the web client carry this change (ADR-418 as amended) - a tool from bef
 readers, so its rotation of the organization's key is blocked once the admin who stored the record has left."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
-the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
-`human.approval` or `person.request` of a main session whose `reason` is not one of the rule's reasons with
-`question_needs_reason`, and the guest refuses `AskUserQuestion` of a main session with the same text instead of passing
-it on. The continuation of an early stop of a main session (`agent_hub.earlystop`) is behind it as well: the route
+the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `person.request` of a
+main session whose `reason` is not one of the rule's reasons with `question_needs_reason`. That no session asks a
+question (`human.question`, `human.approval`, `AskUserQuestion`; ADR-2911) holds whatever the switch. The
+continuation of an early stop of a main session (`agent_hub.earlystop`) is behind it as well: the route
 `GET /v1/device/early-stop-rule` (`feature=WORK_THROUGH`), the device-state field `early_stop_rule_version`, the job
 `earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
 `question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
-writes nothing and no notice of the kind is listed: every question is passed and every turn end left as before."""
+writes nothing and no notice of the kind is listed: the reason of a `person.request` is not checked and every turn end
+is left as before."""
 CI_START_ACTION = "ci_start_action"
 """The start of the heavy checks of a pull request head as a platform action (docs/platform/pull-request-records.md,
 "The comments end"; `agent_hub.cistart`): on, a member with write rights asks the hub with

@@ -5,16 +5,18 @@ the top, the list closed; C6, C2 and the row of section 5)
 Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md) (section 9): while the feature `start_net_free` is on, the start page of WP-1 is the start page of net free.
 Amended 2026-12-15 by [ADR-1291](1291-device-capacity-on-the-start-page.md) (section 9): while the feature `start_device_capacity` is on, that start page also shows the device capacity, open (C6), and may be higher (C2).
 The amendment of 2026-12-17 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (section 4), which let the page `/o/:org/open-pulls` go without a summary (C14) and without "Show all" (C3) and be higher (C2), is withdrawn by the owner's decision of 2026-12-18: that page keeps every criterion like every other page.
+Amended 2026-12-26 by [ADR-1189](1189-start-page-net-free.md) section 11 (sections 8 and 9): the two charts of the subscriptions stand one below the other at every width, on `/subscriptions` and on the start page, which may be higher for it (C2).
 Amended 2026-12-19 by the owner's order of the open pull requests over time ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 8; section 10): that page shows its chart open at the very top, above its summary (C6, C14); every other criterion stays.
 Amended 2026-12-21 by the owner's order of one complete page ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 9): while the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the calm overview, the page that shows everything (`data-calm-page="full-list"`), and the workgroup pages lead there.
 Amended 2026-12-26 by the owner's order of at most ten entries per list ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12; section 12 here): C3 holds for every page that shows anything else beside the list, C4 loads while scrolling, and `/o/:org/pulls` has no exception to C3 any more.
+Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): a text that explains how something works stands behind an i symbol beside it, the new criterion C15.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
 - Summary: A page of the web client opens with a compact overview that answers its main question: at most six figures, then lists of at most ten items, within one and a half screens on a desktop and three on a phone.
   A full list exists only on request, on a sub-page with its own address, search, sort and discreet filters.
   Nothing is removed: details, IDs and commands move behind a disclosure, a sub-page or a copy control.
-  Fourteen measurable criteria (C1–C14) define it; shared building blocks in `web/src/ui/calm/` implement it; a guard in the volume suite enforces six of the criteria on every route (C2 not on `/subscriptions`, section 8), with an allow-list that only shrinks.
+  Fifteen criteria (C1–C15) define it; shared building blocks in `web/src/ui/calm/` implement it; a guard in the volume suite enforces six of the criteria on every route (C2 not on `/subscriptions`, section 8), with an allow-list that only shrinks.
   Four pages are converted here, every other route is planned in eight work packages.
 
 The owner, 2026-12-08 (quoted in [E-70](../KONZEPT.md#e-70)): "Jede Seite soll grundsätzlich, wenn man sie aufruft, nur
@@ -291,6 +293,11 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   From a hub that sends `owner_requests` with its summary that figure is the number of the page's rows whose key the hub names in `owner_requests`.
   *Reason:* that 21 of 61
   subscriptions were full could only be found by counting; the figure a person came for belongs at the top.
+- **C15 – Explanations behind the i symbol.**
+  A text that explains how a page, a figure, a filter or a control works is not visible on the page: it stands behind an i symbol beside the thing it explains (`web/src/ui/calm/Info`).
+  What stays visible and what the symbol has to do is in [06-web.md §12.3c](../spec/06-web.md#123c-calm-pages).
+  *Reason:* a person reads an explanation once and the page many times; visible, it stands between them and the data on every visit.
+  Added on 2026-12-26 (the amendment at the end of this decision).
 
 **Note on the search text (C4, C5).**
 Names and titles are sealed content the hub never sees (06-web.md, status
@@ -367,6 +374,7 @@ The list only shrinks:
 C1 defines the sizes.
 C4, C5, C6, C10, C11, C13 and C14 are checked by the review and by the tests of the building
 blocks and pages.
+C15 is checked by the review and by the unit test `web/tests/core/explanations.test.ts` (06-web.md §12.3c).
 
 ### 5. The pages converted here
 
@@ -518,7 +526,7 @@ For this page only, therefore:
    Directly below them stand the two charts of
    [ADR-091](091-subscriptions-at-a-glance.md) §3c and SUB-HOURS ("net free" over time and the token use per hour)
    with their range switch, open, without a click and without a parameter, one below the other (point 6), on a phone
-   with a sparkline per line, as before.
+   with a drawing over the full width of the card each ([ADR-1189](1189-start-page-net-free.md) section 11).
    This is an exception to C6 for these two charts: on this
    page they are the main content, not a detail.
 2. The list of the ten least free subscriptions is closed behind one line "Show subscriptions (n)" (a disclosure,
@@ -578,6 +586,9 @@ The owner ordered on 2026-12-15 that the chart "Net free over time" of the devic
 While the feature `start_device_capacity` is on, these charts stand open there between the chart of the subscriptions and the summary of the tasks, each part under its heading: the exception of section 8 point 1 to C6 holds for them as well, and the page may be higher than C2 allows, as "My subscriptions" may (section 8 point 6).
 No figure of their own is added: the page keeps its six figures (C14).
 
+The two charts of the subscriptions never stand side by side, and the second one, "Token use per hour", stands on the start page as well ([ADR-1189](1189-start-page-net-free.md) section 11).
+Both stand open there in the card "Model availability", whatever `start_net_free`: the exception of section 8 point 1 to C6 holds for both, and the page may be higher than C2 allows in both its forms.
+
 ### 10. Amendment 2026-12-19: the open pull requests over time
 
 The owner ordered on 2026-12-19 a "line chart at the very top of the unified Pull Requests page /o/:org/pulls" of the pull requests open at each time ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 8).
@@ -619,6 +630,23 @@ The list pages and the entry in `C2_ACCEPTED` of `web/e2e/volume/calm.ts` come w
 Where a section above or an older decision gives a list on a page with other content more entries, or names a control for more, this section holds.
 The web client is brought to the rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
 Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
+
+### Amendment 2026-12-26: explanations stand behind the i symbol
+
+The owner's order of 2026-12-26, verbatim:
+
+> „die website beinhaltet sehr viel erklär text, sowas wie Die verantwortliche Person und das Alter filtern alles, was diese Seite zeigt: den Verlauf, die Zahlen, die Repositories, die Listen und die gemergten Pull Requests;
+> „Wer hat an einem Pull Request gearbeitet?“, „Pull Request verknüpfen“ und das Produktions-Release werden nicht gefiltert.
+> erklärtexte gehören in eine i symbol versteckt.
+> das einmal als pr als neue regel hinzufügen und einmal als pr im gesamten repo flächendeckend anwenden“
+
+- C15 is the new criterion, with its full text in [06-web.md §12.3c](../spec/06-web.md#123c-calm-pages).
+- It goes further than C6: an explanation does not stand in the open, and its place is the i symbol beside the thing it explains, on landing pages, sub-pages and in dialogs alike.
+- C11 stays: a sentence that is the only way to do something is no explanation and stays visible.
+- The exceptions of sections 8 to 12 concern charts, lists and the height of a page; none of them is an exception to C15.
+- Every earlier text of an ADR that asks for a visible sentence that only explains is replaced by the text behind the symbol; the ADRs concerned carry a dated note.
+- What a text says is kept where a person needs it, shortened; a text nobody needs is deleted, which section 1 rule 3 does not forbid, because it carries no information about the data and no function.
+- The existing pages are changed in pull requests of their own; until then a visible explanation is open work and no exception.
 
 ## Consequences
 

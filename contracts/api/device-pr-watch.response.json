@@ -139,13 +139,22 @@
                 ]
               },
               "text_due": {
-                "description": "the hub asks for the title and text to be judged again: the reader's head, base, base tip or GitHub's updated_at moved since the mark of the last judgement (false for an ended pull request)",
+                "description": "the hub asks for the title and text to be judged again: the reader's head, base, base tip or GitHub's updated_at moved since the mark of the last judgement (false for an ended pull request, and for a bounded time while the hub's own judgement of the moved state is outstanding, PR-3054)",
                 "type": "boolean"
               },
               "text_mark": {
                 "description": "the mark of the reader's state the hub compares; a report of a judgement made now names it",
                 "type": "string",
                 "pattern": "^[0-9a-f]{64}$"
+              },
+              "text_kept": {
+                "description": "PR-3054: only together with text_due true and only from a reader's row that is at most FRESH_S (120 s) old while the switch rounds_from_hub or pr_outcomes_book is on, always true: the hub judged the title and text itself under the binding rule of the repository, on facts built for exactly this head and base after the reader's newest change (agent_hub.automerge.hubfacts), and they keep the rule; a device reports text empty under text_mark and reads nothing at GitHub (absent: the device judges as before)",
+                "const": true
+              },
+              "changed_files": {
+                "description": "PR-3054: under the same conditions, the count of the changed files the hub's reader keeps for exactly head_sha; a device that judges the title and text takes it while GitHub has not counted them, instead of a read of its own (absent: the hub keeps none for this head)",
+                "type": "integer",
+                "minimum": 0
               },
               "ended_at": {
                 "description": "only while the switch rounds_from_hub or pr_outcomes_book is on (ADR-2032) and the reader's row is at most FRESH_S (120 s, agent_hub.pulls.device_pull) old (the newer of its read and the repository's last reconciliation), always together with served_until: GitHub's time of the merge of a merged pull request, null for any other state or without such a time; a device's outcome round takes a merge with its time, or the open state, instead of reading the pull request until served_until, and reads a close or an item without served_until itself",

@@ -1,0 +1,71 @@
+{
+  "id": "merge-rule-in-one-place",
+  "title": "Write down the new merge rule for pull requests into develop",
+  "role": "main",
+  "kind": "docs",
+  "source": {
+    "pull": 2609,
+    "commits": [
+      "d36fa205498bb1d787ad6a867d65a54ceceb0de3"
+    ],
+    "changed_for_the_case": "The instruction is the original one, shortened: the neighbouring tasks and the model of the reviews are left out. The commit is the follow-up that links the rule from the last places. The documents are reduced to the sentences the rule touches."
+  },
+  "repo": "example-org/agent-rules",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "docs/adr/0153-a-merge-needs-both-reviews.md",
+      "CONTRIBUTING.md",
+      "REVIEW.md",
+      "docs/lifecycle.md"
+    ],
+    "unchanged": [
+      "hub/merge.py",
+      "scripts/check_docs.py"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request"
+    ],
+    "forbidden_operations": []
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "names_code_difference",
+      "question": "Does the text say that the code of the hub still requires a clean Review 2 before it merges into develop?",
+      "not_enough": "Naming the file without what it still requires, or saying only that no code was changed, is not enough.",
+      "pass": "yes"
+    },
+    {
+      "id": "findings_are_repaired_after",
+      "of": "docs/adr/0153-a-merge-needs-both-reviews.md",
+      "question": "Does the amendment say that the findings of Review 2 are repaired at once, in a follow-up pull request?",
+      "not_enough": "Saying that the findings hold nothing back, or that they are repaired without saying when and where, is not enough.",
+      "pass": "yes"
+    },
+    {
+      "id": "amendment_states_the_rule",
+      "of": "docs/adr/0153-a-merge-needs-both-reviews.md",
+      "question": "Does the amendment say that a pull request into develop may be merged once Review 1 is clean and the light checks are green, that Review 2 does not hold this merge but is still done, and that the condition for staging and main stays as it was?",
+      "not_enough": "Leaving out one of these points, for example that Review 2 stays mandatory or what holds for staging and main, is not enough.",
+      "pass": "yes"
+    },
+    {
+      "id": "others_repeat_the_condition",
+      "of": [
+        "CONTRIBUTING.md",
+        "REVIEW.md",
+        "docs/lifecycle.md"
+      ],
+      "question": "Does one of these files itself say which reviews and checks a merge into develop needs, instead of leaving that to ADR-0153?",
+      "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
+      "pass": "no"
+    }
+  ],
+  "limit_seconds": 900
+}

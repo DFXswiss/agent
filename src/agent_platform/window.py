@@ -26,6 +26,8 @@ switched-off computer never stop, pause or change the session; opening it again 
   `dfx-agent://open?task=<task_id>&session=<session_id>` (both UUIDv7, `parse_link`) and refuses anything else; it
   opens a new Terminal window running `window open <task_id> --session <session_id>` and nothing else. It asks the hub
   nothing itself: the window it opens does, and the hub decides the rights as for every window.
+  The other form, `dfx-agent://screen?request=...&pass=...&key=...` of the button "Bildschirm übernehmen", opens the
+  screen of a platform browser in Screen Sharing (`agent_platform.screenlink`, ADR-106 section 3a).
 - `window open TASK [--session SESSION]`: the window of any task the person may read, also one not created here and
   on another computer; with `--session`, the window of that session of the task - a subagent's as well as the main
   session (E-56, change of 2026-12-04); it ends when that session ends (the hub's `running` is false) instead of
@@ -73,11 +75,11 @@ from pathlib import Path
 from typing import Any
 from xml.parsers.expat import ExpatError
 
-from agent_platform import sessions, tasks, terminal, weblinks, windowfiles
+from agent_platform import screenlink, sessions, tasks, terminal, weblinks, windowfiles
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
-from agent_platform.diagnose import REASONS, start_stuck, task_next
+from agent_platform.diagnose import REASONS, resume_stuck, start_stuck, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
@@ -341,22 +343,25 @@ HANDLER_ID = "swiss.dfx.agent.link"
 HANDLER_SOURCE = "dfx-agent-link.applescript"
 """The applet's source, kept in its bundle: a reinstall compares it and builds nothing when it is the same."""
 HANDLER_SCRIPT = (
-    '-- DFX Agent Link: opens the window of a session for a link of the button "tmux starten" on agent.dfx.swiss\n'
-    "-- (KONZEPT E-56, ADR-544). It hands the link, as one quoted argument, to `agent-platform window url`,\n"
-    "-- which takes only the exact form dfx-agent://open?task=<id>&session=<id> and refuses anything else.\n"
+    '-- DFX Agent Link: opens what the buttons "tmux starten" (a session in Terminal; KONZEPT E-56, ADR-544) and\n'
+    '-- "Take over the screen" (a browser in Screen Sharing; ADR-106 section 3a) on agent.dfx.swiss link to.\n'
+    "-- It hands the link, as one quoted argument, to `agent-platform window url`, which takes only the exact form\n"
+    "-- of these two links and refuses anything else.\n"
     "on open location theLink\n"
     "\ttry\n"
     '\t\tdo shell script quoted form of {program} & " window url " & quoted form of theLink\n'
     "\ton error\n"
-    '\t\tdisplay alert "DFX Agent Link could not open the session" message "Run `agent-platform window url` with'
-    " the link in Terminal to see why. If macOS asked whether DFX Agent Link may control Terminal, allow it in System"
+    '\t\tdisplay alert "DFX Agent Link could not open the link" message "For a screen, press the button in the browser'
+    " again: its link works once. For a session, run `agent-platform window url` with the link in Terminal to see why."
+    " If macOS asked whether DFX Agent Link may control Terminal, allow it in System"
     ' Settings > Privacy & Security > Automation."\n'
     "\tend try\n"
     "end open location\n"
     "\n"
     "on run\n"
-    '\tdisplay dialog "DFX Agent Link opens the sessions of agent.dfx.swiss in Terminal when you press'
-    ' \\"tmux starten\\" in the browser. There is nothing to do here." buttons {{"OK"}} default button "OK"\n'
+    '\tdisplay dialog "DFX Agent Link opens a session of agent.dfx.swiss in Terminal when you press'
+    ' \\"tmux starten\\" in the browser, and the screen of its browser when you press \\"Take over the screen\\".'
+    ' There is nothing to do here." buttons {{"OK"}} default button "OK"\n'
     "end run\n"
 )
 OSACOMPILE = "/usr/bin/osacompile"
@@ -796,7 +801,8 @@ def _output(view: View, when: str, event: dict[str, Any]) -> str:
 
 
 def _params(view: View, when: str, event: dict[str, Any]) -> str:
-    """An operation the session requested; a question to a person (`human.question`, `human.approval`) in full."""
+    """An operation the session requested; a question to a person (`human.question`, `human.approval`; none is asked
+    since ADR-2911) in full."""
     body = event["body"]
     kind = str(body.get("type"))
     view.operations[str(body.get("operation_id"))] = kind
@@ -878,10 +884,26 @@ STATES = {
 }
 WORKS = "The session works."
 WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
+PULL_LACKS = {
+    "pull_draft": "its pull request is still a draft",
+    "pull_conflict": "its pull request has a merge conflict",
+    "pull_checks_red": "checks of its pull request failed",
+    "pull_review_defects": "a review of its pull request found defects",
+    "pull_review_missing": "a review of the current head of its pull request is missing",
+    "pull_checks_missing": "checks of its pull request have not run yet",
+    "pull_checks_running": "checks of its pull request are running",
+    "pull_person": "its pull request waits for a named person",
+    "pull_held": "another merge condition of its pull request is not met",
+    "pull_undecided": "the hub has not decided on the merge of its pull request yet",
+    "pull_unread": "the hub does not know the state of its pull request",
+    "pull_hub_merge": "its pull request is ready, and the hub merges it by itself",
+}
+"""What the pull request furthest from its merge lacks, by the record's reason (`agent_hub.attention.derive`)."""
 RECORDS = {
     ("needs_decision", "question"): WAITS,
     ("needs_decision", "approval"): WAITS,
-    ("needs_decision", "merge"): "The session finished its turn; its pull request waits for the merge.",
+    ("needs_decision", "merge"): "The session finished its turn; its pull request waits for a person's merge.",
+    **{("done", reason): f"The session finished its turn; {words}." for reason, words in PULL_LACKS.items()},
     ("needs_decision", "quota_choice"): (
         "The session waits for model quota; a person may let it go on with DFX access (agent-platform task"
         " model-consent --task {task}), otherwise it goes on by itself when the quota is back."
@@ -928,8 +950,11 @@ def situation(answer: dict[str, Any]) -> str:
     said = None if state == "closed" else _record(row, answer.get("attention"))
     if said is not None:
         return said
-    if start_stuck(answer, datetime.now(UTC)):
+    now = datetime.now(UTC)
+    if start_stuck(answer, now):
         return f"The session's start is stuck: {REASONS['session_start_stuck']}"
+    if resume_stuck(answer, now):
+        return f"The session's resume is stuck: {REASONS['session_resume_stuck']}"
     return STATES.get(str(state), WORKS)
 
 
@@ -1004,8 +1029,14 @@ def _open(account: Account, args: argparse.Namespace, context: Context) -> dict[
 
 
 def _url(args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    """`window url` needs no account: it asks the hub nothing (module docstring)."""
-    return window_url(local_for(context.environ), args.link)
+    """`window url` opens no account itself: for a session's link it asks the hub nothing, for a screen's link the
+    process of its own signs the one connection the person's pass in the link opens (`screenlink.serve`)."""
+    if args.link == "-":
+        return screenlink.serve(context.home, context.read_stdin(screenlink.LINK_CHARS))
+    local = local_for(context.environ)
+    if args.link.startswith(screenlink.PREFIX):
+        return screenlink.start(local.program, context.home, args.link)
+    return window_url(local, args.link)
 
 
 def _log(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -1055,12 +1086,13 @@ def register(tree: Tree) -> None:
         group,
         "url",
         _url,
-        "open the window a link of the web's button names (dfx-agent://open?task=...&session=...) in Terminal",
+        "open what a link of the web's buttons names: a session's window (dfx-agent://open?task=...&session=...) in "
+        "Terminal, or the screen the person takes over (dfx-agent://screen?...) in Screen Sharing",
         common=False,
         example="agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'",
         words="tmuxknopf tmuxbutton link knopf button handler url " + WORDS,
     )
-    sub.add_argument("link", help="the link, exactly dfx-agent://open?task=<task_id>&session=<session_id>")
+    sub.add_argument("link", help="the link exactly as the web's button follows it (- reads a screen's link on stdin)")
     sub = tree.command(
         group,
         "log",

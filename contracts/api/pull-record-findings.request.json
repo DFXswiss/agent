@@ -2,9 +2,27 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pull-record-findings.request.json",
   "title": "GET /v1/orgs/{org}/records/{record}/findings request",
-  "description": "query parameters of GET /v1/orgs/{org}/records/{record}/findings (03-api.md section 4.20), a route only while the switch pull_records is on (contracts/changes/PULL-RECORDS-REVIEW.md), off it answers as an unknown route: none",
+  "description": "query parameters of GET /v1/orgs/{org}/records/{record}/findings (03-api.md section 4.20), a route only while the switch pull_records is on (contracts/changes/PULL-RECORDS-REVIEW.md), off it answers as an unknown route: limit the findings of the page, 1 to 50, 50 without it; after the next of the page before, the position of its last finding; order position (without it) or class, by class with the merge blockers first, then the to-dos and the hints, each by position (contracts/changes/pull-records-limits-totals.md)",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "after": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$",
+      "description": "query parameter text: the position of a finding (1-50)"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$",
+      "description": "query parameter text (1-50)"
+    },
+    "order": {
+      "type": "string",
+      "enum": [
+        "position",
+        "class"
+      ]
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

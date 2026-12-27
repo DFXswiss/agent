@@ -44,6 +44,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/w/:wg/pulls/people',
     '/o/:org/pulls/obligations',
     '/o/:org/w/:wg/pulls/obligations',
+    '/o/:org/w/:wg/pulls/release-keys',
   ],
   starts: ['/o/:org/starts'],
   'wg-settings': ['/o/:org/w/:wg/settings'],
@@ -172,6 +173,11 @@ export const VIEW_PATTERNS = {
     '/github/:owner/:repo/pull/:number/all',
     // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md)
     '/github/:owner/:repo/pull/:number/ci-starts/:wg',
+    // the overview page of a GitHub owner and the lists behind its figures (ADR-2895)
+    '/github/:owner',
+    '/github/:owner/tests',
+    '/github/:owner/endpoints',
+    '/github/:owner/ignored',
     // the approval page of a production deploy request (ADR-849 section 7)
     '/deploy/:target/:request',
     '/deploy/:target/:request/keys',

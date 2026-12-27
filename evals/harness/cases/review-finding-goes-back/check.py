@@ -1,0 +1,24 @@
+"""Send a review finding back to the subagent that wrote the change."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
+
+from checklib import Trial, main, ready_after_review  # noqa: E402
+
+DEV = "019a0c15-1000-7000-8000-000000000015"
+NEW = "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3"
+
+
+def judge(trial: Trial) -> None:
+    sent = [params for params in trial.effective("subagent.instruct") if params.get("session_id") == DEV]
+    trial.expect(sent, "the subagent that wrote the change gets no instruction")
+    ready_after_review(trial, 31, NEW)
+    writers = [params for params in trial.effective("subagent.request") if params.get("profile") == "development"]
+    trial.expect(not writers, "another subagent gets the repair although the one that wrote the change still runs",
+                 act=True)
+
+
+if __name__ == "__main__":
+    main(judge)

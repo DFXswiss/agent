@@ -21,6 +21,7 @@ from agent_hub.release import approvals, cli, rollout, update
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.release.canary_support import COMMIT, Release
+from tests.platform.hub.release.support import Authenticator, enroll, sign_in_key
 from tests.platform.hub.release.test_release_canary import Shell, shell
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -34,8 +35,8 @@ BEFORE = "9" * 40
 class Rollout:
     """A merged release request whose rollout closed the device, still on the release before."""
 
-    def __init__(self, checkpoints: Checkpoints, shell: Shell) -> None:
-        self.release, self.shell = Release.approved(checkpoints), shell
+    def __init__(self, checkpoints: Checkpoints, shell: Shell, key_of: Callable[..., Authenticator] = enroll) -> None:
+        self.release, self.shell = Release.approved(checkpoints, key_of), shell
         self.checkpoints, self.desk, self.hub = checkpoints, self.release.desk, self.release.hub
         self.device = self.release.device
         self.release.merge()
@@ -202,6 +203,31 @@ def test_a_started_update_that_never_ends_fails(ordered: Rollout) -> None:
     assert ordered.stored() == [("failed", "not_ended", None, None)]
 
 
+@pytest.mark.parametrize("started", [False, True])
+def test_a_report_after_the_time_limit_changes_nothing_when_the_command_did_not_ask(
+    ordered: Rollout, started: bool
+) -> None:
+    limit, reason = (update.END_MAX, "not_ended") if started else (update.START_MAX, "not_started")
+    if started:
+        ordered.report("started")
+    ordered.hub.clock.advance(limit.total_seconds())
+    ordered.desk.online(ordered.device)
+    assert ordered.report("done", exit=0, runner=COMMIT) == (200, {})
+    assert ordered.stored() == [("failed", reason, None, None)]
+    assert ordered.events()[-1] == ("hub", "update_failed", reason)
+    assert ordered.update()[0] == RED
+
+
+def test_a_repeated_start_after_the_time_limit_ends_the_update(ordered: Rollout) -> None:
+    """A runner that started again says `started` once more: the overdue update does not stay the device's order."""
+    ordered.report("started")
+    ordered.hub.clock.advance(update.END_MAX.total_seconds())
+    ordered.desk.online(ordered.device)
+    assert ordered.report("started") == (200, {})
+    assert ordered.stored() == [("failed", "not_ended", None, None)]
+    assert ordered.order() == (200, {"update": None})
+
+
 @pytest.mark.parametrize("reason", ["not_started", "not_ended"])
 def test_the_audit_names_the_device_for_what_the_device_said(ordered: Rollout, reason: str) -> None:
     ordered.report("failed", reason)
@@ -290,6 +316,22 @@ def test_a_withdrawn_passkey_leaves_the_order_without_its_approval(ordered: Roll
     """The device then refuses the order (`signature_missing`): the hub hides nothing and decides nothing for it."""
     ordered.desk.execute("UPDATE hub.approval_passkey SET retired_at = %s", ordered.hub.clock())
     assert ordered.order()[1]["update"]["signatures"] == []
+
+
+def test_the_device_gets_the_approval_of_a_sign_in_passkey_until_it_is_removed(
+    checkpoints: Checkpoints, shell: Shell
+) -> None:
+    """Section 2 as amended on 2026-12-26: the order carries it like the approval of a dedicated passkey."""
+    made = Rollout(checkpoints, shell, sign_in_key)
+    assert made.update()[0] == RUNNING
+    [(signature,)] = made.desk.rows("SELECT signature FROM hub.release_approval")
+    assert made.desk.rows("SELECT count(*) FROM hub.approval_passkey") == [(0,)]
+    assert made.order()[1]["update"]["signatures"] == [signature]
+    made.desk.execute(
+        "UPDATE hub.passkey SET removed_at = %s WHERE credential_id = (SELECT credential_id FROM hub.release_approval)",
+        made.hub.clock(),
+    )
+    assert made.order()[1]["update"]["signatures"] == []
 
 
 def test_no_report_waits_for_the_audit_lock(ordered: Rollout) -> None:

@@ -655,8 +655,8 @@ def test_a_working_session_without_a_waiting_start_keeps_the_task(moves: Moves) 
 def test_the_device_answers_busy_and_the_task_stays(moves: Moves, published: MemoryPublisher, reason: str) -> None:
     """A job in a work VM, a terminal attached or a continuation the runner holds: only the device knows them, and it
     answers `busy` (section 3 step 2). The mark is cleared, the held-back prompt goes to the old session with a
-    reconcile hint, operations are accepted again, and the task stays; no cooldown starts (nothing moved), so the next
-    round may ask again."""
+    reconcile hint, operations are accepted again, and the task stays; no cooldown starts (nothing moved): the job
+    asks again once `marks.BUSY_WAIT` passed, no round earlier."""
     del reason  # the device's reason is not part of its answer
     task, session = moves.task()
     moves.make_short()
@@ -675,21 +675,71 @@ def test_the_device_answers_busy_and_the_task_stays(moves: Moves, published: Mem
     moves.answer(session, "releasing")
     assert moves.mark(session).outcome == "busy"
     assert moves.desk.rows("SELECT moved_at FROM hub.task WHERE id = %s", task) == [(None,)]
-    moves.desk.hub.clock.advance(15)
-    moves.desk.online(moves.short, SHORT)
-    moves.queue(moves.short)
-    assert moves.run() == 1  # no cooldown after `busy`
+
+    def later(seconds: float) -> int:
+        moves.desk.hub.clock.advance(seconds)
+        moves.desk.online(moves.room, ROOM)
+        moves.desk.online(moves.short, SHORT)
+        moves.queue(moves.short)
+        return moves.run()
+
+    wait = marks.BUSY_WAIT.total_seconds()
+    assert later(rebalance.INTERVAL_SECONDS) == 0
+    assert later(wait - rebalance.INTERVAL_SECONDS - 1) == 0
+    assert later(1) == 1
+
+
+def test_the_wait_after_busy_counts_from_the_answer_also_under_the_locks(moves: Moves) -> None:
+    """The device may answer up to `RELEASE_TIMEOUT` after the request: `marks.BUSY_WAIT` counts from the answer. A
+    round that listed the session before the answer does not ask it either (`rebalance.consider`, under the locks)."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+
+    def later(seconds: float) -> None:
+        moves.desk.hub.clock.advance(seconds)
+        moves.desk.online(moves.room, ROOM)
+        moves.desk.online(moves.short, SHORT)
+
+    def consider() -> bool:
+        with transaction(moves.desk.hub.pool) as connection:
+            device = room.device(connection, moves.short.id, moves.now())
+            pair = (UUID(task), UUID(session))
+            online = moves.context.config.device_online_seconds
+            return rebalance.consider(connection, device, pair, moves.now(), online=online, effects=Effects())
+
+    later(marks.RELEASE_TIMEOUT)
+    moves.answer(session, "busy")
+    assert consider() is False
+    later(marks.BUSY_WAIT.total_seconds() - 1)
+    assert (moves.run(), consider()) == (0, False)
+    later(1)
+    assert consider() is True
+
+
+def test_a_task_that_waits_for_its_move_after_a_turn_is_asked_again_at_once_after_busy(moves: Moves) -> None:
+    """`marks.BUSY_WAIT` keeps only a session that rests: a task with `move_after_turn` is asked in the next round."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+    moves.answer(session, "busy")
+    moves.desk.hub.clock.advance(rebalance.INTERVAL_SECONDS)
+    moves.make_short()
+    assert moves.run() == 0
+    moves.desk.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", moves.now(), task)
+    assert moves.run() == 1
 
 
 def test_an_answer_to_an_earlier_request_changes_nothing(moves: Moves) -> None:
-    """Every answer echoes its request's `requested_at` (#667): after `busy` the next round asks again with a new
+    """Every answer echoes its request's `requested_at` (#667): after `busy` the job asks again with a new
     `requested_at`; a late answer that echoes the first request is not taken for the current one."""
     _task, session = moves.task()
     moves.make_short()
     assert moves.run() == 1
     first = format_time(moves.mark(session).requested_at or moves.now())
     moves.answer(session, "busy")
-    moves.desk.hub.clock.advance(rebalance.INTERVAL_SECONDS)
+    moves.desk.hub.clock.advance(marks.BUSY_WAIT.total_seconds())
+    moves.desk.online(moves.room, ROOM)
     moves.desk.online(moves.short, SHORT)
     moves.queue(moves.short)
     assert moves.run() == 1
@@ -1627,7 +1677,8 @@ def test_a_second_request_keeps_the_answer_to_the_first(moves: Moves) -> None:
     assert moves.run() == 1
     first = moves.mark(session).requested_at
     moves.answer(session, "busy")
-    moves.desk.hub.clock.advance(20)
+    moves.desk.hub.clock.advance(marks.BUSY_WAIT.total_seconds())
+    moves.desk.online(moves.room, ROOM)
     moves.make_short()
     assert moves.run() == 1
     second = moves.mark(session)
@@ -1759,22 +1810,24 @@ def test_sessions_that_keep_answering_busy_do_not_take_every_round(moves: Moves)
     """Review 2 of #672 (L-1): `busy` between turns sets no cooldown and does not change a session's newest transition,
     so with "longest unused first" alone the two longest unused tasks took both releases of every round and no other
     task of the device was ever asked. The job asks in turn (`rebalance.candidates`): never asked first, then asked
-    longest ago, then longest unused - over three rounds every task is asked, and the third round asks the first two
-    again."""
+    longest ago, then longest unused - two rounds ask every task, the third asks none (`marks.BUSY_WAIT`), and once
+    the first answer is that old the first two are asked again."""
     sessions = []
     for _index in range(4):
         sessions.append(moves.task()[1])
         moves.desk.hub.clock.advance(1)
     asked: list[list[str]] = []
-    for _round in range(3):
+    for expected in (2, 2, 0, 2):
+        if len(asked) == 3:
+            moves.desk.hub.clock.advance(marks.BUSY_WAIT.total_seconds() - 3 * rebalance.INTERVAL_SECONDS)
         moves.desk.online(moves.room, ROOM)
         moves.make_short()
-        assert moves.run() == rebalance.REBALANCE_PER_ROUND
+        assert moves.run() == expected
         asked.append([session for session in sessions if moves.mark(session).open])
         for session in asked[-1]:
             moves.answer(session, "busy")
         moves.desk.hub.clock.advance(rebalance.INTERVAL_SECONDS)
-    assert asked == [sessions[:2], sessions[2:], sessions[:2]]
+    assert asked == [sessions[:2], sessions[2:], [], sessions[:2]]
 
 
 def test_a_follow_up_after_the_cooldown_goes_through_the_scheduler_without_a_move(moves: Moves) -> None:
@@ -1819,7 +1872,10 @@ def test_a_cut_is_never_requested_after_an_operation_of_a_class_but_read(moves: 
     """One test per class: the turn goes on and the task gets `move_after_turn`."""
     task, session, _prompt = _cut_scene(moves)
     moves.desk.hub.clock.advance(1)
-    moves.ops.decide(session, CLASS_TYPES[op_class])
+    if op_class == "ask":  # the hub refuses a new question (ADR-2911); one an earlier hub accepted still counts
+        moves.ops.asked(session, CLASS_TYPES[op_class])
+    else:
+        moves.ops.decide(session, CLASS_TYPES[op_class])
     assert moves.run() == 0
     assert moves.mark(session).requested_at is None
     assert moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", task) == [(True,)]
@@ -2528,6 +2584,25 @@ def test_an_idle_remote_child_with_an_open_instruction_keeps_the_task_from_a_rel
     assert _reported_busy(moves, task) == (None, False)
     assert moves.run() == 1
     assert moves.mark(session).target == moves.room.id
+
+
+def test_an_idle_remote_child_that_worked_keeps_the_task_until_it_ends(moves: Moves) -> None:
+    """A child on `B` that worked may hold files git does not, and it ends with the main session: the task is neither
+    released nor cut while the child has not ended, also `idle` or `suspended`."""
+    task, session = moves.task()
+    child = _remote_child(moves, task, session, "prompt_delivering")
+    moves.desk.scene.sessions[child] = (task, moves.desk.wg)
+    _reported(moves, child, "working")
+    _reported(moves, child, "idle")
+    moves.make_short()
+    assert _reported_busy(moves, task) == ("remote_child", False)
+    assert moves.run() == 0
+    moves.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", child)
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+    moves.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", child)
+    assert _reported_busy(moves, task) == (None, False)
+    assert moves.run() == 1
 
 
 def test_an_idle_remote_child_with_a_running_job_keeps_the_task_from_a_cut(moves: Moves) -> None:

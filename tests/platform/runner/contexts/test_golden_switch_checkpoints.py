@@ -3,17 +3,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
 from psycopg.rows import dict_row
 
 from agent_runner.contexts import archive as archive_format
 from agent_runner.contexts import leaving, store, vm_retire
-from agent_runner.contexts.checkpoint import Checkpointer
+from agent_runner.contexts.checkpoint import MAX_ATTEMPTS, Checkpointer
 from agent_runner.contexts.restore import FALLBACK, RESTORED, STALE_TEXT, Restored, restored_line
-from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.prompts.resume import RESTART_LINE, Resumer
 
 from ..prompts.kit import run
@@ -127,6 +129,71 @@ def test_a_task_moves_only_with_a_complete_checkpoint_of_its_newest_work(rig: Ri
         await observe(ck, sid, state="idle", at=TS)
         assert await leaving.holds(env.context, session, fresh=False) is None
         assert await leaving.holds(SimpleNamespace(identity=None), session, fresh=True) is None
+        # under the decision's locks: a turn that ended since the checkpoint made a new one due, and nothing is exported
+        assert await leaving.kept(env.context, session) is None
+        exports = exported(ck)
+        await accept(env, sid)
+        await observe(ck, sid, state="idle", at=TS)
+        assert await leaving.kept(env.context, session) == "checkpoint_due"
+        assert exported(ck) == exports
+        assert await leaving.kept(SimpleNamespace(identity=None), session) is None
+
+    run(rig, body)
+
+
+def exported(ck: Any) -> int:
+    return len([name for name, _ in ck.guest.calls if name == "export_context"])
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_the_requests_of_the_hub_never_use_up_the_tries_of_a_failing_checkpoint(rig: Rig, fresh: bool) -> None:
+    """The hub may ask a session every few minutes for as long as its device is short: a checkpoint that failed keeps
+    its backoff, whoever asks (`leaving.holds`, for a cut as well: `fresh`), so it is not dropped after
+    `MAX_ATTEMPTS` requests; once its next try is due a request takes it as before."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        ck.guest.archives[sid] = archive()
+        session = await ck.pk.session(sid)
+        await accept(env, sid)
+        ck.guest.fail["export_context"] = GuestUnreachable("down")
+        await observe(ck, sid, state="idle", at=TS)
+        for _request in range(MAX_ATTEMPTS + 1):
+            assert await leaving.holds(env.context, session, fresh=fresh) == "checkpoint_due"
+        assert exported(ck) == 1
+        async with env.pool.connection() as conn:
+            cur = await conn.execute("SELECT attempts FROM runner.context_session WHERE session_id = %s", (sid,))
+            assert await cur.fetchone() == (1,)
+            await conn.execute(
+                "UPDATE runner.context_session SET next_at = %s WHERE session_id = %s", (ck.contexts.now(), sid)
+            )
+        del ck.guest.fail["export_context"]
+        assert await leaving.holds(env.context, session, fresh=fresh) is None
+        assert exported(ck) == 2
+
+    run(rig, body)
+
+
+def test_a_take_that_waited_for_a_failing_one_keeps_its_backoff(rig: Rig) -> None:
+    """Two takes of one request (the round and a request of the hub): the second finds the first failed and waits for
+    its next try. Only the flush of a VM that goes away tries it again at once."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        ck.guest.archives[sid] = archive()
+        await accept(env, sid)
+        ck.guest.fail["export_context"] = GuestUnreachable("down")
+        await observe(ck, sid, state="idle", at=TS)
+        async with env.pool.connection() as conn:
+            [due] = await store.due(conn, ck.contexts.now())
+        worker = Checkpointer(ck.contexts)
+        assert list(await asyncio.gather(worker.take(due), worker.take(due))) == ["postponed", "postponed"]
+        assert exported(ck) == 1
+        del ck.guest.fail["export_context"]
+        assert await worker.flush_vm((await ck.pk.vm()).id) == ["taken"]
+        assert exported(ck) == 2
 
     run(rig, body)
 

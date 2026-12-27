@@ -44,6 +44,7 @@ subscription for Fable. A reading without a week of Fable counts its 5 hours and
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Any, cast
@@ -108,13 +109,17 @@ def _reset(text: str) -> datetime:
     return parse_time(text)
 
 
+def _moment(resets: object) -> datetime:
+    """`_reset` of a reset text; anything else is refused by `parse_time` directly (it may be unhashable)."""
+    return _reset(resets) if isinstance(resets, str) else parse_time(resets)
+
+
 def _used_now(window: dict[str, Any], now: datetime) -> float:
     """The use of a window at `now`: 0 once its reset has passed."""
     resets, used = window["resets_at"], cast(float, window["used_percent"])
     if resets is None:
         return used
-    moment = _reset(resets) if isinstance(resets, str) else parse_time(resets)
-    return 0 if moment <= now else used
+    return 0 if _moment(resets) <= now else used
 
 
 def binding_window(windows: list[dict[str, Any]], now: datetime, *, fable: bool = False) -> dict[str, Any] | None:
@@ -150,7 +155,7 @@ def subscription_state(
         return now
     releases = [
         moment
-        for moment in (parse_time(window["resets_at"]) for window in used_up if window["resets_at"] is not None)
+        for moment in (_moment(window["resets_at"]) for window in used_up if window["resets_at"] is not None)
         if moment > now
     ]
     if limited and (until is None or until > now):
@@ -174,13 +179,19 @@ def subscription_usage(windows: list[dict[str, Any]], now: datetime, *, fable: b
 
 
 def own_usage(
-    connection: Connection, user: UUID, windows: list[dict[str, Any]], now: datetime, *, fable: bool = False
+    connection: Connection,
+    user: UUID,
+    windows: list[dict[str, Any]],
+    now: datetime,
+    *,
+    fable: bool = False,
+    held: Sequence[limits.Limit] | None = None,
 ) -> dict[str, Any]:
     """The same `state` (with `fable` `fable_state`) of the caller's own (primary) subscription, by the same rule
     (with its latest limit), over `windows`: those its reading in `GET /v1/me/subscriptions`
     shows (the newest measuring device's, `agent_hub.subscriptions.store`), so that its binding window and release
-    never come from a stale row of another device."""
-    release = own_release(connection, user, windows, now, fable=fable)
+    never come from a stale row of another device. `held`: as in `own_release`."""
+    release = own_release(connection, user, windows, now, fable=fable, held=held)
     return _usage(windows, release, now, fable)
 
 
@@ -193,6 +204,7 @@ def own_release(
     fable: bool = False,
     family: str | None = None,
     blocked: bool = True,
+    held: Sequence[limits.Limit] | None = None,
 ) -> datetime | None:
     """The release of the caller's own subscription by the rule of `subscription_state` with its latest limit (None
     while it is usable); `family` counts the week of that model family (ADR-641 section 6). The limit the hub keeps
@@ -200,13 +212,14 @@ def own_release(
     `401`/`403` that blocks it) counts like the one its measuring device reported: the later release of both.
     Without `blocked` a block of the record does not count: the release besides the block, which the decision and the
     model picker read next to the block itself (`agent_hub.models.access.own_step`, `own_refusal`) - "My
-    subscriptions" shows the block."""
+    subscriptions" shows the block. `held`: the limits that hold for `limits.own_key`, when the caller read them
+    already (`limits.active`)."""
     limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
     until = None if limit is None else limit[0]
     found = [subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)]
     key = limits.own_key(user)
-    held = limits.active(connection, [key], now).get(key, [])
-    central = limits.state([item for item in held if blocked or item.kind != limits.BLOCKED])
+    kept = limits.active(connection, [key], now).get(key, []) if held is None else held
+    central = limits.state([item for item in kept if blocked or item.kind != limits.BLOCKED])
     if central is not None:
         found.append(subscription_state(windows, now, limited=True, until=central.until, fable=fable, family=family))
     releases = [release for release in found if release is not None]

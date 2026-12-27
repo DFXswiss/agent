@@ -9,7 +9,10 @@ keeps its state. The mark is **open** until it is cleared: by the device's `busy
 unless a person asked to stop the session). While
 it is open and the device has not answered, the device state lists `release: {reason, within_s, cut,
 prompt_event_id?}` with the session (`listing`). A request starts no cooldown: only a move does (`task.moved_at`,
-written by `carry_over`), never `busy` or a timeout.
+written by `carry_over`), never `busy` or a timeout. A session that answered `busy` between its turns is left alone
+for a while all the same - `BUSY_WAIT` by the job on a short device, `MOVE_COOLDOWN` by the balancing step -, since what
+kept it (files git does not hold, a subagent's files, a terminal) seldom goes within a round and every request holds its
+prompts back and costs the device a checkpoint.
 
 **Held back** (`held`, `moving`): while the mark is open on a session that has not begun to end, and while the session
 is `stopping` with reason `device_short` and no person asked to stop it (`PERSON_STOP_SQL`), the hub routes new prompts
@@ -43,8 +46,9 @@ the next request of the session replaces. Every request, answer, cut and clearin
 **What keeps a task on its device** (sections 2 and 5, as far as the hub knows it): `bound_to_device` (a
 dedicated Mac, the main orchestrator's session; a device chosen by hand no longer binds, rule E-78) and `busy` (a
 subagent's turn runs, a child of the task on another device works, has a running job or a routed instruction not
-yet accepted - `remote_child_busy` -, an operation is `accepted` or `executing`, a mark is open). The device checks
-the rest when it decides (05-runner.md, ADR-631 section 3 step 2).
+yet accepted, or has not ended and worked there, so it may hold files git does not - `remote_child_busy` -, an
+operation is `accepted` or `executing`, a mark is open). The device checks the rest when it decides (05-runner.md,
+ADR-631 section 3 step 2).
 
 **The hub's pre-filter of a cut** (`cut_prompt`, section 6 step 2). It is not the guarantee of the bound: an operation
 is registered by a direct call while the transition to `working` reaches the hub through the device's outbox, so an
@@ -97,7 +101,11 @@ MOVE_COOLDOWN = prompts.MOVE_COOLDOWN
 `task.moved_at`, written with the audit row `task.moved` (`prompts.moved_row`) at the end of a released session -
 to the device its next session is placed on, or without one to the stored target - or, without both, by the next
 follow-up within this time that places the new main session elsewhere. A request answered `busy` or not answered
-starts no cooldown, and a task that waits for its move after a turn (`move_after_turn`) is asked without it."""
+starts no cooldown (`BUSY_WAIT`; the balancing step alone waits this long after a `busy`, `balance.IDLE_SQL`), and a
+task that waits for its move after a turn (`move_after_turn`) is asked without it."""
+BUSY_WAIT = timedelta(minutes=5)
+"""How long the job leaves a waiting session of a short device alone after its answer `busy` (`RESTS_SQL`): a prompt,
+the end of a turn with `move_after_turn` and a waiting work start ask without it."""
 RETRY_AFTER_SECONDS = 15
 """The `Retry-After` of a refused operation while its task moves (one round of the job)."""
 RECONCILE_HINT = "reconcile"
@@ -109,6 +117,9 @@ REFUSED = ("rejected", "denied")
 """Operation states refused before any effect (section 6 step 2)."""
 OPEN_SQL = "(s.release_requested_at IS NOT NULL AND s.release_closed_at IS NULL)"
 """SQL over `hub.session s`: the mark is open."""
+RESTS_SQL = "(s.release_outcome IS NOT DISTINCT FROM 'busy' AND s.release_closed_at > %s)"
+"""SQL over `hub.session s` (parameter: now less `BUSY_WAIT`): the session's newest request was answered `busy` since;
+the time counts from the answer, which clears the mark (`settle`), not from the request."""
 STOPPING_SHORT_SQL = f"(s.state = 'stopping' AND s.state_reason = '{REASON}')"
 """SQL over `hub.session s`: the device ends the session for a move."""
 PERSON_STOP_SQL = (
@@ -390,10 +401,14 @@ def remote_child_busy(connection: Connection, task_id: UUID | str) -> bool:
     """A child of the task on another device than the task's main session is listed in a state other than `idle`,
     `suspended` or final, or step 4 reports it busy (`remote_child_reported_busy`: an instruction neither accepted nor
     refused, a running job): the main device cannot see its turn, jobs or operations, so it keeps the task from a
-    release and from a cut (ADR-631 sections 2 and 5)."""
+    release and from a cut (ADR-631 sections 2 and 5). So does a child there that worked and has not ended, whatever
+    its state: it ends with the main session, and with it the files git does not hold - the main device answers
+    `busy` for such a child of its own (`subagent_files`, 05-runner.md section 6.7) and does not know this one."""
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = %s AND c.depth > 0"
-        " AND c.state NOT IN ('idle', 'suspended', 'stopped', 'failed') AND c.device_id IS DISTINCT FROM"
+        " AND c.state NOT IN ('stopped', 'failed') AND (c.state NOT IN ('idle', 'suspended')"
+        " OR EXISTS (SELECT 1 FROM hub.session_transition w WHERE w.session_id = c.id AND w.state = 'working'))"
+        " AND c.device_id IS DISTINCT FROM"
         " (SELECT m.device_id FROM hub.session m WHERE m.task_id = c.task_id AND m.depth = 0"
         " ORDER BY m.created_at DESC, m.id DESC LIMIT 1))",
         (task_id,),

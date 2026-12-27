@@ -4,13 +4,14 @@
 // passkey gesture), hands over and waits for the claim, then opens the orchestrator's task (Claude Code view); opening
 // the menu entry again opens the same task without a new pairing; a pause of the session keeps the orchestrator;
 // closing its task keeps it the same one, and the next opening reopens it; the task's profile `orchestrator` holds only
-// its read-only lookups (ADR-912), withholds the development types and can never be changed; a failed read offers "Try again". (The hub's refusal of a second one
+// its lookups, comments, issues and the labels and draft state of pull requests (ADR-2807), withholds the development
+// types and can never be changed; a failed read offers "Try again". (The hub's refusal of a second one
 // is tested in tests/platform/hub/agents/test_hosted.py and against the real hub in
 // tests/platform/tool/realhub/test_hosted_realhub.py: the page offers no way to create one.)
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { TestAgent } from '../helpers/agent.ts';
-import { orchestratorView, registerOrchestrator, walk } from '../helpers/director.ts';
+import { mainSession, orchestratorView, registerOrchestrator, walk } from '../helpers/director.ts';
 import { navigateInApp } from '../helpers/onboard.ts';
 import { freshUser, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -27,7 +28,8 @@ async function named(user: PageUser): Promise<Hosted | null> {
   return ((await user.request('GET', '/v1/me/orchestrator')) as { orchestrator: Hosted | null }).orchestrator;
 }
 
-/** The user's hosted orchestrator once its newest main session is not `skip` (null: any session). */
+/** The user's hosted orchestrator once its newest main session is not `skip` (null: any session) and has a device:
+ *  the hub places a session after its answer, and only a session's device reports its states. */
 async function withSession(
   user: PageUser,
   skip: string | null = null,
@@ -43,7 +45,9 @@ async function withSession(
       { timeout: 20_000 },
     )
     .toBe(true);
-  return found! as Hosted & { session: NonNullable<Hosted['session']> };
+  const hosted = found! as Hosted & { session: NonNullable<Hosted['session']> };
+  await mainSession(hosted.task_id);
+  return hosted;
 }
 
 /** The device registers the session's keys and passes the handover the page stored to the session, which claims. */
@@ -80,9 +84,11 @@ async function openClaudeCode(page: Page, timeout?: number): Promise<void> {
   await expect(page).toHaveURL(HOSTED_URL);
 }
 
-/** Sends `text` from the orchestrator's "Claude Code" input and waits until its protocol shows it. */
+/** Sends `text` from the orchestrator's "Claude Code" input and waits until its protocol shows it. The input is named
+ *  by its tab: the conversation of the page before holds one of the same name, stands a moment longer than the address
+ *  that already names the tab, and takes Enter as a new line. */
 async function prompt(page: Page, text: string): Promise<void> {
-  const field = page.getByTestId('chat.composer.prompt');
+  const field = page.getByTestId('terminal.input').getByTestId('chat.composer.prompt');
   await field.fill(text);
   const sent = page.waitForRequest(
     (request) => request.method() === 'POST' && /\/v1\/tasks\/[^/]+\/prompts$/.test(request.url()),
@@ -129,8 +135,8 @@ test('the menu entry always opens the same hosted orchestrator, created on first
   // the session's agent is one of Ada's orchestrators, acting with its own key
   expect((await agent.request('GET', `/v1/orgs/${ada.org}`)).status).toBe(200);
 
-  // it orchestrates and looks things up read only (ADR-912): the fixed profile holds exactly its lookups, no write, no
-  // work VM and not the right browser.input, and it never changes
+  // it orchestrates (ADR-2807): the fixed profile holds exactly its lookups, comments, issues and the labels and draft
+  // state of pull requests, no write of code, no work VM and not the right browser.input, and it never changes
   const task = (await user.request('GET', `/v1/tasks/${found.task_id}`)) as {
     task: { agent_profile: { name: string; operations: string[] } };
   };
@@ -139,6 +145,8 @@ test('the menu entry always opens the same hosted orchestrator, created on first
     'browser.close',
     'browser.open',
     'github.checkout',
+    'github.comment',
+    'github.create_issue',
     'github.get_checks',
     'github.get_issue',
     'github.get_job_logs',
@@ -148,6 +156,8 @@ test('the menu entry always opens the same hosted orchestrator, created on first
     'github.list_pull_requests',
     'github.list_repositories',
     'github.list_reviews',
+    'github.update_issue',
+    'github.update_pull_request',
   ]);
   for (const type of ['github.commit', 'github.push', 'test.run', 'workvm.request', 'browser.input', 'web.request']) {
     expect(task.task.agent_profile.operations).not.toContain(type);

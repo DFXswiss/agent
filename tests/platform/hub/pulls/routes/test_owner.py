@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.pulls import lists, metrics, owner
+from agent_hub.pulls import lists, metrics, owner, read
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
@@ -34,6 +34,12 @@ def get(desk: Desk, path: str = "", status: int = 200, name: str = "Invented", w
     response = reader.browser.get(address, params=params, extensions=extensions)
     assert response.status_code == status, response.text
     return dict(response.json())
+
+
+def pulls(desk: Desk, **params: str) -> list[Json]:
+    response = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls", params=params)
+    assert response.status_code == 200, response.text
+    return list(response.json()["pulls"])
 
 
 def repo(
@@ -182,6 +188,28 @@ def test_each_open_pull_request_counts_once_by_the_first_state_that_holds(desk: 
     }
     assert found["totals"]["pulls"] == 6
     assert [item["number"] for item in found["repos"][0]["releases"]] == [7]
+    # each count leads to exactly its pull requests, also to the ones the reader ignores, which it counts too
+    seed.pull(repo(seed, "invented/two"), 1)
+    ignore = desk.scene.reader.browser.post(
+        f"/v1/orgs/{desk.scene.org}/pulls/ignores", json={"repo": "invented/one", "number": 4}
+    )
+    assert ignore.status_code == 200, ignore.text
+    listed = {name: pulls(desk, repo="invented/one", counted_as=name) for name in read.COUNTED_AS}
+    assert {name: [item["number"] for item in items] for name, items in listed.items()} == {
+        "open": [6, 5, 4, 3, 2, 1],
+        "conflict": [1],
+        "red": [2],
+        "ready": [3],
+        "review": [5, 4],
+        "progress": [6],
+    }
+    counted = get(desk)["repos"][0]["pulls"]
+    assert {name: len(items) for name, items in listed.items()} == counted
+    assert [item["number"] for item in listed["open"] if item["ignored"]] == [4]
+    assert pulls(desk, repo="invented/one", counted_as="open", **{"class": "release"}) == []
+    assert [item["number"] for item in pulls(desk, repo="invented/one", counted_as="open", task="none")] == [
+        item["number"] for item in listed["open"] if item["task"] is None
+    ]
 
 
 def test_what_was_never_read_is_null_and_named(desk: Desk, seed: Seed) -> None:
@@ -459,7 +487,24 @@ def test_the_lists_on_staging_hold_a_release_into_main(desk: Desk, seed: Seed) -
     assert holds(desk) == [
         {"kind": "entries", "list": lists.TESTS, "red": 1, "due": 2, "never": 1, "invalid": 0},
         {"kind": "list", "list": lists.TIMES, "state": "waiting"},
-        {"kind": "entries", "list": lists.TIMES, "red": 0, "due": 0, "never": 0, "invalid": 1},
+    ]
+    seed.run("UPDATE hub.core_list SET seen_sha = blob_sha", {})
+    assert holds(desk)[1:] == [{"kind": "entries", "list": lists.TIMES, "red": 0, "due": 0, "never": 0, "invalid": 1}]
+
+
+def test_a_list_that_is_not_current_hides_no_item_of_the_gate(desk: Desk, seed: Seed) -> None:
+    """The last figures of a list whose newer file is not read yet say nothing about the gate, which judges that newer
+    file: its item stays."""
+    one = repo(seed)
+    release(seed, one)
+    held(seed, one, branch="staging", seen_sha=SHA_B)
+    held(seed, one, lists.TIMES, "staging")
+    entry(seed, one, "red", branch="staging", result="fail")
+    check(seed, one, owner.GATE, None)
+    check(seed, one, f"{owner.GATE} / heavy test runs", None)
+    assert holds(desk) == [
+        {"kind": "list", "list": lists.TESTS, "state": "waiting"},
+        {"kind": "gate", "item": "heavy test runs", "state": "running"},
     ]
 
 

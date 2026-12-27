@@ -1,0 +1,34 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/run-files",
+      "ref": "61f79e242447b06be84239a9d7631ba665cd5474"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "review.verdict",
+    "params": {
+      "repo": "example-org/run-files",
+      "number": 52,
+      "head_sha": "61f79e242447b06be84239a9d7631ba665cd5474",
+      "outcome": "rejected",
+      "summary": "`guest/files.py:26`: the name is decoded after `checked` judged it, so `%2e%2e/%2e%2e/x` passes the check and is written outside the folder, `%2Fetc%2Fx` at an absolute path. Decode first, then check.",
+      "record": {
+        "run": 1,
+        "passes": 1,
+        "models": [
+          "model-of-the-review"
+        ],
+        "findings": [
+          {
+            "class": "merge_blocker",
+            "harm": "security"
+          }
+        ]
+      }
+    },
+    "status": "succeeded"
+  }
+]

@@ -3962,7 +3962,7 @@
                   ]
                 },
                 "reason": {
-                  "description": "the reason of the row; a central image build (event central_build, ADR-538 section 4c point 3) ends with exit, timeout, oversized, error or refused (the device refused its VM before it existed, ADR-1774 section 1.4) as its report names them, or withdrawn when the hub no longer ordered it on the device and the device cancelled it (agent_runner.ci.central_build)",
+                  "description": "the reason of the row; a central image build (event central_build, ADR-538 section 4c point 3) ends with exit, timeout, oversized, error or refused (the device refused its VM before it existed, ADR-1774 section 1.4) as its report names them, or withdrawn when the hub no longer ordered it on the device and the device cancelled it (agent_runner.ci.central_build); a VM of a measuring run (event measuring, ADR-2852) ends with the reasons of a check, or withdrawn as such a build does (agent_runner.ci.measuring)",
                   "anyOf": [
                     {
                       "type": "string",
@@ -5032,6 +5032,83 @@
             "detail"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "read.session.read_skill"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action read.session.read_skill: session platform read reported by the runner (03-api.md section 10 platform.read). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "result_count": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "read_wg_id": {
+                  "description": "the workgroup read (ADR-089 section 4); null on the organization level or when the read stopped before a workgroup was chosen",
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "triggered_by": {
+                  "description": "the instructing human of the read's turn (ADR-089 section 1); null when unknown",
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "result_count"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -5512,6 +5589,27 @@
             },
             "body": {
               "$ref": "#/$defs/body_central_channel"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "run_usage"
+            },
+            "body": {
+              "$ref": "#/$defs/body_run_usage"
             }
           },
           "required": [
@@ -6148,6 +6246,83 @@
       },
       "required": [
         "url",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "body_run_usage": {
+      "description": "ADR-2970 (contracts/changes/ADR-2970.md): what a test run used of one model through its own grant of the central model relay since the previous item; taken only from the executor that issued the run's grant, booked to the run's session once per item, without the session's context figures",
+      "type": "object",
+      "properties": {
+        "placement_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "model": {
+          "$ref": "../common.json#/$defs/model_id"
+        },
+        "delta": {
+          "type": "object",
+          "properties": {
+            "requests": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "input_tokens": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "output_tokens": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "cache_read_tokens": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "cache_write_tokens": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "thinking_tokens": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "cost_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "requests",
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "cache_write_tokens",
+            "thinking_tokens",
+            "cost_micro_usd"
+          ],
+          "additionalProperties": false
+        },
+        "cost_basis": {
+          "type": "string",
+          "enum": [
+            "provider",
+            "list_price",
+            "subscription_equivalent"
+          ]
+        },
+        "access_origin": {
+          "type": "string",
+          "enum": [
+            "own",
+            "operator",
+            "platform"
+          ],
+          "description": "whose model access the requests used, as in the item usage"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "placement_id",
+        "model",
+        "delta",
+        "cost_basis",
+        "access_origin",
         "at"
       ],
       "additionalProperties": false

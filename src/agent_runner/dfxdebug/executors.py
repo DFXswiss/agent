@@ -153,7 +153,10 @@ async def debug(ctx: OperationContext) -> dict[str, Any]:
         await _audit(ctx, sign_in, int(result["rows_total"]), "ok")
         return result
     await _audit(ctx, sign_in, 0, outcome)
-    raise failed
+    try:
+        raise failed
+    finally:  # no cycle with its traceback (`GitHubClient._ask`)
+        del failed
 
 
 EXECUTORS: dict[str, Callable[..., Any]] = {"dfx.debug": debug}

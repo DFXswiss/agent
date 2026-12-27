@@ -17,7 +17,8 @@ never stop, suspend, read or report it.
   device state); then it counts as handed over and the result is `{session_id, instruction_id}` - once. When the
   child's device refuses it (step `refused` with its code, listed in `remote_children[].refused`), the operation fails
   with that code and the text of a refusal of a local child (`REFUSED` of `texts`, shared with `turns`); a child that
-  ended meanwhile fails it `not_found`.
+  ended meanwhile fails it `not_found`. After a restart of the daemon it goes on in the same way (`resumed`), once the
+  first device state arrived.
 - `subagent.stop` (`stop`): routed the same way; the hub stops the child; the result is `{session_id, state}` once the
   hub lists it `stopping` or ended.
 - The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended (`stopped`: the
@@ -618,8 +619,11 @@ class Remote:
     def line(self, text: str) -> None:
         self.c.line(f"remote {text}")
 
-    def _require_move(self) -> None:
-        """An instruction or stop of a parent here to its child elsewhere needs a hub that takes `child_prompt`."""
+    async def _require_move(self) -> None:
+        """An instruction or stop of a parent here to its child elsewhere needs a hub that takes `child_prompt`. A
+        daemon that just started has no device state yet and cannot tell: it waits for the first one (PR 3021)."""
+        while self.env.desired is None:
+            await self.c.sleep(self.wait_s)
         if not moving(self.env.desired):
             raise OperationFailed("upstream_error", message=NO_MOVE)
 
@@ -685,10 +689,19 @@ class Remote:
         return found
 
     async def instruct(self, ctx: OperationContext, child: RemoteChild, prompt: str) -> dict[str, Any]:
-        """`subagent.instruct` of a remote child (module docstring); `prompt` travels in the operation's params."""
+        """`subagent.instruct` of a remote child (module docstring); `prompt` travels in the operation's params. One
+        recorded before a restart of the daemon (`resumed`) passed the check of its child then: the hub's listing
+        answers it, also for a child that ended since, and the hub keeps a repeated step `routed` once (PR 3021)."""
         op = ctx.operation
-        self._own(child, ctx.session)
-        self._require_move()
+        recorded = None
+        if ctx.resumed:
+            async with store_session(self.env.db) as conn:
+                recorded = await instructions.get(conn, op.id)
+        if recorded is not None and recorded.delivered_at is not None:
+            return {"session_id": child.session_id, "instruction_id": op.id}
+        if recorded is None:
+            self._own(child, ctx.session)
+        await self._require_move()
         async with self.env.transaction() as conn:
             await instructions.add(
                 conn,
@@ -721,7 +734,7 @@ class Remote:
             return {"session_id": child.session_id, "state": child.state}
         if child.parent_id != ctx.session.id or child.task_id != ctx.session.task_id:
             raise OperationFailed("not_found", message=NOT_CHILD)
-        self._require_move()
+        await self._require_move()
         await self._route(ctx.operation.id, child.session_id, ROUTED)
         while (found := await self._current(child.session_id)).state not in ENDING:
             await self.c.sleep(self.wait_s)
@@ -1065,9 +1078,10 @@ class Remote:
     async def _params(
         self, item: Desired, prompt: ChildPrompt, *, parent_id: str, first: str | None = None
     ) -> dict[str, Any] | None:
-        """`params` of a listed instruction; one this device does not hold is fetched once as exactly the named event
-        (`ref` its operation) when it lies at or below the position this device began the workgroup's scope at
-        (ADR-538 section 6a: it loaded no history; `inbox.pull.Inbox.fetch`, nothing for a scope pulled from its start).
+        """`params` of a listed instruction; one this device does not hold is fetched as exactly the named event (`ref`
+        its operation, `inbox.pull.Inbox.fetch`): at or below the position this device began the workgroup's scope at
+        (ADR-538 section 6a: it loaded no history), and above its cursor, so no child waits for the events of other
+        sessions before its request.
         A fetch that fails is said (`params_fetch_failed`); the wait of `_late` bounds it as before."""
         from agent_runner.inbox.pull import FetchFailed, inbox_for  # noqa: PLC0415 - the inbox discovers this area
 
@@ -1082,12 +1096,12 @@ class Remote:
         if found is not None or inbox is None:
             return found
         try:
-            fetched = await inbox.fetch(item.wg_id, ("operation.params",), ref=prompt.operation_id)
+            await inbox.fetch(item.wg_id, ("operation.params",), ref=prompt.operation_id, ahead=True)
         except FetchFailed as exc:
             self.line(f"params_fetch_failed child_session_id={item.session_id} operation_id={prompt.operation_id}"
                       f" error={exc}")  # fmt: skip
             return None
-        return await stored() if fetched else None
+        return await stored()
 
     async def _overdue(self, item: Desired) -> None:
         """A listed child whose request this device cannot take (not arrived, or not its parent's): after

@@ -89,6 +89,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.db import kept
 from agent_hub.device import runner_version
 from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
@@ -145,6 +146,12 @@ class Release:
         return sorted({*self.named, *self.pooled})
 
 
+def released_read(orgs: Sequence[str], platform: PlatformState | None) -> kept.Read:
+    """The read of `released_in` for `orgs` in a transaction without JIT compilation."""
+    pooled = platform is not None and any(platform.operator_subscribed(org) for org in orgs)
+    return kept.Read(RELEASED, {"orgs": sorted(set(orgs)), "pooled": pooled})
+
+
 def released_in(
     connection: Connection,
     orgs: Sequence[str],
@@ -171,9 +178,9 @@ def released_in(
     granted = [] if platform is None else [org for org in asked if platform.operator_subscribed(org)]
     if private is not None and any(org != private for org in asked):
         return _released_bounded(connection, asked, granted, platform, private)
-    params = {"orgs": asked, "pooled": bool(granted)}
     if jit_off:
-        return _releases(connection.execute(RELEASED, params).fetchall(), granted, platform)
+        return _releases(kept.rows(connection, released_read(asked, platform)), granted, platform)
+    params = {"orgs": asked, "pooled": bool(granted)}
     with connection.transaction():
         # no JIT: compiling costs more than this read takes, as `agent_hub.monitoring.capacity._no_jit` does it;
         # importing that module here closes an import cycle (its imports reach `agent_hub.notifications.rules`, whose
@@ -275,12 +282,15 @@ class Shared:
         return str(self.owner) if self.orgs else None
 
 
-def usable_by(connection: Connection, user: UUID, platform: PlatformState | None) -> list[Shared]:
-    """The subscriptions of other owners the caller's sessions may use, every one (module docstring)."""
+def usable_by(
+    connection: Connection, user: UUID, platform: PlatformState | None, *, jit_off: bool = False
+) -> list[Shared]:
+    """The subscriptions of other owners the caller's sessions may use, every one (module docstring); `jit_off` as in
+    `released_in`."""
     orgs = [str(org.id) for org in member_orgs(connection, user)]
     found = [
         Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled)
-        for release in released_in(connection, orgs, platform)
+        for release in released_in(connection, orgs, platform, jit_off=jit_off)
         if release.owner != user
     ]
     # the organization's subscription login of a further program's family (ADR-1882 as amended on 2026-12-23): held,

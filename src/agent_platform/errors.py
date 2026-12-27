@@ -239,14 +239,14 @@ NEXT: dict[str, str] = {
         "could hold the request; `request_ambiguous`: more than one target holds the same request text; sign on "
         "the approval page of the "
         "right target; `release_request`: a "
-        "release of DFXswiss/agent is approved with an approval passkey on the pull request's page, see "
+        "release of DFXswiss/agent is approved with a passkey on the pull request's page, see "
         "`agent-platform release request`; `target_retired`: the "
         "target was retired meanwhile and takes no signature; `key_signed`: this "
         "key "
         "signed it already, a second signature needs another key; `proposal_signature_invalid`, "
         "`request_invalid`, `target_mismatch`, `entry_invalid`: the proposal does "
         "not pass the checks of the approval page, do not sign it and tell the target's operators; "
-        "`key_type_unsupported`: sign with an Ed25519 key (or with an approval passkey in the web client); "
+        "`key_type_unsupported`: sign with an Ed25519 key (or with a passkey in the web client); "
         "`not_confirmed`: you did not confirm; `no_terminal`: the confirmation is read only from a terminal, so the "
         "person who holds the key runs the command there (a session or script never signs); `signature_invalid`: "
         "the signature `ssh-keygen` made does not verify with the key of `--key`."
@@ -369,6 +369,35 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
         "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
     ),
+    ("hub_refused", "claim_held"): (
+        "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "
+        "claim expired (`agent-platform mission claim take`), or let the holder hand them over."
+    ),
+    ("hub_refused", "claim_not_held"): (
+        "Nobody holds the claim on the passes any more, so there is nothing to renew, hand over or release: take it "
+        "with `agent-platform mission claim take --as <name>`."
+    ),
+    ("hub_refused", "led_by_other"): (
+        "Another orchestrator of your user (`holder`) leads this until `until`: leave it alone and only report it. It "
+        "is free after a handover, its end or its expiry (`agent-platform mission lead list`); `mission lead ... "
+        "--force` only on your user's word."
+    ),
+    ("hub_refused", "lead_not_held"): (
+        "Nobody leads this any more, so there is nothing to hand over or end; lead it with `agent-platform mission "
+        "lead set --as <name>`."
+    ),
+    ("hub_refused", "lead_name_missing"): (
+        "Name this session: `--as <name>` (or AGENT_PLATFORM_LEAD), so your user's other orchestrators see who holds "
+        "it."
+    ),
+    ("hub_refused", "no_orchestrator"): (
+        "Your user has no hosted orchestrator, so there are no passes to pause or resume. Your user starts one on the "
+        "page Orchestrator."
+    ),
+    ("invalid_argument", "lead_name_invalid"): (
+        "The name of `--as` or AGENT_PLATFORM_LEAD is a lower-case word of at most 32 letters, digits and dashes, and "
+        "never `hosted`, the hosted orchestrator's."
+    ),
     ("hub_refused", "first_program_full"): (
         "The new owner already holds the most further subscriptions of the first agent program; nothing was stored. "
         "Remove one (`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
@@ -437,8 +466,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The provider's token address could not be reached; check the network and `--token-url`, then sign in again."
     ),
     ("invalid_argument", "link_invalid"): (
-        'The handler takes only the links of the button "tmux starten", exactly '
-        "`dfx-agent://open?task=<task_id>&session=<session_id>`; nothing else is opened."
+        'The handler takes only the links of the web\'s buttons: "tmux starten", exactly '
+        '`dfx-agent://open?task=<task_id>&session=<session_id>`, and "Bildschirm übernehmen" '
+        "(`dfx-agent://screen?...`); nothing else is opened."
+    ),
+    ("invalid_argument", "screen_not_opened"): (
+        "The screen was not opened: the link works once and for one minute, and the hub, the session's device and a "
+        'VNC viewer (Screen Sharing on a Mac) must answer. The person presses "Bildschirm übernehmen" on the '
+        "session's page again."
     ),
     ("invalid_argument", "session_not_in_task"): (
         "The session is not one of this task's: `agent-platform task show --task <task_id>` lists its sessions."
@@ -467,6 +502,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--tz` names no time zone the query language takes: give `UTC` or the name of a region's zone as the zone "
         "database lists it today, such as `--tz Europe/Zurich` or `--tz Asia/Kolkata` - not an old name "
         "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
+    ),
+    ("hub_refused", "summary_waiting"): (
+        "The hub has not made the figures of the subscriptions within a minute; none are printed. Run the command "
+        "again shortly."
     ),
     ("hub_refused", "course_changing"): (
         "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "
@@ -534,6 +573,29 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The personal rules come as Markdown on stdin: at least one character that is not white space, at most 20000 "
         "characters, no NUL character (`agent-platform rules set < rules.md`)."
     ),
+    ("invalid_argument", "mission_invalid"): (
+        "The content does not fit the document. `mission`: 1-20000 characters; `state`: 1-40000 characters; "
+        "`repositories`: at most 200 `owner/name`, one per line, each once; `instructions`: at most 100, a JSON list "
+        'of {"text": 1-4000 characters, "date": "YYYY-MM-DD"} as `agent-platform mission show --doc instructions` '
+        "prints it. No text is only white space or holds a NUL character."
+    ),
+    ("invalid_argument", "mission_size"): (
+        "The document is larger than one record holds (`max_bytes`, UTF-8): shorten it, for example by the points of "
+        "the state that are done."
+    ),
+    ("invalid_argument", "mission_base_missing"): (
+        "The document is stored already (`version`, `record`): read it (`agent-platform mission show --doc <doc>`), "
+        "carry your change over and name what you read with `--base-version` and `--base-record`."
+    ),
+    ("invalid_argument", "mission_base_stale"): (
+        "Another orchestrator or the user wrote the document meanwhile, or deleted it and created it again (`version` "
+        "and `record` are the present ones; 0: nothing is stored), and nothing was changed: read it again "
+        "(`agent-platform mission show --doc <doc>`), carry your change over and name what you read with "
+        "`--base-version` and `--base-record`."
+    ),
+    ("invalid_argument", "mission_file"): (
+        "`--file` is no readable UTF-8 text file: name another one, or give the content on stdin with `--text -`."
+    ),
     ("invalid_argument", "period_invalid"): (
         "The period of an analysis is `--days` (1-92) or `--since`, with an optional `--until`: ISO-8601 times with a "
         "time zone, `since` before `until`, at most 92 days."
@@ -547,9 +609,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "command again."
     ),
     ("invalid_argument", "human_only"): (
-        'A check for humans is done by a person: the user clicks into the picture in the web ("Meine Abos") or takes '
-        "the screen over with `agent-platform vnc`, both with this tool signed in as the user; an agent may only give "
-        "the automation up (`subscriptions check --relay`)."
+        "Only a person does this, and this tool acts with an identity of its own. A login's check for humans: the user "
+        'clicks into the picture in the web ("Meine Abos"); an agent may only give the automation up (`subscriptions '
+        "check --relay`). The screen of a platform browser: `agent-platform vnc --session <session_id>` opens its "
+        'page, where the user presses "Bildschirm übernehmen".'
     ),
     ("invalid_argument", "owner_only"): (
         "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "
@@ -580,6 +643,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "kas_org_missing"): (
         "The KAS login belongs to an organization, and you are in no team organization: name one with `--org "
         "<org_id>` (`agent-platform org list`)."
+    ),
+    ("invalid_argument", "kas_org_unconfirmed"): (
+        "Without `--org` the KAS login belongs only to a team organization you joined yourself, and you are in none: "
+        "an admin added you, or an agent of yours that was replaced since joined it for you. Nothing was changed. Ask "
+        "the person which organization the KAS login belongs to, then name it with `--org <org_id>` (`agent-platform "
+        "org list`)."
     ),
     ("invalid_argument", "kas_not_admin"): (
         "Only an active admin of the organization moves a KAS login there, and you are none, so nothing was moved. "
@@ -620,8 +689,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "organization's with this version of the tool (`agent-platform credentials set-kas --login <login> --org "
         "<org_id>`, password on stdin) and move an own one with `agent-platform credentials move-kas --org <org_id>`."
     ),
+    ("hub_refused", "orchestrator_only"): (
+        "The shared mission belongs to the user's orchestrators: the hub gives it to the user, to the user's own "
+        "agents and to the user's hosted orchestrator, never to the session of a task. Work on with the instruction "
+        "of your task."
+    ),
     ("hub_refused", "human_only"): (
-        "The organization's KAS login stays with the person: the hub never gives it to a session, nor rotates an "
+        "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
+        "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
         "organization that holds it for one, and shows its password only to the person's own identity, never to an "
         "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
         "credentials reveal-kas --org <org_id>`)."
@@ -711,8 +786,22 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "certification or its key): nothing was sealed or sent; run the command again later and tell the operator."
     ),
     ("hub_refused", "hub_outdated"): (
-        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
-        "nothing was changed. Run the command again once the platform is updated."
+        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455, or "
+        "the unique name of an organization); nothing was changed. Run the command again once the platform is updated."
+    ),
+    ("invalid_argument", "unique_name_invalid"): (
+        "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "
+        "hyphens, no hyphen at either end, and is never an ID: choose another one with `agent-platform org unique-name "
+        "--org <org_id> --set <name>`."
+    ),
+    ("hub_refused", "name_taken"): (
+        "This unique name belongs to another organization or belonged to one, whose old links keep it for ever; "
+        "nothing was changed. Choose another one with `agent-platform org unique-name --org <org_id> --set <name>`."
+    ),
+    ("hub_refused", "names_limit"): (
+        "The organization has had 20 different unique names, the most over time, since links with each of them keep "
+        "working; nothing was changed. Set one of its former names again (`former_names` of `agent-platform org "
+        "unique-name --org <org_id>`) or keep the present one."
     ),
     ("hub_refused", "work_management_off"): (
         "Work management is switched off on this hub (workflows, issue types, boards, sprints, the timeline, the "

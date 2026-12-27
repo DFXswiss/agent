@@ -28,10 +28,10 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    `workspace_dirty`, push first); anything else is `workspace_dirty` naming up to 20 paths. Where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), a `chmod` not committed yet is a change as well: against the head a
    file whose mode differs from the head's, against the remembered state its digest, which then names the execute bits
-   (`merge_prep.digest`). The message tells the session to commit and push, and to discard only after the person
-   agreed (`human.approval` with the reason `reserved_approval`, ADR-084, KOR-48: deleting uncommitted work is a
-   person's decision, ADR-2194). The data notes whether the guest keeps file modes (`modes`, as for
-   `github.checkout`).
+   (`merge_prep.digest`). The message tells the session to commit and push, and to discard only after the
+   person of an open step for it (`person.request` with the reason `reserved_approval`) approved it on the step's
+   whiteboard (ADR-084, KOR-48: deleting uncommitted work is a person's decision, ADR-2911). The data notes
+   whether the guest keeps file modes (`modes`, as for `github.checkout`).
 
 A failure of one of the four requests of steps 1 and 2 (the repository, the pull request, the base tip, the compare),
 including the checks of the shape of its answer, names that request and GitHub's answer instead of the general
@@ -51,13 +51,15 @@ trees of the merge base, the head and the base tip (`GET /git/trees/{sha}?recurs
 `commit_listing`; a truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
 the result needs - every regular file of the result outside protected names, and the three versions of every file
 changed on both sides - come first from the pre-check's export of the workspace (kept in the operation's scratch
-directory, already checked against the manifest), then, while more than `BLOB_READS_CHEAP` are missing, from the
-base's tarball and the head's (`archives.plain`, one request each; each archive at most 512 MiB, read as untrusted
-through `tarsafe`), **each member
-checked against its blob SHA**; the rest is read with `GET /git/blobs/{sha}`, up to `BLOB_PARALLEL` at once, and
-checked as well (at most `MAX_BLOB_READS`, else `size_exceeded`). Contents are stored once per blob SHA in the scratch
+directory, already checked against the manifest), then from one Git fetch of the missing blobs, which GitHub does not
+count (`objects.fetch`, rows R-103 and R-104 of the request inventory), and, when that brings too few, while more than
+`BLOB_READS_CHEAP` are missing, from the base's tarball and the head's (`archives.plain`, one request each; each
+archive at most 512 MiB, read as untrusted through `tarsafe`), **each member checked against its blob SHA**; the rest
+is read with `GET /git/blobs/{sha}`, up to `BLOB_PARALLEL` at once, and checked as well (at most `MAX_BLOB_READS`,
+else `size_exceeded`). Contents are stored once per blob SHA in the scratch
 directory; a content GitHub sent once is never asked again (`quota.ResponseCache`). Files changed
-on both sides: `merge3.merge_text` for text (clean -> the merged version; conflict -> the version with markers,
+on both sides: `merge_lists.merge_text` for text (clean, or a generated list whose rows decide the conflict of its
+lines, ADR-3037 -> the merged version; conflict -> the version with markers,
 `content`, or for a protected name the head's version, `protected`), the head's version for anything else (`binary`,
 `protected` for a protected name). The merged regular files without protected names are written as one plain tar
 (files `0600`, `0700` for a merged mode `100755` - HOT-62 -, directories `0700`) and imported into
@@ -66,10 +68,10 @@ on both sides: `merge3.merge_text` for text (clean -> the merged version; confli
 Then the preparation is stored (`merge_prep.save`): every path whose result differs from the head, every conflict, the
 head's and base's entries of the conflicts without markers and the marker-like lines the head's and base's versions of
 every `content` conflict already contain; and the digest of the imported files. A protected text merged at blob level is
-uploaded as a blob (`POST /git/blobs` where the merge commit is written - the fork for a fork's head; the merge commit
-refers to it, the workspace never holds it). Result `{repo,
-number, branch, base, head_sha, base_sha, merge_base_sha, up_to_date, conflicts (at most 1 000, by path),
-conflicts_total, dir, files, bytes}`.
+uploaded where the merge commit is written - the fork for a fork's head - with one push over the Git protocol
+(`gitsend.held`; `POST /git/blobs` when GitHub takes none): the merge commit refers to it, the workspace never holds
+it. Result `{repo, number, branch, base, head_sha, base_sha, merge_base_sha, up_to_date, conflicts (at most 1 000, by
+path), conflicts_total, dir, files, bytes}`.
 """
 
 from __future__ import annotations
@@ -96,10 +98,14 @@ from agent_runner.github import (
     artefacts,
     checkout,
     fork,
+    gitdata,
     gitobj,
+    gitsend,
     identity,
     merge3,
+    merge_lists,
     merge_prep,
+    objects,
     ops,
     pullbatch,
     reach,
@@ -152,12 +158,13 @@ NO_HISTORY = "The head and the base of the pull request have no common history."
 MISSING_BASE = "The base branch of the pull request does not exist."
 TOO_MANY_BLOBS = "The merge needs more single file reads than allowed."
 TREE_TOO_LARGE = "A tree of the merge is too large to list."
-LISTING_QUERY = {"recursive": "1"}
-"""The query of a recursive listing of a commit's tree (`commit_listing`), also of the one `github.commit` keeps of its
-own commit (`commit.own_listing`)."""
+LISTING_QUERY = gitdata.LISTING_QUERY
+"""The query of GitHub's recursive listing of a commit's tree (`commit_listing`)."""
 WHAT_TO_DO = (
-    " Commit and push them first, then call github.merge_base again. Call it with discard: true only after the person"
-    " agreed to drop them: ask with human.approval and the reason reserved_approval (ADR-084, ADR-2194)."
+    " Commit and push them first, then call github.merge_base again. Call it with discard: true, which drops them for"
+    " good, only after the person of an open step for it (person.request, reason reserved_approval) approved it on the"
+    " step's whiteboard in an entry never edited (updated_at equals created_at); a closed step alone is no approval"
+    " (ADR-2911)."
 )
 UNPUSHED = "The workspace holds a commit that is not pushed yet: push it first."
 Files = dict[str, tuple[str, str]]
@@ -290,16 +297,24 @@ async def _tip(github: GitHubClient, repo: str, branch: str) -> str:
     batched = await pullbatch.ref(github, repo, branch)
     if batched is not None:
         return batched
-    try:
-        answer = await github.request("GET", _ref_path(repo, branch))
-    except GitHubError as error:
-        if error.kind == "not_found":
-            raise CheckFailed("not_found", message=MISSING_BASE) from None
-        raise
-    return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE)
+    found = await gitdata.tip(github, repo, branch)
+    if found is None:
+        raise CheckFailed("not_found", message=MISSING_BASE)
+    return found
 
 
 async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> str:
+    """The merge base of two commits, from the commit graph (`gitdata.merge_base`), else from GitHub's comparison."""
+    try:
+        found = await gitdata.merge_base(github, repo, base, head)
+    except gitdata.Unavailable:
+        return await _compared(github, repo, base, head)
+    if found is None:
+        raise CheckFailed("merge_unsupported", message=NO_HISTORY)
+    return found
+
+
+async def _compared(github: GitHubClient, repo: str, base: str, head: str) -> str:
     try:
         answer = await github.request("GET", f"/repos/{repo}/compare/{base}...{head}")
     except GitHubError as error:
@@ -310,13 +325,18 @@ async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> 
 
 
 async def commit_listing(github: GitHubClient, repo: str, commit: str, fmt: str) -> tuple[str, dict[str, Any]]:
-    """The ID GitHub's answer names and its recursive listing of `commit`'s tree, in one request: `GET
-    /repos/{r}/git/trees/{commit}?recursive=1`. Asked with a commit, GitHub lists the commit's root tree and names the
-    **commit** in the answer's `sha`, not the tree (seen on 2026-12-24); the entries are the tree's. The answer is kept
-    by the response cache like every answer of an object named by its SHA. An ID of another format than `fmt` is an
-    invalid answer (`upstream_error`)."""
-    answer = await github.request("GET", f"/repos/{repo}/git/trees/{commit}", params=LISTING_QUERY)
-    listing = ops.obj(answer.data)
+    """The ID the answer names and the recursive listing of `commit`'s tree: from the commit's trees, which come over
+    the Git protocol and are kept (`gitdata.listings`), else `GET /repos/{r}/git/trees/{commit}?recursive=1`. Asked with
+    a commit, GitHub lists the commit's root tree and names the **commit** in the answer's `sha`, not the tree (seen on
+    2026-12-24); the entries are the tree's. The answer is kept by the response cache like every answer of an object
+    named by its SHA. An ID of another format than `fmt` is an invalid answer (`upstream_error`)."""
+    await gitdata.listings(github, repo, [commit])
+    raw = await gitdata.kept(github, repo, commit)
+    if raw is None:
+        data = (await github.request("GET", gitdata.listing_path(repo, commit), params=LISTING_QUERY)).data
+    else:
+        data = await bulkio.run(json.loads, raw)
+    listing = ops.obj(data)
     named = ops.text(listing.get("sha"), ops.SHA_RE)
     if gitobj.object_format(named) != fmt:
         raise ops.invalid()
@@ -482,7 +502,12 @@ def load_workspace(scratch: Path) -> Workspace | None:
 
 
 async def _contains(github: GitHubClient, repo: str, head: str, commit: str) -> bool:
-    """Whether `commit` is the head or an ancestor of it."""
+    """Whether `commit` is the head or an ancestor of it, from the commit graph (`gitdata.contains`), else from GitHub's
+    comparison."""
+    try:
+        return await gitdata.contains(github, repo, head, commit)
+    except gitdata.Unavailable:
+        pass
     try:
         answer = await github.request("GET", f"/repos/{repo}/compare/{commit}...{head}")
     except GitHubError as error:
@@ -498,7 +523,8 @@ async def _pushed(github: GitHubClient, repo: str, head: str, known: merge_prep.
     commit = str(known.commit)
     if await _contains(github, repo, head, commit):
         return True
-    return known.branch is not None and await _contains(github, repo, quote(known.branch, safe="/"), commit)
+    tip = None if known.branch is None else await gitdata.tip(github, repo, known.branch)
+    return tip is not None and await _contains(github, repo, tip, commit)
 
 
 async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pull: Mapping[str, str]) -> None:
@@ -634,7 +660,7 @@ async def _archive(github: GitHubClient, repo: str, sha: str, scratch: Path) -> 
 
 
 async def blob(github: GitHubClient, repo: str, sha: str) -> bytes:
-    answer = await github.request("GET", f"/repos/{repo}/git/blobs/{sha}")
+    answer = await github.request("GET", objects.blob_path(repo, sha))
     data = ops.obj(answer.data)
     try:
         content = (
@@ -659,8 +685,14 @@ def _entry(value: tuple[str, str] | None) -> list[str] | None:
     return None if value is None else [value[0], value[1]]
 
 
-def _mode(o: tuple[str, str] | None, a: tuple[str, str], b: tuple[str, str]) -> str:
+def mode_of(o: tuple[str, str] | None, a: tuple[str, str], b: tuple[str, str]) -> str:
+    """The mode of a file merged line by line: the one of the side that changed it, else the head's."""
     return b[0] if o is not None and a[0] == o[0] else a[0]
+
+
+def one_mode(o: tuple[str, str] | None, a: tuple[str, str], b: tuple[str, str]) -> bool:
+    """Whether the modes of the sides decide `mode_of`: they are equal, or only one side changed it."""
+    return a[0] == b[0] or (o is not None and o[0] in (a[0], b[0]))
 
 
 def resolve(plan: merge3.Plan, o: Files, a: Files, b: Files, *, store: Store, labels: merge3.Labels) -> Outcome:
@@ -671,14 +703,18 @@ def resolve(plan: merge3.Plan, o: Files, a: Files, b: Files, *, store: Store, la
         hidden = tarsafe.protected(path)
         texts = [sha for sha in (ours[1], theirs[1], None if base is None else base[1]) if sha is not None]
         if all(store.size(sha) <= merge3.TEXT_LIMIT and merge3.is_text(store.read(sha)) for sha in texts):
-            merged, conflicted = merge3.merge_text(
-                None if base is None else store.read(base[1]), store.read(ours[1]), store.read(theirs[1]), labels
+            merged, conflicted = merge_lists.merge_text(
+                None if base is None else store.read(base[1]),
+                store.read(ours[1]),
+                store.read(theirs[1]),
+                labels,
+                rows=one_mode(base, ours, theirs),
             )
             if not conflicted:
-                out.result[path] = (_mode(base, ours, theirs), store.put(merged))
+                out.result[path] = (mode_of(base, ours, theirs), store.put(merged))
                 continue
             if not hidden:
-                out.result[path] = (_mode(base, ours, theirs), store.put(merged))
+                out.result[path] = (mode_of(base, ours, theirs), store.put(merged))
                 out.conflicts[path] = "content"
                 known = merge3.marker_lines(store.read(ours[1])) | merge3.marker_lines(store.read(theirs[1]))
                 out.markers[path] = sorted(line.decode("latin-1") for line in known)
@@ -779,7 +815,8 @@ def write_import(
 
 
 async def _read_blobs(github: GitHubClient, repo: str, shas: list[str], store: Store) -> None:
-    """`GET /git/blobs/{sha}` for every SHA, at most `BLOB_PARALLEL` at once, each checked and stored."""
+    """The contents of `shas` (`blob`: kept answers, `GET /git/blobs/{sha}` for the rest), at most `BLOB_PARALLEL` at
+    once, each checked and stored."""
     limit = asyncio.Semaphore(BLOB_PARALLEL)
 
     async def one(sha: str) -> None:
@@ -788,6 +825,19 @@ async def _read_blobs(github: GitHubClient, repo: str, shas: list[str], store: S
         await bulkio.run(store.put, content)  # off the event loop's thread (HOT-52)
 
     await asyncio.gather(*(one(sha) for sha in shas))
+
+
+async def _fetched(github: GitHubClient, repo: str, wanted: set[str], store: Store) -> bool:
+    """Store the wanted contents still missing that one Git fetch or an earlier operation's kept answer gives
+    (`objects.fetch`); whether that was any. None is tried while more than `MAX_BLOB_READS` are missing: an archive
+    comes first."""
+    missing = wanted - store.known
+    if not missing or len(missing) > MAX_BLOB_READS:
+        return False
+    await objects.fetch(github, repo, missing)
+    held = sorted(sha for sha in missing if github.holds(objects.blob_path(repo, sha), {}))
+    await _read_blobs(github, repo, held, store)
+    return bool(held)
 
 
 class TooManyBlobs(Exception):
@@ -805,11 +855,14 @@ async def fill(
     """Fill `store` with every wanted content; the way it took (`source` of the log line, HOT-43, HOT-52).
 
     The pre-check's export already holds the head's files (the workspace equals the head or a pushed state of it), so
-    usually only what the base changed is missing. Up to `BLOB_READS_CHEAP` missing contents are read one by one
-    (`GET /git/blobs`, each a request against the account's quota); more than that take the archives of `commits` in
-    order (`archives.plain`: one request each) until at most that many are missing, then the rest one by one (at most
-    `MAX_BLOB_READS`, else `TooManyBlobs`)."""
+    usually only what the base changed is missing. Up to `MAX_BLOB_READS` missing contents come with one Git fetch that
+    costs no request against the account's quota (`_fetched`, `objects.fetch`). Only when that brings too few, or more
+    are missing: while more than `BLOB_READS_CHEAP` are missing the archives of `commits` in order (`archives.plain`:
+    one request each), then the rest one by one (`GET /git/blobs`, each a request; at most `MAX_BLOB_READS`, else
+    `TooManyBlobs`)."""
     source = "local"
+    if await _fetched(github, repo, wanted, store):
+        source = "fetch"
     for sha in commits:
         if len(wanted - store.known) <= BLOB_READS_CHEAP:
             break
@@ -817,12 +870,13 @@ async def fill(
         plain = await _archive(github, repo, sha, store.root.parent)
         await bulkio.run(_take, store, plain, wanted)
         await bulkio.run(plain.unlink)
+        await _fetched(github, repo, wanted, store)
     missing = sorted(wanted - store.known)
     if len(missing) > MAX_BLOB_READS:
         raise TooManyBlobs
     if missing:
         await _read_blobs(github, repo, missing, store)
-        source = "blobs" if source == "local" else source
+        source = "blobs" if source in ("local", "fetch") else source
     return source
 
 
@@ -883,14 +937,29 @@ class Progress:
 
 
 async def _upload_hidden(
-    github: GitHubClient, repo: str, result: Mapping[str, tuple[str, str]], trees: tuple[Files, Files], store: Store
+    github: GitHubClient,
+    repo: str,
+    result: Mapping[str, tuple[str, str]],
+    trees: tuple[Files, Files],
+    store: Store,
+    *,
+    fmt: str,
 ) -> None:
     """Upload the merged blobs of entries the workspace never holds (a protected text merged at blob level): the
-    merge commit takes them from the preparation, not from the workspace (`merge_commit`)."""
+    merge commit takes them from the preparation, not from the workspace (`merge_commit`). They go in one push under a
+    temporary ref (`gitsend.held`), else one by one over REST; either way no ref holds them until the merge commit
+    does."""
     known = {sha for tree in trees for _, sha in tree.values()}
-    for path, (_, sha) in sorted(result.items()):
-        if tarsafe.protected(path) and sha not in known:
-            content = await bulkio.run(store.read, sha)
+    new = sorted({sha for path, (_, sha) in result.items() if tarsafe.protected(path) and sha not in known})
+    if not new:
+        return
+    contents = {sha: await bulkio.run(store.read, sha) for sha in new}
+    tree = gitobj.tree_content([(gitobj.FILE_MODE, sha, sha) for sha in new], fmt)
+    sent = [*(("blob", content) for content in contents.values()), ("tree", tree)]
+    async with gitsend.held(github, repo, gitobj.object_sha("tree", tree, fmt), sent, []) as failed:
+        pass
+    if failed is not None:
+        for sha, content in contents.items():
             body = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
             answer = await github.request("POST", f"/repos/{repo}/git/blobs", body=body)
             if ops.obj(answer.data).get("sha") != sha:
@@ -947,6 +1016,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     params, data = ctx.params, ctx.data
     repo = str(params["repo"])
     fmt = gitobj.object_format(data["head_sha"])
+    await gitdata.listings(github, repo, [data["merge_base_sha"], data["head_sha"], data["base_sha"]])  # one fetch
     o = await tree_files(github, repo, data["merge_base_sha"], fmt)
     a = await tree_files(github, repo, data["head_sha"], fmt)
     b = await tree_files(github, repo, data["base_sha"], fmt)
@@ -965,7 +1035,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     outcome = await bulkio.run(lambda: resolve(plan, o, a, b, store=store, labels=labels))
     files = workspace_view(outcome.result)
     # written where the merge commit goes: the fork of a fork's head (`check`)
-    await _upload_hidden(github, str(data.get("fork", repo)), outcome.result, (a, b), store)
+    await _upload_hidden(github, str(data.get("fork", repo)), outcome.result, (a, b), store, fmt=fmt)
     progress.phase("merged", conflicts=len(outcome.conflicts))
     return Computed(a, b, outcome, files, scratch, store, executables(outcome.result))
 

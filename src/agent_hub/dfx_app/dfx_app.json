@@ -63,6 +63,13 @@
         "statuses": "write"
       }
     },
+    "status.release": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "statuses": "write"
+      }
+    },
     "actions.dispatch": {
       "role": "coordinator",
       "permissions": {
@@ -98,6 +105,14 @@
       "role": "coordinator",
       "permissions": {
         "metadata": "read",
+        "pull_requests": "write"
+      }
+    },
+    "measuring.results": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "contents": "write",
         "pull_requests": "write"
       }
     },

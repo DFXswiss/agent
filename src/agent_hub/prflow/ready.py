@@ -68,6 +68,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 
@@ -80,7 +81,9 @@ MODE = "hub"
 READY, REVERT = "ready", "draft_hold"
 """The kinds this job carries out: the hub's Ready and its compensation back to draft (`live.GitHubWriter` writes both
 through `pull.lifecycle`)."""
+JOB = "prflow.ready"
 INTERVAL_SECONDS = 10.0
+"""The period without a wake: a decision that recorded a Ready wakes the job at once (`hubdecide`, ADR-2939)."""
 LIMIT = 50
 PAGES = 10
 """The most pages of `LIMIT` pending intents one pass reads (`live.PAGES`), so intents deferred for want of fresh facts
@@ -98,9 +101,8 @@ partial index `core_pull_intent_hub` (every intent of the mode `hub` is a `ready
 found on the index alone (`p`: `org_id` and `key` are included), so an intent that already ran is never fetched from
 the table; only the at most `LIMIT` rows of the page are read whole (`core_pull_intent_key`): fetching every scanned
 intent took 101 ms once with a cold cache at 200 000 rows (ADR-1191)."""
-NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
-"""GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
-the primary key of the reader's row)."""
+NODE = live.NODE
+"""GitHub's node ID of the pull request as the central reader keeps it."""
 DRAFT_SINCE = (
     "WITH w AS MATERIALIZED (SELECT min(r.ran_at) AS start FROM hub.core_pull_intent_run r"
     " WHERE r.org_id = %(org)s AND r.key = %(readied_key)s),"
@@ -535,8 +537,10 @@ def _held_write(pool: Any, row: Sequence[Any], writers: live.OrgWriters, write: 
     outside every transaction while GitHub answers; no request waits for it): while a process is still writing, its
     lock is held, so a later pass never closes that claim as stuck (`_unsettled`). The lock ends with the write, or
     with the connection's backend when the process stops or the connection breaks (`_KEEPALIVE` bounds that to
-    `readying.CLAIM_WINDOW`). An error of the unlock never replaces the write's result (Review 1 of 3879e59): it is
-    logged, the pool discards the broken connection, and the result is returned and recorded."""
+    `readying.CLAIM_WINDOW`). An error of the unlock never replaces the write's result (Review 1 of 3879e59): a failed
+    unlock - an error or `false` - closes the connection (`agent_hub.db.advisory.unlock`), so the lock ends with its
+    backend and never stays on a pooled connection, it is logged at error level, and the result is returned and
+    recorded."""
     key = str(row[5])
     with pool.connection() as held:
         for setting in _KEEPALIVE:
@@ -546,13 +550,14 @@ def _held_write(pool: Any, row: Sequence[Any], writers: live.OrgWriters, write: 
         try:
             return _written(writers, write)
         finally:
-            try:
-                held.execute(_FREE, (live.LOCK, key))
-                for setting in _PLAIN:
-                    held.execute(setting)
-                held.commit()
-            except Exception:  # the result of the write stays; the lock ends with the broken backend
-                LOG.exception("prflow.ready unlock key=%s failed", key)
+            # a failed unlock closes the connection, so the lock never stays on a pooled one
+            if advisory.unlock(held, _FREE, (live.LOCK, key), key=(live.LOCK, key), owner="prflow.ready"):
+                try:
+                    for setting in _PLAIN:
+                        held.execute(setting)
+                    held.commit()
+                except Exception:  # the result of the write stays; the pool discards a broken connection
+                    LOG.exception("prflow.ready reset of the keepalive key=%s failed", key)
 
 
 SLICE = 200
@@ -677,4 +682,4 @@ def sweep(context: Any) -> dict[str, int]:
     return run_pass(context.pool, context.clock(), live.WRITER[0], context.clock)
 
 
-JOBS = (Job("prflow.ready", INTERVAL_SECONDS, sweep),)
+JOBS = (Job(JOB, INTERVAL_SECONDS, sweep, wakeable=True),)

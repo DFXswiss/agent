@@ -63,6 +63,7 @@ from __future__ import annotations
 import hashlib
 import math
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -146,12 +147,38 @@ def token_files(account: Account) -> bool:
     return any(platform.operator_subscriptions.get(org, False) for org in orgs)
 
 
+ORDER_PAUSES = (0.1, 0.15, 0.25, 0.4, 0.5)
+"""The pauses before the figures are asked for again in seconds, the last one for every later time
+(SUB-SUMMARY-ORDER)."""
+ORDER_ASKS = 120
+"""How often the figures are asked for again: for about a minute."""
+SLEEP: Callable[[float], None] = time.sleep
+
+
+def _ordered(account: Account, params: dict[str, str]) -> dict[str, Any]:
+    """The answer with the figures (SUB-SUMMARY-ORDER): the hub makes them after the request and names an `order` until
+    they are there, by which they are asked for again - with every answer's own one, as the hub starts a new order for
+    one it no longer keeps. `hub_refused` (`summary_waiting`) after `ORDER_ASKS` times."""
+    order: dict[str, str] = {}
+    for turn in range(ORDER_ASKS + 1):
+        if turn:
+            SLEEP(ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1])
+        query = urlencode({**params, **order})
+        # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
+        answer: dict[str, Any] = account.call("GET", ROUTE + (f"?{query}" if query else ""))
+        if "order" not in answer:
+            return answer
+        placed = answer["order"]
+        if not isinstance(placed, dict) or not isinstance(placed.get("id"), str):
+            raise unverified("response_invalid")
+        order = {"order": placed["id"]}
+    raise PlatformError("hub_refused", reason="summary_waiting")
+
+
 def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` for the listed records (and the span of the course)."""
     found = query(entries, names=bool(entries) and token_files(account))
-    params = urlencode({**found, **(span or {})})
-    # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
-    answer: dict[str, Any] = account.call("GET", ROUTE + (f"?{params}" if params else ""))
+    answer = _ordered(account, {**found, **(span or {})})
     if not all(isinstance(answer.get(name), dict) for name in ("general", "fable")):
         raise unverified("response_invalid")
     return answer
@@ -165,10 +192,10 @@ the tool reports it instead of the course."""
 
 
 def whole_course(account: Account, entries: list[dict[str, Any]], span: dict[str, str]) -> dict[str, Any]:
-    """The answer of `read` with the span whose course is complete (SUB-COURSE-PAGED, ADR-2469): the pages one after
-    the other (`history_page.next` as `cursor`), each the course of the subscriptions of the pages so far, summed by the
-    hub; the last one's is the course of all of them. A course that keeps starting again is `hub_refused`
-    (`course_changing`), never printed as complete."""
+    """The answer of `read` with the span whose course is complete: this hub's one answer; the pages of an earlier hub
+    (SUB-COURSE-PAGED, ADR-2469) one after the other (`history_page.next` as `cursor`), each the course of the
+    subscriptions of the pages so far, summed by the hub; the last one's is the course of all of them. A course that
+    keeps starting again is `hub_refused` (`course_changing`), never printed as complete."""
     answer = read(account, entries, span)
     restarts = 0
     while True:
@@ -215,10 +242,14 @@ def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in entries}
 
 
+NAMING_REASONS = ("address_missing", "address_fallback")
+"""The fields that give the reason of a title (`naming_of`)."""
+
+
 def _titled(by_id: dict[str, dict[str, Any]], titles: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
     """The entries with the naming of `titles` (`naming_of`): its title, and its reason or none."""
     for key, naming in (titles or {}).items():
-        entry = {name: value for name, value in by_id.get(key, {}).items() if name != "address_missing"}
+        entry = {name: value for name, value in by_id.get(key, {}).items() if name not in NAMING_REASONS}
         by_id[key] = {**entry, **naming_of(naming)}
     return by_id
 
@@ -247,17 +278,26 @@ def _naming(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[st
 
 
 def naming_of(found: dict[str, Any]) -> dict[str, Any]:
-    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_missing` when it names a reason, so
-    the reason reaches every row of the summary and of the history as a field of its own, never only inside a text."""
+    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_missing` or `address_fallback` when
+    it names a reason, so the reason reaches every row of the summary and of the history as a field of its own, never
+    only inside a text."""
     naming = {"title": str(found["title"])}
-    if isinstance(found.get("address_missing"), str):
-        naming["address_missing"] = found["address_missing"]
+    for reason in NAMING_REASONS:
+        if isinstance(found.get(reason), str):
+            naming[reason] = found[reason]
     return naming
+
+
+def _line_name(part: dict[str, Any]) -> str:
+    """The name of a subscription inside a line, with the reason of a stored address behind it
+    (`subaddresses.fallback_mark`): `subscriptions list` gives the lines alone."""
+    return subaddresses.fallback_mark(str(part["name"]), part.get("address_fallback"))
 
 
 def _named_fields(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """What a summary row says of its naming (11-agent-access.md, ADR-1892 section 6c): `title`, `address_missing` when
-    no address can be shown, and `name`, the same text as `title`, which earlier answers carried."""
+    no address can be shown, `address_fallback` when it is the stored one of an undecodable token, and `name`,
+    the same text as `title`, which earlier answers carried."""
     naming = naming_of(_naming(item, entries))
     return {"name": naming["title"], **naming}
 
@@ -424,7 +464,7 @@ def _owner_requests(
 def _asking_line(found: Json) -> str:
     """The line of the figure "Action needed": the hub's count and in brackets the names of the subscriptions behind
     it in the hub's order, e.g. "Action needed: 2 (seat-a, Team)"; "Action needed: 0" when none asks."""
-    names = ", ".join(part["name"] for part in found["subscriptions"])
+    names = ", ".join(_line_name(part) for part in found["subscriptions"])
     return f"{ASKING_TEXT}: {found['count']}" + (f" ({names})" if names else "")
 
 
@@ -433,7 +473,7 @@ def _held_text(item: dict[str, Any]) -> str:
     subscriptions behind it, e.g. "3 refused by the provider (a new login: Zeta, seat-b, shared-0000b0b0)"; a reason the
     tool does not know as the hub names it."""
     text, action = HELD_TEXTS.get(item["reason"], (item["reason"], None))
-    names = ", ".join(part["name"] for part in item.get("subscriptions", []))
+    names = ", ".join(_line_name(part) for part in item.get("subscriptions", []))
     details = [part for part in (action, names) if part]
     return f"{item['count']} {text}" + (f" ({': '.join(details)})" if details else "")
 

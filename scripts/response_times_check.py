@@ -2,23 +2,26 @@
 
     python3 -I scripts/response_times_check.py [--root <checkout> | --commit <sha>] [--json <file>]
 
-It reads two things of a checkout and measures nothing: `docs/platform/measurements/response-times.csv` and the routes
-of the hub (the route files of the hub call inventory, `scripts/response_times.py`). `--root` names another checkout to
-judge than the one this script lies in, `--commit` a commit of the repository `--url`, whose two inputs it fetches; the
+It reads a checkout and measures nothing: `docs/platform/measurements/response-times.csv` with the counts beside it and
+the routes of the hub (the route files of the hub call inventory, `scripts/response_times.py`). `--root` names another
+checkout to judge than the one this script lies in, `--commit` a commit of the repository `--url`, whose files it
+fetches; the
 files are read as data and none of their code runs. The release gate (`platform-release-gate.yml`) runs it on the head
 of `staging` -> `main`.
 
 It passes only when every route has a row whose measurement has a time that is not in the future and at most
 `MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`).
-There is no margin: `valid_until` is the time at which the oldest measurement of a passed check gets older than that or
-the first ignored row counts again, and whoever uses the verdict later compares that time with the clock.
+There is no margin: the verdict holds for the moment of the run and names no time until which it does.
 
 A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, whatever its measurement says
 (`scripts/response_times.py`, `ignored`). The first line has the count of these rows, and the report names each one with
 its result and its end. A time further ahead or one that cannot be read does not pass.
 
 A duration over `BUDGET_MS` (rule E-87) does not decide this check, but every report names each one with its count. A
-row without a route decides nothing either and is named as well; `tests/platform/test_response_times.py` refuses it.
+row holds the slowest request of its last fed log. Every endpoint with a request over the bound in the last log of
+more than one request fed for it (`request-counts.csv` beside the file, when it is there) is named with its counts as
+well, also when a later single measurement was within the bound. A row without a route decides nothing either and is
+named as well; `tests/platform/test_response_times.py` refuses it.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs, with every route of each reason: those are the measurements that are due. Exit code: 0
@@ -42,7 +45,7 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import ModuleType
+from types import MappingProxyType, ModuleType
 from typing import Any, NamedTuple
 
 SCHEMA = "response-times-check/v1"
@@ -97,17 +100,12 @@ class Verdict(NamedTuple):
     """The rows without a route."""
     ignored: dict[str, tuple[str, datetime]]
     """The ignored routes, each with its result and the time it counts again."""
-    ends: datetime | None
-    """When the first row changes: its measurement gets too old, or it is no longer ignored."""
+    logs: Mapping[str, Any] = MappingProxyType({})
+    """The counts of the routes whose last fed log of more than one request had one over `BUDGET_MS`."""
 
     @property
     def passed(self) -> bool:
         return not self.problems
-
-    @property
-    def valid_until(self) -> datetime | None:
-        """Until when a passed check holds."""
-        return self.ends if self.passed else None
 
 
 def rows_of(text: str) -> dict[str, Any]:
@@ -133,13 +131,14 @@ def reason_of(row: Any, now: datetime) -> str | None:
     return "too_old" if now - row.measured_at > timedelta(hours=MAX_AGE_HOURS) else None
 
 
-def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verdict:
-    """The verdict over the rows of the file, at the time `now`."""
+def judge(
+    rows: Mapping[str, Any], routes: Iterable[str], now: datetime, counts: Mapping[str, Any] = MappingProxyType({})
+) -> Verdict:
+    """The verdict over the rows of the file, at the time `now`; the `counts` of the fed logs only name."""
     problems: dict[str, list[str]] = {reason: [] for reason in REASONS}
     measured: list[datetime] = []
     over: dict[str, str] = {}
     ignored: dict[str, tuple[str, datetime]] = {}
-    ends: list[datetime] = []
     wanted = sorted(set(routes), key=lambda name: name.partition(" ")[::-1])
     for name in wanted:
         reason = reason_of(rows[name], now) if name in rows else "no_row"
@@ -149,11 +148,8 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
             problems[wrong].append(name)
         if until:
             ignored[name] = (REASONS[reason][0] if reason else f"{row.duration_ms} ms", until)
-            ends.append(until)
         elif reason:
             problems[reason].append(name)
-        else:
-            ends.append(row.measured_at + timedelta(hours=MAX_AGE_HOURS))
         if row is not None and row.measured_at is not None:
             measured.append(row.measured_at)
             if float(row.duration_ms) > BUDGET_MS:
@@ -166,20 +162,19 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
         over=over,
         others=sorted(rows.keys() - set(wanted)),
         ignored=ignored,
-        ends=min(ends, default=None),
+        logs={name: counts[name] for name in wanted if name in counts and counts[name].over},
     )
 
 
 def message(verdict: Verdict) -> str:
-    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound,
-    the oldest one while the check does not pass, and at the end until when a passed one holds."""
+    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound
+    and, while the check does not pass, the oldest one."""
     over = f"{len(verdict.over)} over {BUDGET_MS:.0f} ms"
     oldest = f"oldest {verdict.oldest:%Y-%m-%dT%H:%MZ}" if verdict.oldest else "no measurement"
     ignored = f"{len(verdict.ignored)} ignored"
-    if verdict.valid_until:
+    if verdict.passed:
         count = f"{verdict.routes - len(verdict.ignored)} of" if verdict.ignored else "All"
-        text = f"{count} {verdict.routes} routes measured within {MAX_AGE_HOURS} h, {ignored}; {over}"
-        return f"{text}; valid until {verdict.valid_until:%Y-%m-%dT%H:%M:%SZ}"
+        return f"{count} {verdict.routes} routes measured within {MAX_AGE_HOURS} h, {ignored}; {over}"
     counts = ", ".join(f"{len(names)} {REASONS[reason][0]}" for reason, names in verdict.problems.items())
     return f"Response times: {ignored}, {counts}; {oldest}; {over}"[:MESSAGE]
 
@@ -194,8 +189,6 @@ def summary(verdict: Verdict) -> str:
     ]
     if verdict.oldest:
         lines.append(f"The oldest measurement is of {times.written(verdict.oldest)}.")
-    if verdict.valid_until:
-        lines.append(f"The verdict is valid until {times.written(verdict.valid_until)}.")
     for reason, names in verdict.problems.items():
         words, remedy = REASONS[reason]
         lines += ["", f"## {len(names)} {words}", "", f"What to do: {remedy}.", ""]
@@ -207,6 +200,13 @@ def summary(verdict: Verdict) -> str:
     ]
     lines += ["", f"## {len(verdict.over)} over {BUDGET_MS:.0f} ms", "", "They do not decide this check.", ""]
     lines += [f"- `{name}`: {ms} ms" for name, ms in verdict.over.items()]
+    if verdict.logs:
+        words = f"with requests over {BUDGET_MS:.0f} ms in their last fed log of more than one request"
+        lines += ["", f"## {len(verdict.logs)} {words}", "", "They do not decide this check.", ""]
+        lines += [
+            f"- `{name}`: {count.over} of {count.requests} requests, the newest of {times.written(count.measured_at)}"
+            for name, count in verdict.logs.items()
+        ]
     if verdict.others:
         lines += ["", f"## {len(verdict.others)} rows without a route", "", "They do not decide this check.", ""]
         lines += [f"- `{name}`" for name in verdict.others]
@@ -223,9 +223,12 @@ def document(verdict: Verdict) -> dict[str, Any]:
         "max_age_hours": MAX_AGE_HOURS,
         "routes": verdict.routes,
         "oldest": times.written(verdict.oldest) if verdict.oldest else None,
-        "valid_until": times.written(verdict.valid_until) if verdict.valid_until else None,
         "reasons": verdict.problems,
         "over_budget": verdict.over,
+        "logs_over_budget": {
+            name: {"requests": count.requests, "over": count.over, "measured_at": times.written(count.measured_at)}
+            for name, count in verdict.logs.items()
+        },
         "rows_without_route": verdict.others,
         "ignored": {
             name: {"result": result, "until": f"{until:{times.UNTIL}}"}
@@ -235,7 +238,8 @@ def document(verdict: Verdict) -> dict[str, Any]:
 
 
 def fetched(commit: str, url: str, into: Path) -> Path:
-    """The file and the routes of the commit `commit` of the repository `url`, in the empty directory `into`."""
+    """The file, the counts beside it and the routes of the commit `commit` of the repository `url`, in the empty
+    directory `into`."""
     if not COMMIT.fullmatch(commit):
         raise ValueError("the commit is no full lower-case SHA")
 
@@ -246,13 +250,14 @@ def fetched(commit: str, url: str, into: Path) -> Path:
         quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
         subprocess.run(command, check=True, capture_output=True, timeout=max(end - time.monotonic(), 0.1), env=quiet)
 
-    file = times.FILE.relative_to(times.ROOT).as_posix()
+    file = times.FILE.relative_to(times.ROOT)
+    files = [f"/{path.as_posix()}" for path in (file, file.with_name(times.COUNTS))]
     try:
         git("init", "--quiet")
         git("config", "core.symlinks", "false")
         git("remote", "add", "origin", url)
         git("fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", "origin", commit)
-        git("sparse-checkout", "set", "--no-cone", f"/{times.ROUTES.as_posix()}/", f"/{file}")
+        git("sparse-checkout", "set", "--no-cone", f"/{times.ROUTES.as_posix()}/", *files)
         git("checkout", "--quiet", "FETCH_HEAD")
     except subprocess.SubprocessError as error:
         raise ValueError(f"commit {commit[:8]} could not be fetched ({type(error).__name__})") from error
@@ -279,8 +284,9 @@ def run(args: argparse.Namespace, empty: Path, now: datetime | None) -> int:
     """The check itself. `empty` takes the files of `--commit`."""
     try:
         root = args.root if args.commit is None else fetched(args.commit, args.url, empty)
-        text = (root / times.FILE.relative_to(times.ROOT)).read_text(encoding="utf-8")
-        verdict = judge(rows_of(text), times.endpoints(root), now or datetime.now(UTC))
+        file = root / times.FILE.relative_to(times.ROOT)
+        rows, counts = rows_of(file.read_text(encoding="utf-8")), times.counts_beside(file)
+        verdict = judge(rows, times.endpoints(root), now or datetime.now(UTC), counts)
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, csv.Error) as error:
@@ -289,7 +295,7 @@ def run(args: argparse.Namespace, empty: Path, now: datetime | None) -> int:
         print(line)
         if args.json:
             with contextlib.suppress(OSError):  # the file that cannot be written may be this one
-                write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line, "valid_until": None})
+                write(args.json, {"schema": SCHEMA, "verdict": "error", "message": line})
         return 2
     print(message(verdict), summary(verdict), sep="\n\n", end="")
     return 0 if verdict.passed else 1

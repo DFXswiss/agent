@@ -33,6 +33,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { explained, infoTexts } from './explained';
 
 const SUMMARY = {
   needs_decision: 2,
@@ -50,6 +51,7 @@ const SUMMARY = {
   open_decision: 0,
   open_stuck: 0,
   open_paused: 0,
+  open_pull: 0,
   open_result: 0,
   open_todo: 0,
   open_total: 0,
@@ -135,6 +137,7 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
         decision: 0,
         stuck: 0,
         paused: 0,
+        pull: 0,
         result: 0,
         todo: 0,
         working: 0,
@@ -309,51 +312,45 @@ describe('the numbers and the other organizations of the situations', () => {
 });
 
 describe('what each situation means', () => {
-  it('stands beside each situation on the sub-page of the situations, outside its switch, in German too', async () => {
+  it('stands behind the (i) of "More situations", one line per situation, in German too', async () => {
     const t = await world(true);
     mount(t, `/o/${t.org}/situation`);
     const panel = await screen.findByTestId('overview.more.panel');
     const items = within(panel).getAllByRole('listitem');
-    // one per situation, the text of the tiles of before (`attention.overview.hint.<tile>`), beside its number, those
-    // that need a person first
+    // one per situation (`attention.overview.hint.<tile>` after its name), those that need a person first; the lines
+    // themselves hold the number and the name alone
     const all = [...SUMMARY_TILES, ...MORE_TILES];
     const en = createI18n('en').t;
-    expect(items.map((item) => item.lastElementChild!.textContent)).toEqual(
-      all.map((tile) => en(`attention.overview.hint.${tile}`)),
+    expect(items).toHaveLength(all.length);
+    expect(infoTexts('overview.more.info')).toEqual(
+      all.map((tile) => `${en(`attention.overview.${tile}`)}: ${en(`attention.overview.hint.${tile}`)}`),
     );
-    const result = tileSwitch('result');
-    expect(items[all.indexOf('result')]).toContainElement(result);
-    expect(result).not.toHaveTextContent(en('attention.overview.hint.result'));
+    expect(items[all.indexOf('result')]).toContainElement(tileSwitch('result'));
+    expect(panel).not.toHaveTextContent(en('attention.overview.hint.result'));
     cleanup();
     mount(t, `/o/${t.org}/situation`, 'de');
-    const de = await screen.findByTestId('overview.more.panel');
-    expect(within(de).getAllByRole('listitem').at(-1)!.lastElementChild).toHaveTextContent(
-      /^Seit Mitternacht – nicht bei den offenen$/,
-    );
+    await screen.findByTestId('overview.more.panel');
+    expect(infoTexts('overview.more.info').at(-1)).toBe('Heute fertig: Seit Mitternacht – nicht bei den offenen');
   });
 
-  it('stands below the heading of the sub-page of a situation, in German too', async () => {
+  it('stands behind the (i) beside the heading of the sub-page of a situation, in German too', async () => {
     const t = await world(true);
     mount(t, `/o/${t.org}/situation?show=decision`);
-    const hint = await screen.findByTestId('home.situation.hint');
-    expect(hint).toHaveTextContent(/^A connection, credit, a computer or model quota$/);
-    expect(screen.getByTestId('home.situation.intro')).toContainElement(hint);
+    const info = await screen.findByTestId('home.situation.info');
+    expect(infoTexts('home.situation.info')).toEqual(['A connection, credit, a computer or model quota']);
     const title = screen.getByTestId('home.situation.title');
-    expect(title.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(title.compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     cleanup();
     mount(t, `/o/${t.org}/situation?show=done`, 'de');
-    expect(await screen.findByTestId('home.situation.hint')).toHaveTextContent(
-      /^Seit Mitternacht – nicht bei den offenen$/,
-    );
+    await screen.findByTestId('home.situation.info');
+    expect(infoTexts('home.situation.info')).toEqual(['Seit Mitternacht – nicht bei den offenen']);
   });
 
   it('stands there while the switch is off as well: the situations have one page', async () => {
     const t = await world(false);
     mount(t, `/o/${t.org}/situation?show=decision`);
     await screen.findByTestId('home.situation.back');
-    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(
-      /^A connection, credit, a computer or model quota$/,
-    );
+    expect(infoTexts('home.situation.info')).toEqual(['A connection, credit, a computer or model quota']);
   });
 });
 
@@ -378,7 +375,9 @@ describe('the landing page of the tasks', () => {
     // no task yet: how to create one, and the way to the composer of the default workgroup
     const empty = await screen.findByTestId('tasks.empty');
     // one word for the workgroup in both texts of the empty state, as the button's fallback names it
-    expect(empty).toHaveTextContent('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    const how = explained('tasks.overview.info');
+    expect(how).toContain('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    expect(how).not.toContain('Workgroup');
     expect(empty).not.toHaveTextContent('Workgroup');
     const create = screen.getByTestId('tasks.overview.create');
     expect(create).toHaveTextContent('Task in Default anlegen');
@@ -400,7 +399,7 @@ describe('the landing page of the tasks', () => {
     expect(await screen.findByTestId('tasks.overview.create')).toHaveTextContent(
       /^Task in Standard-Arbeitsgruppe anlegen$/,
     );
-    expect(screen.getByTestId('tasks.empty')).toHaveTextContent('auf der Seite einer Arbeitsgruppe');
+    expect(explained('tasks.overview.info')).toContain('auf der Seite einer Arbeitsgruppe');
     // any other workgroup without a name: the word of the start page's composer
     const state = t.store.getState().orgs.byId[t.org]!.log!.state;
     expect(workgroupLabel(createI18n('de').t, EMPTY_DIRECTORY, state, 'another')).toBe('Arbeitsgruppe');
@@ -437,7 +436,8 @@ describe('the landing page of the tasks', () => {
     const router = mount(t, `/o/${t.org}/tasks`);
     const empty = await screen.findByTestId('tasks.empty');
     expect(screen.queryByTestId('tasks.start-views')).toBeNull();
-    expect(empty).toHaveTextContent('To create a task, open Home');
+    expect(empty).toHaveTextContent(/^There are no tasks yet\.Create a task on Home$/);
+    expect(explained('tasks.overview.info')).toContain('To create a task, open Home');
     expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Create a task on Home$/);
     fireEvent.click(screen.getByTestId('tasks.overview.create'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}`));
@@ -456,9 +456,12 @@ describe('the full list of the tasks without a task', () => {
     const t = await world(true);
     const router = mount(t, `/o/${t.org}/tasks/all`);
     const empty = await screen.findByTestId('tasks.empty');
-    expect(empty).toHaveTextContent(
-      /^There are no tasks yet\.To create a task, open New task on the page of a workgroup, describe what the agent should do and press Send\. Every request becomes a task\.Create a task in Default$/,
+    expect(empty).toHaveTextContent(/^There are no tasks yet\.Create a task in Default$/);
+    const how = explained('tasks.overview.info');
+    expect(how).toBe(
+      'To create a task, open New task on the page of a workgroup, describe what the agent should do and press Send.',
     );
+    expect(how).not.toContain('Home');
     expect(empty).not.toHaveTextContent('Home');
     fireEvent.click(screen.getByTestId('tasks.overview.create'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}`));
@@ -466,8 +469,10 @@ describe('the full list of the tasks without a task', () => {
     cleanup();
     mount(t, `/o/${t.org}/tasks/all`, 'de');
     const german = await screen.findByTestId('tasks.empty');
-    expect(german).toHaveTextContent('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
     expect(german).not.toHaveTextContent('Start');
+    const germanHow = explained('tasks.overview.info');
+    expect(germanHow).toContain('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    expect(germanHow).not.toContain('Start');
     expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Task in Default anlegen$/);
   });
 
@@ -483,13 +488,15 @@ describe('the full list of the tasks without a task', () => {
   it('is the empty state of before while the switch is off, in German too', async () => {
     const t = await world(false);
     const router = mount(t, `/o/${t.org}/tasks/all`);
-    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('To create a task, open Home');
+    expect(await screen.findByTestId('tasks.empty')).toBeInTheDocument();
+    expect(explained('tasks.overview.info')).toContain('To create a task, open Home');
     expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Create a task on Home$/);
     fireEvent.click(screen.getByTestId('tasks.overview.create'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}`));
     cleanup();
     mount(t, `/o/${t.org}/tasks/all`, 'de');
-    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('Öffne „Start“');
+    expect(await screen.findByTestId('tasks.empty')).toBeInTheDocument();
+    expect(explained('tasks.overview.info')).toContain('Öffne „Start“');
     expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Task auf der Startseite anlegen$/);
   });
 });
@@ -557,7 +564,7 @@ describe('the numbers of a situation on its sub-page', () => {
       return served(body, target);
     });
     mount(t, `/o/${t.org}/situation?show=answer`);
-    await screen.findByTestId('home.situation.hint');
+    await screen.findByTestId('home.situation.info');
     // unknown counters: no number
     expect(screen.queryByTestId('home.situation.scope')).toBeNull();
     await act(async () => release());

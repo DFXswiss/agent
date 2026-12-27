@@ -71,9 +71,17 @@ that fails one point is no candidate, whatever its score:
    device with at least `health.FAILING_THRESHOLD` start failures in the window (`Candidate.start_failures`) is no
    candidate while at least one device that passed the points above has fewer; when every such device fails, all stay
    eligible, so a workgroup with one device is never stopped by it. Judged with and without `strain`.
+9. **no delayed runner while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at least
+   `delivery.DELAYED_THRESHOLD` prompts wait longer than `delivery.SLOW_SECONDS` for their delivery
+   (`Candidate.prompts_waiting`, measured by the hub, never reported) is no candidate of a new session (`choose`) while
+   at least one device that passed the points above has fewer; when every such device is delayed, all stay eligible, so
+   a workgroup with one device is never stopped by it. The load score does not show it: the runner is one process, so
+   the machine can be free while the runner is at its limit. The targets of ADR-631 (a move, a child), a placed test
+   run and a placed work VM are tested for their room only after the order, so there such a device comes after every
+   other one instead (`order`): it still takes the work when no other device has the room for it.
 
 **An attempt after a start failure goes elsewhere** (`choose(avoid=...)`, `agent_hub.scheduler.health.avoided`): the
-device the failed start was on is left out of the devices the whole judgment (points 1-8 over all candidates) found
+device the failed start was on is left out of the devices the whole judgment (points 1-9 over all candidates) found
 eligible while another one of them remains, and the placement log names it (`avoided=<device>`); without another
 eligible device it is judged as always. Avoiding a device never makes a strained or failing one eligible.
 
@@ -126,6 +134,7 @@ from uuid import UUID
 
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
 from agent_hub.scheduler import counters, diskroom, occupancy
+from agent_hub.scheduler.delivery import DELAYED_THRESHOLD
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
 
@@ -405,6 +414,12 @@ class Capacity:
         for both."""
         return max((self.measured_ram_mib or 0) - self.optional.get("memory_queued_mib", 0), 0)
 
+    @property
+    def free_ram_mib(self) -> int:
+        """The RAM free for a new VM: the measured one less the queue (`host_free_mib`), for a runner that reports no
+        measurement the free part of the VM memory budget (`free_memory_mib`)."""
+        return self.free_memory_mib if self.measured_ram_mib is None else self.host_free_mib
+
     def _short(self, free_mib: int) -> bool:
         """`free_mib` is less than a tenth of the RAM above the reserve (exact integer form; a device without that RAM
         is short)."""
@@ -584,6 +599,8 @@ class Candidate:
     """The device's newest stored load measurement; None for a device that never reported one."""
     start_failures: int = 0
     """Start failures on the device in the window of `agent_hub.scheduler.health` (point 8)."""
+    prompts_waiting: int = 0
+    """Prompts that wait too long for their delivery on the device (`agent_hub.scheduler.delivery`, point 9)."""
     runs_model: bool = True
     """False for a device that has not announced `task.model` while the task's model is chosen (point 3)."""
     below_minimum: bool = False
@@ -617,11 +634,14 @@ class Candidate:
 
     def cpu_short(self, cpus: int) -> str:
         """The CPU the device lacks for a VM of `cpus` cores, as `Fit.short` names it; empty when its cores times the
-        share its load measurement leaves free hold them (exact integer form). A device that does not report its cores
-        or whose CPU use is not known is not judged by it (`judge` asks for a fresh measurement of its own)."""
+        share its load measurement leaves free hold them (exact integer form) beside the cores of the image builds its
+        report does not show yet (`diskroom.Reserved.image_cpus`), which are part of the need it names. A device that
+        does not report its cores or whose CPU use is not known is not judged by it (`judge` asks for a fresh
+        measurement of its own)."""
         used = None if self.load is None else self.load.cpu_use_pct
         if self.cores <= 0 or used is None:
             return ""
+        cpus += self.reserved.image_cpus
         free_pct = self.cores * max(LOAD_FULL_PCT - used, 0)
         if cpus * LOAD_FULL_PCT <= free_pct:
             return ""
@@ -747,6 +767,11 @@ def _absent(item: Candidate) -> str | None:
     return None if item.runs_model else "outdated"
 
 
+def delayed(item: Candidate) -> bool:
+    """Too many prompts wait for their delivery on the device (module docstring, point 9)."""
+    return item.prompts_waiting >= DELAYED_THRESHOLD
+
+
 def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
@@ -759,7 +784,7 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
     another device that passed the points before has room for it, point 7 of the module docstring, ADR-910; the strains
     joined by `+`). Without `strain` (the targets of ADR-631, `agent_hub.capacity.room.eligible`) that point is left
     out: their own room test decides. Then `failing(<n>)` (point 8, with and without `strain`). The eligible ones are in
-    the order of the decision (`order`, ADR-1452)."""
+    the order of the decision (`order`, ADR-1452), a delayed device last; `choose` leaves it out (point 9)."""
     eligible: list[tuple[int, Candidate, Fit]] = []
     others: list[tuple[Candidate, str]] = []
     for item in candidates:
@@ -801,9 +826,11 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
 def order(
     eligible: Iterable[tuple[int, Candidate, Fit]], weights: Mapping[str, int], *, strain: bool
 ) -> list[tuple[int, Candidate, Fit]]:
-    """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): with `strain`, the
-    least strained device first (`room_key`; equal for every device that is not strained), then the smallest
-    occupancy once it takes the work (`occupancy.after`), then the lowest stored score - or the highest free figure
+    """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): every device whose
+    runner is not delayed before one whose runner is (`delayed`, point 9; every caller that orders the devices again
+    keeps this first), then, with `strain`, the least strained device (`room_key`; equal for every device that is not
+    strained), then the smallest occupancy once it takes
+    the work (`occupancy.after`), then the lowest stored score - or the highest free figure
     (`free_key`, ML-22) -, then the turn of the decision's round (`occupancy.turn` with `occupancy.round_of`: the hub's
     counter the candidates carry, `Candidate.turn` from `occupancy.next_turn`; for candidates of no database decision
     the sum of their units), so equal devices take turns."""
@@ -815,6 +842,7 @@ def order(
     def key(row: tuple[int, Candidate, Fit]) -> tuple[Any, ...]:
         value, item, fit = row
         return (
+            delayed(item),
             room_key(item, fit) if strain else NOT_STRAINED,
             occupancy.after(item.occupancy, weights.get(item.device_id, 1)),
             free_key(item, value, by_free=by_free),
@@ -925,6 +953,22 @@ def _reason_among(items: list[Candidate], now: datetime) -> str:
     return CAPACITY_EXHAUSTED
 
 
+def _delivering(judged: Judged) -> Judged:
+    """`judged` for a new session (point 9): without the delayed devices, each named `delayed(<n>)`, while another
+    eligible one is not delayed. The others are weighed and ordered among themselves (`order`), so a device left out
+    decides neither their weights nor whose turn it is."""
+    late = [item for _score, item, _fit in judged.eligible if delayed(item)]
+    if not late or len(late) == len(judged.eligible):
+        return judged
+    kept = [row for row in judged.eligible if not delayed(row[1])]
+    weights = occupancy.weights({row[1].device_id: row[1].cores for row in kept})
+    return Judged(
+        tuple(order(kept, weights, strain=True)),
+        (*judged.not_eligible, *((item, f"delayed({item.prompts_waiting})") for item in late)),
+        weights,
+    )
+
+
 def choose(
     candidates: Iterable[Candidate], *, now: datetime, preferred: str | None = None, avoid: str | None = None
 ) -> Decision:
@@ -932,8 +976,8 @@ def choose(
     it is eligible among all candidates, else the first eligible device in the order of the decision (`order`: the
     smallest occupancy once it takes the work, then the lowest stored score, then the turn of the round); `avoid`: a
     device the session's failed start - or a resume the hub's watchdog ended (`health.avoided`) - was on, left out of
-    the devices the whole judgment found eligible while another one is (module docstring): points 7 and 8 are judged
-    over all candidates first, so avoiding a device never makes a strained or failing one eligible. A chosen device
+    the devices the whole judgment found eligible while another one is (module docstring): points 7 to 9 are judged
+    over all candidates first, so avoiding a device never makes one they leave out eligible. A chosen device
     the session's failed start was on is no preference for that attempt: it is avoided like any other device (rule
     E-78 point 6, the log names `preferred=<device>:avoided`)."""
     items = list(candidates)
@@ -943,7 +987,7 @@ def choose(
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
     elif any(item.device_id == preferred for item in items):
-        judged = judge(items, now, strain=True)
+        judged = _delivering(judge(items, now, strain=True))
         for row in judged.eligible:
             if row[1].device_id == preferred:
                 # the chosen device first, every other candidate as judged
@@ -957,7 +1001,7 @@ def choose(
         left = f"preferred={preferred}:{reason}"
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
-    judged = judge(items, now, strain=True)
+    judged = _delivering(judge(items, now, strain=True))
     if not judged.eligible:
         detail = _not_eligible(judged)
         return NoPlacement(_reason(items, now), detail=f"{left} {detail}" if left else detail)

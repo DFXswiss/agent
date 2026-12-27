@@ -18,7 +18,7 @@
 // Total), the hours without use, and the range of the course's switch.
 import { expect, test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
-import { answer, reportQuotas } from '../helpers/credentials.ts';
+import { answer, answerOpen, reportQuotas } from '../helpers/credentials.ts';
 import { mainSession, newDevice, walk } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { joinWithCode } from '../helpers/members.ts';
@@ -109,10 +109,11 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await me.getByTestId('subusage.people.detail.toggle').click();
   const row = me.getByTestId('subusage.people.sub');
   await expect(row.getByTestId('subusage.people.sub.figures')).toHaveText('≈ 40% of its quota · 100% of its tokens');
-  // the explanations are closed until asked for
-  await expect(section.getByTestId('subusage.estimate-note')).toHaveCount(0);
-  await section.getByTestId('subusage.explain.toggle').click();
-  await expect(section.getByTestId('subusage.estimate-note')).toContainText('estimate');
+  // what the figures mean stands behind the (i) of the heading
+  await expect(page.getByTestId('subusage.figures.info.text')).toHaveCount(0);
+  await page.getByTestId('subusage.figures.info').click();
+  await expect(page.getByTestId('subusage.figures.info.text')).toContainText('Estimated');
+  await page.getByTestId('subusage.figures.info.close').click();
   await expect(section.getByTestId('subusage.dfx.link')).toHaveAttribute('href', `/o/${user.org}/billing`);
   await page.screenshot({ path: info.outputPath('usage.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
@@ -143,8 +144,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await page.getByTestId('subusage.period.range').check();
   await expect(person.getByTestId('subusage.estimated')).toHaveText('–');
   await expect(person.getByTestId('subusage.tokens')).toHaveText('17K tokens');
-  await page.getByTestId('subusage.explain.toggle').click();
-  await expect(page.getByTestId('subusage.estimate-note')).toContainText('measures no quota');
+  await expect(page.getByTestId('subusage.range.unmeasured')).toContainText('measures no quota');
   expect(await layoutProblems(page)).toEqual([]);
   // the way back keeps the period; the view per subscription and the full list of the people hold their rows
   await page.getByTestId('subusage.detail.back').click();
@@ -357,12 +357,12 @@ test('"net free" over time stands at the top: a line per category and provider, 
   if (phone) {
     // a sparkline of every line, labelled with its value at now (the list's figure, never a foreseen one) and the
     // preview's caption, with its dashed preview; the preview is as long as the range (24 h), "now" in the middle of
-    // the 120 wide sparkline – the week resets after it, so no dot at 100 %
+    // the drawing over the full width (1200 of its coordinates) – the week resets after it, so no dot at 100 %
     const spark = history.getByTestId('monitoring.chart.sparkline');
     await expect(spark).toHaveText('DFX Workspace · Claude: 29.5% (now) · Preview · without further use');
     await expect(spark.locator('path[data-part="preview"]')).toHaveCount(1);
-    await expect(spark.locator('line')).toHaveAttribute('x1', '60');
-    await expect(spark.locator('circle')).toHaveCount(0);
+    await expect(spark.locator('line')).toHaveAttribute('x1', '600');
+    await expect(spark.locator('[data-part="dot"]')).toHaveCount(0);
   } else {
     // the uPlot chart: legend and the tooltip with the exact value and time under the cursor; "now" in the middle of
     // the axis, at the right end the preview 24 hours later, marked as such (the 5 hours free again: 50 %)
@@ -778,7 +778,7 @@ test('a member sees a subscription released for the organization, titled with it
   await page.getByTestId('subbatch.start').click();
   await expect(page.getByTestId('subbatch.progress')).toBeVisible();
   // the record and the mirror of its use are written before the login (ADR-100 section 1)
-  const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const login = await answerOpen(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
   const record = (login.body as { subscription_id: string }).subscription_id;
   await expect
     .poll(
@@ -895,7 +895,7 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
   await page.getByTestId('subbatch.entry.1.remove').click();
   await page.getByTestId(`subbatch.orgs.${admin.org}`).check();
   await page.getByTestId('subbatch.start').click();
-  const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const login = await answerOpen(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
   const record = (login.body as { subscription_id: string }).subscription_id;
   await answer(device, [{ body: { step: 'done', email: ORG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: ORG_ADDRESS } }]); // prettier-ignore
   await expect
@@ -925,7 +925,8 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
       `subscriptions”, which stores it for every member.`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
-  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Admin Example');
+  // its row alone: the heading above it names the organization, which is called after its founder ("Privat <name>")
+  await expect(unnamed).not.toContainText('Admin Example');
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(ORG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);
 
@@ -992,7 +993,7 @@ test("the operator's pool: the step that works where the operator is no member, 
   await page.getByTestId('subbatch.entry.0.name').fill('Pool seat');
   await page.getByTestId('subbatch.entry.1.remove').click();
   await page.getByTestId('subbatch.start').click();
-  const login = await answer(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const login = await answerOpen(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
   const record = (login.body as { subscription_id: string }).subscription_id;
   await answer(device, [{ body: { step: 'done', email: LONG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: LONG_ADDRESS } }]); // prettier-ignore
   // into the operator's pool
@@ -1001,6 +1002,7 @@ test("the operator's pool: the step that works where the operator is no member, 
   const card = page.getByTestId(`subcard.${record}`);
   await card.getByTestId('subcard.actions.more').click();
   await card.getByTestId('subcard.use').click();
+  await card.getByTestId('subuse.shared').check(); // it is "only measure" until then, which offers no pool
   await card.getByTestId('subuse.pool').check();
   await card.getByTestId('subuse.save').click();
   await expect(card.getByTestId('subuse.saved')).toBeVisible();

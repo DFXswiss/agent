@@ -133,6 +133,7 @@ The hub's job `pulls.reconcile` reads every listed repository completely every 6
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
 Amended on 2026-12-22: the reconciliation runs in the job `pulls.read`, and no job is named `pulls.reconcile`.
+Amended on 2026-12-26: [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md) adds the job `pulls.ready`, which builds the facts a merge waits for beside the reader, under the same rate guard.
 Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the stored delivery carries the fact, so the reads this section queues after a delivery end, except the merge state.
 It also proposes that a lost delivery is found on GitHub's list of deliveries within 30 seconds of GitHub listing it and that this reconciliation becomes the anchor of its section 7.
 
@@ -284,7 +285,7 @@ Amended 2026-12-22 by decision D-2 of ADR-1316: for a named link of another repo
 ### 7. The read: one indexed query, below 100 ms
 
 - `GET /v1/orgs/{org}/pulls/summary`: per core repository and in total the counts `open`, `draft`, `conflict`, `red`, `merge_ready`, `superseded`, `release`, `open_issues`, the CI of the listed branches, `read_at`, `read_error` and the reader's state.
-- `GET /v1/orgs/{org}/pulls?repo=&state=&class=&mergeable=&merge_ready=&release=&author=&task=none`: the pull requests with every field of section 4 and their task.
+- `GET /v1/orgs/{org}/pulls?repo=&state=&class=&mergeable=&merge_ready=&release=&author=&task=none`: the pull requests with every field of section 4 and their task; with `repo` and `counted_as` those of a count of [ADR-2895](2895-the-overview-page-of-a-github-owner.md).
 - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`: one pull request with its checks and review comments.
 - `GET /v1/orgs/{org}/pulls/changes?since=&after=`: the change feed of `hub.core_pull_change`, 1000 per page.
 - Right: member of the organization; the counts and lists are computed by the hub from columns written at write time (class, `counted`, `merge_ready`, `ci`, `mergeable`), so a read is one statement over at most a few thousand rows.

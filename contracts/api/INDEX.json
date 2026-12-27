@@ -586,6 +586,25 @@
       "owner": "ADR-1811"
     },
     {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/unique-name",
+      "name": "org-unique-name",
+      "section": "4.3",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-unique-name.request.json",
+      "response": "api/org-unique-name.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2813"
+    },
+    {
       "method": "POST",
       "path": "/v1/orgs/{org}/log",
       "name": "org-log-append",
@@ -4071,6 +4090,108 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/orchestration",
+      "name": "me-orchestration",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-orchestration.request.json",
+      "response": "api/me-orchestration.response.json",
+      "read_resource": "me.orchestration",
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/claim",
+      "name": "me-orchestration-claim-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-orchestration-claim-post.request.json",
+      "response": "api/me-orchestration-claim-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/leads",
+      "name": "me-orchestration-leads-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-orchestration-leads-post.request.json",
+      "response": "api/me-orchestration-leads-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/orchestration/passes",
+      "name": "me-orchestration-passes",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-orchestration-passes.request.json",
+      "response": "api/me-orchestration-passes.response.json",
+      "read_resource": "me.orchestration_passes",
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/passes",
+      "name": "me-orchestration-passes-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-orchestration-passes-post.request.json",
+      "response": "api/me-orchestration-passes-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/orchestration/watched",
+      "name": "me-orchestration-watched-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-orchestration-watched-post.request.json",
+      "response": "api/me-orchestration-watched-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2807"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/step-confirmations",
       "name": "me-step-confirmations",
       "section": "4.1",
@@ -4393,6 +4514,25 @@
       "owner": "ADR-715"
     },
     {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/sessions",
+      "name": "task-sessions",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-sessions.request.json",
+      "response": "api/task-sessions.response.json",
+      "read_resource": "task.sessions",
+      "streaming": false,
+      "owner": "PR-2892"
+    },
+    {
       "method": "PUT",
       "path": "/v1/tasks/{task}/pin",
       "name": "task-pin-put",
@@ -4675,6 +4815,23 @@
       "read_resource": "me.attention.summary",
       "streaming": false,
       "owner": "HOME-TOTALS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/open-steps",
+      "name": "me-open-steps",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-open-steps.request.json",
+      "response": "api/me-open-steps.response.json",
+      "read_resource": "me.open_steps",
+      "streaming": false,
+      "owner": "OPEN-STEPS"
     },
     {
       "method": "GET",
@@ -7100,6 +7257,23 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/run-relay-grants",
+      "name": "device-run-relay-grants-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-run-relay-grants-post.request.json",
+      "response": "api/device-run-relay-grants-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2970"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/central-builds/steps",
       "name": "device-central-builds-steps-post",
       "section": "6.1",
@@ -7319,6 +7493,25 @@
       "response": "ws/vnc/record.json",
       "read_resource": null,
       "streaming": true,
+      "owner": "ADR-106"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/vnc/{request}/passes",
+      "name": "vnc-pass",
+      "section": "4.10",
+      "auth": "browser",
+      "rights": [
+        "owner"
+      ],
+      "path_params": {
+        "request": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/vnc-pass.request.json",
+      "response": "api/vnc-pass.response.json",
+      "read_resource": null,
+      "streaming": false,
       "owner": "ADR-106"
     },
     {
@@ -7687,6 +7880,129 @@
       "read_resource": "device.core_pull",
       "streaming": false,
       "owner": "ADR-1417"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/pulls/{number}",
+      "name": "device-github-mirror-pull",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-pull.request.json",
+      "response": "api/device-github-mirror-pull.response.json",
+      "read_resource": "device.github_mirror_pull",
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/issues/{number}/comments",
+      "name": "device-github-mirror-comments",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-comments.request.json",
+      "response": "api/device-github-mirror-comments.response.json",
+      "read_resource": "device.github_mirror_comments",
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews",
+      "name": "device-github-mirror-reviews",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-reviews.request.json",
+      "response": "api/device-github-mirror-reviews.response.json",
+      "read_resource": "device.github_mirror_reviews",
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/checks",
+      "name": "device-github-mirror-checks",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-checks.request.json",
+      "response": "api/device-github-mirror-checks.response.json",
+      "read_resource": "device.github_mirror_checks",
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/actions/runs",
+      "name": "device-github-mirror-runs",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-runs.request.json",
+      "response": "api/device-github-mirror-runs.response.json",
+      "read_resource": "device.github_mirror_runs",
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/pulls",
+      "name": "device-github-mirror-pulls",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-pulls.request.json",
+      "response": "api/device-github-mirror-pulls.response.json",
+      "read_resource": "device.github_mirror_pulls",
+      "streaming": false,
+      "owner": "ADR-2032"
     },
     {
       "method": "GET",
@@ -8603,6 +8919,63 @@
       "owner": "ADR-2852"
     },
     {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/measuring-setting",
+      "name": "measuring-setting-put",
+      "section": "4.22",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/measuring-setting-put.request.json",
+      "response": "api/measuring-setting-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/measuring-jobs/{id}/start",
+      "name": "device-measuring-jobs-start-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-measuring-jobs-start-post.request.json",
+      "response": "api/device-measuring-jobs-start-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/measuring-jobs/{id}/end",
+      "name": "device-measuring-jobs-end-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-measuring-jobs-end-post.request.json",
+      "response": "api/device-measuring-jobs-end-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
       "method": "POST",
       "path": "/v1/orgs/{org}/milestones",
       "name": "milestones-post",
@@ -8657,6 +9030,66 @@
       "request": "api/milestone.request.json",
       "response": "api/milestone.response.json",
       "read_resource": "milestone",
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/prs",
+      "name": "milestone-prs",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/milestone-prs.request.json",
+      "response": "api/milestone-prs.response.json",
+      "read_resource": "milestone.prs",
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/tasks",
+      "name": "milestone-tasks",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/milestone-tasks.request.json",
+      "response": "api/milestone-tasks.response.json",
+      "read_resource": "milestone.tasks",
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/items",
+      "name": "milestone-items",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/milestone-items.request.json",
+      "response": "api/milestone-items.response.json",
+      "read_resource": "milestone.items",
       "streaming": false,
       "owner": "ADR-1049"
     },
@@ -10443,6 +10876,25 @@
       "read_resource": "org.repairs",
       "streaming": false,
       "owner": "ADR-2778"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/release-reviews",
+      "name": "org-release-reviews",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-release-reviews.request.json",
+      "response": "api/org-release-reviews.response.json",
+      "read_resource": "org.release_reviews",
+      "streaming": false,
+      "owner": "RELEASE-REVIEWS"
     },
     {
       "method": "POST",

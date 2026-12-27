@@ -2,10 +2,11 @@
 missing (ADR-1821 section 7).
 
 GitHub answers `mergeable_state` `blocked` for every unmet rule of the base - a missing review, a missing or red
-required check, any other protection - and the kept fact `mergeable` is true only for `clean`. So a release pull request
-without its review is `not_mergeable` for the merge assessment, exactly as one that is held by something else. The
-build keeps beside it, under `KEY` and only for `BASES`, what the merge executor needs to tell the missing review apart
-(`agent_hub.merging.executor._review_wait`):
+required check, any other protection - and the kept fact `mergeable` is true only for `clean` and for an `unstable` the
+hub's own statuses alone cause (`agent_hub.automerge.hubfacts._mergeable`), never for `blocked`. So a release pull
+request without its review is `not_mergeable` for the merge assessment, exactly as one that is held by something else.
+The build keeps beside it, under `KEY` and only for `BASES`, what the merge executor needs to tell the missing review
+apart (`agent_hub.merging.executor._review_wait`):
 
 - `REVIEW`: GitHub computed a merge without a conflict and answers `blocked`, every rule of the base is of a type
   this module knows (`KNOWN_RULES`), and fewer approvals of the head count than the rules require.

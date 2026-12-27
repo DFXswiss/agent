@@ -169,6 +169,7 @@ SPEC_OUTBOX_KINDS = (
     " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
     " relay_key"  # ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md)
     " central_channel"  # ADR-538 section 4b point 3 (contracts/changes/ADR-538.md, step P4 part 2b)
+    " run_usage"  # ADR-2970 (contracts/changes/ADR-2970.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -191,13 +192,16 @@ SPEC_OUTBOX_AUDIT = (
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
+    " read.session.read_skill"  # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md)
 )
-# 03-api.md section 8.1: the session platform tools that read (request_operation writes).
+# 03-api.md section 8.1: the session platform tools that read (request_operation writes); get_reference returns text
+# of the image only, so it has no audit row (ADR-2944).
 SPEC_MCP_TOOLS = (
     "get_context list_workgroups list_members list_tasks get_task get_task_messages get_whiteboard get_notifications"
     " request_operation get_operation list_operations"
     " get_usage list_audit list_workgroup_operations get_metrics"  # ADR-097 section 3 (contracts/changes/KOR-53.md)
     " get_subagent_result"
+    " read_skill"  # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md)
 )
 # 02-data-model.md section 2.9 (patterns expanded by the sources named in audit-actions.json).
 SPEC_AUDIT_FIXED = (
@@ -445,7 +449,13 @@ SPEC_ATTENTION = {
         " pulls_unfinished",  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
-    "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
+    "done": (
+        "since_desc",
+        "idle closed unstarted"  # HOT-53: unstarted
+        # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
+        " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing pull_checks_missing"
+        " pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
+    ),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
 SPEC_EVENT_MATRIX = [
@@ -601,7 +611,8 @@ def expand(spec: str) -> list[str]:
     out: list[str] = []
     for action in spec.split():
         if action == "read.session.<tool>":
-            out += [f"read.session.{tool}" for tool in read_tools()]
+            reads = [f"read.session.{tool}" for tool in read_tools()]
+            out += [read for read in reads if read not in spec.split()]  # one named by itself stands where it is named
         else:
             out.append(action)
     return out
@@ -646,6 +657,8 @@ core repository in their own reads or no longer does."""
 ADR1516_AUDIT = "org.pull_overview"
 """ADR-1516 (contracts/changes/ADR-1516.md): an admin changed the organization's list of the open pull request
 overview."""
+ADR2813_AUDIT = "org.unique_name"
+"""ADR-2813 (contracts/changes/ADR-2813.md): an admin set, changed or removed the organization's unique name."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 PR_LINK_PULLS_AUDIT = "pr.named"
@@ -667,6 +680,9 @@ of 2026-12-18, contracts/changes/ADR-1660.md)."""
 RELEASE_APPROVAL_AUDIT = "pr.release_approval pr.release_exception"
 """A release request of DFXswiss/agent got a verified approval, was ordered by the second one or was voided, or its
 approval excepted the open checks of exactly its head (ADR-1821, contracts/changes/ADR-1821.md)."""
+RELEASE_REVIEWS_AUDIT = "pr.release_review_run read.org.release_reviews"
+"""A review of a release a person started, its result or its end, and the read of their states
+(contracts/changes/RELEASE-REVIEWS.md)."""
 MERGE_CONSTRAINTS_AUDIT = "workgroup.merge_constraints"
 """A person publishes a workgroup's merge constraints (never a device, KONZEPT E-88), which the hub keeps for its own
 merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md)."""
@@ -690,6 +706,10 @@ section 1)."""
 STEP_CONFIRMATION_AUDIT = "auth.step_confirmation"
 """A step confirmation of the person was requested by an agent's refused request, confirmed or declined, or used by the
 agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.md)."""
+ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.pass orchestration.watch"
+"""An orchestrator of a user took, handed over or ended the claim on the passes or a lead, or changed the watched tasks
+(contracts/changes/ORCHESTRATOR-CLAIM.md), or a pass of the hosted one was ordered, delivered, cancelled, paused or
+resumed (contracts/changes/ORCHESTRATOR-PASSES.md); the reads come from INDEX.json."""
 ADR1778_HEAD_READ_AUDIT = "github.head_read_installation"
 """An admin of the organization authorized or withdrew one more installation of the GitHub App its company record holds
 for the central builds' head read (ADR-1778 section 9)."""
@@ -720,8 +740,8 @@ INDEX.json."""
 CI_START_AUDIT = "pr.ci_start"
 """A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
 (pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
-ADR2852_AUDIT = "measuring_run.start measuring_run.stop"
-"""An admin of the organization started or stopped a measuring run of develop by hand (ADR-2852,
+ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
+"""An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
 contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""

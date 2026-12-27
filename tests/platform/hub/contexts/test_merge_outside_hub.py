@@ -207,6 +207,10 @@ def test_a_head_without_any_check_is_never_asked_and_keeps_no_checks(ops: Ops) -
         (None, True, "master", "release_base"),
         (guardless(mergeable=False), True, BASE, "not_mergeable"),
         (guardless(changes_requested=True), True, BASE, "changes_requested"),
+        # what only a person merges is named alone, never before a rule a person waits for as well
+        (guardless(protected=True), True, BASE, "protected_path"),
+        (guardless(protected=True, fork=True), True, BASE, "fork"),
+        (guardless(protected=True, fork=True, wording=False), True, BASE, "pr_text"),
     ],
 )
 def test_a_head_the_conditions_hold_back_keeps_its_reason_and_asks_nothing(
@@ -478,6 +482,23 @@ def test_the_reader_keeps_a_build_once_per_change_within_its_hours_budget(ops: O
     ops.hub.clock.advance(1)
     assert build(ops) == 1
     assert builds(ops) == [(HEAD, BASE, "pull_invalid", True)]  # the failure beside the last build
+
+
+def test_the_reader_shares_the_answers_a_sha_fixes_with_the_builds_of_the_core_list(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-370 addendum of 2026-12-26: a rebuild outside the core list asks no comparison of two SHAs again."""
+    caches: list[Any] = []
+
+    async def build_of(read: Any, _repo: str, _number: int, **_named: Any) -> hubfacts.Built:
+        caches.append(read.settled_cache)
+        raise hubfacts.Unbuilt("pull_invalid")
+
+    monkeypatch.setattr(hubfacts, "build", build_of)
+    kept(ops)
+    read(ops, READ)
+    assert build(ops) == 1
+    assert [cache is hubfacts.SETTLED for cache in caches] == [True]
 
 
 @pytest.mark.parametrize(

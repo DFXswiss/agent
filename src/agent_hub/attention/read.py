@@ -21,8 +21,8 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   it), `closed_since` (the part of them that is closed: "Finished today", the list `situation=closed`), the overview
   of the open tasks: `open_working`, `open_waiting` and `open_no_agent` (every open task in exactly one of them,
   `overview_counts`), and the situations of the open tasks: `open_answer`, `open_person`, `open_merge`,
-  `open_decision`, `open_stuck`, `open_paused`, `open_result`, `open_todo` and `open_working` (every open task in
-  exactly one of them as well), and `open_total`, every open task (the sum of the situations; rule E-58: the hub
+  `open_decision`, `open_stuck`, `open_paused`, `open_pull`, `open_result`, `open_todo` and `open_working` (every open
+  task in exactly one of them as well), and `open_total`, every open task (the sum of the situations; rule E-58: the hub
   computes it, its clients show it). `needs_decision` and `needs_decision_mine` also count the caller's own records of
   open deploy requests (`deploy_approvals`, ADR-849 section 7), which wait for the caller like a
   task's decision; the open tasks' counters count tasks only.
@@ -86,6 +86,28 @@ def readable_workgroups(connection: Connection, org: UUID, user: UUID) -> list[U
     return [row[0] for row in found]
 
 
+def page_sql(where: str, direction: str, categories: int) -> str:
+    """The statement of one page of `list_attention`: the page's tasks first, from the attention records alone, then
+    their columns and the figures of their links once for the whole page (`rows.pr_links_join`).
+
+    `where` holds the conditions of one category over `hub.task_attention a`. Each category of an overview is a branch
+    of its own that ends after a page of rows: with one category as a plain comparison the index `task_attention_list`
+    gives the branch its order, which it cannot for a list of categories. The branches are merged and cut to the page.
+
+    Joined with `hub.task` before the cut, as until #2832, the statement read every task of the platform and sorted
+    every record of the category with its task for one page, so its time grew with both (ADR-1191, inventory V-PR2832).
+    """
+    order = f"ORDER BY a.since {direction}, a.task_id {direction} LIMIT %s"
+    branch = f"(SELECT a.task_id AS id, a.since FROM hub.task_attention a WHERE {where} {order})"
+    return (
+        f"WITH page AS MATERIALIZED (SELECT id, since FROM ({' UNION ALL '.join([branch] * categories)}) found"
+        f" ORDER BY since {direction}, id {direction} LIMIT %s)"
+        f" SELECT {ROW_COLUMNS}, {rows.task_columns('pl')} FROM page JOIN hub.task_attention a ON a.task_id = page.id"
+        f" JOIN hub.task t ON t.id = page.id {rows.pr_links_join('page', 'pl')}"
+        f" ORDER BY a.since {direction}, a.task_id {direction}"
+    )
+
+
 def list_attention(
     connection: Connection,
     org: UUID,
@@ -107,8 +129,9 @@ def list_attention(
     else:
         categories = [cast(str, category)] if overview is None else list(OVERVIEW[overview])
     ascending = CATEGORIES[categories[0]][0] == ASCENDING  # the categories of an overview share their order
-    clauses = ["a.org_id = %s", "a.category = ANY(%s)", "a.wg_id = ANY(%s)"]
-    params: list[Any] = [org, categories, readable_workgroups(connection, org, user)]
+    clauses = ["a.org_id = %s", "a.category = %s", "a.wg_id = ANY(%s)"]
+    readable = readable_workgroups(connection, org, user)
+    params: list[Any] = []
     if overview is not None:
         clauses.append("NOT (a.category = %s AND a.reason = %s)")
         params.extend([DONE, CLOSED])
@@ -126,12 +149,10 @@ def list_attention(
         at, task = decode_cursor(before)
         clauses.append(f"(a.since, a.task_id) {'>' if ascending else '<'} (%s, %s)")
         params.extend([at, task])
-    params.append(limit + 1)
     direction = "ASC" if ascending else "DESC"
     found = connection.execute(
-        f"SELECT {ROW_COLUMNS}, {rows.TASK_COLUMNS} FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
-        f" WHERE {' AND '.join(clauses)} ORDER BY a.since {direction}, a.task_id {direction} LIMIT %s",
-        params,
+        page_sql(" AND ".join(clauses), direction, len(categories)),
+        [*(value for name in categories for value in (org, name, readable, *params, limit + 1)), limit + 1],
     ).fetchall()
     page = found[:limit]
     items = [
@@ -146,8 +167,8 @@ def overview_counts(connection: Connection, org: UUID, wgs: list[UUID]) -> dict[
     """The open tasks of the workgroups by overview (`agent_hub.attention.derive.overview_of`): every record of an open
     task counts in exactly one of `open_working`, `open_waiting` and `open_no_agent` - and by situation
     (`situation_of`) in exactly one of `open_answer`, `open_person`, `open_merge`, `open_decision`, `open_stuck`,
-    `open_paused`, `open_result`, `open_todo` and `open_working` (the situation `working` is the overview `working`);
-    `open_total` is every open task, the sum of the situations."""
+    `open_paused`, `open_pull`, `open_result`, `open_todo` and `open_working` (the situation `working` is the overview
+    `working`); `open_total` is every open task, the sum of the situations."""
     counts = dict.fromkeys(OVERVIEW, 0)
     situations = dict.fromkeys(SITUATIONS, 0)
     found = connection.execute(

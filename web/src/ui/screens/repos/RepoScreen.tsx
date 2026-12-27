@@ -5,13 +5,14 @@
 // and "without task" as the route offers them (in the address, sent to the hub); the release pull requests only on
 // request (`?release=1`); pages of the hub after `next` on "Load more". Every pull request links to GitHub and its task
 // to the task's page. The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request,
-// "Show ignored" (`?ignored=1`) lists only the ignored ones. Live without a reload: every frame `pulls` of the org reads
-// the page again (`usePulls`, `useSummary`).
+// "Show ignored" (`?ignored=1`) lists only the ignored ones. The counts of the overview page of a GitHub owner lead here
+// with `?counted=`: exactly the pull requests of that count, ignored ones too, without the two switches. Live without a
+// reload: every frame `pulls` of the org reads the page again (`usePulls`, `useSummary`).
 import '../../../core/i18n/lazy/repos';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { CLASSES, ignorePull, type RepoPull, unignorePull } from '../../../core/repos/overview';
+import { CLASSES, COUNTED_AS, ignorePull, type RepoPull, unignorePull } from '../../../core/repos/overview';
 import { countChange } from '../../../core/store/slices/repos';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage } from '../../calm/FullListPage';
@@ -153,8 +154,10 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
   const [cls] = useQueryParam('class');
   const [author] = useQueryParam('author');
   const [taskParam] = useQueryParam('task');
+  const [countedParam] = useQueryParam('counted');
   const release = releaseParam === '1';
   const ignored = ignoredParam === '1';
+  const countedAs = COUNTED_AS.find((name) => name === countedParam);
   const summary = useSummary(org);
   const { status, loadMore } = usePulls(org, {
     repo,
@@ -163,15 +166,19 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
     withoutTask: taskParam === 'none',
     release,
     ignored,
+    countedAs,
   });
   const row =
     summary.kind === 'ready'
       ? (summary.summary.repos.find((item) => item.repo?.toLowerCase() === repo.toLowerCase()) ?? null)
       : null;
   const pulls = useMemo(() => (status.kind === 'ready' ? status.pulls : []), [status]);
+  // the authors to choose from stay while a new filter is read, those of another repository do not
+  const [known, setKnown] = useState<{ readonly repo: string; readonly pulls: typeof pulls }>({ repo, pulls });
+  if (known.repo !== repo || (status.kind === 'ready' && known.pulls !== pulls)) setKnown({ repo, pulls });
   const authors = useMemo(
-    () => [...new Set([...pulls.map((item) => item.author), ...(author === '' ? [] : [author])])].sort(),
-    [pulls, author],
+    () => [...new Set([...known.pulls.map((item) => item.author), ...(author === '' ? [] : [author])])].sort(),
+    [known, author],
   );
   const filters: FilterDef[] = useMemo(
     () => [
@@ -189,6 +196,11 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
         options: authors.map((name) => ({ value: name, label: name })),
       },
       { key: 'task', label: t('repos.filter.task'), options: [{ value: 'none', label: t('repos.filter.task.none') }] },
+      {
+        key: 'counted',
+        label: t('repos.filter.counted'),
+        options: COUNTED_AS.map((name) => ({ value: name, label: t(`repos.counted.${name}`) })),
+      },
     ],
     [t, authors],
   );
@@ -204,7 +216,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
       text={(item) => `#${item.number} ${item.title} ${item.author} ${item.head}`}
       searchLabel={t('repos.repo.search')}
       filters={filters}
-      // the hub filtered by class, author and task already (the address is the query of the read)
+      // the hub filtered by class, author, task and count already (the address is the query of the read)
       matches={() => true}
       ready={status.kind === 'ready'}
       hasMore={status.kind === 'ready' && status.next !== null}
@@ -226,9 +238,12 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
                 >
                   {t('repos.repo.github')}
                 </a>
-                <span>
-                  {t('repos.column.open')} {formatNumber(row.counts.open, locale)}
-                </span>
+                {/* it counts without the ignored ones, a list of `counted` holds them too: beside it, it would contradict */}
+                {countedAs === undefined && (
+                  <span>
+                    {t('repos.column.open')} {formatNumber(row.counts.open, locale)}
+                  </span>
+                )}
                 <span>
                   {t('repos.column.issues')}{' '}
                   {row.counts.open_issues === null
@@ -240,27 +255,29 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
               </p>
             </>
           )}
-          <div className="flex flex-wrap gap-4">
-            <Toggle
-              on={release}
-              label={t('repos.repo.release')}
-              onClick={() => setRelease(release ? null : '1')}
-              testId="repos.repo.release"
-            />
-            <Toggle
-              on={ignored}
-              label={t('repos.repo.show-ignored')}
-              onClick={() => setIgnored(ignored ? null : '1')}
-              testId="repos.repo.ignored"
-            />
-          </div>
+          {countedAs === undefined && (
+            <div className="flex flex-wrap gap-4">
+              <Toggle
+                on={release}
+                label={t('repos.repo.release')}
+                onClick={() => setRelease(release ? null : '1')}
+                testId="repos.repo.release"
+              />
+              <Toggle
+                on={ignored}
+                label={t('repos.repo.show-ignored')}
+                onClick={() => setIgnored(ignored ? null : '1')}
+                testId="repos.repo.ignored"
+              />
+            </div>
+          )}
           {status.kind === 'error' && <Status status={status} />}
         </div>
       }
       empty={
         status.kind === 'error' ? null : (
           <p className="text-sm text-gray-600" data-testid="repos.repo.empty">
-            {status.kind === 'loading' ? t('repos.loading') : t('repos.repo.empty')}
+            {status.kind === 'loading' ? t('repos.repo.loading') : t('repos.repo.empty')}
           </p>
         )
       }

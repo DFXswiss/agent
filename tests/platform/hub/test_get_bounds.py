@@ -89,26 +89,30 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls": "capped:1000",
     "/v1/orgs/{org}/pulls/changes": "capped:1000",
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
-    # pull request records: a page of `records.lists.PAGE` (50) records with its `next`, and the at most
-    # `records.lists.MAX_FINDINGS` (50) findings of one record
-    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": "capped:50",
-    # the to-dos of a pull request and of a task: a page of `records.lists.PAGE` (50) to-dos with its `next`
+    # pull request records: `before` and `limit` (at most `records.lists.PAGE`, 50); the findings of one record by
+    # `after` and `limit` (at most `records.lists.MAX_FINDINGS`, 50)
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": "paged",
+    # the to-dos of a pull request: a page of `records.lists.PAGE` (50) to-dos with its `next`; those of a task:
+    # `after` and `limit`, at most the same page (#2825)
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos": "capped:50",
-    "/v1/tasks/{task}/todos": "capped:50",
+    "/v1/tasks/{task}/todos": "paged",
     # ADR-2778: a page of the open assignments of a repository's ignored entries (`tasks.repairs.PAGE`) with its `next`
     "/v1/orgs/{org}/repairs/{owner}/{name}": "capped:200",
     # ADR-2895: the ten ignored entries that count again first; a page of 100 rows of the lists with its `next`
     "/v1/orgs/{org}/github/{owner}": "capped:10",
     "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
-    "/v1/orgs/{org}/records/{record}/findings": "capped:50",
+    # the two reviews of one release pull request and at most `release.review_page.START_IN_MAX` workgroups
+    "/v1/orgs/{org}/release-reviews": "capped:10",
+    "/v1/orgs/{org}/records/{record}/findings": "paged",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
     "/v1/orgs/{org}/pull-overview": "capped:50",
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
     # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
     "/v1/orgs/{org}/pulls/open-list": "capped:50",
-    # ADR-1516 section 10: a page of every open pull request of the setting's repositories (`every.OPEN_ALL_MAX`)
-    "/v1/orgs/{org}/pulls/open-all": "capped:50",
+    # ADR-1516 section 10: a page of every open pull request of the setting's repositories, `after` and `limit` (at most
+    # `every.OPEN_ALL_MAX`, 50)
+    "/v1/orgs/{org}/pulls/open-all": "paged",
     # ADR-1516 section 8: one point per slot of 30 minutes of a window of at most 30 days (`pulls.history`)
     "/v1/orgs/{org}/pulls/open-history": "capped:1440",
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
@@ -119,8 +123,8 @@ BOUNDS: dict[str, str] = {
     "/v1/device/fix-orders": "capped:100",
     # the open starts of checks of the device's workgroups, `cistart.store.DEVICE_SHOWN` (20, one socket line)
     "/v1/device/ci-starts": "capped:20",
-    # a page of `cistart.store.SHOWN` (20) starts of checks of one pull request, paged with `before`
-    "/v1/workgroups/{wg}/ci-starts": "capped:20",
+    # the starts of checks of one pull request, `before` and `limit` (at most `cistart.store.SHOWN_MAX`, 50)
+    "/v1/workgroups/{wg}/ci-starts": "paged",
     # ADR-2020 section 4 (ML-03): the device's queued orders, at most `agent_hub.launcher.orders.QUEUE_MAX` (32)
     "/v1/device/launcher/orders": "capped:32",
     # ADR-1821 section 14: the device's one open update, at most `release.update.SIGNATURES` (16) approvals
@@ -128,9 +132,9 @@ BOUNDS: dict[str, str] = {
     # ML-06, first part: the device's recent links, one per work VM, at most `agent_hub.guestlink.store.LINKS_MAX` (128)
     "/v1/device/guest-links": "capped:128",
     # ADR-2020 D-2020-8 (ML-05): the current and previous image of each kind and the 16 newest retired ones
-    # (`agent_hub.images.store.KEPT`, `RETIRED_LISTED`), and at most 8 builds of the device and 8 of the executor
-    # (`DEVICE_BUILDS`)
-    "/v1/device/images": "capped:20",
+    # (`agent_hub.images.store.KEPT`, `RETIRED_LISTED`), and the live builds of the device and of the executor, each at
+    # most `LISTED_BUILDS`
+    "/v1/device/images": "capped:256",
     # ML-05: the newest builds and images, `agent_hub.images.store.LIST_LIMIT` (50) of each
     "/v1/platform/images": "capped:50",
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
@@ -141,6 +145,16 @@ BOUNDS: dict[str, str] = {
     # repositories its installation reaches, at most `agent_hub.pulls.tasks.DEVICE_LIST_MAX` (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "capped:1000",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
+    # ADR-2032 S9b and S9c: one pull request; pages of its comments and reviews (`ghmirror.sessionread.PAGE`, 100)
+    "/v1/device/github-mirror/{owner}/{name}/pulls/{number}": ONE,
+    "/v1/device/github-mirror/{owner}/{name}/issues/{number}/comments": "capped:100",
+    "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews": "capped:100",
+    # ADR-2032 S9d and S9e: a head with more checks than `ghmirror.ci.MAX_ROWS` is not answered; the newest runs
+    # (`ghmirror.sessionchecks.RUNS_SHOWN`)
+    "/v1/device/github-mirror/{owner}/{name}/checks": "capped:300",
+    # ADR-2032 S9b: a page of open pull requests, at most GitHub's own largest (`ghmirror.sessionlist.PER_PAGE_MAX`)
+    "/v1/device/github-mirror/{owner}/{name}/pulls": "capped:100",
+    "/v1/device/github-mirror/{owner}/{name}/actions/runs": "capped:20",
     "/v1/device/moved-target-rule": "structural: the fixed text rule of the release (`movedtarget.rule.RULE`)",
     "/v1/device/core-reviews/{owner}/{name}/{head}": ONE,  # pull request records (`pulls.device_reviews`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
@@ -205,6 +219,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
     "/v1/me/attention/summary": "structural: one summary per org of the user's memberships and their sums",
+    "/v1/me/open-steps": "paged",  # ADR-2911: `before` and `limit` (1 to 100)
     "/v1/me/tasks/counts": "structural: seven counters and a total of the dashboard over the user's orgs (ADR-108)",
     "/v1/me/audit": "paged",
     "/v1/me/bundles/recovery": ONE,
@@ -214,6 +229,9 @@ BOUNDS: dict[str, str] = {
     "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
     # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT
     "/v1/me/step-confirmations": "capped:50",
+    # the leads and the watched tasks, each `cut` beyond agent_hub.orchestration.store.LIST_LIMIT
+    "/v1/me/orchestration": "capped:500",
+    "/v1/me/orchestration/passes": ONE,
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     # ADR-1027: one record per model credential kind (closed list) and every valid central executor
@@ -258,11 +276,11 @@ BOUNDS: dict[str, str] = {
     "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
-    "/v1/me/approval-passkeys": "capped:20",  # agent_hub.auth.approval_passkeys.PER_USER (ADR-849 section 5)
+    "/v1/me/approval-passkeys": "paged",  # `after` and `limit`, both kinds together (ADR-849 section 5)
     "/v1/push/key": ONE,
     "/v1/me/orchestrator": ONE,  # the user's one hosted orchestrator (ADR-763)
     "/v1/me/telegram": "structural: the status of the user's one Telegram bot (metadata of one record)",
-    "/v1/monitoring/overview": "capped:2000",
+    "/v1/monitoring/overview": "capped:2000",  # with `part=unassigned` a page (`before`, `limit` at most 200)
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",
     # ADR-641: one entry per model and per withheld model of the platform's model catalog
@@ -278,10 +296,8 @@ BOUNDS: dict[str, str] = {
     # the hours of the window (at most some 2 200 of a 90-day range, the contract's `maxItems`), each line one value per
     # hour; at most four people and the three kinds (ADR-1291)
     "/v1/monitoring/runner-hours": "capped:2200",
-    "/v1/monitoring/runner-usage": (
-        "structural: one entry per person whose sessions of the organization measured CPU in the window (the people"
-        " behind the organization's sessions, complete by design)"
-    ),
+    # one entry per person whose sessions of the organization measured CPU in the window; everybody without `limit`
+    "/v1/monitoring/runner-usage": "paged",
     "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
     "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
     "/v1/tasks/{task}/glance": "capped:100",  # the task at a glance: at most 100 pull requests (TASK-GLANCE)
@@ -302,7 +318,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/audit/verify": "structural: a summary of the chain",
     "/v1/orgs/{org}/billing": (
         "structural: the newest 100 credit entries (credits_truncated when cut), 30 days and one row per workgroup of"
-        " the org"
+        " the org; with `limit` at most that many rows of each list, with `part` one page of one list"
+        " (contracts/changes/LISTS-BILLING.md)"
     ),
     "/v1/orgs/{org}/catch-up": KEYS,
     # ADR-906 section 1 (WM-02), agent_hub.workflows.store: the stored bounds, archived objects included
@@ -347,6 +364,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/milestones": "paged",
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
     "/v1/orgs/{org}/milestones/{milestone}": "capped:100",
+    # each part of a milestone by itself: `cursor` and `limit` 1..50 (PAGE_MAX)
+    "/v1/orgs/{org}/milestones/{milestone}/prs": "paged",
+    "/v1/orgs/{org}/milestones/{milestone}/tasks": "paged",
+    "/v1/orgs/{org}/milestones/{milestone}/items": "paged",
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # inventory V39, agent_hub.workitems.follow: the one follow of the task with two counts, no list
     "/v1/tasks/{task}/follow": ONE,
@@ -354,6 +375,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/topics/{topic}/workflow/move": ONE,
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",
+    # #2892, agent_hub.sessions.of_task: `before` and `limit` (LIST_MAX 200)
+    "/v1/tasks/{task}/sessions": "paged",
     # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/worklogs": "paged",
     # ADR-906 section 8 (WM-14), agent_hub.automation: the catalog's fixed lists (`catalog.described`: the triggers,
@@ -371,7 +394,10 @@ BOUNDS: dict[str, str] = {
     # ADR-906 section 5 (WM-09), agent_hub.dates.timeline: `cursor` and `limit` (PAGE_MAX 100), at most 1000 links
     "/v1/orgs/{org}/topics/{topic}/timeline": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
-    "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
+    "/v1/orgs/{org}/market-prices": (
+        "structural: the platform's market price list (administrative set); with `before` or `limit` one page of it"
+        " (contracts/changes/LISTS-BILLING.md)"
+    ),
     # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models
     "/v1/orgs/{org}/costs": "capped:10000",
     # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
@@ -412,6 +438,7 @@ BOUNDS: dict[str, str] = {
     # ADR-477: the breakdown holds at most 1000 sessions and 1000 work VMs; the summary covers all
     "/v1/tasks/{task}/consumption": "capped:1000",
     "/v1/tasks/{task}/contexts": "capped:1000",
+    # #2825: the links and the queue take a cursor and a `limit` too; without one they answer up to these bounds
     "/v1/tasks/{task}/links": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",

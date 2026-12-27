@@ -2,7 +2,8 @@
 
 `POST /v1/orgs`, `GET /v1/orgs/{org}`, `GET /v1/orgs/{org}/log`, `POST /v1/orgs/{org}/log` and, for admins,
 `GET /v1/orgs/{org}/access` (the accounts and access of the members, `agent_hub.orgs.access`, read-logged as
-`read.org.access`).
+`read.org.access`) and `PUT /v1/orgs/{org}/unique-name` (the name links carry in place of the ID, ADR-2813,
+`agent_hub.orgs.unique_name`; its frame `org` tells the org's browsers to read `GET /v1/me` again).
 
 A request that creates a workgroup - the genesis of `POST /v1/orgs`, a `wg_create` of `POST /v1/orgs/{org}/log` - names
 the size of its session VM (`session_vm_cpus`, `agent_hub.workgroups.session_vm`), stored in the same transaction.
@@ -17,11 +18,13 @@ After a committed change the route publishes, through `agent_hub.stream.publish`
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, cast
 from uuid import UUID
 
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from agent_hub import signals
 from agent_hub.agents import orchestrator
@@ -29,6 +32,7 @@ from agent_hub.agents.identity import actor
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.scope import session_paired, steps_confirmable
 from agent_hub.auth.keys import Principal
+from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events.notify import announce
 from agent_hub.features import STEP_CONFIRMATION
@@ -37,7 +41,7 @@ from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
 from agent_hub.models import candidate_rows
 from agent_hub.notifications.rules import publish_rows, publish_rows_async
-from agent_hub.orgs import access, access_totals, logs, rights
+from agent_hub.orgs import access, access_totals, appoint, logs, rights, unique_name
 from agent_hub.orgs.append import (
     Appender,
     AppendResult,
@@ -78,6 +82,14 @@ class AppendRequest(BaseModel):
     wraps: list[dict[str, Any]] = Field(max_length=10000)
     events: list[dict[str, Any]] = Field(max_length=100)
     session_vm_cpus: Any = None
+
+
+class UniqueNameRequest(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/unique-name`: the name (`agent_hub.orgs.unique_name.normalized`), or null to remove
+    the current one."""
+
+    model_config = ConfigDict(extra="forbid")
+    unique_name: StrictStr | None
 
 
 def parse_id(text: str) -> UUID | None:
@@ -312,6 +324,28 @@ async def get_access(
     return await asyncio.to_thread(access_page, context, org_id, user_id(principal), start, size)
 
 
+def _put_unique_name(
+    context: HubContext, org_id: UUID, user: UUID, body: UniqueNameRequest
+) -> tuple[dict[str, Any], bool]:
+    """The answer of `PUT /v1/orgs/{org}/unique-name` and whether the name changed. The right is checked here before any
+    lock, so nobody without it holds up a change, and again by `unique_name.put` once the name's row is locked."""
+    with transaction(context.pool) as connection:
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
+        changed = unique_name.put(connection, org_id, user, body.unique_name, now=context.clock())
+        return unique_name.answer(connection, org_id), changed
+
+
+@router.put("/v1/orgs/{org}/unique-name", auth="browser", right="org:admin")
+async def put_unique_name(
+    context: Context, principal: CurrentPrincipal, org: str, body: UniqueNameRequest
+) -> dict[str, Any]:
+    org_id = _org_id(org)
+    answer, changed = await asyncio.to_thread(_put_unique_name, context, org_id, user_id(principal), body)
+    if changed:
+        unique_name.announce(org_id)  # after the commit
+    return answer
+
+
 def _append(context: HubContext, org_id: UUID, appender: Appender, body: AppendRequest) -> AppendResult:
     require_alongside(body.entries)  # ADR-432
     cpus = session_vm.for_batch(body.entries, body.session_vm_cpus, "session_vm_cpus" in body.model_fields_set)
@@ -335,26 +369,49 @@ def _append(context: HubContext, org_id: UUID, appender: Appender, body: AppendR
 LOG_ROUTE = "/v1/orgs/{org}/log"
 
 
+async def _confirmed(
+    context: HubContext, principal: Principal, request: Request, route: str, shown: Mapping[str, Any]
+) -> bool:
+    """Whether the person's step confirmation of exactly this request was consumed (`agent_hub.stepconfirm.gate`): for
+    an active agent of its user - a local agent or the hosted orchestrator - while the feature `step_confirmation` is
+    on; without one the gate refuses (`403 confirmation_required`). False where no confirmation is possible: the
+    feature off, an account without a passkey, another agent paired to a session. `shown` are the fields the person
+    sees beside those of the body."""
+    if not (
+        principal.kind == "agent"
+        and principal.attributes.get("state") == "active"
+        and context.config.features.enabled(STEP_CONFIRMATION)
+        and steps_confirmable(principal)
+    ):
+        return False
+    raw = bytes(request.scope.get(BODY_KEY) or b"")
+    step = Step.of("POST", route, raw_path(request.scope), request.scope.get("query_string", b""), raw)
+    step = replace(step, fields={**step.fields, **shown})
+    agent = cast(UUID, principal.attributes.get("agent_id"))
+    return await asyncio.to_thread(admit, context, user_id(principal), agent, step) is Outcome.ADMITTED
+
+
+async def admin_gate(
+    context: HubContext, principal: Principal, request: Request, route: str, entries: Sequence[Mapping[str, Any]]
+) -> None:
+    """A new admin is the person's decision (`agent_hub.orgs.appoint`, ADR-1528 section 3): an agent paired to a
+    session appends an entry that makes one only with the person's step confirmation of exactly this request, and gets
+    `403 forbidden` with reason `human_only` where none is possible. A browser session and a local agent make one as
+    before."""
+    if not session_paired(principal):
+        return
+    shown = appoint.shown([entry.get("body") for entry in entries])
+    if shown is not None and not await _confirmed(context, principal, request, route, shown):
+        raise HubError("forbidden", detail={"reason": "human_only"})
+
+
 async def _trust_gate(context: HubContext, principal: Principal, request: Request) -> None:
     """The person's confirmation of an organization (ADR-082 section 9.1, a `trust` entry): while the feature
     `step_confirmation` is on, an active agent of its user - a local agent or the hosted orchestrator - writes it only
     with the person's step confirmation of exactly this request, as every step of the person (ADR-1750 gap G1,
     `agent_hub.stepconfirm.gate`); an account without a passkey and the feature off keep the rule before it: an agent
     paired to a session is refused (ADR-1528 section 3), a local agent writes it."""
-    if (
-        principal.kind == "agent"
-        and principal.attributes.get("state") == "active"
-        and context.config.features.enabled(STEP_CONFIRMATION)
-        and steps_confirmable(principal)
-    ):
-        raw = request.scope.get(BODY_KEY)
-        step = Step.of(
-            "POST", LOG_ROUTE, raw_path(request.scope), request.scope.get("query_string", b""), bytes(raw or b"")
-        )
-        agent = cast(UUID, principal.attributes.get("agent_id"))
-        if await asyncio.to_thread(admit, context, user_id(principal), agent, step) is Outcome.ADMITTED:
-            return
-    if session_paired(principal):
+    if not await _confirmed(context, principal, request, LOG_ROUTE, {}) and session_paired(principal):
         raise HubError("forbidden")
 
 
@@ -366,6 +423,7 @@ async def post_log(
     for index, entry in enumerate(body.entries):
         if browser_refuses(entry.get("body")):
             raise HubError("request_invalid", detail={"pointers": [f"/entries/{index}"]})
+    await admin_gate(context, principal, request, LOG_ROUTE, body.entries)
     if any(trust_entry(entry.get("body")) for entry in body.entries):
         await _trust_gate(context, principal, request)
     result = await asyncio.to_thread(_append, context, org_id, user_of(principal), body)

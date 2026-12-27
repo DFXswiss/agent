@@ -107,14 +107,27 @@ They do not remove the task.
 The sentence is a
 reminder, not proof that the lane obeyed it.
 
-A later head that only merged the base or only changed Markdown since the last
-reviewed head gets one reduced pass instead of two full runs
+Where the reviews are comments, a later head that only merged the base or only
+changed Markdown since the last reviewed head gets one reduced pass instead of
+two full runs
 ([Reduced review of a later head](../../../../docs/a38.md#reduced-review-of-a-later-head)).
 `agent a38 review-scope` names the class and writes that pass's prompt: the
 earlier verdict stands, and the pass reads what the merges changed in the
 files of the pull request and in the files they import directly together
 with the text of the Markdown-only commits on that line, or the changed text.
 A behaviour the merge changed in those files is a finding.
+Where the reviews are records, no earlier verdict stands for a later head.
+A head that only merged the base since the last head with a clean record of a
+run gets that run as a review of the conflict resolution only
+([Review records](../../../../docs/a38.md#review-records)).
+The same command decides it with `--records --run <1 or 2>`,
+`--reviewed-base <base commit>` and `--base-tip <proved base tip>`.
+The platform's job names both commits; without a job both are the commit the
+earlier review names as its base, never one computed now.
+`--base-sha` is then the tip of the base branch in a new clone.
+A commit of the branch's own in between, also one that changes only Markdown,
+gets the full review, and so does a head without one of these commits or whose
+base no longer holds them.
 
 In a repository that adopts A38 (it has `.github/a38.json` on its default
 branch, whether its guard workflow judges A38 or, as in `DFXswiss/agent`, the

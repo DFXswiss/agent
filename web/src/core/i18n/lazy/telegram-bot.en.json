@@ -1,5 +1,4 @@
 {
-  "intro": "Write to your hosted orchestrator through a Telegram bot of your own. Telegram is a second channel of the same conversation: what a linked account writes to the bot appears in the orchestrator's task, and the orchestrator's answers reach that Telegram chat as text.",
   "loading": "Reading your Telegram bot…",
   "load-failed": "Your Telegram bot could not be read: {reason}",
   "notice.title": "Before you connect a bot",
@@ -30,7 +29,8 @@
   "status.blocked": "Answers Telegram refused because a linked account blocked the bot: {count}",
   "status.failed": "The state of the bot could not be read: {reason}",
   "accounts.title": "Linked Telegram accounts",
-  "accounts.empty": "No Telegram account is linked yet. Only linked accounts reach your orchestrator.",
+  "accounts.about": "Only linked accounts reach your orchestrator.",
+  "accounts.empty": "No Telegram account is linked yet.",
   "accounts.item": "Telegram user {id}",
   "accounts.linked": "Linked {time}",
   "accounts.remove": "Remove",

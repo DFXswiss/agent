@@ -43,6 +43,7 @@ import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
 import { type DeepLinkHit, deepLinkPath } from '../../core/pulls/deeplink';
 import {
+  type PullBranches,
   type PullView,
   readFindings,
   readOutside,
@@ -104,8 +105,17 @@ function useVisible(): boolean {
   return visible;
 }
 
-/** The sections of every organization that links the pull request (module comment). */
-export function PullRecords({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+/** The sections of every organization that links the pull request (module comment); `onBranches` gets the branches of
+ *  the hub's row once it is read, so another part of the page needs no read of its own. */
+export function PullRecords({
+  pull,
+  hits,
+  onBranches,
+}: {
+  readonly pull: PullRef;
+  readonly hits: readonly DeepLinkHit[];
+  readonly onBranches?: (branches: PullBranches) => void;
+}) {
   const { app } = useAppEnv();
   const records = useStore(pullRecordsOn, app.store);
   const todos = useStore(taskTodosOn, app.store);
@@ -131,6 +141,7 @@ export function PullRecords({ pull, hits }: { readonly pull: PullRef; readonly h
           records={records}
           todos={todos}
           several={orgs.length > 1}
+          onBranches={onBranches}
         />
       ))}
     </>
@@ -226,6 +237,7 @@ function OrgRecords({
   records,
   todos,
   several,
+  onBranches,
 }: {
   readonly org: string;
   readonly pull: PullRef;
@@ -233,6 +245,7 @@ function OrgRecords({
   readonly records: boolean;
   readonly todos: boolean;
   readonly several: boolean;
+  readonly onBranches: ((branches: PullBranches) => void) | undefined;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -249,6 +262,10 @@ function OrgRecords({
   );
   const { load, fresh, apply, retry } = usePullRead(org, pull, wgOf, records);
   const view = load.kind === 'ready' ? load.view : null;
+  const branches = view?.branches ?? null;
+  useEffect(() => {
+    if (branches !== null) onBranches?.(branches);
+  }, [branches, onBranches]);
   return (
     <section className={CARD_SECTION} aria-labelledby={heading} data-testid="records.section" data-org={org}>
       <InfoRow
@@ -344,7 +361,15 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
   const rest = decision.blockers.slice(first.length);
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="records.decision" data-verdict={decision.verdict}>
-      <h3 className="m-0 text-sm font-semibold text-gray-900">{t('records.decision.title')}</h3>
+      <InfoRow
+        info={
+          <Info topic={t('records.decision.title')} testId="records.decision.info">
+            {t('records.decision.info.text')}
+          </Info>
+        }
+      >
+        <h3 className="m-0 text-sm font-semibold text-gray-900">{t('records.decision.title')}</h3>
+      </InfoRow>
       <StateLabel
         label={t(`records.decision.${decision.verdict}`)}
         tone={decision.verdict === 'merge' ? 'good' : decision.verdict === 'blocked' ? 'bad' : 'neutral'}
@@ -370,9 +395,6 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
           <Blockers codes={rest} testId="records.decision.blockers.more" />
         </Disclosure>
       )}
-      <p className="m-0 text-xs text-gray-500" data-testid="records.decision.note">
-        {t('records.decision.note')}
-      </p>
     </div>
   );
 }

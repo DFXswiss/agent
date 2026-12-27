@@ -31,6 +31,8 @@ export const LIST_IDS = [
   // every core repository and the pull requests of one repository (ADR-1035 section 7, ADR-1137 section 7)
   'repos.all',
   'repos.pulls',
+  // the test runs, endpoints and ignored entries behind the figures of the page of a GitHub owner, 100 a page of the hub
+  'github-owner.entries',
   // every repository of the open pull request overview of an organization (ADR-1516, at most 50; calm pages C4)
   'open-pulls.all',
   // the open pull requests of one repository of that overview, loaded in pages of 50 (ADR-1516 section 5)
@@ -85,6 +87,8 @@ export const LIST_IDS = [
   'pulls',
   // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
   'pulls.people',
+  // every approval key of the person, below the pull requests page of a workgroup (ADR-1821 section 2, C3 and C4)
+  'release.keys',
   'task.pulls',
   // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
   'task.glance.pulls',

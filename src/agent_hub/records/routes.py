@@ -3,8 +3,9 @@ the feature `task_todos`: while it is off the route does not exist (`404 not_fou
 
 | Route | Right | |
 |---|---|---|
-| `GET /v1/tasks/{task}/todos?after` | `task:read` | → `{todos, next_after, open_todos, review_runs}`, 50 by
-  position, with the run of each review record of the page (#2413) |
+| `GET /v1/tasks/{task}/todos?after&limit` | `task:read` | → `{todos, next_after, open_todos, review_runs, total}`,
+  `limit` (1 to 50, default 50) by position, with the run of each review record of the page (#2413) and the number of
+  the task's to-dos over all pages (#2825) |
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` | `org:member` | → `{todos, next_before}`, the
   to-dos the pull request left, newest first, 50 a page |
 | `POST /v1/tasks/{task}/todos` | `task:write` | `{todo_id}` → `{todo, open_todos}`, a person's to-do (origin
@@ -24,33 +25,41 @@ not_found` otherwise, also for one the hub reads only for the overview, ADR-1516
 Each route is one transaction of a bounded number of statements, each one index range or primary key
 (`agent_hub.records.store`, `agent_hub.records.todos`): a list reads the right, the task or the repository, the
 store's read of the owning row's organization by its key, one page (`lists.PAGE` + 1 rows of `task_todo_item_position`
-or `task_todo_item_pull`), the names of the page's repositories and the task's kept count; a write reads the right and
-the task, then the store's three or four statements (module docstring of the store), one audit row and the answer's
-two reads. The store's refusals answer as they are (`404`, `409 conflict` with `todo_state` or
-`todo_exists`, `413 quota_exceeded` with `open_todos_limit`), its `params_invalid` as `400 request_invalid`. The hub
-call
-inventory (docs/platform/hub-call-inventory/) names every statement with its measured time.
+or `task_todo_item_pull`), the names of the page's repositories, the task's kept count and its highest position, which
+is the list's total (`store.todos_total`); a write reads the right and the task, then the store's three or four
+statements (module docstring of the store), one audit row and the answer's two reads. The store's refusals answer as
+they are (`404`, `409 conflict` with `todo_state` or `todo_exists`, `413 quota_exceeded` with `open_todos_limit`), its
+`params_invalid` as `400 request_invalid`. The hub call inventory (docs/platform/hub-call-inventory/) names every
+statement with its measured time.
 
 The records of a pull request (03-api.md section 4.20) belong to the feature `pull_records`; while it is off each
 answers as an unknown route:
 
 | Route | Right |
 |---|---|
-| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records?before` | `org:member`: read resource `org.pull_records` |
-| `GET /v1/orgs/{org}/records/{record}/findings` | `org:member`: read resource `org.pull_record_findings` |
+| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records?before&limit&heads` | `org:member`: read resource
+  `org.pull_records` |
+| `GET /v1/orgs/{org}/records/{record}/findings?after&limit&order` | `org:member`: read resource
+  `org.pull_record_findings` |
 
 Both check the membership of the organization first (`rights.ORG_MEMBER`), and a record or pull request of another
 organization is `404 not_found` like an unknown one.
 
-- `records`: the records of a pull request of a listed core repository, newest first, `PAGE` a page
-  (`{records, next}`); `before` is the `next` of the page before, `<time>,<id>` of the last record of that page, the
-  time with microseconds (`CURSOR_RE`). Three
-  rows by key (`records.store.pull_of`, the same pull requests `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
-  answers, and the repository's organization) and one range of `pull_record_by_pull`.
-- `findings`: the record (`{record, findings}`) and its findings by position, at most `MAX_FINDINGS`, only for a record
-  of a listed and coordinated repository of the organization, as `records` (`records.store.coordinated`; another one is
-  `404 not_found`): three rows by key (the record, its repository, its organization) and one range of the key of
-  `hub.pull_finding`.
+- `records`: the records of a pull request of a listed core repository, newest first, `limit` a page (1 to `PAGE`,
+  `PAGE` without it; `{records, next, total}`); `before` is the `next` of the page before, `<time>,<id>` of the last
+  record of that page, the time with microseconds (`CURSOR_RE`). Three rows by key (`records.store.pull_of`, the same
+  pull requests `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers, and the repository's organization) and one
+  range of `pull_record_by_pull`. `heads=earlier` answers only the records of the other heads than the pull request's
+  current one, which the same transaction read. `total` counts the records of every page under the same `heads`, the
+  same on each page up to a new record, at most `RECORDS_TOTAL_MAX` + 1 ("more than `RECORDS_TOTAL_MAX`"): one bounded
+  range of the same index, for the earlier heads the two bounded ranges of `pull_record_head` beside the current head.
+- `findings`: the record (`{record, findings, next, total}`) and its findings, `limit` a page (1 to `MAX_FINDINGS`,
+  `MAX_FINDINGS` without it), by position or with `order=class` by class in the order of `FINDING_CLASSES` (merge
+  blockers first) and position; `after` is the `next` of the page before, the position of its last finding, and `total`
+  the record's findings. The hub reads the at most `MAX_FINDINGS` findings of the record in one range and cuts the page
+  from them. Only for a record of a listed and coordinated repository of the organization, as `records`
+  (`records.store.coordinated`; another one is `404 not_found`): three rows by key (the record, its repository, its
+  organization) and one range of the key of `hub.pull_finding`.
 
 Who repairs the ignored entries of a core repository's lists (ADR-2778; no switch):
 
@@ -104,7 +113,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import overview
 from agent_hub.pulls import routes as pull_routes
-from agent_hub.records import contained, operations, outside, store, todos
+from agent_hub.records import contained, lists, operations, outside, store, todos
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.tasks import repairs
 from agent_hub.tasks.links import readable_task
@@ -185,15 +194,26 @@ def _write(
     return _run(context, run)
 
 
+def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
+    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
+    which does not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, minimum, maximum)
+
+
 @router.get("/v1/tasks/{task}/todos", auth="browser", right="task:read", read_resource="task.todos", feature=TASK_TODOS)
 async def get_task_todos(
-    context: Context, principal: CurrentPrincipal, task: str, *, after: str | None = None
+    context: Context, principal: CurrentPrincipal, task: str, *, after: str | None = None, limit: str | None = None
 ) -> dict[str, Any]:
     user, task_id = cast(UUID, principal.principal_id), path_id(task)
-    position = parse_count(after, 0, 0, POSITION_MAX)
+    position = _count(after, 0, 0, POSITION_MAX)
+    count = _count(limit, lists.PAGE, 1, lists.PAGE)
 
     def work(connection: Any) -> dict[str, Any]:
-        return operations.listed(connection, _member_task(connection, user, task_id), position, runs=True)
+        found = _member_task(connection, user, task_id)
+        return operations.listed(connection, found, position, limit=count, route=True)
 
     return await asyncio.to_thread(_run, context, work)
 
@@ -331,6 +351,21 @@ def _record_cursor(value: str | None) -> tuple[datetime, UUID] | None:
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
 
 
+def _limit(value: str | None, default: int, maximum: int) -> int:
+    """`limit` of a page, `default` without one; `400 request_invalid` at `/limit` for anything but 1 to `maximum`
+    (`_count`)."""
+    try:
+        return _count(value, default, 1, maximum)
+    except HubError:
+        raise _invalid("limit") from None
+
+
+EARLIER_HEADS = "earlier"
+"""The one value of `heads`: only the records of the other heads than the current one."""
+FINDING_ORDERS = ("position", "class")
+"""The values of `order` of the findings; the first without one."""
+
+
 def _next_record_cursor(page: store.Page) -> str | None:
     if page.next is None:
         return None
@@ -363,23 +398,31 @@ async def get_records(
     name: str,
     number: str,
     before: str | None = None,
+    limit: str | None = None,
+    heads: str | None = None,
 ) -> dict[str, Any]:
     full_name, wanted = _pull_key(owner, name, number)
-    after = _record_cursor(before)
+    after, count = _record_cursor(before), _limit(limit, lists.PAGE, lists.PAGE)
+    if heads not in (None, EARLIER_HEADS):
+        raise _invalid("heads")
     every = outside.on(context.config.features)
+
+    def read(connection: Any, org_id: UUID, key: UUID, head: str, *, beyond: bool) -> dict[str, Any]:
+        other = None if heads is None else head
+        page = store.records_of_pull(connection, org_id, key, wanted, after, outside=beyond, limit=count, head=other)
+        records = [record.api() for record in page.rows]
+        return {"records": records, "next": _next_record_cursor(page), "total": page.total}
 
     def work(connection: Any, org_id: UUID, _user: UUID) -> dict[str, Any]:
         pull = store.pull_of(connection, org_id, full_name, wanted)
         if pull is not None:
-            page = store.records_of_pull(connection, org_id, pull.repo, wanted, after)
-            return {"records": [record.api() for record in page.rows], "next": _next_record_cursor(page)}
+            return read(connection, org_id, pull.repo, pull.head, beyond=False)
         # a repository the organization lists only for the overview keeps its comments: its retained row is not read
         unlisted = every and outside.listed(connection, org_id, full_name) is None
         row = store.outside_of(connection, org_id, full_name, wanted) if unlisted else None
         if row is None:
             raise HubError("not_found")
-        page = store.records_of_pull(connection, org_id, row.id, wanted, after, outside=True)
-        answer = {"records": [record.api() for record in page.rows], "next": _next_record_cursor(page)}
+        answer = read(connection, org_id, row.id, row.head, beyond=True)
         if after is not None:
             return answer
         head = store.head_records(connection, org_id, row.id, wanted, row.head, outside=True)
@@ -395,8 +438,20 @@ async def get_records(
     read_resource="org.pull_record_findings",
     feature=PULL_RECORDS,
 )
-async def get_findings(context: Context, principal: CurrentPrincipal, *, org: str, record: str) -> dict[str, Any]:
+async def get_findings(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    org: str,
+    record: str,
+    after: str | None = None,
+    limit: str | None = None,
+    order: str | None = None,
+) -> dict[str, Any]:
     record_id = path_id(record)
+    count = _limit(limit, lists.MAX_FINDINGS, lists.MAX_FINDINGS)
+    if order is not None and order not in FINDING_ORDERS:
+        raise _invalid("order")
     every = outside.on(context.config.features)
 
     def work(connection: Any, org_id: UUID, _user: UUID) -> dict[str, Any]:
@@ -404,9 +459,29 @@ async def get_findings(context: Context, principal: CurrentPrincipal, *, org: st
         if found is None or not _shown(connection, org_id, found, every=every):
             raise HubError("not_found")
         rows = store.findings(connection, org_id, record_id)
-        return {"record": found.api(), "findings": [row.api() for row in rows]}
+        if order == "class":
+            rows.sort(key=lambda row: (lists.FINDING_CLASSES.index(row.cls), row.position))
+        start = _place(rows, after)
+        page = rows[start : start + count]
+        return {
+            "record": found.api(),
+            "findings": [row.api() for row in page],
+            "next": page[-1].position if start + count < len(rows) else None,
+            "total": len(rows),
+        }
 
     return await pull_routes.read_route(context, principal, org, "findings", work)
+
+
+def _place(rows: list[store.FindingRow], after: str | None) -> int:
+    """Where the page begins in the findings `rows` of the record: behind the finding at the position `after`; `400
+    request_invalid` at `/after` for a value that is the position of no finding of the record."""
+    if after is None:
+        return 0
+    places = [str(row.position) for row in rows]
+    if after not in places:
+        raise _invalid("after")
+    return places.index(after) + 1
 
 
 def _shown(connection: Any, org_id: UUID, found: store.Record, *, every: bool) -> bool:

@@ -4,16 +4,25 @@
 The device pulls the scopes it is entitled to by its **verified** logs (`OrgBook.pull_scopes`: the workgroups it is
 assigned to in acting orgs and their org scopes), one cursor per scope (`runner.inbox_cursor`, the highest
 `scope_seq` handled). `pull_all` repeats `GET /v1/device/pull?cursor=<scope>:<seq>&...` until the hub answers
-`more:false` or nothing advances. Triggers: the `events` hint, the `pull` connect hook, every 30 s (task `inbox`), the
-callers that pull for themselves, and the wakes and the retry series listed under "The pull does not wait for a hint"
-below.
+`more:false` or nothing advances. It asks only for the kinds a consumer is registered for (`kinds`), and for the
+present position of every scope (`heads=true`, read in the same snapshot as the page): a scope the hub has nothing left
+of gets its cursor set to that position, unless the device left the scope or stopped its org during the pull: what it
+did not read then stays above the cursor. So the device passes any number of events nobody here reads - the tool calls,
+files and hooks of every session of the workgroup, nearly all of its traffic - in one step, without receiving, checking
+or storing one of them. On 2026-12-26 a device handled each of them in a transaction of its own and stood 38,000 events,
+about 20 minutes, behind its workgroup, and the prompts of people waited behind them. Triggers: the `events` hint, the
+`pull` connect hook, every 30 s (task `inbox`), the callers that pull for themselves, and the wakes and the retry series
+listed under "The pull does not wait for a hint" below.
 
 Every event is checked before anything acts on it, in this order:
 
 1. the item belongs to a pulled scope and is new (`scope_seq` above the cursor; gaps are normal because the hub
    never sends a watched kind to devices and deletes events it no longer keeps); the header names the same scope and
    org and is well-formed (E1/E2);
-   an event ID handled before by this daemon under another `scope_seq` is a replay (`event_conflict`);
+   an event ID handled before by this daemon under another `scope_seq` is a replay (`event_conflict`), and one it
+   handled at this very place (a fetch that ran ahead, see below) is passed without a second check or hand-over.
+   Both are judged again right before the hand-over, one at a time per event (`_commit`): a pull and a fetch may
+   have checked the same event side by side;
 2. L10: an `lh` beyond the verified head refreshes the platform log and that org's log; if the hub's own head reaches
    `lh` but its entries did not verify, the event is refused (`log_chain`); if the hub withholds them it is a
    `log_fork` (the org is stopped, alerted and audited like in reconcile step 2);
@@ -47,7 +56,7 @@ hint.
 
 A refused event is ignored, audited (`runner.inbound_rejected`, source `event`), counted, and its cursor advances.
 A verified event is handed to the consumers of its kind (`inbox.dispatch`) in the transaction that advances the
-cursor. Events of kinds without a consumer only advance the cursor. A scope that waits (failing consumer, missing
+cursor. A scope that waits (failing consumer, missing
 key, stopped org) is left out of the following rounds of the same pull, so it never starves the other scopes.
 
 **A workgroup scope begins at its present position** (ADR-538 section 6a, a runner is only hardware): a device that
@@ -73,6 +82,21 @@ What lies below the position and is not of `BEGIN_KINDS` - a prompt, an operatio
 task - is fetched only as something names it (`fetch`): the same checks, the same consumers, the cursor untouched; a
 fetch that cannot be done raises `FetchFailed`, so the start or read that needed it fails loudly instead of going on
 without it. An event this daemon handled already is skipped, never refused as a replay.
+
+**What is named waits for no other event** (2026-12-26): a person's prompt, the request of a child placed here and the
+result an operation waits for are fetched by their own key also above the cursor (`fetch` with `ahead`), whatever the
+pull still has before them, and while a pull runs: a fetch takes no lock of the pull, which holds its own as long as it
+has a backlog. The cursor stays where it is, and the pull passes the event later. What must be known before such an
+event is brought first, in the same fetch: the workgroup's settings between the cursor and the event (`RIGHTS_KIND`),
+which may restrict what the prompt's turn is allowed. They are asked for once the event is there and up to its place,
+so one written while the fetch ran is not overtaken either; a membership change
+needs nothing, since the check of the event refreshes the log to its `lh` (step 2). A workgroup scope that has not
+begun yet is left to its begin, which loads the settings and names the position: a fetch from 0 would load its history.
+A caller that needs the earlier
+prompts of the task too asks for the task's prompts from the cursor on (`prompts.deliver`); the fetch reads the cursor
+and the begun position itself, in one statement, so a begin that ended since the caller looked never makes it load the
+history below that position. After a restart the pull may
+hand such an event over again: every consumer keeps an event once (`dispatch`).
 
 **The pull does not wait for a hint** (ADR-1191): the hub sends the `events` hint only for the kinds a device consumes
 to a runner that announces `wait.self_pull` (`subagents.remote.FEATURE`), so whatever waited for "the next pull" asks
@@ -101,6 +125,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -137,6 +162,7 @@ MAX_ROUNDS = 1000
 """The pages one pull reads in its rounds, and of each begin, before the next pull goes on: a turn, never a limit of
 what a scope may hold (what was handled is kept with its events; module docstring)."""
 MAX_SEEN = 100_000
+MAX_SEQ = 2**63 - 1
 ATTRIBUTE = "inbox"
 WG = "wg"
 BEGIN_KINDS = (
@@ -150,6 +176,10 @@ BEGIN_KINDS = (
 """The workgroup kinds a scope's begin loads up to its present position (module docstring): latest-wins state per
 object, never the event stream of the scope (prompts, outputs, operations, reads); in the order of their names, as the
 begin names them to the hub."""
+RIGHTS_KIND = "settings.workgroup"
+"""What a fetch ahead of the cursor brings first (module docstring): the settings that may restrict rights."""
+FETCHES = 4
+"""The fetches that run at the same time at most: each holds a connection of the store while it asks the hub."""
 
 
 class FetchFailed(Exception):
@@ -172,6 +202,17 @@ class _Item:
 @dataclass(frozen=True)
 class _Rejected:
     code: str
+
+
+@dataclass
+class _Refresh:
+    """The one wraps refresh of a pull or of a fetch beside it: each keeps its own, as its `Run.wraps_unsure`."""
+
+    asked: bool = False
+    began: tuple[int, Heads] | None = None
+    """The inbox's `generation` and the verified log heads the refresh began at, once it returned: a lower bound of
+    every log state a wrap of it was judged at, also when it advanced the heads itself between two wraps. None before
+    it, while it runs and after it raised: then no slot is kept as missing."""
 
 
 class _Stopped(Exception):
@@ -225,6 +266,19 @@ async def start_of(conn: AsyncConnection[Any], scope_id: str) -> int:
     cur = await conn.execute("SELECT start_seq FROM runner.inbox_start WHERE scope_id = %s", (scope_id,))
     row = await cur.fetchone()
     return 0 if row is None else int(row[0])
+
+
+async def place_of(conn: AsyncConnection[Any], scope_id: str) -> tuple[int, int | None]:
+    """The position the device began the scope at (`start_of`) and its cursor (None: never pulled), read in one
+    statement: a begin that ends meanwhile sets both or none."""
+    cur = await conn.execute(
+        "SELECT (SELECT start_seq FROM runner.inbox_start WHERE scope_id = %(scope)s),"
+        " (SELECT scope_seq FROM runner.inbox_cursor WHERE scope_id = %(scope)s)",
+        {"scope": scope_id},
+    )
+    row = await cur.fetchone()
+    assert row is not None  # two subqueries, always one row
+    return int(row[0] or 0), None if row[1] is None else int(row[1])
 
 
 def parse_heads(answer: Mapping[str, Any], scope_id: str) -> int:
@@ -291,9 +345,16 @@ class Inbox:
         self.trigger = asyncio.Event()
         self.lock = asyncio.Lock()
         self.pulls = 0
-        self.seen: set[str] = set()
+        self.seen: dict[str, str] = {}
+        """The IDs of the events this daemon handled, each with its place (`scope_id:scope_seq`)."""
+        self.fetching = asyncio.Semaphore(FETCHES)
+        self.settling: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+        """The locks of the events handed over or refused right now (`_commit`); each goes with its last user."""
+        self.asking = asyncio.Lock()
+        """Held while a missing key is asked for and noted (`_ask_key`): a pull and the fetches beside it share
+        `missing`."""
         self.refused: set[str] = set()
-        """The positions (`scope_id:scope_seq`) of events a fetch refused and audited (`_take`, bounded like `seen`)."""
+        """The positions (`scope_id:scope_seq`) of refused and audited events (`_commit`, bounded like `seen`)."""
         self.started = 0
         """The number of pulls begun (`pull_all`)."""
         self.repeats = Repeats(self.line, time.monotonic)
@@ -319,10 +380,6 @@ class Inbox:
         """The scopes the running or newest pull set out to cover, once its book was loaded (`pull_all`)."""
         self.generation = 0
         """Moved when a new wrap may exist (`wraps_hinted`, `reconcile.connect`, `keys_stored`; module docstring)."""
-        self.asked: tuple[int, Heads] | None = None
-        """The `generation` and the verified log heads the inbox's newest wraps refresh began at, once it returned: a
-        lower bound of every log state a wrap of it was judged at, also when the refresh advanced the heads itself
-        between two wraps. None while it runs and after it raised: then no slot is kept as missing."""
         self.missing: dict[tuple[str, str, int], tuple[int, tuple[object, ...]]] = {}
         """Per slot `(scope, scope_id, epoch)` the `generation` of a refresh after which its key was still missing and
         the log state that refresh judged the slot's wraps against (`judged`): no refresh for it again while both stay
@@ -347,6 +404,10 @@ class Inbox:
 
     def consumers_of(self, kind: str) -> list[Consumer]:
         return [consumer for consumer in self.consumers if kind in consumer.kinds]
+
+    def _read_kinds(self) -> str:
+        """The kinds a consumer is registered for, as the pull names them to the hub (`kinds`)."""
+        return ",".join(sorted({kind for consumer in self.consumers for kind in consumer.kinds}))
 
     async def pending(self, scope_id: str, kinds: Sequence[str]) -> bool:
         """The hub holds an event of `kinds` of the scope after this device's cursor (one probe of one event; events of
@@ -400,11 +461,12 @@ class Inbox:
             self.started += 1
             number = self.started
             handled = 0
-            keys_refreshed = [False]
+            keys_refreshed = _Refresh()
             blocked: set[str] = set()
             failed: set[str] = set()  # the blocked scopes whose consumer or begin failed (module docstring)
             workgroups = [scope_id for scope_id, (_org, kind) in book.pull_scopes().items() if kind == WG]
             present = set(workgroups)
+            kinds = self._read_kinds()
             handled += await self._begins(
                 run, conn, workgroups, refreshed=keys_refreshed, blocked=blocked, failed=failed
             )
@@ -421,14 +483,24 @@ class Inbox:
                     break
                 cursors = await load_cursors(conn, sorted(scopes))
                 query = "&".join(f"cursor={scope_id}:{cursors[scope_id]}" for scope_id in sorted(scopes))
-                items, more = parse_page(await sync.client.request("GET", f"{TARGET}?{query}&limit={PAGE_LIMIT}"))
+                target = f"{TARGET}?{query}&kinds={kinds}&heads=true&limit={PAGE_LIMIT}"
+                answer = await sync.client.request("GET", target)
+                items, more = parse_page(answer)
+                ends = {scope_id: parse_heads(answer, scope_id) for scope_id in scopes}
                 advanced = await self._page(
                     run, conn, items, cursors=cursors, refreshed=keys_refreshed, blocked=blocked, failed=failed
                 )
                 handled += advanced
                 if not more:
-                    # the hub has nothing more of these scopes: the device knows every event of them up to now
-                    self.drained.update(dict.fromkeys((scope for scope in scopes if scope not in blocked), number))
+                    # the hub has nothing more of these scopes: the device knows every event of them up to now, and
+                    # the cursor passes what it has no consumer for (module docstring)
+                    pulled = book.pull_scopes()
+                    read = [scope_id for scope_id in scopes if scope_id in pulled and scope_id not in blocked]
+                    async with conn.transaction():
+                        for scope_id in read:
+                            if ends[scope_id] > cursors[scope_id]:
+                                await save_cursor(conn, scope_id, ends[scope_id])
+                    self.drained.update(dict.fromkeys(read, number))
                     break
                 if advanced == 0:
                     break
@@ -452,7 +524,7 @@ class Inbox:
         items: list[_Item],
         *,
         cursors: dict[str, int],
-        refreshed: list[bool],
+        refreshed: _Refresh,
         blocked: set[str],
         failed: set[str],
     ) -> int:
@@ -460,11 +532,20 @@ class Inbox:
         for item in items:
             scopes = run.book.pull_scopes()
             if item.scope_id not in scopes or item.scope_id not in cursors:
+                # also a scope whose org stopped or whose assignment ended since the request: its events are not read,
+                # so its cursor must not pass them (`_pull`)
                 self.line(f"unexpected_scope scope={item.scope_id}")
+                blocked.add(item.scope_id)
                 continue
             if item.scope_id in blocked or item.scope_seq <= cursors[item.scope_id]:
                 continue
             org, scope = scopes[item.scope_id]
+            if self._handled(item):  # a fetch that ran ahead brought it (module docstring)
+                async with conn.transaction():
+                    await save_cursor(conn, item.scope_id, item.scope_seq)
+                cursors[item.scope_id] = item.scope_seq
+                advanced += 1
+                continue
             try:
                 result = await self._verify(run, conn, item, org=org, scope=scope, refreshed=refreshed)
             except (_Stopped, _Held):
@@ -489,7 +570,7 @@ class Inbox:
         conn: AsyncConnection[Any],
         workgroups: Sequence[str],
         *,
-        refreshed: list[bool],
+        refreshed: _Refresh,
         blocked: set[str],
         failed: set[str],
     ) -> int:
@@ -520,7 +601,7 @@ class Inbox:
         return handled
 
     async def _begin(
-        self, run: Run, conn: AsyncConnection[Any], scope_id: str, *, refreshed: list[bool]
+        self, run: Run, conn: AsyncConnection[Any], scope_id: str, *, refreshed: _Refresh
     ) -> tuple[int, bool]:
         """Begin a workgroup scope this device never pulled at its present position, or go on with its begin (module
         docstring); the number of `BEGIN_KINDS` events handled now, and whether the begin ended: False after
@@ -572,7 +653,7 @@ class Inbox:
         *,
         org: str,
         scope: str,
-        refreshed: list[bool],
+        refreshed: _Refresh,
         save: Save | None = None,
     ) -> int:
         """Check one event below a begun scope's position and hand it to its consumers without moving the cursor; 1
@@ -586,14 +667,14 @@ class Inbox:
                 await save(conn, item.scope_id, item.scope_seq)
             return 0
         result = await self._verify(run, conn, item, org=org, scope=scope, refreshed=refreshed)
-        await self._commit(run, conn, org, item, result, save=save)
-        if isinstance(result, _Rejected):
-            # refused and audited once: a later fetch of the same position never audits it again (the cursor that
-            # stands for this in the pull stays where it is)
-            if len(self.refused) >= MAX_SEEN:
-                self.refused.clear()
-            self.refused.add(where)
-        return 1
+        return int(await self._commit(run, conn, org, item, result, save=save))
+
+    def _handled(self, item: _Item) -> bool:
+        """This daemon handled or refused the event at exactly this place."""
+        where = f"{item.scope_id}:{item.scope_seq}"
+        header = item.event.get("header") if isinstance(item.event, dict) else None
+        found = header.get("id") if isinstance(header, dict) else None
+        return where in self.refused or (isinstance(found, str) and self.seen.get(found) == where)
 
     async def fetch(
         self,
@@ -605,32 +686,56 @@ class Inbox:
         ref: str | None = None,
         task: str | None = None,
         limit: int = PAGE_LIMIT,
+        ahead: bool = False,
     ) -> int:
         """Hand the events of `kinds` (only those of `task` or with `ref` when given) of a scope this device began at
         its present position, after `after` and up to that position (and `upto`), to their consumers (module
-        docstring); the number handled now. Nothing to do for a scope pulled from its start. `FetchFailed` when they
-        cannot be read or checked now."""
+        docstring); the number handled now. Nothing to do for a scope pulled from its start. With `ahead` also those
+        above the cursor, which the pull has not reached (module docstring), up to `upto` when given; nothing for a
+        scope that has not begun yet. Without a `ref` such a fetch names events above the cursor, whatever `after` the
+        caller read before: one whose `upto` lies below the begun position is fetched alone. It waits for no pull.
+        `FetchFailed` when they cannot be read or checked now."""
         sync = runtime(self.context)
         if sync is None:
             raise FetchFailed("no_runtime")
         book = book_for(self.context)
         filters = "".join(f"&{name}={value}" for name, value in (("ref", ref), ("task", task)) if value is not None)
         async with session(self.context.pool) as conn:
-            begun = await start_of(conn, scope_id)
-        ceiling = begun if upto is None else min(upto, begun)
+            begun, reached = await place_of(conn, scope_id)
+        waits = ahead and begun == 0 and reached is None
+        cursor = max(begun, reached or 0) if ahead else begun
+        highest = MAX_SEQ if ahead else begun
+        ceiling = highest if upto is None else min(upto, highest)
+        if ahead and ref is None and upto is not None and upto <= begun:
+            after = max(after, upto - 1)  # begun since the caller looked: the named event alone, never the history
+        elif after >= begun or (ahead and ref is None):
+            after = max(after, cursor)
         if after >= ceiling:
-            return 0  # pulled from its start, or above the position: the pull hands it over
-        async with self.lock, session(self.context.pool) as conn:
+            return 0  # the pull handed it over, or will
+        async with self.fetching, session(self.context.pool) as conn:
             async with book.lock:
                 await book.ensure_loaded(conn)
             scopes = book.pull_scopes()
             if scope_id not in scopes:
                 raise FetchFailed("scope_not_pulled")
+            if waits:
+                return 0  # its begin comes first (module docstring)
             org, scope = scopes[scope_id]
             run = Run(context=self.context, sync=sync, book=book)
             query = f"&kinds={','.join(kinds)}&limit={limit}{filters}"  # in the caller's order
             try:
-                return await self._pages(run, conn, scope_id, query, org=org, scope=scope, after=after, ceiling=ceiling)
+                return await self._pages(
+                    run,
+                    conn,
+                    scope_id,
+                    query,
+                    org=org,
+                    scope=scope,
+                    after=after,
+                    ceiling=ceiling,
+                    pulled=(begun, cursor),
+                    rights=cursor if ahead and scope == WG and self.consumers_of(RIGHTS_KIND) else None,
+                )
             except FetchFailed:
                 raise
             except (_Held, _Stopped) as waits:
@@ -649,15 +754,32 @@ class Inbox:
         scope: str,
         after: int,
         ceiling: int,
+        pulled: tuple[int, int] = (0, 0),
+        rights: int | None = None,
     ) -> int:
-        """The pages of a `fetch` after `after` up to `ceiling`; the number handled now. `FetchFailed` for an answer
-        that does not move: never a part for the whole. No bound of the pages: each brings an event behind the one
-        before, so they end at the ceiling."""
-        position, handled, refreshed = after, 0, [False]
+        """The pages of a `fetch` after `after` up to `ceiling`, without the events after `pulled[0]` up to `pulled[1]`,
+        which the pull handed over; the number handled now. With `rights`, the place up to which this device knows the
+        workgroup's settings, those behind it up to the last event of a page come before the page (module docstring).
+        `FetchFailed` for an answer that does not move: never a part for the whole. No bound of the pages: each brings
+        an event behind the one before, so they end at the ceiling."""
+        position, handled, refreshed = after, 0, _Refresh()
         while True:
             items, more = parse_page(
                 await run.sync.client.request("GET", f"{TARGET}?cursor={scope_id}:{position}{query}")
             )
+            if rights is not None:
+                last = max(
+                    (
+                        item.scope_seq
+                        for item in items
+                        if item.scope_id == scope_id and item.scope_seq <= ceiling and not self._handled(item)
+                    ),
+                    default=0,
+                )
+                if last > rights:
+                    first = f"&kinds={RIGHTS_KIND}&limit={PAGE_LIMIT}"
+                    await self._pages(run, conn, scope_id, first, org=org, scope=scope, after=rights, ceiling=last)
+                    rights = last
             moved = False
             for item in items:
                 if item.scope_id != scope_id or item.scope_seq <= position:
@@ -666,6 +788,8 @@ class Inbox:
                     more = False
                     break
                 position, moved = item.scope_seq, True
+                if pulled[0] < item.scope_seq <= pulled[1]:
+                    continue
                 handled += await self._take(run, conn, item, org=org, scope=scope, refreshed=refreshed)
             if not more or position >= ceiling:  # reached the ceiling: nothing more to ask
                 return handled
@@ -681,7 +805,45 @@ class Inbox:
         result: VerifiedEvent | _Rejected | None,
         *,
         save: Save | None = save_cursor,
+    ) -> bool:
+        """Hand a checked event to its consumers, or audit its refusal, and keep the position; False for one that was
+        settled at this place meanwhile, whose position alone is kept. A pull and the fetches beside it check side by
+        side, so what is judged here and what is remembered are one step per event ID (per place for a refusal, whose
+        ID nobody signed): an event is handed over once, and the same one at another place is a replay. The lock is
+        held for one event's hand-over, never while the hub is asked."""
+        where = f"{item.scope_id}:{item.scope_seq}"
+        refused = isinstance(result, _Rejected)
+        key = where if refused else str(cast(dict[str, Any], item.event)["header"]["id"])
+        lock = self.settling.setdefault(key, asyncio.Lock())  # kept as long as somebody holds or awaits it
+        async with lock:
+            at = (where if where in self.refused else None) if refused else self.seen.get(key)
+            if at is None:
+                await self._hand_over(run, conn, org, item, result, save=save)
+                if refused:  # audited once: whoever meets this place again passes it
+                    if len(self.refused) >= MAX_SEEN:
+                        self.refused.clear()
+                    self.refused.add(where)
+                else:
+                    self.remember(key, where)
+                return True
+            if at == where:
+                if save is not None:
+                    async with conn.transaction():
+                        await save(conn, item.scope_id, item.scope_seq)
+                return False
+        return await self._commit(run, conn, org, item, _Rejected("event_conflict"), save=save)
+
+    async def _hand_over(
+        self,
+        run: Run,
+        conn: AsyncConnection[Any],
+        org: str,
+        item: _Item,
+        result: VerifiedEvent | _Rejected | None,
+        *,
+        save: Save | None,
     ) -> None:
+        """The one transaction of an event: its consumers or the audit of its refusal, and its position."""
         task_id = taskseal.task_of(cast(dict[str, Any], item.event).get("header"))
         if isinstance(result, VerifiedEvent) and task_id is not None:
             # a consumer keeps a task's event sealed with the task's key (`taskseal`): read or made before the
@@ -707,14 +869,13 @@ class Inbox:
                         await handle(self.context, conn, result)
             if save is not None:
                 await save(conn, item.scope_id, item.scope_seq)
-        if not isinstance(result, _Rejected):
-            self.remember(cast(dict[str, Any], item.event)["header"]["id"])
 
-    def remember(self, event_id: str) -> None:
-        """Keep the ID of a handled event (bounded): the same signed event under another `scope_seq` is a replay."""
+    def remember(self, event_id: str, where: str) -> None:
+        """Keep the ID of a handled event with its place (bounded): the same signed event under another `scope_seq` is a
+        replay, at the same place it is passed (`_handled`)."""
         if len(self.seen) >= MAX_SEEN:
             self.seen.clear()
-        self.seen.add(event_id)
+        self.seen[event_id] = where
 
     async def _refresh_log(self, run: Run, conn: AsyncConnection[Any], org: str, lh: int) -> _Rejected | None:
         """L10: refresh the platform log (a new entry may name a newer certification) and the org's log for an `lh`
@@ -764,7 +925,8 @@ class Inbox:
             checked_header = check_header(header)
         except CryptoError as refused:
             return _Rejected(refused.code)
-        if checked_header["id"] in self.seen:
+        where = f"{item.scope_id}:{item.scope_seq}"
+        if self.seen.get(str(checked_header["id"]), where) != where:
             return _Rejected("event_conflict")
         lh = cast(int, checked_header["lh"])
         head = book.head(org)
@@ -799,7 +961,7 @@ class Inbox:
         return checked, log
 
     async def _verify(
-        self, run: Run, conn: AsyncConnection[Any], item: _Item, *, org: str, scope: str, refreshed: list[bool]
+        self, run: Run, conn: AsyncConnection[Any], item: _Item, *, org: str, scope: str, refreshed: _Refresh
     ) -> VerifiedEvent | _Rejected | None:
         """The verified event, a rejection, or None (verified, but no consumer or no key: only the cursor moves)."""
         checked = await self._check(run, conn, item, org=org, scope=scope)
@@ -811,21 +973,10 @@ class Inbox:
         epoch = cast(int, header["epoch"])
         key = await load_scope_key(conn, run.sync.storage_key, scope, item.scope_id, epoch)
         slot = (scope, item.scope_id, epoch)
-        if (
-            key is None
-            and not refreshed[0]
-            # the log state is read only for a missing key, not for every event whose key is there
-            and self.missing.get(slot) != (self.generation, judged(run.book, slot, heads(run.book)))
-        ):
-            refreshed[0] = True
-            self.asked = None  # counts only once the refresh returned (`_note`); one that raises keeps nothing
-            # a hint during the request moves the generation past it; a head the refresh advances itself (between two
-            # wraps of its answer) moves past the heads it began at: either reopens the slot for the next pull
-            began = (self.generation, heads(run.book))
-            await wraps.sync_wraps(run, lent=conn)  # on the inbox's connection, never a second one (review of HOT-42)
-            self.asked = began
-            key = await load_scope_key(conn, run.sync.storage_key, scope, item.scope_id, epoch)
-        self._note(run.book, slot, found=key is not None, refreshed=refreshed[0] and slot not in run.wraps_unsure)
+        if key is None:
+            key = await self._ask_key(run, conn, slot, refreshed)
+        else:
+            self._note(run.book, slot, found=True, began=None)
         waiting = ("key_waiting", item.scope_id)
         if key is None and run.book.device_id in log.epoch_holders(scope, item.scope_id, epoch):
             # every pull meets the waiting scope again: logged once per event and epoch, then counted (`logrepeat`)
@@ -854,21 +1005,46 @@ class Inbox:
             sealed=cast(dict[str, object], item.event),
         )
 
-    def _note(self, book: OrgBook, slot: tuple[str, str, int], *, found: bool, refreshed: bool) -> None:
+    async def _ask_key(
+        self, run: Run, conn: AsyncConnection[Any], slot: tuple[str, str, int], refreshed: _Refresh
+    ) -> bytes | None:
+        """The key of a slot this device does not hold, after at most one wraps refresh per pull or fetch (module
+        docstring); one caller at a time, since a pull and the fetches beside it share `missing`."""
+        async with self.asking:
+            # another caller's refresh may have brought it meanwhile
+            key = await load_scope_key(conn, run.sync.storage_key, *slot)
+            if (
+                key is None
+                and not refreshed.asked
+                and self.missing.get(slot) != (self.generation, judged(run.book, slot, heads(run.book)))
+            ):
+                refreshed.asked = True  # `began` counts only once it returned; one that raises keeps nothing
+                # a hint during the request moves the generation past it; a head the refresh advances itself (between
+                # two wraps of its answer) moves past the heads it began at: either reopens the slot for the next pull
+                began = (self.generation, heads(run.book))
+                await wraps.sync_wraps(run, lent=conn)  # on the inbox's connection, never a second one (HOT-42)
+                refreshed.began = began
+                key = await load_scope_key(conn, run.sync.storage_key, *slot)
+            began_at = None if slot in run.wraps_unsure else refreshed.began
+            self._note(run.book, slot, found=key is not None, began=began_at)
+            return key
+
+    def _note(self, book: OrgBook, slot: tuple[str, str, int], *, found: bool, began: tuple[int, Heads] | None) -> None:
         """Keep a slot whose key a finished refresh of this pull did not bring with the generation and the slot's log
         state that refresh began at (module docstring: a lower bound of what any wrap of it was judged against, so a
-        head that moved since, also during the refresh, reopens the slot); forget it once its key is there. A refresh
-        that raised (`asked` None) keeps nothing, and a slot whose wrap that refresh left for later (`refreshed` False,
-        `Run.wraps_unsure`) is not kept: the next pull asks again."""
+        head that moved since, also during the refresh, reopens the slot); forget it once its key is there. `began` is
+        that refresh's of the same pull or fetch, never another one's (`_Refresh.began`); None keeps nothing - no
+        refresh, one that raised, or one that left the slot's wrap for later (`Run.wraps_unsure`): the next pull asks
+        again."""
         if found:
             self.missing.pop(slot, None)
             return
-        if not refreshed or self.asked is None:
+        if began is None:
             return
         if slot not in self.missing and len(self.missing) >= MAX_SEEN:
             self.missing.clear()
-        began, returned = self.asked
-        self.missing[slot] = (began, judged(book, slot, returned))
+        generation, returned = began
+        self.missing[slot] = (generation, judged(book, slot, returned))
 
     def _unopened(self, item: _Item, header: dict[str, object], *, org: str, scope: str) -> VerifiedEvent | None:
         """An event of an epoch this device holds no key of, or whose body is no object: None, unless a consumer of its
