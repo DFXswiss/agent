@@ -106,14 +106,18 @@ class Meter:
         self.execute("UPDATE hub.session SET model_access = %s WHERE id = %s", access, session)
         return task, session
 
-    def subscribe(self, owner: Actor, kind: str = "claude_subscription") -> None:
-        """A stored subscription credential of the owner (the hub keeps it as opaque ciphertext)."""
+    def login(self, owner: Actor, kind: str) -> None:
+        """`subscribe` with a login of the kind `kind` (`PROGRAMS`)."""
+        self.subscribe(owner)
+        self.execute("UPDATE hub.credential SET kind = %s WHERE owner_id = %s", kind, owner.id)
+
+    def subscribe(self, owner: Actor) -> None:
+        """A stored `claude_subscription` credential of the owner (the hub keeps it as opaque ciphertext)."""
         self.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, true)",
+            " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, true)",
             new_id(),
             owner.id,
-            kind,
             secrets.token_bytes(32),
             secrets.token_bytes(64),
             self.hub.clock(),

@@ -11,11 +11,8 @@ from types import SimpleNamespace
 from typing import cast
 from uuid import UUID
 
-import pytest
-
 from agent_hub.credentials.eligibility import eligible_device_ids
 from agent_hub.device.access import DeviceView
-from agent_hub.device.features import PROGRAM_QUOTA
 from agent_hub.device.state import StateRequest
 from agent_hub.stream.presence import online_devices
 from agent_hub.subscriptions import device_state as subscriptions_state
@@ -23,9 +20,9 @@ from agent_hub.usage import binding, polling
 from agent_hub.usage import device_state as usage_state
 from tests.platform.hub.conftest import SWITCHED_OFF, contracts_registry
 from tests.platform.hub.kept import history
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
-from tests.platform.hub.usage.support import PROGRAMS, Meter, window
+from tests.platform.hub.usage.support import Meter, window
 
 
 def _expected_owners(meter: Meter, device: str, owners: list[str]) -> list[str]:
@@ -39,13 +36,12 @@ def _expected_owners(meter: Meter, device: str, owners: list[str]) -> list[str]:
     return sorted(found)
 
 
-@pytest.mark.parametrize("kind", polling.SUBSCRIPTION_KINDS)
-def test_the_smallest_online_eligible_device_polls(meter: Meter, kind: str) -> None:
+def test_the_smallest_online_eligible_device_polls(meter: Meter) -> None:
     scene = meter.scene
     # no stored subscription: nobody polls
     assert meter.poll_owners(meter.low) == []
     for owner in (scene.writer, scene.reader, scene.stranger):
-        meter.subscribe(owner, kind)
+        meter.subscribe(owner)
     # writer (write access) and reader (read access) are served by both devices; the stranger by none of them
     assert meter.poll_owners(meter.low) == sorted([scene.writer.id, scene.reader.id])
     assert meter.poll_owners(meter.high) == []
@@ -59,42 +55,34 @@ def test_the_smallest_online_eligible_device_polls(meter: Meter, kind: str) -> N
     assert meter.poll_owners(meter.low) == [scene.writer.id]
 
 
-@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
-def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter, kind: str, family: str | None) -> None:
+def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter) -> None:
     writer = meter.scene.writer
-    meter.subscribe(writer, kind)
+    meter.subscribe(writer)
     assert (meter.poll_owners(meter.low), meter.poll_owners(meter.high)) == ([writer.id], [])
-    assert meter.quota(writer.id, window("five_hour", 10), device=meter.low, family=family) == ("ok", None)
+    assert meter.quota(writer.id, window("five_hour", 10), device=meter.low) == ("ok", None)
     # the heartbeat of the low device is older than the online window (30 s): the high device takes over
     meter.desk.online(meter.low, seen=meter.hub.clock() - timedelta(seconds=30))
     assert (meter.poll_owners(meter.low), meter.poll_owners(meter.high)) == ([], [writer.id])
-    assert meter.quota(writer.id, window("five_hour", 20), device=meter.low, family=family) == ("rejected", "forbidden")
-    assert meter.quota(writer.id, window("five_hour", 30), device=meter.high, family=family) == ("ok", None)
+    assert meter.quota(writer.id, window("five_hour", 20), device=meter.low) == ("rejected", "forbidden")
+    assert meter.quota(writer.id, window("five_hour", 30), device=meter.high) == ("ok", None)
     # the low device disconnects completely; then it comes back and polls again
     meter.desk.offline(meter.low)
     assert meter.poll_owners(meter.high) == [writer.id]
     meter.desk.online(meter.low)
     assert (meter.poll_owners(meter.low), meter.poll_owners(meter.high)) == ([writer.id], [])
-    assert meter.quota(writer.id, window("five_hour", 40), device=meter.high, family=family) == (
-        "rejected",
-        "forbidden",
-    )
+    assert meter.quota(writer.id, window("five_hour", 40), device=meter.high) == ("rejected", "forbidden")
     # both offline: nobody polls
     meter.desk.offline(meter.low)
     meter.desk.offline(meter.high)
     assert (meter.poll_owners(meter.low), meter.poll_owners(meter.high)) == ([], [])
-    kept = (
-        "SELECT used_percent, device_id::text FROM hub.quota_snapshot"
-        if family is None
-        else "SELECT (windows -> 0 ->> 'used_percent')::float, device_id::text FROM hub.subscription_quota"
-    )
-    assert meter.rows(kept) == [(30.0, meter.high.id)]
+    assert meter.rows(
+        'SELECT used_percent, device_id::text FROM hub.quota_snapshot WHERE "window" = %s', "five_hour"
+    ) == [(30.0, meter.high.id)]
 
 
-@pytest.mark.parametrize("kind", polling.SUBSCRIPTION_KINDS)
-def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter, kind: str) -> None:
+def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter) -> None:
     writer = meter.scene.writer
-    meter.subscribe(writer, kind)
+    meter.subscribe(writer)
     meter.execute("UPDATE hub.principal SET disabled_at = %s WHERE id = %s", meter.hub.clock(), meter.low.id)
     with meter.hub.pool.connection() as connection:
         now = meter.hub.clock()
@@ -106,52 +94,6 @@ def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter, kind: str) -> 
     meter.execute("UPDATE hub.wg_device SET unassigned_seq = 1 WHERE device_id = %s", meter.low.id)
     with meter.hub.pool.connection() as connection:
         assert polling.poll_owners(connection, meter.high.id, meter.hub.clock(), 30) == [UUID(writer.id)]
-
-
-def _reads_both(meter: Meter, *devices: Actor) -> None:
-    """Exactly the runners of `devices` read both programs (`quota.program`); the others are of an older release."""
-    named = [device.id for device in devices]
-    meter.execute(
-        "UPDATE hub.device SET features = CASE WHEN id = ANY(%s::uuid[]) THEN %s::text[] ELSE '{}' END",
-        named,
-        [PROGRAM_QUOTA],
-    )
-
-
-@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
-def test_a_runner_that_reads_both_programs_is_elected_before_an_older_one(
-    meter: Meter, kind: str, family: str | None
-) -> None:
-    """An older runner reads the first program alone: it would leave the second one unread for as long as it held the
-    duty, so it holds it only while no online device of the owner reads both - by one election for either program, whose
-    device alone may report. A central executor stays first, whatever its runner announced."""
-    writer = meter.scene.writer
-    meter.subscribe(writer, kind)
-
-    def elected(central: list[str]) -> list[str]:
-        now = meter.hub.clock()
-        with meter.hub.pool.connection() as connection:
-            return [
-                device.id
-                for device in (meter.low, meter.high)
-                if polling.polls_for(connection, device.id, writer.id, now, 30, central=central)
-            ]
-
-    _reads_both(meter)
-    assert elected([]) == [meter.low.id]  # both older: the smallest ID keeps the duty until one is updated
-    _reads_both(meter, meter.high)
-    assert elected([]) == [meter.high.id]
-    assert meter.quota(writer.id, window("five_hour", 10), device=meter.low, family=family) == ("rejected", "forbidden")
-    _reads_both(meter, meter.high)  # a push announces the features of the test's client
-    assert meter.quota(writer.id, window("five_hour", 10), device=meter.high, family=family) == ("ok", None)
-    _reads_both(meter, meter.high)
-    assert elected([meter.low.id]) == [meter.low.id]
-    _reads_both(meter, meter.low, meter.high)
-    assert elected([]) == [meter.low.id]
-    meter.desk.offline(meter.low)
-    assert elected([]) == [meter.high.id]
-    _reads_both(meter, meter.low)  # the only device that reads both is offline: the older one measures what it can
-    assert elected([]) == [meter.high.id]
 
 
 def test_an_owner_of_the_second_programs_subscription_has_one_measuring_device(meter: Meter) -> None:
@@ -259,20 +201,15 @@ def test_quota_snapshots_keep_the_newest_fetch(meter: Meter) -> None:
     ) == [("update", "five_hour", {"used_percent": 12.5}, "user", writer)]
 
 
-@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
-def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(
-    meter: Meter, kind: str, family: str | None
-) -> None:
+def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Meter) -> None:
     scene = meter.scene
     for owner in (scene.writer, scene.stranger):
-        meter.subscribe(owner, kind)
-    refused = ("rejected", "forbidden")
-    assert meter.quota(scene.writer.id, window("five_hour", 1), device=meter.high, family=family) == refused
-    assert meter.quota(scene.stranger.id, window("five_hour", 1), family=family) == ("rejected", "forbidden")
-    assert meter.quota(meter.low.id, window("five_hour", 1), family=family) == ("rejected", "forbidden")
-    assert meter.quota(scene.reader.id, window("five_hour", 1), family=family) == refused  # no subscription
+        meter.subscribe(owner)
+    assert meter.quota(scene.writer.id, window("five_hour", 1), device=meter.high) == ("rejected", "forbidden")
+    assert meter.quota(scene.stranger.id, window("five_hour", 1)) == ("rejected", "forbidden")
+    assert meter.quota(meter.low.id, window("five_hour", 1)) == ("rejected", "forbidden")
+    assert meter.quota(scene.reader.id, window("five_hour", 1)) == ("rejected", "forbidden")  # no subscription
     assert meter.rows("SELECT count(*) FROM hub.quota_snapshot") == [(0,)]
-    assert meter.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
     rejected = audit_rows(meter.desk, "outbox.rejected")
     assert [(row[0], row[1], row[3]["item_kind"], row[3]["code"]) for row in rejected] == [
         ("device", UUID(meter.high.id), "quota", "forbidden"),
