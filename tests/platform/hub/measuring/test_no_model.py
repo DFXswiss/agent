@@ -42,7 +42,9 @@ def imports(module: str) -> set[str]:
 def test_no_module_of_a_measuring_run_names_a_model_or_a_session() -> None:
     folder = Path(agent_hub.measuring.__path__[0])
     modules = [f"{OWN}.{path.stem}" for path in folder.glob("*.py") if path.stem != "__init__"]
-    assert {f"{OWN}.{name}" for name in ("plan", "place", "orders", "publish", "writer", "text")} <= set(modules)
+    assert {f"{OWN}.{name}" for name in ("plan", "place", "orders", "publish", "writer", "sources", "text")} <= set(
+        modules
+    )
     named = {(module, name) for module in modules for name in imports(module)}
     assert not {pair for pair in named if any(part in pair[1] for part in MODEL)}
 

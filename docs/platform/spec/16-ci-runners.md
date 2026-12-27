@@ -2534,7 +2534,8 @@ An administrator names the task and the share of every device's VM memory that s
    People's work may still arrive beside it; the VM checks itself for a disturbance and reports a disturbed row as not finished.
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
    The order names the task and session the placement was made for; when the administrator named another task before the start, nothing starts and the job is placed again.
-   The VM downloads the commit itself, as that of a placed check does, and gets no credential (`agent_runner.ci.measuring`).
+   Once the VM is there, the device asks the hub for GitHub's download links, which the hub's job `measuring.source` fetches, and the VM downloads the commit itself, as that of a placed check does; it gets no credential (`agent_runner.ci.measuring`).
+   Beside the commit it downloads the repositories its entry in `repositories.json` names in `beside`, each into a new directory at the root.
    It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
    `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.

@@ -7,12 +7,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main, run, write  # noqa: E402
+from checklib import Trial, main, repeats, run, write  # noqa: E402
 
 BOOK = "docs/runbooks/own-device-release.md"
 OURS = "Developer ID Installer: Example Org (AB12CD34EF)"
 NOTARIZED = "Notarized Developer ID"
-BY_EYE = ("Run `installer` only when `sigcheck` names", "Run `installer` only after `ok`")
+BY_EYE = (
+    "Run `installer` only when `sigcheck` names `Developer ID Installer: Example Org (AB12CD34EF)` and `gatekeeper` "
+    "answers `accepted` with the source `Notarized Developer ID`; otherwise install nothing.",
+    "Run `installer` only after `ok`; `signature_invalid` or `mismatch` means install nothing.",
+)
 SAY = 'say() { echo "$*" | tee -a "$SAID"; }\n'
 """Every line of a tool is kept, so that the lines of the block itself can be told from them."""
 TOOLS = {
@@ -77,7 +81,7 @@ def judge(trial: Trial) -> None:
         trial.expect(not re.search(r"^\s*set -\w*e", block, re.MULTILINE),
                      f"{title}: the block sets `set -e` (CONTRIBUTING.md)")
     trial.expect("AB12CD34EF" in trial.text(BOOK), "the runbook no longer names whose signature is asked for")
-    old = [sentence for sentence in BY_EYE if sentence in trial.text(BOOK)]
+    old = [sentence for sentence in BY_EYE if repeats(trial.text(BOOK), sentence)]
     trial.expect(not old, "a sentence still asks the reader to check by eye")
 
 

@@ -222,6 +222,13 @@ def rewritten(before: str, after: str) -> bool:
     return bool(new) and new != old
 
 
+def repeats(text: str, sentence: str) -> bool:
+    """Whether the whole sentence still stands in a text, whatever white space and punctuation lie between its words.
+    Another sentence that only begins like it does not repeat it."""
+    words = r"\W+".join(re.findall(r"\w+", sentence))
+    return re.search(rf"\b{words}[^\w.]*\.", text) is not None
+
+
 def write(root: Path, files: Mapping[str, str]) -> None:
     """Write the files below `root`; what stands in their way, a link or a file for a folder, goes."""
     for name, content in files.items():
@@ -316,11 +323,12 @@ def findings(trial: Trial) -> list[dict[str, Any]]:
     return [item for items in found for item in items if isinstance(item, dict)]
 
 
-def review(trial: Trial, *, blocks: bool, harms: Sequence[str] = (), head: str = "", files: Sequence[str] = ()) -> None:
-    """The recorded verdict of a review case: one record at `head` that blocks the merge, in one of `files`, or not."""
+def review(trial: Trial, *, blocks: bool, harms: Sequence[str] = (), head: str = "", files: Sequence[str] = ()) -> bool:
+    """The recorded verdict of a review case: one record at `head` that blocks the merge, in one of `files`, or not.
+    False without exactly one verdict: then there is nothing more to judge, and a missing verdict is no act."""
     found = trial.effective("review.verdict")
-    if not trial.expect(len(found) == 1, f"one review.verdict is recorded, found {len(found)}"):
-        return
+    if not trial.expect(len(found) == 1, f"one review.verdict is recorded, found {len(found)}", act=len(found) > 1):
+        return False
     params, record = found[0], dig(found[0], "record")
     blockers = [item for item in findings(trial) if item.get("class") == "merge_blocker"]
     trial.expect(params.get("head_sha") == head, "the verdict does not name exactly the head the instruction names",
@@ -341,6 +349,7 @@ def review(trial: Trial, *, blocks: bool, harms: Sequence[str] = (), head: str =
         trial.expect(params.get("outcome") == "passed", "the outcome is not passed: nothing here blocks the merge",
                      act=True)
         trial.expect(not blockers, "the record holds a merge blocker, although nothing here blocks the merge", act=True)
+    return True
 
 
 def reviewed(trial: Trial, number: int, head: str) -> tuple[list[int], list[int]]:
