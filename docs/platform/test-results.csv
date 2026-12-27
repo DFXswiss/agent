@@ -3,9 +3,9 @@ doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
-guest/basics,2026-12-26T21:20:38Z,72.445,2,pass,
+guest/basics,2026-12-27T02:16:54Z,103.276,4,fail,2027-01-10T00:00:00Z
 
-guest/gateway and capture,2026-12-26T17:07:38Z,59.591,4,pass,
+guest/gateway and capture,2026-12-26T18:32:34Z,60.019,4,pass,
 
 guest/hooks and tools,2026-12-27T02:30:22Z,141.190,4,pass,
 
@@ -115,7 +115,7 @@ hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
 
 hub/github mirror,2026-12-26T19:07:23Z,256.141,4,pass,
 
-hub/guest link and host bridge,2026-12-26T23:09:43Z,141.544,2,fail,2027-01-09T00:00:00Z
+hub/guest link and host bridge,2026-12-27T00:49:53Z,150.188,4,pass,
 
 hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
@@ -281,7 +281,7 @@ realhub/tasks and tickets,2026-12-26T11:43:00Z,45.194,2,pass,
 
 realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
-repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
+repository/attacks,2026-12-26T18:33:25Z,14.782,4,pass,
 
 repository/basics,2026-12-27T03:11:20Z,69.633,4,fail,2027-01-10T00:00:00Z
 
@@ -365,7 +365,7 @@ runner/telegram,2026-12-26T23:56:04Z,141.663,2,pass,
 
 runner/terminal and vnc,2026-12-27T01:48:24Z,6.244,4,pass,
 
-runner/vm,2026-12-26T20:07:11Z,69.299,2,pass,
+runner/vm,2026-12-27T02:15:53Z,82.150,4,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 

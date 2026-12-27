@@ -4917,6 +4917,8 @@ covers that.
   - Items: GU-26
 - Module: `src/agent_guest/control_routes/hooks.py`
   - Items: GU-02, GU-03, GU-05
+- Module: `src/agent_guest/control_routes/hub_link.py`
+  - Items: none - takes the runner's single-use code of the VM's link to the hub and hands it to the guest's own link; nothing is chosen
 - Module: `src/agent_guest/control_routes/journal.py`
   - Items: none - journal transport
 - Module: `src/agent_guest/control_routes/journal_checkpoint.py`
@@ -4994,6 +4996,8 @@ covers that.
   - Items: GU-26
 - Module: `src/agent_guest/hooks.py`
   - Items: GU-14, GU-19
+- Module: `src/agent_guest/hublink.py`
+  - Items: none - signs in with the hub's single-use code and reports the VM's health at the period the hub names; the hub decides the link's state and its bounds (transport, crypto)
 - Module: `src/agent_guest/journal.py`
   - Items: GU-21
 - Module: `src/agent_guest/journalseal.py`
@@ -6754,6 +6758,8 @@ covers that.
   - Items: VM-36
 - Module: `src/agent_runner/vm/golden_switch.py`
   - Items: VM-32, VM-33, VM-34, VM-35
+- Module: `src/agent_runner/vm/guest_hub.py`
+  - Items: none - carries out the hub's states of the session VMs' own links: the hub's `live` and its `own_ask_max_s` spare a VM's own ask, and the hub's delays and bound hold new codes (transport)
 - Module: `src/agent_runner/vm/guest_stand.py`
   - Items: VM-38
 - Module: `src/agent_runner/vm/heartbeat.py`
