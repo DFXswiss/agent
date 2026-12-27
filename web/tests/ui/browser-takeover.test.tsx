@@ -268,6 +268,26 @@ describe('taking the screen over', () => {
     expect(screen.queryByTestId('browser.takeover.start')).toBeNull();
   });
 
+  it('keeps a request whose card was replaced before it was sent, and why it could not be sent', async () => {
+    const d = await desk();
+    let send!: () => void;
+    d.t.client.on(
+      'POST /v1/device-requests',
+      () =>
+        new Promise((_, reject) => {
+          send = () => reject(new HubError('device_not_assigned', 403));
+        }),
+    );
+    const first = page(d.t);
+    start();
+    await waitFor(() => expect(send).toBeDefined());
+    first.unmount();
+    page(d.t, false);
+    expect(screen.getByTestId('browser.takeover.waiting')).toBeInTheDocument();
+    await act(async () => send());
+    expect(await screen.findByTestId('browser.takeover.failed')).toHaveAttribute('data-code', 'device_not_assigned');
+  });
+
   it('shows a failure of the device and a request that could not be sent', async () => {
     const d = await desk();
     page(d.t);

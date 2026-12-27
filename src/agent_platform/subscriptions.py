@@ -821,8 +821,8 @@ def _next(request_id: str, found: dict[str, Any]) -> str | None:
         )
     if found["step"] == "needs_human":
         human = (
-            f"a person answers the check for humans: `agent-platform subscriptions check --request {request_id}` "
-            "brings its picture"
+            "a person answers the check for humans: `agent-platform subscriptions check --request "
+            f"{request_id} --out frame.jpg` writes its picture once the step is `verify`"
         )
         if not found.get("vnc_available"):
             return human

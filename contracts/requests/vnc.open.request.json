@@ -3,31 +3,51 @@
   "$id": "https://agent.dfx.swiss/contracts/requests/vnc.open.request.json",
   "title": "device request body vnc.open",
   "description": "the owner asks for a VNC connection to the screen of a sandbox that waits for a human (ADR-106): kind login (id = the claude.login request whose check for humans waits) or session (id = the session whose platform browser is open) or mac (id = a session whose dedicated Mac is assigned, ADR-325 section 4). Only the owner's own identity may send it (the device answers an agent's request failed forbidden, the hub refuses the agent's tunnel); no follow-up requests. owner (ADR-1892): the organization whose subscription's login waits (kind login); the sender is an active admin of it with its own identity, the device holds its credential key, and the request names the organization (org_id) at the hub",
-  "type": "object",
-  "properties": {
-    "kind": {
-      "type": "string",
-      "enum": [
-        "login",
-        "session",
-        "mac"
-      ]
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "session"
+        },
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "browser_id": {
+          "$ref": "../ops/objects.json#/$defs/browser_id",
+          "description": "the browser session the person saw when asking (ADR-106 section 3a); the device answers failed no_screen when another one is open; the web always sends it"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "additionalProperties": false
     },
-    "id": {
-      "$ref": "../common.json#/$defs/uuid"
-    },
-    "owner": {
-      "$ref": "../common.json#/$defs/uuid",
-      "description": "the organization that owns the subscription whose login waits (ADR-1892), only with kind login"
-    },
-    "browser_id": {
-      "$ref": "../ops/objects.json#/$defs/browser_id",
-      "description": "the browser session the person saw when asking (ADR-106 section 3a), only with kind session; the device answers failed no_screen when another one is open; the web always sends it"
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "login",
+            "mac"
+          ]
+        },
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "owner": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the organization that owns the subscription whose login waits (ADR-1892), only with kind login"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": [
-    "kind",
-    "id"
-  ],
-  "additionalProperties": false
+  ]
 }

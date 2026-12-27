@@ -34,7 +34,7 @@
   "takeover.copy": "Copy the password",
   "takeover.copied": "Copied",
   "takeover.copy.failed": "Could not be copied",
-  "takeover.hint": "Screen Sharing on your Mac asks for it. It is valid for this one connection only.",
+  "takeover.hint": "Enter it in Screen Sharing.",
   "takeover.reopen": "Open Screen Sharing again",
   "takeover.missing": "No Screen Sharing opened? Run this once in Terminal on your Mac: {command}. Then press “Open Screen Sharing again”.",
   "takeover.failed": "The screen cannot be taken over: {reason}",

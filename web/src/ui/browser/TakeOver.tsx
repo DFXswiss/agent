@@ -35,14 +35,19 @@ export interface TakeOverProps {
   readonly open: boolean;
 }
 
-/** The newest take-over of each browser by store: the chat replaces the card of a browser that closed, and the person
- *  must still see there why the connection ended. */
-const HELD = new WeakMap<object, Map<string, PreparedRequest>>();
+type Sending = Promise<PreparedRequest>;
 
-function hold(store: object, browser: string, prepared: PreparedRequest): void {
-  const held = HELD.get(store) ?? new Map<string, PreparedRequest>();
-  HELD.set(store, held.set(browser, prepared));
+/** The newest take-over of each browser by store, from the click on: the chat replaces the card of a browser that
+ *  closed, and the person must still see there why the connection ended. */
+const HELD = new WeakMap<object, Map<string, Sending>>();
+
+function hold(store: object, browser: string, sending: Sending): void {
+  const held = HELD.get(store) ?? new Map<string, Sending>();
+  HELD.set(store, held.set(browser, sending));
 }
+
+/** The requests whose viewer opened by itself already: a replaced card does not open it again. */
+const OPENED = new WeakSet<PreparedRequest>();
 
 /** The session's device when the signed-in person owns the session's task, else null. */
 function useOwnDevice(session: string): string | null {
@@ -54,16 +59,15 @@ function useOwnDevice(session: string): string | null {
   }, app.store);
 }
 
-/** The offered screen: opens the viewer once by itself where the person asked for it (`asked`), then on the button. */
+/** The offered screen: opens the viewer once by itself, then on the button. */
 function Offered({
-  request,
+  prepared,
   offer,
-  asked,
 }: {
-  readonly request: string;
+  readonly prepared: PreparedRequest;
   readonly offer: Extract<TakeOverProgress, { step: 'offered' }>;
-  readonly asked: boolean;
 }) {
+  const request = prepared.id;
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
@@ -89,12 +93,15 @@ function Offered({
   }, [app, request, key]);
   useEffect(() => {
     shown.current = true;
-    if (asked) openViewer();
+    if (!OPENED.has(prepared)) {
+      OPENED.add(prepared);
+      openViewer();
+    }
     return () => {
       shown.current = false;
       waiting.current();
     };
-  }, [asked, openViewer]);
+  }, [prepared, openViewer]);
   return (
     <div className="flex flex-col gap-2" data-testid="browser.takeover.offered">
       <p className="flex flex-wrap items-center gap-2">
@@ -132,23 +139,36 @@ export function TakeOver({ session, browser, open }: TakeOverProps) {
   const { t } = useI18n();
   const reason = useReason();
   const device = useOwnDevice(session);
-  const [held] = useState(() => (browser === null ? undefined : HELD.get(app.store)?.get(browser)));
-  const [prepared, setPrepared] = useState<PreparedRequest | null>(held ?? null);
-  const [progress, setProgress] = useState<TakeOverProgress | null>(held === undefined ? null : { step: 'waiting' });
+  const [sending, setSending] = useState<Sending | null>(() =>
+    browser === null ? null : (HELD.get(app.store)?.get(browser) ?? null),
+  );
+  const [prepared, setPrepared] = useState<PreparedRequest | null>(null);
+  const [progress, setProgress] = useState<TakeOverProgress | null>(sending === null ? null : { step: 'waiting' });
   useEffect(() => {
-    if (prepared === null) return;
-    return watchRequest(app.tasks, prepared, { onView: (view) => setProgress(takeOverProgress(view)) });
-  }, [app, prepared]);
+    if (sending === null) return;
+    let left = false;
+    let stop: () => void = () => undefined;
+    sending.then(
+      (sent) => {
+        if (left) return;
+        setPrepared(sent);
+        stop = watchRequest(app.tasks, sent, { onView: (view) => setProgress(takeOverProgress(view)) });
+      },
+      (error: unknown) => {
+        if (!left) setProgress({ step: 'failed', code: requestErrorCode(error) });
+      },
+    );
+    return () => {
+      left = true;
+      stop();
+    };
+  }, [app, sending]);
   const running = progress?.step === 'waiting' || progress?.step === 'offered';
-  const start = async (from: string, shown: string) => {
+  const start = (from: string, shown: string) => {
+    const asked = offerScreen(app.tasks, from, session, shown);
+    hold(app.store, shown, asked);
     setProgress({ step: 'waiting' });
-    try {
-      const sent = await offerScreen(app.tasks, from, session, shown);
-      hold(app.store, shown, sent);
-      setPrepared(sent);
-    } catch (error) {
-      setProgress({ step: 'failed', code: requestErrorCode(error) });
-    }
+    setSending(asked);
   };
   if (device === null || (!open && progress === null)) return null;
   return (
@@ -158,9 +178,7 @@ export function TakeOver({ session, browser, open }: TakeOverProps) {
           {t('browser.takeover.waiting')}
         </p>
       )}
-      {progress?.step === 'offered' && prepared !== null && (
-        <Offered request={prepared.id} offer={progress} asked={prepared !== held} />
-      )}
+      {progress?.step === 'offered' && prepared !== null && <Offered prepared={prepared} offer={progress} />}
       {progress?.step === 'ended' && (
         <p role="status" className="text-sm" data-testid="browser.takeover.ended" data-reason={progress.reason}>
           {t(`browser.takeover.ended.${progress.reason}`, { command: INSTALL_COMMAND })}
@@ -180,7 +198,7 @@ export function TakeOver({ session, browser, open }: TakeOverProps) {
         <button
           type="button"
           className={PRIMARY}
-          onClick={() => void start(device, browser)}
+          onClick={() => start(device, browser)}
           data-testid="browser.takeover.start"
         >
           {t(progress === null ? 'browser.takeover.start' : 'browser.takeover.again')}

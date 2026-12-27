@@ -188,10 +188,12 @@ def test_vnc_takes_the_login_screen_over_through_the_tunnel(
     assert code == 0, login
     assert login["step"] == "needs_human"
     assert login["next"] == (
-        f"a person answers the check for humans: `agent-platform subscriptions check --request {login['request_id']}` "
-        "brings its picture; where this tool is signed in as the user, also on its screen with "
-        f"`agent-platform vnc --login {login['request_id']}`"
+        f"a person answers the check for humans: `agent-platform subscriptions check --request {login['request_id']} "
+        "--out frame.jpg` writes its picture once the step is `verify`; where this tool is signed in as the user, also "
+        f"on its screen with `agent-platform vnc --login {login['request_id']}`"
     )
+    without = subscriptions._next(login["request_id"], {"step": "needs_human", "vnc_available": False})
+    assert without == login["next"].split("; where")[0]  # a login without a screen names none
     relay(hub).script["vnc.open"] = [[(OFFER, False)]]
     device = Device(hub)
     seen: list[bytes] = []

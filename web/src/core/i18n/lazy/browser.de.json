@@ -34,7 +34,7 @@
   "takeover.copy": "Passwort kopieren",
   "takeover.copied": "Kopiert",
   "takeover.copy.failed": "Konnte nicht kopiert werden",
-  "takeover.hint": "Die Bildschirmfreigabe deines Macs fragt danach. Es gilt nur für diese eine Verbindung.",
+  "takeover.hint": "In der Bildschirmfreigabe eingeben.",
   "takeover.reopen": "Bildschirmfreigabe erneut öffnen",
   "takeover.missing": "Keine Bildschirmfreigabe aufgegangen? Einmal auf dem Mac im Terminal ausführen: {command}. Danach „Bildschirmfreigabe erneut öffnen“ drücken.",
   "takeover.failed": "Der Bildschirm kann nicht übernommen werden: {reason}",
