@@ -35,7 +35,6 @@
 //   owns the subscription can store it, once a member again.
 // - `absent`: the writer's verified record names no address (a setup token), so the stored one ended.
 import { isAddress, openAddress, sealAddress } from '../crypto/subaddress';
-import { fetchRecord, openRecord, ownKeys } from '../credentials/records';
 import { epochKey, ORG } from '../log/state';
 import { isRecord } from '../registry';
 import { type RequestsContext, requestErrorCode } from '../requests/client';
@@ -44,13 +43,13 @@ import type { StoreState } from '../store/store';
 
 export { isAddress };
 
-/** The record kind of the second program's subscription login (`contracts/credentials/openai_subscription.json`). */
+/** The record kind of the second provider's subscriptions (`contracts/credentials/openai_subscription.json`). */
 export const PROGRAM_KIND = 'openai_subscription';
 /** The claim of the provider's access token that names the account's profile (`{email}`), beside a plain `email`. */
 export const PROFILE_CLAIM = 'https://api.openai.com/profile';
 
 /**
- * The address the access token of the second program's login names (decision of 2026-12-23: no contract change): the
+ * The address the access token of the second provider's login names (decision of 2026-12-23: no contract change): the
  * stored record (`openai_subscription`) holds the program's access token, a JWT whose payload names the account in
  * `https://api.openai.com/profile`.`email` (else a plain `email` claim). Its payload is only read, not verified: the
  * record itself is verified and opened with the owner's key before, and nothing but the address is taken from it. Null
@@ -76,7 +75,7 @@ export function tokenAddress(token: unknown): string | null {
 }
 
 /**
- * The address of a login of the second program: the one its access token names (`tokenAddress`), else the one kept in
+ * The address of a login of the second provider: the one its access token names (`tokenAddress`), else the one kept in
  * the opened record (`email`, ADR-1882 as amended on 2026-12-24 - a logged-out record has no token any more). The twin
  * of `agent_platform.subaddresses.program_address`.
  */
@@ -92,10 +91,10 @@ export type HubMissing = (typeof HUB_MISSING)[number];
 /** Why a subscription shows no address (`subscriptions.address.missing.*`): the hub's reasons (`HubMissing`),
  *  `unopened` a sealed address that does not open here, `unloaded` an answer without the address or a key of the
  *  organization the browser has not loaded, and the reasons of an own row: `none` an own record that names none,
- *  `unverifiable` one that does not verify, `program` the second program's login whose token names none, `file` a token
+ *  `unverifiable` one that does not verify, `file` a token
  *  file, `gone` a subscription no longer in the reader's list; `loading` while it is opened. */
 export type MissingReason =
-  HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'program' | 'file' | 'gone';
+  HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'file' | 'gone';
 
 /** A sealed address as the hub returns it. */
 export interface SealedAddress {
@@ -359,38 +358,3 @@ export function joinOutcomes(...lists: readonly (readonly AddressOutcome[])[]): 
 /** Whether the page loads again: a write found another record than the one its writer opened (`stale`). */
 export const reloadAfter = (outcomes: readonly AddressOutcome[]): boolean =>
   outcomes.some((outcome) => outcome.status === 'stale');
-
-/** The owner's own login of the second program as its opened record names it. */
-export interface ProgramAddress extends OpenedRecord {
-  readonly id: string;
-  /** The address its record names (`programEmail`), null when it names none. */
-  readonly email: string | null;
-}
-
-/** The address of the owner's own login of the second program, opened from its stored record at every call (its
- *  address by `programEmail`): null without a record, `unopened` when it could not be read or
- *  opened (no session, a failed read, a record that does not open). */
-export async function ownProgramAddress(context: RequestsContext): Promise<ProgramAddress | 'unopened' | null> {
-  const { userId, identity } = context.store.getState().me;
-  if (userId === null || identity === null) return 'unopened';
-  try {
-    const record = await fetchRecord(context, PROGRAM_KIND);
-    if (record === null) return null;
-    const opened = await openRecord(context, PROGRAM_KIND, record, await ownKeys(context, userId, identity));
-    return {
-      id: String(opened.header.id),
-      version: opened.header.version as number,
-      sig: recordSig(record),
-      email: programEmail(opened.body),
-    };
-  } catch {
-    return 'unopened';
-  }
-}
-
-/** The address a row of the owner's own login of the second program shows (`ownProgramAddress`). */
-export function programAddress(found: ProgramAddress | 'unopened' | null, id: string): RowAddress {
-  if (found === 'unopened') return { status: 'missing', reason: 'unopened' };
-  if (found === null || found.id !== id) return { status: 'missing', reason: 'unloaded' };
-  return found.email === null ? { status: 'missing', reason: 'program' } : { status: 'found', email: found.email };
-}

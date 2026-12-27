@@ -108,8 +108,8 @@ export interface OrgEntry {
   readonly onChanged: () => void;
   /** Why the admin's write could not store its address for the members (`AddressNote`), empty when it could. */
   readonly issues: readonly AddressIssue[];
-  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first program, "Own mailbox". A row only
-   *  there for its address has none - the page read nothing of it beyond the address. */
+  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first provider, "Own mailbox". A row
+   *  only there for its address has none - the page read nothing of it beyond the address. */
   readonly waits: boolean;
 }
 
@@ -161,7 +161,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
               {t('subscription-login.login-now')}
             </button>
-            {row.program === 'claude' && (
+            {row.provider === 'claude' && (
               <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
                 {t('subscription-login.org.mailbox')}
               </button>
@@ -169,7 +169,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           </div>
         )
       )}
-      {running?.what === 'login' && row.program === 'openai' && (
+      {running?.what === 'login' && row.provider === 'openai' && (
         <OrgProgramLogin
           key={`${row.key}:${running.round}`}
           target={{ org: row.org, ...(row.byId && { subscriptionId: row.key }) }}
@@ -177,7 +177,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           onClose={toggleLogin}
         />
       )}
-      {running?.what === 'login' && row.program === 'claude' && (
+      {running?.what === 'login' && row.provider === 'claude' && (
         <SubscriptionLogin
           key={`${row.key}:${running.round}`}
           org={row.org}
@@ -210,8 +210,8 @@ function addressRow(org: string, key: string, opened: OpenedAddress | undefined)
   return {
     key,
     org,
-    // a row without actions: nothing of it depends on its program
-    program: 'claude',
+    // a row without actions: nothing of it depends on its provider
+    provider: 'claude',
     byId: true,
     name: null,
     email: opened?.email ?? null,

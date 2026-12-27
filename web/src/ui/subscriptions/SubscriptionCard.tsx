@@ -1,23 +1,21 @@
-// One Claude subscription with its actions (KOR-69, ADR-090), one row of "Manage subscriptions" (calm pages,
-// ADR-796): one line with its name and address, its state in one word with a tone and its use in one word; the long
-// explanation of the state, the note and the own mailbox are a detail that is closed until asked for and opens below
-// that line. The actions are one group
-// (`ActionGroup`): one primary action – "Log in now" for a subscription that needs a login –, the harmless ones in the
-// quiet menu (log in again, label and note, use, mailbox) and the destructive ones in its separated last group (log
-// out, remove; remove asks for confirmation as before). The primary subscription (own sessions) is shown only; it is
-// changed in the credentials section. No token is ever shown. KOR-73 (ADR-100 section 1): its own mailbox (address
-// shown, set, removed, checked); a subscription with one logs in automatically from it. Every form opens below the
-// row and works as before.
-// ADR-1882 as amended on 2026-12-25: the same card is every subscription of an organization of either agent program
-// (`item.owned`, `core/subscriptions/orgmanage.ts`) as its active admin manages it - also the primary one of the second
-// program -: its program beside the state, no use (an organization's subscription serves its own sessions), a mailbox
-// for the first program only, and "Move back to me"; an own one offers "Move to an organization" to an admin of one
-// (`MoveSubscription.tsx`).
+// One subscription of either provider with its actions (KOR-69, ADR-090, PR-3381), one row of "Manage subscriptions"
+// (calm pages, ADR-796): one line with its name and address, its state in one word with a tone and its use in one word;
+// the long explanation of the state, the note and the own mailbox are a detail that is closed until asked for and opens
+// below that line. The actions are one group (`ActionGroup`): one primary action – "Log in now" for a subscription that
+// needs a login –, the harmless ones in the quiet menu (log in again, label and note, use, mailbox) and the destructive
+// ones in its separated last group (log out, remove; remove asks for confirmation as before). The primary subscription
+// (own sessions) of the first provider is shown only; it is changed in the credentials section. No token is ever shown.
+// KOR-73 (ADR-100 section 1): its own mailbox (address shown, set, removed, checked); a subscription with one logs in
+// automatically from it. Every form opens below the row and works as before. ADR-1882 as amended on 2026-12-25 and
+// 2026-12-27: the same card is every subscription of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`)
+// as its active admin manages it: no use (an organization's subscription serves its own sessions) and "Move back to
+// me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
+// provider beside the state; a mailbox is the first provider's only, whose login reads one.
 import { type FormEvent, useState } from 'react';
 import { removeSubscription, type Subscription, type SubscriptionStatus } from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
 import { needsLogin, kindOfUse } from '../../core/subscriptions/manage-view';
-import { logoutManaged, noteManaged, programOf, renameManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
+import { logoutManaged, noteManaged, renameManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
 import { providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { type Action, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
@@ -57,7 +55,7 @@ export function cardRow(item: Subscription): SubscriptionRow {
   const unchecked = item.status === 'unchecked';
   return {
     key: item.id,
-    provider: programOf(item),
+    provider: item.provider,
     source: 'record',
     // the primary one of an organization is nobody's "own sessions"
     primary: own && item.primary,
@@ -75,9 +73,10 @@ export function cardRow(item: Subscription): SubscriptionRow {
   };
 }
 
-/** The login of the card's subscription: of the first program, or of an organization's one of the second program - its
- *  primary record without a name and a note by the plain login every device takes, any other one by its ID, so the
- *  device keeps what the record holds (`agent_platform.subscriptions._login_program`). */
+/** The login of the card's subscription: of the second provider the one with a code (`OrgProgramLogin`) - an own one
+ *  and an organization's primary one without a name and a note by the plain login every device takes, any other one by
+ *  its ID, so the device keeps what the record holds (`agent_platform.subscriptions._login_program`) -, else the first
+ *  one's. */
 function CardLogin({
   item,
   onDone,
@@ -87,9 +86,10 @@ function CardLogin({
   readonly onDone: () => void;
   readonly onClose: () => void;
 }) {
-  if (item.owned?.program === 'openai') {
+  if (item.provider === 'openai') {
     const plain = item.primary && item.name === null && item.note === null;
-    const target = { org: item.owned.org, ...(!plain && { subscriptionId: item.id }) };
+    const target =
+      item.owned === undefined ? null : { org: item.owned.org, ...(!plain && { subscriptionId: item.id }) };
     return <OrgProgramLogin target={target} onDone={onDone} onClose={onClose} />;
   }
   const input = { subscriptionId: item.id, mode: 'manual' as const, ownMailbox: item.mailbox !== null };
@@ -113,10 +113,8 @@ function CardMove({
   readonly onMoved: () => void;
   readonly onClose: () => void;
 }) {
-  if (item.owned === undefined)
-    return <MoveToOrg target={{ program: 'claude', id: item.id }} onMoved={onMoved} onClose={onClose} />;
-  const { org, program } = item.owned;
-  return <MoveBack org={org} program={program} id={item.id} onMoved={onMoved} onClose={onClose} />;
+  if (item.owned === undefined) return <MoveToOrg target={item} onMoved={onMoved} onClose={onClose} />;
+  return <MoveBack org={item.owned.org} target={item} onMoved={onMoved} onClose={onClose} />;
 }
 
 export function SubscriptionCard({
@@ -159,7 +157,7 @@ export function SubscriptionCard({
       if (note.trim() !== current.note) await noteManaged(app.tasks, item, note);
     });
   };
-  // a name is asked for; a subscription that has none (the second program's, titled by its address) may stay without
+  // a name is asked for; a subscription that has none (titled by its address) may stay without
   const named = isLabel(name.trim(), 64) || (current.name === '' && name.trim() === '');
   // the one name of a subscription (`subscriptionNames`, owner order of 2026-12-23): its address, else the sentence
   // with its ID and the repair; its own name or "own sessions" is the second line
@@ -167,7 +165,7 @@ export function SubscriptionCard({
   const title = names.title(row);
   const detail = names.detail(row);
   // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all
-  const locked = owned === undefined && item.primary;
+  const locked = owned === undefined && item.primary && item.provider === 'claude';
   const changeable = !locked && item.status !== 'unverifiable' && item.status !== 'unchecked';
   const removable = !locked && item.status === 'unverifiable';
   const asksLogin = needsLogin(item.status);
@@ -214,11 +212,9 @@ export function SubscriptionCard({
             testId="subcard.state"
           />
         </span>
-        {owned !== undefined && (
-          <span className="text-sm text-gray-700" data-testid="subcard.program" data-program={owned.program}>
-            {providerName(owned.program)}
-          </span>
-        )}
+        <span className="text-sm text-gray-700" data-testid="subcard.provider" data-provider={item.provider}>
+          {providerName(item.provider)}
+        </span>
         {use !== null && (
           <span className="text-sm text-gray-700" data-testid="subcard.use-kind" data-use={use}>
             {t(`subscription-login.use.kind.${use}`)}
@@ -261,9 +257,11 @@ export function SubscriptionCard({
                   ? [
                       ...(asksLogin ? [] : [login]),
                       action('edit', t('subscription-login.edit')),
-                      ...(owned === undefined ? [action('use', t('subscription-login.use.open'))] : []),
-                      // the second program's login reads no mailbox
-                      ...(owned?.program === 'openai' ? [] : [action('mailbox', t('subscription-login.mailbox'))]),
+                      // the use of a further one alone is a choice: a primary one serves the own sessions, an
+                      // organization's its own
+                      ...(item.use === null ? [] : [action('use', t('subscription-login.use.open'))]),
+                      // the second provider's login reads no mailbox
+                      ...(item.provider === 'openai' ? [] : [action('mailbox', t('subscription-login.mailbox'))]),
                       ...(owned !== undefined
                         ? [action('move', t('subscription-login.move.back'))]
                         : adminOf.length > 0
@@ -288,8 +286,8 @@ export function SubscriptionCard({
       {revoke && (
         <p role="status" className="[overflow-wrap:anywhere]" data-testid="subcard.revoke">
           {t('subscription-login.revoke')}{' '}
-          <a href={revokeUrl(programOf(item))} target="_blank" rel="noopener noreferrer">
-            {revokeUrl(programOf(item))}
+          <a href={revokeUrl(item.provider)} target="_blank" rel="noopener noreferrer">
+            {revokeUrl(item.provider)}
           </a>
         </p>
       )}
@@ -366,7 +364,11 @@ export function SubscriptionCard({
           <button
             type="button"
             className={PRIMARY}
-            onClick={() => void run(() => removeSubscription(app.tasks, item.id))}
+            onClick={() =>
+              void run(() =>
+                removeSubscription(app.tasks, item.id, owned === undefined && item.provider === 'openai'),
+              )
+            }
             data-testid="subcard.remove.yes"
           >
             {t('subscription-login.remove')}
