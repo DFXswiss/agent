@@ -206,6 +206,8 @@ class Source:
                 deadline = self.clock() + self.queue_seconds  # a wait without an attempt counts from here
                 continue
             if state == "unplaced":
+                if answer.get("rollout") is True:  # a rollout holds the device closed: the wait counts from its end
+                    deadline = self.clock() + self.queue_seconds
                 if self.clock() >= deadline:
                     await self._close(body)
                     raise OperationFailed(
