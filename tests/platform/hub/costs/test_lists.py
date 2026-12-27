@@ -439,9 +439,7 @@ def _subscribed(owner: psycopg.Connection[Any], values: dict[str, Any]) -> None:
 
 
 @pytest.fixture
-def many(
-    ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
-) -> Value:
+def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Value:
     """`VOLUME_TASKS` (18,400) tasks of 31 people and `VOLUME_CHARGES` charges, beside as many tasks without a cost. A
     session hour has its five rows: the tokens and what `record.add_reserved` writes for a VM the session held in that
     hour (`held`, `vcpu`, `memory`, `disk`) - 55,200 session hours and 276,000 rows in 92 days, 90,000 of them in the
