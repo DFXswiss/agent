@@ -173,7 +173,7 @@ hub/operations: register and dispatch,2026-12-27T00:38:49Z,596.943,4,fail,2027-0
 
 hub/orchestration,2026-12-27T06:43:03Z,192.286,4,fail,2027-01-10T00:00:00Z
 
-hub/organizations,2026-12-27T07:12:43Z,205.717,4,pass,
+hub/organizations,2026-12-27T09:06:16Z,381.367,4,fail,
 
 hub/outbox,2026-12-26T20:41:16Z,163.663,2,pass,
 
@@ -215,7 +215,7 @@ hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-27T06:42:07Z,258.128,2,pass,
+hub/subscriptions,2026-12-27T09:10:08Z,334.954,4,fail,
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
