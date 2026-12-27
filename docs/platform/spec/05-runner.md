@@ -6242,7 +6242,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   `subagent.request` and names them in the registration answer - `child_access`, the child's access order, and
   `child_model {model_id, required}`, the model that order was decided for (03-api.md §8.3) -, because the child
   starts before a device state lists it.
-  The runner keeps both for the child (`model.orders.remember`) and starts
+  That holds for a child on its parent's device.
+  For a child on another device (`child_elsewhere`) the hub decides the access right after the answer (03-api.md §8.3): the parent's runner keeps nothing of the answer for it, and the child's device starts it from its own device state, which lists the child only once its order exists.
+  The runner keeps both for the child on its own device (`model.orders.remember`) and starts
   it on exactly that access and model (`subagents.controller.child_desired`, `model.ordered`): it probes nothing,
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
