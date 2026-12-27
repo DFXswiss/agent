@@ -408,6 +408,7 @@ The second review of this ADR's first pull request found seven defects, and the 
   - A re-run needs failed light checks that may be re-run, a clean Review 1 and no hold; an approval needs `fork_approval_allowed`, no hold and the open cycle it was planned in.
     What no longer holds makes the write `stale`, and nothing is sent; without facts of exactly the head it waits.
   - A start or recovery of the light checks asks for a clean Review 1 and missing light checks as before, not for the hold: a hold set within the seconds between plan and start does not stop it.
+  - The pull request with the results of a measuring run needs no Review 1 for its start, recovery or re-run here either ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17); every other condition stays.
 - **A held run of an earlier open cycle is never approved**, also when it names the pull request, its head and its base (`refused:run_before_cycle`).
   A link says nothing of the cycle: a pull request reopened at the same commit keeps all three, so the time of the run decides, as it did for a run without a link.
 - **Exactly one path re-runs a red head.**

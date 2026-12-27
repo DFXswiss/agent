@@ -59,7 +59,8 @@ Each intent is carried out at most once:
    light checks (the second start after a time limit, a recovery with the detail `reason` =
    `plan.TIME_LIMIT`, needs light checks that only their time limit ended instead, `_time_limited`), a re-run failed
    light checks that may be re-run, a clean Review 1 and no hold (`_rerunnable`), the approval of a fork's held runs
-   `fork_approval_allowed` and no hold. An approval, a dispatch or a recovery of an earlier open cycle is `stale`
+   `fork_approval_allowed` and no hold. The pull request with the results of a measuring run needs no Review 1 here
+   either (`measured`). An approval, a dispatch or a recovery of an earlier open cycle is `stale`
    (`CYCLE_KINDS`, `_left`): reopened, the pull request gets one of its own. A re-run the coordinator ordered of
    a session is `stale` as well (`_ordered`): a red head is re-run on one path. An assessment of exactly the head that
    refuses makes the intent `stale`; without one (the facts are not fresh, the assessor failed or answered another head)
@@ -144,7 +145,7 @@ from agent_hub.ghmirror import ci as mirror_ci
 from agent_hub.ghmirror import runs as mirror_runs
 from agent_hub.jobs import Job
 
-from . import runs, store
+from . import measured, runs, store
 from .assessors import Assessor
 from .facts import FactsAssessor
 from .plan import CARRIED, CONTEXT, RECORDS, TIME_LIMIT, Assessment, IntentKind
@@ -617,7 +618,8 @@ def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: As
         return None
     if assessment is None or assessment.head_sha != pull.view.head_sha:
         return None
-    return check(assessment)
+    # as the plan it was recorded from (`jobs.decide`): the results of a measuring run need no review
+    return check(measured.assessed(assessment) if pull.measured else assessment)
 
 
 def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
