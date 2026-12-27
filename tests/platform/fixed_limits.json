@@ -204,6 +204,9 @@
    "MAX_FILE_BYTES": "size",
    "MAX_SUITE_CHARS": "size"
   },
+  "src/agent_hub/pulls/device_reviews.py": {
+   "BASE_MAX": "size"
+  },
   "src/agent_hub/health/backup.py": {
    "MAX_FIGURE": "integer",
    "MAX_STATUS_BYTES": "size"
@@ -1046,6 +1049,7 @@
   },
   "src/agent_hub/stream/bus.py": {
    "NOTIFY_LIMIT": "page",
+   "QUEUE_MAX": "rate",
    "RECONNECT_MAX_SECONDS": "time"
   },
   "src/agent_hub/stream/service.py": {
