@@ -2,7 +2,9 @@
 """The slowest single request and statement of the two bar charts "Token use per hour" (ADR-2880, ADR-1191 section 2).
 
     AGENT_HUB_TEST_POSTGRES=postgresql://postgres:...@127.0.0.1:5432/postgres \\
-        python docs/platform/measurements/usage-days/measure.py <sessions at a time> [report file [start|requests|writes]]
+        python docs/platform/measurements/usage-days/measure.py <sessions at a time> [report file [<mode>]]
+
+`<mode>` is `start`, `requests`, `writes` or `profile` (below).
 
 90 days of 40 people on 40 subscriptions of the caller, `sessions` at a time: 10 give 259,200 five-minute rows per
 source, 49 give 1,270,080. The hub is served by its own server (`HubServer`) with the served pool; the client is a
@@ -20,7 +22,8 @@ while a late job left hours on both ends of the summed ones, and with 30 days of
 was summed; with late rows; beside the job's passes and a writer of late rows; a push with and without the triggers, one and eight writers at once; the withdrawal of
 a registration and its job, at rest and beside the job that sums; the deletion of a subscription. With `start` it ends
 after the jobs of a start, with `requests` it leaves out what no request of the two routes needs (the migration, the
-pushes, the withdrawal and the deletion), with `writes` it measures these alone.
+pushes, the withdrawal and the deletion), with `writes` it measures these alone, and with `profile` what the time of a
+request over 90 days consists of.
 """
 
 # ruff: noqa: PLC0415
@@ -73,7 +76,9 @@ if __name__ == "__main__" and sys.argv[1:2] == ["client"]:
 import gc  # noqa: E402
 import importlib  # noqa: E402
 import inspect  # noqa: E402
+import os  # noqa: E402
 import subprocess  # noqa: E402
+from collections import Counter  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from dataclasses import replace  # noqa: E402
@@ -446,6 +451,93 @@ def beside(bench: Bench) -> None:
     say(f"beside the readers: {passes[0]} passes of the job, {passes[1]} steps, {wrote[0]} late writes")
 
 
+def database_seconds() -> float:
+    """The processor time every process of the PostgreSQL servers of this machine used so far, ended ones included."""
+    ticks = 0
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            name, fields = stat.read_text(encoding="utf-8").rsplit(")", 1)
+        except OSError:  # it ended meanwhile; its parent counts it now
+            continue
+        if name.endswith("(postgres"):
+            ticks += sum(int(value) for value in fields.split()[11:15])
+    return ticks / os.sysconf("SC_CLK_TCK")
+
+
+def machine_ticks() -> tuple[int, int]:
+    """The ticks in which the processor of this machine had nothing to do, and all of them."""
+    values = [int(value) for value in Path("/proc/stat").read_text(encoding="utf-8").split("\n", 1)[0].split()[1:9]]
+    return values[3], sum(values)
+
+
+def account(bench: Bench, word: str) -> None:
+    """What the time of a request over 90 days with `partial` consists of (`profile`)."""
+    for route in ROUTES:
+        for readers, each in ((1, 120), (6, 40)):
+            ended, waits = threading.Event(), Counter[str]()
+
+            def sample(ended: threading.Event = ended, waits: Counter[str] = waits) -> None:
+                with bench.database.admin() as admin:
+                    while not ended.wait(0.02):
+                        for (event,) in admin.execute(
+                            "SELECT coalesce(wait_event_type || ':' || wait_event, 'none') FROM pg_stat_activity"
+                            " WHERE state = 'active' AND pid <> pg_backend_pid() AND backend_type = 'client backend'"
+                        ).fetchall():
+                            waits[event] += 1
+
+            bench.read(route, "90 d", readers, 2)  # the warm-up, not counted
+            idle, whole = machine_ticks()
+            hub, database, client_ = time.process_time(), database_seconds(), os.times()
+            begun = time.perf_counter()
+            request, statement, count = bench.read(route, "90 d", readers, each)
+            took = time.perf_counter() - begun
+            used = os.times()
+            spent = (
+                time.process_time() - hub,
+                database_seconds() - database,
+                used.children_user + used.children_system - client_.children_user - client_.children_system,
+            )
+            now_idle, now_whole = machine_ticks()
+            # the same again beside a look at what the statements wait for, which costs time of its own
+            thread = threading.Thread(target=sample)
+            thread.start()
+            bench.read(route, "90 d", readers, each)
+            ended.set()
+            thread.join()
+            parts = " + ".join(f"{part * 1000 / count:.1f}" for part in spent)
+            say(
+                f"| {word} | {route} | {readers} | {count} | {request:.1f} / {statement:.1f} | {took * 1000 / count:.1f}"
+                f" | {parts} | {100 * (now_idle - idle) / (now_whole - whole):.1f} % | {dict(waits.most_common(4))} |"
+            )
+
+
+def profile(bench: Bench) -> None:
+    """What the time of a request consists of: per case the wall time of the machine per request, the processor time per
+    request of the hub, the database and the client, how much of the processor nobody used, and what the running
+    statements waited for. When the parts add up to the wall time and nothing is idle, a request waits only for the
+    processor that the others use."""
+    say("| state | route | readers | requests | slowest request / statement ms | wall ms per request |")
+    say("|  | hub + database + client ms of processor per request | idle | waits of the statements |")
+    account(bench, "all summed")
+    with moved(bench, "folded_from = fill_to + interval '30 days', fill_to = fill_to + interval '30 days'"):
+        account(bench, "30 days reported late")
+    cut(bench)
+    ended = threading.Event()
+
+    def job() -> None:
+        while not ended.wait(jobs.DAY_SECONDS):
+            jobs.sum_usage_days(bench.live.app.state.hub)
+
+    thread = threading.Thread(target=job)
+    bench.fixed = False
+    thread.start()
+    account(bench, "beside the job that sums the past")
+    left = [source for source, done, _at in bench.marks() if not done]
+    ended.set()
+    thread.join()
+    say(f"the job summed until the last of them: {'yes' if left else 'NO'}")
+
+
 def writes(bench: Bench) -> None:
     """The slowest write (one transaction) of 400 per case, without and with the triggers."""
     database = bench.database
@@ -674,7 +766,7 @@ def main() -> None:
             jobs.DAY_START_SECONDS = whole
             bench, only = Bench(fixtures, live), sys.argv[3] if sys.argv[3:] else ""
             quiet(bench.database, *OLD)
-            if only != "requests":
+            if only not in ("requests", "profile"):
                 migration(bench)
             gc.collect()
             gc.freeze()
@@ -685,6 +777,11 @@ def main() -> None:
                 writes(bench)
                 withdrawal(bench)
                 deletion(bench)
+                return
+            if only == "profile":
+                fill(bench)
+                quiet(bench.database, *OLD, *NEW)
+                profile(bench)
                 return
             say("| phase | route | span | readers | requests | slowest request ms | slowest statement ms |")
             for route in ROUTES:  # the warm-up of the hub, not measured

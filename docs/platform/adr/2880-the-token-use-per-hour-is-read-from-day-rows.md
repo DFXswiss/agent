@@ -171,8 +171,26 @@ Slowest single request / slowest single statement in ms over both routes and eve
   With six readers over 90 days the workspace's route was over 100 ms with all summed (161.3 / 94.6 ms), with late rows (112.0 / 42.7 ms) and beside the job (133.5 / 44.5 ms); every other cell took at most 90.7 / 44.8 ms.
   Without `partial`: up to 978.3 / 967.9 ms with one reader and 1,225.0 / 478.0 ms with six after a cut pass.
 - **Same figures**: 48 questions per volume were answered alike in every state in which the answer is whole, and 12 of 12 equal the sums of the five-minute rows.
-- **What the time over 100 ms consists of**: a request over 90 days with one reader takes about 16 ms, of which the statement needs 4 to 6 ms and the hub's own code 3.5 to 5 ms.
-  With six readers the hub's own code still needs 4 to 5 ms, but the statement takes 31 to 34 ms (median) and the request up to 168 ms: six requests, the database and the client wait for the one core, not for a connection or a lock.
-  That profile is of the code before, whose extra read of five-minute rows cost about 4 ms per request; the reads as they are now no longer do it.
+- **What the time over 100 ms consists of**: measured again with the merged code of 44c7595a and `measure.py` in its mode `profile`, 90 days with `partial`, 1,270,080 rows per source, the same kind of work VM with one core.
+  The columns of processor time are ms per request of the hub, the database and the client.
+
+  | State | Route | Readers | Slowest request / statement | Wall time per request | Hub + database + client | Idle |
+  |---|---|---|---|---|---|---|
+  | all summed | workspace | 1 | 26.8 / 16.1 | 20.4 | 7.9 + 6.0 + 6.1 | 0 % |
+  | all summed | workspace | 6 | 143.3 / 56.1 | 17.2 | 6.8 + 5.3 + 4.8 | 0 % |
+  | all summed | caller | 1 | 30.7 / 24.7 | 9.1 | 4.0 + 3.8 + 0.8 | 0 % |
+  | all summed | caller | 6 | 104.1 / 56.6 | 9.7 | 4.3 + 4.2 + 0.7 | 0 % |
+  | use of 30 days reported late | workspace | 1 | 21.9 / 7.6 | 17.9 | 6.6 + 5.6 + 4.9 | 0 % |
+  | use of 30 days reported late | workspace | 6 | 104.7 / 57.0 | 16.7 | 6.0 + 5.7 + 4.8 | 0 % |
+  | use of 30 days reported late | caller | 1 | 22.7 / 9.1 | 9.8 | 4.5 + 4.2 + 1.0 | 0 % |
+  | use of 30 days reported late | caller | 6 | 106.5 / 33.7 | 12.5 | 6.2 + 5.3 + 0.9 | 0 % |
+  | beside the job that sums the past | workspace | 1 | 7.5 / 1.6 | 9.3 | 4.1 + 1.8 + 3.6 | 0 % |
+  | beside the job that sums the past | workspace | 6 | 69.4 / 21.0 | 12.4 | 4.4 + 4.2 + 3.5 | 0 % |
+  | beside the job that sums the past | caller | 1 | 14.6 / 5.3 | 9.5 | 4.3 + 4.2 + 0.8 | 0 % |
+  | beside the job that sums the past | caller | 6 | 85.7 / 21.0 | 9.3 | 4.2 + 4.3 + 0.7 | 0 % |
+
+  A request costs the same processor time with six readers as with one, the core is never idle, and of all looks at a running statement none found it waiting for a lock, and a few for a read or write of a file, only beside the job.
+  So six requests at once share one core: at 17.2 ms each their answers take 103 ms together, which is why this cell lies around the bound on this machine.
+  No read of rows that are not summed is part of it.
 - **The same without this change**: a request without `partial` runs the statement of #2880, so its cells are those of the code before #3097 on that machine.
 - The cells still over 100 ms stand as open in [V-PR2880-b](../hub-call-inventory/V-PR2880-b.md).
