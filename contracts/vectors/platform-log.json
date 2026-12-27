@@ -1044,6 +1044,90 @@
       "error": "header_invalid",
       "name": "support_role_unknown",
       "op": "verify_platform_log"
+    },
+    {
+      "args": {
+        "entries": [
+          {
+            "body": {
+              "agent_version": "0.1.0",
+              "arch": "arm64",
+              "by": "platform-root",
+              "capacity": {
+                "pool_ready": 2,
+                "vm_memory_budget_mib": 65536,
+                "vm_memory_used_mib": 0,
+                "vm_slots_total": 8
+              },
+              "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+              "enroll_sig": "TgRiPO7x61hM3oqXwSgny_8Ng4e-X70xMbCCNg7xX70bkTgABVjaN5yv10BDdth88j0hkMORxl9siP5adQ-ZAg",
+              "inv_sig": "S-p5DKiBEIrCrItqQcQQZEfzZJgule0Cq49IYg5YFtHVCmrQ2yNQsOs9tlo7-kJdBA7afeK7VOLdu2evQVBGCg",
+              "invite_id": "nwSvrQ15piDJGNP1KXc-yA",
+              "os": "macos",
+              "prev": "W3S9V202pQVQ4h19CWn7ox-k6LW_TC4WwmTj-QzAsiU",
+              "pub": {
+                "kem": "kfuyCHIGeIwz3lnXneEPUvXjbgX7FUaeidjRY056SVU",
+                "sig": "ZWJpEXa_JHY2GoF7vWLbsC3LePRe8lPpZu6tSC09A2Q"
+              },
+              "seq": 2,
+              "ts": "2026-11-21T12:02:00.000Z",
+              "type": "device_certify",
+              "v": 1
+            },
+            "sig": "Y_0vm2_trBZflTpBZcj_s20owCJHc8l-vHf-y0mcdmYJvetz8rr_msk0KnqHjPL-4bwmjQfwpwDF9E2sQ7Y1Bg"
+          }
+        ],
+        "log": {
+          "count": 2,
+          "name": "platform"
+        },
+        "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+      },
+      "error": "header_invalid",
+      "name": "certify_capacity_total_only",
+      "op": "verify_platform_log"
+    },
+    {
+      "args": {
+        "entries": [
+          {
+            "body": {
+              "agent_version": "0.1.0",
+              "arch": "arm64",
+              "by": "platform-root",
+              "capacity": {
+                "pool_ready": 2,
+                "vm_memory_budget_mib": 65536,
+                "vm_memory_used_mib": 0,
+                "vm_slots_free": 8
+              },
+              "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+              "enroll_sig": "-CqfpmbnwKivflaBBtq4z9kBoW9rhWJxnV0Ho0Ph9PkPgn826xg1bT6taoPtK4sTroLW2uMzeWyaY4Am6t-_Cw",
+              "inv_sig": "S08G6DrJ8sWk2kKoCditNiTTGVb6HtAQN3v4gEJ7iWyi3_0kiOk1VBs_WkH_YqhKp2onGgv9ePV8IDBc4TaADQ",
+              "invite_id": "nwSvrQ15piDJGNP1KXc-yA",
+              "os": "macos",
+              "prev": "W3S9V202pQVQ4h19CWn7ox-k6LW_TC4WwmTj-QzAsiU",
+              "pub": {
+                "kem": "kfuyCHIGeIwz3lnXneEPUvXjbgX7FUaeidjRY056SVU",
+                "sig": "ZWJpEXa_JHY2GoF7vWLbsC3LePRe8lPpZu6tSC09A2Q"
+              },
+              "seq": 2,
+              "ts": "2026-11-21T12:02:00.000Z",
+              "type": "device_certify",
+              "v": 1
+            },
+            "sig": "VPMVaIC4zoHUrXjS9BNi_LfCt0n998U_3fgFlZV5irci7mZKKiar5Q38O2_6d2f9QWux111GXfNKdprmgjs7Dw"
+          }
+        ],
+        "log": {
+          "count": 2,
+          "name": "platform"
+        },
+        "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+      },
+      "error": "header_invalid",
+      "name": "certify_capacity_free_only",
+      "op": "verify_platform_log"
     }
   ],
   "invite_codes": {
@@ -1485,6 +1569,138 @@
     ]
   },
   "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI",
+  "three_counters": {
+    "entries": [
+      {
+        "body": {
+          "by": "platform-root",
+          "prev": "",
+          "pub": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI",
+          "seq": 0,
+          "ts": "2026-11-21T12:00:00.000Z",
+          "type": "root",
+          "v": 1
+        },
+        "sig": "0Wd1z6S-8qSwNwITOurQxKdWHIAbi2bbdEJH2EDtfSyQasRldGmbg2xLqrDyHOkzEKHZuDhIy1w48Ov1cM73AA"
+      },
+      {
+        "body": {
+          "by": "platform-root",
+          "expires": "2026-11-24T12:00:00.000Z",
+          "invite_id": "nwSvrQ15piDJGNP1KXc-yA",
+          "pk_inv": "xgYLebs9KmDWfLKLso5G0yQoiS3p0UwZInMoJ_LDHk4",
+          "prev": "pCpTj-mE9zgiHY_jfQ_pMYop4aFTD0ZhhQk-HlIJ_GY",
+          "seq": 1,
+          "ts": "2026-11-21T12:01:00.000Z",
+          "type": "device_invite",
+          "v": 1
+        },
+        "sig": "dq8YC4oOd9BLPytel1S6TxO5jV6IjGxBN6533o1bfZGoeNEKYmIyCFwmLem2RN3I5xROyuxBb51HOnkre6ZeCw"
+      },
+      {
+        "body": {
+          "agent_version": "0.1.0",
+          "arch": "arm64",
+          "by": "platform-root",
+          "capacity": {
+            "pool_ready": 2,
+            "vm_memory_budget_mib": 65536,
+            "vm_memory_used_mib": 0
+          },
+          "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+          "enroll_sig": "331Y9SUETyAPDZRBTTXk81CXqyAoon-nKJphXSLCMXL7wARaRIoQmPOYUjKHOat0V4RhNPduN706rDkHwGPoAQ",
+          "inv_sig": "mGWXombptg0XorBFD8bH6rSoBnHGMCsjEF51MD9Qn83FXDGjUVu1RRjKBS207m6MhmtkO1jzJhQDOvtcjSZBAQ",
+          "invite_id": "nwSvrQ15piDJGNP1KXc-yA",
+          "os": "macos",
+          "prev": "W3S9V202pQVQ4h19CWn7ox-k6LW_TC4WwmTj-QzAsiU",
+          "pub": {
+            "kem": "kfuyCHIGeIwz3lnXneEPUvXjbgX7FUaeidjRY056SVU",
+            "sig": "ZWJpEXa_JHY2GoF7vWLbsC3LePRe8lPpZu6tSC09A2Q"
+          },
+          "seq": 2,
+          "ts": "2026-11-21T12:02:00.000Z",
+          "type": "device_certify",
+          "v": 1
+        },
+        "sig": "sYfHtsncg7ywCAUT0NojHYfdihhwurZbU5X-_TL2ughDK1o6-Pcj4iIi80ZNQwR_M9w0JPeoR9LzAi4Unv43AA"
+      }
+    ],
+    "heads": [
+      {
+        "hash": "pCpTj-mE9zgiHY_jfQ_pMYop4aFTD0ZhhQk-HlIJ_GY",
+        "seq": 0
+      },
+      {
+        "hash": "W3S9V202pQVQ4h19CWn7ox-k6LW_TC4WwmTj-QzAsiU",
+        "seq": 1
+      },
+      {
+        "hash": "NrAo9d8G2v5av8uQlw0xdte2fcnu-vQiCL2-MzG-4xg",
+        "seq": 2
+      }
+    ],
+    "projections": [
+      {
+        "devices": [],
+        "head": {
+          "hash": "pCpTj-mE9zgiHY_jfQ_pMYop4aFTD0ZhhQk-HlIJ_GY",
+          "seq": 0
+        },
+        "invites": [],
+        "operator_subscriptions": {},
+        "org_access": {},
+        "policies": {},
+        "roles": [],
+        "users": []
+      },
+      {
+        "devices": [],
+        "head": {
+          "hash": "W3S9V202pQVQ4h19CWn7ox-k6LW_TC4WwmTj-QzAsiU",
+          "seq": 1
+        },
+        "invites": [
+          {
+            "certified_seq": null,
+            "invite_id": "nwSvrQ15piDJGNP1KXc-yA",
+            "kind": "device",
+            "seq": 1
+          }
+        ],
+        "operator_subscriptions": {},
+        "org_access": {},
+        "policies": {},
+        "roles": [],
+        "users": []
+      },
+      {
+        "devices": [
+          {
+            "certify_seq": 2,
+            "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+            "status": "certified"
+          }
+        ],
+        "head": {
+          "hash": "NrAo9d8G2v5av8uQlw0xdte2fcnu-vQiCL2-MzG-4xg",
+          "seq": 2
+        },
+        "invites": [
+          {
+            "certified_seq": 2,
+            "invite_id": "nwSvrQ15piDJGNP1KXc-yA",
+            "kind": "device",
+            "seq": 1
+          }
+        ],
+        "operator_subscriptions": {},
+        "org_access": {},
+        "policies": {},
+        "roles": [],
+        "users": []
+      }
+    ]
+  },
   "valid": {
     "heads": [
       {

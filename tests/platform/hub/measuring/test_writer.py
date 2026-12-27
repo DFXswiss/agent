@@ -87,6 +87,13 @@ def test_a_list_develop_does_not_have_is_named() -> None:
     beside = TESTS.replace("test-results.csv", "other.csv")
     assert refusal(GitHub({beside: RUNS}), A) == "list_missing"
     assert refusal(GitHub({"README.md": "of develop"}), A) == "list_http_404"
+    assert refusal(GitHub({TESTS.rpartition("/")[0]: "a file in place of the directory"}), A) == "list_missing"
+
+
+def test_a_list_that_is_no_text_is_named_before_anything_is_written() -> None:
+    github = GitHub({**FILES, TESTS: RUNS + "\udcff"})
+    assert refusal(github, A) == "list_unreadable"
+    assert github.writes == []
 
 
 def test_whatever_somebody_put_on_the_branch_never_reaches_the_pull_request() -> None:
@@ -104,6 +111,16 @@ def test_the_same_files_in_a_commit_github_did_not_verify_get_a_commit_of_the_ru
     second = write(github, A).commit
     assert github.branch().parents == (first, github.refs["develop"])
     assert write(github, A).commit == second
+
+
+def test_the_same_files_in_a_verified_commit_of_somebody_else_get_a_commit_of_the_run() -> None:
+    github = GitHub(FILES)
+    write(github, A)
+    files, develop = github.branch().files, github.refs["develop"]
+    for parents, message in (((develop,), "not of the hub"), ((), "Enter the results.")):
+        github.refs[BRANCH] = other = github._commit(files, parents, message)
+        assert write(github, A).commit != other
+        assert github.branch().parents == (other, develop)
 
 
 @pytest.mark.parametrize("step", ["POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"])

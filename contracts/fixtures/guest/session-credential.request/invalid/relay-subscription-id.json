@@ -1,0 +1,14 @@
+{
+  "relay": {
+    "grant_id": "01a269d0-0000-7000-8000-000000000001",
+    "sealed": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  "access": "subscription",
+  "subscription_id": "01a269d0-0000-7000-8000-000000000002",
+  "models_allowed": [
+    {
+      "model_id": "claude-opus-5-5",
+      "context_window": 1000000
+    }
+  ]
+}

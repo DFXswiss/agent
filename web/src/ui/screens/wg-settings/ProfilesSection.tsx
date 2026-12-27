@@ -14,6 +14,7 @@ import {
 } from '../../../core/profiles/profiles';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useI18n } from '../../i18n';
+import { CheckPicker } from '../../lists/CheckPicker';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/profiles';
 import '../../../core/i18n/lazy/wg-settings';
@@ -200,24 +201,20 @@ export function ProfilesSection({
               </label>
             )}
           </div>
-          <fieldset className="flex flex-wrap gap-2 text-sm" data-testid="wg-settings.profile.types">
+          <fieldset className="flex min-w-0 flex-col gap-1 text-sm" data-testid="wg-settings.profile.types">
             <legend>{t('profiles.operations')}</legend>
-            {types.map((type) => (
-              <label key={type} className="flex min-h-11 items-center gap-1">
-                <input
-                  type="checkbox"
-                  checked={operations.includes(type)}
-                  onChange={(event) =>
-                    setOperations(
-                      event.target.checked ? [...operations, type] : operations.filter((item) => item !== type),
-                    )
-                  }
-                  data-testid="wg-settings.profile.type"
-                  data-type={type}
-                />
-                {type}
-              </label>
-            ))}
+            <CheckPicker
+              options={types.map((type) => ({ id: type, name: type }))}
+              chosen={operations}
+              onToggle={(type) =>
+                setOperations(
+                  operations.includes(type) ? operations.filter((item) => item !== type) : [...operations, type],
+                )
+              }
+              attributes={(type) => ({ 'data-testid': 'wg-settings.profile.type', 'data-type': type })}
+              testId="wg-settings.profile.types.choices"
+              label={t('profiles.operations.search')}
+            />
           </fieldset>
           <button
             type="button"

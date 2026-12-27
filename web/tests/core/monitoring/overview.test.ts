@@ -19,7 +19,7 @@ import {
   withSessionVm,
 } from '../../../src/core/monitoring/overview';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { CAPACITY, DEV, DEV2, iso, overviewBody, S1, S2, sample, SUMMARY, T0, TASK, usage, WG, WG2 } from './fixtures';
+import { DEV, DEV2, iso, overviewBody, S1, S2, sample, SUMMARY, T0, TASK, usage, WG, WG2 } from './fixtures';
 
 describe('overview shapes', () => {
   it('parses the hub overview and marks items without a sample stale', () => {
@@ -357,7 +357,6 @@ describe('tree', () => {
     expect(tree.sessions.map((s) => s.session_id)).toEqual([S1, S2, 'third']);
     expect(tree.vms.map((node) => node.vm.vm_id)).toEqual(['vm-00000003', 'vm-00000004']);
     expect(tree.devices[0]!.vms.every((node) => node.sessions.length === 0)).toBe(true);
-    expect(CAPACITY.vm_slots_total).toBe(8);
     expect(WG2).not.toBe(WG);
   });
 });
