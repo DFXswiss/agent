@@ -10,7 +10,6 @@ import { seedPeople } from '../helpers/director.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { titlesSettled, watchTitlePulls } from '../helpers/title-pulls.ts';
 import { PageUser } from '../helpers/user.ts';
-import { visit } from '../helpers/whiteboard.ts';
 
 /** The user's own main agents (far more than a page of the hub and the window of the view). */
 const AGENTS = 2000;
@@ -100,7 +99,8 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   const opened = Date.now();
   // the address of the view by person of before leads to the page of every person (Home shows no person since the
   // situations moved to their sub-page): the shared windowed list, paged by the hub on request
-  await visit(page, `/o/${user.org}?by=person`);
+  await page.goto(`/o/${user.org}?by=person`);
+  await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(/\/people$/);
   const people = page.getByTestId('home.people.rows');
   const personRows = people.getByTestId('agents.person');

@@ -299,7 +299,8 @@ async function mixed(page: Page, baseURL: string, label: string): Promise<void> 
   };
   await burst(page, `${label} mixed`, post, done, newest, false);
   // the last tool call opens with the facts of its input and the line count of its result, nothing to clip
-  const last = page.getByTestId('chat.tool').last();
+  // (the chat of a task lists the newest item first)
+  const last = page.getByTestId('chat.tool').first();
   await last.locator('summary').click();
   await expect(last.getByTestId('chat.tool.input')).toHaveText(
     `{"command":"cat","command_lines":1,"description":"cat ${TOOLS}"}`,

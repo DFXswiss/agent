@@ -670,7 +670,9 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
     fireEvent.click(taken);
     fireEvent.click(taken);
     await act(async () => answer.resolve());
-    expect(t.client.of(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`)).toHaveLength(1);
+    const sent = t.client.of(`POST /v1/tasks/${TASK}/offers/${OFFER}/answer`);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toMatchObject({ answer: 'taken' });
   });
 
   it('keeps what it shows of a task whose next read fails, and shows no answer of the task before', async () => {

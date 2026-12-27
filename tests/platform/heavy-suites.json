@@ -2165,7 +2165,9 @@
         "web/e2e/devices/model*",
         "web/e2e/devices/settings-model*",
         "web/e2e/devices/subscription*",
-        "web/e2e/devices/start-net-free*"
+        "web/e2e/devices/start-net-free*",
+        "web/e2e/devices/costs*",
+        "web/e2e/devices/value*"
       ]
     },
     {
@@ -2372,7 +2374,6 @@
       "kind": "playwright",
       "paths": [
         "web/e2e/subscriptions*",
-        "web/e2e/costs/",
         "web/e2e/support*",
         "web/e2e/community*",
         "web/e2e/start-net-free*"
