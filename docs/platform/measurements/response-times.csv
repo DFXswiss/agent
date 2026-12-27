@@ -725,6 +725,14 @@ DELETE /v1/me/model-credentials/{kind},4.4,2026-12-26T10:59:08.635Z,
 
 PUT /v1/me/model-credentials/{kind},3.0,2026-12-26T09:29:13.062Z,
 
+GET /v1/me/orchestration,5.4,2026-12-26T14:05:19.780Z,
+
+POST /v1/me/orchestration/claim,4.4,2026-12-26T14:05:32.492Z,
+
+POST /v1/me/orchestration/leads,3.3,2026-12-26T14:05:49.021Z,
+
+POST /v1/me/orchestration/watched,3.0,2026-12-26T14:06:05.623Z,
+
 GET /v1/me/orchestrator,3.6,2026-12-26T10:59:09.068Z,
 
 GET /v1/me/personal-rules,1.9,2026-12-26T09:25:36.092Z,
@@ -1015,7 +1023,7 @@ GET /v1/orgs/{org}/rules/{rule}/runs,2.4,2026-12-26T11:02:57.516Z,
 
 POST /v1/orgs/{org}/rules/{rule}/switch,2.8,2026-12-26T10:19:09.609Z,
 
-GET /v1/orgs/{org}/session-starts,5.3,2026-12-26T09:30:00.572Z,
+GET /v1/orgs/{org}/session-starts,6.7,2026-12-26T20:22:09.031Z,
 
 GET /v1/orgs/{org}/sprints/{sprint},3.8,2026-12-26T10:19:10.263Z,
 
@@ -1286,6 +1294,8 @@ POST /v1/tasks/{task}/prompts/{event}/withdraw,7.9,2026-12-26T11:06:11.736Z,
 GET /v1/tasks/{task}/queue,19.5,2026-12-26T18:28:05.007Z,
 
 GET /v1/tasks/{task}/rule-runs,2.9,2026-12-26T10:21:28.159Z,
+
+GET /v1/tasks/{task}/sessions,4.4,2026-12-26T20:22:20.322Z,
 
 GET /v1/tasks/{task}/todos,2.2,2026-12-26T18:27:28.927Z,
 
