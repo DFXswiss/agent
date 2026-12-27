@@ -91,8 +91,8 @@ the source opened and has not ended, so it opens no agent connection for a job t
 **Zero trust on the target (ADR-820 section 3).** `RemoteServer` runs a `call.open` only when its argv has one of the
 shapes of `KINDS` (the helpers' commands and the one upload script through `sudo -n`) and its timeout and limit stay
 within `TIMEOUT_MAX` and `LIMIT_MAX`; anything else is refused `call_refused` before the VM is touched. The argv goes to
-the target's own `jobs.Shell` of the VM (`limactl shell` there), never to a host shell. A process is started only for one of
-the shapes of `PROCESSES`, through `RemoteServer.spawn` (`browser_live.spawn_process` of the same shell).
+the target's own `jobs.Shell` of the VM (`limactl shell` there), never to a host shell. A process is started only for
+one of the shapes of `PROCESSES`, through `RemoteServer.spawn` (`browser_live.spawn_process` of the same shell).
 
 **Each call once.** The target runs a call ID once for the life of the placement: it keeps the result of the last
 `KEPT_CALLS` calls (returncode, truncation and output in a scratch file) and answers a repeated `call.open` of a known
