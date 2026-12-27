@@ -12,6 +12,7 @@ import {
   METHOD_ASSUMPTIONS,
   parseStoredSettings,
   parseValue,
+  PLANS,
   priceOf,
   readStoredSettings,
   priceText,
@@ -22,6 +23,7 @@ import {
   valueSorts,
   valueTarget,
 } from '../../../src/core/costs/value';
+import { PROGRAMS } from '../../../src/core/credentials/subscriptions';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { ORG } from './fixtures';
 
@@ -220,6 +222,9 @@ describe('the lists of the contract', () => {
   it('are the closed lists of the schema', () => {
     const defs = json('api/org-costs-value.response.json').$defs as Record<string, { enum: string[] }>;
     expect([...TIERS]).toEqual(defs.tier!.enum);
+    // every tier is a plan of exactly one agent program, the programs in the order of the pages
+    expect(Object.keys(PLANS)).toEqual(PROGRAMS);
+    expect(PROGRAMS.flatMap((program) => PLANS[program])).toEqual(TIERS);
     const properties = json('api/org-costs-value.response.json').properties as Record<
       string,
       { items: { enum: string[] } }

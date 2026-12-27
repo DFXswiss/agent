@@ -12,6 +12,7 @@ import { Link } from 'react-router-dom';
 import {
   type Assumption,
   METHOD_ASSUMPTIONS,
+  PLANS,
   type Tier,
   VALUE_VIEWS,
   type ValueAnswer,
@@ -23,8 +24,10 @@ import {
   type ValueTier,
   type ValueView,
 } from '../../../../core/costs/value';
+import { type Program, PROGRAMS } from '../../../../core/credentials/subscriptions';
 import { formatCompact, formatNumber } from '../../../../core/i18n';
 import type { ChartData, Range } from '../../../../core/monitoring/series';
+import { providerName } from '../../../../core/subscriptions/subscriptions';
 import { costMonitoringOn } from '../../../../core/work/features';
 import { Info } from '../../../calm/Info';
 import { NameWithId } from '../../../calm/NameWithId';
@@ -327,8 +330,8 @@ export const tierName = (t: (key: string) => string, tier: Tier | null): string 
 
 /** A subscription for an admin: the organization when it holds the record itself (`owner_id` is `org`), its owner by
  *  the organization's member list, the operator's pool, or the plain wording of a record whose owner is no active
- *  member of the organization (`owner_id` null). No part of its ID is shown (C9, ADR-796): the row's tier and the creation of its
- *  record tell two of one owner apart, and `NameWithId` hands out the ID on request. */
+ *  member of the organization (`owner_id` null). No part of its ID is shown (C9, ADR-796): the row's tier and the
+ *  creation of its record tell two of one owner apart, and `NameWithId` hands out the ID on request. */
 export function useSubscriptionLabel(org: string): (row: ValueSubscription) => string {
   const { t } = useI18n();
   const person = usePersonName(org);
@@ -347,9 +350,70 @@ export function useDays(): (days: number) => string {
   return (days) => (days === 1 ? t('value.days.one') : t('value.days.many', { days: formatNumber(days, locale) }));
 }
 
-/** The tiers of the period: per tier the subscriptions, their active days, the monthly price (with the number of other
- *  prices in force in the period) and the cost with the hub's share; then the counted subscriptions without a tier. */
-export function Tiers({ answer }: { readonly answer: ValueAnswer }) {
+/** The monthly price of a tier at the end of the period, with the number of other prices in force in it. */
+export function TierPrice({ row }: { readonly row: ValueTier }) {
+  const { t, locale } = useI18n();
+  const money = useMoney();
+  return (
+    <span className="flex flex-col" data-testid="value.tier.price">
+      <span>{row.monthlyPriceMicroUsd === null ? t('value.price.none') : money(row.monthlyPriceMicroUsd)}</span>
+      {row.priceChanges > 0 && (
+        <span className={QUIET} data-testid="value.tier.changes">
+          {row.priceChanges === 1
+            ? t('value.price.changes.one')
+            : t('value.price.changes.many', { count: formatNumber(row.priceChanges, locale) })}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The key of the address that opens the full list of one provider's plans on the assumptions page (`?plans=`). */
+export const PLANS_KEY = 'plans';
+
+/** `items` per provider in the order of the subscription pages (`PROGRAMS`), each item with its plan's provider; a
+ *  provider without an item is left out. */
+export const byProvider = <T,>(items: readonly T[], tierOf: (item: T) => Tier) =>
+  PROGRAMS.map((provider) => ({
+    provider,
+    items: items.filter((item) => PLANS[provider].includes(tierOf(item))),
+  })).filter((group) => group.items.length > 0);
+
+/** The entries of one provider's plans under its name: the first ten (`children`), then "Show all {n}" to its full list
+ *  once it has more (C3). Its test id ends with the provider, so every group is a list of its own. */
+export function ProviderGroup({
+  provider,
+  total,
+  allTo,
+  testId,
+  children,
+}: {
+  readonly provider: Program;
+  readonly total: number;
+  /** The address of the assumptions page. */
+  readonly allTo: string;
+  readonly testId: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid={`${testId}.${provider}`} data-provider={provider}>
+      <h3 className="text-sm font-semibold">{providerName(provider)}</h3>
+      <Overview
+        total={total}
+        allTo={allTo}
+        filters={{ [PLANS_KEY]: provider }}
+        testId={`${testId}.${provider}.overview`}
+      >
+        {children}
+      </Overview>
+    </div>
+  );
+}
+
+/** The tiers of the period, one table per provider: per tier the subscriptions, their active days, the monthly price
+ *  (with the number of other prices in force in the period) and the cost with the hub's share; then the counted
+ *  subscriptions without a tier. */
+export function Tiers({ answer, allTo }: { readonly answer: ValueAnswer; readonly allTo: string }) {
   const { t, locale } = useI18n();
   const money = useMoney();
   const days = useDays();
@@ -366,18 +430,7 @@ export function Tiers({ answer }: { readonly answer: ValueAnswer }) {
       id: 'price',
       header: t('value.col.price'),
       align: 'end',
-      cell: (row) => (
-        <span className="flex flex-col" data-testid="value.tier.price">
-          <span>{row.monthlyPriceMicroUsd === null ? t('value.price.none') : money(row.monthlyPriceMicroUsd)}</span>
-          {row.priceChanges > 0 && (
-            <span className={QUIET} data-testid="value.tier.changes">
-              {row.priceChanges === 1
-                ? t('value.price.changes.one')
-                : t('value.price.changes.many', { count: formatNumber(row.priceChanges, locale) })}
-            </span>
-          )}
-        </span>
-      ),
+      cell: (row) => <TierPrice row={row} />,
     },
     { id: 'cost', header: t('value.col.cost'), align: 'end', cell: (row) => money(row.costMicroUsd) },
     {
@@ -408,14 +461,18 @@ export function Tiers({ answer }: { readonly answer: ValueAnswer }) {
           {t('value.tiers.none')}
         </p>
       ) : (
-        <ResponsiveTable
-          label={t('value.tiers.title')}
-          columns={columns}
-          rows={answer.tiers}
-          getKey={(row) => row.tier}
-          rowAttributes={(row) => ({ 'data-tier': row.tier })}
-          testId="value.tiers.table"
-        />
+        byProvider(answer.tiers, (row) => row.tier).map(({ provider, items }) => (
+          <ProviderGroup key={provider} provider={provider} total={items.length} allTo={allTo} testId="value.tiers">
+            <ResponsiveTable
+              label={`${t('value.tiers.title')} · ${providerName(provider)}`}
+              columns={columns}
+              rows={items}
+              getKey={(row) => row.tier}
+              rowAttributes={(row) => ({ 'data-tier': row.tier })}
+              testId={`value.tiers.table.${provider}`}
+            />
+          </ProviderGroup>
+        ))
       )}
       {unassigned.subscriptions > 0 && (
         <p className="text-sm text-gray-700" data-testid="value.unassigned">

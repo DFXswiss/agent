@@ -107,6 +107,8 @@ test('the AI value of 7 days in both views, and a price of the admin saved and r
 
   // the assumptions: the admin enters the monthly price of a tier; the page reads the hub again
   await navigateInApp(page, `/o/${user.org}/costs/value/assumptions?period=7d`);
+  // the prices are closed until asked for
+  await page.getByTestId('value.prices.edit.toggle').click();
   await expect(page.getByTestId('value.prices.form')).toBeVisible();
   await page.getByTestId('value.prices.pro').fill('20');
   const saved = answer(page, '/costs/value/settings', 'PUT');
@@ -117,7 +119,7 @@ test('the AI value of 7 days in both views, and a price of the admin saved and r
   const pro = (after.tiers as Record<string, unknown>[]).find((row) => row.tier === 'pro')!;
   expect(pro.monthly_price_micro_usd).toBe(20_000_000);
   await expect(page.getByTestId('value.prices.saved')).toHaveText('Saved. The figures are read again.');
-  await expect(page.getByTestId('value.tiers.table').locator('[data-tier="pro"]')).toContainText('$20.00');
+  await expect(page.getByTestId('value.tiers.table.claude').locator('[data-tier="pro"]')).toContainText('$20.00');
   await expect(page.getByTestId('value.prices.pro')).toHaveValue('20');
   await shoot(page, 'value-assumptions-7d');
 });

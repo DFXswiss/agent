@@ -250,6 +250,13 @@ const ROWS: Readonly<Record<string, string>> = {
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  // the frame of one provider's plans on the assumptions page of the AI value overview (ADR-1164)
+  ProviderGroup: {
+    modules: ['src/ui/screens/costs/value/parts.tsx', 'src/ui/screens/costs/value/prices.tsx'],
+    reason:
+      "the heading of one provider and the way to every plan of it, around the tiers of the period and around an admin's " +
+      'price fields: a frame of two different lists on one page, no figure of its own',
+  },
   // the to-do list of a task (switch task_todos, pull-request-records.md "The to-do list of a task")
   TodoList: {
     modules: ['src/ui/records/PullRecords.tsx', 'src/ui/records/TaskTodos.tsx'],
@@ -900,6 +907,12 @@ const SUB_PAGES: Readonly<
   '/o/:org/costs/value/subscriptions': {
     landing: '/o/:org/costs/value',
     module: 'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx',
+  },
+  // every plan of one provider, at the address of the assumptions page with `?plans=<provider>`: the way to it is "Show
+  // all {n}" of a provider with more than ten plans
+  '/o/:org/costs/value/assumptions': {
+    landing: '/o/:org/costs/value',
+    module: 'src/ui/screens/costs/value/ValuePlansPage.tsx',
   },
   // direct messages (ADR-1050): the conversations of an organization, and the messages of one conversation
   '/o/:org/messages/all': {

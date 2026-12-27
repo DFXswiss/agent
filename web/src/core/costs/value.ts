@@ -13,6 +13,7 @@
 // database holds") and keeps no answer. The view switch of the page only chooses which of the hub's figures it shows.
 // A malformed answer as a whole is `unavailable`; a malformed row of a list is left out, and an assumption code this
 // client has no sentence for is left out too.
+import type { Program } from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -25,19 +26,26 @@ export type ValueView = (typeof VALUE_VIEWS)[number];
 /** The plans a hub from before 2026-12-27 knows: it counts the subscriptions of their provider only and names no
  *  `offered_tiers`. */
 const FIRST_TIERS = ['pro', 'max_5x', 'max_20x', 'team_standard', 'team_premium', 'enterprise'] as const;
-/** The subscription tiers of both providers in the order of the hub's tier list (ADR-1164 section 3). */
-export const TIERS = [
-  ...FIRST_TIERS,
-  'openai_plus',
-  'openai_pro_100',
-  'openai_pro_200',
-  'openai_pro_500',
-  'openai_business_standard',
-  'openai_business_premium',
-  'openai_enterprise',
-  'openai_edu',
-] as const;
-export type Tier = (typeof TIERS)[number];
+/** The plans of each agent program's provider in the order of the hub's tier list (ADR-1164 section 3). A further
+ *  program does not compile without its plans here. */
+const PROGRAM_PLANS = {
+  claude: FIRST_TIERS,
+  openai: [
+    'openai_plus',
+    'openai_pro_100',
+    'openai_pro_200',
+    'openai_pro_500',
+    'openai_business_standard',
+    'openai_business_premium',
+    'openai_enterprise',
+    'openai_edu',
+  ],
+} as const satisfies Readonly<Record<Program, readonly string[]>>;
+export type Tier = (typeof PROGRAM_PLANS)[Program][number];
+/** The plans per program: the pages group the tiers by it, each program under its provider's name (`providerName`). */
+export const PLANS: Readonly<Record<Program, readonly Tier[]>> = PROGRAM_PLANS;
+/** The subscription tiers of every provider in the order of the hub's tier list. */
+export const TIERS: readonly Tier[] = Object.values(PLANS).flat();
 
 /** The assumption codes of the contract (closed list, sorted as the hub sends them). */
 export const ASSUMPTIONS = [
@@ -144,8 +152,9 @@ export interface ValueSubscription {
   readonly activeDays: number;
   readonly costMicroUsd: number;
   readonly countedBy: CountedBy;
-  /** The record's owner while an active member of the organization; null when the owner is no active member (for
-   *  example a pool record of an operator who never was one, or a record that served sessions and whose owner left). */
+  /** The organization when it holds the record itself, the record's owner while an active member of the organization;
+   *  null when the owner is neither (for example a pool record of an operator who never was a member, or a record that
+   *  served sessions and whose owner left). */
   readonly ownerId: string | null;
   /** The operator's pool reaches the organization through the record under the one rule of the shared subscriptions. */
   readonly pool: boolean;
