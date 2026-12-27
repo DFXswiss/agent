@@ -45,10 +45,11 @@ Json = dict[str, Any]
 CAPACITY = {
     "vm_memory_budget_mib": 65536,
     "vm_memory_used_mib": 0,
-    "vm_slots_total": 8,
-    "vm_slots_free": 8,
     "pool_ready": 2,
 }
+FORMER_CAPACITY = CAPACITY | {"vm_slots_total": 0, "vm_slots_free": 0}
+"""The capacity of an enrollment as a runner signs it (`agent_runner.decisions.UNKNOWN_SLOTS`): the former form, which
+stays valid beside the one without the two counters (contracts/changes/VM-SLOTS.md)."""
 
 
 def new_device() -> Actor:
@@ -149,7 +150,7 @@ class Fleet:
             "agent_version": "0.1.0",
             "os": "linux",
             "arch": "arm64",
-            "capacity": dict(CAPACITY),
+            "capacity": dict(FORMER_CAPACITY),
             "entry": entry,
         }
         request.update(overrides)
@@ -187,9 +188,15 @@ class Fleet:
         return found
 
     def platform_enroll_body(
-        self, device: Actor, found: invite_format.InviteSecrets, *, invite_key: Any = None, device_key: Any = None
+        self,
+        device: Actor,
+        found: invite_format.InviteSecrets,
+        *,
+        invite_key: Any = None,
+        device_key: Any = None,
+        capacity: Json | None = None,
     ) -> Json:
-        """A platform enrollment signed over the enrollment text (by other keys when given)."""
+        """A platform enrollment signed over the enrollment text (by other keys, over another capacity when given)."""
         body = {
             "device_id": device.id,
             "kind": "platform",
@@ -198,7 +205,7 @@ class Fleet:
             "agent_version": "0.1.0",
             "os": "linux",
             "arch": "arm64",
-            "capacity": dict(CAPACITY),
+            "capacity": dict(FORMER_CAPACITY if capacity is None else capacity),
         }
         signed = enroll_text.sign_enrollment(body, device.identity.sig, invite_key or found.signing)
         if device_key is not None:
@@ -213,9 +220,9 @@ class Fleet:
     def enroll_platform(self, device: Actor, found: invite_format.InviteSecrets) -> httpx.Response:
         return self.client(device).post("/v1/device/enroll", json=self.platform_enroll_body(device, found))
 
-    def certify(self, device: Actor, found: invite_format.InviteSecrets) -> int:
+    def certify(self, device: Actor, found: invite_format.InviteSecrets, *, capacity: Json | None = None) -> int:
         """Certify an enrolled platform device; the `seq` of its `device_certify`."""
-        request = self.platform_enroll_body(device, found)
+        request = self.platform_enroll_body(device, found, capacity=capacity)
         fields = {name: request[name] for name in ("pub", "invite_id", "enroll_sig", "inv_sig", "agent_version")}
         fields.update({name: request[name] for name in ("os", "arch", "capacity")})
         self.platform.post({"type": "device_certify", "device": device.id, **fields})

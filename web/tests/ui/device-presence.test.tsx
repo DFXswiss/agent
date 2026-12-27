@@ -22,7 +22,7 @@ const device = (id: string, online: boolean) => ({
   online,
   last_seen_at: null,
   agent_version: '1',
-  capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 1, vm_slots_free: 1, pool_ready: 0 },
+  capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 0 },
   capacity_low: false,
   ...SMALL_FIGURES,
   assigned_wgs: [],
@@ -62,20 +62,20 @@ describe('readPresence', () => {
 });
 
 describe("devicePresence (the design's rings: online, limited, offline)", () => {
-  const hub = (slots: [number, number], share: number, low = false, online = true) =>
+  const hub = (share: number, low = false, online = true) =>
     ({
       online,
       capacity_low: low,
-      capacity: { vm_slots_total: slots[0], vm_slots_free: slots[1] },
+      capacity: { vm_memory_budget_mib: 1000, vm_memory_used_mib: 1000 * share, pool_ready: 0 },
       memory_use: { share, short: false },
     }) as unknown as HubDevice;
 
   it("is limited only while the hub marks the capacity low, never by a threshold of the client's own", () => {
-    // the build runner of the screenshot: 56 of 64 slots taken, the hub does not mark it low
-    expect(devicePresence(hub([64, 8], 0.3))).toBe('online');
-    expect(devicePresence(hub([10, 2], 0.9))).toBe('online');
-    expect(devicePresence(hub([64, 64], 0, true))).toBe('limited');
-    expect(devicePresence(hub([64, 8], 0.9, true, false))).toBe('offline');
+    expect(devicePresence(hub(0.3))).toBe('online');
+    // nearly all of its memory in use, the hub does not mark it low
+    expect(devicePresence(hub(0.95))).toBe('online');
+    expect(devicePresence(hub(0, true))).toBe('limited');
+    expect(devicePresence(hub(0.9, true, false))).toBe('offline');
     expect(devicePresence(null)).toBe('unknown');
   });
 });
