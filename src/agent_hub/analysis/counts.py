@@ -27,6 +27,8 @@ FOLD_STEPS = 1_000
 """At most this many steps per pass of the job, each its own transaction: a million delta rows, so the hub catches up
 after a restore or a standstill of the job."""
 _ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
+_END = datetime.max.replace(tzinfo=UTC)
+"""The last time there is: no whole hour or day begins after it."""
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
 
@@ -36,7 +38,8 @@ def _floor(at: datetime, width: timedelta) -> datetime:
 
 
 def _ceil(at: datetime, width: timedelta) -> datetime:
-    return at + (_ORIGIN - at) % width
+    step = (_ORIGIN - at) % width
+    return at + step if step <= _END - at else _END
 
 
 @dataclass(frozen=True)
