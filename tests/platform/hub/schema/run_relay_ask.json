@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["session_id", "uuid"],
+    ["models", "text[]"],
+    ["max_tokens", "bigint"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the models and the token limit a placed test run asked for, bound to its operation",
+      "(ADR-2970, rule E-66, migration 20261226141210_run_relay)"
+    ]
+  }
+}

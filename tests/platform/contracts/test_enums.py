@@ -169,6 +169,7 @@ SPEC_OUTBOX_KINDS = (
     " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
     " relay_key"  # ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md)
     " central_channel"  # ADR-538 section 4b point 3 (contracts/changes/ADR-538.md, step P4 part 2b)
+    " run_usage"  # ADR-2970 (contracts/changes/ADR-2970.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
