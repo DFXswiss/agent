@@ -77,8 +77,8 @@ describe('settings', () => {
       ['subscription-logins', '/subscriptions/manage', '#settings-subscription-logins'],
       ['settings-billing', '/settings', '#settings-billing'],
       // the removed sections lead to the one place of what they showed
-      ['quotas', '/subscriptions', ''],
-      ['settings-subscriptions', '/subscriptions', ''],
+      ['quotas', '/subscriptions/all', ''],
+      ['settings-subscriptions', '/subscriptions/all', ''],
       // a section of this page and an unknown anchor stay
       ['passkeys', '/settings', '#passkeys'],
       ['settings-passkeys', '/settings', '#settings-passkeys'],
@@ -108,7 +108,7 @@ describe('settings', () => {
     expect(formerTarget('language', sections, null)).toBe('/settings/preferences#settings-language');
     expect(formerTarget('passkeys', sections, 'o1')).toBeNull();
     expect(formerTarget('unknown', sections, 'o1')).toBeNull();
-    expect(formerTarget('quotas', sections, 'o1')).toBe('/subscriptions');
+    expect(formerTarget('quotas', sections, 'o1')).toBe('/subscriptions/all');
     // the keys of every object name no section: the address stays
     for (const anchor of ['constructor', 'toString', '__proto__', 'settings-constructor'])
       expect(formerTarget(anchor, sections, 'o1')).toBeNull();

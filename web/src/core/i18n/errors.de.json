@@ -477,7 +477,7 @@
   "merge_release_base": {
     "title": "Eine Session merget kein Release",
     "body": "Eine Session merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
-    "action": "Ein lokal verbundener Agent mit einer Release-Freigabe merget ein Release nach staging; nach main merget nur eine Person."
+    "action": "Ein lokal verbundener Agent oder der gehostete Orchestrator merget ein Release mit einer Release-Freigabe nach staging; nach main merget nur eine Person."
   },
   "merge_unsupported": {
     "title": "Nicht möglich",
