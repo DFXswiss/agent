@@ -119,7 +119,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
      `/var/agent-workvm` after every restart (a volume that hangs elsewhere is mounted back, never added twice);
    - the slot accounts `<prefix>wvm00 …` and their group: as many work VMs of 1 core as the device's admission could
      admit - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (ADR-059 addendum 4, amended
-     2026-12-03);
+     2026-12-03 and 2026-12-26);
    - the `limactl` wrapper and the sudoers rule;
    - the anchor `com.apple/000.agent.workvm`, its template and the watcher's LaunchDaemon
      `swiss.dfx.agent-runner.pf`.
@@ -135,7 +135,10 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    A device installed with a fixed number of accounts (e.g.
    4): run `workvm install` again; it adds the missing accounts.
    So does a device installed before DFXswiss/agent#3013, whose accounts were counted in VMs of four cores (32 GiB: 6 instead of 25).
-   Until then it works with the accounts it has, an update it starts itself adds none, and `workvm status` and `workvm firewall check` name the missing ones.
+   Until then it works with the accounts it has, and an update it starts itself adds none.
+   Such a run ends the device's work VMs: the running runner knows only the accounts of its start, so with one account more the filter is no longer its own (`anchor_mismatch`) and no work VM starts until a restart.
+   So run it only when the device may lose its work VMs, and restart the runner right after it whenever its line `step=accounts` says `created=` above 0.
+   `workvm status` prints how many are missing; `workvm firewall check` stops at the first missing one and ends with 1, also while the boundary of the others holds.
 5. Build the work image as the runner account: `agent-runner workvm image build` (about 2 minutes).
    The warm pool
    fills within a minute (`runner.workvm pool_ready … start_ms=`).
@@ -149,7 +152,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    `--plan`; on a platform device the release command does it by itself whenever the installation's own code changed
    since the release it last ran with - and once on the device's first release -, without any quota,
    [platform-release.md §2](platform-release.md#2-a-runner-devices-side)); it
-   keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
+   keeps what exists and adds what a newer version needs (missing slot accounts, which need a restart of the runner, step 4; since HOT-25 the `/etc/fstab` entry; the
    output line `step=volume … fstab=added|present mount=ok|remounted`).
    `agent-runner doctor` warns
    `workvm_volume fstab_missing` until then.
@@ -157,14 +160,14 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    the reloaded watcher runs and the loaded anchor matches (`step=watcher state=ok egress=…`); otherwise exit 1 and
    `runner.error code=workvm_firewall_install name=<reason>` - new work VMs wait until the boundary holds again.
    After every installation by hand restart the runner when the number of slots changed, then prove it as the runner account: `agent-runner workvm prove` starts one work VM and deletes it, `state=proven`.
-   The release command does both by itself ([platform-release.md §2.5](platform-release.md#25-the-slots-and-the-proof-of-the-work-vms)): it installs before the new runner starts.
+   A release does both by itself ([platform-release.md §2.5](platform-release.md#25-the-slots-and-the-proof-of-the-work-vms)): it installs before the new runner starts.
    With **more** slots than before the runner that runs on does not know the new rules either (`anchor_mismatch`): it starts no work VM until its restart (2026-12-26, every device).
    With
    fewer slots than before (`step=retired count=<n>`) the processes of the accounts beyond the new number were ended
    and the anchor blocks them; restart the runner right afterwards.
    Until it restarts it still counts the old slot
-   number: its boundary check expects rules for slots the anchor no longer has (`anchor_mismatch`), so it tears
-   down its running work VMs at once and starts none (fail-closed; plan the shrink when no work VMs run).
+   number: its boundary check expects rules for slots the anchor no longer has (`anchor_mismatch`), so it ends
+   its running work VMs at once and starts none (fail-closed; plan the shrink when no work VMs run).
    A restart of the runner alone, after the setting changed and before `workvm install` ran, does the same from the other side.
    An update the device started itself therefore asks before its switch: while the number shrank and a work VM runs, it begins none and ends with `workvm_slots_busy` ([platform-release.md §4](platform-release.md#4-faults)).
    When the runner already runs the release, it changes no slot number at all and ends with `workvm_slots_changed`.
@@ -184,10 +187,10 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
      - Running work VMs: launchd still knows the old watcher; while it runs (old script, new anchor files) they keep running, once it ended they go after 3 minutes without a watcher
      - Back without a person?: yes for the boundary: a running old watcher keeps it, an ended one is loaded again by the maintenance daemon; the new script comes only with the next `install` - run it again
    - Reason: `watcher_not_running`, `watcher_down`
-     - Running work VMs: torn down after 3 minutes without a watcher
+     - Running work VMs: ended after 3 minutes without a watcher; those of sessions stay stopped with their files
      - Back without a person?: yes: launchd (`KeepAlive`) or the maintenance daemon (within 15 minutes) loads the watcher, the runner offers work VMs again within a minute; a watcher script that never runs needs `install` again
    - Reason: `anchor_mismatch`, `watcher_unhooked`, `watcher_unordered`
-     - Running work VMs: torn down at once (the watcher stops the slot accounts itself for the last two)
+     - Running work VMs: ended at once (the watcher stops the slot accounts itself for the last two); those of sessions stay stopped with their files
      - Back without a person?: no: see §5
 
 7. After a restart of the device (and once after the installation, as a baseline):
@@ -318,7 +321,8 @@ its content moves to a volume without one, with supported commands only (`agent_
     `agent_runner_workvm_requests_waiting` (ADR-059 addendum 4);
   - when the session ends or the task closes;
   - when it restarts (no resume);
-  - and always on a boundary failure (a watcher that is only missing: after 3 minutes, HOT-57).
+  - on a boundary failure (a watcher that is only missing: after 3 minutes, HOT-57) it ends every VM at once (`runner.workvm boundary_failed stopped=<n> deleted=<n>`).
+    The work VMs of the sessions stay stopped with their files and start again on the next call once the boundary holds; the others are deleted (13-work-vm.md §6.4).
 
   No run is logged since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md); the session reads its output with `workvm_output`, and the runner's log names every deletion of a work VM with its reason (`runner.workvm deleted`).
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime).

@@ -26,7 +26,7 @@ take it (`V7`):
 Before every pass the heartbeats of every device are renewed at the hub's clock (`renew`), and the launcher reports
 name the 16 newest retired images again (`HOLDERS`), so no device ages out of the online window and every pass has
 retired images to delete; the builds a pass placed end after it, outside the clock, so the executor stays below its
-bound of `store.DEVICE_BUILDS`.
+bound of `store.LISTED_BUILDS`.
 
 Calls, each measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2), `CALLS` after `WARM`:
 `GET /v1/device/images` of the device and of the executor - the executor's also with the cache of the verified platform
@@ -38,10 +38,10 @@ transaction that is rolled back (the writes too: the order's insert, the superse
 the retirement, the job's record of the executors), each asserted first to take the path it is measured for
 (`PATHS`). The job: `PASSES` passes of `store.run_pass` (each with the verification of the executors over
 `CERTIFICATES`, one image to retire and `store.DELETES_PER_PASS` launcher deletes) and of
-`store.place_pass` (each with `store.PLACE_LIMIT` waiting builds of the estate's workgroup, tried before every other),
-each timed around its transaction and each asserted to have retired one image, queued its delete batch and placed
-`store.PLACE_LIMIT` builds. The occupancy: `occupancy.IMAGE_BUILDS` over every device, and `occupancy.counts` over
-every device with the switch `central_images` bound off and on.
+the `store.PLACE_LIMIT` transactions of `store.place_pass` after it (each one waiting build of the estate's workgroup,
+tried before every other), each timed around its transaction and asserted: the first to have retired one image and
+queued its delete batch, each of the others to have placed its build. The occupancy: `occupancy.IMAGE_BUILDS` over every
+device, and `occupancy.counts` over every device with the switch `central_images` bound off and on.
 """
 
 from __future__ import annotations
@@ -77,7 +77,8 @@ from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED as ES
 from tests.platform.hub.scheduler.test_runner_version_timing import V7, _estate
 from tests.platform.hub.tasks.support import Desk as TaskDesk
 
-PUBLISHED, PLACED, WAITING = 20_000, 6, 50
+PUBLISHED, PLACED, WAITING = 20_000, 250, 50
+"""`PLACED`: as many builds as a device can hold work VMs (`agent_runner.workvm.accounts.MAX_SLOTS`)."""
 CERTIFICATES = 100_000
 """Stored central certificates of 1,000 devices that are no executors, 100 each (the history of their renewals, E-66):
 `agent_hub.central.store.EXECUTORS` reads every one of them, the routes none."""
@@ -193,7 +194,7 @@ def _taken(found: Any) -> bool:
 
 
 PATHS: dict[str, Callable[[Any], bool]] = {
-    "waiting builds tried longest ago": _some,
+    "waiting build tried longest ago": _some,
     "live builds checked longest ago": _some,
     "checked": _some,
     "claim": _some,
@@ -452,11 +453,15 @@ class Scene:
             found["job images.loop, run_pass"].append(time.perf_counter() - started)
             assert done is not None, index
             assert (done.retired, done.deletes, done.lost) == (1, store.DELETES_PER_PASS, 0), index
-            started = time.perf_counter()
-            with hub.pool.connection() as connection, connection.transaction():
-                count = store.place_pass(connection, now=hub.clock(), online_seconds=config.device_online_seconds)
-            found["job images.loop, place_pass"].append(time.perf_counter() - started)
-            assert count == store.PLACE_LIMIT, index
+            tried: set[uuid.UUID] = set()
+            for _ in range(store.PLACE_LIMIT):
+                started = time.perf_counter()
+                with hub.pool.connection() as connection, connection.transaction():
+                    count = store.place_pass(
+                        connection, now=hub.clock(), online_seconds=config.device_online_seconds, tried=tried
+                    )
+                found["job images.loop, place_pass"].append(time.perf_counter() - started)
+                assert count == 1, index
             self.insert(END_PLACED, now=hub.clock(), kept=self.seeded)
         return found
 
@@ -560,7 +565,7 @@ class Scene:
         reserved = {"ids": devices, "floor": now - diskroom.WINDOW, "skew": diskroom.SKEW.total_seconds()}
         lock = centralbuilds.TRY_BUILD_LOCK
         statements: dict[str, tuple[str, Any]] = {
-            "waiting builds tried longest ago": (store._WAITING, (store.PLACE_LIMIT,)),
+            "waiting build tried longest ago": (store._WAITING, ([uuid.UUID(uuid7())],)),
             "live builds checked longest ago": (store._LIVE, (store.LIVE_LIMIT,)),
             "checked": (store._CHECKED, (now, build)),
             "claim": (store._CLAIM, (build, state, placements)),
@@ -592,8 +597,8 @@ class Scene:
             "RAM of the live image builds, read again under the lock": (diskroom.IMAGE_MEMORY_SQL, {"ids": devices}),
             "publish": (store._PUBLISH, ("e" * 64, "golden", SIZE, build, "0" * 40, executor, ordinal, now)),
             "retire": (store._RETIRE, (now, current[-1:])),
-            "builds on a device": (store._ON_DEVICE, (device, store.DEVICE_BUILDS)),
-            "builds of an executor": (store._ON_EXECUTOR, (executor, store.DEVICE_BUILDS)),
+            "builds on a device": (store._ON_DEVICE, (device, store.LISTED_BUILDS)),
+            "builds of an executor": (store._ON_EXECUTOR, (executor, store.LISTED_BUILDS)),
             "newest builds": (store._NEWEST_BUILDS, (store.LIST_LIMIT,)),
             "current images of a kind": (store._CURRENT, ("golden", store.KEPT)),
             "images of a device's read": (store._VIEW_IMAGES, {"device": device}),

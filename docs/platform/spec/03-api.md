@@ -510,14 +510,22 @@ New audit actions: `auth.method_add`,
 An approval passkey is a dedicated ES256 credential whose WebAuthn assertion a deploy device verifies itself as an OpenSSH `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature (ADR-849 section 1).
 It lives in `approval_passkey`, apart from the sign-in passkeys, so the sign-in, a fresh proof and the identity bundle never know it (the sign-in and a fresh proof answer `credential_invalid`, a bundle slot `passkey:<credential>` of it `403 forbidden`).
 A user holds at most 20 active ones; the hub stores no name for a key, the authenticator keeps the name the browser gives it.
+Since 2026-12-26 a person also approves with every active sign-in passkey: the hub uses the public key it holds in `passkey` and registers nothing, so a dedicated one is possible and never needed.
+A credential is in one of the two tables only, and "active approval key" means either kind (`agent_hub.auth.approval_keys`).
 
 - Endpoint: `GET /v1/me/approval-passkeys`
   - Right: user
-  - Request → Response: → `{rp_id,approval_passkeys:[{credential_id,public_key,created_at}]}`, the active ones oldest first; `public_key` is the 65-byte point (b64u), from which the browser builds the allowed-signers line and the fingerprint
+  - Request → Response: `?limit=&after=&first=` (all optional) → `{rp_id,approval_passkeys:[{credential_id,public_key,created_at}],sign_in_passkeys:[{credential_id,public_key,created_at}],sign_in_unusable,total,next_after}`
+    One page of the caller's active approval keys in one order over both kinds: the sign-in passkeys, then the dedicated ones; `limit` (1 to 100, default 100) is the most keys of both lists together.
+    `after` is the `next_after` of the page before (null at the end; opaque, any other text `400 request_invalid`), so every active key is reached; a sign-in passkey used while the pages are read may move before them.
+    `first` is the credential ID of a key to put at the front: an active usable key of the caller comes first on the first page and is left out of every later page that names it too; any other credential ID is ignored without a hint, a text that is none is `400 request_invalid`.
+    `approval_passkeys` are the active dedicated ones, oldest first; `public_key` is the 65-byte point (b64u), from which the browser builds the allowed-signers line and the fingerprint.
+    `sign_in_passkeys` are the caller's active sign-in passkeys, the most recently used first (`last_used_at`, then `credential_id`).
+    `sign_in_unusable` counts those this page left out because their stored key is no point of P-256; `total` is the number of the caller's active keys of both kinds without those.
 - Endpoint: `POST /v1/me/approval-passkeys/register/begin`
   - Right: user
   - Request → Response: `{assertion}` (a fresh assertion of an active sign-in passkey over the challenge of `POST /v1/me/recovery/begin`, as for `passkeys/register/begin {add:true}`) → `{ceremony_id,options}`
-  - Options: ES256 only, a resident key and user verification required, a user handle of its own, the purpose as name, no extension; they exclude the caller's active approval passkeys, never the sign-in passkeys, so the authenticator that holds one can hold an approval passkey too
+  - Options: ES256 only, a resident key and user verification required, a user handle of its own, the purpose as name, no extension; they exclude the caller's active approval passkeys, never the sign-in passkeys, so the authenticator that holds one can hold an approval passkey too; with 20 active approval passkeys `413 quota_exceeded`, before a passkey is made
 - Endpoint: `POST /v1/me/approval-passkeys/register/finish`
   - Right: user (the ceremony's)
   - Request → Response: `{ceremony_id,credential}` → `{credential_id}`; the attestation is checked as for a sign-in passkey, an extension output is `credential_invalid`, a 21st active one `413 quota_exceeded`, a caller released or disabled meanwhile `400 ceremony_invalid` (nothing stored, as the sign-in registration)
@@ -526,7 +534,7 @@ A user holds at most 20 active ones; the hub stores no name for a key, the authe
   - Request → Response: → `{}`; sets `retired_at` and deletes nothing; an unknown, foreign or retired one is `404 not_found`
 
 Audit: `auth.recovery {step: passkey_add}` for the proof, `auth.passkey_add` and `auth.passkey_remove` with `purpose: approval`, `read.me.approval_passkeys`.
-The platform never writes an allowed-signers list: a retired key's line is removed from every device by hand.
+The platform never writes an allowed-signers list: the line of a retired approval passkey or of a removed sign-in passkey is removed from every device by hand.
 
 ### 4.2 Invitations
 
@@ -570,7 +578,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `?after=&limit=` (optional; `after` the user ID of the last member of the previous page, `limit` 1 to 200, default 100) →
     `{org_id,as_of,totals,counting,members:[…],next_after}`, `totals` = `{as_of,accounts:{total,admins,members},access:{permanent,passkeys,agents,sessions},inactive:{passkeys,agents},devices:{org,platform}}`
   - Totals: counted by the hub's job `orgs.access_totals` in steps of at most 200 members, never in the request (`agent_hub.orgs.access_totals`); the first page (no `after`) asks for them and carries the stored ones with the time of their count, null before the first count, and `counting` while a count runs or is due; a later page carries `totals` null and `counting` false.
-  - Counting: every enabled current user member once, also without any access; `permanent` = sign-in passkeys that are not removed (no approval passkey) + agent pairings in state `active`;
+  - Counting: every enabled current user member once, also without any access; `permanent` = sign-in passkeys that are not removed (no dedicated approval passkey) + agent pairings in state `active`;
     `sessions` = browser sessions not ended, not expired and signed in with such a passkey, apart from `permanent`;
     removed passkeys and agent pairings that are not active only in `inactive`; `devices` the active device members of the organization by kind, never a person's access.
   - Member: `{user_id,role,own,enabled,joined_at,registered_at,restricted,counts,inactive,sessions_unlisted,passkeys:[…],agents:[…]}`, a passkey `{number,created_at,last_used_at,sessions,session_list:[{started_at,expires_at}]}`, an agent pairing `{number,kind,created_at,activated_at,last_used_at}`;
@@ -740,12 +748,12 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     The hub's own facts hold (`expired`, `not_open`, `stale_head`, `facts_missing`, `stale_base`, `stale_tree`; a moved or expired request becomes void and answers `request_void` after), the organization is not frozen (`frozen`) and the request is not ordered yet (`request_ordered`).
     An ordered request whose merge request was refused for want of the GitHub approval (`approvals_missing`, `review_unanswered` or an outcome of `release_review_outcome` but `given`) or because the head did not pass the merge assessment (`assessment_failed`, `checks_not_green`) takes one more approval of the same text under the same conditions.
     A key used before may give it and counts no second time (its gesture is kept in `hub.release_approval_again`).
-    `credential_id` is an active approval passkey of the caller (`400 credential_invalid`) and `signature` its WebAuthn SSHSIG over exactly the text with the platform's RP ID and origin, UP and UV, no AT/ED and no crossOrigin (`401 signature_invalid`); one approval per key fingerprint (`key_used`).
+    `credential_id` is an active approval key of the caller, a sign-in passkey or a dedicated one (section 4.1b; `400 credential_invalid`), and `signature` its WebAuthn SSHSIG over exactly the text with the platform's RP ID and origin, UP and UV, no AT/ED and no crossOrigin (`401 signature_invalid`); one approval per key fingerprint (`key_used`).
     The same signature again answers unchanged and writes nothing but the pipeline's audit row `request.write`.
     The device's mailbox of `target` must hold the sealed signature entry of this key over the request, stored by the approving person (`409 conflict` reason `signature_undelivered`, nothing stored; another member's entry never counts); the executor counts only approvals whose entries their own persons delivered.
-    `count` is the stored approvals that still count (the key still allowlisted and its approval passkey active), never more than `approvals`; an ordered request whose approval stops counting stays `ordered`, the executor refuses its merge request (`release_unapproved`) and the way on is a new proposal of the device.
+    `count` is the stored approvals that still count (the key still allowlisted and its passkey neither removed nor retired), never more than `approvals`; an ordered request whose approval stops counting stays `ordered`, the executor refuses its merge request (`release_unapproved`) and the way on is a new proposal of the device.
     A `void` request's `count` is 0, also once a withdrawn key is allowlisted again: its approvals never count again (ADR-1821 section 6), and its `pr.release_approval` row of the event `void` keeps the count at the void.
-    `reason` (absent or null while nothing holds the request) is a lower-case code: a void request's reason, else its refused merge request's reason (for example `release_unapproved`), else `key_not_allowlisted` or `key_retired` for a stored approval that no longer counts.
+    `reason` (absent or null while nothing holds the request) is a lower-case code: a void request's reason, else its refused merge request's reason (for example `release_unapproved`), else `key_not_allowlisted` or `key_retired` (also for a removed sign-in passkey) for a stored approval that no longer counts.
     Before the signature is verified the hub asks what `lock` of the next endpoint names and refuses with the same `409 conflict` reason, so nothing the page locks passes (ADR-1821 section 12).
     The missing approving review of GitHub or of the workgroup's own criterion is no such reason, with `review` or without: the merge waits for it (below).
     `exception` (1-50 `{name, state}`, `state` `failed`, `missing`, `running` or `skipped` as the page showed it) lifts only `checks_red`, `checks_missing` and `checks_running`; on a head that needs none it changes nothing and is not stored.
@@ -2076,10 +2084,10 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
 **A task that moves off a device short of room (ADR-631 §§3, 4, and the queue rule of ADR-953 decision 4, `agent_hub.capacity.stuck`, §4.6.2; always, no gate since ADR-1284).**
 A task
 whose
-device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no open operation, no
+device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no subagent on another device that worked and has not ended, no open operation, no
 dedicated Mac, not the main orchestrator's; a device chosen by hand binds nothing (rule E-78) - while another device has room is released: the job
 `capacity.rebalance` (every 15 s, in turn: never asked first, then asked longest ago, then longest unused; at most `REBALANCE_PER_ROUND` = 2 per short device and round,
-not again within `MOVE_COOLDOWN` = 30 min after a move) or at once a prompt to such a task sets the mark
+not again within `MOVE_COOLDOWN` = 30 min after a move, nor within `BUSY_WAIT` = 5 min after the session answered `busy`, unless its task waits for its move after a turn) or at once a prompt to such a task sets the mark
 `release_requested` with the chosen target and lists `release {reason: "device_short", within_s: RELEASE_TIMEOUT,
 cut: false, requested_at}` on the session in the device state (`RELEASE_TIMEOUT` 60 s; `requested_at` is the hub time
 and identity of the request, new for every new request).
@@ -3439,9 +3447,12 @@ A further one of them that no device of the organization opens yet (none announc
 Each row of `shared` also carries `address` (ADR-1892 §6c, `subscription_address`): the e-mail address sealed for the members of one of the caller's organizations through which the caller sees it, or `missing` with the reason (`admins`, `owner`, `admins_login`, `owner_login`, `outside`, `absent`), exactly one of the two; never a plain address.
 `own_addresses:[{id,kind,version,sealed,due}]` names the addresses stored for each of the caller's own records, the record version they belong to and the organizations where one is due (`own_subscription_address`).
 Of the owner only `owner_id` of an organization share; no name, no address, nothing of other people but the measured percentage |
-| `GET /v1/me/subscriptions/summary` | user | `?names[&since&until&step[&ahead][&cursor]][&variant=general\|fable]` → `{at,general,fable,history_page?}`,
+| `GET /v1/me/subscriptions/summary` | user | `?names[&since&until&step[&ahead]][&variant=general\|fable][&order]` → `{at,general,fable,order?,history_page?}`,
+the figures are ordered and their answer is fetched (SUB-SUMMARY-ORDER, ADR-2721 point 10): a request without a kept `order` leaves one and answers at once with `order:{id,state:waiting\|working}`, `general` and `fable` null,
+and the client asks again with `order=<id>` and its other parameters unchanged until the answer holds the figures and no `order`;
+an order the hub does not keep (another user's, from before a restart, or one whose answer was made more than 60 seconds ago or is not among the 64 newest) leaves a new one, and so does the oldest of a user's orders not begun once there are more than eight; the figures are those of the time the work of the order begins, never older than the request, and a span without `until` ends then;
 with `variant` the other one null (SUB-VARIANT),
-with a course `history_page:{next,counted,total,restarted,prepared}`: the course comes in pages of subscriptions summed by the hub, `history` the course of the `counted` subscriptions of the pages so far, `next` the `cursor` of the next page (null: complete; SUB-COURSE-PAGED, ADR-2469),
+with a course `history_page:{next,counted,total,restarted,prepared}`: `history` is the course of every subscription, so `next` is null, `counted` is `total` and `restarted` false, and `cursor` is accepted and ignored (until ADR-2721 point 10 the course came in pages, SUB-COURSE-PAGED, ADR-2469),
 `prepared` false while the hub still prepares the course of older measurements (SUB-COURSE-PREPARED, ADR-2721: the hub reads prepared rows only, in steps of 300, 1800, 7200 and 21600 seconds; a span they do not hold as asked is answered on the nearest one they hold, which `history` names),
 each
 `{subscriptions:[{key,source,category,provider,verdict,measured_at,by_file,unreadable,state,release,figure:{free_percent,usable,at}\|null,factors:[{window,used_percent,resets_at,free,reset,binds}],uncounted:[{window,used_percent,resets_at}],entry?,program?:{need}}],orders:{least_free:[{key,rank}],usable_again:[{key,rank}]},sections:[{category,…totals,groups:[{provider,…totals}]}],preview:{from,to,x,lines:[{category,provider,values,milestones:[{mark,at}]\|null,held:[{reason,count}]}]},ahead:{…as
@@ -4101,7 +4112,8 @@ row a reader does not see.
     `hub_starts` names the hub's own restarts (contracts/changes/FLEET-HUB-STARTS.md, `agent_hub.health.restarts`): `{last_start,starts_1h,starts_24h,unclean_24h,oom_kill}`, counted from the memory of the hub process without a statement, null until the process recorded its start;
     `unclean_24h` counts the starts whose process before ended without its orderly stop, `oom_kill` the kills for memory in the hub's container since its cgroup was created (null where the hub cannot read `memory.events`).
     The hub builds the answer outside the request and stores it in the database (contracts/changes/FLEET-BUILT-AT.md, ADR-1191 §4 and §7, `hub.fleet_answer`, `agent_hub.platform.fleet_store`): a request reads the stored answer with the right in one statement and never waits for a build.
-    Each stored answer has a number: a hub process keeps the bytes of the answer it read last, and the statement sends them only when the stored number differs, so a request transfers and decodes the answer once per process and answer stored, and the database decides every time which answer is current.
+    Each stored answer has a number and the hub time it was built for, which name it together, since the number starts again when the row is written anew.
+    A hub process keeps the bytes of the answer it read last, and the statement sends them only when the stored number or that time differs, so a request transfers and decodes the answer once per process and answer stored, and the database decides every time which answer is current.
     A hub that runs its jobs builds the answer once when it starts serving, outside every request, so the answer is stored before the first reader comes and the answer of an earlier release is replaced.
     A platform admin's read asks for the next build and keeps the answer current for 20 s after it: a new build begins once the newest build of any hub process is 3 s old by the database's clock, so a reader who polls every 15 s gets an answer whose `built_at` is at most 3 s and one build before the request; after that span without a reader nothing is built.
     The builds of every hub process begin at most once a second and never two at once (a session advisory lock), and the builder runs on a thread of its own, never on a thread of the requests.
@@ -4466,7 +4478,7 @@ No profile = every right
 (A1, E-11); nothing assigns one by default.
 Built-in roles `read_only`, `development`, `security`, `review`, `merge` are
 derived from the class of every type (`contracts/ops/classes.json`), and `analysis` (KOR-53, ADR-097 §2: the classes of
-`read_only`; an analysis task gets it at creation, and the harness names the analysis brief to a main session with it), and
+`read_only`; an analysis task gets it at creation, and a main session with it reads the rules of the role `analysis`, `05-runner.md` §8), and
 `orchestrator` (ADR-320 §3, ADR-912, ADR-2807: only `profiles.model.ORCHESTRATOR_OPERATIONS` - the lookups: GitHub
 reads, `github.checkout`, `browser.open`, `browser.close`, without the right `browser.input`; and the coordinating writes
 `github.comment`, `github.create_issue`, `github.update_issue`, `github.update_pull_request` - besides
@@ -5139,7 +5151,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{repos:[{id, repo, alias, github_id, private, default_branch, listed_at, read_at, read_error, reader:{state, reconcile_seconds, reset_at}, branches:[{name, head_sha, ci, ci_counts, read_at}], blocked, counts:{open, draft, conflict, red, merge_ready, superseded, release, open_issues}, ignored}], totals, blocked, ignored}` (read resource `org.pulls_summary`)
   - The listed core repositories in the order they were listed; `open` counts the counted open pull requests, `draft`, `conflict`, `red`, `superseded` the counted ones of that class, `merge_ready` the counted ones ready to merge, `release` the open release pull requests; `blocked` a red `develop` or `staging`.
   - Every count leaves out the open pull requests the caller ignores; `ignored` names how many open ones it left out, per repository and in total **(ADR-1035 amendment 1)**.
-- Method and path: `GET /v1/orgs/{org}/pulls?repo&state&class&mergeable&merge_ready&release&author&task&ignored&after`
+- Method and path: `GET /v1/orgs/{org}/pulls?repo&state&class&mergeable&merge_ready&release&author&task&ignored&counted_as&after`
   - Auth, right: browser, `org:member`
   - Answer: `{pulls:[pull], more, next}` (read resource `org.pulls`)
   - A `pull` is `{id, repo, alias, number, title, author, draft, labels, state, base, head, head_sha, merged_by, created_at, updated_at, merged_at, closed_at, review_decision}`;
@@ -5149,6 +5161,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `repo` an `owner/name` or an alias, `state` default `open`, `task=none` only those without a task; `task` is the responsible task of ADR-1137 §6 (`agent_hub.pulls.tasks.responsible_join`, in the route's one statement), `{id, number, state, last_activity_at, living, via, source, role}` (`via` `created`, `working`, `created_closed` or `title`), or null.
   - The release pull requests are listed only when asked for: `release=1` or `class=release` lists only them, without either none of them, and `release=0` leaves them out also with `class=release`.
   - `ignored=0` (the default) leaves out the pull requests the caller ignores, `ignored=1` lists only them - release or not, unless `release` or `class` says otherwise; each says `ignored` accordingly **(ADR-1035 amendment 1)**.
+  - `counted_as` (`open`, `conflict`, `red`, `ready`, `review`, `progress`) lists exactly the open pull requests of `repo` that this count of `GET /v1/orgs/{org}/github/{owner}` counts: no release one, the ones the caller ignores included, each with its own `ignored` **(ADR-2895)**.
+    Without `repo`, or together with `state`, `release` or `ignored`, it is `400 request_invalid` with the pointer `/counted_as`.
 - Method and path: `GET /v1/orgs/{org}/pulls/changes?since&after&ignored`
   - Auth, right: browser, `org:member`
   - Answer: `{changes:[{id, repo, alias, number, at, kind, from, to, cause, delivery_seq}], more, next}` oldest by time and ID first, at most 1000 (read resource `org.pull_changes`)
@@ -5563,7 +5577,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
     at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
     Since step P4 also `minted` for a central executor: the hashes of minted GitHub tokens runner devices handed to it that it did not confirm (`[{handover_id,device_id,owner_id,ref,sealed,sig}]`, oldest first, at most 8; 04-crypto.md §4.15h), and the function `revocation`; an older runner ignores both.
-    `relay?` for a central executor that announced `central.relay`: `{sessions}` (ADR-538 §3a, §4.16a).
+    `relay?` for a central executor that announced `central.relay`: `{sessions, runs}` (ADR-538 §3a, §4.16a; `runs` ADR-2970: the live test runs that asked for model access, at most 100, those with a grant first, then the oldest).
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
     In it `rule` is the rule's item of the build's version as the root signed it, `step` the step the build orders (`judge`, `fetch`, `publish`, null while the device builds) and `attempt` the retries so far.
     `build_rules?` next to `builds`: the newest signed item of every build rule, removed ones included (`executor_section`, at most 1000), which the executor verifies and judges a rule's conflict with the other rules against.
@@ -5867,6 +5881,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The kind `run` (a `test.run`, ADR-1776) adds `operation_id` and `declared` (the command's resource declaration `{cpus, memory_mib, disk_gib}` or null): `cpus` is a size some class offers, and the hub places the run by itself on the least loaded eligible device whose class's table holds the declaration, the session's own device judged like every other.
     Only while the feature `placed_test_runs` is on; off, a ticket of the kind `run` is `400 request_invalid` but its `close`, and no device state names `run_placements`, so runners run their test runs as before.
     Its answer is `{state: placed, placement_id, device_id, placement_state, duplicate, reason, outcome}` or `{state: unplaced, reason}` (`pending`, `turn`, `busy`, `disk`, `refused`, `ineligible`); it is never granted on its caller, and the run's order, workspace and result pass between the devices on their sockets (§6.2).
+    **ADR-2970**: a ticket of the kind `run` may name `model` `{models, max_tokens}` (at most 4 and 20,000,000).
+    The hub judges it with the first ticket against the current model access of the session, binds it to the operation (`hub.run_relay_ask`; another one later is `409 id_conflict`) and places the run on platform devices only.
+    An ask it refuses ends the ticket `{state: impossible, reason: model, message}`.
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
     It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; a poll before the retry time answers `waiting` without it, and an older runner ignores it.
@@ -5914,6 +5931,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     For an ended attempt the answer adds `keep_until`, until when the hub keeps its result open (`RESULT_KEEP` after the end); the target keeps its sealed copy that long.
     A live attempt whose source no longer holds it (its session ends, its task closed, its operation ended, or before the start its ticket's time, renewed for one attempt lease by every ask of the source also after the ticket gave its grant back at `accepted`, lapsed past the hub's grace) ends `cancelled` on this report and is answered so; the target stops.
     A report of an attempt that ended answers its state; an `accepted` of a running attempt renews nothing.
+    **ADR-2970**: an `alive` may name `run_key`, the public key the run's VM made; one per attempt (another one `409 id_conflict`), only for a run that asked for model access (else `400 request_invalid`).
+    The answer then adds `relay`: `{state: granted, grant_id, sealed}` once a central executor stored the run's grant, `{state: waiting}` while one that serves the relay is online, else `{state: unserved}` (`agent_hub.runplace.relay`).
     Stored in `hub.run_placement` (no audit row of its own: the generic `request.write`; its history in `hub.row_history`).
 - Endpoint: `POST /v1/device/run-placements/cancel` **(ADR-1776)**
   - Right: device, `device` (the attempt's source, else `404 not_found`); only while `placed_test_runs` is on
@@ -5947,14 +5966,19 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     While another report of the device is stored or a writer holds the device row, the request stores nothing and answers `503 unavailable` with `Retry-After: 1`, and the launcher reports again with its snapshot still pending (the cases: `contracts/changes/ML-04.md`).
 - Endpoint: `POST /v1/device/guest-links` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `guest_hub_link` is on, else no route (`404`)
-  - Request → Response: body `{vm_kind, vm_id}` (`vm_kind` `work`, the device's work VM `wvm-<8 hex>`) → `{link, code, expires_at, hub}`: a new link of the VM's guest with its single-use enrollment code (32 random bytes, b64u), the time the code ends (10 minutes after the link) and the hub's origin (ADR-2020 D-2020-9, `contracts/changes/ML-06.md`).
-    The hub keeps only the code's SHA-256; the device hands the code to the VM once and keeps nothing of it but `expires_at`, before which it asks for no further code of that VM; more than 128 links made by one device within 10 minutes is `429 rate_limited`, whether their guests report or not.
+  - Request → Response: body `{vm_kind, vm_id}` → `{link, code, expires_at, hub}`: a new link of the VM's guest with its single-use enrollment code (32 random bytes, b64u), the time the code ends (10 minutes after the link) and the hub's origin (ADR-2020 D-2020-9, `contracts/changes/ML-06.md`).
+    `vm_kind` is `work` with the device's work VM `wvm-<8 hex>`, or `session` with a session VM `vm-<8 hex>` that `hub.vm` places on the device, else `404 not_found` (ML-06 second part).
+    That `404` names `Retry-After: 30`: the device asks for that VM's link again after it, for that VM alone; the `Retry-After` of a `429` holds every new link of the device.
+    A refusal without a `Retry-After` names no decision of the hub: the device logs it with `cause=decision_missing`, asks for no further link of that VM while it runs and asks the VM itself as before.
+    The hub keeps only the code's SHA-256; the device hands the code to the VM once and keeps nothing of it but `expires_at`, before which it asks for no further code of that VM; more than 128 links of one kind made by one device within 10 minutes is `429 rate_limited`, whether their guests report or not.
     Stored in `hub.guest_link` (no audit row of its own: the generic `request.write`).
     A runner calls this route and the next one only while its device state names `guest_links` (section `guest_links` of `GET /v1/device/state`: true to a platform device while `guest_hub_link` is on, else absent).
 - Endpoint: `GET /v1/device/guest-links` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `guest_hub_link` is on
-  - Request → Response: no query → `{links:[{vm_id, link, state, enrolled}], report_s, own_ask_max_s}`: the device's links made or heard within 10 minutes, newest first, one per work VM - its newest enrolled link, else its newest link - at most 128 (read resource `device.guest_links`).
-    `state` is the hub's: `live` (the guest reported within 75 s and its job helper answered), `pending` (no report yet, within 75 s of the link or its enrollment) or `silent`; the device takes `live` as the VM's answer only within `own_ask_max_s` after the VM last answered an ask of the device itself and asks every other VM itself (13-work-vm.md section 7, health and alarm).
+  - Request → Response: query `kind` (`work`, the default, or `session`) → `{links:[{vm_id, link, state, enrolled}], report_s, own_ask_max_s}`: the device's links of that kind made or heard within 10 minutes, newest first, one per VM - its newest enrolled link, else its newest link - at most 128 (read resource `device.guest_links`).
+    A runner of the first part asks without `kind` and so never reads a session VM's link.
+    `state` is the hub's: `live` (the guest reported within 75 s and its job helper - for a session VM its control process - answered), `pending` (no report yet, within 75 s of the link or its enrollment) or `silent`.
+    The device takes `live` as the VM's answer only within `own_ask_max_s` after the VM last answered an ask of the device itself and asks every other VM itself (13-work-vm.md section 7, health and alarm).
     `report_s` is 30, how often a guest reports in seconds.
     `own_ask_max_s` is the hub's 600 (`store.OWN_ASK_MAX_S`, 1 to 3600 in the contract); a device that reads no such value, or one outside the contract, asks every VM itself.
     `enrolled` says that the VM's guest signed in with the link: the device then asks for no new link of the VM, also after a restart.
@@ -5963,8 +5987,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     An entry `live` with `enrolled` false is no answer of the hub, which reads `live` only from the reports of a signed-in guest, and a runner counts it as a failed read as well.
 - Endpoint: `POST /v1/device/guest-links/end` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `guest_hub_link` is on
-  - Request → Response: body `{vm_id}` → `{ended}`: the device deleted the work VM, and every live link of it ends (`end_reason` `deleted`, the rows stay): its enrolled link and its codes that may still sign in, never a code that lapsed unused; `ended` is how many, 0 on a repeat.
-    A runner calls it when it deletes a work VM, only while its device state names `guest_links`.
+  - Request → Response: body `{vm_id}` → `{ended}`: the device deleted the work VM or session VM, and every live link of it ends (`end_reason` `deleted`, the rows stay): its enrolled link and its codes that may still sign in, never a code that lapsed unused; `ended` is how many, 0 on a repeat.
+    A runner calls it when it deletes a work VM or a session VM (also one its startup reconciliation finds without its Lima instance), only while its device state names `guest_links`.
     While a sign-in of the VM holds the VM's link lock, the end is `429 rate_limited` with `Retry-After: 1`; the runner sends it again after the wait the hub names while its device state still names `guest_links`, and a refusal without one is logged, with the age bound of 7 days as the backstop.
 - Endpoint: `POST /v1/guest/enroll` **(ML-06)**
   - Right: anon (rate class `guest`: 3 000 per minute and source), proven by the single-use code and a signature of the new key; only while `guest_hub_link` is on
@@ -5973,6 +5997,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A guest that keeps a link the hub names no more signs in with a new code as well, and the sign-in ends the VM's other live links (`superseded`).
     Two sign-ins of one VM, and a sign-in and the VM's end, change the VM's rows one after the other under the VM's link lock, which is never waited for: the one that finds it held is `429 rate_limited` with `Retry-After: 1`, and the guest asks again after it within its sign-in's deadline.
     Each of them reads the hub's time only once it holds that lock, so a sign-in that takes the lock after its code ended is `404 not_found`, also when the VM's end or a newer link's sign-in came between.
+    A session VM's guest (`agent_guest.hublink`) bounds every call of a sign-in by the time left of its deadline and installs the link only from an answer inside its contract (`link` and `report_s` 30) that came before that deadline; another answer, and a `429` without a `Retry-After` of whole seconds, installs nothing (`decision_missing`), and the runner hands a new code.
 - Endpoint: `POST /v1/guest/health` **(ML-06)**
   - Right: anon (rate class `guest`), proven by the guest's own signature; only while `guest_hub_link` is on
   - Request → Response: body `{schema, link, seq, sent_at, uptime_s, helper_ok, jobs_running, sig}` (`guest-health/v1`; `sig` over `agent-guest-health/v1` and the fields in that order, each on a line of its own) → `{report_s}`.
@@ -5984,10 +6009,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `central_images` is on, else no route (`404`)
   - Request → Response: no query → `{images, builds, stores}` ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8, `contracts/changes/ML-05.md`).
     `images` are the current and previous image of each kind with their `address` and SHA-256 and, of the 16 newest retired ones, those the device may delete (none a queued start, a start ended since its launcher report or a live build on it still needs), without address, all from one read.
-    `builds` are the live builds placed on the calling device (at most 8), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
+    `builds` are the live builds placed on the calling device (at most 256), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
     A build that has not started is among them only while the device announces `vm.image_build` and its runner meets the minimum runner version; otherwise the job places it anew, while a started build stays named and runs on.
-    `stores` are the builds whose image the calling central executor keeps (at most 8, each with its attempt), only while that executor serves images.
-    The placement gives no device and no executor more than 8 live builds, so both lists name every assignment the device may carry out; a build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).
+    `stores` are the builds whose image the calling central executor keeps (at most 256, each with its attempt), only while that executor serves images.
+    A device gets builds as long as its CPU, RAM and disk hold them and holds at most 250 work VMs, and an executor gets no more than 256 live builds, so both lists name every assignment.
+    A build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).
     A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
     An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a usable channel reported, by the four conditions of `agent_hub.images.store.usable_channel` listed in `contracts/changes/ML-05.md`), else null.
     The images of a kind rank by the order of their builds, not by when they were published, and a kind has at most two images that are not retired.
@@ -6060,6 +6086,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device:session
   - Request → Response: `{items:[{session_id,grant_id,boot_key,sealed}]}` (1-500) → `{stored:[grant_id], refused:[{grant_id,reason}]}`: the session grants a central executor issued for the central model relay, each sealed to the session's boot key (`04-crypto.md` §4.15d; the hub cannot open it).
     Stored (`hub.relay_grant`, appended) only from a valid central executor that announced `central.relay` (else `not_central`), for a session the hub lists to it in `central.relay` (else `not_listed`) and for the session's current boot key (else `stale_key`); the device of each session that got a grant receives the hint `reconcile {}` and finds it in `sessions[].relay` (`agent_hub.central.relay`)
+- Endpoint: `POST /v1/device/run-relay-grants` **(ADR-2970)**
+  - Right: device:session
+  - Request → Response: `{items:[{placement_id,grant_id,run_key,sealed}]}` (1-100) → `{stored:[grant_id], refused:[{grant_id,reason}]}`: the grants a central executor issued for the test runs the hub lists to it, each sealed to the key of the run's VM (`04-crypto.md` §4.15d).
+    Stored (`hub.run_relay_grant`, appended) only from an executor that serves the relay (else `not_central`), for a live attempt that named a key (else `not_listed`), for that key (else `stale_key`) and once per attempt (else `granted`; the same grant again counts as stored).
+    Audited `relay_grant.put {stored, refused}` like the grants of sessions; nobody is told, since the target asks every 3 seconds (`agent_hub.central.runs`).
 - Endpoint: `POST /v1/device/central-builds/steps` **(ADR-538 §4c)**
   - Right: device:session
   - Request → Response: `{build_id,step,outcome,reason?,digest?,tag?}` → `{state}`: the central executor's report of a step of an image build it was ordered in `central.builds`.
@@ -6556,6 +6587,11 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{session_id,boot_key,at}` (`boot_key` b64u of 32 bytes, the public boot key the session's guest named in its newest start or resume answer; sent by a runner that announced `model.relay`)
   - Effect: for a session that runs on the reporting device (`device:session`; an unknown session `404 not_found`, one of another device `403 forbidden`, a malformed key `params_invalid`): appended to `hub.relay_key` with the device and `at` (no later than the hub's time), never changed or deleted (E-66); the newest row of a session counts (`agent_hub.central.relay.record_key`);
     a key that is new for the session (another device or another key than its newest row) hints `reconcile`, after the commit, to the online valid central executors that serve the relay (`executors_to_tell`), so they seal its grant at once (§4.16a)
+- `item_kind`: `run_usage` **(ADR-2970)**
+  - `body`: `{placement_id, model, delta, cost_basis, access_origin, at}` with the `delta` of `usage`: what a placed test run used through its own grant of the central model relay
+  - Effect: only from the executor that issued the run's grant, also after the run ended (an attempt without a grant `404 not_found`, any other device `403 forbidden`).
+    Booked to the session of the run: its counters and their split by model, the cost of the hour, the day of the organization for platform access, and the charge of the tokens, attributed to no person.
+    The session's context figures, provider and cost basis stay.
 - `item_kind`: `central_channel` **(ADR-538 §4b point 3, step P4)**
   - Body: `{url,at}` (the URL of the central executor's archive channel, its setting `ARCHIVE_URL`: `https`, printable ASCII, at most 2048 characters; sent by a central executor to a hub whose `central.api` is 3 or more, once per URL and daemon start, `agent_runner.central.channel`)
   - Effect: accepted only from a valid central executor (any other device `403 forbidden`): stored as routing metadata of that executor, appended and never changed or deleted (E-66); the newest row per executor counts and is named in `channel` of the answer of `POST /v1/device/central-checks/route` and of the entries of `central.transfers` (§4.16a)
@@ -6776,6 +6812,10 @@ JSON bodies except tar streams.
   - Request → Response: → `{guest_version,claude_version,state:"unassigned"|"assigned"|"broken",org_id?,wg_id?,sessions:[{session_id,state}],landlock_abi,boot_id}`
 - Endpoint: `POST /v1/assign`
   - Request → Response: `{vm_id,org_id,wg_id}` → `{}`; refused if already assigned to another wg (`already_assigned`)
+- Endpoint: `POST /v1/hub-link` (guest change `GUEST-HUB-LINK`, ML-06 second part, `contracts/changes/ML-06.md`)
+  - Request → Response: `{code,expires_at,hub}` of the hub's answer to `POST /v1/device/guest-links` → `{}` at once; a code whose `expires_at` passed is `400 request_invalid`.
+    The control process creates an Ed25519 key of its own in memory, signs in at `hub` with the code (`POST /v1/guest/enroll`) beside the answer and then reports the VM's health there every `report_s` (`POST /v1/guest/health`, `helper_ok` while the VM is not broken and assigned, the runner's own check, `jobs_running` 0).
+    A new sign-in replaces the kept link only once it succeeded, and `401 key_revoked` drops it.
 - Endpoint: `POST /v1/sessions`
   - Request: `{session_id,task_id,parent_session_id,depth,harness,model:{access,model_id,env:{…}},resume_claude_session_id?,restore?:{claude_session_id,object_id,note?},initial_prompt?:{prompt_id,text,speaker?},limits:{memory_max,cpu_quota,tasks_max,runtime_max_sec,runtime_unbounded?,rest_at_limit?},profile?:{name,operations,reads}|null,fs_key?,pull_repos?}`
     → Response: `{state:"sandbox_ready",boot_key?}`; further transitions via journal.
@@ -7149,7 +7189,7 @@ PreToolUse / PostToolUse / UserPromptSubmit with pending pings (never `Stop`) �
 `{"hookSpecificOutput":{"hookEventName":<event>,"additionalContext":"agent.dfx.swiss notice: <n> new item(s) available (<kinds>). Use mcp__platform__get_notifications to see them."}}`;
 the first of these answers after a resume or restore carries the session notice once (`additionalContext` starting
 with `agent.dfx.swiss session notice: `, the sentence about what changed and the session facts the conversation does
-not know; what does not fit follows in the next of these answers, each a session notice of its own; a ping notice
+not know; what does not fit follows in the next of these answers, each a session notice of its own, and so do session rules that changed (ADR-3132); a ping notice
 follows after a blank line; KOR-33, 05-runner.md §§5.5, 8);
 all others → `{}`.
 

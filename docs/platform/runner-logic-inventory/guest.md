@@ -24,6 +24,7 @@
 - `src/agent_guest/harness.py` | GU-01, GU-03, GU-24
 - `src/agent_guest/hook_summary.py` | GU-26
 - `src/agent_guest/hooks.py` | GU-14, GU-19
+- `src/agent_guest/hublink.py` | none - signs in with the hub's single-use code and reports the VM's health at the period the hub names; the hub decides the link's state and its bounds (transport, crypto)
 - `src/agent_guest/journal.py` | GU-21
 - `src/agent_guest/limits.py` | GU-26
 - `src/agent_guest/mcp.py` | AG-01, AG-02, GU-07
@@ -49,6 +50,7 @@
 - `src/agent_guest/toolsready.py` | none - records a fact
 - `src/agent_guest/transcript.py` | AG-04, GU-26
 - `src/agent_guest/waiting.py` | GU-23
+- `src/agent_guest/rules_notice.py` | none - hands the rules of the start to a conversation that began under others, in parts
 - `src/agent_guest/sandbox/__init__.py` | none - empty file
 - `src/agent_guest/sandbox/landlock.py` | none - own kernel enforcement
 - `src/agent_guest/sandbox/probe.py` | none - self-test probe
@@ -66,6 +68,7 @@
 - `src/agent_guest/control_routes/health.py` | none - reports state
 - `src/agent_guest/control_routes/hook_summary.py` | GU-26
 - `src/agent_guest/control_routes/hooks.py` | GU-02, GU-03, GU-05
+- `src/agent_guest/control_routes/hub_link.py` | none - takes the runner's single-use code of the VM's link to the hub and hands it to the guest's own link; nothing is chosen
 - `src/agent_guest/control_routes/journal.py` | none - journal transport
 - `src/agent_guest/control_routes/journal_checkpoint.py` | AG-03
 - `src/agent_guest/control_routes/metrics.py` | none - reports metrics
@@ -174,15 +177,14 @@
 - risk: medium
 
 ### GU-03  Rights by profile name
-- where: `src/agent_guest/profiles.py` `disallowed_tools` (57), `writes_files` (45); `src/agent_guest/harness.py` `render` (274-277); `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (202)
+- where: `src/agent_guest/profiles.py` `disallowed_tools` (57), `writes_files` (45); `src/agent_guest/harness.py` `Audience.roles`; `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (202)
 - names: `agent_guest.profiles:NO_WEB_SEARCH`, `agent_guest.profiles:ORCHESTRATOR_WITHHELD`, `agent_guest.profiles:ORCHESTRATOR_READS`, `agent_guest.profiles:ORCHESTRATOR_LOOKUPS`, `agent_guest.profiles:ORCHESTRATOR_TOOLS`, `agent_guest.profiles:TOOL_TYPES`, `agent_guest.profiles:BROWSER_INPUT`, `agent_guest.profiles:_typed`, `agent_guest.profiles:FILE_WRITE_TOOLS`,
-  `agent_guest.profiles:disallowed_tools`, `agent_guest.profiles:writes_files`, `agent_guest.profiles:withheld`, `agent_guest.harness:ANALYSIS_PROFILE`, `agent_guest.harness:ANALYSIS_BRIEF`, `agent_guest.harness:ORCHESTRATOR_PROFILE`, `agent_guest.harness:ORCHESTRATOR_BRIEF`, `agent_guest.harness:TASK_ORCHESTRATOR_BRIEF_NAME`,
-  `agent_guest.harness:TASK_ORCHESTRATOR_BRIEF`
+  `agent_guest.profiles:disallowed_tools`, `agent_guest.profiles:writes_files`, `agent_guest.profiles:withheld`, `agent_guest.harness:ANALYSIS_PROFILE`, `agent_guest.harness:ORCHESTRATOR_PROFILE`, `agent_guest.harness:TASK_ORCHESTRATOR_BRIEF_NAME`
 - kind: policy-check, local-state
 - decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator` since ADR-912: no file tool that writes, no question tool, of the platform tools without a type only its five reads of tasks and its three operation tools), which tool name or prefix stands for which operation type or right (the contract's `tools` map,
-  with the right `browser.input` for the browser tools that act in a page, ADR-912), and which extra block the harness file gets.
+  with the right `browser.input` for the browser tools that act in a page, ADR-912), and which role rules the harness file gets.
   The orchestrator session of ADR-1012 is no longer recognised by name (second review of #1012, rule E-76): the hub sends `withheld_tools` (`Edit`, `NotebookEdit`, `Write`) and `brief` (`orchestrator_session`) with the profile (`contracts/common.json#/$defs/device_agent_profile`, filled from `agent_hub.profiles.model.APPLIED`), and the guest withholds the file tools that write
-  from a profile naming one (`withheld`, `writes_files`) and gives block 5b to a main session with the brief, whatever the profile's name.
+  from a profile naming one (`withheld`, `writes_files`) and gives the rules of the role `orchestrator` to a main session with the brief, whatever the profile's name.
   The runner sends both only to a guest with the change `ADR-1012-tools`; a guest with `ADR-1012-guest` still recognises `task_orchestrator` by its name, one before it withholds nothing (hub and runner still refuse every type outside the profile).
 - inputs: `profile.name`, `profile.operations`, `profile.withheld_tools` and `profile.brief` of the session start; `depth`.
 - hub knows today: the inputs (the profile); the module text says the guest is "the third of three checks (hub, runner, guest)", the hub's copy of the name-based rules was not located in this group.

@@ -1,0 +1,12 @@
+{
+  "rp_id": "agent.dfx.swiss",
+  "approval_passkeys": [],
+  "sign_in_passkeys": [
+    {
+      "credential_id": "c2lnbi1pbg",
+      "public_key": "BGxUh3Y4n6qLSdW59YPlB2BNbevFWOJuQSgW-I7cI2rgyu_I0sALHIRDavr0gYKBIzTi4-LUslTPoPPb4ZnN6eA",
+      "created_at": "2026-11-02T08:30:00.000Z"
+    }
+  ],
+  "sign_in_unusable": 0
+}
