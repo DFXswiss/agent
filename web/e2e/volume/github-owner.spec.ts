@@ -9,7 +9,9 @@ export const COVERS = [
   'route:/github/:owner/tests',
   'route:/github/:owner/endpoints',
   'route:/github/:owner/ignored',
+  'route:/github/:owner/ignored/repositories',
   'list:github-owner.entries',
+  'list:github-owner.ignored-repos',
 ];
 
 test('route:/github/:owner', async ({ volume }, info) => {
@@ -18,6 +20,16 @@ test('route:/github/:owner', async ({ volume }, info) => {
     path: '/github/DFXswiss',
     ready: (page) => page.getByTestId('github-owner.repo').first(),
     primary: (page) => page.getByTestId('github-owner.summary'),
+  });
+});
+
+test('route:/github/:owner/ignored/repositories', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/github/:owner/ignored/repositories',
+    path: '/github/DFXswiss/ignored/repositories',
+    ready: (page) => page.getByTestId('github-owner.ignored-repo').first(),
+    primary: (page) => page.getByTestId('github-owner.ignored-repos.back'),
+    also: ['list:github-owner.ignored-repos'],
   });
 });
 

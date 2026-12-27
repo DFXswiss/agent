@@ -62,6 +62,10 @@ export function entriesPath(owner: string, { page, org, repo, branch, state }: E
   return `${ownerPath(owner)}/${name}?${params.toString()}`;
 }
 
+/** The address of the list of every repository with how much it ignores, in the organization `org`. */
+export const ignoredReposPath = (owner: string, org: string): string =>
+  `${ownerPath(owner)}/ignored/repositories?${new URLSearchParams({ org }).toString()}`;
+
 /** A count in words, in the singular where the catalog has one (`<key>.one`). */
 export function useCount(): (key: string, count: number, one?: boolean) => string {
   const { t, locale } = useI18n();

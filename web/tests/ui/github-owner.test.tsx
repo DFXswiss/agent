@@ -58,6 +58,7 @@ describe('the overview', () => {
       '/github/:owner/tests',
       '/github/:owner/endpoints',
       '/github/:owner/ignored',
+      '/github/:owner/ignored/repositories',
     ]);
     for (const path of [PATH, `${PATH}/`, '/GitHub/Invented/tests']) expect(needsUnlock(path), path).toBe(true);
   });
@@ -187,6 +188,71 @@ describe('the overview', () => {
       expect(within(card).queryByTestId('github-owner.by-repo.state')).toBeNull();
       cleanup();
     }
+  });
+
+  describe('of more than ten repositories', () => {
+    const many = (count: number) =>
+      page({
+        ignored_by_repo: Array.from({ length: count }, (_, at) =>
+          ignoredRow({ repo: `invented/repo-${at}`, tests: cell({ count: count - at }) }),
+        ),
+        totals: { repos: count, pulls: 0, ignored: 0, tests_red: 0, tests_due: 0, times_due: 0, times_slow: 0 },
+      });
+    const LIST = `${PATH}/ignored/repositories`;
+    const listed = () => screen.queryAllByTestId('github-owner.by-repo.repo').map((link) => link.textContent);
+
+    it('shows ten in the table with a link to the list of all, and no link for ten', async () => {
+      const t = await world(many(12));
+      mount(t, SCREEN, PATH);
+      const table = await screen.findAllByTestId('github-owner.by-repo.table.row');
+      expect(table).toHaveLength(10);
+      expect(table[9]).toHaveTextContent('repo-9');
+      const all = screen.getByTestId('github-owner.by-repo.all.show-all');
+      expect(all).toHaveAttribute('data-total', '12');
+      expect(all).toHaveAttribute('href', `${LIST}?org=${t.org}`);
+      cleanup();
+      mount(await world(many(10)), SCREEN, PATH);
+      expect(await screen.findAllByTestId('github-owner.by-repo.table.row')).toHaveLength(10);
+      expect(screen.queryByTestId('github-owner.by-repo.all.show-all')).toBeNull();
+    });
+
+    it('lists every one on its page in the order of the hub, with its numbers and a search', async () => {
+      const t = await world(many(12));
+      mount(t, SCREEN, `${LIST}?org=${t.org}`);
+      expect(screen.getByTestId('github-owner.loading')).toBeInTheDocument();
+      expect(await screen.findAllByTestId('github-owner.ignored-repo')).toHaveLength(12);
+      expect(listed()).toEqual(Array.from({ length: 12 }, (_, at) => `repo-${at}`));
+      expect(screen.getByTestId('github-owner.ignored-repos.back')).toHaveAttribute('href', PATH);
+      expect(screen.getByRole('link', { name: '12 ignored tests of repo-0' })).toHaveAttribute(
+        'href',
+        `${PATH}/tests?state=skipped&repo=repo-0&org=${t.org}`,
+      );
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'repo-11' } });
+      await waitFor(() => expect(listed()).toEqual(['repo-11']));
+    });
+
+    it('says a failed read and reads again, and shows no list for an unknown owner', async () => {
+      const t = await world();
+      let failing = true;
+      t.client.on(`GET /v1/orgs/${t.org}/github/invented`, () => {
+        if (failing) throw new HubError('unavailable', 503);
+        return many(11);
+      });
+      mount(t, SCREEN, LIST);
+      expect(await screen.findByTestId('github-owner.failed')).toHaveAttribute('data-org', t.org);
+      expect(listed()).toEqual([]);
+      failing = false;
+      fireEvent.click(screen.getByTestId('github-owner.retry'));
+      await waitFor(() => expect(listed()).toHaveLength(11));
+      expect(screen.queryByTestId('github-owner.failed')).toBeNull();
+      cleanup();
+      const other = await world();
+      other.client.on(`GET /v1/orgs/${other.org}/github/invented`, () => {
+        throw new HubError('not_found', 404);
+      });
+      mount(other, SCREEN, LIST);
+      expect(await screen.findByTestId('github-owner.none')).toBeInTheDocument();
+    });
   });
 
   it('says why a number of the table is not the newest, and never a zero where nothing is kept or known', async () => {
