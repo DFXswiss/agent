@@ -1141,7 +1141,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: user (rows of readable workgroups only)
   - Request → Response: `?before=&limit=` → `{items:[{task:task_row,attention:attention_row}],next_before,total}`: the tasks that wait for the caller (`needs_decision/assigned` with the caller as `ref_id`) across every organization of the caller, `total` their number whatever the page;
     first the most urgent (`urgent`, `high`, `normal`, `low`), within an urgency the longest waiting; `limit` default 50, max 100; read log `read.me.open_steps`.
-    A step a session recorded with `person.request` (§9) stays in the list until its task is closed, whatever its status
+    A step a session recorded with `person.request` (§9) stays in the list until its task is closed, whatever its status and also while an agent works on it
 - Endpoint: `GET /v1/orgs/{org}/people/agents`
   - Right: org:member (open tasks of readable workgroups only)
   - Request → Response: `?after=&limit=` (KOR-52, ADR-095 §5) → `{people:[{owner_id,agents,needs_decision,blocked,working,subagents_active}],next_after}`: per responsible person (task owner) the number of open main agents (tasks not `closed`), of those waiting for a decision, stuck and running (attention category) and the active subagents;
@@ -6010,10 +6010,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `central_images` is on, else no route (`404`)
   - Request → Response: no query → `{images, builds, stores}` ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8, `contracts/changes/ML-05.md`).
     `images` are the current and previous image of each kind with their `address` and SHA-256 and, of the 16 newest retired ones, those the device may delete (none a queued start, a start ended since its launcher report or a live build on it still needs), without address, all from one read.
-    `builds` are the live builds placed on the calling device (at most 8), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
+    `builds` are the live builds placed on the calling device (at most 256), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
     A build that has not started is among them only while the device announces `vm.image_build` and its runner meets the minimum runner version; otherwise the job places it anew, while a started build stays named and runs on.
-    `stores` are the builds whose image the calling central executor keeps (at most 8, each with its attempt), only while that executor serves images.
-    The placement gives no device and no executor more than 8 live builds, so both lists name every assignment the device may carry out; a build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).
+    `stores` are the builds whose image the calling central executor keeps (at most 256, each with its attempt), only while that executor serves images.
+    A device gets builds as long as its CPU, RAM and disk hold them and holds at most 250 work VMs, and an executor gets no more than 256 live builds, so both lists name every assignment.
+    A build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).
     A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
     An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a usable channel reported, by the four conditions of `agent_hub.images.store.usable_channel` listed in `contracts/changes/ML-05.md`), else null.
     The images of a kind rank by the order of their builds, not by when they were published, and a kind has at most two images that are not retired.
