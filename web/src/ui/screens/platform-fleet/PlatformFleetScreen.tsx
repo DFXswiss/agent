@@ -544,11 +544,13 @@ function Tile(props: {
   /** null or absent: no line (FLEET-ASSIGNMENT: `hints` gives null when the hub sent none of its parts). */
   readonly hint?: string | null;
   readonly tone?: Tone;
+  /** From `lg` the tile takes two columns of the row, for a long line below its figure. */
+  readonly wide?: boolean;
 }) {
   const units = useUnits();
   const tone = props.tone ?? 'neutral';
   return (
-    <div className={TILE} data-testid={`platform-fleet.tile.${props.id}`}>
+    <div className={props.wide ? `${TILE} lg:col-span-2` : TILE} data-testid={`platform-fleet.tile.${props.id}`}>
       <span className="min-w-0 text-xs leading-4 text-gray-600">{props.label}</span>
       <span
         className={`justify-self-end text-xl font-bold tabular-nums tracking-tight md:justify-self-start md:self-end md:text-[32px] md:leading-none ${TONE_TEXT[tone]}`}
@@ -732,6 +734,9 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             id="active"
             label={t('platform-fleet.figure.active')}
             value={counts.activeSessions}
+            // the work and what waits stand below the figure: in one column that line had six rows and made every tile,
+            // and so the page, higher than ADR-796 C2 allows
+            wide={work !== null}
             hint={hints(
               counts.activeVms === null
                 ? null

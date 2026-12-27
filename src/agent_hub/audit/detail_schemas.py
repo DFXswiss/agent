@@ -5733,7 +5733,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "reason": [
                 {
                     "type": "string",
-                    "enum": ["client_left", "device_left", "record_invalid", "record_too_large", "expired"],
+                    "enum": [
+                        "client_left",
+                        "device_left",
+                        "record_invalid",
+                        "record_too_large",
+                        "expired",
+                        "key_ended",
+                    ],
                 }
             ],
             "seconds": [{"type": "integer", "minimum": 0}],
