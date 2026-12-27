@@ -249,7 +249,7 @@ class FakeGitHub:
         self.files = files or {}
         self.repo = repo if repo is not None else {"default_branch": "main"}
         self.calls: list[str] = []
-        self.cache_key, self.cache = "key", ResponseCache()
+        self.cache_key, self.cache = "rule", ResponseCache()  # what the device keeps of missing files (`absent`)
 
     async def request(self, method: str, path: str, **_: Any) -> Answer:
         self.calls.append(path)

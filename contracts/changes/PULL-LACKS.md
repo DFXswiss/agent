@@ -20,6 +20,9 @@ Producer: the hub; consumers: the web client and the agent tool.
 
 No name of a repository, number or person is in a record: the reason is a code.
 
+Which case gives which reason says rule 6a of ADR-076.
+It was completed on 2026-12-26 without a change of a schema: a pull request that only a person can merge is `merge`, a failed judgement of the migrations is `pull_checks_red`, and a pull request outside the core repositories is read from its review records.
+
 ## Fixtures
 
 - `api/orgs-attention.response/valid/agent-states.json` holds a record `done/pull_review_missing`.

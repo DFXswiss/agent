@@ -1,0 +1,46 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["credential_id", "uuid"],
+    ["org_id", "uuid"],
+    ["minute", "smallint"],
+    ["day", "date"],
+    ["h0", "bigint"],
+    ["h1", "bigint"],
+    ["h2", "bigint"],
+    ["h3", "bigint"],
+    ["h4", "bigint"],
+    ["h5", "bigint"],
+    ["h6", "bigint"],
+    ["h7", "bigint"],
+    ["h8", "bigint"],
+    ["h9", "bigint"],
+    ["h10", "bigint"],
+    ["h11", "bigint"],
+    ["h12", "bigint"],
+    ["h13", "bigint"],
+    ["h14", "bigint"],
+    ["h15", "bigint"],
+    ["h16", "bigint"],
+    ["h17", "bigint"],
+    ["h18", "bigint"],
+    ["h19", "bigint"],
+    ["h20", "bigint"],
+    ["h21", "bigint"],
+    ["h22", "bigint"],
+    ["h23", "bigint"]
+  ],
+  "primary_key": ["user_id", "minute", "day", "credential_id", "org_id"],
+  "indexes": [
+    "(credential_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the sums of subscription_usage per person, subscription, organization and day (ADR-2880, migration 20261226115432_usage_day)"
+    ],
+    "indexes": [
+      "the deletion of a record (migration 20261226115432_usage_day)"
+    ]
+  }
+}

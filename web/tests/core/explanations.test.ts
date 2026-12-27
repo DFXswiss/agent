@@ -3,7 +3,8 @@
 // catalogs in German and in English and every place of `src/` that shows one (`explanations/scan.ts`). A text that may
 // explain something and is visible anywhere needs an entry in the data file of its area
 // (`explanations/<area>.json`) that names why it is visible (`KINDS` in `explanations/judge.ts`); `open` stands for an
-// explanation that still has to go, and the number of these only goes down.
+// explanation that still has to go. Each file states the exact number of these, so a change of it stands in the diff.
+// The guard does not know the number before: that it never rises is for the review to refuse.
 //
 // To empty a file: move the text into `<Info>` or delete it, then remove its entry and lower `open`. An entry whose
 // text is gone, is short or is only behind the symbol fails, so a file never names more than the client shows.
@@ -164,6 +165,14 @@ describe('hiddenKeys', () => {
       `function Hint({ text, said = text }) { return <><Info>{text}</Info><p>{said}</p></>; }
        const A = () => <Hint text={t('a.one')} />;`,
     ],
+    [
+      'in a field "key" of a row',
+      `const ROWS = [{ key: 'a.one' }]; const A = () => <><Info>{t('a.one')}</Info>{ROWS.map((row) => t(row.key))}</>;`,
+    ],
+    [
+      'in a field "id" of a row',
+      `const ROWS = [{ id: 'a.one' }]; const A = () => <><Info>{t('a.one')}</Info>{ROWS.map((row) => t(row.id))}</>;`,
+    ],
     ['nowhere in the client', `const A = () => null;`],
   ])('takes a text for visible that stands %s', (_, text) => {
     expect(hiddenOf(text)).toEqual([]);
@@ -198,6 +207,20 @@ describe('hiddenKeys', () => {
     expect(hiddenOf(later, inside('WHY'), outside('WHY'))).toEqual([]);
   });
 
+  it('follows a constant and a function into the files that import the whole file', () => {
+    const WHY = `export const WHY = 'a.one';`;
+    const why = `export function why() { return t('a.one'); }`;
+    const inside = (name: string) => `import * as said from './0'; const A = () => <Info>{t(said.${name})}</Info>;`;
+    const outside = (name: string) => `import * as all from './0'; const B = () => <p>{t(all.${name})}</p>;`;
+    for (const [file, name] of [
+      [WHY, 'WHY'],
+      [why, 'why'],
+    ] as const) {
+      expect(hiddenOf(file, inside(name))).toEqual(['a.one']);
+      expect(hiddenOf(file, inside(name), outside(name))).toEqual([]);
+    }
+  });
+
   it('follows a key that is put together', () => {
     expect(hiddenOf('const A = () => <Info>{t(`a.kind.${x}`)}</Info>;')).toEqual(['a.kind.x', 'a.kind.y']);
     expect(hiddenOf(`const A = () => <Info>{t('a.kind.' + x)}</Info>;`)).toEqual(['a.kind.x', 'a.kind.y']);
@@ -210,9 +233,9 @@ describe('hiddenKeys', () => {
     expect(hiddenOf(written, 'const B = () => <p>{t(`a.kind.${y}`)}</p>;')).toEqual([]);
   });
 
-  it('leaves out what is no text: a test id, a key of a row, a form without a word', () => {
+  it('leaves out what is no text: a test id, the attributes key and id, a form without a word', () => {
     const inside = `const A = () => <Info testId="a.one">{t('a.one')}</Info>;`;
-    expect(hiddenOf(inside, `const B = () => <p key="a.one" data-testid="a.one" />;`)).toEqual(['a.one']);
+    expect(hiddenOf(inside, `const B = () => <p key="a.one" id="a.one" data-testid="a.one" />;`)).toEqual(['a.one']);
     expect(hiddenOf(inside, `const testId = 'a.one'; const C = { testId: 'a.one' };`)).toEqual(['a.one']);
     expect(hiddenOf(inside, 'const D = () => <p>{t(`${x}.${y}`)}</p>;')).toEqual(['a.one']);
   });
@@ -283,7 +306,7 @@ describe('problems', () => {
     ]);
   });
 
-  it('keeps the number of open texts exact, so it only goes down', () => {
+  it('keeps the number of open texts exact, so a change of it stands in the file', () => {
     const open = (count: number) => area({ open: count, texts: { 'a.one': 'open', 'a.two': 'open' } });
     expect(of({ x: open(2) }, ['a.one', 'a.two'])).toEqual([]);
     expect(of({ x: open(1) }, ['a.one', 'a.two'])).toEqual([
