@@ -29,7 +29,6 @@ from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
-from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import program_renewal, renewal
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
@@ -689,7 +688,6 @@ def test_a_further_record_is_renewed_by_its_id_only_towards_a_hub_that_takes_it(
     run_org(store_dsn, body)
 
 
-@dataclass(frozen=True)
 def test_a_refused_record_is_renewed_by_its_id_before_it_is_due(store_dsn: str) -> None:
     """`renew_refused` (a `401` of the usage endpoint): the primary and a further record alike, also before the login
     is due; a pending renewal is written instead of a second one, and a failure waits as every other."""
@@ -699,7 +697,7 @@ def test_a_refused_record_is_renewed_by_its_id_before_it_is_due(store_dsn: str) 
         first = hub.add(org_login("a", far), owner=ORG_A, kind=KIND, primary=True)
         second = hub.add(org_login("b", far), owner=ORG_A, kind=KIND)
         assert await subscriptions.sync_owner(env.context, ORG_A, KIND)
-        async with store_session(env.context.pool) as conn:
+        async with env.pool.connection() as conn:
             held = {item.id: item for item in await subscriptions.cached_of(conn, ORG_A, KIND)}
         found = renewer(env, endpoint)
         await found.tick(desired(ORG_A, api=program_records.API), NOW)
@@ -710,7 +708,7 @@ def test_a_refused_record_is_renewed_by_its_id_before_it_is_due(store_dsn: str) 
             assert await org_token(env, record_id) == f"new-{record_id}"
         assert len(endpoint.seen) == 2
         # the hub does not take the write: the row stays, and the next try writes it without asking the provider
-        async with store_session(env.context.pool) as conn:
+        async with env.pool.connection() as conn:
             held = {item.id: item for item in await subscriptions.cached_of(conn, ORG_A, KIND)}
         endpoint.answers.append(tokens("newer"))
         hub.put_refusals.append((503, {"error": "unavailable"}))
@@ -723,6 +721,7 @@ def test_a_refused_record_is_renewed_by_its_id_before_it_is_due(store_dsn: str) 
     run_org(store_dsn, body)
 
 
+@dataclass(frozen=True)
 class Due:
     """One record due for renewal, as the tests of its pending row need it."""
 

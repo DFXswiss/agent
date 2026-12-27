@@ -13,9 +13,10 @@ connection that has not ended). An organization that owns subscriptions (ADR-189
 those that hold its credential key now (`eligibility.ORG_KEY_HOLDER`: its active devices assigned to one of its
 workgroups with a wrap of the key's current epoch); its key is never sealed for the platform key, so a central executor
 measures it only while it is one of these devices. Of these,
-the device with the smallest ID polls. The answer is computed on every read, so the duty moves to the next device as
-soon as the polling device's heartbeat is older than the online window, and back when it returns; a device that is not
-online itself polls for nobody. `poll_owners(connection, device, now, window)` gives the owners of one device, sorted.
+the device with the newest runner polls, among equals the one with the smallest ID (below). The answer is computed on
+every read, so the duty moves to the next device as soon as the polling device's heartbeat is older than the online
+window, and back when it returns; a device that is not online itself polls for nobody. `poll_owners(connection, device,
+now, window)` gives the owners of one device, sorted.
 
 **Among central executors only** (rule E-62, ADR-538 section 2 and section 7 step P2; ADR-090 section 4): `central`
 names the central executors that take the measurement (`agent_hub.central.store.measuring`: named in a valid central
@@ -37,12 +38,12 @@ every subscription of the owner, of the first and of the second program (`quota.
 has an election, a candidate or a refusal of its own; without an eligible central executor both share the election
 among the online devices and leave it together (KONZEPT part D, "E-95").
 
-**A runner that reads only the first program** (a release before `quota.program`,
-`agent_hub.device.features.PROGRAM_QUOTA`): it would leave the owner's second program unread as long as it held the
-duty. So without an eligible central executor the online devices whose runner announced the token go before the others,
-for every owner alike; an older one is elected only while no online device of the owner announced it, and the duty
-leaves it as soon as one does. Among central executors nothing changes: each reads both programs since the reading
-exists.
+**The newest runner first**: without an eligible central executor the online device with the newest runner
+(`hub.device.runner_version`, an unknown version last) polls, among equals the one with the smallest ID, for every owner
+alike. A runner from before the release that reads both programs outside a central executor reads the first one alone
+and would leave the owner's second program unread for as long as it held the duty; its version is lower than that of
+every runner that reads both, so it holds the duty only while no online device of the owner has such a runner. Among
+central executors the smallest ID decides alone: each reads both programs since the reading exists.
 """
 
 from __future__ import annotations
@@ -57,7 +58,6 @@ import psycopg
 from agent_hub.credentials.eligibility import ORG_KEY_HOLDER
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
-from agent_hub.device.features import PROGRAM_QUOTA
 from agent_hub.features import MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
@@ -84,7 +84,7 @@ _ONLINE = (
 )
 _USER_ELIGIBLE = (
     "SELECT a.user_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
-    " d.device_id = ANY(%(central)s::uuid[]) AS central, dv.features @> ARRAY[%(reads)s::text] AS reads,"
+    " d.device_id = ANY(%(central)s::uuid[]) AS central, dv.runner_version,"
     + _ONLINE.format(device="d.device_id")
     + " FROM hub.wg_device d"
     " JOIN hub.wg w ON w.id = d.wg_id"
@@ -102,13 +102,13 @@ _ORG_ELIGIBLE = (
     # devices assigned to one of its workgroups with a wrap of its current epoch; no organization's key is sealed for
     # the platform key, so a central executor measures an organization only while it is one of these devices
     "SELECT DISTINCT w.org_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
-    " d.device_id = ANY(%(central)s::uuid[]) AS central, dv.features @> ARRAY[%(reads)s::text] AS reads,"
+    " d.device_id = ANY(%(central)s::uuid[]) AS central, dv.runner_version,"
     + _ONLINE.format(device="d.device_id")
     + ORG_KEY_HOLDER
     + " AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = w.org_id AND c.kind = ANY(%(kinds)s::text[]))"
 )
 _ELIGIBLE_OWNERS = (
-    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.reads, x.online FROM ("
+    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.runner_version, x.online FROM ("
     + _USER_ELIGIBLE
     + " UNION "
     + _ORG_ELIGIBLE
@@ -140,14 +140,13 @@ every device, and not at all without one (ADR-1191: the election over every owne
 took up to 22 ms of `GET /v1/device/state` on one core); the answer is the same."""
 OWNERS = "x.owner_id = ANY(%(owners)s::uuid[])"
 # Per owner: with an eligible central executor only the online central executors are candidates, without one every
-# online eligible device, those whose runner reads both programs before the others; the candidate with the smallest ID
-# polls.
+# online eligible device, the newest runner first; of the candidates left the one with the smallest ID polls.
 _POLL = (
     "SELECT e.owner_id FROM ({eligible}) e GROUP BY e.owner_id"
     " HAVING CASE WHEN bool_or(e.central)"
     " THEN min(e.device_id::text) FILTER (WHERE e.online AND e.central)"
-    " ELSE COALESCE(min(e.device_id::text) FILTER (WHERE e.online AND e.reads),"
-    " min(e.device_id::text) FILTER (WHERE e.online)) END = %(device)s ORDER BY e.owner_id"
+    " ELSE (array_agg(e.device_id::text ORDER BY e.runner_version DESC NULLS LAST, e.device_id::text)"
+    " FILTER (WHERE e.online))[1] END = %(device)s ORDER BY e.owner_id"
 )
 _POLL_OWNERS = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=OWNERS))
 _POLL_OWNER = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=ONE_OWNER))
@@ -166,7 +165,6 @@ def _params(
         "since": now - timedelta(seconds=window),
         "owner": None if owner is None else str(owner),
         "central": sorted({str(UUID(str(item))) for item in central}),
-        "reads": PROGRAM_QUOTA,
     }
 
 

@@ -157,9 +157,6 @@ every hint as before.
 `loki.pending` (ADR-1191, ADR-775): the runner takes the answer `pending` of `POST /v1/device/loki/query` and asks again
 (`LOKI_PENDING`); the hub answers it only to such a device, and the request of a device without it waits for the log
 store as before.
-
-`quota.program` (ADR-1027 section 2): the runner reads the quota of the second program's subscriptions on every device
-the hub elects (`PROGRAM_QUOTA`); the election puts such a device before one that reads the first program alone.
 """
 
 from __future__ import annotations
@@ -340,10 +337,6 @@ LOKI_PENDING = "loki.pending"
 body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request
 (`agent_hub.loki.pending`). An older runner ends the operation at that answer, so its request waits for the log
 store."""
-PROGRAM_QUOTA = "quota.program"
-"""The runner reads the quota of an owner's subscriptions of both programs wherever the hub names it in
-`quota_poll_owners`, not only on a central executor. `agent_hub.usage.polling` elects it before an online device of the
-owner whose older runner would leave the second program unread."""
 MAX_FEATURES = 60
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
@@ -412,11 +405,7 @@ hint. A hub of 52 and one of 48 cut one more token each (`tests/platform/hub/dev
 
 Since `ci.measuring` (ADR-2852) a device with a CI area announces one more, so the largest valid announcement is 58
 tokens and 60 still leaves room for two. A hub of 56, 52 or 48 cuts one more token each, `vnc`, `terminal` and
-`subscriptions`, only of a fully configured central executor, which hosts no such VM.
-
-Since `quota.program` (ADR-1027) `agent_runner.sync.ws.FEATURES` holds 42, so the largest valid announcement is 59
-tokens and 60 still leaves room for one. The token stays; a hub of 56, 52 or 48 cuts one more token each, `vm.cpus`,
-`telegram` and `subagent.retry`, only of a fully configured central executor."""
+`subscriptions`, only of a fully configured central executor, which hosts no such VM."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

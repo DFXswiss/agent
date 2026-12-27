@@ -11,9 +11,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.device.features import PROGRAM_QUOTA
 from agent_hub.usage import polling
-from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.usage.support import PROGRAMS, Meter, window
 
 FORMER = polling._POLL.format(eligible=polling._ELIGIBLE_OWNERS.format(owner="%(owner)s::uuid IS NULL"))
@@ -40,9 +38,9 @@ def test_the_election_of_the_candidate_owners_is_the_election_of_every_owner(met
     for owner in (scene.writer, scene.reader, scene.stranger):
         meter.login(owner, kind)
     _both(meter, [])
-    meter.execute("UPDATE hub.device SET features = %s WHERE id = %s", [PROGRAM_QUOTA], meter.high.id)
-    _both(meter, [])  # only the high device's runner reads both programs
-    meter.execute("UPDATE hub.device SET features = '{}'")
+    _runners(meter, 20, 21)
+    _both(meter, [])  # the high device has the newer runner
+    _runners(meter, 20, 20)
     _both(meter, [meter.high.id])  # a central executor takes the measurement
     _both(meter, [meter.low.id, meter.high.id])
     meter.desk.online(meter.low, seen=meter.hub.clock() - timedelta(seconds=30))  # the low device went offline
@@ -63,23 +61,17 @@ def test_a_device_without_a_candidate_owner_runs_no_election(meter: Meter) -> No
         assert polling.poll_owners(connection, meter.low.id, now, 30) == []
 
 
-def _reads_both(meter: Meter, *devices: Actor) -> None:
-    """Exactly the runners of `devices` read both programs (`quota.program`); the others are of an older release."""
-    named = [device.id for device in devices]
-    meter.execute(
-        "UPDATE hub.device SET features = CASE WHEN id = ANY(%s::uuid[]) THEN %s::text[] ELSE '{}' END",
-        named,
-        [PROGRAM_QUOTA],
-    )
+def _runners(meter: Meter, low: int | None, high: int | None) -> None:
+    """The runner versions of the two devices, None for a runner that names none."""
+    for device, version in ((meter.low, low), (meter.high, high)):
+        meter.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, device.id)
 
 
 @pytest.mark.parametrize(("kind", "family"), PROGRAMS)
-def test_a_runner_that_reads_both_programs_is_elected_before_an_older_one(
-    meter: Meter, kind: str, family: str | None
-) -> None:
+def test_the_newest_runner_is_elected_before_an_older_one(meter: Meter, kind: str, family: str | None) -> None:
     """An older runner reads the first program alone: it would leave the second one unread for as long as it held the
-    duty, so it holds it only while no online device of the owner reads both - by one election for either program, whose
-    device alone may report. A central executor stays first, whatever its runner announced."""
+    duty, so it holds it only while no online device of the owner has a newer one - by one election for either program,
+    whose device alone may report. A central executor stays first, whatever its version."""
     writer = meter.scene.writer
     meter.login(writer, kind)
 
@@ -92,18 +84,16 @@ def test_a_runner_that_reads_both_programs_is_elected_before_an_older_one(
                 if polling.polls_for(connection, device.id, writer.id, now, 30, central=central)
             ]
 
-    _reads_both(meter)
-    assert elected([]) == [meter.low.id]  # both older: the smallest ID keeps the duty until one is updated
-    _reads_both(meter, meter.high)
-    assert elected([]) == [meter.high.id]
-    assert meter.quota(writer.id, window("five_hour", 10), device=meter.low, family=family) == ("rejected", "forbidden")
-    _reads_both(meter, meter.high)  # a push announces the features of the test's client
+    for low, high, first in ((20, 20, meter.low), (None, None, meter.low), (21, 20, meter.low), (20, None, meter.low)):
+        _runners(meter, low, high)
+        assert elected([]) == [first.id], (low, high)
+    for low, high in ((20, 21), (None, 20)):
+        _runners(meter, low, high)
+        assert elected([]) == [meter.high.id], (low, high)
+        assert elected([meter.low.id]) == [meter.low.id]
+    refused = ("rejected", "forbidden")
+    assert meter.quota(writer.id, window("five_hour", 10), device=meter.low, family=family) == refused
     assert meter.quota(writer.id, window("five_hour", 10), device=meter.high, family=family) == ("ok", None)
-    _reads_both(meter, meter.high)
-    assert elected([meter.low.id]) == [meter.low.id]
-    _reads_both(meter, meter.low, meter.high)
+    meter.desk.offline(meter.high)  # the newer runner is offline: the older one measures what it can
     assert elected([]) == [meter.low.id]
-    meter.desk.offline(meter.low)
-    assert elected([]) == [meter.high.id]
-    _reads_both(meter, meter.low)  # the only device that reads both is offline: the older one measures what it can
-    assert elected([]) == [meter.high.id]
+    assert meter.quota(writer.id, window("five_hour", 20), device=meter.low, family=family) == ("ok", None)

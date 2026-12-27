@@ -62,11 +62,9 @@ ANNOUNCED = (
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
-    "quota.program",
 )
 """What every device announces before its GitHub ways, in the order of `agent_runner.sync.ws.FEATURES` (`run.placed`,
-`ready.hub`, `review.ended`, `wait.self_pull`, `mac.refusal`, `loki.pending` and `quota.program` as that list names
-them;
+`ready.hub`, `review.ended`, `wait.self_pull`, `mac.refusal` and `loki.pending` as that list names them;
 `model.program_records`: ADR-1882; `github.release_review`: ADR-1821 section 7;
 `wait.self_pull`: ADR-1191;
 `github.app`: ADR-681; `terminal`, `terminal.files`: ADR-544;

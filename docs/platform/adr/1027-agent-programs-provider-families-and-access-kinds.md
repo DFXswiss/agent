@@ -660,8 +660,9 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    runs it, the renewal of the subscription token), never a path of their own.
    The quota of the subscription login is read on the first program's path (`quota.program_quota`, 05-runner.md §10.6): one election names the device that measures and renews every subscription of an owner, and one rule takes its reports (`agent_hub.usage.polling.polls_for`).
    With an eligible central executor only central executors are candidates ([KONZEPT E-95](../KONZEPT.md#e-95)); without one the owner's online devices that already hold the owner's key are, for both programs alike.
-   That second case is the open gap of KONZEPT part D, which both programs share and leave together; no device gets a key or a right for it that it does not hold for the first program.
-   A runner that reads only the first program does not announce `quota.program`: the hub elects it only while no online device of the owner reads both, so the second program is unread at most until one runner of the owner is updated.
+   That second case is the open gap of [KONZEPT part D](../KONZEPT.md#d-offen), which both programs share and leave together; no device gets a key or a right for it that it does not hold for the first program.
+   Among those devices the hub elects the one with the newest runner, among equals the one with the smallest ID.
+   A runner from before this reading reads the first program alone and has a lower version, so the second program is unread at most until one runner of the owner is updated.
    *Amended 2026-12-27:* this replaces the rule of 2026-12-22 that only a central executor reads the second program's quota.
    Reason: both programs are treated the same everywhere, and condition 4 of decision A below bounds what a runner device does beyond the first program's path, which this reading does not leave.
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
