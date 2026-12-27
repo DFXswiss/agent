@@ -10,8 +10,8 @@ request, whatever the branch held.
 
 The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the
 branch. Every step reads before it writes, so a pass that broke off is taken up by the next one: a commit without its
-branch is unreachable, a branch whose verified head has the wanted files already gets no second commit, and a branch
-without its pull request gets it.
+branch is unreachable, a branch whose head is the commit this run would write gets no second one, and a branch without
+its pull request gets it.
 """
 
 from __future__ import annotations
@@ -93,10 +93,13 @@ class Repository:
         found = self._ask("head", "GET", f"git/ref/heads/{branch}", missing=True)
         return None if found is None else str(found["object"]["sha"])
 
-    def _holds(self, commit: str, tree: str) -> bool:
-        """Whether the commit has these files and GitHub verified it."""
+    def _written(self, commit: str, tree: str, base: str, message: str) -> bool:
+        """Whether an earlier pass wrote this commit: these files on this head of develop with the message of the run,
+        and GitHub verified it. The same files in a commit of somebody else prove nothing."""
         found = self._ask("commit", "GET", f"git/commits/{commit}")
-        return found["tree"]["sha"] == tree and _verified(found)
+        parents = [parent["sha"] for parent in found["parents"]]
+        same = found["tree"]["sha"] == tree and parents[-1:] == [base] and found["message"].strip() == message.strip()
+        return same and _verified(found)
 
     def _list(self, path: str, ref: str) -> tuple[str, bool]:
         """The text of the list and whether it has the folder of its entries (ADR-3245): the directory both are in
@@ -144,7 +147,7 @@ class Repository:
 
     def _commit(self, standing: Standing, tree: str, message: str) -> str:
         """The commit with these files at the head of the branch, written unless it stands there."""
-        if standing.branch is not None and self._holds(standing.branch, tree):
+        if standing.branch is not None and self._written(standing.branch, tree, standing.base, message):
             return standing.branch
         parents = [standing.base] if standing.branch is None else [standing.branch, standing.base]
         body = {"message": message, "tree": tree, "parents": parents}
