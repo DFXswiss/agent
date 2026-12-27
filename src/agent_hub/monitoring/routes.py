@@ -77,10 +77,13 @@ def _runner_usage(
         return capacity.runner_usage(connection, org_id, user, window, now, page=page)
 
 
-def _overview(context: HubContext, user: UUID, org: UUID, page: paging.Window | None) -> dict[str, Any]:
+def _overview(context: HubContext, user: UUID, org: UUID, part: read.Part | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        if page is not None:
-            return read.unassigned(connection, org, user, context.clock(), page)
+        if part is not None and part.name == read.UNASSIGNED:
+            return read.unassigned(connection, org, user, context.clock(), part.page)
+        if part is not None:
+            of = read.of_device if part.name == read.DEVICE_PART else read.of_vm
+            return of(connection, org, user, context.clock(), part)
         return read.overview(connection, org, user, context.clock(), context.config.device_online_seconds)
 
 
@@ -106,14 +109,16 @@ async def get_overview(
     *,
     org: str | None = None,
     part: str | None = None,
+    device: str | None = None,
+    vm: str | None = None,
     before: str | None = None,
     limit: str | None = None,
 ) -> dict[str, Any]:
     if org is None:
         raise HubError("request_invalid", detail={"pointers": ["/org"]})
     user = cast(UUID, principal.principal_id)
-    page = read.parse_part(part, _before(before), _limit(limit))
-    return await asyncio.to_thread(_overview, context, user, path_id(org), page)
+    wanted = read.parse_part(part, _before(before), _limit(limit), device=device, vm=vm)
+    return await asyncio.to_thread(_overview, context, user, path_id(org), wanted)
 
 
 @router.get(

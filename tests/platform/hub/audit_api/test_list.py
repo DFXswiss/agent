@@ -838,12 +838,19 @@ def test_a_page_of_a_task_names_its_total(watch: Watch, monkeypatch: pytest.Monk
         assert of_task(watch, who, task, limit="2", before=encode_before(found[-1])) == ([], 3)
         assert of_task(watch, who, task, limit="2", wg=shown) == (found[:2], 3)
     assert of_task(watch, watch.admin, new_id(), limit="2") == ([], 0)
-    assert of_task(watch, watch.admin, task, limit="2", action="operation.accepted") == (found[:2], None)
+    closed = add(watch, "task.close", watch.admin, wg=shown, task=task)
+    for action in ("operation.accepted", "operation"):  # one action, a dotted group
+        assert of_task(watch, watch.admin, task, limit="2", action=action) == (found[:2], 3)
+        assert of_task(watch, watch.member, task, limit="2", action=action, wg=shown) == (found[:2], 3)
+    assert of_task(watch, watch.admin, task, limit="2", action="task.close") == ([closed], 1)
+    assert of_task(watch, watch.admin, task, limit="2", action="session") == ([], 0)
+    assert of_task(watch, watch.admin, task, limit="2", action="operation", actor=watch.admin.id)[1] is None
+    found = [closed, *found]
     ended = {"to": format_time(watch.now() - timedelta(days=1))}
     assert of_task(watch, watch.admin, task, limit="2", **ended) == ([], 0)
     hidden = add(watch, "operation.accepted", watch.admin, wg=watch.hidden, task=task)
     assert of_task(watch, watch.member, task, limit="9") == (found, None)
-    assert of_task(watch, watch.admin, task, limit="9") == ([hidden, *found], 4)
+    assert of_task(watch, watch.admin, task, limit="9") == ([hidden, *found], 5)
     monkeypatch.setattr("agent_hub.audit.query.HISTORY_SCAN", 3)
     assert of_task(watch, watch.admin, task, limit="1") == ([hidden], None)
     monkeypatch.setattr("agent_hub.audit.query.HISTORY_MAX", 2)

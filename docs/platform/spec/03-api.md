@@ -4138,6 +4138,8 @@ Follow-up requests
     `context_share` is the share of the context window the session's newest request used (null without usage or a window, `agent_hub.consumption.totals.context_share`); `vm_id` is the VM the session row names;
     `summary` counts, over every entity the member sees and before the session cap, the devices with `capacity_low`, the VMs and work VMs whose fresh memory sample raised an alarm, and the entries assigned to no listed device or VM (`agent_hub.monitoring.read`); `cpu_state` (CPU-HEALTH: `ok`, `tight`, `full` or null) as in 08-monitoring.md §6;
     the devices a platform operator retired (`retired` of the org's device list, ADR-1006) are left out
+  - One page of a device or a VM (contracts/changes/LISTS-ADMIN.md): `?org=&part=device&device=<id>` gives the VMs on that device, newest first, without their sessions; `?org=&part=vm&vm=<id>` gives the sessions on that VM, the most recently active first, with their work VMs.
+    `before`, `limit`, `total` (exact) and `next_before` as below; a device that is not in the organization's list and a VM the member does not see are `404 not_found`.
   - One page of the unassigned entries: `?org=&part=unassigned&before=&limit=` → `{devices:[],vms,sessions,workvms,truncated,total,next_before}`.
     Its entries are the VMs of an unlisted device, newest first, then the sessions without a listed VM, the most recently active first; `limit` (default 50, max 200) counts them.
     `total` is the number of all of them, the same as `summary.unassigned`; it does not depend on the cursor, but may change between two requests.
@@ -4146,7 +4148,7 @@ Follow-up requests
     The order follows live values, so between two pages an entry that moves up (a session that becomes active) can be on neither page and one that moves down (a session whose listed VM is deleted) on both: a client keeps one row per ID and reads the first page again for the present order.
     `summary`, `sessions_total` and `devices_truncated` are left out; `before` or `limit` without `part`, and another `part`, are `400 request_invalid`.
   - Monitoring scope: `summary.memory_alarms` (here and in `GET /v1/platform/fleet`) counts VMs and is no figure of a device, and every device figure is a value of its physical host only (08-monitoring.md §1.2).
-  - Numbers per device and VM (contracts/changes/LISTS-ADMIN.md): each device carries `vms_total` and `sessions_total`, each VM `sessions_total`: the VMs of the answer on it and the visible sessions on them, counted without the session cap and in the snapshot of the lists.
+  - Numbers per device and VM (contracts/changes/LISTS-ADMIN.md): each device carries `vms_total` and `sessions_total`, each VM `sessions_total`: the VMs of the answer on it and the visible sessions on them, counted without the session cap and in the snapshot of the lists; each session carries `workvms_total`, its work VMs in the answer.
 - Endpoint: `GET /v1/monitoring/series`
   - Right: as overview for the entity
   - Request → Response: `?entity_kind=&entity_id=&metric=` and either `&range=` (`15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `90d`: the hub answers the window of the range that ends with the bucket holding its clock, `agent_hub.monitoring.read.RANGES`) or `&from=&to=&step=` (`step` ≥ 15 s raw within 7 h, ≥ 300 s from rollups) → `{points:[[ts,value]],from,to,step,rollup}`;
@@ -4205,8 +4207,8 @@ Follow-up requests
     a page (`before` or `limit`) of `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, also names `total`, every row of that history the reader may read;
     it is bounded: 1001 means more than 1000, and absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 of them; it does not depend on the cursor, but may change between two requests;
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
-  - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): a page (`before` or `limit`) of `task`, filtered by nothing else than `wg`, `from` and `to`, also names `total`, bounded: 1001 means more than 1000.
-    It is absent when the newest 5000 rows of the task do not settle it, when these hold more than 250 moves (`task.rank`), and for a member when they hold rows of a workgroup the member does not read: a client then shows no number.
+  - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): a page (`before` or `limit`) of `task`, filtered by nothing else than `wg`, `action`, `from` and `to`, also names `total`, bounded: 1001 means more than 1000.
+    It is absent when the newest 5000 rows of the task do not settle it, when these hold more than 250 moves (`task.rank`) the filters keep, and for a member when they hold rows of a workgroup the member does not read: a client then shows no number.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;

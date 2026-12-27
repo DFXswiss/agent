@@ -22,8 +22,9 @@ A request without the new parameters gets the answer of before; only the monitor
 - `api/subscriptions-summary.request.json`: optional `limit`, `sort` (`least_free`, `usable_again`) and, with `variant`, `before`; the response: `subscriptions_total` and `next_before` of a variant and `orgs_total` of the urgency holds.
 - `api/subscription-limits.request.json`: optional `limit`; the response: with it `total`.
 - `api/platform-fleet.request.json`: optional `limit`, `part` (`devices`, `vms`), `before` and `device`; the response: `devices_total`, `vms_total` and `vms_total` of a device, or the page of the part.
-- `api/monitoring-overview.response.json`: `vms_total` and `sessions_total` of a device and `sessions_total` of a VM.
-- `api/org-audit.response.json`: `total` on a page of the rows of one task.
+- `api/monitoring-overview.response.json`: `vms_total` and `sessions_total` of a device, `sessions_total` of a VM and `workvms_total` of a session.
+- `api/monitoring-overview.request.json`: `part=device` with `device` and `part=vm` with `vm`: one page of the VMs on a device or of the sessions on a VM with their work VMs, as `part=unassigned`.
+- `api/org-audit.response.json`: `total` on a page of the rows of one task, also with `action`.
 
 ## What a client must know
 - `limit` alone gives at most that many rows of each list with its number; `part` gives one page of one list as `next_before`, `total` and the list, and `before` is the `next_before` of the page before.

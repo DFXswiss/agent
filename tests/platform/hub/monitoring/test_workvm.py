@@ -149,12 +149,21 @@ def test_a_device_and_a_vm_name_the_number_of_their_vms_and_sessions(watch: Watc
     default = watch.mine.default_wg
     vm, empty = watch.vm(watch.own, default), watch.vm(watch.own, default)
     placed = [watch.session(watch.own, default)[1] for _ in range(2)]
-    watch.session(watch.own, default)  # on the device, in no VM
+    watch.session(watch.own, default)  # in no VM: it counts to neither
     watch.session(watch.own, watch.hidden)  # not visible to the member
     watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = ANY(%s::uuid[])", vm, placed)
     found = overview(watch, watch.member)
     devices = {item["device_id"]: (item["vms_total"], item["sessions_total"]) for item in found["devices"]}
-    assert devices[watch.own.id] == (2, 3)
+    assert devices[watch.own.id] == (2, 2)
     assert {item["vm_id"]: item["sessions_total"] for item in found["vms"]} == {vm: 2, empty: 0}
-    everything = overview(watch, watch.admin)
-    assert {item["device_id"]: item["sessions_total"] for item in everything["devices"]}[watch.own.id] == 4
+    hidden = watch.vm(watch.own, watch.hidden)
+    watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE wg_id = %s", hidden, watch.hidden)
+    seen = {}
+    for who in (watch.member, watch.admin):
+        rows = {item["device_id"]: item for item in overview(watch, who)["devices"]}
+        seen[who.id] = (rows[watch.own.id]["vms_total"], rows[watch.own.id]["sessions_total"])
+    assert seen == {watch.member.id: (2, 2), watch.admin.id: (3, 3)}
+    watch.sample("workvm", "wvm-0a000001", watch.own, session=placed[0], state="running")
+    watch.sample("workvm", "wvm-0a000002", watch.own, session=placed[0], state="running")
+    counted = {item["session_id"]: item["workvms_total"] for item in overview(watch, watch.member)["sessions"]}
+    assert (counted[placed[0]], counted[placed[1]]) == (2, 0)
