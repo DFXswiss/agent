@@ -1230,6 +1230,13 @@ def _bound(key: tuple[Any, ...], bound: UUID | None, operation: UUID | None) -> 
         raise HubError("id_conflict")
 
 
+CLOSED_SQL = (
+    "SELECT operation_id, closed_at IS NOT NULL FROM hub.work_start"
+    " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
+)
+"""What a `close` reads before it takes the ticket's row: the operation it is bound to and whether it is closed."""
+
+
 def _close(
     db: room.Connection,
     key: tuple[Any, ...],
@@ -1246,14 +1253,17 @@ def _close(
     The operation is checked on the locked row, before anything is written: another operation's first poll may commit
     right before the lock. The read without a lock before it refuses a wrong `close` also while the row is held, so it
     is never left to the worker, where it would take the place of the ticket's own poll (`later.queue`); a ticket's
-    operation never changes, so what it reads holds."""
-    if key[3] == "run":
-        seen = db.execute(
-            "SELECT operation_id FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s",
-            key,
-        ).fetchone()
-        if seen is not None:
-            _bound(key, seen[0], operation)
+    operation never changes, so what it reads holds.
+
+    The same read ends a repeated `close` of a ticket that is closed already (every `impossible` closes its ticket, and
+    the runner closes it again): it never opens again, so nothing is left to write, and a row lock alone would make the
+    commit wait for the disk. A placement that started under it ends by the VM's release (`work.close`). Not for the
+    kind `run`: a closed run ticket may still have its running attempt, which this `close` ends."""
+    seen = db.execute(CLOSED_SQL, key).fetchone()
+    if seen is not None:
+        _bound(key, seen[0], operation)
+        if seen[1] and key[3] != "run":
+            return {"state": "closed"}
     row = _closing(db, key)
     if row is None:
         return {"state": "closed"}

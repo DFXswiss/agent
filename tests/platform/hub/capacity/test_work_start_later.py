@@ -50,7 +50,7 @@ from tests.platform.hub.capacity.test_run_placement import operation, run
 from tests.platform.hub.capacity.test_run_placement import placed as run_placed
 from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import M6_WITH_POOL, MINI_FULL, rollout, sized
-from tests.platform.hub.capacity.test_work_start_placed import announced
+from tests.platform.hub.capacity.test_work_start_placed import CANCEL, REPORT, announced
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import started_run
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -911,6 +911,58 @@ def test_a_close_overtaken_by_the_first_poll_of_another_operation_ends_nothing(
     assert owner.row("closed_at, target IS NOT NULL") == (None, True)
     assert found.post("close").status_code == 409
     assert owner.post().json()["state"] == "placed"
+
+
+@pytest.mark.parametrize("ends", ["close", "impossible"])
+@pytest.mark.parametrize("kind", ["work", "ci", "placed"])
+def test_a_repeated_close_of_a_closed_ticket_writes_nothing(scene: Moves, kind: str, ends: str) -> None:
+    """The runner closes its ticket again after every `impossible`. A row lock alone gives the transaction an ID, and
+    its commit then waits for the disk; the unlocked read answers also while another transaction holds the row."""
+    found = start(scene, "work" if kind == "ci" else kind)
+    found.kind = kind
+    if ends == "impossible":
+        for device in (scene.short, scene.room):
+            scene.desk.online(device, NEVER)
+        assert found.post().json()["state"] == starts.IMPOSSIBLE
+    else:
+        assert found.post().json()["state"] == GRANTED[kind]
+        assert found.post("close").json() == {"state": "closed"}
+    before = found.row("xmin::text, xmax::text, closed_at")
+    assert before[2] is not None
+    asked = found.request("close")
+    key = (asked.session_id, asked.ticket, uuid.UUID(scene.short.id), asked.kind)
+    with scene.desk.hub.pool.connection() as db, db.transaction():
+        assert starts._close(db, key, scene.now()) == {"state": "closed"}
+        assert db.execute("SELECT pg_current_xact_id_if_assigned()").fetchone() == (None,)
+    with ThreadPoolExecutor(max_workers=1) as asks, row_held(scene, found):
+        assert asks.submit(found.post, "close").result(timeout=3).json() == {"state": "closed"}
+    assert found.row("xmin::text, closed_at") == (before[0], before[2])
+
+
+def test_a_started_vm_of_a_closed_ticket_ends_by_its_release_not_by_a_repeated_close(scene: Moves) -> None:
+    found = start(scene, "placed")
+    placement = found.post().json()["placement_id"]
+    target = scene.short if found.row("target::text") == (scene.short.id,) else scene.room
+    for event in ("accepted", "started"):
+        body = {"placement_id": placement, "event": event, "reason": None}
+        assert scene.fleet.client(target).post(REPORT, json=body).status_code == 200
+    assert found.row("closed_at IS NOT NULL") == (True,)
+    assert found.post("close").json() == {"state": "closed"}
+    assert scene.desk.rows("SELECT state FROM hub.work_placement") == [("running",)]
+    cancel = scene.fleet.client(scene.short).post(CANCEL, json={"placement_id": placement, "reason": "released"})
+    assert cancel.json() == {"state": "cancelled"}
+    assert scene.desk.rows("SELECT state, reason FROM hub.work_placement") == [("cancelled", "released")]
+
+
+def test_a_repeated_close_of_a_closed_run_ticket_still_ends_its_running_attempt(scene: Moves) -> None:
+    found = start(scene, "run")
+    found.post()
+    scene.desk.execute(
+        "UPDATE hub.run_placement SET state = 'running', accepted_at = created_at, started_at = created_at"
+    )
+    scene.desk.execute("UPDATE hub.work_start SET target = NULL, closed_at = %s", scene.now())
+    assert found.post("close").json() == {"state": "closed"}
+    assert scene.desk.rows("SELECT state, reason FROM hub.run_placement") == [("cancelled", "operation_ended")]
 
 
 # --- a first poll that could not open its ticket ---------------------------------------------------------------------
