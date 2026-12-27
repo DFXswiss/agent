@@ -78,7 +78,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
   Target: a note of a person's agent without a session, written by the same rules and shown on the same page.
 - G9 (added on 2026-12-27), [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) (`agent_hub.orchestration.gate._pass_lost`): while another orchestrator holds the claim on the passes, only the hosted orchestrator is refused its writes on tasks and pull requests (`claim_held`), as long as it still works on a pass.
   A locally connected agent that lost the claim keeps these writes, and it learns of the loss only when it reads or changes the claim.
-  Reason: the hub starts the passes of the hosted orchestrator and its device reports each turn with its cause, so the hub knows that the turn belongs to a pass (`hub.orchestrator_passes`, `hub.session_transition`).
+  Reason: the hub starts the passes of the hosted orchestrator and its device reports each turn with its cause, so the hub knows that the turn belongs to a pass (`turn_pass` of `hub.orchestrator_passes`).
   Of a local agent the hub keeps the claim alone, with its holder and its end, and sees neither a turn nor a pass, so it cannot tell a write of a lost pass from one the person ordered.
   A lead on a task or a pull request holds both sides back alike.
   Target: a local orchestrator tells the hub that it works on a pass, and the same rule refuses its writes once another orchestrator holds the claim.

@@ -370,9 +370,9 @@ class Estate:
             # the passes of the writer's hosted orchestrator, paused, with an open and a last one, every column filled
             (
                 "INSERT INTO hub.orchestrator_passes (user_id, paused_at, not_before, pass_id, cause, ordered_at,"
-                " event_tasks, event_kinds, led_tasks, last_pass, last_cause, last_at, last_session)"
-                " VALUES (%s, %s, %s, %s, 'event', %s, %s, '{idle}', '{}', %s, 'schedule', %s, %s)",
-                (writer.id, now, now, new_id(), now, [new_id()], new_id(), now, new_id()),
+                " event_tasks, event_kinds, led_tasks, last_pass, last_cause, last_at, last_session,"
+                " turn_pass) VALUES (%s, %s, %s, %s, 'event', %s, %s, '{idle}', '{}', %s, 'schedule', %s, %s, %s)",
+                (writer.id, now, now, new_id(), now, [new_id()], new_id(), now, new_id(), new_id()),
             ),
             (
                 "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at)"

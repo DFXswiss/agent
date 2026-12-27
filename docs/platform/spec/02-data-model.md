@@ -1875,8 +1875,9 @@ The backup exports none of them: a restored hub projects its audit again.
     `event` is the newest event of the task no pass has named yet (hub migration `20261226180220_orchestrator_passes`), written with the task's attention record (`agent_hub.orchestration.events`)
 - Table: `orchestrator_passes`
   - Columns: `user_id` PK, `paused_at`, `not_before`; the open pass `pass_id`, `cause` (`schedule`, `event`), `ordered_at`, `event_tasks` uuid[], `event_kinds` text[], `led_tasks` uuid[] (all NULL without one);
-    the last pass `last_pass`, `last_cause`, `last_at`, `last_session` (all NULL before the first); partial unique indexes of `pass_id` and `last_pass`
+    the last pass `last_pass`, `last_cause`, `last_at`, `last_session` (all NULL before the first); `turn_pass` NULL; partial unique indexes of `pass_id` and `last_pass`
   - Notes: when the platform starts the passes of a user's hosted orchestrator (ADR-2807, same migration, `agent_hub.orchestration.passes`); no row means nothing was ordered or paused yet.
+    `turn_pass` is the pass whose prompt began the turn the orchestrator is in, also of a cancelled pass, NULL once a person began one (hub migration `20261227114721_orchestrator_passes_turn`, `agent_hub.orchestration.delivery`).
     IDs, kinds and times only; never deleted (rule E-66), every update kept in `row_history`
 - Table: `wg_merge_constraints`
   - Columns: `wg_id` PK, `org_id`, `scope_seq` bigint (0: no settings event), `event_id` uuid NULL (NULL exactly with `scope_seq` 0), `passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`, `separate_duties`, `protected_branches` text[] (at most 100), `published_kind` (`user`), `published_by`, `published_at`, `disputed_at` timestamptz NULL

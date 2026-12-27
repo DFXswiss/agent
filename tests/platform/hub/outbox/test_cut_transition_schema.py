@@ -1,7 +1,7 @@
 """The hub's copy `SessionTransitionBody` takes a body that names `cut`, `prompt_event_id` or `jobs` exactly when
 `contracts/outbox/objects.json#/$defs/body_session_transition` does (ADR-631 section 3 step 4 and section 5): every
 state, a reason of the cut or another one, and each optional field present, absent or null. `jobs` is taken and left
-unused in this step."""
+unused in this step. The same for a `platform_prompt_id`, also in the full state after a refusal (`resync`)."""
 
 from __future__ import annotations
 
@@ -55,6 +55,17 @@ def _jobs_bodies() -> list[dict[str, Any]]:
     ]
 
 
+def _prompt_bodies() -> list[dict[str, Any]]:
+    """A platform prompt with every set of the optional fields a transition of a refused one may keep, and each of them
+    null."""
+    fields: dict[str, Any] = {**EXTRAS, "vm_id": "vm-0123abcd", "restored_object": PROMPT}
+    kept = [chosen for size in range(len(fields) + 1) for chosen in itertools.combinations(fields, size)]
+    turn = _body("working", "platform_prompt", platform_prompt_id=PROMPT)
+    bodies = [{**turn, **{name: fields[name] for name in chosen}} for chosen in kept]
+    bodies.extend({**turn, name: None} for name in fields)
+    return [*bodies, {**turn, "resync": False}, {**turn, "reason": None, "resync": True}]
+
+
 def _hub_takes(body: dict[str, Any]) -> bool:
     try:
         SessionTransitionBody.model_validate(body)
@@ -65,4 +76,9 @@ def _hub_takes(body: dict[str, Any]) -> bool:
 
 @pytest.mark.parametrize("body", _cut_bodies() + _jobs_bodies(), ids=lambda body: json.dumps(body, sort_keys=True))
 def test_the_copy_takes_a_cut_and_jobs_exactly_as_the_contract(body: dict[str, Any]) -> None:
+    assert _hub_takes(body) == VALIDATOR.is_valid(body)
+
+
+@pytest.mark.parametrize("body", _prompt_bodies(), ids=lambda body: json.dumps(body, sort_keys=True))
+def test_the_copy_takes_a_platform_prompt_exactly_as_the_contract(body: dict[str, Any]) -> None:
     assert _hub_takes(body) == VALIDATOR.is_valid(body)

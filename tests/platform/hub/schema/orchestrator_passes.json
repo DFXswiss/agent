@@ -12,7 +12,8 @@
     ["last_pass", "uuid"],
     ["last_cause", "text"],
     ["last_at", "timestamp with time zone"],
-    ["last_session", "uuid"]
+    ["last_session", "uuid"],
+    ["turn_pass", "uuid"]
   ],
   "unique": [
     "pass_id) WHERE (pass_id IS NOT NULL",
@@ -25,7 +26,8 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the schedule, the open and the last pass of the user's hosted orchestrator (migration 20261226180220_orchestrator_passes)"
+      "the schedule, the open and the last pass of the user's hosted orchestrator (migration 20261226180220_orchestrator_passes)",
+      "turn_pass: the pass whose turn it is in (migration 20261227114721_orchestrator_passes_turn)"
     ],
     "unique": [
       "the pass a device reports, and the repeat of a report (migration 20261226180220_orchestrator_passes)"

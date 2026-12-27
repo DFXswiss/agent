@@ -330,7 +330,7 @@ class SessionTransitionBody(Strict):
     """With `cut` and only then: the queue prompt that started the cut turn."""
     platform_prompt_id: Uuid7 | None = None
     """The platform prompt that began the turn, only with `working` and the reason `platform_prompt`
-    (`agent_hub.orchestration.delivery.taken`)."""
+    (`agent_hub.orchestration.delivery.began`)."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:

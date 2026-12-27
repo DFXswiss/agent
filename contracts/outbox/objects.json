@@ -240,6 +240,26 @@
             "vm_id": {
               "$ref": "../common.json#/$defs/vm_id"
             },
+            "wait_until": {
+              "description": "as in the first alternative",
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "dfx_choice": {
+              "type": "boolean",
+              "description": "as in the first alternative"
+            },
+            "resync": {
+              "type": "boolean",
+              "const": true,
+              "description": "HOT-44: the runner's full current state after the hub refused this transition, which still names the turn"
+            },
             "jobs": {
               "type": "boolean",
               "description": "as in the first alternative"

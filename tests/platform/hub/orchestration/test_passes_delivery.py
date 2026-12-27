@@ -10,7 +10,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.attention.derive import CREDIT_EMPTY, URGENCY_HOLD
-from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.ids import uuid7, uuid7_ms
 from agent_hub.monitorops import messages
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.orchestration import delivery, passes
@@ -168,6 +168,15 @@ def test_a_turn_with_the_prompt_of_a_cancelled_pass_loses_no_event(hosted: Hoste
     hosted.steer("pause")
     begin(hosted, found["prompt_id"])
     assert (hosted.row().last_pass, hosted.kept(task)) == (None, "idle")
+
+
+def test_the_id_of_a_pass_follows_from_its_user_and_its_time(hosted: Hosted) -> None:
+    hosted.sweep()
+    key = hosted.row().pass_id
+    assert key is not None
+    ms = uuid7_ms(str(key))
+    assert key == passes.key_of(hosted.user, ms)
+    assert key not in {passes.key_of(hosted.user, ms + 1), passes.key_of(OWN, ms)}
 
 
 def test_a_pass_waits_for_a_session_that_serves_its_tools(crew: Crew) -> None:

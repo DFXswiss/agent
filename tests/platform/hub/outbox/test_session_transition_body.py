@@ -33,6 +33,7 @@ TAKEN = [
     pytest.param(_body(state="idle", jobs=True), id="jobs"),
     pytest.param(_body(state="idle", jobs=False, resync=True), id="jobs ended with resync"),
     pytest.param(_body(reason="platform_prompt", platform_prompt_id=PROMPT), id="platform prompt"),
+    pytest.param(_body(reason="platform_prompt", platform_prompt_id=PROMPT, resync=True), id="platform prompt again"),
 ]
 REFUSED = [
     *(

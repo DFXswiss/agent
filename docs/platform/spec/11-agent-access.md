@@ -509,6 +509,8 @@ The prompt is fixed text of the platform with task IDs and event kinds.
 The report that a pass was handed over renews the claim, so a late pass still starts with the whole of it.
 When that report is lost, the transition with which the session begins the turn delivers the pass: it names the prompt (`platform_prompt_id`, [03-api.md](03-api.md) §6.1).
 A session the model quota suspended in a pass may go on after the claim expired: while another orchestrator holds the claim then, its writes on tasks and pull requests are refused `409 conflict` `claim_held`, until a person begins a turn of it.
+That holds for a pass the hub cancelled before it learned of the turn too: `turn_pass` of `hub.orchestrator_passes` names the pass the turn belongs to, in the order the device reported the turns.
+Only a runner from before `platform_prompt_id` names no prompt, so its turn of a cancelled pass is not recognised.
 The hub does not see such a pass in a GitHub operation of the session or in a write that names no task and no pull request.
 A used-up model quota, credit or cost bound stops the passes: `mission passes show` names the reason and the next time, and the notification of the orchestrator's task tells the user as for every task.
 An event stays open meanwhile and goes with the first pass afterwards.

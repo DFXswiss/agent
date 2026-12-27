@@ -11,9 +11,9 @@ is refused `409 conflict` with the reason `led_by_other`, the holder and the end
 
 The hosted orchestrator also loses these writes, with the reason `claim_held`, while it still works on a pass and
 another orchestrator holds the claim on the passes: a session the model quota suspended in a pass goes on by itself
-after the claim expired. It works on a pass until a person's prompt or typed text begins a turn of its task after the
-last pass was delivered (`_ON_PASS`); what a person orders it is no pass, so the claim holds none of it back. While
-nobody else holds the claim it goes on with the pass.
+after the claim expired. It works on a pass from the turn the pass's prompt began until a person's prompt or typed text
+begins one (`_ON_PASS`), whether the hub cancelled the pass meanwhile or not; what a person orders it is no pass, so the
+claim holds none of it back. While nobody else holds the claim it goes on with the pass.
 
 The check runs twice: before the route, and once more inside each transaction of the route right after its audit row
 took the global audit lock (`agent_hub.audit.chain.rechecked`), which every guarded write appends before its commit.
@@ -38,7 +38,6 @@ from agent_hub.audit.chain import Check
 from agent_hub.http.context import HubContext
 from agent_hub.orchestration.holder import HOSTED, Holder
 from agent_hub.orchestration.store import Lead, Target, claim, held, leads_of
-from agent_hub.sessions.prompts import PLATFORM_TURN
 from agent_hub.workflowruns.models import RunRequest
 from agent_hub.workflowruns.target import pulls_of
 
@@ -250,14 +249,8 @@ EXEMPT: Mapping[tuple[str, str], str] = {
 reason."""
 
 
-_ON_PASS = (
-    "SELECT 1 FROM hub.orchestrator_passes p JOIN hub.session b ON b.id = p.last_session WHERE p.user_id = %s"
-    " AND NOT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session_transition t ON t.session_id = s.id"
-    " WHERE s.task_id = b.task_id AND s.depth = 0 AND t.state = 'working' AND t.received_at > p.last_at"
-    " AND t.reason IS DISTINCT FROM %s)"
-)
-"""Whether no person began a turn of the hosted orchestrator's task since its last pass was delivered, also in a session
-that replaced the one of the pass (module docstring)."""
+_ON_PASS = "SELECT 1 FROM hub.orchestrator_passes WHERE user_id = %s AND turn_pass IS NOT NULL"
+"""Whether the user's hosted orchestrator is in the turn of a pass (`agent_hub.orchestration.delivery.began`)."""
 
 
 def _pass_lost(connection: Connection, user: UUID, now: datetime) -> None:
@@ -265,7 +258,7 @@ def _pass_lost(connection: Connection, user: UUID, now: datetime) -> None:
     current = claim(connection, user, now)
     if current is None or current.holder == HOSTED:
         return
-    if connection.execute(_ON_PASS, (user, PLATFORM_TURN)).fetchone() is not None:
+    if connection.execute(_ON_PASS, (user,)).fetchone() is not None:
         raise held("claim_held", current.holder, current.expires_at)
 
 

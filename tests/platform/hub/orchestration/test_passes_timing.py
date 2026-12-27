@@ -6,17 +6,18 @@ each watched by another user, which every look reads; 200,000 leads of other use
 tasks, each with an open event, 5,000 of them led by another orchestrator; 200,000 turns and rests of 2,000 sessions of
 other tasks; 20 earlier sessions of the measured orchestrator with 1,000 turns each, all with a platform prompt.
 
-The paths beside the routes: the transition with which a session begins the turn of the largest pass, which delivers it
-(`delivery.taken`), and the hosted orchestrator's writes while another orchestrator holds the claim. For those the last
-pass lies before all its turns, so the check reads each of them: a write refused by the first check, the second check
-alone under the audit lock, and, after a person began a turn, a write that goes on after both checks.
+The paths beside the routes: the transitions with which the orchestrator's session begins a turn (`delivery.began`) - of
+the largest pass, which it delivers, of a pass cancelled meanwhile, of a person after a pass and of a person after a
+person - and the hosted orchestrator's writes while another orchestrator holds the claim: a write refused by the first
+check, the second check alone under the audit lock, and, after a person began a turn, a write that goes on after both
+checks.
 """
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -206,7 +207,8 @@ def test_the_passes_stay_below_100_ms(
     measured["a page of the job's look at the users"] = pages
     measured |= delivered(hosted, owner, bench, traced)
     steer("pause")  # the session rests, so the claim is free
-    measured |= lost(hosted, owner, bench, traced, now - OLD)
+    measured |= turns(hosted, owner, bench, traced)
+    measured |= lost(hosted, owner, bench, traced)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {name: max(durations) for name, durations in measured.items() if max(durations) >= BOUND_SECONDS}
@@ -245,7 +247,7 @@ def delivered(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, trac
         prompt = messages.stable_id(delivery.PROMPT_KIND, UUID(key))
         begin(hosted, "platform_prompt", platform_prompt_id=str(prompt))
         found = hosted.row()
-        assert (found.pass_id, found.last_pass) == (None, UUID(key))
+        assert (found.pass_id, found.last_pass, found.turn_pass) == (None, UUID(key), UUID(key))
 
     name = "POST /v1/device/outbox: the turn that delivers the largest pass"
     bench.routes[name], bench.resets[name] = turn, reopen
@@ -254,13 +256,48 @@ def delivered(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, trac
     return found
 
 
-def lost(
-    hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, traced: Traced, before: datetime
-) -> dict[str, list[float]]:
-    """The hosted orchestrator's writes while another orchestrator holds the claim (module docstring); its last pass was
-    delivered at `before`."""
+MARK = "UPDATE hub.orchestrator_passes SET turn_pass = %s WHERE user_id = %s"
+
+
+def turns(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, traced: Traced) -> dict[str, list[float]]:
+    """The turns that deliver no pass (module docstring), each from a session that rests."""
+    cancelled = passes.key_of(hosted.user, 1_790_000_000_000)
+    prompt = str(messages.stable_id(delivery.PROMPT_KIND, cancelled))
+
+    def resting(marked: UUID | None) -> Callable[[], None]:
+        def reset() -> None:
+            hosted.hub.clock.advance(1)
+            hosted.rest()
+            owner.execute(MARK, (marked, hosted.user))
+
+        return reset
+
+    def late() -> None:
+        begin(hosted, "platform_prompt", platform_prompt_id=prompt)
+        assert hosted.row().turn_pass == cancelled
+
+    def person() -> None:
+        begin(hosted, None)
+        assert hosted.row().turn_pass is None
+
+    outbox = "POST /v1/device/outbox: the turn of "
+    cases = {
+        outbox + "a cancelled pass": (late, None),
+        outbox + "a person after a pass": (person, cancelled),
+        outbox + "a person after a person": (person, None),
+    }
+    found = {}
+    for name, (turn, marked) in cases.items():
+        bench.routes[name], bench.resets[name] = turn, resting(marked)
+        found[name] = traced.measure(bench, name)
+    resting(cancelled)()
+    return found
+
+
+def lost(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, traced: Traced) -> dict[str, list[float]]:
+    """The hosted orchestrator's writes while another orchestrator holds the claim (module docstring)."""
     crew, tasks = hosted.crew, [hosted.crew.task()]
-    owner.execute("UPDATE hub.orchestrator_passes SET last_at = %s WHERE user_id = %s", (before, hosted.user))
+    owner.execute(MARK, (uuid7(), hosted.user))
     route, path = ("POST", "/v1/tasks/{task}/close"), {"task": tasks[0]}
     again = gate.check(crew.hub.app.state.hub, hosted.user, HOSTED, route, path, b"{}")  # nobody holds the claim
     assert again is not None
