@@ -324,6 +324,15 @@ class Resumer:
             self.opened.add(sid)
         return current
 
+    def _not_moved(self, sid: str, current: LocalSession | None) -> str:
+        """The outcome for a session `_move` left alone; no guest session is started again and nothing is sent to its
+        guest: `ended` when it was stopped or failed meanwhile, else `resumed` - it came back and is live."""
+        if current is None or current.state in ENDING:
+            self.env.line(f"resume_ended session_id={sid}")
+            return ENDED
+        self.env.line(f"resume_not_needed session_id={sid} state={current.state}")
+        return RESUMED
+
     async def _came_back(self, sid: str) -> bool:
         """The session another attempt resumed while this one waited is still up, or on its way (`resuming`)."""
         async with self.env.transaction() as conn:
@@ -380,14 +389,8 @@ class Resumer:
         except Exception as exc:
             placed = exc  # failed below like any other failure of the resume
         current = await self._move(sid, reason)
-        if current is None or current.state in ENDING:
-            # stopped (or failed) meanwhile: no guest session is started again
-            env.line(f"resume_ended session_id={sid}")
-            return ENDED
-        if current.state != "resuming":
-            # it came back after the caller read it, and it is live: nothing to resume, nothing sent to its guest
-            env.line(f"resume_not_needed session_id={sid} state={current.state}")
-            return RESUMED
+        if current is None or current.state != "resuming":
+            return self._not_moved(sid, current)
         try:
             if isinstance(placed, Exception):
                 raise placed
