@@ -7428,6 +7428,25 @@
       "owner": "ADR-106"
     },
     {
+      "method": "POST",
+      "path": "/v1/vnc/{request}/passes",
+      "name": "vnc-pass",
+      "section": "4.10",
+      "auth": "browser",
+      "rights": [
+        "owner"
+      ],
+      "path_params": {
+        "request": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/vnc-pass.request.json",
+      "response": "api/vnc-pass.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-106"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/vnc/{request}",
       "name": "device-vnc",

@@ -116,6 +116,7 @@
   "tree.empty": "Noch kein Agent gestartet.",
   "question.loading": "Die Frage wird geladen …",
   "question.unverifiable": "Die Frage kann nicht geprüft werden ({code}).",
+  "question.browser": "Browser der Session öffnen",
   "question.reason.sign_in": "Warum eine Person: eine Anmeldung, ein Captcha oder ein zweiter Faktor.",
   "question.reason.missing_access": "Warum eine Person: ein fehlendes Recht, eine fehlende Verbindung oder ein fehlendes Geheimnis.",
   "question.reason.reserved_approval": "Warum eine Person: eine Freigabe, die die Regeln einer Person vorbehalten.",
