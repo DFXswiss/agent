@@ -336,7 +336,7 @@ def _judge_settings(repo: str, data: Mapping[str, Any]) -> list[Finding]:
     if meta.get("allow_auto_merge") is None:
         return [Finding(repo, "merge_settings_unreadable", "needs push or admin read", "admin read")]
     if meta.get("allow_auto_merge"):
-        return [Finding(repo, "native_auto_merge", "GitHub auto-merge allowed", "admin turns it off (stage 3)")]
+        return [Finding(repo, "native_auto_merge", "GitHub auto-merge allowed", "admin turns it off")]
     return []
 
 
@@ -390,9 +390,9 @@ def _judge_branches(repo: str, data: Mapping[str, Any], update_ids: set[str]) ->
             found.append(Finding(repo, "branch_rules_unreadable", branch, "admin read"))
             continue
         if not rules:
-            found.append(Finding(repo, "branch_unprotected", branch, "owner restores its ruleset first"))
+            found.append(Finding(repo, "branch_unprotected", branch, UNDECIDED))
         elif "pull_request" not in _rule_types(rules):
-            found.append(Finding(repo, "no_pull_request_rule", branch, "owner adds the PR rule"))
+            found.append(Finding(repo, "no_pull_request_rule", branch, UNDECIDED))
         if not any(r.get("type") == "update" and str(r.get("ruleset_id")) in update_ids for r in rules):
             found.append(Finding(repo, "update_rule_missing", branch, UNDECIDED))
     for branch, record in data["classic_protection"].items():
@@ -430,7 +430,7 @@ def _judge_people(repo: str, data: Mapping[str, Any], target: Target, owners: fr
             if person.get("login") in keep:
                 continue
             if person.get("type") == "User" and _writes(person, role):
-                found.append(Finding(repo, "human_write", f"{person.get('login')} ({role})", "stage 6: Triage"))
+                found.append(Finding(repo, "human_write", f"{person.get('login')} ({role})", "admin sets the role Triage"))
     teams = _data(data["teams"])
     if teams is None:
         found.append(Finding(repo, "teams_unreadable", f"status {data['teams']['status']}", "admin read"))
@@ -442,7 +442,7 @@ def _judge_people(repo: str, data: Mapping[str, Any], target: Target, owners: fr
             if _writes(team, permission):
                 parent = (team.get("parent") or {}).get("slug")
                 via = f", nested in {parent}" if parent else ""
-                found.append(Finding(repo, "team_write", f"{team.get('slug')} ({permission}{via})", "stage 6: Triage"))
+                found.append(Finding(repo, "team_write", f"{team.get('slug')} ({permission}{via})", "admin sets the role Triage"))
     return found
 
 

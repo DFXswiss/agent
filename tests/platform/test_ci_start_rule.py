@@ -144,7 +144,7 @@ def canceller_group(workflows: dict[str, dict[Any, Any]], target: str) -> str:
 RELEASE_GATE_FILE = "platform-release-gate.yml"
 """Stage 3 (ADR-1065): the release gate of the release pull request staging -> main; it reads the light runs, the
 results of the heavy tests (ADR-2559) and the records of the head through the API and posts the one commit status
-`release gate`, which main's ruleset requires, with every item in its run's job summary (a former
+`release gate`, which the hub's merge waits for, with every item in its run's job summary (a former
 `release gate / <item>` status already on a head is kept up to date)."""
 HEAVY_CHECK_FILE = "platform-heavy-results-check.yml"
 """ADR-2559: the heavy results check of the release pull request develop -> staging once more. A person starts it; it
