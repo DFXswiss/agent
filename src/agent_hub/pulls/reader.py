@@ -359,6 +359,7 @@ class Reader:
         branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
         files = lists.specs(repo.full_name, repo.branches)
         branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
+        branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
         seen: set[int] = set()
         queued: set[Key] = set()
         cursor: str | None = None
@@ -430,8 +431,12 @@ class Reader:
             for branch in page.branches:
                 changed = store.write_branch(connection, repo, branch, now) or changed
             files = lists.specs(repo.full_name, repo.branches)
-            named = {files[index]: sha for index, sha in page.lists.items()}
+            objects = {
+                files[index]: (blob, page.entries[index]) for index, blob in page.lists.items() if index in page.entries
+            }
+            named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
+            wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
         for file in files:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
@@ -465,18 +470,20 @@ class Reader:
         the repository (its next reconciliation keeps that read error)."""
         assert self.app is not None
         owner, name = _owner_name(repo)
-        blobs = {f"list{index}": item.sha for index, item in enumerate(wanted)}
-        answer = await self.app.graphql(lists_query(len(wanted)), variables(owner, name, **blobs))
+        objects = {f"list{index}": item.blob or item.sha for index, item in enumerate(wanted)}
+        folders = {index: item.tree for index, item in enumerate(wanted) if item.tree is not None}
+        objects |= {f"entries{index}": tree for index, tree in folders.items()}
+        answer = await self.app.graphql(lists_query(len(wanted), folders), variables(owner, name, **objects))
         if repository_error(answer) is not None:
             return False
-        for item, found in zip(wanted, parse_lists(answer, len(wanted)), strict=True):
+        for item, found in zip(wanted, parse_lists(answer, len(wanted), folders), strict=True):
             if found is None:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
                 continue
             try:
                 if found.text is None or found.cut:
                     raise lists.ListUnreadable("too_large" if found.cut else "unreadable")
-                rows = lists.parse(item.spec.list, found.text)
+                rows = lists.parse(item.spec.list, lists.texts(item.spec.list, found.text, found.entries))
             except lists.ListUnreadable as error:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:

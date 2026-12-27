@@ -13,8 +13,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from agent_runner.model import limits, operator
-from agent_runner.quota import after_limit, tasks
+from agent_runner.quota import after_limit, program_quota, tasks
 from agent_runner.quota import operator as operator_quota
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.quota.subscription import OwnerState, SubscriptionPoller
@@ -224,6 +226,7 @@ def fake_round(context: Any, **pollers: Any) -> SimpleNamespace:
     made = SimpleNamespace(
         subscriptions=pollers.get("own"),
         further=lambda: pollers.get("further"),
+        program=lambda: pollers.get("program", SimpleNamespace(records={})),
         operator=lambda: pollers.get("files"),
         wall=lambda: 1000.0,
         run=run_round,
@@ -348,3 +351,30 @@ def test_the_round_names_the_pollers_of_the_daemon() -> None:
     setattr(context, tasks.FURTHER, shared)
     setattr(context, tasks.OPERATOR, files)
     assert (made.further(), made.operator()) == (shared, files)
+    # a record of the second program is read by its own poller, any other further record by the first program's
+    program = made.program()
+    program.records[RECORD] = program_quota.RecordState(owner="o")
+    assert after_limit.poller_of(made, limits.operator_key(f"sub-{RECORD}")) == (program, RECORD)
+    assert after_limit.poller_of(made, limits.operator_key("sub-another")) == (shared, "another")
+
+
+def test_a_round_says_that_it_began_once_the_round_before_it_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Round.run(begun)`: a login during a round is not covered by it (`quota.after_login`)."""
+    seen: list[str] = []
+
+    async def ticked(*_args: Any) -> None:
+        seen.append("tick")
+
+    async def main() -> None:
+        context = bare()
+        made = tasks.Round(context, SubscriptionPoller(context=context, url=""), lambda: 1.0)
+        async with made.lock:
+            waiting = asyncio.create_task(made.run(lambda: seen.append("begun")))
+            await asyncio.sleep(0)
+            assert seen == []
+        await waiting
+        await made.run()
+        assert seen == ["begun", "tick", "tick"]
+
+    monkeypatch.setattr(tasks, "tick", ticked)
+    asyncio.run(main())

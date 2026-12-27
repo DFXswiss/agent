@@ -120,7 +120,8 @@ What existed before this decision:
   - `switch_off` when the workgroup's auto-merge switch of ADR-695 is off for a request of the hub's own paths (a workgroup that never set it has it on, ADR-695 "merge by default"), and `order_ended` when the merge order of such a request ended;
   - `opt_out` when any link of the pull request is set `off` for auto-merge, for a request of auto-merge's paths (`auto_merge`, `merge_order`, `coordinator`): an opt-out holds for the pull request across every link of every session and task (amendment of 2026-12-22, ADR-695 section 1);
   - for a request of the origin `coordinator` (ADR-1661 step 4), whose assessor reads no link (amendment of 2026-12-27):
-    `task_closed` when every task of the workgroup linked to the pull request is closed, `no_merge_account` when the workgroup has no merge account, and `link_conditions` when a link of the pull request has conditions of its own (approvals, named checks, a quiet time).
+    `task_closed` when the workgroup has no link of the pull request that auto-merge would still take (owned by an open task, without an outcome, not ended; a task that only read the pull request owns none), `no_merge_account` when the workgroup has no merge account.
+    `link_conditions` when a link of the pull request has conditions of its own (approvals, named checks, a quiet time).
     The executor does not judge those conditions: auto-merge decides such a link of an open task at every report;
   - `pull_unknown` when the hub's reader no longer holds the pull request linked to the workgroup;
   - `not_open` or `base_mismatch` when the pull request closed, merged by someone else or changed its base;
