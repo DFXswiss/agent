@@ -976,6 +976,7 @@
    "RAISED_MAX": "page"
   },
   "src/agent_hub/sessions/of_task.py": {
+   "CHILDREN_MAX": "page",
    "LIST_MAX": "page",
    "TOTAL_MAX": "page"
   },
@@ -5837,6 +5838,7 @@
    "/properties/hours/maximum": "setting"
   },
   "contracts/api/task-sessions.response.json": {
+   "/properties/sessions/items/properties/children/maximum": "page",
    "/properties/sessions/maxItems": "page",
    "/properties/total/maximum": "page"
   },

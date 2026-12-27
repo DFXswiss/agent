@@ -1143,7 +1143,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 - Endpoint: `GET /v1/tasks/{task}/sessions?parent&before&limit` **(new, #2892)**
   - Right: task:read
   - Request → Response: → `{sessions:[{session:session_row,usage,children}],next_before,total}`: every session of the task, newest first (`created_at`, then the session's ID, both descending), `limit` 1–200 (default 50) with the cursor of the other lists;
-    `usage` is the session's counter (null before its first report) and `children` the number of sessions it started itself; with `parent` only the sessions that session started itself (none for a session of another task or an unknown one);
+    `usage` is the session's counter (null before its first report) and `children` the number of sessions it started itself, counted up to 101, which means that many or more; with `parent` only the sessions that session started itself (none for a session of another task or an unknown one);
     `total` is the hub's count of the whole list, the same on every page, counted up to 10001, which means that many or more; read log `read.task.sessions`; `404 not_found` for a task the caller cannot read
 - Endpoint: `PUT /v1/tasks/{task}/watch` / `DELETE /v1/tasks/{task}/watch` **(new, ADR-906 §9, WM-16a; feature `work_management`)**
   - Right: task:read
