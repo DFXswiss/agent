@@ -124,15 +124,17 @@ def test_a_launcher_that_fails_ends_the_start(
     wait_for(lambda: unit.UNIT_PREFIX + SESSION in fake_system.stopped)
 
 
-def test_without_an_initial_prompt_the_program_waits_idle(
+def test_without_an_initial_prompt_the_program_waits_for_the_first_one(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:
+    """As the first program's session: its terminal waits for the person (``prompt_delivering``)."""
     body = codex_request()
     body.pop("initial_prompt")
     enable(manager, FakeLauncher())
     manager.create(body)
     assert manager.start(SESSION) is True
-    wait_for(lambda: state_of(context) == "idle")
+    wait_for(lambda: state_of(context) == "prompt_delivering")
+    assert manager.waits_fresh(SESSION)
     assert records(context, "session.output") == []
     manager.stop(SESSION)
 
@@ -246,13 +248,14 @@ def test_a_turn_is_run_only_for_an_accepted_prompt_and_fails_the_session_on_a_pr
             Protocol(TurnResult("p", failure=ProtocolFailure(FailureCode.TURN_FAILED))),  # type: ignore[arg-type]
             ("p", "x"),
         )
-    assert state_of(context) == "failed"
-    with pytest.raises(OSError, match="turn failed"):  # an ended session is not failed again
-        manager._codex_turn(
-            SESSION,
-            Protocol(TurnResult("p", failure=ProtocolFailure(FailureCode.TURN_FAILED))),  # type: ignore[arg-type]
-            ("p", "x"),
-        )
+    assert state_of(context) == "idle"  # the worker's end fails the session, with how the program ended
+    found = running(manager)
+    manager._codex[SESSION] = found
+    for _ in range(2):  # an ended session is not failed again
+        manager._finish_codex_worker(SESSION, found, failed=True)
+        assert state_of(context) == "failed"
+    [failed] = [body for body in records(context, "session.state") if body["state"] == "failed"]
+    assert failed["reason"] == "agent_exited"
 
 
 class Spy(Protocol):
@@ -501,7 +504,7 @@ def test_the_end_of_a_replaced_worker_leaves_the_current_one(manager: sessions.S
 
 def test_ready_only_from_agent_starting(manager: sessions.SessionManager, context: ControlContext) -> None:
     created(manager)
-    manager._codex_ready(SESSION)  # sandbox_ready: nothing changes
+    manager._codex_ready(SESSION, manager._starts[SESSION])  # sandbox_ready: nothing changes
     assert state_of(context) == "sandbox_ready"
 
 
