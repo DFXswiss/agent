@@ -499,6 +499,17 @@ The person in the web, an agent without a name and an ordinary session are never
 What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, the sealed parameters of a GitHub operation of the hosted orchestrator's session, and the sealed text of a prompt.
 There the agent's rules hold: it asks `mission lead list --pr <owner>/<name>#<n>` first.
 
+**The passes of the hosted orchestrator** (ADR-2807, `agent_hub.orchestration.passes`, `contracts/changes/ORCHESTRATOR-PASSES.md`).
+The platform starts them itself: 10 minutes after the last one while a watched task works, else 25 minutes, and at once when a watched task goes idle, asks, fails or stops.
+Both begin only once the user watches at least one task: without one there is no pass, and `mission passes show` names the reason `no_watched_task`.
+The schedule and the events lie in the hub's database, so a pause, a move, a release or a replaced session loses nothing; the job `orchestration.sweep` looks every 15 seconds.
+Only the holder of the claim runs passes: a pass takes or renews the claim for the hosted orchestrator, and none is ordered while a local orchestrator holds it.
+An event of a task another orchestrator leads wakes nobody; the next pass only reports it.
+The prompt is fixed text of the platform with task IDs and event kinds.
+The report that a pass was handed over renews the claim, so a late pass still starts with the whole of it.
+A used-up model quota, credit or cost bound stops the passes: `mission passes show` names the reason and the next time, and the notification of the orchestrator's task tells the user as for every task.
+An event stays open meanwhile and goes with the first pass afterwards.
+
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
 These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, and making a session a main orchestrator with its handover.
@@ -920,6 +931,16 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `rules show|set|clear|sync`
   - Effect: the personal rules (ADR-344): `show` the stored text and version (`unverifiable` with a code when the record does not open; `author_not_writer` with the `next` of `credentials list` when another author wrote it, ADR-082 §9.14), `set` stores Markdown from stdin (`invalid_argument`, reason `rules_invalid`, outside the contract), `clear` deletes them;
     `set`, `clear` and `sync` keep `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`) in line for the Claude Code sessions of this computer, `claude watch` runs `sync` every round
+- Command: `mission show [--doc] [--json]`, `mission set --doc (--text|--file) [--base-version --base-record]`, `mission repositories add|remove --repo`, `mission instructions add --text [--date]`, `mission history [--doc] [--before]`
+  - Effect: the mission every orchestrator of the user shares, local and hosted: four documents, `mission` (text), `repositories` (`owner/name`), `instructions` (the user's standing instructions in the user's own words, each with its date) and `state` (what the next pass needs), each one credential record `orchestrator_<doc>` sealed under the user's `CK` (04-crypto.md §4.4);
+    `show` answers `documents`, each with `status`, `version`, `record` (the ID of its credential record), `written_at`, `author` and its content: `default` (nothing stored: version 0 and, for `mission`, the general text the repository ships), `stored`, or `unverifiable` with the `code` of `rules show`, which hides no other document
+    (`header_invalid`: the signed header names another kind than the one asked for; `read_record` opens no such record of any kind, and nothing is written on it);
+    `set` replaces a document and names the version and the record it is based on: without `--base-version` and `--base-record` only a document nobody stored (`invalid_argument`, reason `mission_base_missing`), with another version or record than the present one it changes nothing (`mission_base_stale`),
+    both with the present `version` and `record`, also when another orchestrator writes at the same moment or the document was deleted and created again;
+    a content outside the contract is `mission_invalid`, one above 65 520 bytes, or an input of more than 1 048 576 characters on stdin or in a file, `mission_size` (it is never cut), a file that is no UTF-8 text `mission_file`;
+    `add` and `remove` change the stored list, make the same change again on a version written meanwhile, write nothing when nothing changes (`record` null while nothing is stored), and refuse a stored list that does not open (`record_unreadable`);
+    `history` lists who wrote which version when from the account audit (`GET /v1/me/audit?credential=`), never the content, no version a rotation of `CK` made and none from before a deletion;
+    the session of a task gets `orchestrator_only`
 - Command: `github accounts`, `github connect --org|--identity|--signing-key`, `github connect --org --app-id --private-key [--client-id] [--installation] [--identity]`, `github primary|remove --identity`, `github default set --org|--wg`, `task create --github-identity`, `task github-identity` (KOR-47, ADR-078)
   - Effect: the GitHub identities like the web client: own accounts opened and checked on this computer, company accounts by metadata only (no client opens them, KM-35) - one whose newest version a revoked agent wrote carries `code` `author_not_writer` and `next` the reconnect into the same record (ADR-082 §9.14):
     `github connect --org <org> --app-id <app_id> --private-key <file> --identity <id>` for a GitHub App (ADR-681), `github connect --org <org> --identity <id>` for any other company record (only the operator's account can still be one);
@@ -1087,6 +1108,8 @@ commands and options as `agent-platform <group> --help` lists them):
     `model-consent`: the task may continue on DFX access while its owner's own subscription is used up (`POST /v1/tasks/{task}/model-consent`, the card `quota_choice`, ADR-081 §5)
 - Command: `mission claim take|renew|handover|release|show [--minutes] [--to] [--to-agent]`, `mission lead set|handover|end|list (--task <task_id>|--pr <owner>/<name>#<n>) [--until|--hours] [--to] [--to-agent] [--force]`, `mission watch add|remove|list [--task <task_id>]` **(ADR-2807)**
   - Effect: who runs the passes of the user's orchestrators, who leads which task or pull request until when, and which tasks the passes watch (`agent_platform.missionclaim`); `--as <name>` on every command, or `AGENT_PLATFORM_LEAD`, names this session among them; a refusal is `hub_refused` with `reason`, `holder` and `until`
+- Command: `mission passes show|pause|resume` **(ADR-2807)**
+  - Effect: the state of the passes the platform starts for the hosted orchestrator, why they stand still and until when, the last and the next one; pauses and resumes them (`agent_platform.missionclaim`)
 - Command: `pr list --wg|--task|--org [--all] [--no-status] [--fresh] [--by-person]`, `pr show <url|owner/name#n> [--wg] [--no-status] [--fresh]`, `pr who <url|owner/name#n>` (ADR-930), `pr responsible <url|owner/name#n>` (PR-LIST-OPEN:
   the responsible task - the one whose session created or adopted it, else a device's link, else a person's link - with number, title and link, and the responsible person - its assignee, else who opened it, the first signed `task.meta` author that is a person or an agent account resolved to its person, else `person_error` instead of an unknown person - and the other tasks below it,
   from the one read of `GET /v1/me/pr-involvement`, never a device or GitHub; `linked: false` when no task of a readable workgroup is linked), `pr link <url> --task`, `pr unlink <url> [--wg]`, `pr fix-conflicts <url> [--task] [--wg] [--anyway]` (KOR-48, ADR-084), `pr auto-fix <url> [on|off] [--wg]` (ADR-1088),

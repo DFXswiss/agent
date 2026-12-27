@@ -104,6 +104,23 @@ def test_a_newer_order_supersedes_a_waiting_build_of_its_kind_but_not_a_placed_o
     assert bench.state(placed)[0] == "placed"
 
 
+def test_an_order_supersedes_every_build_that_can_wait(bench: Bench) -> None:
+    """Review 2 of #3098: every build that lived returned to waiting (its executor ended) beside the newest order; one
+    order supersedes them all, however many the hub lets live."""
+    assert store.SUPERSEDE_LIMIT == store.LISTED_BUILDS + 1
+    bench.order()
+    bench.rows(
+        "INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state,"
+        " placements, created_at, reason, ordinal) SELECT gen_random_uuid(), b.kind, lpad(to_hex(n), 40, '0'),"
+        " b.task_id, b.cpus, b.timeout_seconds, b.max_bytes, 'waiting', 1, b.created_at, 'executor_lost', b.ordinal + n"
+        " FROM hub.vm_image_build b, generate_series(1, %s) n RETURNING id",
+        store.LISTED_BUILDS,
+    )
+    newest = bench.order(commit=OTHER_COMMIT)["build"]["id"]
+    waiting = bench.rows("SELECT id::text FROM hub.vm_image_build WHERE state = 'waiting'")
+    assert waiting == [(newest,)]
+
+
 def test_an_order_whose_waiting_build_a_report_holds_is_refused_whole_without_a_wait(bench: Bench) -> None:
     """Module docstring of `agent_hub.images.store`, **Order**: a device's late report holds a waiting build of the kind
     (one it refused, which keeps the device in its row) through its claim (`_MINE_LOCKED`); a new order of the kind is

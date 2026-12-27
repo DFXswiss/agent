@@ -85,7 +85,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   install` that is due here, beside a runner that runs on, and changes the slot accounts runs while that runner is
   stopped (`restart`, line `release.restart`; not with `--exact`, which refuses such a change). Last, on a device
   with work VMs, the runner proves that its network boundary holds and that a real work VM starts (`workvm_proof`,
-  line `release.proof workvm=proven`, else exit 4 `workvm_proof_<cause>`).
+  line `release.proof workvm=proven`, or `occupied` when running test runs hold the room, else exit 4
+  `workvm_proof_<cause>`).
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 **The central executor on the hub host** (central-executor.md §2, ADR-538 sections 1 and 2): a Linux aarch64 VM whose
@@ -407,7 +408,8 @@ class Red(Exception):
 
 
 class Stopped(Red):
-    """The runner is stopped and stays so (exit 3): a work VM runs that any runner started now would end."""
+    """The runner is stopped, or was told to stop, and nothing starts it (exit 3): a work VM runs that any runner
+    started now would end."""
 
 
 @dataclass
@@ -1809,10 +1811,17 @@ def stop_idle(device: Device, sha: str, slots: int | None) -> None:
     """Stop the runner and look once more for work VMs (`stopped_idle`). When an installation follows (`slots`), the
     record comes first: whatever ends this run from the stop on, `Stopped`, a fault or a signal, neither the update
     service nor a later release command starts a runner beside a boundary that may be half changed. It goes only where a
-    runner may start (`keep_old`, `restart`, the end of a switch)."""
+    runner may start (`keep_old`, `restart`, the end of a switch). A stop nobody confirmed is red as before, but where a
+    start could end a work VM (`start_ends`) the same look comes first: `keep_old` tries that start, and the runner may
+    have stopped."""
     if slots is not None:
         set_pending(device)
-    stop(device)
+    try:
+        stop(device)
+    except Red:
+        if start_ends(device, slots):
+            stopped_idle(device, sha, slots)
+        raise
     stopped_idle(device, sha, slots)
 
 
@@ -2315,11 +2324,18 @@ def stopped_idle(device: Device, sha: str, slots: int | None) -> None:
     """And once the runner stopped, so no work VM starts any more. One that started in between, in a slot that goes,
     would end with any runner started now when the number shrinks (`slots_kept`): then none starts (`Stopped`). A
     device that updates itself is asked only about that (`workvm_check`)."""
+    ends = start_ends(device, slots)
     if device.exact:
         if device.workvms:
-            asked_again(device, lambda: workvm_check(device, sha, tries=1), ends=True)
+            asked_again(device, lambda: workvm_check(device, sha, tries=1), ends=ends)
     elif slots is not None:
-        asked_again(device, lambda: workvm_idle(device, sha, slots), ends=not slots)
+        asked_again(device, lambda: workvm_idle(device, sha, slots), ends=ends)
+
+
+def start_ends(device: Device, slots: int | None) -> bool:
+    """Whether a runner that starts before the installation could end a work VM: with fewer slots than are installed
+    (`slots_kept` is 0 then), and always on a device that updates itself, which does not say how many stay."""
+    return device.workvms if device.exact else slots == 0
 
 
 def all_idle(device: Device, sha: str) -> None:
@@ -2376,10 +2392,11 @@ def proof_of_switch(device: Device, sha: str, phase: str) -> None:
 
 def workvm_proof(device: Device, sha: str) -> None:
     """The runner of `sha`, which runs, proves its work VMs (`agent-runner workvm prove`, `agent_runner.workvm.proof`):
-    a fresh look at the network boundary, a work VM that really starts and answers, and the boundary once more. Anything
-    else is red `workvm_proof_<cause>` (exit 4) and the proof stays owed (`UNPROVEN`); no answer at all is
-    `workvm_proof_unanswered`. A release from before the proof has none: its commit says so (`release_git`), never the
-    release directory, which may be damaged."""
+    a fresh look at the network boundary, a work VM that really starts and answers, and the boundary once more. Test
+    runs that outlived the restart may hold the room for that VM while the boundary holds: `occupied`, no fault of the
+    release, so the update goes on, but the proof stays owed (`UNPROVEN`). Anything else is red `workvm_proof_<cause>`
+    (exit 4) and stays owed as well; no answer at all is `workvm_proof_unanswered`. A release from before the proof has
+    none: its commit says so (`release_git`), never the release directory, which may be damaged."""
     started = device.system.clock()
     release, owed = device.release(sha), str(device.base / UNPROVEN)
     known = release_git(device, "ls-tree", "--name-only", sha, "--", PROOF_MODULE)
@@ -2393,11 +2410,13 @@ def workvm_proof(device: Device, sha: str) -> None:
         found = next(iter(facts(device.document(release, ["workvm", "prove"], PROOF_S), "workvm.proof")), {})
     except Red:
         found = {}
-    if found.get("state") != "proven":
+    state = found.get("state")
+    if state not in ("proven", "occupied"):
         cause = str(found.get("cause"))
         raise Red(f"workvm_proof_{cause if cause in PROOF_CAUSES else 'unanswered'}", EXIT_IMAGES)
-    device.system.run(device.as_user(["/bin/rm", "-f", owed]))  # one left behind costs one more proof
-    device.say("proof", started, workvm="proven")
+    if state == "proven":
+        device.system.run(device.as_user(["/bin/rm", "-f", owed]))  # one left behind costs one more proof
+    device.say("proof", started, workvm=state)
 
 
 def workvm_check(device: Device, sha: str, *, restarts: bool = True, tries: int = OWN_TRIES) -> None:

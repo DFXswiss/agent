@@ -33,6 +33,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.credentials.eligibility import holder_ids, owners_held
+from agent_hub.crypto.credential import ORCHESTRATOR_KINDS
 from agent_hub.stream.publish import hint
 
 Connection = psycopg.Connection[Any]
@@ -59,8 +60,9 @@ def note_change(
     except_device: UUID | None = None,
 ) -> list[UUID]:
     """Write the notices of a change of the owner's records of `kinds` (`NOTE`); returns the noticed devices
-    (sorted)."""
-    changed = sorted(set(kinds))
+    (sorted). The documents of the mission of the owner's orchestrators (`ORCHESTRATOR_KINDS`) are noticed to no
+    device, since no device reads them."""
+    changed = sorted(set(kinds) - ORCHESTRATOR_KINDS)
     holders = sorted(holder_ids(connection, owner_id, root_key) - {except_device}, key=str) if changed else []
     if holders:
         connection.execute(NOTE, (owner_id, now, holders, changed))

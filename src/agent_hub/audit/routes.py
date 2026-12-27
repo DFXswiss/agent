@@ -5,7 +5,8 @@
 forbidden orgs are `404 not_found`. The read log (`read.org.audit`, `read.org.audit.verify`) is written by the
 pipeline, after the response - a verification does not see its own read row. `GET /v1/me/audit` (`user`, KOR-24):
 the caller's account audit (`read.me.audit`). Both lists take the time window `from`/`to`
-(`agent_hub.audit.query.parse_window`, rule E-58). The org list's filter `target` exists only while the switch
+(`agent_hub.audit.query.parse_window`, rule E-58); the account list also takes `credential`, the ID of one own
+credential record whose versions it answers alone. The org list's filter `target` exists only while the switch
 `merge_requests` is on (ADR-1660, owner decision of 2026-12-18).
 """
 
@@ -100,9 +101,19 @@ async def get_audit_verify(context: Context, principal: CurrentPrincipal, org: s
     return await asyncio.to_thread(_verify, context, user, path_id(org))
 
 
-def _account(context: HubContext, user: UUID, before: str | None, limit: int, window: query.Window) -> dict[str, Any]:
+def _account(
+    context: HubContext,
+    user: UUID,
+    *,
+    window: query.Window,
+    credential: UUID | None,
+    before: str | None,
+    limit: int,
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return query.list_account_audit(connection, user, before=before, limit=limit, window=window)
+        return query.list_account_audit(
+            connection, user, before=before, limit=limit, window=window, credential=credential
+        )
 
 
 @router.get("/v1/me/audit", auth="browser", right="user", read_resource="me.audit")
@@ -114,8 +125,13 @@ async def get_account_audit(
     limit: str | None = None,
     start: str | None = Query(default=None, alias="from"),
     end: str | None = Query(default=None, alias="to"),
+    credential: str | None = None,
 ) -> dict[str, Any]:
     """The caller's account audit (`agent_hub.audit.query.list_account_audit`, KOR-24)."""
     count = parse_count(limit, query.LIST_DEFAULT, 1, query.LIST_MAX)
     window = query.parse_window(start, end)
-    return await asyncio.to_thread(_account, context, cast(UUID, principal.principal_id), before, count, window)
+    record = query.parse_credential(credential)
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(
+        functools.partial(_account, context, user, window=window, credential=record, before=before, limit=count)
+    )

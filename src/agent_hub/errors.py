@@ -180,9 +180,10 @@ class HubError(Exception):
 
 
 def busy() -> HubError:
-    """The refusal of a request that finds a row or lock it needs held by another transaction and does not wait behind
-    it: `503 unavailable` with `Retry-After: 1`; the request changed nothing and is sent again (the workflow of a
-    status change, `agent_hub.workflows.status`; a pull request's auto-fix rows, `agent_hub.autofix.store.hold`)."""
+    """The refusal of a request that finds a row or lock it needs held by another transaction, or a membership log it
+    needs still to be verified, and does not wait for it: `503 unavailable` with `Retry-After: 1`; the request changed
+    nothing and is sent again (the workflow of a status change, `agent_hub.workflows.status`; a pull request's auto-fix
+    rows, `agent_hub.autofix.store.hold`; a log the start left out, `agent_hub.orgs.logs.LaterLogs`)."""
     return HubError("unavailable", headers={"Retry-After": "1"})
 
 
