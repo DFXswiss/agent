@@ -40,7 +40,9 @@ operation names.
   `installation_id` and `account_id` of `hub.github_app`; both or neither). Only a company record of an organization
   that is not private and that holds an App; a version of the record with another App clears it. Every change appends
   `github.installation` (target the record). The hub's provider of the one App verifies the choice against GitHub in
-  the background and mints nothing for an organization without it.
+  the background and mints nothing for an organization without it. With the choice, the admin may name further
+  installations of the same App on other GitHub accounts (ADR-2842, the column `further_installations`), through which
+  the hub acts for the repositories of those accounts.
 - **Head read installation** (ADR-1778 section 9, only while the switch `head_read_installation` is on): with the same
   rights an active admin of the owning organization authorizes, on the same record, one more installation of the same
   App on another GitHub account for the central builds' head read alone (`set_head_read_installation`, the columns
@@ -59,6 +61,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -77,6 +80,8 @@ from agent_hub.credentials.records import (
     metas,
 )
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device.features import GITHUB_APP, GITHUB_ENABLEMENT, GITHUB_IDENTITIES, outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -87,6 +92,9 @@ MEMBER_ROLES = frozenset({"admin", "member"})
 MAX_DETAIL_DEVICES = 64
 MAX_ENABLED = 1000
 """Workgroups one enablement list names at most (`contracts/api/github-enablement-put.request.json`)."""
+MAX_FURTHER = 4
+"""The further installations a record names at most (`contracts/api/github-installation-put.request.json`, the check of
+migration `20261226102800_github_app_further_installations`)."""
 _MEMBER_ORGS = (
     "SELECT org_id FROM hub.org_member WHERE principal_id = %s AND removed_seq IS NULL AND role IN ('admin', 'member')"
 )
@@ -256,6 +264,15 @@ def _default_json(row: Iterable[Any]) -> dict[str, Any]:
     }
 
 
+LISTED_WHERE = (
+    "kind = 'github' AND ((owner_kind = 'user' AND owner_id = %(user)s::uuid)"
+    " OR (owner_kind = 'org' AND owner_id = ANY(%(orgs)s::uuid[])))"
+)
+"""The records the list shows: the own ones of `user` and the company records of `orgs`, also of the paged list
+(`agent_hub.github.listing`). The kind of owner is part of it: a caller names the ID of a new organization, so an
+organization the caller is a member of may have the ID of another person, whose records it must never show."""
+
+
 def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     """`GET /v1/me/github-identities`: the own records and the company records of the user's organizations (newest
     change first, then ID descending), the defaults of those organizations and of their workgroups the user reads
@@ -264,41 +281,113 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     workgroup of an organization the user administers (sorted by record and workgroup) - and per workgroup the user
     has access to the records a task there may choose and the one "Automatic" acts with (`_choices`, E-58: the web
     client and the agent tool show these and compute neither)."""
-    orgs = [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
-    admin_orgs = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
+    orgs = member_orgs(connection, user)
     rows = connection.execute(
-        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE kind = 'github'"
-        " AND ((owner_kind = 'user' AND owner_id = %s) OR (owner_kind = 'org' AND owner_id = ANY(%s::uuid[])))"
-        " ORDER BY updated_at DESC, id DESC",
-        (user, orgs),
-    ).fetchall()
-    defaults = connection.execute(
-        "SELECT g.scope, g.scope_id, g.identity_id, g.set_by, g.set_at FROM hub.github_default g"
-        " WHERE ((g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
-        " SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
-        " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND w.org_id = ANY(%(orgs)s::uuid[]))))"
-        " AND NOT EXISTS (SELECT 1 FROM hub.credential c JOIN hub.org o ON o.private"
-        " AND o.id = CASE WHEN g.scope = 'org' THEN g.scope_id"
-        " ELSE (SELECT w2.org_id FROM hub.wg w2 WHERE w2.id = g.scope_id) END"
-        " WHERE c.id = g.identity_id AND c.owner_kind = 'org')"
-        " ORDER BY g.scope, g.scope_id",
-        {"orgs": orgs, "user": user},
-    ).fetchall()
-    enabled = connection.execute(
-        "SELECT e.identity_id, e.wg_id FROM hub.github_enablement e JOIN hub.credential c ON c.id = e.identity_id"
-        " WHERE c.owner_kind = 'org' AND c.owner_id = ANY(%(orgs)s::uuid[])"
-        " AND (c.owner_id = ANY(%(admin)s::uuid[]) OR e.wg_id IN ("
-        " SELECT a.wg_id FROM hub.wg_access a WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL))"
-        " ORDER BY e.identity_id, e.wg_id",
-        {"orgs": orgs, "admin": admin_orgs, "user": user},
+        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE {LISTED_WHERE} ORDER BY updated_at DESC, id DESC",
+        {"user": user, "orgs": orgs},
     ).fetchall()
     listed = [identity_of(row) for row in rows]
     return {
         "identities": metas(connection, listed),
-        "defaults": [_default_json(row) for row in defaults],
-        "enablement": [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in enabled],
+        "defaults": defaults_for(connection, user, orgs),
+        "enablement": enablement_for(connection, user, orgs),
         "choices": _choices(connection, user, orgs, listed),
     }
+
+
+def member_orgs(connection: Connection, user: UUID) -> list[UUID]:
+    """The organizations the user is an active member of (admin or member)."""
+    return [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
+
+
+_DEFAULTS = (
+    " FROM hub.github_default g"
+    " WHERE ((g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
+    " SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+    " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND w.org_id = ANY(%(orgs)s::uuid[]))))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.credential c JOIN hub.org o ON o.private"
+    " AND o.id = CASE WHEN g.scope = 'org' THEN g.scope_id"
+    " ELSE (SELECT w2.org_id FROM hub.wg w2 WHERE w2.id = g.scope_id) END"
+    " WHERE c.id = g.identity_id AND c.owner_kind = 'org')"
+)
+"""The defaults of the organizations `orgs` and of their workgroups the user reads (`list_for`)."""
+
+
+def defaults_for(
+    connection: Connection, user: UUID, orgs: list[UUID], *, named: list[UUID] | None = None
+) -> list[dict[str, Any]]:
+    """`defaults` of `list_for` over the organizations; with `named` only those that name one of these identities (a
+    page of the list, `agent_hub.github.listing`)."""
+    only = "" if named is None else " AND g.identity_id = ANY(%(named)s::uuid[])"
+    defaults = connection.execute(
+        f"SELECT g.scope, g.scope_id, g.identity_id, g.set_by, g.set_at{_DEFAULTS}{only} ORDER BY g.scope, g.scope_id",
+        {"orgs": orgs, "user": user, "named": named},
+    ).fetchall()
+    return [_default_json(row) for row in defaults]
+
+
+def default_ids(connection: Connection, user: UUID, orgs: list[UUID]) -> dict[str, list[UUID]]:
+    """The records `defaults_for` names, per scope (`org`, `wg`), each once."""
+    found: dict[str, list[UUID]] = {ORG: [], "wg": []}
+    for scope, identity in connection.execute(
+        f"SELECT DISTINCT g.scope, g.identity_id{_DEFAULTS}", {"orgs": orgs, "user": user}
+    ):
+        found[scope].append(identity)
+    return found
+
+
+ENABLEMENT_MAX = 20_000
+"""The most entries `enablement` of one answer holds (`maxItems` of the contract `github-identities-list.response`)."""
+_ENABLED = (
+    " FROM hub.github_enablement e JOIN hub.credential c ON c.id = e.identity_id"
+    " WHERE c.owner_kind = 'org' AND c.owner_id = ANY(%(orgs)s::uuid[])"
+    " AND (c.owner_id = ANY(%(admin)s::uuid[]) OR e.wg_id IN ("
+    " SELECT a.wg_id FROM hub.wg_access a WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL))"
+)
+"""The enablement of the company records of `orgs` the user sees (`list_for`), `admin` those the user administers."""
+
+
+def _enabled(connection: Connection, user: UUID, orgs: list[UUID], named: list[UUID] | None) -> dict[str, Any]:
+    """The parameters of `_ENABLED`."""
+    admin = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
+    return {"orgs": orgs, "admin": admin, "user": user, "named": named}
+
+
+def enablement_fit(connection: Connection, user: UUID, listed: list[Identity]) -> int:
+    """How many of these identities, from the first one on, one answer holds with their enablement (`ENABLEMENT_MAX`).
+    A record is enabled for at most `MAX_ENABLED` workgroups, so only a longer page of company records is counted."""
+    company = [item for item in listed if item.owner.kind == ORG]
+    if len(company) * MAX_ENABLED <= ENABLEMENT_MAX:
+        return len(listed)
+    values = _enabled(connection, user, sorted({item.owner.id for item in company}), [item.id for item in company])
+    # the entries in the order of the page, record by record, and none behind the first one too many: the record that
+    # holds it may be counted in part, and the page ends before it
+    counts = dict(
+        connection.execute(
+            "SELECT f.id, count(*) FROM (SELECT n.id FROM unnest(%(named)s::uuid[]) WITH ORDINALITY AS n(id, place)"
+            f" CROSS JOIN LATERAL (SELECT 1{_ENABLED} AND e.identity_id = n.id OFFSET 0) AS x"
+            " ORDER BY n.place LIMIT %(most)s) AS f GROUP BY f.id",
+            {**values, "most": ENABLEMENT_MAX + 1},
+        ).fetchall()
+    )
+    entries = 0
+    for place, item in enumerate(listed):
+        entries += counts.get(item.id, 0)
+        if entries > ENABLEMENT_MAX:
+            return place
+    return len(listed)
+
+
+def enablement_for(
+    connection: Connection, user: UUID, orgs: list[UUID], *, named: list[UUID] | None = None
+) -> list[dict[str, Any]]:
+    """`enablement` of `list_for` over the company records of the organizations; with `named` only of these records."""
+    only = "" if named is None else " AND e.identity_id = ANY(%(named)s::uuid[])"
+    enabled = connection.execute(
+        f"SELECT e.identity_id, e.wg_id{_ENABLED}{only} ORDER BY e.identity_id, e.wg_id",
+        _enabled(connection, user, orgs, named),
+    ).fetchall()
+    return [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in enabled]
 
 
 def _scope_org(connection: Connection, scope: str, scope_id: UUID, user: UUID) -> UUID:
@@ -451,11 +540,13 @@ def set_installation(
     identity_id: UUID,
     installation_id: int | None,
     account_id: int | None,
+    further: list[dict[str, int]] | None = None,
     user: UUID,
     now: datetime,
 ) -> dict[str, Any]:
     """`PUT /v1/github-identities/{id}/installation` (module docstring, "Installation"): the organization's choice of
-    the installation of its record's GitHub App, `{installation_id, account_id}` (both None clears it). Only an active
+    the installation of its record's GitHub App, `{installation_id, account_id}` (both None clears it), and the whole
+    list of its further installations (`further`, None keeps the list, a cleared choice empties it). Only an active
     admin of the owning organization (`403 forbidden`), only for a company record of an organization that is not
     private and that holds an App (`403 identity_forbidden`); a record the caller cannot see is `404 not_found`. The
     hub checks the choice against GitHub in the background (`agent_hub.dfx_app.provider`), never in this request."""
@@ -467,20 +558,26 @@ def set_installation(
     if is_private(connection, org):
         raise HubError("identity_forbidden")
     row = connection.execute(
-        "SELECT app_id, installation_id, account_id FROM hub.github_app WHERE identity_id = %s FOR UPDATE",
+        "SELECT app_id, installation_id, account_id, further_installations FROM hub.github_app"
+        " WHERE identity_id = %s FOR UPDATE",
         (identity_id,),
     ).fetchone()
     if row is None:
         raise HubError("identity_forbidden")
+    wanted = _further(installation_id, account_id, row[3] if further is None else further, named=further is not None)
     chosen = {"app_id": int(row[0]), "installation_id": installation_id, "account_id": account_id}
-    if (row[1], row[2]) == (installation_id, account_id):
+    if (row[1], row[2], row[3]) == (installation_id, account_id, wanted):
         unchanged()
-        return chosen
+        return {**chosen, "further": wanted}
     connection.execute(
-        "UPDATE hub.github_app SET installation_id = %s, account_id = %s WHERE identity_id = %s",
-        (installation_id, account_id, identity_id),
+        "UPDATE hub.github_app SET installation_id = %s, account_id = %s, further_installations = %s"
+        " WHERE identity_id = %s",
+        (installation_id, account_id, Jsonb(wanted), identity_id),
     )
-    append_audit(
+    # the audit detail is flat: the list as `<installation>:<account>`, named when there is or was one
+    names = ",".join(f"{item['installation_id']}:{item['account_id']}" for item in wanted)
+    detail = {**chosen, "further": names} if wanted or row[3] else chosen
+    waiting = readwait.record(
         connection,
         AuditRow(
             at=now,
@@ -491,10 +588,31 @@ def set_installation(
             org_id=org,
             target_kind="credential",
             target_id=str(identity_id),
-            detail=chosen,
+            detail=detail,
         ),
     )
-    return chosen
+    if waiting is not None:
+        deferred()  # the row is committed with the change and waits for its place (`agent_hub.audit.readwait`)
+    return {**chosen, "further": wanted}
+
+
+def _further(
+    installation_id: int | None, account_id: int | None, items: list[dict[str, int]], *, named: bool
+) -> list[dict[str, int]]:
+    """The further installations as they are stored, sorted; `400 request_invalid` (`/further`) for one named twice, for
+    the chosen installation or its account again (they are never a second way to it), and for a list the request itself
+    names (`named`) while it clears the choice."""
+    if installation_id is None and not named:
+        return []
+    found = sorted(
+        ({"installation_id": item["installation_id"], "account_id": item["account_id"]} for item in items),
+        key=lambda item: item["installation_id"],
+    )
+    for key, own in (("installation_id", installation_id), ("account_id", account_id)):
+        values = [item[key] for item in found]
+        if own in values or len(set(values)) != len(values) or (own is None and values):
+            raise HubError("request_invalid", detail={"pointers": ["/further"]})
+    return found
 
 
 def set_head_read_installation(
@@ -556,15 +674,19 @@ def set_head_read_installation(
     return chosen
 
 
+def enablement_read(assigned: Iterable[tuple[str, str]]) -> Read:
+    """The read of `device_enablement`."""
+    return Read(
+        "SELECT identity_id, wg_id FROM hub.github_enablement WHERE wg_id = ANY(%s::uuid[])"
+        " ORDER BY identity_id, wg_id",
+        (sorted({wg for _org, wg in assigned}),),
+    )
+
+
 def device_enablement(connection: Connection, assigned: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
     """The enablement of company records for the workgroups of the `(org, wg)` assignments, sorted by record and
     workgroup."""
-    wgs = sorted({wg for _org, wg in assigned})
-    rows = connection.execute(
-        "SELECT identity_id, wg_id FROM hub.github_enablement WHERE wg_id = ANY(%s::uuid[])"
-        " ORDER BY identity_id, wg_id",
-        (wgs,),
-    ).fetchall()
+    rows = kept.rows(connection, enablement_read(assigned))
     return [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in rows]
 
 
@@ -577,15 +699,20 @@ def has_default(connection: Connection, org_id: UUID, wg_id: UUID) -> bool:
     return row is not None
 
 
-def device_defaults(connection: Connection, assigned: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
-    """The defaults of the organizations and workgroups of the `(org, wg)` assignments, sorted by scope and ID."""
+def defaults_read(assigned: Iterable[tuple[str, str]]) -> Read:
+    """The read of `device_defaults`."""
     pairs = list(assigned)
-    rows = connection.execute(
+    return Read(
         "SELECT scope, scope_id, identity_id FROM hub.github_default"
         " WHERE (scope = 'org' AND scope_id = ANY(%s::uuid[])) OR (scope = 'wg' AND scope_id = ANY(%s::uuid[]))"
         " ORDER BY scope, scope_id",
         (sorted({org for org, _wg in pairs}), sorted({wg for _org, wg in pairs})),
-    ).fetchall()
+    )
+
+
+def device_defaults(connection: Connection, assigned: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
+    """The defaults of the organizations and workgroups of the `(org, wg)` assignments, sorted by scope and ID."""
+    rows = kept.rows(connection, defaults_read(assigned))
     return [
         {"scope": scope, "scope_id": str(scope_id), "identity_id": str(identity)} for scope, scope_id, identity in rows
     ]

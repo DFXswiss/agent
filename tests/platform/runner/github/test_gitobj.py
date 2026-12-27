@@ -255,3 +255,79 @@ def test_flatten_reads_a_listing_of_a_sha256_repository() -> None:
         gitobj.flatten(listing, gitobj.SHA1)
     with pytest.raises(ValueError, match="another object format"):
         gitobj.flatten([{**listing[0], "sha": HELLO}], gitobj.SHA256)
+
+
+@pytest.mark.parametrize("fmt", [gitobj.SHA1, gitobj.SHA256])
+def test_the_entries_of_a_tree_are_the_ones_it_was_made_of(fmt: str) -> None:
+    blob = gitobj.blob_sha(b"x\n", fmt)
+    entries = [(gitobj.TREE_MODE, "dir", gitobj.EMPTY_TREES[fmt]), (gitobj.EXEC_MODE, "dir.txt", blob)]
+    content = gitobj.tree_content(entries, fmt)
+    assert sorted(gitobj.tree_entries(content, fmt)) == sorted(entries)
+    assert gitobj.tree_entries(b"", fmt) == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"100644 a",
+        b"100644 a\0" + b"x" * 19,
+        b"100600 a\0" + b"x" * 20,
+        b"100644 a/b\0" + b"x" * 20,
+        b"100644 ..\0" + b"x" * 20,
+        b"100644 \0" + b"x" * 20,
+        b"100644 \xff\0" + b"x" * 20,
+    ],
+)
+def test_a_tree_of_another_form_is_refused(content: bytes) -> None:
+    with pytest.raises(ValueError):  # noqa: PT011 - every kind of a malformed entry
+        gitobj.tree_entries(content)
+
+
+# -- empty directories -----------------------------------------------------------------------------------------------
+
+
+def leaves(*paths: str, empty: tuple[str, ...] = ()) -> gitobj.Leaves:
+    found = gitobj.Leaves(dict.fromkeys(paths, (gitobj.FILE_MODE, HELLO)))
+    found.bare = frozenset(empty)
+    return found
+
+
+def test_an_empty_directory_of_a_listing_is_kept_in_the_tree_made_of_it() -> None:
+    """A tree with the entries `d/void` (an empty tree) and `hello`: its ID is the one of its entries."""
+    void = gitobj.tree_sha([(gitobj.TREE_MODE, "void", gitobj.EMPTY_TREE)])
+    root = gitobj.tree_sha([(gitobj.TREE_MODE, "d", void), (gitobj.FILE_MODE, "hello", HELLO)])
+    listing: list[object] = [
+        {"path": "d", "mode": "040000", "type": "tree", "sha": void},
+        {"path": "d/void", "mode": "040000", "type": "tree", "sha": gitobj.EMPTY_TREE},
+        {"path": "hello", "mode": "100644", "type": "blob", "sha": HELLO},
+    ]
+    files = gitobj.flatten(listing)
+    assert dict(files) == {"hello": (gitobj.FILE_MODE, HELLO)}
+    assert gitobj.bare(files) == {"d/void"}
+    assert gitobj.build_tree(files, empty=gitobj.bare(files)) == root == gitobj.listing_root(listing, gitobj.SHA1)
+    assert gitobj.trees(files, empty=gitobj.bare(files)) == {"": root, "d": void, "d/void": gitobj.EMPTY_TREE}
+    assert gitobj.bare(dict(files)) == frozenset()
+
+
+def test_a_directory_is_empty_only_where_no_file_is() -> None:
+    empty = {"a", "b", "c/d", "e"}
+    assert gitobj.standing(leaves("a/x", "b", "c", "f"), empty) == {"e"}  # below it, at it, above it
+    assert gitobj.standing(leaves("a"), ()) == frozenset()
+
+
+def test_the_empty_directories_of_a_merge() -> None:
+    """Kept by both, added by one, removed by one, unknown to the origin on both sides."""
+    origin = leaves(empty=("both", "gone", "left"))
+    ours, theirs = leaves(empty=("both", "left", "mine", "same")), leaves(empty=("both", "gone", "same", "new"))
+    assert gitobj.merged_bare(origin, ours, theirs) == {"both", "mine", "same", "new"}
+
+
+def test_the_entries_that_make_the_empty_directories() -> None:
+    old = leaves("a", empty=("filled", "gone", "kept", "file"))
+    new = leaves("a", "filled/x", "file")
+    tree = {"mode": "040000", "type": "tree"}
+    assert gitobj.bare_entries(old, new, {"kept", "made"}) == [
+        {"path": "gone", **tree, "sha": None},
+        {"path": "made", **tree, "sha": gitobj.EMPTY_TREE},
+    ]
+    assert gitobj.bare_entries(leaves("a"), new, ()) == []

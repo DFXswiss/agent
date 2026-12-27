@@ -9,6 +9,7 @@ stores them), task creation and prompts through the browser API, and session tra
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -228,6 +229,16 @@ class Desk:
         assert response.status_code == 200, response.text
         return dict(response.json()["task"])
 
+    def placed(self, response: httpx.Response) -> Json:
+        """The answer of `POST /v1/tasks` with its task and main session as they stand once the scheduler's worker
+        placed the session right after the answer (ADR-2431 decision 9 as amended; the test client waits for it,
+        `tests/platform/hub/conftest.placed_after_the_answer`): the answer itself names the session waiting, so the
+        device, the estimate and a reason the placement found are read here."""
+        assert response.status_code == 200, response.text
+        body = dict(response.json())
+        task, session = body["task"]["task_id"], body["session"]["session_id"]
+        return {**body, "task": self.task(task), "session": self.session(session)}
+
 
 def hints(published: MemoryPublisher, device: Actor | None = None, kind: str | None = None) -> list[Json]:
     """The device hints sent (checked against their contracts), as `{"type", ...}` frames."""
@@ -257,15 +268,54 @@ def settle_counts(desk: Desk, passes: int = 200) -> None:
     and nothing is marked since its watermark, as the hub's job does after a deploy. A test whose workgroups hold more
     than `kept.PRESENT_MAX` tasks needs it before it reads figures of the counters without a query or a grouping: until
     then they answer `counting` (contracts/changes/KEPT-COUNTS.md)."""
+    run_until_settled(desk, kept, passes=passes)
+
+
+SETTLE_SECONDS = 60.0
+"""How long `run_until_settled` waits for older transactions at most: a `DROP DATABASE` of another test process took up
+to 18.8 s on the disk of a test VM."""
+_RUNNING = (
+    "SELECT string_agg('transaction ' || l.transactionid || ' of process ' || l.pid || ' in database '"
+    " || coalesce(a.datname, '(none)'), '; ' ORDER BY age(l.transactionid) DESC) FROM pg_catalog.pg_locks l"
+    " LEFT JOIN pg_catalog.pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'transactionid' AND l.granted"
+    " AND l.mode = 'ExclusiveLock' AND l.pid <> pg_catalog.pg_backend_pid()"
+)
+"""The transactions that run now on the whole server, the oldest first."""
+
+
+def run_until_settled(desk: Desk, job: Any, *, passes: int = 200, seconds: float = SETTLE_SECONDS) -> None:
+    """Run the job of the kept counts (`job`, the module `kept` or its previous release) until every workgroup is
+    `ready` and nothing is marked since its watermark.
+
+    The job moves its watermark only up to the oldest transaction that runs on the whole server, also in the database
+    of another test process. So the passes count only once every transaction older than this call has ended, which is
+    waited for up to `seconds`; a job that does not settle in `passes` passes after that fails."""
     context = desk.hub.app.state.hub
-    for _ in range(passes):
-        kept.run(context)
+    with context.pool.connection() as connection:
+        before = connection.execute(f"SELECT {kept.XMAX_SQL}").fetchone()[0]
+    end = time.monotonic() + seconds
+    made = 0
+    while made < passes:
+        job.run(context)
         with context.pool.connection() as connection:
-            state = kept.status(connection, [UUID(desk.wg)])
-            building = connection.execute("SELECT count(*) FROM hub.task_count_wg WHERE state <> 'ready'").fetchone()
-        if state["job"]["marked"] == 0 and building == (0,):
+            marked = job.status(connection, [UUID(desk.wg)])["job"]["marked"]
+            building = connection.execute("SELECT count(*) FROM hub.task_count_wg WHERE state <> 'ready'").fetchone()[0]
+            oldest = connection.execute(kept.XMIN_SQL).fetchone()[0]
+            running = connection.execute(_RUNNING).fetchone()[0] if oldest < before else None
+        if marked == 0 and building == 0:
             return
-    raise AssertionError("the job did not settle")
+        if oldest >= before:
+            made += 1
+            continue
+        if time.monotonic() > end:
+            raise AssertionError(
+                f"the job is held back: a transaction older than {before} did not end within {seconds} s: {running}"
+            )
+        time.sleep(0.05)
+    raise AssertionError(
+        f"the job did not settle in {passes} passes after every older transaction had ended:"
+        f" {marked} tasks marked, {building} workgroups building"
+    )
 
 
 def audit_rows(desk: Desk, action: str) -> list[tuple[Any, ...]]:

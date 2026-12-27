@@ -95,10 +95,11 @@ A hash of the work's key was considered and left: keyed on a random task ID it g
 
 ### 3. No herding
 
-`load.refreshed` reads the units after `pg_advisory_xact_lock` of the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), right before each decision and after the row locks of the work.
+`load.refreshed` reads the units after the placement lock (`agent_hub.scheduler.occupancy.LOCK`), right before each decision.
 A second placement waits for the first one's commit and counts it.
-It is the audit lock, not a lock of its own: every placement path appends its audit row in the same transaction and takes that lock anyway; a second lock would be taken in either order by different paths and could deadlock.
-The one lock order of the hub puts the audit lock last, after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`), so a placement decides only after that step.
+It is a lock of its own since #2805 (until then it was the global audit lock): every booking that appends audit rows takes the audit lock first and the placement lock after it, and the judgement of a work start, which appends none, takes the placement lock alone.
+Every booking takes this one lock, so no two of them take the same room, and the one order leaves no circle (`agent_hub.scheduler.occupancy`, "Lock order").
+The one lock order of the hub puts the audit lock after the organization's rows and before the scope heads and the rows of tasks (`agent_hub.workitems.store.LOCK_ORDER`, amended by #3075; it stood last before), so a booking of such a writer decides only after the events of its transaction.
 The creation of a task therefore appends its events first and places its main session after them (`agent_hub.tasks.service.create_task`, recorded by `tests/platform/hub/workitems/test_lock_order.py`), as a follow-up prompt already did.
 The candidates themselves carry no occupancy (`load.candidates` counts nothing), so a placement runs the count once, under the lock (`load.refreshed`).
 A plan made before its row locks (`capacity.room.plan`, for example in `capacity.rebalance.prepare`) reads the count without the lock (`load.refreshed(locked=False)`) and only orders its targets by it.
@@ -119,12 +120,13 @@ After `not_eligible=` it names the decision's round, `round=<n>` (the value of `
 The job `capacity.rebalance` runs one more step after the moves of ADR-631 and ADR-953 (`agent_hub.capacity.balance`).
 It asks a device to release an idle main session through the release protocol of ADR-631 (`marks.request`): the device ends it at a safe point between turns and the task's next session starts on the target from the newest checkpoint.
 The device may answer `busy`; an unanswered request expires.
+It answers `busy` for as long as a move would lose files git does not hold, the session's own or those of a subagent that worked there and has not ended (05-runner.md section 6.7).
 An idle session without an undelivered prompt gets no next session at the end of its release (ADR-631): its task rests without a session and starts its next one at its next prompt, on the stored target within the cooldown and by the occupancy order after it.
 So a balancing move frees the busy device at once and the target takes the work only when the task goes on; while the task rests it counts on no device.
 
 A session may move only when all of these hold, checked again under the audit lock and the row locks (`SKIP LOCKED`, the job never waits):
 
-1. it is the newest main session of an open task, `idle`, without an open mark (a `suspended` session takes no place, section 1, so releasing it would balance nothing);
+1. it is the newest main session of an open task, `idle`, without an open mark (a `suspended` session takes no place, section 1, so releasing it would balance nothing), and its device did not answer `busy` within the cooldown of ADR-631 (30 minutes): asking it again every round would hold its prompts back and keep the others from being asked;
 2. it has been idle for at least 600 s (`IDLE_SECONDS`);
 3. its task did not move within the cooldown of ADR-631 (`marks.MOVE_COOLDOWN`, 30 minutes) and waits for no move after a turn;
 4. it is not bound to its device (a dedicated Mac, an orchestrator), not chosen onto it by a platform operator, and not busy (a subagent's turn, a remote child, a running operation, an open mark);
@@ -144,7 +146,7 @@ At most one such request per source device and round, never in a round in which 
 ### 7. Roll-out limits
 
 - No feature switch: the owner's objective is the order of every environment; placing work unevenly while an equal device is idle is the defect this decision fixes.
-- The audit lock is held from the count to the commit of each placement, a little longer than before; under a burst placements queue behind it as audited writes already do.
+- The placement lock is held from the count to the commit of each placement, and by a booking that appends audit rows the audit lock as well; under a burst placements queue behind it.
   The hub's bound of 100 ms per call (ADR-1191) was measured with the volume test before and after (`docs/platform/hub-call-inventory.md`, V6 and V7, runs 12 to 15; run 15 on the final code: V6 0 of 20, V7 0 of 370 over).
 - The balancing moves end idle sessions and start them again elsewhere from their checkpoint: a person who writes to such a task sees its next turn start on another device, as after every move of ADR-631.
 - Devices of an older runner without `capacity.move` keep their sessions; they take new work by the order as every other device.

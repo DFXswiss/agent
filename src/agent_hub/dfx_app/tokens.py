@@ -4,13 +4,13 @@ The integration contract of the merge executor's writer (`agent_hub.merging.gith
 `merging.policy.TokenSource`):
 
 - `HubTokens.token(repo, permissions, *, org) -> str`: a short-lived installation token of App 6080269 for the
-  organization that asked (`org`, the merge request's organization, `merging.policy.Pinned.org`) - only when that is
-  the organization the App acts for (`cross_tenant` before any request otherwise) - for exactly one repository
-  (`owner/name`, any case) of the account of the installation that organization chose (ADR-1759 section 1), only one
-  selected for that installation, and exactly `permissions`, which must equal the permissions of one operation of
-  the role `writer` of `dfx_app.json` (`merge.read`, `merge`, `merge.workflows`); any other set - a reader's, the
-  approval check's, a coordination write's, a wider or a narrower one - is refused (`scope_refused`), never widened
-  or narrowed, and no installation-wide token exists on this path.
+  organization that asked (`org`, the merge request's organization, `merging.policy.Pinned.org`) - only when that is the
+  organization the App acts for (`cross_tenant` before any request otherwise) - for exactly one repository
+  (`owner/name`, any case) of the account of the installation that organization chose (ADR-1759 section 1) or of a
+  further one it named (ADR-2842), only one selected for that installation, and exactly `permissions`, which must equal
+  the permissions of one operation of the role `writer` of `dfx_app.json` (`merge.read`, `merge`, `merge.workflows`);
+  any other set - a reader's, the approval check's, a coordination write's, a wider or a narrower one - is refused
+  (`scope_refused`), never widened or narrowed, and no installation-wide token exists on this path.
 - `HubTokens.ready() -> bool`: whether the provider can give tokens now, read from memory only (the provider exists,
   a verification passed and no refusal stands since); the writer's `available()` is exactly this, so the merge
   executor claims, assesses and audits nothing before the provider is ready, after a refusal or a lost binding, and
@@ -46,6 +46,7 @@ from typing import Any
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app import shared, socket_key
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
+from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.policy import TokenUnavailable
 
 ROLE = "writer"
@@ -108,14 +109,25 @@ class HubTokens:
         provider = self._source()
         return None if provider is None else provider.installed_repositories()
 
+    def reach(self) -> tuple[frozenset[str], bool] | None:
+        """`installed` and, in the same answer, whether it may lack a further installation's repositories
+        (`DfxAppProvider.reach`)."""
+        provider = self._source()
+        return None if provider is None else provider.reach()
+
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
+        return self.metered_token(repo, permissions, org=org)[0]
+
+    def metered_token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> tuple[str, str | None]:
+        """`token` and the installation it was minted for as the hub's meter names it (ADR-2842), from the key of that
+        very token: the installation that serves the repository may change before GitHub answers."""
         name = self._operation(permissions)
         provider = self._provider()
         try:
-            token, _key = provider.writer_token(name, repo, tenant=org)
+            token, key = provider.writer_token(name, repo, tenant=org)
         except DfxAppError as error:
             raise TokenUnavailable(error.code) from None
-        return token
+        return token, hub_meter.identity_of(key.installation_id)
 
     def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
         name = self._operation(permissions)

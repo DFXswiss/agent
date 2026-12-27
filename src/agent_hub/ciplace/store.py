@@ -13,12 +13,12 @@ device (`agent_hub.capacity.starts._owner`, kind `ci`), so the target the hub ch
 online, assigned to the workgroup itself (not only through the organization), meet the minimum runner version, are not
 closed for the workgroup after a refusal, the organization's credit is not used up, announced `FEATURE`, whose class
 offers the check's cores, did not refuse this check's VM before (`refused`), and that have room for it. The room is the
-room the hub's other placements of single VMs judge by today (the central builds, `agent_hub.centralbuilds.store
-.device_for`): a free VM slot and 2 GiB of the device's VM memory budget per core, after the checks placed there whose
-VM the device's capacity sample cannot show yet - every `placed` one, and every `running` one claimed after the sample
-(`SAMPLED_SQL`): the target claims a check before its VM exists (below, "The claim"), so the sample shows that VM only
-from the device's next report after the claim, and until then the claim keeps its room (Review 1 pass 4, defect 1). The
-caller's own device is one candidate like every other: no device is preferred.
+room the central builds are judged by as well (`agent_hub.capacity.single.short`, ADR-2928): the CPU, the RAM and the
+disk of the check's own VM, by what the device measured less what the hub promised since, after the checks placed there
+whose VM the device's capacity sample cannot show yet - every `placed` one, and every `running` one claimed after the
+sample (`SAMPLED_SQL`): the target claims a check before its VM exists (below, "The claim"), so the sample shows that
+VM only from the device's next report after the claim, and until then the claim keeps its room (Review 1 pass 4,
+defect 1). The caller's own device is one candidate like every other: no device is preferred.
 
 **Order** (ADR-1452): the smallest occupancy once it takes the check (the placed checks count, `occupancy.counts`),
 then the lowest load score - or, while every device with room has a stored free figure, the highest figure (ADR-2020
@@ -82,10 +82,10 @@ head's archive at GitHub, from which the target fetches the code itself. The hub
 `ORDER_MAX` and `RESULT_MAX` characters and opens nothing.
 
 **Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within 100 ms): no route takes the
-placement lock (`occupancy.lock`, the global audit lock) or waits for it. Every route is a handful of indexed
+placement lock (`occupancy.lock`, after the global audit lock) or waits for either. Every route is a handful of indexed
 statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`), and the routes' write log rows do
 not wait for the audit lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job,
-one row per transaction: the row lock first, then the placement lock only tried (`audit.chain.try_audit_lock`), so no
+one row per transaction: the row lock first, then the placement lock only tried (`occupancy.tried`), so no
 statement of the job waits for another transaction; while another holds the lock the step is rolled back and tried
 again within the round's bound, else left to the next round.
 """
@@ -100,7 +100,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import try_audit_lock
+from agent_hub.capacity import single
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.scheduler import core, diskroom, load, occupancy
@@ -114,8 +114,6 @@ ORDER_MAX = 16384
 """The longest sealed order (the migration's bound): the head, the command and a download link, never code."""
 RESULT_MAX = 32768
 """The longest sealed result: the metadata of a CI result and the masked failure tail of at most 8 KiB (ADR-080)."""
-MIB_PER_CORE = 2048
-"""The VM memory budget one core of a placed check takes (the room of `agent_hub.centralbuilds.store.device_for`)."""
 LOAD_UNKNOWN_SCORE = 100
 """The load score of a candidate without a stored measurement (the highest), as for the central builds."""
 PLACED_LOST = timedelta(seconds=120)
@@ -238,7 +236,8 @@ def eligible(
     left_out = set(refused)
     found = [
         item
-        for item in load.candidates(db, wg, now, online_seconds)
+        # the disk reservations are read once, by `load.refreshed` below, which would replace those read here
+        for item in load.candidates(db, wg, now, online_seconds, reserved_now=False)
         if item.online
         and not item.org_only
         and not item.below_minimum
@@ -260,10 +259,10 @@ def eligible(
     if not found:
         return []
     waiting = {
-        str(device): (int(count), int(cores))
-        for device, count, cores in db.execute(
+        str(device): [int(cores) for cores in held]
+        for device, held in db.execute(
             # the predicate of `ci_placement_target` named as it stands, so the planner uses that index
-            "SELECT p.target_id::text, count(*), sum(p.cpus) FROM hub.ci_placement p"
+            "SELECT p.target_id::text, array_agg(p.cpus) FROM hub.ci_placement p"
             " JOIN hub.device d ON d.id = p.target_id"
             " WHERE p.target_id = ANY(%(ids)s::uuid[]) AND p.state IN ('placed', 'running')"
             f" AND (p.state = 'placed' OR p.started_at > {SAMPLED_SQL}) GROUP BY p.target_id",
@@ -272,10 +271,7 @@ def eligible(
     }
 
     def room(item: Any) -> bool:
-        checks, cores = waiting.get(item.device_id, (0, 0))
-        capacity = item.capacity
-        free = capacity.vm_memory_budget_mib - capacity.vm_memory_used_mib - cores * MIB_PER_CORE
-        return bool(capacity.vm_slots_free - checks >= 1 and free >= cpus * MIB_PER_CORE)
+        return not single.short(item, classes[item.device_id], cpus, waiting.get(item.device_id, ()))
 
     ranked = [item for item in load.refreshed(db, found, locked=locked) if room(item)]
     # ML-22 (module docstring, "Order"): the free figure instead of the score while every device with room has one
@@ -420,7 +416,7 @@ def decide(
     round) and read again under that lock; a `requested` one that carries a cancel `ended` with `cancelled` (its source
     told), any other `requested` one placed or `gone`, a `placed` one whose target has been
     offline for `PLACED_LOST` placed anew or `gone` `lost`, a `running` one whose target has been offline for
-    `RUNNING_LOST` `gone` `vm_lost`. Only a placement tries the placement lock (`try_audit_lock`, `AuditHeld` while
+    `RUNNING_LOST` `gone` `vm_lost`. Only a placement tries the placement lock (`occupancy.tried`, `AuditHeld` while
     another transaction holds it: the caller rolls the step back). The devices to tell (`reconcile`).
 
     `place` false (the switch is off, or the job could not take the placement lock for this row) places nothing and
@@ -455,7 +451,7 @@ def decide(
     if not place:
         targets: list[tuple[str, str]] = []  # nothing is placed: no placement lock (module docstring, "The switch")
     else:
-        try_audit_lock(db)  # a decision: the placement lock, only tried (module docstring, "Time")
+        occupancy.tried(db)  # a decision: the placement lock, only tried (module docstring, "Time")
         targets = eligible(db, found.wg, found.cpus, now, online_seconds, refused=refused, locked=True)
     if not targets:
         db.execute(

@@ -12,6 +12,10 @@ The proposal is a single line of at most `NAME_MAX` code points (the label limit
 control characters, or None. The runner announces it on its live channel (`agent_runner.sync.ws`, header
 `Agent-Device-Name`); an admin's client writes it as the device's label once while the device has none, and the web
 shows it while no label is known. A label a person set always wins.
+
+Beside it the runner announces the device's own name, the first label of its host name (`this_host_name`, header
+`Agent-Host-Name`, ADR-3033), on every connection, whatever the hardware name is. It is a display name only: the hub
+keeps it for a platform device, an admin's client writes it into the label, and nothing chooses or places by it.
 """
 
 from __future__ import annotations
@@ -121,14 +125,21 @@ def linux_name(read: Read) -> str | None:
 
 
 def host_name(hostname: Callable[[], str]) -> str | None:
-    """The first label of the host name; None for an empty one or `localhost`."""
+    """The first label of the host name; None for an empty one or `localhost` (also as the first label of a longer
+    name, which names no computer)."""
     try:
         full = hostname()
     except OSError:
         return None
     if full.strip().lower() in LOCAL_HOSTS:
         return None
-    return clean(full.strip().split(".", 1)[0])
+    label = clean(full.strip().split(".", 1)[0])
+    return None if label is None or label.lower() in LOCAL_HOSTS else label
+
+
+def this_host_name(hostname: Callable[[], str] = socket.gethostname) -> str | None:
+    """The device's own name for the header `Agent-Host-Name` (module docstring): `host_name` of this computer."""
+    return host_name(hostname)
 
 
 def read_text(path: Path) -> str | None:

@@ -1441,7 +1441,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-33
   - Ref: [E-33](../KONZEPT.md#e-33)
   - Rule (short): Independent work the platform does for a user runs at the same time, each in its own isolated environment – sessions, test runs and browsers as well as platform operations such as logging in several subscriptions; nothing forces them into a queue: what an operation needs belongs to it (every subscription has its own mailbox).
-    The heavy test runs of one pull request are not independent of each other in this sense (`images/harness/RULES.md`, "What a pull request tests and measures").
+    The heavy test runs of one pull request are not independent of each other in this sense (`images/harness/topics/tests.md`).
   - Status: offen
   - Where: KOR-73
 - ID: E-34
@@ -1471,9 +1471,10 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-101](../adr/101-agent-vault.md), built as stage S1 of [ADR-904](../adr/904-hosted-session-with-the-owners-full-capabilities.md)
 - ID: E-39
   - Ref: [E-39](../KONZEPT.md#e-39)
-  - Rule (short): A check for humans (picture puzzle, Cloudflare, captcha) is never circumvented and does not just end the work: the platform pauses and opens the owner a remote control of the sandbox (live picture with click and input relay, like VNC) on agent.dfx.swiss; only the human's own identity may click, never an agent.
+  - Rule (short): A check for humans (picture puzzle, Cloudflare, captcha) is never circumvented and does not just end the work: the platform pauses and opens the owner a remote control of the sandbox (live picture with click and input relay, like VNC) on agent.dfx.swiss; a check for humans is answered by the person.
+    Changed on 2026-12-27: the person's paired agent opens the screen for its user completely, connected (ADR-106 §3b).
   - Status: teils
-  - Where: KOR-73 (subscription logins: live picture with clicks); [ADR-106](../adr/106-vnc-when-a-human-is-needed.md) (a real VNC connection to login and browser sandboxes for the owner's own identity, opened by the agent tool); remote control on agent.dfx.swiss to follow
+  - Where: KOR-73 (subscription logins: live picture with clicks); [ADR-106](../adr/106-vnc-when-a-human-is-needed.md) (a real VNC connection to login and browser sandboxes for the owner, opened by the owner's agent); remote control on agent.dfx.swiss to follow
 - ID: E-40
   - Ref: [E-40](../KONZEPT.md#e-40)
   - Rule (short): A signed-in browser stays signed in and unlocked across reloads, closed and reopened tabs and browser restarts until the user signs out; the sign-in renews itself while the browser is used; selectable, on by default.
@@ -1585,8 +1586,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: inventory and plan in [frontend-logic-inventory.md](../frontend-logic-inventory.md), one pull request per area
 - ID: E-59
   - Ref: [E-59](../KONZEPT.md#e-59)
-  - Rule (short): What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
-    A full suite counts and the checks of a head start only after the defect-free Review 1 of the same head; a new head needs a new Review 1; markdown-only pull requests need no report; fork holds stay.
+  - Rule (short): What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
+    A full suite counts and the checks of a head start only after the defect-free Review 1 of the same head; a new head needs a new Review 1 unless the hub carried the record over to it ([ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); markdown-only pull requests need no report; fork holds stay.
   - Status: gebaut
   - Where: [ADR-655](../adr/655-full-suite-after-review-1.md): the A38 guard refuses a local CI report whose run started before that comment, the runner holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run`, the CI controller holds the checks of a head (except the release pull request of a release rule, spec 16 §18.2, since 2026-12-06);
     [ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md): this repository's own pull request suites on GitHub Actions wait for that comment as well.
@@ -1644,7 +1645,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The owner's decisions of 2026-12-14 and 2026-12-15 allow named deletions by hand with `agent-hub storage-cleanup` ([ADR-111](../adr/111-bounded-hub-storage.md), addenda 2026-12-14 and 2026-12-15), among them live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on.
 - ID: E-67
   - Ref: [E-67](../KONZEPT.md#e-67)
-  - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history).
+  - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history; since 2026-12-26 except the read values of two lists, ADR-2784).
     A checkpoint is at most 32 MiB, a larger one stays on its runner device; logs keep their own limit.
     The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
     The deletions by hand of the owner's decision of 2026-12-15 under E-66 may take stored checkpoints above 32 MiB sealed before 2026-12-11 and stored logs, both of tasks no session works on.
@@ -1825,8 +1826,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-91
   - Ref: [E-91](../KONZEPT.md#e-91)
   - Rule (short): For the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent (Claude Code, Codex or another program) and to the hosted orchestrator, with the same capabilities, scope, approvals and results; the connection origin alone never grants or denies one, and personal confirmations and hardware-backed proofs stay required of both alike.
+    Both orchestrators of a user have the same mission, and the hosted one has every right it needs.
   - Status: offen
-  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G8 in section 4); [ADR-2807](../adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md) and [orchestrator-mission.md](../orchestrator-mission.md) (the mission); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-92
   - Ref: [E-92](../KONZEPT.md#e-92)
   - Rule (short): Every VM is self-contained, and whether two VMs run on one device or on two makes no difference to interfaces, data, authorization, isolation, lifecycle or results; the hub places each VM on its own on the least loaded eligible device and reassigns only that VM, automatically, when the device cannot admit it, never by moving its session;
@@ -1871,9 +1873,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-98
   - Ref: [E-98](../KONZEPT.md#e-98)
   - Rule (short): A session that is unsure of the right method evaluates the existing solutions, decides by the principle "consistent with what exists, and professional", records the decision and goes on; it does everything it can do and comes to a standstill only when that is done, naming each remaining point in one exact line.
-    A person is needed only for `sign_in`, `missing_access`, `reserved_approval` or `order_conflict`; a subagent reports to its main agent and does not ask.
+    No session asks a question; what only a person can do (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`, `security`) is an open step of that person, listed until it is closed ([ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)); a subagent reports to its main agent.
   - Status: offen
-  - Where: [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md): `images/harness/RULES.md` (section "Work your task through to the end"); the reason of `human.question` and the continuation of an early stop behind the switch `work_through` (`src/agent_hub/features.json`)
+  - Where: [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md): `images/harness/RULES.md` (section "Work your task through to the end"); the reason of an open step and the continuation of an early stop behind the switch `work_through` (`src/agent_hub/features.json`)
 - ID: E-99
   - Ref: [E-99](../KONZEPT.md#e-99)
   - Rule (short): Where `claude-opus-5-5` was the platform's default for a session without a chosen model, it is `claude-opus-5-6`: the catalog's `first_program_defaults.opus` and DFX's executor and single-session model; the value is the hub's, every explicit or stored choice stays, and the Sonnet, Haiku and Fable defaults stay.

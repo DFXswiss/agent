@@ -97,6 +97,11 @@ CONTENT: dict[str, frozenset[str]] = {
     "codes": frozenset({"ARRAY"}),
     # a list of UUIDs (`uuid[]`): no text to check, like `uuid` (`codes` would compare a uuid with the token pattern)
     "uuids": frozenset({"ARRAY"}),
+    # lists of times and of numbers (`timestamptz[]`, `float8[]`: the figures of `subscription_newest`): no text either
+    "times": frozenset({"ARRAY"}),
+    "numbers": frozenset({"ARRAY"}),
+    # a list of flags (`boolean[]`: whether the samples of a packed row of steps read their token file)
+    "flags": frozenset({"ARRAY"}),
     "json": frozenset({"jsonb", "text"}),  # a JSON document whose strings are tokens (signed entries, headers)
     "lines": frozenset({"text"}),  # lines of tokens (a signed statement)
     # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062); the
@@ -105,6 +110,9 @@ CONTENT: dict[str, frozenset[str]] = {
     # a device's hardware name its runner proposes (model and chip, maker and model, else the host name; 04-crypto.md
     # section 7): words with spaces, never a label (labels are sealed in `device.profile`)
     "hardware": frozenset({"text"}),
+    # the host name of a platform device (its first label, ADR-3033; 04-crypto.md section 7): one word that may hold
+    # letters outside ASCII, never a label (labels are sealed in `device.profile`); never stored for an org device
+    "host": frozenset({"text"}),
     # the name of an ignored entry of a core repository's lists - a test run or an endpoint -, in the clear so that a
     # page shows who repairs it (ADR-2778; 04-crypto.md section 7): words with spaces
     "entry": frozenset({"text"}),
@@ -135,6 +143,11 @@ release_canary: placement | task_id:uuid@ids release_id:uuid@ids org_id:uuid@ids
   state:code reason:code device_id:uuid commit_sha:code bound_at:time base_sha:code head_sha:code seen_sha:code
   seen_parents:codes seen_signature:code read_at:time read_error:code error_at:time stopped_at:time created_at:time
   updated_at:time
+release_review_run: operations | task_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids repo_id:uuid number:number type:code
+  base:code base_sha:code head_sha:code from_sha:code builds_on:uuid person_id:uuid@ids state:code reason:code
+  findings:number record_id:uuid closing:flag created_at:time updated_at:time posted_at:time
+release_update: placement | release_id:uuid@ids device_id:uuid org_id:uuid@ids wg_id:uuid@ids commit_sha:code
+  state:code reason:code exit_status:number runner_sha:code ordered_at:time updated_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
   confirmed_by:uuid outcome:code
@@ -171,12 +184,14 @@ central_credential: credentials | id:uuid owner_id:uuid kind:code version:number
 dedupe_slot: operations | wg_id:uuid epoch:number tag:code operation_id:uuid expires_at:time
 entry_repair: operations | org_id:uuid repo_id:uuid list:code entry:entry task_id:uuid number:number
   asking_task_id:uuid operation_id:uuid assigned_at:time
+pull_note: operations | id:uuid org_id:uuid wg_id:uuid repo_id:uuid pull_id:uuid number:number class:code head_sha:code
+  session_id:uuid task_id:uuid at:time told_task_id:uuid delivered_at:time delivered_by:uuid delivered_session:uuid
 device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid state:code enrolled_at:time
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
   placement_paused_at:time@placement placement_paused_by:uuid@placement placement_pause_reason:operator@placement
   load_score:number@metrics load_measured_at:time@metrics placement_paused_release:code@placement
-  runner_commit:code@metrics
+  runner_commit:code@metrics host_name:host@metrics
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
 device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory_use_pct:number score:number
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
@@ -247,6 +262,7 @@ metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   load1:number cpu_probe:code
 job_memory: metrics | device_id:uuid job_id:code run_id:code workvm_id:code session_id:uuid started_at:time
   ended_at:time interval_ms:number step_ms:number peak_bytes:number oom_kills:number samples:json received_at:time
+  disk:json
 notification: notifications | id:uuid recipient_id:uuid kind:code org_id:uuid wg_id:uuid task_id:uuid ref:code
   created_at:time read_at:time
 operation: operations | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid device_id:uuid actor_id:uuid
@@ -269,6 +285,7 @@ platform_entry: logs | seq:number entry_text:json entry_hash:code type:code subj
 platform_policy: logs | name:code on:flag seq:number
 platform_role: logs | user_id:uuid role:code granted_seq:number revoked_seq:number
 support_access: support | wg_id:uuid user_id:uuid granted_seq:number first_at:time
+support_access_due: support | id:uuid org_id:uuid user_id:uuid wg_ids:uuids at:time
 support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
@@ -302,8 +319,18 @@ operator_sample: metrics | device_id:uuid label:operator bucket:time at:time ent
 subscription_step: metrics | credential_id:uuid step:number ts:time owner_id:uuid at:time general:number fable:number
 operator_step: metrics | device_id:uuid label:operator step:number ts:time at:time read:flag general:number
   fable:number
+subscription_step_gap: metrics | credential_id:uuid bucket:time
+operator_step_gap: metrics | device_id:uuid label:operator bucket:time
 subscription_step_fill: metrics | id:number record_id:uuid record_bucket:time records_done:flag device_id:uuid
-  label:operator file_bucket:time file_read:time done:flag
+  label:operator file_bucket:time file_read:time done:flag newest_record:uuid newest_owner:uuid
+  newest_records_done:flag newest_device:uuid newest_label:operator newest_done:flag
+subscription_newest: metrics | credential_id:uuid owner_id:uuid at:time starts:times general:numbers fable:numbers
+operator_newest: metrics | device_id:uuid label:operator read:flag at:time starts:times general:numbers
+  fable:numbers
+subscription_course: metrics | credential_id:uuid step:number owner_id:uuid since:time at:times general:numbers
+  fable:numbers
+operator_course: metrics | device_id:uuid label:operator step:number since:time at:times read:flags general:numbers
+  fable:numbers
 dfx_issuer: billing | device_id:uuid announced_at:time
 dfx_key: billing | request_id:uuid org_id:uuid device_id:uuid requested_at:time issuer_device_id:uuid key_ref:code
   envelope:code@ciphertext issued_at:time booked_micro_usd:number booked_at:time revoked_at:time closed_at:time
@@ -364,13 +391,21 @@ task_follow: tasks | task_id:uuid org_id:uuid wg_id:uuid topic_id:uuid requested
   rule_id:uuid run_id:uuid
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
+  wg_id:uuid
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
-  wait_until:time asked_since:time
+  wait_until:time asked_since:time need:code
 task_counter: mainagents | org_id:uuid last:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
 token_usage: metrics | slot:time session_id:uuid org_id:uuid user_id:uuid access:code model_id:code requests:number
   input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number cost_micro_usd:number
+token_usage_access_day: metrics | org_id:uuid access:code minute:number day:time h0:number h1:number h2:number
+  h3:number h4:number h5:number h6:number h7:number h8:number h9:number h10:number h11:number h12:number h13:number
+  h14:number h15:number h16:number h17:number h18:number h19:number h20:number h21:number h22:number h23:number
+token_usage_late: metrics | id:number slot:time org_id:uuid user_id:uuid access:code tokens:number
+token_usage_person_day: metrics | org_id:uuid user_id:uuid minute:number day:time h0:number h1:number h2:number
+  h3:number h4:number h5:number h6:number h7:number h8:number h9:number h10:number h11:number h12:number h13:number
+  h14:number h15:number h16:number h17:number h18:number h19:number h20:number h21:number h22:number h23:number
 usage_counter: metrics | session_id:uuid requests:number input_tokens:number output_tokens:number
   cache_read_tokens:number cache_write_tokens:number thinking_tokens:number cost_micro_usd:number cost_basis:code
   context_used_tokens:number context_window_tokens:number last_provider:code updated_at:time
@@ -379,6 +414,16 @@ usage_model_counter: metrics | session_id:uuid model_id:code requests:number inp
 usage_daily: metrics | org_id:uuid day:time device_id:uuid cost_micro_usd:number
 subscription_usage: metrics | credential_id:uuid owner_id:uuid user_id:uuid org_id:uuid session_id:uuid slot:time
   requests:number input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number
+subscription_usage_late: metrics | id:number slot:time credential_id:uuid org_id:uuid user_id:uuid tokens:number
+subscription_usage_org_day: metrics | credential_id:uuid org_id:uuid minute:number day:time h0:number h1:number
+  h2:number h3:number h4:number h5:number h6:number h7:number h8:number h9:number h10:number h11:number h12:number
+  h13:number h14:number h15:number h16:number h17:number h18:number h19:number h20:number h21:number h22:number
+  h23:number
+subscription_usage_person_day: metrics | user_id:uuid credential_id:uuid org_id:uuid minute:number day:time h0:number
+  h1:number h2:number h3:number h4:number h5:number h6:number h7:number h8:number h9:number h10:number h11:number
+  h12:number h13:number h14:number h15:number h16:number h17:number h18:number h19:number h20:number h21:number
+  h22:number h23:number
+usage_day_fill: metrics | source:code folded_from:time folded_to:time fill_to:time
 ui_health_daily: metrics | day:time version:code view:code reports:number blocks:number blocked_ms:number
   max_bucket:number
 ui_health_slot: metrics | day:time version:code view:code slot:number reports:number blocks:number blocked_ms:number

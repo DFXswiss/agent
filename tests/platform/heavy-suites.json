@@ -716,6 +716,13 @@
       ]
     },
     {
+      "name": "hub/measuring runs",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/measuring/"
+      ]
+    },
+    {
       "name": "hub/merging",
       "kind": "platform",
       "paths": [
@@ -922,6 +929,13 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/placement/"
+      ]
+    },
+    {
+      "name": "hub/orchestration",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/orchestration/"
       ]
     },
     {
@@ -1141,6 +1155,13 @@
       ]
     },
     {
+      "name": "hub/workflow starts",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/workflowruns/"
+      ]
+    },
+    {
       "name": "hub/workflows",
       "kind": "platform",
       "paths": [
@@ -1260,6 +1281,13 @@
       ]
     },
     {
+      "name": "linux/harness evals",
+      "kind": "linux as root",
+      "paths": [
+        "tests/platform/harness_evals/test_isolation_linux.py"
+      ]
+    },
+    {
       "name": "linux/terminal and installation",
       "kind": "linux as root",
       "paths": [
@@ -1363,6 +1391,13 @@
       "kind": "platform",
       "paths": [
         "tests/platform/contracts/"
+      ]
+    },
+    {
+      "name": "repository/harness evals",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/harness_evals/test_*"
       ]
     },
     {
@@ -1858,6 +1893,7 @@
         "tests/platform/tool/test_githubapp*",
         "tests/platform/tool/test_auto_*",
         "tests/platform/tool/test_ci_start*",
+        "tests/platform/tool/test_workflow_run*",
         "tests/platform/tool/test_deploy*",
         "tests/platform/tool/test_release_*",
         "tests/platform/tool/test_removed_events*"
@@ -2504,6 +2540,12 @@
     }
   ],
   "code": {
+    "evals/harness/": [
+      "tests/platform/harness_evals/"
+    ],
+    "scripts/harness_evals/": [
+      "tests/platform/harness_evals/"
+    ],
     "src/agent_cli/": [
       "tests/"
     ],
@@ -2651,11 +2693,6 @@
     "src/agent_doubles/github/faults.py": [
       "tests/platform/doubles/github/test_faults.py"
     ],
-    "src/agent_doubles/github/objects.py": [
-      "tests/platform/doubles/github/test_objects.py",
-      "tests/platform/runner/github/test_gitwire.py",
-      "tests/platform/runner/github/test_merge_reviews.py"
-    ],
     "src/agent_doubles/mail/imap.py": [
       "tests/platform/doubles/mail/test_imap.py"
     ],
@@ -2700,6 +2737,7 @@
     ],
     "src/agent_guest/codex_runtime.py": [
       "tests/platform/guest/test_codex_runtime.py",
+      "tests/platform/guest/mcp_tools/test_read_skill.py",
       "tests/platform/guest/relay/test_credential_guard.py",
       "tests/platform/guest/sessions/test_codex_contexts.py",
       "tests/platform/atk/test_program_acceptance.py"
@@ -2733,6 +2771,9 @@
       "tests/platform/guest/hooks/test_answer_by.py",
       "tests/platform/guest/sessions/test_draft_pr.py"
     ],
+    "src/agent_guest/hublink.py": [
+      "tests/platform/guest/test_hublink.py"
+    ],
     "src/agent_guest/journalseal.py": [
       "tests/platform/guest/test_journalseal.py",
       "tests/platform/guest/sessions/test_folders.py",
@@ -2758,6 +2799,7 @@
       "tests/platform/guest/test_profiles.py",
       "tests/platform/guest/hooks/test_question_rule.py",
       "tests/platform/guest/sessions/test_codex_lifecycle.py",
+      "tests/platform/hub/agents/test_orchestrator_mission.py",
       "tests/platform/tool/test_telegram_files.py"
     ],
     "src/agent_guest/scanner.py": [
@@ -2806,6 +2848,14 @@
     "src/agent_platform/follow.py": [
       "tests/platform/tool/test_follow.py"
     ],
+    "src/agent_platform/mission.py": [
+      "tests/platform/tool/test_mission.py"
+    ],
+    "src/agent_platform/missionclaim.py": [
+      "tests/platform/tool/test_missionclaim.py",
+      "tests/platform/tool/test_ci_start.py",
+      "tests/platform/tool/test_pr_merge.py"
+    ],
     "src/agent_platform/reports.py": [
       "tests/platform/tool/test_reports.py",
       "tests/platform/hub/reports/test_tool_pages.py"
@@ -2820,7 +2870,8 @@
     ],
     "src/agent_platform/weblinks.py": [
       "tests/platform/tool/test_weblinks.py",
-      "tests/platform/tool/realhub/test_task_url_realhub.py"
+      "tests/platform/tool/realhub/test_task_url_realhub.py",
+      "tests/platform/tool/test_org_unique_name.py"
     ],
     "src/agent_platform/wsclient.py": [
       "tests/platform/tool/test_wsclient.py",
@@ -2853,6 +2904,9 @@
     ],
     "src/agent_runner/logstamp.py": [
       "tests/platform/runner/test_logstamp.py"
+    ],
+    "src/agent_runner/loopselect.py": [
+      "tests/platform/runner/test_loopselect.py"
     ],
     "src/agent_runner/procmem.py": [
       "tests/platform/runner/test_procmem.py",
@@ -2897,6 +2951,9 @@
     "web/src/core/attention/situation.ts": [
       "web/tests/core/attention/situation.test.ts"
     ],
+    "web/src/core/attention/steps.ts": [
+      "web/tests/core/attention/steps.test.ts"
+    ],
     "web/src/core/attention/tiles.ts": [
       "web/tests/core/attention/tiles.test.ts",
       "web/tests/ui/attention.test.tsx"
@@ -2924,6 +2981,9 @@
     ],
     "web/src/core/browser/shape.ts": [
       "web/tests/core/browser/shape.test.ts"
+    ],
+    "web/src/core/browser/takeover.ts": [
+      "web/tests/core/browser/takeover.test.ts"
     ],
     "web/src/core/browser/watchlist.ts": [
       "web/tests/core/browser/watchlist.test.ts",
@@ -2986,10 +3046,12 @@
     ],
     "web/src/core/push/open.ts": [
       "web/tests/core/push/open.test.ts",
-      "web/tests/ui/push.test.tsx"
+      "web/tests/ui/push.test.tsx",
+      "web/tests/ui/org-address.test.tsx"
     ],
     "web/src/core/requests/bodies.ts": [
       "web/tests/core/requests/bodies.test.ts",
+      "web/tests/core/browser/takeover.test.ts",
       "web/tests/core/credentials/central.test.ts",
       "web/tests/core/release/releaseReview.test.ts"
     ],
@@ -3016,7 +3078,11 @@
     ],
     "web/src/core/vmsize.ts": [
       "web/tests/core/vmsize.test.ts",
-      "web/tests/core/chat/resources.test.ts"
+      "web/tests/core/chat/resources.test.ts",
+      "web/tests/ui/org-address.test.tsx"
+    ],
+    "web/src/ui/history.ts": [
+      "web/tests/ui/history.test.ts"
     ]
   },
   "discovery": {
@@ -3103,6 +3169,8 @@
     {
       "tests": [
         "tests/platform/doubles/model/test_claude_live.py::test_claude_code_runs_the_e2e_tools_scenario",
+        "tests/platform/harness_evals/test_live.py::test_the_pinned_program_works_through_a_case",
+        "tests/platform/harness_evals/test_live.py::test_the_pinned_program_works_through_a_case_of_each_role",
         "tests/platform/runner/ci/test_signing_registry.py::test_push_sign_verify_and_read_back_the_digest"
       ],
       "reason": "marker `live`: needs a real agent program or a real registry, which no hosted suite has"

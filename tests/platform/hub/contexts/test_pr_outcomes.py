@@ -11,6 +11,7 @@ import pytest
 
 from agent_hub.central import store as central
 from agent_hub.crypto import context
+from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
@@ -100,6 +101,40 @@ def test_the_system_books_a_task_whose_pulls_ended(checkpoints: Checkpoints) -> 
     # reported again: closed, nothing changes
     assert report(checkpoints, item(session)) == (200, {"items": [answer(TAG, task, "closed")]})
     assert len(audit_rows(desk, "task.close")) == 1
+
+
+def test_an_unchanged_report_of_a_closed_task_locks_nothing(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2562: the report reads first and locks only the tasks it may change (`completion._quiet`); a closed
+    task whose items change nothing takes neither its row nor the global audit lock, which an empty list never takes
+    (`taskstate.lock_tasks_sent`), and is answered `closed` as before. An item that changes locks its task again."""
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    assert report(checkpoints, item(session))[1]["items"] == [answer(TAG, task, "completed")]
+    locked: list[list[str]] = []
+    lock = taskstate.lock_tasks_sent
+
+    def spied(connection: Any, task_ids: Any, **options: Any) -> Any:
+        locked.append([str(task_id) for task_id in task_ids])
+        return lock(connection, task_ids, **options)
+
+    monkeypatch.setattr(completion, "lock_tasks_sent", spied)
+    assert report(checkpoints, item(session)) == (200, {"items": [answer(TAG, task, "closed")]})
+    assert locked == [[]]
+    # the same outcome at another time of GitHub's changes the link: its task is locked
+    later = item(session, at="2026-11-30T09:16:00.000Z")
+    assert report(checkpoints, later)[1]["items"] == [answer(TAG, task, "closed")]
+    assert locked == [[], [task]]
+
+
+def test_no_task_to_lock_takes_no_audit_lock(checkpoints: Checkpoints) -> None:
+    """`taskstate.lock_tasks_sent` of no task takes no lock: no global audit lock for nothing (Review 1 of #2562)."""
+    held = "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND pid = pg_catalog.pg_backend_pid()"
+    with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+        assert taskstate.lock_tasks_sent(connection, [])() == {}
+        assert connection.execute(held).fetchone() == (0,)
 
 
 def test_written_to_again_it_stays_open_until_a_pull_request_ends_again(checkpoints: Checkpoints) -> None:

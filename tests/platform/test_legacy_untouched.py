@@ -69,7 +69,10 @@ PLATFORM_PREFIXES = (
 )
 # `.agent/ci.json`: the checks the platform CI runs for this repository (ADR-817); it runs scripts/agent_ci_check.py.
 # `.agent/migration-ids.json`: the migration series that take IDs instead of numbers (ADR-504 section 7 step 2)
-PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json", ".agent/migration-ids.json"})
+# `.agent/measuring.json`: how the rows of the two lists are measured and entered (ADR-2852)
+PLATFORM_FILES = frozenset(
+    {"Makefile", ".coveragerc-platform", ".agent/ci.json", ".agent/measuring.json", ".agent/migration-ids.json"}
+)
 # The CI installation of the legacy side that the owner ordered changed on 4 December. When GitHub refused the guard's
 # pull_request_target trigger on this public repository, the guard took pull request events from a permissionless
 # signal workflow (its workflow, the signal, their examples, the guides that describe them, the tests that pin them, and
@@ -88,7 +91,8 @@ PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"
 # per head made the six cancellers one workflow with one run per push (ADR-957; the six files were deleted, and their
 # names return as the called links of one chain, ADR-957, addendum "One canceller row", whose files the CI workflow
 # table `docs/ci-workflows.md` links one by one). The workflow that runs every heavy suite, the legacy one too, and
-# enters the results came new as well (`.github/workflows/heavy-results.yml`), with a row in that table. These files may
+# enters the results came new as well (`.github/workflows/heavy-results.yml`), with a row in that table, and so did
+# the one that runs the heavy test runs a branch touches (`.github/workflows/due-tests.yml`, ADR-2968). These files may
 # change; the rest of the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
@@ -101,6 +105,7 @@ ORDERED_CI_FILES = frozenset(
         ".github/workflows/ci-cancel-platform-web-e2e.yml",
         ".github/workflows/ci-cancel-platform-web.yml",
         ".github/workflows/ci-cancel-test.yml",
+        ".github/workflows/due-tests.yml",
         ".github/workflows/heavy-results.yml",
         "docs/ci-workflows.md",
         "tests/test_pr_lifecycle.py",

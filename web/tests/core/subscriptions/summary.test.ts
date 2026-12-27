@@ -6,7 +6,7 @@
 // figures with its rows by key and sorts them by "Sorted by".
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { programRow, type SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
@@ -188,6 +188,60 @@ describe('the query', () => {
   });
 });
 
+describe('the order of the figures (SUB-SUMMARY-ORDER)', () => {
+  afterEach(() => vi.useRealTimers());
+  const context = (client: FakeClient) =>
+    ({ client, store: { getState: () => ({ me: { userId: 'u', profile: null }, orgs: {} }) } }) as never;
+  const placed = (order: unknown) => ({ at: iso(NOW), general: null, fable: null, order });
+  const order = (name: string) => placed({ id: name.repeat(22), state: 'waiting' });
+  const serve = (answers: unknown[]) => {
+    const client = new FakeClient();
+    client.on(`GET ${SUMMARY}`, () => (answers.length > 1 ? answers.shift() : answers[0]));
+    return client;
+  };
+
+  it('asks again with the order of the newest answer and the same query until the figures are there', async () => {
+    vi.useFakeTimers();
+    const client = serve([order('a'), order('a'), order('b'), answer(NOW, variant(NOW, []))]);
+    const read = loadSummary(context(client), [], historyRange('24h'), NOW);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(client.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(client.calls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(400);
+    expect((await read).general).not.toBeNull();
+    const [first, ...rest] = client.calls.map((call) => call.target);
+    expect(rest).toEqual(['a', 'a', 'b'].map((name) => `${first}&order=${name.repeat(22)}`));
+  });
+
+  it('asks without another parameter as well, and stops once the read was replaced', async () => {
+    vi.useFakeTimers();
+    const client = serve([order('a'), order('a')]);
+    let live = true;
+    const read = loadSummary(context(client), [], null, NOW, null, undefined, () => live);
+    const refused = expect(read).rejects.toMatchObject({ code: 'unavailable' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(client.calls.map((call) => call.target)).toEqual([SUMMARY, `${SUMMARY}?order=${'a'.repeat(22)}`]);
+    live = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    await refused;
+    expect(client.calls).toHaveLength(3);
+  });
+
+  it('gives up after about a minute and refuses a malformed order', async () => {
+    vi.useFakeTimers();
+    const client = serve([order('a')]);
+    const refused = expect(loadSummary(context(client), [], null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
+    await vi.advanceTimersByTimeAsync(61_000);
+    await refused;
+    expect(client.calls).toHaveLength(121);
+    for (const bad of ['x', null, { state: 'waiting' }, { id: 5, state: 'waiting' }]) {
+      const read = loadSummary(context(serve([placed(bad)])), [], null, NOW);
+      await expect(read).rejects.toMatchObject({ code: 'unavailable' });
+    }
+  });
+});
+
 describe('the course in pages (SUB-COURSE-PAGED)', () => {
   const CURSOR = 'Qm9vdGgtY3Vyc29yLXRlc3';
   const context = (client: FakeClient) =>
@@ -210,7 +264,7 @@ describe('the course in pages (SUB-COURSE-PAGED)', () => {
       partial.push(summary.coursePage!.counted);
     });
     expect(partial).toEqual([1, 2]);
-    expect(found.coursePage).toEqual({ next: null, counted: 3, total: 3 });
+    expect(found.coursePage).toEqual({ next: null, counted: 3, total: 3, prepared: true });
     expect(courseIncomplete(found)).toBe(false);
     const queries = client.calls.map((call) => new URLSearchParams(call.target.split('?')[1]));
     expect(queries.map((query) => query.get('cursor'))).toEqual([null, `${CURSOR}.1`, `${CURSOR}.2`]);
@@ -253,12 +307,18 @@ describe('the course in pages (SUB-COURSE-PAGED)', () => {
       { next: null, counted: 1.5, total: 3 },
       { next: null, counted: 1, total: 'all' },
       { next: null, counted: 4, total: 3 },
+      { next: null, counted: 3, total: 3, prepared: 'no' },
     ]) {
       expect(codeOf(() => parseSummary({ ...base, history_page: page }))).toBe('unavailable');
     }
     expect(
       parseSummary({ ...base, history_page: { next: null, counted: 3, total: 3, restarted: true } }).coursePage,
-    ).toEqual({ next: null, counted: 3, total: 3 });
+    ).toEqual({ next: null, counted: 3, total: 3, prepared: true });
+    // the hub still prepares the course (SUB-COURSE-PREPARED)
+    expect(
+      parseSummary({ ...base, history_page: { next: null, counted: 3, total: 3, restarted: false, prepared: false } })
+        .coursePage,
+    ).toEqual({ next: null, counted: 3, total: 3, prepared: false });
   });
 });
 
@@ -432,7 +492,8 @@ describe('the answer', () => {
     const dir = join(import.meta.dirname, '../../../../contracts/fixtures/api/subscriptions-summary.response');
     const read = (path: string): unknown => JSON.parse(readFileSync(join(dir, path), 'utf8'));
     for (const name of readdirSync(join(dir, 'valid'))) {
-      const body = read(`valid/${name}`) as { general: { subscriptions: unknown[] } };
+      const body = read(`valid/${name}`) as { general: { subscriptions: unknown[] } | null };
+      if (body.general === null) continue; // an answer that only names its order (SUB-SUMMARY-ORDER) holds no figures
       // nothing of a valid answer is left out
       expect(parseSummary(body).general!.accounts, name).toHaveLength(body.general.subscriptions.length);
     }

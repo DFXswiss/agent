@@ -106,15 +106,17 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
    sprint's row and the rows of the tasks it moves); a board write that settles its board's sprints takes it after the
    configuration lock (`CONFIG_LOCK`) and before the board's row; no insert of a task takes it;
 3. the base's own order of `agent_hub.events.store.append_events`: organization rows (`FOR SHARE`), the creation lock of
-   a task, `scope_head` rows;
-4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`): `append_audit` takes it for every audit row, and
-   `taskstate.lock_tasks` takes it right before the rows of tasks; then the rows of tasks (`taskstate.ROW_LOCK`, the
+   a task, the global audit lock (4), `scope_head` rows;
+4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`): `append_events` takes it before the `scope_head` rows,
+   so no writer waits for it while it holds a head, `append_audit` for every audit row, and
+   `taskstate.lock_tasks` right before the rows of tasks; then the rows of tasks (`taskstate.ROW_LOCK`, the
    task first, the sub-tasks the trigger `task_subtask_topic` moves after it) - the one order of audit lock and task
    rows of `agent_hub.sessions.taskstate` (module docstring), so no writer waits for the audit lock while it holds a
    task's row.
 
-A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows - the
-sprint, then the tasks it moves, in the order of their IDs - are rows of 3): the fields route (`lock_fields`, before
+A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows: the
+sprint's row, then the global audit lock and the rows of the tasks it moves in the order of their IDs, as in 4): the
+fields route (`lock_fields`, before
 the task's row), the create of a task with a topic (`lock_create`, before `append_events`), a start of keys
 (`lock_keys`, before its reads and its audit row), a move of many tasks (`agent_hub.boards.ranks.move_many`, before
 the rows it moves) and a step of the job `workitems.follow` (`agent_hub.workitems.follow.step`: 1 and 2, then the
@@ -225,18 +227,30 @@ def built_in() -> list[dict[str, Any]]:
     return [{"issue_type": code, "level": level, "icon": code} for code, level in BUILT_IN.items()]
 
 
-def list_types(connection: Connection, user: UUID, org: UUID, *, archived: bool) -> dict[str, Any]:
+def list_types(
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    *,
+    archived: bool,
+    before: UUID | None = None,
+    limit: int = STORED_TYPES,
+) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/issue-types`: the built-in types and the live own types of the organization, with
     `archived` the archived ones as well, newest first (by ID); `icons` and `colors` are the closed lists a type
-    takes. The stored bound keeps the answer whole."""
+    takes. Without `limit` the stored bound keeps the answer whole; with it, or `before` (the types after this one), a
+    page. `total` is the number of own types the list holds, whatever the page."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     live = "" if archived else " AND archived_at IS NULL"
+    # the whole list, at most `STORED_TYPES` rows: the page and its total come from the same statement
     found = connection.execute(
         f"SELECT {_TYPE} FROM hub.issue_type WHERE org_id = %s{live} ORDER BY id DESC LIMIT %s", (org, STORED_TYPES)
     ).fetchall()
+    rest = [row for row in found if before is None or row[0] < before]
     return {
         "built_in": built_in(),
-        "types": [_type_json(row) for row in found],
+        "types": [_type_json(row) for row in rest[:limit]],
+        "total": len(found),
         "icons": list(ICONS),
         "colors": list(COLORS),
     }
@@ -429,7 +443,9 @@ def _checked_version(connection: Connection, org: UUID, topic: UUID, expected: i
     return version
 
 
-def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]], version: int) -> dict[str, Any]:
+def _topic_types_json(
+    topic: UUID, rows: Sequence[tuple[Any, ...]], version: int, limit: int = TOPIC_TYPES_MAX
+) -> dict[str, Any]:
     if not rows:
         items = [{"issue_type": code, "type_id": None, "hidden": False} for code in BUILT_IN]
     else:
@@ -445,22 +461,25 @@ def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]], version: int
     return {
         "topic_id": str(topic),
         "listed": bool(rows),
-        "types": items,
+        "types": items[:limit],
         "offered": len(items) - hidden,
         "hidden": hidden,
         "version": version,
     }
 
 
-def get_topic_types(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str, Any]:
+def get_topic_types(
+    connection: Connection, user: UUID, org: UUID, topic: UUID, *, limit: int = TOPIC_TYPES_MAX
+) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/types`: the list of the topic's types in its order (`listed` false: the
     topic has none and offers the five built-in types), with the hub's numbers of the types it offers and hides, and
-    the list's version from the same snapshot as its rows (`_topic_list`)."""
+    the list's version from the same snapshot as its rows (`_topic_list`). `limit` answers only the first entries; the
+    numbers stay those of the whole list."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
     rows, version = _topic_list(connection, org, topic)
-    return {"topic": _topic_types_json(topic, rows, version)}
+    return {"topic": _topic_types_json(topic, rows, version, limit)}
 
 
 def _check_offered(

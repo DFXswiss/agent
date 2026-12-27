@@ -5,6 +5,7 @@ Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner): the sum of the situati
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): for sessions on platform devices the central executor reads the pull requests' state with the acting identity and reports `POST /v1/device/pr-outcomes`; the runner hands it the sealed link (§2, §4, P1 and P4);
 with the last steps of P7 the result text of `task.complete` is sealed by the guest under the session key and written by the party open decision D-538-3 names (§4a); devices of an organization keep this decision until D-538-1 (§6).
 Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P8; ADR-538 §4b point 6, pull request #1320): the outcomes and obligations of merged pull requests come from the hub's own state, not from the central executor.
+Amended 2026-12-26 by pull request #2861: the situation `merge` holds only tasks that lack nothing but a person's merge; the new situation `pull` holds the resting tasks whose pull request lacks something else ([ADR-076](076-situation-view-and-attention-categories.md) section 2, rule 6a).
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-21](../KONZEPT.md#e-21)
 - Deviates from DESIGN.md: no
@@ -109,6 +110,7 @@ und nichts mehr offen; nicht, solange ein PR auf den Merge wartet oder eine Rüc
 - **The harness rules** (section "When your task is done") tell the agent to book it when the goal is reached and
   nothing is open, and not while a pull request waits for its merge (the system books such a task, section 1), a
   question or approval is open, a person reached with `person.request` has not answered, or announced work is not done.
+  With the small core of the session rules this is the topic `finish` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 
 ### 4. Showing what really is the matter
 
@@ -123,8 +125,11 @@ the task dashboard and `task overview` count the same tasks:
   - Records: `needs_decision/assigned` - with the person's name ("Wartet auf Ada")
   - Overview: waiting
 - Situation: "Wartet auf Merge" (`merge`)
-  - Records: `needs_decision/merge` (new reason: an idle task whose own pull request is neither merged nor closed) - with the link to the pull request
+  - Records: `needs_decision/merge` (an idle task whose own open pull requests all lack only a person's merge) - with the link to the pull request
   - Overview: waiting
+- Situation: "Pull Request offen" (`pull`, 2026-12-26)
+  - Records: `done/pull_*`: the agent rests and an open pull request of the task lacks something else, which the entry names
+  - Overview: no_agent
 - Situation: "Braucht eine Entscheidung" (`decision`)
   - Records: every other `needs_decision` (connection, credit, computer, model quota)
   - Overview: waiting
@@ -135,7 +140,7 @@ the task dashboard and `task overview` count the same tasks:
   - Records: `blocked/quota_wait`: it waits for model quota and continues by itself
   - Overview: no_agent
 - Situation: "Ergebnis liegt vor" (`result`)
-  - Records: `done/idle` (and every later `done` reason except `closed` and `unstarted`): the agent ended its turn and nobody booked the task done
+  - Records: `done/idle` (and every later `done` reason except `closed`, `unstarted` and `pull_*`): the agent ended its turn and nobody booked the task done
   - Overview: no_agent
 - Situation: "Kein Agent gestartet" (`todo`)
   - Records: `done/unstarted` (new reason: a task that never had a main session, a captured task nobody started; `attention.recheck` re-derives the records of before once)

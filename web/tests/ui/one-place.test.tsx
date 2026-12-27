@@ -54,6 +54,13 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
+  '/github/:owner/:repo/pull/:number/notes/:org':
+    'every note of tasks about that pull request in one organization, below its notes card: "Show all {n} notes"',
+  '/github/:owner':
+    'the overview page of a GitHub owner, reached by its address: that of the owner on GitHub with this host',
+  '/github/:owner/tests': 'the test runs behind the figures of that page',
+  '/github/:owner/endpoints': 'the endpoints behind the figures of that page',
+  '/github/:owner/ignored': 'the ignored entries of both lists, below that page: "Show all {n}"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
   '/deploy/:target/:request/keys':
@@ -66,12 +73,12 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the subscriptions of the user's organizations that wait for an admin (ADR-1892): on the landing page of "My
   // subscriptions" (the first ten) and on its full list of the waiting ones (`?waiting=1`, all of them), one module
   OrgSubscriptions: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
-  // the course of net free, inside the one section both pages that show it share (`NetFreeChart`, ADR-1189)
+  // the course of net free, inside the one section both pages that show it share (`NetFreeChart`, `SHARED`)
   FreeChart: 'src/ui/subscriptions/NetFree.tsx',
-  // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the page
-  // renders as `TokenUseChart`
+  // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the shared
+  // sections of `NetFree.tsx` (`SHARED`) render as `TokenUseChart`
   HoursChart: 'src/ui/subscriptions/WorkspaceHoursChart.tsx',
-  TokenUseChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  TokenUseChart: 'src/ui/subscriptions/NetFree.tsx',
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
@@ -111,10 +118,15 @@ const VIEWS: Readonly<Record<string, string>> = {
   // their sub-pages lead there then, so every view of the pull requests has this one place
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
+  // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
+  MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
+  MergeRulesAllScreen: 'src/ui/screens/merge-rules/routes.tsx',
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
   AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
+  // ADR-2813: the unique name of an organization in its links, set, changed and removed on the page "Workgroups" only
+  UniqueNameDialog: 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1660: the merge of one pull request by the hub, on that pull request's page only, and the merge grants, the
@@ -124,12 +136,16 @@ const VIEWS: Readonly<Record<string, string>> = {
   // starts, on that pull request's page only; every start is its sub-page (`CiStartsAllScreen`)
   CiStartSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   CiStartsAllScreen: 'src/ui/screens/github-pull/routes.tsx',
+  // ADR-2925: every note of tasks about one pull request, the list page of the notes card of its page
+  PullNotesAllScreen: 'src/ui/screens/github-pull/routes.tsx',
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
   // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
   // request page (the person's two approval keys are `SHARED`), and the one release action of a release pull request,
   // on that pull request's page only
   ReleaseSections: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  // docs/a38.md, "Stage 3": the release review and the security review of a release, on that pull request's page only
+  ReleaseReviews: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   // ADR-849 section 4: the deploy targets of a workgroup, in its settings only
   DeployTargetsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
@@ -225,6 +241,21 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'on the page of a pull request the same list of each task that links it, presented with the to-dos that pull ' +
       'request left marked; both show the first ten and lead to the one full list, the sub-page /o/:org/t/:task/todos',
   },
+  // the two charts of the subscriptions on the start page (ADR-1189 sections 7 and 11): the course of net free and,
+  // below it, the token use per hour stand on the start page as well
+  NetFreeChart: {
+    modules: ['src/ui/screens/home/ModelAvailability.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
+    reason:
+      'the course of net free and the token use per hour one below the other on "My subscriptions" and (ADR-1189 ' +
+      'sections 7 and 11) in the card "Model availability" of the start page: ' +
+      'one component with the same reads, the same range switch and one time axis',
+  },
+  TokenUseSection: {
+    modules: ['src/ui/screens/home/ModelAvailability.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
+    reason:
+      'the token use per hour alone for a person without a subscription of their own, on the same two pages for the ' +
+      'same reason as `NetFreeChart`',
+  },
   TaskTable: {
     modules: [
       'src/ui/screens/home/HomeCards.tsx',
@@ -247,8 +278,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'Home lists open tasks by situation (HOT-53); "All tasks" ' +
       'offers the situation ' +
       'filter and, in board mode, the ' +
-      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once; a landing page shows the " +
-      'first ten entries of the list its sub-page shows in full (ADR-796)',
+      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once",
   },
   AuditView: {
     modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
@@ -351,6 +381,15 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the lists "Needs a decision" and "Waiting for me" (as `SubscriptionRequests` leads the first) - the beginning ' +
       'of the one full list `/o/:org/deploys`, never a second form of it',
   },
+  // the open steps of the reader across every organization (ADR-2911, `screens/home/OpenSteps.tsx`)
+  OpenStepList: {
+    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
+    reason:
+      'what only the reader can do, the first ten on Home in either form the hub switch chooses (`start_net_free`) - ' +
+      'one component with the same read, never both at once; the full list is `/o/:org/situation?show=steps`. A step ' +
+      'whose task the reader owns may also stand in "Waiting for you", the task list of one organization by activity, ' +
+      'as every own waiting task stands in "My tasks"',
+  },
   // the organization card of Home in the DFX Work design (`screens/home/OrgCard.tsx`)
   OrgCard: {
     modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
@@ -358,13 +397,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the organization with the five task states as its tiles (the prototype of DFX Work): on the start page of ' +
       'either form the hub switch chooses (`start_net_free`, ADR-1189) - one component with the same counters, never ' +
       'both at once',
-  },
-  // the card table of the DFX Work design (`screens/tasks/TaskCardTable.tsx`)
-  TaskCardTable: {
-    modules: ['src/ui/screens/home/AttentionGroup.tsx', 'src/ui/screens/tasks/TaskTable.tsx'],
-    reason:
-      'the rows of a list of tasks as the design shows them: the task lists and the attention lists of Home ("Waiting ' +
-      'for you", "Finished today") - one table, the same cells',
   },
   ElsewhereList: {
     modules: ['src/ui/screens/home/Overview.tsx', 'src/ui/screens/home/people/PeopleScreen.tsx'],
@@ -382,7 +414,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
   },
-  // ADR-1821 section 2: the person's approval key, set up inline where the release is approved
+  // ADR-1821 section 2: the keys the person approves with, shown inline where the release is approved
   ApprovalKeys: {
     modules: [
       'src/ui/release/ReleaseCard.tsx',
@@ -390,12 +422,12 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/deploy/DeployApprovalScreen.tsx',
     ],
     reason:
-      "the key step of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
+      "the approval keys of the one-step release (no page to manage keys, the owner's order; the page of every key " +
+      '`/o/:org/w/:wg/pulls/release-keys` lists them and chooses the one offered first): in the dialog of the ' +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
-      'action of the release pull request, open without a registered key and closed for a further one after that - ' +
-      'one component, the ' +
-      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and inline on the approval page of a ' +
-      'production deploy request (ADR-849 section 7) while the person has fewer than two keys',
+      'action of the release pull request, open without a usable key and closed otherwise - one component, the ' +
+      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and in the same way on the approval ' +
+      'page of a production deploy request (ADR-849 section 7)',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -696,6 +728,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the tab "Pull requests": the line of the start page and the numbers of the task's pull requests in the sub-line of
   // the task page's head (the DFX Work design)
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
+  // the tab "Browser" of a session, the one place of the live picture and the record: the cards of the browser in the two
+  // looks of the conversation, and a question that waits for a sign-in, which mostly stands in that browser (ADR-106)
+  '?tab=browser': ['src/ui/browser/ClaudeState.tsx', 'src/ui/browser/StateCard.tsx', 'src/ui/screens/home/Actions.tsx'],
   // the task's tab "Details": the rows of the task lists
   '?tab=details': [
     'src/ui/screens/tasks/TableView.tsx',
@@ -729,10 +764,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org?show=': ['src/ui/subscriptions/UrgencyHolds.tsx'],
   // the situations and every task of one of them (their one place, rule E-61): "Situations" of Home in either form
   // (`HomeScreen.tsx`, `NetFreeScreen.tsx`) and Home's redirect of an address of before (`?show=`), and the other
-  // organizations of their overview (`Overview.tsx`); the landing page of the tasks links no situation
+  // organizations of their overview (`Overview.tsx`); the landing page of the tasks links no situation. The open steps
+  // of the reader have their full list there as well (`OpenSteps.tsx`, ADR-2911)
   '/o/:org/situation': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
+    'src/ui/screens/home/OpenSteps.tsx',
     'src/ui/screens/home/Overview.tsx',
   ],
   // every person with open main agents: "By person" of the situations and Home's redirect of `?by=person`
@@ -754,9 +791,10 @@ const SHOWN = '/o/:org?show=';
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
  *  is a route below its landing page, rendered by one module – with the shared sub-page shell (`FullListPage`) unless
- *  `own` names why the page keeps a presentation of its own. */
+ *  `own` names why the page keeps a presentation of its own. `view` names the module of a second full list at the same
+ *  address, chosen by the query and rendered by `module`, in the shared shell as well. */
 const SUB_PAGES: Readonly<
-  Record<string, { readonly landing: string; readonly module: string; readonly own?: string }>
+  Record<string, { readonly landing: string; readonly module: string; readonly own?: string; readonly view?: string }>
 > = {
   '/subscriptions/all': {
     landing: '/subscriptions',
@@ -920,6 +958,11 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/settings/issue-types',
     module: 'src/ui/screens/work-config/IssueTypesScreen.tsx',
   },
+  // every rule of when the hub merges, with the form that sets one (ADR-1153, amendment of 2026-12-26)
+  '/o/:org/settings/merge-rules/all': {
+    landing: '/o/:org/settings/merge-rules',
+    module: 'src/ui/screens/merge-rules/MergeRulesScreen.tsx',
+  },
   '/o/:org/settings/resolutions/all': {
     landing: '/o/:org/settings/resolutions',
     module: 'src/ui/screens/work-config/ResolutionsScreen.tsx',
@@ -945,8 +988,10 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org',
     // every task of one situation of the start page: the attention list with its window, searched and ordered. While
     // the start page of net free is on (ADR-1189) its landing page links it from the number of the situation and its
-    // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it)
+    // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it). With
+    // `?show=steps` it is the full list of the reader's open steps (ADR-2911)
     module: 'src/ui/screens/home/HomeScreen.tsx',
+    view: 'src/ui/screens/home/OpenSteps.tsx',
   },
   '/o/:org/deploys': {
     landing: '/o/:org',
@@ -985,6 +1030,12 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
   },
+  // every approval key of the person (ADR-1821 section 2): the operator details of the card "Production release" and of
+  // the release pull request show the first ten
+  '/o/:org/w/:wg/pulls/release-keys': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/ReleaseKeysScreen.tsx',
+  },
   // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
   '/o/:org/milestones/all': {
     landing: '/o/:org/milestones',
@@ -1012,6 +1063,24 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/ci-starts/:wg': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/cistart/CiStartsAll.tsx',
+  },
+  // every note of tasks about that pull request in one organization (ADR-2925): its notes card shows the newest five
+  '/github/:owner/:repo/pull/:number/notes/:org': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/records/PullNotesAll.tsx',
+  },
+  // the rows behind the figures of a GitHub owner's page (ADR-2895)
+  '/github/:owner/tests': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
+  },
+  '/github/:owner/endpoints': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
+  },
+  '/github/:owner/ignored': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
   },
   // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
   '/deploy/:target/:request/keys': {
@@ -1151,7 +1220,7 @@ describe('the navigation tree', () => {
     );
     const modules = Object.values(SUB_PAGES)
       .filter((page) => page.own === undefined)
-      .map((page) => page.module);
+      .flatMap((page) => (page.view === undefined ? [page.module] : [page.module, page.view]));
     expect(shells.sort()).toEqual([...new Set(modules)].sort());
   });
 

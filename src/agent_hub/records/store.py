@@ -56,6 +56,10 @@ Writes
   reader alone reads). A fixed number of statements, each by a key or one index range; no GitHub call and no stored
   decision in the caller's transaction. The caller sends the frame `pulls` after its commit when the answer says
   `changed`.
+- `carry_record` (ADR-2930, migration `20261226150000_review_carry`): the copy of a clean review record for a later head
+  that only takes the base branch in, stored under a kind of its own (`lists.CARRIED`) and answered as a review that
+  names the reviewed head (`Record.carried`); written by `agent_hub.pulls.review_carry` alone, two statements in its
+  transaction, and it decides as a review record does (`decide_review`). It opens no to-do.
 - `insert_visual` (migration `20261223202000_pull_record_visual`): a record of the kind `visual_review` with its clear
   facts (`Visual`, `check_visual`) on the one insert path (`insert_record` with `NewRecord.visual`) in one transaction
   of at most four statements - the organization of the giver's task, the pull request's row held to the end, the record,
@@ -113,9 +117,9 @@ Review records (switch `pull_records`; while `records_decide` is off the review 
   activation": one hard switch, no comparison phase). The columns `core_pull.record_agreed` and `record_differed` of
   migration `20261223190000_pull_record_agreement` are retired: no code writes or reads them, and they keep their
   values.
-- `release_recorded`: whether a release record of a type exists at a head, one probe of `pull_record_release` (the
-  release record of `agent_hub.operations.release_records`; `insert_record` stores it with `INSERT_RELEASE`, `conflict`
-  with the reason `release_recorded` for a second one of the type and head).
+- A release record (`agent_hub.operations.release_records`) is the result of a review a person started; `insert_record`
+  stores it with `INSERT_RELEASE`, `conflict` with the reason `release_recorded` for a second one of the type, head and
+  task (`pull_record_release`).
 
 Pull requests outside the core repositories (switch `pull_records_all_repositories`, migration
 `20261223213000_pull_record_pull`)
@@ -169,9 +173,13 @@ codes and login of a closing or notice record are written by `agent_hub.records.
 (migration `20261224090002_pull_record_automerge_class`): the auto-merge class a review record confirms, NULL for none
 and on every other kind."""
 RECORD_COLUMNS: LiteralString = INSERT_COLUMNS + ", codes, login"
-READ_COLUMNS: LiteralString = RECORD_COLUMNS + ", pull_id"
-"""The columns a read of a record answers: `RECORD_COLUMNS` and the row of `hub.pull_record_pull` a record of a pull
-request outside the core repositories names instead of a repository (migration `20261223213000_pull_record_pull`)."""
+CARRIED_COLUMNS: LiteralString = "carried_from, carried_head, carried_proof"
+"""Of a review record carried over (`carry_record`, migration `20261226150000_review_carry`): the record of the review,
+the head that was reviewed and what proved it; NULL on every other kind."""
+READ_COLUMNS: LiteralString = RECORD_COLUMNS + ", pull_id, " + CARRIED_COLUMNS
+"""The columns a read of a record answers: `RECORD_COLUMNS`, the row of `hub.pull_record_pull` a record of a pull
+request outside the core repositories names instead of a repository (migration `20261223213000_pull_record_pull`) and
+`CARRIED_COLUMNS`."""
 FINDING_COLUMNS: LiteralString = "record_id, position, class, harm, todo_id"
 TODO_COLUMNS: LiteralString = (
     "id, task_id, position, origin, record_id, record_position, repo_id, number, session_id, created_by, created_at,"
@@ -199,11 +207,11 @@ INSERT_LOCAL_CI: LiteralString = (
 )
 """A local CI record; nothing for a second record of the same session and run at the head (`pull_record_local_ci`)."""
 INSERT_RELEASE: LiteralString = (
-    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, release_type) WHERE kind = 'release' DO NOTHING"
-    " RETURNING id"
+    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, release_type, task_id) WHERE kind = 'release'"
+    " DO NOTHING RETURNING id"
 )
-"""A release record; nothing for a second release record of the type and head (`pull_record_release`, migration
-`20261223201500_pull_record_release`)."""
+"""A release record; nothing for a second release record of the type, head and task (`pull_record_release`, migration
+`20261226105959_release_review_run`)."""
 INSERT_VISUAL: LiteralString = _INSERT_RECORD + " RETURNING id"
 """A visual review record; any number of them stand at a head, the newest of a reviewed head decides (no conflict
 clause, so no duplicate rule)."""
@@ -242,6 +250,22 @@ INSERT_OUTSIDE_RECORD: LiteralString = (
 )
 """The record of a pull request outside the core repositories (`NewRecord.outside`: `repo` is its row of
 `hub.pull_record_pull`); nothing for a second review record of the run and head (`pull_record_outside_review`)."""
+INSERT_CARRIED: LiteralString = (
+    "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+    " passes, models, blockers, todos, hints, automerge_class, pull_id, " + CARRIED_COLUMNS + ") SELECT %(id)s,"
+    " r.org_id, r.wg_id, r.repo_id, r.number, 'carried_review', %(head)s, r.session_id, r.task_id,"
+    " %(now)s, r.run, r.passes, r.models, 0, 0, 0, r.automerge_class, r.pull_id, r.id, r.head_sha, %(proof)s"
+    " FROM hub.pull_record r WHERE r.id = %(record)s"
+    " AND r.org_id = %(org)s AND r.kind = 'review' AND r.blockers = 0 RETURNING " + READ_COLUMNS
+)
+"""The copy of a clean review record for a later head (`carry_record`; the review by its primary key): its giver and
+facts, no finding and no count of one - its to-dos and hints stay with the review -, at the time of the carry."""
+REVIEW_CARRIES: LiteralString = (
+    "SELECT run, reviewed_head, record_id, proof, reason, at FROM hub.pull_record_comparison WHERE repo_id = %s"
+    " AND number = %s AND head_sha = %s ORDER BY run"
+)
+"""The comparisons of a head with its reviewed heads (`agent_hub.pulls.review_carry`), one per run: a range of at most
+two rows of the unique key `pull_record_comparison_head`."""
 COUNT_OPEN: LiteralString = (
     "UPDATE hub.task SET open_todos = open_todos + %(n)s WHERE id = %(task)s AND open_todos + %(n)s <= %(max)s"
     " RETURNING wg_id"
@@ -258,7 +282,8 @@ REPO_ORG: LiteralString = "SELECT org_id FROM hub.core_repo WHERE id = %s"
 """The organization of a repository (primary key), compared by the caller, also before a range of its pull request is
 read (every record and to-do of a pull request references its repository)."""
 NEXT_POSITION: LiteralString = "SELECT COALESCE(max(position), 0) FROM hub.task_todo_item WHERE task_id = %s"
-"""The task's highest position, read after its row is held (`task_todo_item_position`, one probe at its end)."""
+"""The task's highest position (`task_todo_item_position`, one probe at its end): read by a write after the task's row
+is held, and by the task's list as its total (`todos_total`)."""
 TODO_OF: LiteralString = "SELECT task_id, org_id FROM hub.task_todo_item WHERE id = %s"
 """The task and organization of a to-do, by its key alone (primary key); the caller compares them."""
 LOCK_PULL: LiteralString = "SELECT org_id FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR NO KEY UPDATE"
@@ -400,21 +425,76 @@ RECORDS_OF_OUTSIDE_BEFORE: LiteralString = (
 )
 """A page of the records of a pull request outside the core repositories, newest first (`pull_record_outside_by_pull`,
 read backwards; `repo` is its row of `hub.pull_record_pull`)."""
+EARLIER: LiteralString = " AND head_sha <> %(head)s"
+"""The records of the earlier heads: every head but the pull request's current one (`records_of_pull`, `head`)."""
+RECORDS_OF_EARLIER: LiteralString = (
+    "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND org_id = %(org)s" + EARLIER + " ORDER BY at DESC, id DESC LIMIT %(limit)s"
+)
+RECORDS_OF_EARLIER_BEFORE: LiteralString = (
+    "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND org_id = %(org)s" + EARLIER + " AND (at, id) < (%(at)s, %(id)s) ORDER BY at DESC, id DESC LIMIT %(limit)s"
+)
+"""A page of the records of the earlier heads, newest first: the range of `RECORDS_OF_PULL`, passing over the records of
+the current head, however many these are (docs/platform/hub-call-inventory/P-PR2360.md has the worst case)."""
+RECORDS_OF_EARLIER_OUTSIDE: LiteralString = (
+    "SELECT "
+    + READ_COLUMNS
+    + " FROM hub.pull_record WHERE pull_id = %(repo)s AND org_id = %(org)s"
+    + EARLIER
+    + " ORDER BY at DESC, id DESC LIMIT %(limit)s"
+)
+RECORDS_OF_EARLIER_OUTSIDE_BEFORE: LiteralString = (
+    "SELECT "
+    + READ_COLUMNS
+    + " FROM hub.pull_record WHERE pull_id = %(repo)s AND org_id = %(org)s"
+    + EARLIER
+    + " AND (at, id) < (%(at)s, %(id)s) ORDER BY at DESC, id DESC LIMIT %(limit)s"
+)
+"""`RECORDS_OF_EARLIER` of a pull request outside the core repositories."""
+TOTAL: LiteralString = (
+    "SELECT count(*) FROM (SELECT 1 FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    " ORDER BY at DESC, id DESC LIMIT %(bound)s) AS c"
+)
+TOTAL_OUTSIDE: LiteralString = (
+    "SELECT count(*) FROM (SELECT 1 FROM hub.pull_record WHERE pull_id = %(repo)s"
+    " ORDER BY at DESC, id DESC LIMIT %(bound)s) AS c"
+)
+"""The records of a pull request, counted up to `bound` (`records_of_pull`): on a vacuumed table at most `bound` entries
+of the index of its pages, in the index's order; near the bound, on a table not yet vacuumed, the planner may scan and
+sort instead. The statement names no organization, which the index does not hold; the caller has checked the row that
+owns the range (`_owns`)."""
+TOTAL_EARLIER: LiteralString = (
+    "SELECT count(*) FROM ((SELECT 1 FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND head_sha < %(head)s ORDER BY head_sha, kind, at, id LIMIT %(bound)s) UNION ALL"
+    " (SELECT 1 FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND head_sha > %(head)s ORDER BY head_sha, kind, at, id LIMIT %(bound)s) LIMIT %(bound)s) AS c"
+)
+TOTAL_EARLIER_OUTSIDE: LiteralString = (
+    "SELECT count(*) FROM ((SELECT 1 FROM hub.pull_record WHERE pull_id = %(repo)s"
+    " AND head_sha < %(head)s ORDER BY head_sha, kind, at, id LIMIT %(bound)s) UNION ALL"
+    " (SELECT 1 FROM hub.pull_record WHERE pull_id = %(repo)s"
+    " AND head_sha > %(head)s ORDER BY head_sha, kind, at, id LIMIT %(bound)s) LIMIT %(bound)s) AS c"
+)
+"""The records of the earlier heads, counted up to `bound`: the two ranges of `pull_record_head` (outside the core
+repositories `pull_record_outside_head`) beside the current head, whose own records are never read."""
+_PAGES: dict[tuple[bool, bool], tuple[LiteralString, LiteralString, LiteralString]] = {
+    (False, False): (RECORDS_OF_PULL, RECORDS_OF_PULL_BEFORE, TOTAL),
+    (False, True): (RECORDS_OF_EARLIER, RECORDS_OF_EARLIER_BEFORE, TOTAL_EARLIER),
+    (True, False): (RECORDS_OF_OUTSIDE, RECORDS_OF_OUTSIDE_BEFORE, TOTAL_OUTSIDE),
+    (True, True): (RECORDS_OF_EARLIER_OUTSIDE, RECORDS_OF_EARLIER_OUTSIDE_BEFORE, TOTAL_EARLIER_OUTSIDE),
+}
+"""The first page, a later page and the total of `records_of_pull` by `outside` and whether only the earlier heads are
+read."""
 HEAD_RECORDS: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
     " AND p.number = %(number)s AND p.head_sha = %(head)s AND p.kind = k.kind AND (k.run = 0 OR p.run = k.run)"
     " AND (k.type = '' OR p.release_type = k.type) AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
 )
-"""The review record of each run, the release record of each type and the newest record of every other kind at a
-head: at most eight rows, each the first of a range of `pull_record_head` (a review range holds at most its two runs,
-a release range at most its two types)."""
-RELEASE_RECORDED: LiteralString = (
-    "SELECT 1 FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s AND release_type = %s"
-    " AND kind = 'release'"
-)
-"""The release record of a type at a head, if any (`pull_record_release`, one probe): the check of a new release
-record (`agent_hub.operations.release_records`)."""
+"""The review record of each run, the one carried over of each run, the release record of each type and the newest
+record of every other kind at a head: at most ten rows, each the first of a range of `pull_record_head` (a review range
+and a carried range hold at most their two runs, a release range the reviews of its two types)."""
 HEAD_RECORDS_OUTSIDE: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.pull_id = %(repo)s"
@@ -422,7 +502,7 @@ HEAD_RECORDS_OUTSIDE: LiteralString = (
     " AND (k.type = '' OR p.release_type = k.type) AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
 )
 """`HEAD_RECORDS` of a pull request outside the core repositories (`repo` is its row of `hub.pull_record_pull`), with
-the same slots: at most eight rows, each the first of a range of `pull_record_outside_head`."""
+the same slots: at most ten rows, each the first of a range of `pull_record_outside_head`."""
 FINDINGS: LiteralString = (
     "SELECT " + FINDING_COLUMNS + " FROM hub.pull_finding WHERE record_id = %s AND org_id = %s ORDER BY position"
     " LIMIT %s"
@@ -636,8 +716,22 @@ class Visual:
 
 
 @dataclass(frozen=True)
+class Carried:
+    """What a review record carried over to a later head names (ADR-2930): the record of the review, the head that was
+    reviewed and what proved that the pull request's own change is the same (`lists.CARRY_PROOFS`)."""
+
+    record: UUID
+    head: str
+    proof: str
+
+    def api(self) -> dict[str, Any]:
+        return {"record_id": str(self.record), "head_sha": self.head, "proof": self.proof}
+
+
+@dataclass(frozen=True)
 class Record:
-    """A row of `hub.pull_record`; `outside` as of `NewRecord` (`repo` its row of `hub.pull_record_pull`)."""
+    """A row of `hub.pull_record`; `outside` as of `NewRecord` (`repo` its row of `hub.pull_record_pull`). A review
+    record carried over (stored kind `lists.CARRIED`) has the kind `review` and `carried`."""
 
     id: UUID
     org: UUID
@@ -664,10 +758,12 @@ class Record:
     outside: bool = False
     automerge_class: str | None = None
     """As of `NewRecord`."""
+    carried: Carried | None = None
+    """The review a carried record comes from, None for a review of the head itself and every other kind."""
 
     def api(self) -> dict[str, Any]:
         """The record in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes"); a review names
-        the auto-merge class it confirms, null for none."""
+        the auto-merge class it confirms, null for none, and `carried` the review it was carried over from."""
         review = None
         if self.kind == "review":
             review = {
@@ -676,6 +772,7 @@ class Record:
                 "models": list(self.models or ()),
                 "counts": self.counts,
                 "automerge_class": self.automerge_class,
+                "carried": None if self.carried is None else self.carried.api(),
             }
         return {
             "codes": None if self.codes is None else list(self.codes),
@@ -799,16 +896,20 @@ class Stored:
 
 @dataclass(frozen=True)
 class Page:
-    """One page of rows and the cursor of the next one (None at the end)."""
+    """One page of rows and the cursor of the next one (None at the end); `total` of a page of records only: the
+    records of every page, counted up to a bound (`records_of_pull`)."""
 
     rows: list[Any]
     next: Any = None
+    total: int = 0
 
 
 def _record(row: Sequence[Any]) -> Record:
-    """A record of `READ_COLUMNS`: a row without a repository names its row of `hub.pull_record_pull` (`outside`)."""
+    """A record of `READ_COLUMNS`: a row without a repository names its row of `hub.pull_record_pull` (`outside`), a
+    carried review is a `review` that names where it comes from (`carried`)."""
     counts = None
-    if row[5] == "review":
+    kind = "review" if row[5] == lists.CARRIED else row[5]
+    if kind == "review":
         counts = {"merge_blocker": int(row[13]), "task_todo": int(row[14]), "hint": int(row[15])}
     outside = row[3] is None
     return Record(
@@ -817,7 +918,7 @@ def _record(row: Sequence[Any]) -> Record:
         wg=row[2],
         repo=row[39] if outside else row[3],
         number=int(row[4]),
-        kind=row[5],
+        kind=kind,
         head=row[6],
         session=row[7],
         task=row[8],
@@ -833,6 +934,7 @@ def _record(row: Sequence[Any]) -> Record:
         login=row[38],
         outside=outside,
         automerge_class=row[36],
+        carried=None if row[40] is None else Carried(row[40], row[41], row[42]),
     )
 
 
@@ -1195,6 +1297,22 @@ def _record_params(new: NewRecord, record_id: UUID, counts: dict[str, int]) -> d
     }
 
 
+def carry_record(connection: Any, org: UUID, record_id: UUID, *, head: str, proof: str, now: datetime) -> Stored:
+    """The clean review record `record_id` of the organization carried over to `head`, whose comparison proved `proof`
+    (`agent_hub.pulls.review_carry.keep`, which holds the pull request's row and checked that `head` is its head and has
+    no review of the run): the copy (`INSERT_CARRIED`) and the pull request's counts, two statements. `not_found` for a
+    record that is no clean review of the organization. The caller lets it decide (`decide_review`)."""
+    values = {"id": _new_id(now), "head": head, "now": now, "proof": proof, "record": record_id, "org": org}
+    with connection.transaction():
+        row = connection.execute(INSERT_CARRIED, values).fetchone()
+        if row is None:
+            raise HubError("not_found")
+        record = _record(row)
+        params = {"head": head, "opened": 0, "repo": record.repo, "number": record.number, "now": now}
+        connection.execute(OUTSIDE_COUNTS if record.outside else PULL_COUNTS, params)
+    return Stored(record, [])
+
+
 def check_visual(head: str, visual: Visual) -> None:
     """The clear facts of a visual review record of `head` against the closed list and the limits (`params_invalid`,
     reason `visual_facts`): another full SHA as the reviewed head, `approved` exactly without a defect, at most
@@ -1525,22 +1643,27 @@ def records_of_pull(
     before: tuple[datetime, UUID] | None = None,
     *,
     outside: bool = False,
+    limit: int | None = None,
+    head: str | None = None,
 ) -> Page:
     """A page of the records of a pull request of the organization, newest first; `before` is the `next` of the page
     before. A repository of another organization is an empty page, read by its key alone. `outside`: `repo` is the row
-    of a pull request outside the core repositories (`hub.pull_record_pull`, `RECORDS_OF_OUTSIDE`)."""
+    of a pull request outside the core repositories (`hub.pull_record_pull`, `RECORDS_OF_OUTSIDE`). `limit`: the
+    records of the page, `lists.PAGE` without it. `head`: only the records of the other heads (`EARLIER`). `total` of
+    the page counts the records of every page (`TOTAL`), at most `lists.RECORDS_TOTAL_MAX` + 1, which says "more than
+    `lists.RECORDS_TOTAL_MAX`"."""
     if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return Page([])
-    params: dict[str, Any] = {"org": org, "repo": repo, "number": number, "limit": lists.PAGE + 1}
-    first, later = (RECORDS_OF_PULL, RECORDS_OF_PULL_BEFORE)
-    if outside:
-        first, later = (RECORDS_OF_OUTSIDE, RECORDS_OF_OUTSIDE_BEFORE)
+    size = lists.PAGE if limit is None else limit
+    params: dict[str, Any] = {"org": org, "repo": repo, "number": number, "limit": size + 1, "head": head}
+    first, later, total = _PAGES[outside, head is not None]
     if before is None:
         rows = connection.execute(first, params).fetchall()
     else:
         rows = connection.execute(later, {**params, "at": before[0], "id": before[1]}).fetchall()
-    found = [_record(row) for row in rows[: lists.PAGE]]
-    return Page(found, (found[-1].at, found[-1].id) if len(rows) > lists.PAGE else None)
+    counted = connection.execute(total, {**params, "bound": lists.RECORDS_TOTAL_MAX + 1}).fetchone()
+    found = [_record(row) for row in rows[:size]]
+    return Page(found, (found[-1].at, found[-1].id) if len(rows) > size else None, int(counted[0]))
 
 
 def head_records(
@@ -1549,13 +1672,14 @@ def head_records(
     """The review record of each run, the release record of each type and the newest record of every other kind at
     `head` of a pull request of the organization, in the order of `RECORD_KINDS` (Review 1 before Review 2, the types
     of a release in the order of `RELEASE_TYPES`); none for a repository of another organization, read by its key
-    alone. `outside` as of `records_of_pull` (`HEAD_RECORDS_OUTSIDE`)."""
+    alone. A run without a review of the head itself is the one carried over to it, if any (`lists.DECIDING`).
+    `outside` as of `records_of_pull` (`HEAD_RECORDS_OUTSIDE`)."""
     if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return []
     slots = [
         (kind, run, kind_type)
-        for kind in lists.RECORD_KINDS
-        for run in (lists.REVIEW_RUNS if kind == "review" else (0,))
+        for kind in lists.STORED_KINDS
+        for run in (lists.REVIEW_RUNS if kind in ("review", lists.CARRIED) else (0,))
         for kind_type in _types(kind)
     ]
     rows = connection.execute(
@@ -1571,7 +1695,8 @@ def head_records(
         },
     ).fetchall()
     found = [_record(row) for row in rows]
-    return sorted(found, key=_head_order)
+    own = {item.run for item in found if item.kind == "review" and item.carried is None}
+    return sorted((item for item in found if item.carried is None or item.run not in own), key=_head_order)
 
 
 def _types(kind: str) -> tuple[str, ...]:
@@ -1631,9 +1756,10 @@ def pull_of(connection: Any, org: UUID, full_name: str, number: int) -> PullOf |
 
 
 def pull_extension(connection: Any, org: UUID, full_name: str, number: int, *, head: str) -> dict[str, Any]:
-    """The fields `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds while `pull_records` is on: `counts` and
-    `head_records`, the review record of each run and the newest record of every other kind at `head` (`pull_of`,
-    `head_records`: three rows by key and one statement of at most eight rows). `head` is the head the route's own
+    """The fields `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds while `pull_records` is on: `counts`,
+    `head_records`, the review record of each run and the newest record of every other kind at `head`, and
+    `review_carry`, its comparisons with the reviewed heads (`pull_of`, `head_records`, `review_carries`: three rows by
+    key, one statement of at most ten rows and one of at most two). `head` is the head the route's own
     read returned (`head_sha` of its answer), never the head `pull_of` reads again: a push that moves the head between
     the two statements (each reads the rows committed when it starts) would otherwise answer the records of the new
     head beside the old head. The stored decision (`hub.core_pull_decision`) is not served: serving it is the change
@@ -1646,7 +1772,29 @@ def pull_extension(connection: Any, org: UUID, full_name: str, number: int, *, h
     # (the column is written only for a record at the current head) is never served
     blockers = sum((item.counts or {}).get("merge_blocker", 0) for item in found if item.kind == "review")
     counts = replace(pull.counts, open_blockers=blockers)
-    return {"counts": counts.api(), "head_records": [item.api() for item in found]}
+    return {
+        "counts": counts.api(),
+        "head_records": [item.api() for item in found],
+        "review_carry": review_carries(connection, pull.repo, number, head),
+    }
+
+
+def review_carries(connection: Any, repo: UUID, number: int, head: str) -> list[dict[str, Any]]:
+    """The comparisons of `head` with the heads its reviews name, by run (`REVIEW_CARRIES`, at most two rows): `proof`
+    when the review was carried over, else the `reason` it lapsed; empty for a head that was reviewed itself or not
+    compared yet."""
+    rows = connection.execute(REVIEW_CARRIES, (repo, number, head)).fetchall()
+    return [
+        {
+            "run": int(row[0]),
+            "reviewed_head": row[1],
+            "record_id": str(row[2]),
+            "proof": row[3],
+            "reason": row[4],
+            "at": format_time(row[5]),
+        }
+        for row in rows
+    ]
 
 
 @dataclass(frozen=True)
@@ -1702,26 +1850,29 @@ def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: in
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
 
 
-def release_recorded(connection: Any, repo: UUID, number: int, head: str, release_type: str) -> bool:
-    """Whether a release record of `release_type` exists at `head` of a pull request (`RELEASE_RECORDED`)."""
-    return connection.execute(RELEASE_RECORDED, (repo, number, head, release_type)).fetchone() is not None
-
-
 def review_recorded_outside(connection: Any, pull: UUID, head: str, run: int) -> ReviewFacts | None:
     """`review_recorded` of a pull request outside the core repositories, by its row (`REVIEW_RECORDED_OUTSIDE`)."""
     row = connection.execute(REVIEW_RECORDED_OUTSIDE, (pull, head, run)).fetchone()
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
 
 
-def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0) -> Page:
-    """A page of the to-dos of a task of the organization by position, each with the run of its review record
-    (`Todo.run`); `after` is the `next` of the page before (a position). A task of another organization is an empty
-    page, read by its key alone."""
+def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0, limit: int = lists.PAGE) -> Page:
+    """A page of at most `limit` to-dos of a task of the organization by position, each with the run of its review
+    record (`Todo.run`); `after` is the `next` of the page before (a position). A task of another organization is an
+    empty page, read by its key alone."""
     if not _owns(connection, TASK_ORG, task, org):
         return Page([])
-    rows = connection.execute(TODOS_OF_TASK, (task, org, after, lists.PAGE + 1)).fetchall()
-    found = [_todo(row) for row in rows[: lists.PAGE]]
-    return Page(found, found[-1].position if len(rows) > lists.PAGE else None)
+    rows = connection.execute(TODOS_OF_TASK, (task, org, after, limit + 1)).fetchall()
+    found = [_todo(row) for row in rows[:limit]]
+    return Page(found, found[-1].position if len(rows) > limit else None)
+
+
+def todos_total(connection: Any, task: UUID) -> int:
+    """The number of to-dos `todos_of_task` lists over all its pages - open, done and dropped ones alike -: the task's
+    highest position (`NEXT_POSITION`, one probe of `task_todo_item_position`), not a count over the rows. It is exact:
+    every insert takes the next positions from 1 while it holds the task's row, a position is unique in its task, and
+    no to-do is ever deleted (the hub's roles hold no DELETE on the table). The caller read the task's right."""
+    return int(connection.execute(NEXT_POSITION, (task,)).fetchone()[0])
 
 
 def todos_of_pull(

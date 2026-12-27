@@ -59,6 +59,7 @@ from agent_hub import vm_size
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
 from agent_hub.db.pool import transaction
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
@@ -353,9 +354,14 @@ STORED_SQL = (
 part one of the three partial unique indexes of the table."""
 
 
+def stored_read(device_id: UUID) -> kept.Read:
+    """The read of `compose`."""
+    return kept.Read(STORED_SQL, (device_id,))
+
+
 def compose(state: StateRequest) -> dict[str, Any]:
     """`decisions` of the device of `state` (module docstring): every registered field whose provider names a value."""
-    row = state.connection.execute(STORED_SQL, (state.device_id,)).fetchone()
+    row = next(iter(kept.rows(state.connection, stored_read(state.device_id))), None)
     if row is None:
         return {}
     rows = [(str(item[0]), item[1], int(item[2])) for item in cast(list[list[Any]], row[2])]
@@ -624,7 +630,8 @@ def set_value(
     org = None
     if device_id is not None:
         found = connection.execute(
-            "SELECT owner_org, runner_version FROM hub.device WHERE id = %s AND state <> 'removed' FOR UPDATE",
+            # `agent_hub.platform.pause.DEVICE_ROW_LOCK`: the device row before the audit lock, never `FOR UPDATE`
+            "SELECT owner_org, runner_version FROM hub.device WHERE id = %s AND state <> 'removed' FOR NO KEY UPDATE",
             (device_id,),
         ).fetchone()
         if found is None:
@@ -659,8 +666,9 @@ def carry_operator_root(connection: Connection, device: UUID, value: bool, *, no
     platform device); for any other device or value, or once a row exists (also one an admin withdrew), it writes
     nothing, so afterwards only the hub decides. Whether it wrote. Two index lookups and at most one upsert (ADR-1191);
     run by the job `device.decision_carry` (`carry_pass`), never inside the device's push (`ask_carry`)."""
+    # `agent_hub.platform.pause.DEVICE_ROW_LOCK`: the device row before the audit lock, never `FOR UPDATE`
     found = connection.execute(
-        "SELECT owner_org FROM hub.device WHERE id = %s AND kind = %s AND state <> 'removed' FOR UPDATE",
+        "SELECT owner_org FROM hub.device WHERE id = %s AND kind = %s AND state <> 'removed' FOR NO KEY UPDATE",
         (device, CARRIED_KIND[value]),
     ).fetchone()
     if found is None:
@@ -754,7 +762,7 @@ def set_operator_root(
         raise HubError("forbidden")
     found = connection.execute(
         "SELECT runner_version FROM hub.device WHERE id = %s AND kind = 'org' AND owner_org = %s"
-        " AND state <> 'removed' FOR UPDATE",
+        " AND state <> 'removed' FOR NO KEY UPDATE",  # never `FOR UPDATE` (`platform.pause.DEVICE_ROW_LOCK`)
         (device, org),
     ).fetchone()
     if found is None:

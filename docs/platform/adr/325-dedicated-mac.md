@@ -108,13 +108,14 @@ Built and reused (nothing of it is built twice):
   Mac: request one with mac.request."
   Test runs on the Mac are commands (`xcodebuild test …`); every one is a
   `workvm.run` record with its complete log like a work VM job.
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) no command on the Mac is recorded; `mac.state` stays.
 - `workvm_browse` and the platform browser stay Linux (the session uses Safari or a Playwright script on the Mac
   through `workvm_exec`).
 
 ### 4. Remote screen for the owner (ADR-106)
 The box's own Screen Sharing (RFB on the box's loopback, the allocation's account) is a screen of the VNC block:
 `vnc.open {kind: "mac", id: <session>}` (`agent-platform vnc --mac <session>`) opens the dedicated Mac that session
-works on, while it is assigned, **only for the task owner's own identity** – never an agent, never another member; the
+works on, while it is assigned, **only for the task owner** and, since 2026-12-27, the owner's own agent (ADR-106 section 3b) – never another member; the
 connection ends when the Mac is released.
 The tunnel, its end-to-end encryption and the one-time password are those of
 ADR-106; the runner switches Screen Sharing on with that password (`agent-mac screen-start`) and reaches
@@ -314,6 +315,7 @@ A box is never shared and never runs work VMs of others while it is out of the p
 - In the task: `mac.state` events (`waiting`, `assigned`, `released` with purpose, box name, model, chip, size,
   `until`, reason and runtime) and the `workvm.run` records of every command (`workvm_id` = the `mac_id`); the
   operation cards of `mac.request`/`mac.release`.
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) the commands are not recorded; the `mac.state` events and the operation cards stay.
 - In the device overview: the counters of §9; `agent-runner mac list` for the operator (box, state, since, task,
   erase times).
 - In the audit: the operations `mac.request`/`mac.release` (registration and transitions), and the runner's log lines

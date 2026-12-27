@@ -14,7 +14,9 @@ only the metadata of 04-crypto.md section 7 (owner, kind, version, epoch). Every
 4. `expected_version` against the stored version (0 = no record): `409 version_conflict` with `detail.expected`. A
    repeated write of the stored bytes is answered with the stored version (an idempotent retry). An update keeps the
    record ID of the stored record (`request_invalid`, pointer `/record/header/id`); a new record whose ID is used by
-   another record is `409 id_conflict`.
+   another record is `409 id_conflict`. So is a new record of the mission of a user's orchestrators
+   (`ORCHESTRATOR_KINDS`) whose ID the user ever wrote a credential record under, also a deleted one (`written_before`):
+   both count from version 1, so a write based on the deleted document would else replace the one created after it.
 
 **GitHub identities (ADR-078) and subscriptions (ADR-090).** An owner may hold up to `MAX_RECORDS[kind]` records of a
 kind in `MULTI_KINDS` (`github`; users: `claude_subscription`, `mailbox`, `personal_rules`); other kinds are one
@@ -100,6 +102,11 @@ from agent_hub.wraps.rules import cred_epoch, org_cred_reader_sets, store_wraps
 
 Connection = psycopg.Connection[Any]
 KINDS = credential_format.KINDS
+ORCHESTRATOR_KINDS = credential_format.ORCHESTRATOR_KINDS
+"""The mission of a user's orchestrators, one primary record per document and user: the text, the repositories, the
+standing instructions and the state. The routes refuse them to an agent that acts as a session of a task and to every
+device (`agent_hub.credentials.routes`)."""
+ORCHESTRATOR_STATE = "orchestrator_state"
 PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
 """The second agent program's kinds (the owner decision of 2026-12-14, condition 3 of decision A): they belong to the
 feature `multi_agent` (`agent_hub.features`). While it is off in the hub's environment the routes of this area answer
@@ -119,6 +126,12 @@ def kinds_on(switches: Switches) -> frozenset[str]:
     """The kinds the routes of this area take in a hub with `switches`: every kind, without `PROGRAM_KINDS` while the
     feature `multi_agent` is off."""
     return KINDS if switches.enabled(MULTI_AGENT) else KINDS - PROGRAM_KINDS
+
+
+def device_kinds_on(switches: Switches) -> frozenset[str]:
+    """`kinds_on` for the device routes: without the mission of a user's orchestrators, which no device reads or
+    writes."""
+    return kinds_on(switches) - ORCHESTRATOR_KINDS
 
 
 USER, ORG = "user", "org"
@@ -399,6 +412,21 @@ def removed(connection: Connection, org: UUID, record_id: UUID) -> bool:
     return bool(cast(tuple[bool], row)[0])
 
 
+WRITTEN_BEFORE = (
+    "SELECT 1 FROM hub.audit WHERE actor_id = %s AND target_id = %s AND org_id IS NULL AND action = 'credential.put'"
+    " ORDER BY (- seq) LIMIT 1"
+)
+"""The newest version a user ever wrote under a record ID (`written_before`): one probe of the partial index
+`audit_account_credential`, the only one that returns the order `(- seq)` for account rows."""
+
+
+def written_before(connection: Connection, user: UUID, record_id: UUID) -> bool:
+    """The user, or an agent of the user, stored a version of an own credential record with this ID, which may be
+    deleted since: the audit of the write, in the transaction of the write and never deleted. The caller holds the
+    owner's lock (`lock_owner`), so no write or deletion of the owner runs beside the answer."""
+    return connection.execute(WRITTEN_BEFORE, (user, str(record_id))).fetchone() is not None
+
+
 def program_full(kind: str) -> HubError:
     """The refusal of one more subscription of the program `kind` beyond its `MAX_SUBSCRIPTIONS`: `size_exceeded` whose
     reason names the program (`PROGRAM_FULL`), since the other program's limit may have places left."""
@@ -416,7 +444,8 @@ def _insert(
     primary: bool,
 ) -> UUID:
     """Store a new record (`size_exceeded` beyond `MAX_RECORDS` and, for a subscription, beyond the
-    `MAX_SUBSCRIPTIONS` of its program, `program_full`; `409 id_conflict` for a used ID)."""
+    `MAX_SUBSCRIPTIONS` of its program, `program_full`; `409 id_conflict` for a used ID, and for a record of
+    `ORCHESTRATOR_KINDS` also for one of a deleted record, `written_before`)."""
     if kind == SUBSCRIPTION or (kind in ORG_PRIMARY_KINDS and not primary):
         if held_subscriptions(connection, owner.id, kind) >= MAX_SUBSCRIPTIONS:
             raise program_full(kind)
@@ -427,6 +456,8 @@ def _insert(
         if cast(tuple[int], count)[0] >= MAX_RECORDS[kind]:
             raise HubError("size_exceeded")
     record_id = UUID(cast(str, header["id"]))
+    if kind in ORCHESTRATOR_KINDS and written_before(connection, owner.id, record_id):
+        raise HubError("id_conflict")
     try:
         with connection.transaction():
             connection.execute(
@@ -556,8 +587,9 @@ def _store_app(
     connection: Connection, record_id: UUID, app: GithubApp | None, *, author: Author, now: datetime
 ) -> None:
     """Write or remove the App row of a `github` record with its version (ADR-681 section 1). The organization's chosen
-    installation (`installation_id`, `account_id`, ADR-1759 section 1) and its head read installation
-    (`head_read_installation_id`, `head_read_account_id`, ADR-1778 section 9) belong to the App of the row: a version
+    installation (`installation_id`, `account_id`, ADR-1759 section 1), its further installations
+    (`further_installations`, ADR-2842) and its head read installation (`head_read_installation_id`,
+    `head_read_account_id`, ADR-1778 section 9) belong to the App of the row: a version
     that names another App clears them, one without an App removes them with the row."""
     if app is None:
         connection.execute("DELETE FROM hub.github_app WHERE identity_id = %s", (record_id,))
@@ -568,6 +600,8 @@ def _store_app(
         " set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at,"
         " installation_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id THEN hub.github_app.installation_id END,"
         " account_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id THEN hub.github_app.account_id END,"
+        " further_installations = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id"
+        " THEN hub.github_app.further_installations ELSE '[]' END,"
         " head_read_installation_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id"
         " THEN hub.github_app.head_read_installation_id END,"
         " head_read_account_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id"
@@ -1060,8 +1094,9 @@ def rotate(
     return Rotation(devices=tuple(devices), recipients=stored_wraps.recipients)
 
 
-def list_records(connection: Connection, owner: UUID) -> list[dict[str, Any]]:
-    """The metadata of the user's primary records, newest change first (then kind descending)."""
+def list_records(connection: Connection, owner: UUID, *, mission: bool = True) -> list[dict[str, Any]]:
+    """The metadata of the user's primary records, newest change first (then kind descending); with `mission` off
+    without the mission of the user's orchestrators (`ORCHESTRATOR_KINDS`)."""
     rows = connection.execute(
         f"SELECT kind, version, epoch, updated_at FROM hub.credential WHERE owner_id = %s AND {_LEGACY}"
         " ORDER BY updated_at DESC, kind DESC",
@@ -1070,6 +1105,7 @@ def list_records(connection: Connection, owner: UUID) -> list[dict[str, Any]]:
     return [
         {"kind": kind, "version": version, "epoch": epoch, "updated_at": format_time(updated_at)}
         for kind, version, epoch, updated_at in rows
+        if mission or kind not in ORCHESTRATOR_KINDS
     ]
 
 

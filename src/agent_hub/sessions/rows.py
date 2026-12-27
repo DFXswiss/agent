@@ -162,8 +162,8 @@ MONITOR_STATE = (
 it (ADR-940 section 8): the record's state while the mode `monitor` is on and the task open (`running` while no record
 is written yet, the defaults of `agent_hub.monitor.store.virtual`); `off` for a monitor whose mode is off or whose task
 is closed (closing the task ends the monitor, ADR-940 sections 1 and 6); NULL for a task that never had the mode. The
-rule of `agent_hub.monitor.store.active` in SQL, and the one derivation of the task row (`MONITOR_STATE_SQL`) and of
-the list `GET /v1/monitors` (`agent_hub.monitor.routes.listed`)."""
+rule of `agent_hub.monitor.store.active` in SQL, and the one derivation of the task row (`MONITOR_STATE_SQL`);
+the list `GET /v1/monitors` reads the same states in its own way (`agent_hub.monitor.routes.ON_SQL`)."""
 MONITOR_STATE_SQL = f"SELECT {MONITOR_STATE} FROM (SELECT t.id AS id) x {monitor_joins('x.id')}"
 """SQL over a task `t`: `MONITOR_STATE` in the row's own statement (one LEFT JOIN on `hub.monitor` and the mode, never a
 read per row)."""
@@ -512,6 +512,39 @@ def task_sessions(connection: Connection, task_id: UUID | str, limit: int) -> li
         (task_id, limit),
     ).fetchall()
     return _sessions(connection, found_rows)
+
+
+def task_session_page(
+    connection: Connection, task_id: UUID, *, parent: UUID | None, before: tuple[datetime, UUID] | None, limit: int
+) -> tuple[list[dict[str, Any]], tuple[datetime, UUID] | None]:
+    """One page of a task's sessions, newest first (`created_at DESC, id DESC`), older than `before`; with `parent`
+    only the sessions that session started itself. The second value is the place of the page's last row when more
+    follow, else None.
+
+    Two statements: the places of the page from the index `session_task`, then their rows by key. In one statement the
+    planner expects the rows of the whole task and answers what `SESSION_COLUMNS` asks about `failover_of` with a scan
+    of every session of the hub: 109 ms for a page of 10 of a task with 20,000 sessions (ADR-1191)."""
+    clauses = ["task_id = %s"]
+    values: list[Any] = [task_id]
+    if parent is not None:
+        clauses.append("parent_session_id = %s")
+        values.append(parent)
+    if before is not None:
+        clauses.append("(created_at, id) < (%s, %s)")
+        values.extend(before)
+    places = connection.execute(
+        f"SELECT created_at, id FROM hub.session WHERE {' AND '.join(clauses)}"
+        " ORDER BY created_at DESC, id DESC LIMIT %s",
+        (*values, limit + 1),
+    ).fetchall()
+    page = places[:limit]
+    if not page:
+        return [], None
+    found_rows = connection.execute(
+        f"SELECT {SESSION_COLUMNS} FROM hub.session WHERE id = ANY(%b::uuid[]) ORDER BY created_at DESC, id DESC",
+        ([place[1] for place in page],),
+    ).fetchall()
+    return _sessions(connection, found_rows), page[-1] if len(places) > limit else None
 
 
 def session_transitions(connection: Connection, session_id: UUID | str, limit: int) -> list[dict[str, Any]]:

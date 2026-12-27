@@ -14,11 +14,12 @@ newest open gaps of every hook (`gaps`, at most `store.MAX_GAPS`, `truncated` wh
 GitHub's recorded answer of the route (`http_status`), the redeliveries asked for it (`asks`) and when the next one is
 due (`ask_at`, absent when none will be asked); and the redelivery budget of each identity (`budgets`: its hour and the
 asks of this and the last hour). A hook is healthy when its list was compared within
-`ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open, no import
-was asked for within `ledger.IMPORT_SECONDS` and the last pass had a reading of the App's budget; the reasons are
+`ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open and no
+import was asked for within `ledger.IMPORT_SECONDS`; the reasons are
 `not_compared`, `list_failed`, `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is
-wrong), `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold), `import` and
-`budget_unknown`. The other signals of section 5.1 (the lag by event time, the echo of own writes) come with later
+wrong), `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold) and `import`
+(`budget_unknown` in the contract is an older hub's: a missing reading of the App's budget slows nothing, `ledger`'s
+module docstring). The other signals of section 5.1 (the lag by event time, the echo of own writes) come with later
 packages and are not part of it.
 
 While the switch `github_mirror` is on as well, the answer carries the figures of the mirror's projector and comparison
@@ -33,8 +34,6 @@ leaves out every value it does not have (`newest_delivery_at`).
 An open gap closes `stored` when its delivery arrives: through the hub's own redelivery while the switch
 `github_delivery_redelivery` is on (S1c, `agent_hub.deliveryledger.redelivery`), or a person's redelivery from
 GitHub's list (GitHub sends a failed delivery once and does not retry it); else `expired` after GitHub's three days.
-A hook that lists more than one page a pass while the App's budget has no reading shows `budget_unknown`
-and falls behind (`not_compared`).
 """
 
 from __future__ import annotations

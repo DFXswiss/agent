@@ -1,0 +1,65 @@
+{
+  "owner": "example-org",
+  "now": "2026-12-26T10:00:00.000Z",
+  "totals": {
+    "repos": 1,
+    "pulls": null,
+    "ignored": null,
+    "tests_red": null,
+    "tests_due": null,
+    "times_due": null,
+    "times_slow": null
+  },
+  "missing": {
+    "repos": 1,
+    "pulls": 1,
+    "test-results": 1,
+    "response-times": 1
+  },
+  "ignored": [],
+  "repos": [
+    {
+      "repo": "example-org/example-repo",
+      "private": null,
+      "read_at": null,
+      "problem": "never_read",
+      "pulls": null,
+      "branches": [],
+      "releases": [],
+      "lists": {
+        "develop": {
+          "test-results": {
+            "state": "unread",
+            "reason": null,
+            "seen_at": null,
+            "written_at": null,
+            "counts": null
+          },
+          "response-times": {
+            "state": "unread",
+            "reason": null,
+            "seen_at": null,
+            "written_at": null,
+            "counts": null
+          }
+        },
+        "staging": {
+          "test-results": {
+            "state": "none",
+            "reason": null,
+            "seen_at": null,
+            "written_at": null,
+            "counts": null
+          },
+          "response-times": {
+            "state": "none",
+            "reason": null,
+            "seen_at": null,
+            "written_at": null,
+            "counts": null
+          }
+        }
+      }
+    }
+  ]
+}

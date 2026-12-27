@@ -33,7 +33,8 @@ def initial_prompt(purpose: str, prompt: str) -> str:
 def harness_line(parent_session_id: str, task_id: str, *, current: bool = True) -> str:
     """The harness addition of a subagent session (05 section 13), one line of the context block. A child on a guest
     that knows ADR-088 (`current`) answers each instruction of its main agent and keeps running until that agent stops
-    it; a child on an older guest keeps the former line (one-shot, ADR-038)."""
+    it; a child on an older guest keeps the former line (one-shot, ADR-038). A guest with the change HARNESS-CORE gets
+    none: its rules and its own session block say the same (`subagents.controller`)."""
     if not current:
         return (
             f"- You are a subagent session of session `{inline(parent_session_id)}` for task `{inline(task_id)}`;"

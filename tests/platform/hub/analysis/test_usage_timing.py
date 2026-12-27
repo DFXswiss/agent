@@ -1,0 +1,212 @@
+"""U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/usage` answers every request within 100 ms with
+40,000 sessions of 20,000 tasks and 300,000 operations of one workgroup over the longest period of 92 days: the first
+page with the total, a later page, per task and per session. Every request, the first one after the seed as well, is
+timed around the client's call, which includes the hub's whole answer.
+
+The kept figures (`agent_hub.analysis.figures`) are measured with it, each single statement within the same bound: every
+step of the job's fold, and the writes that change a figure: an update of a counter or of an operation's state and
+the insert of a charge, spread over `WRITTEN` sessions, the updates of a counter also all on one session, and the
+insert of `WRITTEN` new sessions. Every kind but the first run on one session is written while requests run beside
+it, the updates first, then the inserts, each writer as fast as it can. The steps of the job run alone,
+before and after the writes."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Iterator
+from functools import partial
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.analysis import figures
+from agent_hub.crypto.encoding import format_time
+from tests.platform.hub.analysis.support import Reads
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.quiet import quiet
+
+TASKS = 20_000
+SESSIONS = 2 * TASKS
+OPERATIONS = 300_000
+DAYS = 91
+CALLS = 20
+BOUND_MS = 100.0
+WRITTEN = 2_000
+"""The writes of each kind: as many as 200 a second between two passes of the job, each to another session or all to
+one."""
+_ID = "overlay(overlay(md5('{kind}-' || {number}) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid"
+_TASKS = f"""
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+SELECT {_ID.format(kind="task", number="i")}, %(org)s, %(wg)s, %(owner)s, 'working', x.at, x.at, x.at
+FROM (SELECT i, %(now)s - i * %(span)s / %(tasks)s AS at FROM generate_series(1, %(tasks)s) i) x
+"""
+_SESSIONS = f"""
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, ended_at)
+SELECT {_ID.format(kind="session", number="i")}, {_ID.format(kind="task", number="(i + 1) / 2")}, %(org)s, %(wg)s,
+  %(owner)s, %(device)s, 0, 'stopped', x.at, x.at + interval '20 minutes'
+FROM (SELECT i, %(now)s - ((i + 1) / 2) * %(span)s / %(tasks)s + (i %% 2) * interval '30 seconds' AS at
+  FROM generate_series(1, %(sessions)s) i) x
+"""
+_USAGE = """
+INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis, updated_at)
+SELECT id, 3, 1000, 50, 'provider', %(now)s FROM hub.session WHERE wg_id = %(wg)s
+"""
+_OPERATIONS = f"""
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)
+SELECT {_ID.format(kind="op", number="i")}, s.org_id, s.wg_id, s.task_id, s.id, s.device_id, s.owner_id, 'github.push',
+  CASE WHEN i %% 10 = 0 THEN 'failed' ELSE 'succeeded' END, s.created_at + interval '1 minute'
+FROM generate_series(1, %(operations)s) i
+JOIN hub.session s ON s.id = {_ID.format(kind="session", number="(1 + mod(i, %(sessions)s))")}
+"""
+
+_COUNT = "UPDATE hub.usage_counter SET requests = requests + 1, input_tokens = input_tokens + 5 WHERE session_id = %s"
+_SWITCH = "UPDATE hub.operation SET state = CASE state WHEN 'failed' THEN 'succeeded' ELSE 'failed' END WHERE id = %s"
+_CHARGE = """
+INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at, amount_micro_usd,
+  price_version, quantity)
+SELECT overlay(overlay(md5('charge-' || id) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid, org_id, wg_id,
+  task_id, id, device_id, ('x' || left(md5(id::text), 13))::bit(52)::bigint, 'tokens', ended_at, 7, 1, '{}'
+FROM hub.session WHERE id = %s
+"""
+_START = """
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, ended_at)
+SELECT overlay(overlay(md5('new-' || id) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid, task_id, org_id,
+  wg_id, owner_id, device_id, 0, 'stopped', created_at, ended_at
+FROM hub.session WHERE id = %s
+"""
+
+
+def _ms(call: Callable[[], Any]) -> float:
+    started = time.perf_counter()
+    call()
+    return (time.perf_counter() - started) * 1000
+
+
+def _steps(connection: psycopg.Connection[Any]) -> Iterator[float]:
+    """The steps of a pass of the job, each in ms."""
+    while True:
+        started = time.perf_counter()
+        folded = figures.fold(connection)
+        yield (time.perf_counter() - started) * 1000
+        if folded < figures.FOLD_ROWS:
+            return
+
+
+class _Writer(threading.Thread):
+    """Writes counters and operations as the hub does, one transaction each, until `rows` are written; the slowest
+    write in ms."""
+
+    def __init__(self, database: HubDatabase, rows: list[tuple[str, Any]]) -> None:
+        super().__init__(daemon=True)
+        self.database = database
+        self.rows = rows
+        self.slowest = 0.0
+        self.written = 0
+
+    def run(self) -> None:
+        with self.database.connect(self.database.writer_role, autocommit=True) as connection:
+            for statement, value in self.rows:
+                self.slowest = max(self.slowest, _ms(partial(connection.execute, statement, (value,))))
+                self.written += 1
+
+
+@pytest.mark.timing
+def test_every_usage_request_stays_within_100_ms_at_volume(
+    world: World, fleet: Fleet, migrated_db: HubDatabase
+) -> None:
+    reads = Reads.build(world, fleet)
+    params = {
+        "org": reads.scene.org,
+        "wg": reads.wg,
+        "owner": reads.scene.writer.id,
+        "device": reads.scene.device.id,
+        "now": reads.now(),
+        "span": reads.now() - reads.ago(days=DAYS),
+        "tasks": TASKS,
+        "sessions": SESSIONS,
+        "operations": OPERATIONS,
+    }
+    with migrated_db.admin() as admin:
+        for statement in (_TASKS, _SESSIONS, _USAGE, _OPERATIONS):
+            admin.execute(statement, params)
+    quiet(migrated_db, "hub.task", "hub.session", "hub.operation", "hub.session_figure_delta")
+    slowest: dict[str, float] = {}
+    with reads.hub.pool.connection() as connection:
+        steps = list(_steps(connection))
+    print(f"\n{len(steps)} steps of the job, slowest {max(steps):.1f} ms")
+    slowest["a step of the job"] = max(steps)
+    quiet(migrated_db, "hub.task", "hub.session", "hub.session_figure", "hub.session_figure_delta")
+    since = format_time(reads.ago(days=92))
+    first: dict[str, Any] = {}
+    slowest["the first request"] = _ms(lambda: first.update(reads.ok("usage", since=since)))
+    assert (first["total"]["sessions"], first["total"]["tasks"]) == (SESSIONS, TASKS)
+    assert (first["total"]["requests"], first["total"]["runtime_ms"]) == (3 * SESSIONS, SESSIONS * 1_200_000)
+    assert (first["total"]["operations"], first["total"]["failed_operations"]) == (OPERATIONS, OPERATIONS // 10)
+    calls = {
+        "tasks": {},
+        "tasks, 200": {"limit": "200"},
+        "tasks, a later page": {"limit": "200", "before": first["next_before"]},
+        "tasks of a period far back": {"until": format_time(reads.ago(days=60)), "limit": "200"},
+        "tasks of a week": {"since": format_time(reads.ago(days=7)), "limit": "200"},
+        "sessions": {"by": "session"},
+        "sessions, 200": {"by": "session", "limit": "200"},
+    }
+
+    def ask(note: str = "") -> None:
+        for label, query in calls.items():
+            slowest[label + note] = max(
+                _ms(partial(reads.ok, "usage", **{"since": since, **query})) for _ in range(CALLS)
+            )
+
+    ask()
+    _beside_writers(reads, migrated_db, slowest, ask)
+    print("slowest request in ms:", {label: round(value, 1) for label, value in slowest.items()})
+    assert {label: value for label, value in slowest.items() if value > BOUND_MS} == {}
+
+
+def _beside_writers(reads: Reads, database: HubDatabase, slowest: dict[str, float], ask: Callable[[str], None]) -> None:
+    """The requests with changes waiting, first concentrated on one session, then beside writers and steps of the
+    job; the figures hold at the end."""
+    with reads.hub.pool.connection() as connection:
+        sessions = [
+            row[0]
+            for row in connection.execute("SELECT id FROM hub.session ORDER BY id LIMIT %s", (WRITTEN,)).fetchall()
+        ]
+        operations = [
+            row[0]
+            for row in connection.execute("SELECT id FROM hub.operation ORDER BY id LIMIT %s", (WRITTEN,)).fetchall()
+        ]
+    one = _Writer(database, [(_COUNT, sessions[0])] * WRITTEN)
+    one.run()
+    slowest["a write to one session"] = one.slowest
+    ask(", changes of one session waiting")
+    rounds = {
+        ", beside writers": [
+            _Writer(database, [(_COUNT, session) for session in sessions]),
+            _Writer(database, [(_SWITCH, operation) for operation in operations]),
+            _Writer(database, [(_COUNT, sessions[1])] * WRITTEN),
+        ],
+        ", beside charges and new sessions": [
+            _Writer(database, [(_CHARGE, session) for session in sessions]),
+            _Writer(database, [(_START, session) for session in sessions]),
+        ],
+    }
+    for note, writers in rounds.items():
+        for writer in writers:
+            writer.start()
+        ask(note)
+        for writer in writers:
+            writer.join(120)
+        assert [writer.written for writer in writers] == [WRITTEN] * len(writers)
+        slowest[f"a write{note}"] = max(writer.slowest for writer in writers)
+    ask(", changes of many sessions waiting")
+    with reads.hub.pool.connection() as connection:
+        slowest["a step of the job over many sessions"] = max(_steps(connection))
+    total = reads.ok("usage", since=format_time(reads.ago(days=92)))["total"]
+    assert total["requests"] == 3 * SESSIONS + 3 * WRITTEN
+    assert total["sessions"] == SESSIONS + WRITTEN
+    assert total["operations"] == OPERATIONS

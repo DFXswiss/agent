@@ -33,15 +33,16 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from agent_hub.audit.chain import AUDIT_LOCK, append_audits, touch
+from agent_hub.audit.chain import AUDIT_LOCK, append_audits
 from agent_hub.automation import engine
 from agent_hub.db.pool import transaction
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks.fields import STATUS_KEPT
 from agent_hub.workflows import moves, store
 from agent_hub.workitems import follow
 from tests.platform.hub import lock_waits
-from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import (
@@ -281,6 +282,41 @@ def test_the_index_of_a_topics_tasks_by_status_and_its_probe_name_the_organizati
             "EXPLAIN (FORMAT JSON) " + moves.PROBE_SQL,
             {"topic": UUID(subject), "org": UUID(desk.org), "status": UUID(int=1)},
         ).fetchone()
+    conditions = _index_conditions(plan)
+    assert conditions, plan
+    assert all("org_id" in condition and "status_id" in condition for condition in conditions), conditions
+
+
+def test_the_probe_of_a_change_reads_the_index_when_every_task_holds_one_status(
+    desk: Desk, migrated_db: HubDatabase
+) -> None:
+    """Right after a move every task of a topic holds the same status, and the change's probe of the statuses none holds
+    (`moves.HELD_OF_SQL`) still reads only the index of the topic's tasks by status: as an equality with a limit it read
+    all of `hub.task` once per status, 549 to 689 ms at 100,000 tasks (inventory V-PR2190-b)."""
+    flow, (held, _other) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, flow.id).status_code == 200
+    (template,) = _tasks(desk, subject, held, 1)
+    asked = sorted([UUID(held), *(UUID(new_id()) for _ in range(8))])
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as seed:
+        seed.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, state_reason, created_at, state_at,"
+            " last_activity_at, closed_at, number, status, status_id, urgency, assignee_id, topic_id, model_consent)"
+            " SELECT (substr(s.id::text, 1, 24) || lpad(to_hex(g), 12, '0'))::uuid, s.org_id, s.wg_id, s.owner_id,"
+            " s.state, s.state_reason, s.created_at, s.state_at, s.last_activity_at, s.closed_at, s.number + g,"
+            " s.status, s.status_id, s.urgency, s.assignee_id, s.topic_id, s.model_consent"
+            " FROM hub.task s, generate_series(1, 3000) g WHERE s.id = %s",
+            (template,),
+        )
+    with migrated_db.admin() as admin:
+        admin.execute("ANALYZE hub.task")
+    with desk.hub.pool.connection() as connection:
+        (plan,) = connection.execute(
+            "EXPLAIN (FORMAT JSON) " + moves.HELD_OF_SQL,
+            {"statuses": asked, "org": UUID(desk.org), "topic": UUID(subject)},
+        ).fetchone()
+        assert moves.held_of(connection, UUID(desk.org), UUID(subject), asked) == [UUID(held)]
+    assert "Seq Scan" not in str(plan), plan
     conditions = _index_conditions(plan)
     assert conditions, plan
     assert all("org_id" in condition and "status_id" in condition for condition in conditions), conditions
@@ -724,7 +760,7 @@ def test_the_tasks_a_step_passed_over_are_taken_a_batch_at_a_time(desk: Desk, mo
     with desk.hub.pool.connection() as connection:
         due = moves.due(connection, desk.hub.clock())
         assert due is not None
-        assert moves.warm(connection, due, desk.hub.clock()) == ordered[:5]
+        assert moves.warm(connection, due) == ordered[:5]
     with desk.hub.pool.connection() as holder, holder.transaction():
         # the first of the batch is held again: it stays remembered behind the five not tried yet
         holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (ordered[0],))
@@ -813,9 +849,9 @@ def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
     order: list[str] = []
     real_warm, real_step = moves.warm, moves.step
 
-    def warm(connection: Any, move: moves.Move, now: Any = None) -> list[UUID]:
+    def warm(connection: Any, move: moves.Move) -> list[UUID]:
         order.append("warm")
-        return real_warm(connection, move, now)
+        return real_warm(connection, move)
 
     def step(*args: Any, **kwargs: Any) -> int | None:
         order.append("step")
@@ -828,33 +864,6 @@ def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
     assert order == ["warm", "step"]
     _drain(desk)
     assert _held(desk, tasks) == [own[0]] * 3
-
-
-def test_a_step_reads_the_leaves_of_the_hash_index_its_audit_rows_go_to_before_its_locks(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The leaf of the index of the hash (`audit_hash_key`) a new audit row goes to follows from its hash, so the read
-    ahead builds the very rows the step appends - same tasks, same status, same time - and reads the places of their
-    hashes before the locks (`chain.touch`): the hashes it read are those the step's append stores, when no other row
-    came first. An append that read 4 such leaves from the disk took 168.8 ms at 100,000 tasks (inventory M-PR2190)."""
-    monkeypatch.setattr(moves, "BATCH", 2)
-    monkeypatch.setattr(moves, "PASS_STEPS", 1)
-    _subject, tasks, _new, _own = _changed(desk, count=3)
-    touched: list[list[str]] = []
-
-    def touching(connection: Any, rows: Any) -> list[str]:
-        found = touch(connection, rows)
-        touched.append(found)
-        return found
-
-    monkeypatch.setattr(moves, "touch", touching)
-    (top,) = desk.rows("SELECT max(seq) FROM hub.audit")[0]
-    assert moves.run(_context(desk)) == 2
-    stored_hashes = [row[0] for row in desk.rows("SELECT hash FROM hub.audit WHERE seq > %s ORDER BY seq", top)]
-    assert [len(found) for found in touched] == [2]
-    assert stored_hashes == touched[0]
-    _drain(desk)
-    assert len(tasks) == 3
 
 
 AUDIT_WAITERS = (
@@ -908,38 +917,40 @@ def _step_held_after_its_append(desk: Desk, monkeypatch: pytest.MonkeyPatch, mea
         worker.join(timeout=30.0)
 
 
-def _step_held_before_its_append(desk: Desk, monkeypatch: pytest.MonkeyPatch, meanwhile: Any) -> None:
-    """One pass of the job whose step stops right before its audit append - every lock it takes for its tasks held,
-    the global audit lock not yet - while `meanwhile` runs; then the step goes on."""
+def _step_held_before_its_tasks(desk: Desk, monkeypatch: pytest.MonkeyPatch, meanwhile: Any) -> None:
+    """One pass of the job whose step stops right before it moves its tasks - its topic's configuration rows and the
+    move's row held, the global audit lock and the task rows not yet - while `meanwhile` runs; then the step goes on."""
     reached, release = threading.Event(), threading.Event()
+    real = moves._move
 
-    def append(*args: Any, **kwargs: Any) -> Any:
+    def move_tasks(*args: Any, **kwargs: Any) -> Any:
         reached.set()
         assert release.wait(timeout=30.0)
-        return append_audits(*args, **kwargs)
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(moves, "append_audits", append)
+    monkeypatch.setattr(moves, "_move", move_tasks)
     monkeypatch.setattr(moves, "PASS_STEPS", 1)
     worker = threading.Thread(target=lambda: moves.run(_context(desk)))
     worker.start()
     try:
-        assert reached.wait(timeout=10.0), "the step did not come to its append"
+        assert reached.wait(timeout=10.0), "the step did not come to its tasks"
         meanwhile()
     finally:
         release.set()
         worker.join(timeout=30.0)
 
 
-def test_before_its_append_a_step_holds_nothing_a_configuration_request_of_another_topic_or_workflow_waits_for(
+def test_before_its_tasks_a_step_holds_nothing_a_configuration_request_of_another_topic_or_workflow_waits_for(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1191 section 3, the window of a step before its audit append. The step holds the configuration it moves by -
-    the topic's row of `hub.topic_workflow` and its workflow's row, `FOR SHARE` as a status change holds them - never
-    the organization's lock of the configuration, so in that window a configuration request of another workflow or
-    topic of the organization goes on (a step of 5 tasks held the organization's lock up to 228.5 ms at 100,000 tasks
+    """ADR-1191 section 3, the window of a step before it takes the audit lock and its tasks. The step holds the
+    configuration it moves by - the topic's row of `hub.topic_workflow` and its workflow's row, `FOR SHARE` as a status
+    change holds them - never the organization's lock of the configuration, so in that window a configuration request of
+    another workflow or topic of the organization goes on (a step of 5 tasks held the
+    organization's lock up to 228.5 ms at 100,000 tasks
     before, inventory M-PR2190). A change of the moving topic itself waits for the step's commit
-    (`test_a_change_of_the_moving_topic_waits_for_the_steps_commit_and_is_then_taken`). From the append to the commit
-    every audited request waits for the step's audit lock
+    (`test_a_change_of_the_moving_topic_waits_for_the_steps_commit_and_is_then_taken`). From the audit lock to the
+    commit every audited request waits for that lock
     (`test_after_its_append_a_change_of_another_topic_waits_for_the_steps_audit_lock_until_its_commit`)."""
     subject, tasks, _new, own = _changed(desk, count=2)
     other, _other_own = _flow(desk)
@@ -957,7 +968,7 @@ def test_before_its_append_a_step_holds_nothing_a_configuration_request_of_anoth
         writer.join(timeout=5.0)
         assert not writer.is_alive(), "a configuration request of the organization waited for the step"
 
-    _step_held_before_its_append(desk, monkeypatch, meanwhile)
+    _step_held_before_its_tasks(desk, monkeypatch, meanwhile)
     assert answers == [200, 200]
     assert _held(desk, tasks) == [own[0]] * 2
     assert _row(desk, subject)[0] == "running"
@@ -993,7 +1004,7 @@ def test_a_change_of_the_moving_topic_waits_for_the_steps_commit_and_is_then_tak
         assert writer.is_alive()
         assert answers == []
 
-    _step_held_before_its_append(desk, monkeypatch, meanwhile)
+    _step_held_before_its_tasks(desk, monkeypatch, meanwhile)
     writer.join(timeout=30.0)
     assert not writer.is_alive()
     assert answers == [200]
@@ -1439,7 +1450,9 @@ def test_a_sub_task_that_follows_its_parent_ends_where_a_move_in_one_go_takes_it
         followed(desk)
     assert desk.rows("SELECT topic_id::text, status_id::text FROM hub.task WHERE id = %s", sub) == [(target, y)]
     rows = [row for row in audited(desk, "task.fields")[before:] if row[2] == sub]
-    assert [row[3]["status_id"] for row in rows if "status_id" in row[3]] == [y]
+    # one row changes the status; a follow after it names the status it kept (`status_kept`), the same one
+    named = [(row[3]["status_id"], STATUS_KEPT in row[3]) for row in rows if "status_id" in row[3]]
+    assert named == ([(y, False)] if first == "follow" else [(y, False), (y, True)])
     assert _unannounced(desk) == []
 
 

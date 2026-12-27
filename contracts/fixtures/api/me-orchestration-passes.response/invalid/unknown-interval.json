@@ -1,0 +1,25 @@
+{
+  "state": "ordered",
+  "reason": null,
+  "until": null,
+  "next_at": "2026-12-26T10:00:00.000Z",
+  "holder": {
+    "agent_id": null,
+    "name": "hosted"
+  },
+  "paused_at": null,
+  "interval_seconds": 60,
+  "events": 1,
+  "open": {
+    "pass_id": "0193002d-0000-7000-8000-0000000000c2",
+    "cause": "event",
+    "ordered_at": "2026-12-26T10:00:00.000Z",
+    "events": 1
+  },
+  "last": {
+    "pass_id": "0193002d-0000-7000-8000-0000000000c1",
+    "cause": "schedule",
+    "at": "2026-12-26T10:00:00.000Z",
+    "session_id": "0193002d-0000-7000-8000-0000000000d1"
+  }
+}

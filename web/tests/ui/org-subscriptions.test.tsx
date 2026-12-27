@@ -243,6 +243,27 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     expect(screen.queryByTestId('orgsubs.list')).toBeNull();
   });
 
+  it('says how many signature checks are open and lists the waiting one after another read', async () => {
+    const { t, answer } = await orgWorld();
+    const none = { count: 0, subscriptions: [] };
+    let made = false;
+    t.client.on(list(t), () => ({
+      ...answer,
+      rotation_due: false,
+      owner_requests: made ? { count: 1, subscriptions: [A] } : none,
+      unchecked: made ? none : { count: 2, subscriptions: [A, B] },
+    }));
+    mount(t, page(undefined, ALL), '/subscriptions');
+    // the section stands for the open checks alone; no record without a check is listed as waiting
+    expect(await screen.findByTestId('orgsubs.unchecked')).toHaveTextContent('Signature checks still open: 2.');
+    expect(screen.queryByTestId('orgsubs.row')).toBeNull();
+    made = true;
+    fireEvent.click(screen.getByTestId('orgsubs.unchecked.read'));
+    await screen.findAllByTestId('orgsubs.row');
+    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([A]);
+    expect(screen.queryByTestId('orgsubs.unchecked')).toBeNull();
+  });
+
   it('sets nothing once the page is closed before the list arrives', async () => {
     for (const fails of [false, true]) {
       const { t, answer } = await orgWorld();

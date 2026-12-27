@@ -38,7 +38,7 @@ from agent_hub.pulls.a38_reviews import Review
 from agent_hub.pulls.graphql import Comment, Pull
 from agent_hub.pulls.queue import DirtyQueue, Item, Key
 from agent_hub.records import lists, store
-from agent_runner.operations import checks, failures
+from agent_runner.operations import checks, failures, pull_note
 from agent_runner.operations import review_record as runner_record
 from agent_runner.operations.register import parse_decision
 from agent_runner.subagents.guest_features import REVIEW_CODES
@@ -405,7 +405,7 @@ def test_a_refusal_of_an_earlier_check_names_no_reason_of_the_record(ops: Ops, m
     `review_record`, although its facts would be refused too."""
     task, session = ops.session()
     seed(ops, task, head="b" * 40)
-    monkeypatch.setattr(register, "_person_refusal", lambda connection, request, task: ("rejected", "params_invalid"))
+    monkeypatch.setattr(register, "_person_refusal", lambda *_, **__: ("rejected", "params_invalid"))
     body = verdict(ops, session)
     assert told(ops.register(body).json()) == ("rejected", "params_invalid", None, False)
     # nor does its repetition: the decision kept no reason of H3f
@@ -636,7 +636,11 @@ def test_the_pull_requests_records_of_an_unknown_pull_request_are_not_found(ops:
     seed(ops, task)
     org = UUID(str(ops.desk.org))
     with ops.hub.pool.connection() as connection:
-        assert set(store.pull_extension(connection, org, REPO, 7, head=HEAD)) == {"counts", "head_records"}
+        assert set(store.pull_extension(connection, org, REPO, 7, head=HEAD)) == {
+            "counts",
+            "head_records",
+            "review_carry",
+        }
         with pytest.raises(HubError) as missing:
             store.pull_extension(connection, org, REPO, 8, head=HEAD)
     assert missing.value.code == "not_found"
@@ -899,7 +903,7 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     unrecorded = parse_decision(ops.register(body).json())
     assert (unrecorded.state, unrecorded.review_record, unrecorded.record_refused) == ("accepted", False, "not_kept")
     assert set(runner_record.REFUSED_SENTENCES) == set(review_records.REASONS)
-    assert runner_record.HUB_API <= runner_record.HUB_VISUAL < runner_record.HUB_CLASS == API
+    assert runner_record.HUB_API <= runner_record.HUB_VISUAL < runner_record.HUB_CLASS < pull_note.HUB_API == API
 
 
 @pytest.mark.parametrize(

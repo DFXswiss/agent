@@ -11,9 +11,14 @@ while it is open (attached for the session, detached at its end).
   connect hooks (`sync.extensions`), then hints are dispatched one after the other in arrival order (`sync.hints`) by
   a task of their own, while the socket is read on (2026-12-03: handlers that waited for a busy store held the reading
   for minutes, the hub's buffer for the socket overflowed and every hint in it - also seven `session.control` stops -
-  was replaced by one `reconcile`). At most `HINT_BUFFER` hints wait; beyond, they are replaced by one `reconcile`
-  (`OVERFLOW_HINT`, `runner.sync hints_overflow`), as the hub does. When the socket ends, the hints still waiting are
-  dropped: the reconcile of the next connect brings what they would have.
+  was replaced by one `reconcile`). A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`:
+  `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`,
+  `notice_now`, `fix_order_now`, `request`) never waits in that line: the reader runs its handler as it arrives, also
+  while the connect hooks run (2026-12-26: the starts of sessions waited behind prompts, credentials and controls whose
+  handlers ask the hub and the guests, and were dropped with them, `hints_overflow` on every device). At most
+  `HINT_BUFFER` of the others wait; beyond, they are replaced by one `reconcile` (`OVERFLOW_HINT`,
+  `runner.sync hints_overflow`), as the hub does. When the socket ends, the hints still waiting are dropped: the
+  reconcile of the next connect brings what they would have.
 - Heartbeat every 15 s: `{"type":"heartbeat","capacity":...,"sessions":[...],"vms":[...]}` from the registered
   providers, with every open session and every VM (ADR-088 section 3): when they do not fit into one frame of
   `MAX_FRAME_BYTES` (or a list would have more than `MAX_LIST_ITEMS`), several complete heartbeat frames follow each
@@ -47,6 +52,11 @@ while it is open (attached for the session, detached at its end).
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
   which an admin's client writes once while the device has none and the web shows while no label is known.
+- The same request names the device's own name, the first label of its host name
+  (`agent_runner.hardware.this_host_name`, read again for every connection), in the header `Agent-Host-Name`
+  (percent-encoded UTF-8; left out for none, an empty one or `localhost`; ADR-3033), whatever the hardware name is.
+  It is a display name only, never a choice of the runner: the hub keeps it for a platform device and drops it for an
+  organization's own device (E-76, E-78).
 - Reconnect backoff 1 s doubling to 30 s with ±20 % jitter, reset after a connection that stayed up 30 s
   (legacy `cmd_sync` rule). Redirects are never followed; no proxy is used.
 """
@@ -72,7 +82,7 @@ from agent_runner.runplace.stream import RUN_FRAME, channel_for
 from agent_runner.sync import outbox
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.extensions import ConnectHook, HeartbeatSection
-from agent_runner.sync.hints import dispatch
+from agent_runner.sync.hints import dispatch, runs_at_once
 from agent_runner.sync.http import HubRefusal, HubTransportError, Signer, format_time
 from agent_runner.sync.push import Pusher, SyncFatal
 from agent_runner.vm import golden, records
@@ -80,6 +90,7 @@ from agent_runner.vm import golden, records
 WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
+HOST_HEADER = "Agent-Host-Name"
 VERSION_HEADER = "Agent-Runner-Version"
 COMMIT_HEADER = "Agent-Runner-Commit"
 FROZEN_VERSION = 11
@@ -188,6 +199,7 @@ FEATURES = (
     "github.release_review",
     "wait.self_pull",
     "mac.refusal",
+    "loki.pending",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -268,7 +280,9 @@ ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes 
 the hub names which of its two refusals `workvm_unavailable` of a `mac.request` it is only to such a device, whose
 session then reads the sentence of that refusal (`operations.failures.MAC_REFUSALS`). The booking of a Mac in its
 `runtime` items needs no token: each item metered towards a hub of `billing.api >= 4` says so itself (`names_booking`,
-`billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md)."""
+`billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
+`loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
+contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -292,6 +306,9 @@ CENTRAL_BUILD = "ci.central_build"
 PLACED_CHECK = "ci.placed_check"
 """Announced by a device with a CI area: it runs the CI checks the hub places on it (ML-20, `features`;
 `agent_runner.ci.placed.FEATURE`)."""
+MEASURING = "ci.measuring"
+"""Announced by a device with a CI area: it hosts the VMs of the measuring runs the hub places on it (ADR-2852,
+`features`; `agent_runner.ci.measuring.FEATURE`)."""
 CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.revocation")
 """What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
 `agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
@@ -411,6 +428,8 @@ def features(context: Any) -> tuple[str, ...]:
         # ML-20: it runs the CI checks the hub places on it from another device's controller (`ci.placed`), in its CI
         # VMs as its own; the hub places one only while the switch `ci_check_anywhere` is on
         found.append(PLACED_CHECK)
+        # ADR-2852: it hosts the VMs of the measuring runs (`ci.measuring`), which the hub places and orders alone
+        found.append(MEASURING)
     from agent_runner.relay.tasks import configured  # noqa: PLC0415 - the relay's task imports the model area
 
     if configured(context):
@@ -486,6 +505,13 @@ def name_headers(name: str | None) -> dict[str, str]:
     """The header `Agent-Device-Name` with the percent-encoded proposal (none without one)."""
     proposal = hardware.clean(name)
     return {} if proposal is None else {NAME_HEADER: quote(proposal, safe="")}
+
+
+def host_headers(host: str | None) -> dict[str, str]:
+    """The header `Agent-Host-Name` with the percent-encoded first label of the host name (none without one, for an
+    empty one or `localhost`; ADR-3033)."""
+    label = None if host is None else hardware.host_name(lambda: host)
+    return {} if label is None else {HOST_HEADER: quote(label, safe="")}
 
 
 HEARTBEAT_S = 15.0
@@ -592,6 +618,7 @@ class WsClient:
         backoff: Backoff | None = None,
         connect: Connector = websocket_connect,
         device_name: Callable[[], str | None] = hardware.suggestion,
+        host_name: Callable[[], str | None] = hardware.this_host_name,
     ) -> None:
         self.context = context
         self.signer = signer
@@ -606,6 +633,7 @@ class WsClient:
         self.backoff = backoff or Backoff()
         self.connect = connect
         self.device_name = device_name
+        self.host_name = host_name
         self._name_headers: dict[str, str] | None = None
         self.connects = 0
         # True while a socket is open (metric `agent_runner_device_hub_connected`, RUN-15).
@@ -632,6 +660,16 @@ class WsClient:
                 name = None
             self._name_headers = name_headers(name)
         return self._name_headers
+
+    async def host_headers(self) -> dict[str, str]:
+        """`host_headers` of the host name, read again for every connection (a renamed computer reports its new name
+        with its next connection); a failure counts as unknown."""
+        try:
+            host = await asyncio.to_thread(self.host_name)
+        except Exception as exc:
+            self.line(f"host_name_failed error={type(exc).__name__}")
+            host = None
+        return host_headers(host)
 
     async def announcement(self) -> tuple[str, ...]:
         """`connection_features` of the context: `features` is computed in a thread, because `login_ready` looks the
@@ -718,8 +756,9 @@ class WsClient:
 
     async def _receive(self, socket: Socket) -> None:
         """Read the socket from the start, also while the connect hooks run (`on_connect`): a pull of many minutes
-        never leaves the keepalive's pong unread (ADR-538 section 6a). The hints are dispatched in arrival order once
-        the hooks are done; a failure of the hooks or of the dispatch ends the connection as before."""
+        never leaves the keepalive's pong unread (ADR-538 section 6a). The hints that wait (`_take`) are dispatched in
+        arrival order once the hooks are done; a failure of the hooks or of the dispatch ends the connection as
+        before."""
         pending: asyncio.Queue[str | bytes] = asyncio.Queue()
         worker = asyncio.ensure_future(self._dispatch_all(pending))
         reader = asyncio.ensure_future(self._read(socket, pending))
@@ -749,8 +788,15 @@ class WsClient:
             if pending.qsize() >= HINT_BUFFER:
                 while not pending.empty():
                     pending.get_nowait()
-                pending.put_nowait(OVERFLOW_HINT)
                 self.line(f"hints_overflow buffer={HINT_BUFFER}")
+                await self._take(OVERFLOW_HINT, pending)
+            await self._take(message, pending)
+
+    async def _take(self, message: str | bytes, pending: asyncio.Queue[str | bytes]) -> None:
+        """Run the handler of a hint that only wakes a task now, keep every other hint for `_dispatch_all`."""
+        if runs_at_once(self.handlers, message):
+            await dispatch(self.handlers, self.context, message, self.log)
+        else:
             pending.put_nowait(message)
 
     async def _dispatch_all(self, pending: asyncio.Queue[str | bytes]) -> None:
@@ -784,7 +830,7 @@ class WsClient:
         """Keep the socket connected until `stopping`."""
         while not stopping.is_set():
             started: float | None = None
-            named = await self.name_headers()
+            named = {**await self.name_headers(), **await self.host_headers()}
             signed = self.signer.sign("GET", WS_TARGET, b"")
             try:
                 self.announced = await self.announcement()

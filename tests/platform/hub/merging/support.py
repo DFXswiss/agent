@@ -61,10 +61,11 @@ def pull(
     head: str = HEAD,
     org: str | None = None,
     name: str = "dfxswiss/agent",
+    read: Any = None,
 ) -> str:
     """Pull request `number` of the core repository `name` (`dfxswiss/agent` by default) as the reader keeps it for
-    `org` (the scene's by default), open into `base` at `head`, linked to `task` (a new task of the scene when None);
-    the task."""
+    `org` (the scene's by default), read at `read` (the database's now when None), open into `base` at `head`, linked
+    to `task` (a new task of the scene when None); the task."""
     desk = checkpoints.outbox.desk
     if task is None:
         task, _session = checkpoints.outbox.session()
@@ -74,13 +75,14 @@ def pull(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
         " 'Invented change', 'dev-one', false, 'open', %s, 'feature', %s, now(), now(), 'waiting', true, false, false,"
-        " now(), 'reconcile')",
+        " COALESCE(%s, now()), 'reconcile')",
         uuid7(),
         owner,
         repo,
         number,
         base,
         head,
+        read,
     )
     desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
@@ -104,6 +106,30 @@ def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:
             repo_id(checkpoints),
             number,
         )
+
+
+def reviewed(
+    checkpoints: Checkpoints, number: int, run: int, blockers: int = 0, *, head: str = HEAD, outside: str | None = None
+) -> None:
+    """The record of review `run` of the pull request at `head` with `blockers` merge blockers; `outside` is the row of
+    `hub.pull_record_pull` it hangs on in place of the core repository."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, pull_id, number, kind, head_sha, session_id, task_id,"
+        " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, %s, 'review', %s, %s, %s, now(),"
+        " %s, 1, ARRAY['model-one'], %s, 0, 0)",
+        uuid7(),
+        desk.org,
+        desk.wg,
+        repo_id(checkpoints) if outside is None else None,
+        outside,
+        number,
+        head,
+        uuid7(),
+        uuid7(),
+        run,
+        blockers,
+    )
 
 
 def managers_path(checkpoints: Checkpoints) -> str:

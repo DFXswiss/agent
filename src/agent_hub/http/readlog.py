@@ -6,7 +6,9 @@ A **read key** is everything an audit row of a read says except its time - actio
 device, organization, workgroup, task, session, target and detail - plus a fingerprint of the query (`query_key`), so
 reading many pages or filters is many rows. A polled feed's position parameters (the route's `read_cursor`: `after`,
 `cursor`; never `before`, which pages back through history) are left out of the fingerprint: a reader polling one feed
-with a moving position repeats one key (ADR-063 section 3, addendum of 2026-12-14). The first read of a key opens a
+with a moving position repeats one key (ADR-063 section 3, addendum of 2026-12-14). `GET /v1/device/pull` leaves out
+every parameter but `task`: the row never names a query, so its pulls of one window were rows that said the same
+(ADR-3022). The first read of a key opens a
 window of `window` seconds (300 by default) and is stored at once (`ReadLog.admit`, a worker thread of the request;
 the request pipeline answers `503 unavailable` when that fails, so no read leaves without its committed row). A read's
 first row is appended to the chain at once when the global audit lock is free; while another transaction holds it, the
@@ -30,6 +32,9 @@ by `max_keys` whatever the lock's queue does. A stop's final flush (`flush(final
 window: every repeat count is committed before the stop ends, in the chain or waiting for its place. While writers
 keep the lock's queue from ever being empty, the waiting rows reach the chain only once it empties; they are never
 lost and counted in `GET /v1/orgs/{org}/audit/verify` (`reads_waiting`).
+
+A sweep also writes the rows of the accepted pieces of uploads whose window is over (`agent_hub.audit.pieces`,
+`_write_pieces`); their positions are committed with each piece and never only in a process's memory.
 
 Nothing is dropped; a process that is killed (not stopped) loses the repeat counts of its open windows, never the
 first row of a key, and a stop loses only those of a window whose first row was still being written, which it names
@@ -68,7 +73,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.audit import readwait
+from agent_hub.audit import pieces, readwait
 from agent_hub.audit.chain import (
     AuditRow,
     StoredAudit,
@@ -288,6 +293,20 @@ class ReadLog:
             mine.waiting = waiting
         mine.stored.set()
 
+    def repeated(self, row: AuditRow, query: str = "") -> bool:
+        """Count a read whose key has an open window with its first row stored, from memory alone: the event loop calls
+        it, so the many polls of a device take no worker thread for it (ADR-1191). False, with nothing counted, for
+        every other read: `admit` records it."""
+        validate_row(row)
+        key = read_key(row, query)
+        now = self._monotonic()
+        with self._lock:
+            found = self._open.get(key)
+            if found is None or not _recorded(found) or now - found.opened >= self.window:
+                return False
+            found.repeats += 1
+            return True
+
     def _store_first(self, row: AuditRow) -> tuple[AuditRow, int | None, int | None]:
         """Store the first row of a key in a transaction of its own, committed before the read's answer leaves: a read
         (`read.*`) is appended to the chain at once when the audit lock is free, else stored to wait for its place
@@ -381,7 +400,17 @@ class ReadLog:
         failure the rows wait for the next call. `final` is the flush of `stop`: it ends every window, as
         `all_windows` does."""
         with self._flushing:
+            self._write_pieces(0 if all_windows and not final else self.window)
             return self._flush(all_windows=all_windows or final)
+
+    def _write_pieces(self, window: float) -> None:
+        """Write the rows of the accepted pieces whose window is over (`agent_hub.audit.pieces.write_ended`), of every
+        process. Their positions are committed with each piece, so nothing of them is in this process's memory: a
+        failure is logged and the next sweep of any process writes them, and a stop ends no window early."""
+        try:
+            pieces.write_ended(self._pool, now=self._clock(), window=window)
+        except Exception:
+            LOG.error("read log: writing the rows of accepted pieces failed; they wait, committed, for the next sweep")
 
     def _chain_waiting(self) -> None:
         """Append the rows that wait for their place (any process's) while the audit lock is free

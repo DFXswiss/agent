@@ -3,7 +3,8 @@
 One requirement for both kinds of agent of a user: while the feature `step_confirmation` is on, an active agent of an
 account with at least one active passkey - a local agent of any program and the hosted orchestrator's agent alike
 (`agents.scope.steps_confirmable`) - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` (and the trust entry of an
-organization, `agent_hub.orgs.routes.post_log`) only with a confirmation the person gave with a fresh passkey
+organization, `agent_hub.orgs.routes.post_log`; an agent paired to a session also an entry that makes an admin,
+`agent_hub.orgs.routes.admin_gate`) only with a confirmation the person gave with a fresh passkey
 assertion for exactly that request. The request pipeline calls `admit` once the body is read and the agent is known,
 before the route runs (`agent_hub.http.pipeline`):
 
@@ -18,6 +19,10 @@ before the route runs (`agent_hub.http.pipeline`):
   refused `403 confirmation_required` with `{confirmation_id, expires_at}`: the person confirms it in the web client
   (`POST /v1/me/step-confirmations/{id}/confirm`, a passkey assertion, `routes`) or declines it, and the agent repeats
   the identical request within the expiry.
+
+A request the hub cannot decide yet, as a membership log of the user is still to be verified after a start
+(`agent_hub.orgs.logs.LaterLogs`), is refused `503 unavailable` with `Retry-After: 1` before a confirmation is stored
+or consumed, so none is spent on a request the route would then refuse.
 
 An account without an active passkey has no person's authenticator: the gate keeps the behaviour without the feature
 (`Outcome.NO_PASSKEY`; the pipeline then admits a local agent and refuses an agent paired to a session, as before).
@@ -52,6 +57,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.orgs.logs import LATER
 
 Connection = psycopg.Connection[Any]
 TTL = timedelta(minutes=5)
@@ -64,8 +70,9 @@ PRINTABLE = frozenset(range(0x21, 0x7F))
 DECLINED = {"reason": "confirmation_declined"}
 """The detail of the refusal of a request the person declined, until its row expires."""
 BODY_KEY = "agent_hub.request_body"
-"""The scope key under which the pipeline keeps the exact body it read (`agent_hub.http.pipeline`), for the one step
-whose handler decides it by the body's content (the trust entry of `POST /v1/orgs/{org}/log`)."""
+"""The scope key under which the pipeline keeps the exact body it read (`agent_hub.http.pipeline`), for the steps
+whose handler decides them by the body's content (the trust entry of `POST /v1/orgs/{org}/log`, an entry that makes an
+admin there and at `POST /v1/orgs/{org}/invites`)."""
 FIELDS_MAX = 16
 """The decisive fields of one body the person is shown at most (`decisive`); the gated bodies carry three at most."""
 SAFE_INTEGER = 2**53 - 1
@@ -217,6 +224,7 @@ def admit(context: HubContext, user: UUID, agent: UUID, step: Step) -> Outcome:
     with transaction(context.pool) as connection:
         if not has_passkey(connection, user):
             return Outcome.NO_PASSKEY
+        LATER.require_known(connection, user)
         request = (user, agent, step.method, step.target, step.request_sha256)
         used = connection.execute(_CONSUME, (now, *request, now)).fetchone()
         if used is not None:

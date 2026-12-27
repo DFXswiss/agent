@@ -503,6 +503,8 @@ def dispatch_with(
     }
 
     def handle(http: httpx.Request) -> httpx.Response:
+        if http.url.path.endswith(".git/git-upload-pack"):
+            return httpx.Response(403)  # the tip comes over REST
         READS.append(http.url.path)
         if (http.method, http.url.path) == ("POST", path):
             posted.append(http.content)
@@ -885,6 +887,8 @@ def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: 
     }
 
     def handle(http: httpx.Request) -> httpx.Response:
+        if http.url.path.endswith(".git/git-upload-pack"):
+            return httpx.Response(403)  # the tip comes over REST
         path = http.url.path
         if http.method == "POST":
             posted.append(path)
@@ -959,6 +963,8 @@ def test_a_stacked_pull_request_is_compared_with_the_default_branch(
 
     def handle(http: httpx.Request) -> httpx.Response:
         path = http.url.path
+        if ".git/" in path:
+            return httpx.Response(403)  # no answer of the Git protocol: the file is read over REST
         reads.append(f"{path}?ref={http.url.params.get('ref')}")
         if http.method == "POST":
             posted.append(path)
@@ -1100,6 +1106,8 @@ def precheck_world(
     content = base64.b64encode(TRIGGERED.encode()).decode()
 
     def handle(http: httpx.Request) -> httpx.Response:
+        if http.url.path.endswith(".git/git-upload-pack"):
+            return httpx.Response(403)  # the tip comes over REST
         path = http.url.path
         if http.method == "POST":
             posted.append(path)

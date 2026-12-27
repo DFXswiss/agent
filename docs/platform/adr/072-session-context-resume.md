@@ -190,8 +190,8 @@ hub stores no log, ADR-080 addendum of 2026-12-12),
 checkpoint per task, the one a continuation needs; 3 before HOT-37 part 2; older ones leave the live tables when a newer one completes, never one pinned for a successor; since rule
 [E-66](../KONZEPT.md#e-66) they move into `hub.context_object_removed` / `hub.context_chunk_removed`, ADR-111 §7), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
 200 GiB per organisation; refusal `413 quota_exceeded` with the numbers; the hub writes the audit row
-`session.context_refused {reason, scope, limit, used, requested, declared?}` (`declared`: the object size the chunk
-declared, [ADR-111](111-bounded-hub-storage.md) addendum "a refused checkpoint stores nothing"); the runner keeps the
+`session.context_refused {reason, scope, limit, used, requested, piece, declared?}` (`piece`: the position of the refused
+chunk; `declared`: the object size the chunk declared, [ADR-111](111-bounded-hub-storage.md) addendum "a refused checkpoint stores nothing"); the runner keeps the
 local copy and a restore on the same device uses it; after a refusal of scope `object` the runner sends no later checkpoint of the same session above
 that limit - it stays local the same way, with the log line `upload_skipped`, so the audit row names each such
 session at its first refusal; amended by ADR-776: after the task's close that copy holds the task's wipe, which fails
@@ -201,6 +201,7 @@ Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_arc
 of a removed checkpoint that a newer complete checkpoint of its session supersedes are deleted without a copy; the last
 checkpoint of each session keeps its chunks in `hub.context_chunk_removed`, and every removed object its row in
 `hub.context_object_removed`.
+Amended by [ADR-3022](3022-what-the-hub-stops-keeping.md): `hub.context_chunk_removed` keeps the chunks 72 hours; the row of the object stays.
 Runner: workspace limit `context_workspace_bytes`
 (default 4 GiB), transcript limit `context_transcript_bytes` (default 4 GiB).
 Reaching a limit gives a clear message
@@ -463,6 +464,7 @@ Measured on 2026-12-12 (production, read-only): `hub.context_chunk`
    golden (`workspace_incomplete`, ADR-093 section 1), so no golden switch drops unsaved work unseen.
    The harness rules
    tell every session to commit and push as it goes (draft pull request first, "A task that changes a repository").
+   With the small core of the session rules this is the section "Change a repository" ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 5. **The web and the audit.**
    `session.context_restored` names `workspace` `git` or `git_unsaved` and `unsaved` (the
    number of files, null when not counted); the hub stores `context_reason` `workspace_from_git` or `workspace_unsaved`

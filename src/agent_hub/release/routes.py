@@ -1,4 +1,10 @@
-"""Routes of the release approvals of DFXswiss/agent (ADR-1821; feature `merge_requests`):
+"""Routes of a release: the reviews of a release pull request of any core repository
+
+- `GET /v1/orgs/{org}/release-reviews?repo=&number=` (`org:member`): `review_page.view`, the state of its release review
+  and its security review and what the next start of each reviews; a person starts one with `release_review` of
+  `POST /v1/tasks`.
+
+and the release approvals of DFXswiss/agent (ADR-1821; feature `merge_requests`):
 
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests` and `canary`,
   whether a canary task of the caller would have a model access (`canary.access`, section 13), so the page can say so
@@ -6,6 +12,8 @@
 - `GET /v1/workgroups/{wg}/release-overview?repo=&number=` (`wg:read`): `overview.view`.
 - `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
   the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
+- `GET /v1/device/release-update` and `POST /v1/device/release-update/report` (`device`, platform devices only, without
+  a feature): the update of the calling runner device in a production rollout (`update.order`, `update.report`).
 
 Every route reads and writes the hub's own tables only (ADR-1191): the facts of GitHub come from the job
 `release.facts` and `release.overview`.
@@ -20,19 +28,22 @@ from uuid import UUID
 from fastapi import Query
 
 from agent_hub.auth.keys import Principal
+from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
-from agent_hub.release import approvals, canary, exception, gate, overview
-from agent_hub.release.models import ApprovalBody
+from agent_hub.release import approvals, canary, exception, gate, overview, review_page, update
+from agent_hub.release.models import ApprovalBody, UpdateReport
 from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 APPROVALS = "/v1/workgroups/{wg}/release-approvals"
 OVERVIEW = "/v1/workgroups/{wg}/release-overview"
+REVIEWS = "/v1/orgs/{org}/release-reviews"
+UPDATE = "/v1/device/release-update"
 Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
 Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
 
@@ -75,6 +86,19 @@ async def get_release_overview(
     return await asyncio.to_thread(_overview, context, cast(UUID, principal.principal_id), path_id(wg), repo, number)
 
 
+def _reviews(context: HubContext, user: UUID, org: UUID, repo: str, number: int) -> dict[str, Any]:
+    switches = context.config.features
+    with context.pool.connection() as connection:
+        return review_page.view(connection, org, user, repo=repo, number=number, now=context.clock(), switches=switches)
+
+
+@router.get(REVIEWS, auth="browser", right="org:member", read_resource="org.release_reviews")
+async def get_release_reviews(
+    context: Context, principal: CurrentPrincipal, org: str, repo: Repo, number: Number
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_reviews, context, cast(UUID, principal.principal_id), path_id(org), repo, number)
+
+
 def _approve(context: HubContext, principal: Principal, wg: UUID, body: ApprovalBody) -> dict[str, Any]:
     approval = approvals.Approval(
         target=UUID(body.target),
@@ -110,3 +134,33 @@ async def post_release_approval(
     context: Context, principal: CurrentPrincipal, wg: str, body: ApprovalBody
 ) -> dict[str, Any]:
     return await asyncio.to_thread(_approve, context, principal, path_id(wg), body)
+
+
+def _order(context: HubContext, device: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return {"update": update.order(connection, device, context.clock())}
+
+
+@router.get(UPDATE, auth="device", right="device", read_resource="device.release_update")
+async def get_release_update(context: Context, principal: ActiveDevice) -> dict[str, Any]:
+    return await asyncio.to_thread(_order, context, device_id(principal))
+
+
+def _report(context: HubContext, device: UUID, body: UpdateReport) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        update.report(
+            connection,
+            device,
+            request=body.request,
+            state=body.state,
+            reason=body.reason,
+            exit_code=body.exit,
+            runner=body.runner,
+            now=context.clock(),
+        )
+    return {}
+
+
+@router.post(UPDATE + "/report", auth="device", right="device")
+async def post_release_update_report(context: Context, principal: ActiveDevice, body: UpdateReport) -> dict[str, Any]:
+    return await asyncio.to_thread(_report, context, device_id(principal), body)

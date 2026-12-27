@@ -303,6 +303,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
+        measuring_run, measuring_job = new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
         outside_pull, outside_record = new_id(), new_id()
         merge_obligation, release_id, approval_id = new_id(), new_id(), new_id()
@@ -348,6 +349,30 @@ class Estate:
                 " VALUES (%s, %s, %s, 'DELETE', '/v1/passkeys/{credential_id}', '/v1/passkeys/AAAA', %s, %s, %s, %s,"
                 " 'confirmed', 'AAAA', %s)",
                 (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
+            ),
+            # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled
+            (
+                "INSERT INTO hub.orchestrator_claim (user_id, holder_agent, holder_name, since, expires_at, way,"
+                " ended_at) VALUES (%s, %s, 'orchestrator', %s, %s, 'taken', %s)",
+                (writer.id, new_id(), now, now + timedelta(minutes=45), now),
+            ),
+            (
+                "INSERT INTO hub.orchestrator_lead (user_id, target, repo, number, holder_agent, holder_name, since,"
+                " until, way, ended_at) VALUES (%s, 'dfxswiss/agent#1', 'dfxswiss/agent', 1, %s, 'release-lead', %s,"
+                " %s, 'set', %s)",
+                (writer.id, new_id(), now, now + timedelta(hours=1), now),
+            ),
+            (
+                "INSERT INTO hub.orchestrator_watch (user_id, task_id, since, ended_at, event, event_at)"
+                " VALUES (%s, %s, %s, %s, 'idle', %s)",
+                (writer.id, new_id(), now, now, now),
+            ),
+            # the passes of the writer's hosted orchestrator, paused, with an open and a last one, every column filled
+            (
+                "INSERT INTO hub.orchestrator_passes (user_id, paused_at, not_before, pass_id, cause, ordered_at,"
+                " event_tasks, event_kinds, led_tasks, last_pass, last_cause, last_at, last_session)"
+                " VALUES (%s, %s, %s, %s, 'event', %s, %s, '{idle}', '{}', %s, 'schedule', %s, %s)",
+                (writer.id, now, now, new_id(), now, [new_id()], new_id(), now, new_id()),
             ),
             (
                 "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at)"
@@ -528,6 +553,33 @@ class Estate:
                 " assigned_at) VALUES (%s, %s, 'test-results', 'hub/tasks', %s, %s, %s, %s)",
                 (org, core_repo, self.task, self.task, new_id(), now),
             ),
+            # a measuring run of the repository with one VM and one finished row (ADR-2852)
+            (
+                "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, night, state, created_at)"
+                " VALUES (%s, %s, %s, %s, '2026-12-27', 'measuring', %s)",
+                (measuring_run, org, core_repo, "a" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.measuring_job (id, org_id, run_id, kind, state, cores, seconds)"
+                " VALUES (%s, %s, %s, 'test', 'waiting', 4, 12.5)",
+                (measuring_job, org, measuring_run),
+            ),
+            (
+                "INSERT INTO hub.measuring_row (org_id, run_id, list, entry, job_id, report, verdict, at)"
+                " VALUES (%s, %s, 'test-results', 'hub/tasks', %s, 'a line', 'pass', %s)",
+                (org, measuring_run, measuring_job, now),
+            ),
+            # a note about a pull request of that repository (ADR-2925)
+            (
+                "INSERT INTO hub.pull_note (id, org_id, wg_id, repo_id, number, class, head_sha, session_id, task_id,"
+                " at) VALUES (%s, %s, %s, %s, 7, 'hint', repeat('a', 40), %s, %s, %s)",
+                (new_id(), org, wg, core_repo, self.session, self.task, now),
+            ),
+            (
+                "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at)"
+                " VALUES (%s, %s, 30, %s, %s)",
+                (org, self.task, new_id(), now),
+            ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
                 "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
@@ -537,6 +589,17 @@ class Estate:
                 "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"
                 " VALUES (%s, %s, %s, 'develop', %s, %s, 'success', '{\"success\": 2}')",
                 (new_id(), org, core_repo, now, "a" * 40),
+            ),
+            (
+                # its list of response times on that branch with one ignored row (ADR-2784)
+                "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha,"
+                " written_at) VALUES (%s, %s, 'develop', 'response-times', 'docs/response-times.csv', %s, %s, %s, %s)",
+                (org, core_repo, "c" * 40, now, "c" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration,"
+                " ignored_until) VALUES (%s, %s, 'develop', 'response-times', 'GET /v1/me', 'run', %s, 12.5, %s)",
+                (org, core_repo, now, now),
             ),
             (
                 "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base,"
@@ -570,6 +633,13 @@ class Estate:
                 " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, 7, 'review', %s, %s, %s, %s,"
                 " 2, 1, '{model-x,model-y}', 0, 1, 0)",
                 (pull_record, org, wg, core_repo, "b" * 40, self.session, self.task, now),
+            ),
+            (
+                # the comparison that let that review lapse at a later head (ADR-2930)
+                "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head,"
+                " record_id, reason, old_base, new_base, at)"
+                " VALUES (%s, %s, 7, %s, 2, %s, %s, 'own_change', %s, %s, %s)",
+                (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, now),
             ),
             (
                 "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"
@@ -644,6 +714,13 @@ class Estate:
                 ),
             ),
             (
+                # the CI entry the hub posted on the head of that pull request (PR-2915)
+                "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description,"
+                " target_url, run_id, posted_at) VALUES (%s, %s, %s, 7, '{ci.yml}', 'pending', 'runs',"
+                " 'https://github.com/invented-org/invented-core/actions/runs/1', 1, %s)",
+                (core_repo, "b" * 40, org, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
                 " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
                 (new_id(), org, core_repo, now),
@@ -698,6 +775,12 @@ class Estate:
             (
                 "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, source, review1, review2)"
                 " VALUES (%s, 1, %s, 'facts', 'hub', 'missing', 'missing')",
+                (merge_obligation, now),
+            ),
+            (
+                # the link a device's report attached to it: the obligation is open, so `merge_obligation_open` holds it
+                "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, epoch, tag)"
+                " VALUES (%s, 2, %s, 'linked', 1, 'merged-link')",
                 (merge_obligation, now),
             ),
             (
@@ -1075,6 +1158,15 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
             ),
             (
+                # an unsettled re-run of a workflow, every column filled (migration 20261226100904_workflow_run_request)
+                "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, number, head_sha,"
+                " heavy, run_id, run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, reason,"
+                " created_at, claimed_at, ended_at, lead_agent, lead_name) VALUES (%s, %s, 'dfxswiss/agent', 'rerun',"
+                " 'platform-web.yml', 'develop', 7, %s, true, 5, 1, true, %s, %s, 'rerun-0001', 'unsettled',"
+                " 'no_outcome', %s, %s, %s, %s, 'orchestrator')",
+                (new_id(), org, "a" * 40, writer.id, new_id(), now, now, now, new_id()),
+            ),
+            (
                 # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
                 "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha,"
                 " epoch, tag, answer, at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 7, %s, 1, %s, %s::jsonb, %s)",
@@ -1171,6 +1263,23 @@ class Estate:
                 (new_id(), release_id, org, wg, writer.id, new_id(), now, now, now, now, now, now),
             ),
             (
+                # a security review of a release a person started and another replaced, every column filled that its
+                # state allows: the count of findings and the record belong to a finished one alone
+                "INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha,"
+                " head_sha, from_sha, builds_on, person_id, state, reason, created_at, updated_at) VALUES (%s, %s, %s,"
+                " %s, 7, 'security_review', 'main', repeat('a', 40), repeat('b', 40), repeat('c', 40), %s, %s, 'ended',"
+                " 'session_idle', %s, %s)",
+                (new_id(), org, wg, core_repo, new_id(), writer.id, now, now),
+            ),
+            (
+                # a done update of a runner device in the rollout of that request (ADR-1821 section 14): `reason`
+                # belongs to a failed one alone
+                "INSERT INTO hub.release_update (release_id, device_id, org_id, wg_id, commit_sha, state, exit_status,"
+                " runner_sha, ordered_at, updated_at) VALUES (%s, %s, %s, %s, repeat('e', 40), 'done', 0,"
+                " repeat('e', 40), %s, %s)",
+                (release_id, new_id(), org, wg, now, now),
+            ),
+            (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
                 "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts,"
                 " verdict_profile, checks_green, github_approvals, separate_duties, protected_branches,"
@@ -1185,10 +1294,26 @@ class Estate:
                 " 'claude-opus-5-5', 'orchestrator', %s, %s)",
                 (org, writer.id, now),
             ),
+            # the organization's unique name and a former one (ADR-2813)
+            (
+                "INSERT INTO hub.org_unique_name (name, org_id, set_by, set_at) VALUES (%s, %s, %s, %s),"
+                " (%s, %s, %s, %s)",
+                ("example-before", org, writer.id, now, "example", org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.org_current_name (org_id, unique_name, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                (org, "example", writer.id, now),
+            ),
             (
                 # the organization's list of the open pull request overview (ADR-1516 section 1)
                 "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
                 (org, ["example-org/app", "example-org/docs"], writer.id, now),
+            ),
+            (
+                # when the hub merges the pull requests of a repository into a base (ADR-1153, amendment of 2026-12-26)
+                "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
+                " VALUES (%s, 'example-org/app', 'develop', 'review1', 'admins', %s, %s)",
+                (org, writer.id, now),
             ),
             (
                 # a complete snapshot of that list's open pull requests and its row of one person (ADR-1516 section 8)
@@ -1394,6 +1519,14 @@ class Estate:
                 " target_id, detail, chained_seq) VALUES (%s, %s, 'user', 'read.org', 'ok', %s, 'org', %s, %s, 1)",
                 (now, writer.id, org, str(org), Jsonb({})),
             ),
+            # the pieces of an upload with their positions (ADR-063 section 1, amendment of 2026-12-25): hub-wide;
+            # already written, so no sweeper of the scene writes its row while the suite reads
+            (
+                "INSERT INTO hub.audit_piece_window (route, object_id, actor_id, actor_kind, org_id, wg_id, opened_at,"
+                " last_at, positions, requests, repeated, ended_at, written_at) VALUES ('/v1/workgroups/{wg}"
+                "/attachments/{object}/chunks/{index}', %s, %s, 'user', %s, %s, %s, %s, '{[0,3)}', 4, %s, %s, %s)",
+                (new_id(), writer.id, org, wg, now, now, Jsonb({"2": 1}), now, now),
+            ),
             # the community (ADR-069): hub-wide, one row in every table
             (
                 "INSERT INTO hub.community_epoch (epoch, key_check, created_by, created_at) VALUES (1, %s, %s, %s)",
@@ -1524,6 +1657,23 @@ class Estate:
                 "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
                 " VALUES (%s, %s, %s, %s, %s, %s)",
                 (new_id(), self.session, device.id, bytes(range(32)), secrets.token_bytes(96), now),
+            ),
+            # the model access of the placed run above: what it asked for, its VM's key and its grant (ADR-2970)
+            (
+                "INSERT INTO hub.run_relay_ask (operation_id, session_id, models, max_tokens, created_at)"
+                " SELECT p.operation_id, p.session_id, ARRAY['model-a'], 1000, %s FROM hub.run_placement p"
+                " WHERE p.session_id = %s",
+                (now, self.session),
+            ),
+            (
+                "INSERT INTO hub.run_relay_key (placement_id, session_id, run_key, reported_at)"
+                " SELECT p.id, p.session_id, %s, %s FROM hub.run_placement p WHERE p.session_id = %s",
+                (bytes(range(32)), now, self.session),
+            ),
+            (
+                "INSERT INTO hub.run_relay_grant (placement_id, grant_id, session_id, executor_id, sealed, created_at)"
+                " SELECT p.id, %s, p.session_id, %s, %s, %s FROM hub.run_placement p WHERE p.session_id = %s",
+                (new_id(), device.id, secrets.token_bytes(96), now, self.session),
             ),
             # the route of a handed-over operation of the org's session and a request for its re-delivery, metadata
             # of the transfer relay (ADR-538 section 4b)
@@ -1726,6 +1876,25 @@ class Estate:
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
                 (self.subscription, writer.id),
             ),
+            # its steps of one length packed, a step without a value between two (20261226203500_subscription_course)
+            (
+                "INSERT INTO hub.subscription_course (credential_id, step, owner_id, since, at, general, fable)"
+                " VALUES (%s, 1800, %s, '2026-11-21T12:00:00Z',"
+                " '{2026-11-21T12:10:00Z,NULL,2026-11-21T13:10:00Z}', '{42.5,NULL,40}', '{NULL,NULL,NULL}')",
+                (self.subscription, writer.id),
+            ),
+            # that sample's steps left to the job (migration 20261226092037_subscription_step_gap)
+            (
+                "INSERT INTO hub.subscription_step_gap (credential_id, bucket) VALUES (%s, %s)",
+                (self.subscription, now),
+            ),
+            # and the figures of its newest sample (migration 20261224221700_subscription_newest)
+            (
+                "INSERT INTO hub.subscription_newest (credential_id, owner_id, at, starts, general, fable)"
+                " VALUES (%s, %s, '2026-11-21T12:10:00Z', '{2026-11-21T12:10:00Z,2026-11-21T14:00:00Z}',"
+                " '{42.5,100}', '{NULL,NULL}')",
+                (self.subscription, writer.id),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
@@ -1889,6 +2058,22 @@ class Estate:
             (
                 "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
                 " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
+                (device.id,),
+            ),
+            (
+                "INSERT INTO hub.operator_course (device_id, label, step, since, at, read, general, fable)"
+                " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z',"
+                " '{2026-11-21T12:01:00Z,NULL,2026-11-21T12:11:00Z}', '{true,NULL,false}', '{10,NULL,9.5}',"
+                " '{0,NULL,0}')",
+                (device.id,),
+            ),
+            (
+                "INSERT INTO hub.operator_step_gap (device_id, label, bucket) VALUES (%s, 'seat-a', %s)",
+                (device.id, now),
+            ),
+            (
+                "INSERT INTO hub.operator_newest (device_id, label, read, at, starts, general, fable)"
+                " VALUES (%s, 'seat-a', true, '2026-11-21T12:01:00Z', '{2026-11-21T12:01:00Z}', '{10}', '{0}')",
                 (device.id,),
             ),
             ("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device.id, now)),

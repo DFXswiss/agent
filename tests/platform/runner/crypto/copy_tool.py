@@ -14,6 +14,7 @@
 | `src/agent_hub/central/{vectors,secretformat,buildrule}.py` | `src/agent_runner/crypto/centralsecrets/...` |
 | `src/agent_hub/deploy/sshsig.py` | `src/agent_runner/crypto/deploysig/sshsig.py` |
 | `src/agent_hub/directmessages/vectors.py` | `src/agent_runner/crypto/directmessages/vectors.py` |
+| `src/agent_hub/deploy/{approval,gate,mailbox,record,vectors}.py` | `src/agent_runner/crypto/deploy/...` |
 | `tests/platform/hub/crypto/...`  | `tests/platform/runner/crypto/...`            |
 | `tests/platform/hub/log/...`     | `tests/platform/runner/crypto/log/...`        |
 
@@ -76,10 +77,34 @@ SOURCE_FILES = (
     ("src/agent_hub/deploy/sshsig.py", "src/agent_runner/crypto/deploysig/sshsig.py"),
     # ADR-1050: the vector section of the direct message (`direct-message.json`).
     ("src/agent_hub/directmessages/vectors.py", "src/agent_runner/crypto/directmessages/vectors.py"),
+    # ADR-849 step 7: the reader's side of the deploy mailbox, which `agent-platform deploy pending` and `deploy sign`
+    # run exactly as the approval page does (the gate's parser, the mailbox and the reader's checks); their SSHSIG
+    # formats are the one copy in `deploysig` above, which the adaptations below import
+    ("src/agent_hub/deploy/__init__.py", "src/agent_runner/crypto/deploy/__init__.py"),
+    ("src/agent_hub/deploy/approval.py", "src/agent_runner/crypto/deploy/approval.py"),
+    ("src/agent_hub/deploy/gate.py", "src/agent_runner/crypto/deploy/gate.py"),
+    ("src/agent_hub/deploy/mailbox.py", "src/agent_runner/crypto/deploy/mailbox.py"),
+    ("src/agent_hub/deploy/record.py", "src/agent_runner/crypto/deploy/record.py"),
+    ("src/agent_hub/deploy/vectors.py", "src/agent_runner/crypto/deploy/vectors.py"),
 )
 TEST_DIRS = (
     ("tests/platform/hub/crypto", "tests/platform/runner/crypto"),
     ("tests/platform/hub/log", "tests/platform/runner/crypto/log"),
+    # ADR-849 step 7: the unit tests of the deploy formats run against the copies too
+    ("tests/platform/hub/deploy", "tests/platform/runner/crypto/deploy"),
+)
+# Reference tests of the copied directories that are not copied: they test the hub's routes and its database, not a
+# copied module.
+TEST_SKIP = frozenset(
+    {
+        "tests/platform/hub/deploy/conftest.py",
+        "tests/platform/hub/deploy/test_attention.py",
+        "tests/platform/hub/deploy/test_deploy_attention_timing.py",
+        "tests/platform/hub/deploy/support.py",
+        "tests/platform/hub/deploy/test_deploy_timing.py",
+        "tests/platform/hub/deploy/test_mailbox_api.py",
+        "tests/platform/hub/deploy/test_targets.py",
+    }
 )
 # Longest prefix first; the copy side is matched the same way when a copy is normalised.
 MODULE_NAMES = (
@@ -96,6 +121,7 @@ MODULE_NAMES = (
     ("agent_hub.contexts", "agent_runner.crypto.contexts"),
     ("agent_hub.agents.vectors", "agent_runner.crypto.agents.vectors"),
     ("agent_hub.agents", "agent_runner.crypto.agents"),
+    ("agent_hub.deploy", "agent_runner.crypto.deploy"),
     ("agent_hub.log", "agent_runner.crypto.log"),
     ("agent_hub.crypto", "agent_runner.crypto"),
 )
@@ -139,6 +165,46 @@ SOURCE_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
         (
             '            module = importlib.import_module(f"agent_hub.{area}.vectors")\n',
             '            module = importlib.import_module(f"agent_runner.crypto.{area}.vectors")\n',
+        ),
+    ],
+    # The deploy copies take `sshsig` from its one copy `agent_runner.crypto.deploysig` (written here as
+    # `agent_hub.crypto.deploysig`, which the renaming turns into it); after renaming, agent_runner.crypto.deploy and
+    # .deploysig sort before agent_runner.crypto.encoding and .errors (ruff isort).
+    "src/agent_hub/deploy/approval.py": [
+        (
+            "from agent_hub.crypto.errors import CryptoError\nfrom agent_hub.deploy import gate, mailbox, sshsig\n",
+            "from agent_hub.deploy import gate, mailbox\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
+            "from agent_hub.crypto.errors import CryptoError\n",
+        ),
+    ],
+    "src/agent_hub/deploy/vectors.py": [
+        (
+            "from agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, canonical\n"
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, "
+            "x25519_private, x25519_public_raw\n"
+            "from agent_hub.crypto.vectors import Section, fixed, fixed_id\n"
+            "from agent_hub.deploy import mailbox, sshsig\n",
+            "from agent_hub.deploy import mailbox\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
+            "from agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, canonical\n"
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, "
+            "x25519_private, x25519_public_raw\n"
+            "from agent_hub.crypto.vectors import Section, fixed, fixed_id\n",
+        ),
+    ],
+    "src/agent_hub/deploy/mailbox.py": [
+        (
+            "from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, body_json, canonical, parse_json, "
+            "require_keys\n"
+            "from agent_hub.crypto.errors import fail\n"
+            "from agent_hub.deploy import sshsig\n",
+            "from agent_hub.crypto.deploysig import sshsig\n"
+            "from agent_hub.crypto.encoding import P, b64u_decode, b64u_encode, body_json, canonical, parse_json, "
+            "require_keys\n"
+            "from agent_hub.crypto.errors import fail\n",
         ),
     ],
 }
@@ -199,6 +265,79 @@ TEST_ADAPTATIONS: dict[str, list[tuple[str, str]]] = {
         (
             '        "from agent_hub.crypto.vectors import Section\\nSECTIONS = (Section(',
             '        "from agent_runner.crypto.vectors import Section\\nSECTIONS = (Section(',
+        ),
+    ],
+    # the copies lie one directory deeper and use the copy of the passkey test's authenticator
+    "tests/platform/hub/deploy/test_mailbox.py": [
+        (
+            "from agent_hub.crypto.encoding import b64u_decode, body_json, canonical\n"
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.crypto.keys import ed25519_private, x25519_private\n"
+            "from agent_hub.deploy import mailbox, sshsig, vectors\n",
+            "from agent_hub.deploy import mailbox, vectors\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
+            "from agent_hub.crypto.encoding import b64u_decode, body_json, canonical\n"
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.crypto.keys import ed25519_private, x25519_private\n",
+        ),
+        (
+            '    path = Path(__file__).resolve().parents[4] / "contracts"',
+            '    path = Path(__file__).resolve().parents[5] / "contracts"',
+        ),
+    ],
+    "tests/platform/hub/deploy/test_passkey.py": [
+        (
+            "from agent_hub.crypto.encoding import b64u_decode, b64u_encode\n"
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.deploy import sshsig\n",
+            "from agent_hub.crypto.deploysig import sshsig\n"
+            "from agent_hub.crypto.encoding import b64u_decode, b64u_encode\n"
+            "from agent_hub.crypto.errors import CryptoError\n",
+        ),
+        ("ROOT = Path(__file__).resolve().parents[4]\n", "ROOT = Path(__file__).resolve().parents[5]\n"),
+    ],
+    "tests/platform/hub/deploy/test_approval.py": [
+        (
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.crypto.ids import uuid7\n"
+            "from agent_hub.crypto.keys import ed25519_public_raw, x25519_public_raw\n"
+            "from agent_hub.deploy import approval, gate, mailbox, sshsig, vectors\n",
+            "from agent_hub.deploy import approval, gate, mailbox, vectors\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.crypto.ids import uuid7\n"
+            "from agent_hub.crypto.keys import ed25519_public_raw, x25519_public_raw\n",
+        ),
+        (
+            "from tests.platform.hub.deploy.test_passkey import Authenticator\n",
+            "from tests.platform.runner.crypto.deploy.test_passkey import Authenticator\n",
+        ),
+    ],
+    "tests/platform/hub/deploy/test_record.py": [
+        (
+            "from agent_hub.crypto.encoding import b64u_encode\n"
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.crypto.ids import uuid7\n"
+            "from agent_hub.crypto.keys import ed25519_public_raw\n"
+            "from agent_hub.deploy import record\n",
+            "from agent_hub.deploy import record\n"
+            "from agent_hub.crypto.encoding import b64u_encode\n"
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.crypto.ids import uuid7\n"
+            "from agent_hub.crypto.keys import ed25519_public_raw\n",
+        ),
+    ],
+    "tests/platform/hub/deploy/test_refusals.py": [
+        (
+            "from agent_hub.crypto.encoding import b64u_decode\n"
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, x25519_private\n"
+            "from agent_hub.deploy import mailbox, sshsig, vectors\n",
+            "from agent_hub.deploy import mailbox, vectors\n"
+            "from agent_hub.crypto.deploysig import sshsig\n"
+            "from agent_hub.crypto.encoding import b64u_decode\n"
+            "from agent_hub.crypto.errors import CryptoError\n"
+            "from agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, x25519_private\n",
         ),
     ],
     "tests/platform/hub/log/test_vectors_log.py": [
@@ -354,6 +493,8 @@ def build(reference: Reference) -> tuple[dict[str, str], dict[str, object]]:
     tests: list[dict[str, object]] = []
     for reference_dir, _copy_dir in TEST_DIRS:
         for path in _walk(reference, reference_dir):
+            if path in TEST_SKIP:
+                continue
             text = reference.read(path)
             copy = target(path, TEST_DIRS)
             files[copy] = copy_test(text, path, TEST_ADAPTATIONS.get(path, [])) if path.endswith(".py") else text

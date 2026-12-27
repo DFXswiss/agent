@@ -488,6 +488,23 @@ RESULT_FILES_MAX = 50
 RESULT_RUNS_MAX = 32
 """`files` and `files_from` of `contracts/ops/objects.json#/$defs/params_test_run`: their `maxItems` (ADR-2488)."""
 _RESULT_FILE_RE = re.compile(r"[^/\x00-\x1f][^\x00-\x1f]{0,1023}")
+RUN_MODELS_MAX = 4
+RUN_TOKENS_MAX = 20_000_000
+
+
+def _run_model(value: object) -> bool:
+    """`test.run` `model` (`contracts/common.json#/$defs/run_model`, ADR-2970): the model access of the run, 1 to 4
+    distinct model IDs and its token limit. Whether the session's access covers them the hub decides at the ticket."""
+    if not isinstance(value, dict) or set(value) != {"models", "max_tokens"}:
+        return False
+    models = value["models"]
+    return (
+        isinstance(models, list)
+        and 1 <= len(models) <= RUN_MODELS_MAX
+        and all(MODEL(model) for model in models)
+        and len(set(models)) == len(models)
+        and _range(1, RUN_TOKENS_MAX)(value["max_tokens"])
+    )
 
 
 @dataclass(frozen=True)
@@ -773,6 +790,7 @@ TYPES: Mapping[str, TypeRules] = {
             # and refuses both while the hub names no limits for them
             "files": _distinct(1, RESULT_FILES_MAX, _RESULT_FILE_RE),
             "files_from": _distinct(1, RESULT_RUNS_MAX, _RUN_ID_RE),
+            "model": _run_model,
         },
         ("kind", "command"),
     ),
@@ -1015,6 +1033,18 @@ TYPES: Mapping[str, TypeRules] = {
         },
         ("repo", "list", "entry"),
     ),
+    # ADR-2925: the notes of tasks about a pull request, kept by the hub, the text sealed
+    "pull.note": TypeRules(
+        {
+            "repo": REPO,
+            "number": _number,
+            "class": _one_of("merge_blocker", "task_todo", "hint", "measurement"),
+            "text": QUESTION,
+            "head_sha": SHA,
+        },
+        ("repo", "number", "class", "text"),
+    ),
+    "pull.note_list": TypeRules({"repo": REPO, "number": _number, "before": UUID}, ("repo", "number")),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 
@@ -1190,13 +1220,21 @@ def _job_logs_check(params: Mapping[str, Any]) -> None:
 
 def _capture_check(params: Mapping[str, Any]) -> None:
     """`task.capture` names who repairs the entry: a new task by `title` and `text`, or exactly one of `task_id` and
-    `number` (ADR-2778)."""
+    `number` (ADR-2778). The text and the line that names the entry make the description of the new task
+    (`rules.entry_line`), so a long name of the entry leaves less than 4000 characters for the text."""
     named = {name for name in ("title", "text", "task_id", "number") if name in params}
     if named not in ({"title", "text"}, {"task_id"}, {"number"}):
         raise CheckFailed(
             "params_invalid",
             pointers=sorted(_pointer(name) for name in ("title", "text", "task_id", "number")),
             message="Name title and text for a new task, or only task_id, or only number for an existing target.",
+        )
+    allowed = rules.DESCRIPTION_MAX - len(rules.entry_line(params))
+    if len(str(params.get("text", ""))) > allowed:
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("text")],
+            message=f"The text for this entry has at most {allowed} characters: the description names the entry too.",
         )
 
 

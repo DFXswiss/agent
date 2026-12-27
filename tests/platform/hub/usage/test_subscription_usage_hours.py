@@ -192,6 +192,20 @@ def test_one_hub_process_sums_at_a_time(meter: Meter, used: Used) -> None:
     assert _step(meter) is True
 
 
+def test_the_back_fill_commits_without_waiting_for_the_disk_and_only_itself(meter: Meter, used: Used) -> None:
+    """`synchronous_commit` is off for the transaction that enters the mark and for each that moves it (ADR-1191); the
+    connection has it on again afterwards."""
+    show = "SHOW synchronous_commit"
+    steps = (lambda connection: usagehours.enter(connection, meter.hub.clock()), usagehours.fill)
+    with meter.hub.pool.connection() as connection:
+        for step in steps:
+            with connection.transaction():
+                assert step(connection) is True
+                assert connection.execute(show).fetchone() == ("off",)
+            with connection.transaction():
+                assert connection.execute(show).fetchone() == ("on",)
+
+
 def test_a_restore_fills_the_hours_without_their_locks(meter: Meter, used: Used) -> None:
     """A restore writes every row in one transaction (`agent_hub.restoring`): it takes no lock per hour."""
     count = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND classid = %s"
@@ -266,9 +280,10 @@ def test_a_withdrawn_registration_keeps_an_hour_whose_rest_counts_no_request(met
 
 
 def _withdraw(meter: Meter, used: Used) -> None:
-    """The statements of `USER_ROWS` about the use, for the owner of the subscription, in one transaction as there."""
+    """The statements of `USER_ROWS` about the use, for the owner of the subscription, in one transaction as there:
+    three for the hours, two for the day sums, of which the second removes the five-minute rows (`test_usage_days`)."""
     statements = [found for found in USER_ROWS if "subscription_usage" in found]
-    assert len(statements) == 4
+    assert (len(statements), sum("usage_day_fill" in found for found in statements)) == (5, 2)
     with transaction(meter.hub.pool) as connection:
         for statement in statements:
             connection.execute(statement, {"user": UUID(used.reader.id)})

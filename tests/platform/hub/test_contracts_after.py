@@ -68,8 +68,11 @@ def test_a_block_with_valid_requests_only_ends_quietly() -> None:
 
 
 def test_the_hooks_of_the_hubs_client_hold_their_checks_in_a_block(hub: HubHarness) -> None:
-    # the hooks the fixture set, of the conftest pytest loaded (module `conftest`, not this file's import of it)
-    [on_request], [on_response] = hub.base.event_hooks["request"], hub.base.event_hooks["response"]
+    # the contract hooks the fixture set, of the conftest pytest loaded (module `conftest`, not this file's import of
+    # it), so found by their names; beside them the client may hold other hooks (`placed_after_the_answer`)
+    hooks = hub.base.event_hooks
+    [on_request] = [hook for hook in hooks["request"] if hook.__name__ == check_contract_request.__name__]
+    [on_response] = [hook for hook in hooks["response"] if hook.__name__ == check_contract_response.__name__]
     ran: list[str] = []
 
     def block() -> None:

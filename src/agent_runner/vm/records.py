@@ -255,7 +255,7 @@ async def slot_rows(db: Any) -> list[tuple[str, int]]:
 async def disks(db: Any) -> list[dict[str, Any]]:
     """`lima_name`, `state`, nominal `gib` and `golden_version` of every workgroup VM that is not deleted (a row from
     before the packages with `LEGACY_VM_DISK_GIB`): the session VMs' disks of the device's measured figures
-    (`Pool.disk_room_gib`, `workvm.service.disk_measured_of`, `diskfit.session_disks`, #1855), where a `stopped` one
+    (`workvm.service.disk_measured_of`, `diskfit.session_disks`, #1855), where a `stopped` one
     takes nothing more until its restart books it."""
     return await _rows(
         db,
@@ -535,7 +535,7 @@ async def mark_broken(db: Any, vm_id: str, code: str, at: datetime) -> bool:
 
 
 async def is_broken(db: Any, vm_id: str) -> bool:
-    """Whether the VM was set aside after a failed restart (read again under a workgroup lock, HOT-34)."""
+    """Whether the VM was set aside after a failed restart (read again while the caller holds the VM, HOT-34)."""
     rows = await _rows(db, "SELECT 1 FROM runner.vm_broken WHERE vm_id = %s", (vm_id,))
     return bool(rows)
 

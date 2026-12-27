@@ -11,8 +11,8 @@ and a follow-up `POST /v1/tasks/{task}/prompts` that place a new main session in
 - each held to 100 ms (`BOUND`).
 
 Then, per switch state, the calls that take no audit lock again while another writer holds the global audit lock
-(`AUDIT_LOCK`, which is also the placement lock `occupancy.LOCK`) for `HOLD` before it lets go, one holder per call:
-the candidates, the reservations and the device state, each call held to 100 ms there as well.
+(`AUDIT_LOCK`, which every booking writer takes before the placement lock, `occupancy.lock`) for `HOLD` before it lets
+go, one holder per call: the candidates, the reservations and the device state, each call held to 100 ms there as well.
 
 The decision and both routes take that lock (`load.refreshed`, the audit chain): while another writer holds it, each of
 their calls waits for the holder and lasts the holder's time plus its own - the open priority 1 overrun of the session
@@ -35,7 +35,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.scheduler import diskroom, load, occupancy
+from agent_hub.scheduler import diskroom, load
 from agent_hub.scheduler.core import Placement
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -77,10 +77,8 @@ UPDATE hub.device SET vm_class = 'M6',
   load_score = 30, load_measured_at = %(now)s,
   free_milli = (abs(hashtext(id::text)) %% 1000), free_binding = 'disk'
 """
-"""Every device of the estate: class M6, a stored free figure, and room for a new session VM beside the work VMs its
-placed sessions let expect. The estate's 20,000 resting sessions have no session VM (`vm_id` NULL), so each of them
-counts one expected work VM on its device (about 66 per device, `Reserved.sessions`): with the room of a real device
-every device would be full and no placement would be measured."""
+"""Every device of the estate: class M6, a stored free figure, and room for a new session VM, so every
+device is judged to the end."""
 _ENDED = "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE task_id = %s AND state <> 'stopped'"
 
 
@@ -150,13 +148,13 @@ def _measured(
     with hub.pool.connection() as connection:
         found = load.candidates(connection, desk.wg, now, online)
         assert len(found) >= DEVICES
-        assert all((item.free_milli is not None and item.work_disk_mib > 0) == on for item in found)
+        assert all((item.free_milli is not None) == on for item in found)
         ids = [item.device_id for item in found]
         figures["load.candidates"] = [
             run(lambda: load.candidates(connection, desk.wg, now, online)) for _ in range(TRIES)
         ]
         figures["diskroom.reservations"] = [
-            run(lambda: diskroom.reservations(connection, ids, now, sessions=on)) for _ in range(TRIES)
+            run(lambda: diskroom.reservations(connection, ids, now)) for _ in range(TRIES)
         ]
         connection.rollback()
     if waiting:
@@ -204,7 +202,6 @@ def test_the_placement_by_the_free_figure_answers_within_100_ms_at_production_vo
     _estate(desk, owner)
     owner.execute(FIGURES, {"now": hub.clock()})
     quiet(migrated_db, *SEEDED)
-    assert occupancy.LOCK == AUDIT_LOCK  # the placement waits for the same lock as every audited write
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)

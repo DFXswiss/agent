@@ -72,6 +72,8 @@ LOOKUPS = [
     "browser.close",
     "browser.open",
     "github.checkout",
+    "github.comment",
+    "github.create_issue",
     "github.get_checks",
     "github.get_issue",
     "github.get_job_logs",
@@ -81,8 +83,12 @@ LOOKUPS = [
     "github.list_pull_requests",
     "github.list_repositories",
     "github.list_reviews",
+    "github.update_issue",
+    "github.update_pull_request",
+    "pull.note",
+    "pull.note_list",
 ]
-"""The built-in snapshot's types since ADR-912 (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`)."""
+"""The built-in snapshot's types since ADR-2925 (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`)."""
 
 
 def test_the_orchestrator_is_offered_the_reads_of_tasks_and_its_read_only_lookups() -> None:
@@ -114,12 +120,13 @@ def test_the_orchestrator_is_offered_the_reads_of_tasks_and_its_read_only_lookup
     # the right alone opens nothing: an input tool needs browser.open as well
     alone = set(profiles.disallowed_tools({"name": "x", "operations": ["browser.input"], "reads": "all"}))
     assert {f"mcp__platform__{tool}" for tool in BROWSER_INPUT} <= alone
-    # the lookups are allowed; every other operation type is refused locally, one of every forbidden group
+    # its types are allowed; every other operation type is refused locally, one of every forbidden group
     assert all(profiles.refusal(orchestrator, op_type) is None for op_type in LOOKUPS)
     for op_type in (
         "github.merge",
         "github.commit",
-        "github.comment",
+        "github.rerun",
+        "github.workflow_dispatch",
         "github.create_pull_request",
         "review.verdict",
         "test.run",
@@ -305,7 +312,7 @@ def test_the_stored_profile(tmp_path: Path, context: ControlContext, monkeypatch
 
 
 def test_the_session_facts_carry_the_brief_the_hub_sent(context: ControlContext) -> None:
-    """Rule E-76: the brief of block 5b comes from the profile's `brief`, never from its name."""
+    """Rule E-76: the brief comes from the profile's `brief`, never from its name."""
     manager = sessions.manager(context)
     limits = {"memory_max": 1, "cpu_quota": 1, "tasks_max": 1, "runtime_max_sec": 1}
     data = {

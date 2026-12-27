@@ -562,7 +562,7 @@ def test_a_session_that_stopped_gets_no_renewed_row(keys: Keys) -> None:
     assert "renewed" not in [row["cause"] for row in _switches(keys, moved)]
 
 
-def test_a_renewed_record_locks_every_task_row_before_the_lock_of_the_audit_chain(
+def test_a_renewed_record_locks_every_task_row_after_the_audit_lock_before_its_first_row(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two sessions of one owner in two tasks kept their order through the block of the own subscription. The row

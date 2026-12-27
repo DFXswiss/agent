@@ -15,16 +15,19 @@ may read the workgroup (ADR-089) and checks every row again. The hub only reads 
   `expired`); by task the sums per task (the page's tasks are chosen first, then only their sessions are summed). Rows
   newest first (sessions by creation, tasks by the task's creation), at most `limit` (default 50, max 200) with the
   cursor `next_before` of `agent_hub.device.tasks`; `total` sums the whole period on the first page (null with
-  `before`, so paging does not aggregate the period again).
+  `before`, so paging does not aggregate the period again). Every figure comes from the kept figures per session
+  (`agent_hub.analysis.figures`, V54), so no read counts an operation or a charge.
 - **Audit**: the rows of the workgroup (`wg_id` = the workgroup, in its organization) newest first by `seq`, filtered
   by period, action (the action or a dotted group, as `agent_hub.audit.query`), task and session; the cursor of
   `agent_hub.audit.query`. Rows as the hash covers them, except that a row's `detail` keeps at most `MAX_DETAIL_KEYS`
   entries (the most a session sees, ADR-097 section 3): first those of `FIRST_DETAIL_KEYS` (what the row is about),
   then the key the value of `reason` names when the detail has it (the fact a waiting `pr.auto_merge` row waits for,
   ADR-695 section 10 point 6), then the others by key order. `group_by=action`: the counts per action and result of
-  the filtered rows instead (largest first, at most `LIST_MAX` groups, `truncated`).
+  the filtered rows instead (largest first, at most `LIST_MAX` groups, `truncated`). Both read through the kept counts
+  of `agent_hub.audit.counts` (V54); only the counts of one task or session read its rows.
 - **Operations**: the operation rows of every task of the workgroup newest first (`created_at DESC, id DESC`),
-  filtered by period, type and state; `group_by=type`: the counts per type, state and error code instead.
+  filtered by period, type and state (`operations_statement`); `group_by=type`: the counts per type, state and error
+  code instead, from the kept counts per hour and day (`agent_hub.analysis.counts`, V54).
 - **Metrics**: the series of `agent_hub.monitoring.read.series` for a session, workgroup VM or work VM of the workgroup
   (any other entity `404 not_found`), at most `MAX_POINTS` points.
 """
@@ -40,7 +43,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import compat
-from agent_hub.audit import period as audit_period
+from agent_hub.analysis import counts, figures
+from agent_hub.audit import counts as audit_counts
 from agent_hub.audit import query as audit_query
 from agent_hub.audit.period import query_time
 from agent_hub.crypto.encoding import format_time
@@ -60,36 +64,10 @@ FIRST_DETAIL_KEYS = ("event", "reason", "code", "attempt", "state")
 BY = ("task", "session")
 ENTITY_KINDS = ("session", "vm", "workvm")
 FAILED_STATES = ("failed", "denied", "rejected", "expired")
+"""The states the figures of a session count as failed (`hub.session_figure_operation`)."""
 OPERATION_STATES = frozenset(
     {"received", "rejected", "accepted", "duplicate", "denied", "executing", "succeeded", "failed", "expired"}
 )
-FIGURES = (
-    "requests",
-    "input_tokens",
-    "output_tokens",
-    "cache_read_tokens",
-    "cache_write_tokens",
-    "cost_micro_usd",
-    "charged_micro_usd",
-    "runtime_ms",
-    "operations",
-    "failed_operations",
-)
-_SESSIONS = """
-WITH s AS (
-  SELECT s.id, s.task_id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,
-    coalesce(u.requests, 0) AS requests, coalesce(u.input_tokens, 0) AS input_tokens,
-    coalesce(u.output_tokens, 0) AS output_tokens, coalesce(u.cache_read_tokens, 0) AS cache_read_tokens,
-    coalesce(u.cache_write_tokens, 0) AS cache_write_tokens, coalesce(u.cost_micro_usd, 0) AS cost_micro_usd,
-    (SELECT coalesce(sum(c.amount_micro_usd), 0) FROM hub.charge c WHERE c.session_id = s.id) AS charged_micro_usd,
-    (extract(epoch FROM coalesce(s.ended_at, %(now)s) - s.created_at) * 1000)::bigint AS runtime_ms,
-    (SELECT count(*) FROM hub.operation o WHERE o.session_id = s.id) AS operations,
-    (SELECT count(*) FROM hub.operation o WHERE o.session_id = s.id AND o.state = ANY(%(failed)s)) AS failed_operations
-  FROM hub.session s LEFT JOIN hub.usage_counter u ON u.session_id = s.id
-  WHERE s.wg_id = %(wg)s AND s.created_at >= %(since)s AND s.created_at < %(until)s{only}
-)
-"""
-_SUMS = ", ".join(f"coalesce(sum({name}), 0)::bigint" for name in FIGURES)
 
 
 @dataclass(frozen=True)
@@ -143,7 +121,7 @@ def _workgroup_and_code(connection: Connection, view: DeviceView, wg: UUID) -> b
 
 
 def _figures(values: tuple[Any, ...]) -> dict[str, int]:
-    return {name: int(value) for name, value in zip(FIGURES, values, strict=True)}
+    return {name: int(value) for name, value in zip(figures.FIGURES, values, strict=True)}
 
 
 def usage(
@@ -159,25 +137,24 @@ def usage(
 ) -> dict[str, Any]:
     """The usage of the workgroup in the period (module docstring)."""
     _workgroup(connection, view, wg)
-    params: dict[str, Any] = {"wg": wg, "since": when.since, "until": when.until, "now": now}
-    params.update(failed=list(FAILED_STATES), limit=limit + 1)
-    every = _SESSIONS.format(only="")
+    params: dict[str, Any] = {"wg": wg, "since": when.since, "until": when.until, "limit": limit + 1}
     total = None
     cursor = ""
     if before is None:
-        counted = connection.execute(
-            f"{every} SELECT count(*), count(DISTINCT task_id), {_SUMS} FROM s", params
-        ).fetchall()[0]
-        total = {"sessions": int(counted[0]), "tasks": int(counted[1]), **_figures(counted[2:])}
+        sessions, tasks, sums = figures.total(connection, wg, when.since, when.until, now)
+        total = {"sessions": sessions, "tasks": tasks, **_figures(sums)}
     else:
         params["at"], params["id"] = decode_cursor(before)
         cursor = " AND (created_at, id) < (%(at)s, %(id)s)"
     if by == "session":
+        # the page's sessions first (the order of the index `session_wg`), then the figures of only these
         found = connection.execute(
-            f"{every} SELECT id, task_id, parent_session_id, depth, state, model_id, created_at, ended_at,"
-            f" {', '.join(FIGURES)} FROM s WHERE true{cursor} ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
+            "SELECT id, task_id, parent_session_id, depth, state, model_id, created_at, ended_at FROM hub.session"
+            f" WHERE wg_id = %(wg)s AND created_at >= %(since)s AND created_at < %(until)s{cursor}"
+            " ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
             params,
         ).fetchall()
+        each = figures.of_sessions(connection, [item[0] for item in found[:limit]], now)
         rows = [
             {
                 "session_id": str(item[0]),
@@ -188,7 +165,7 @@ def usage(
                 "model_id": item[5],
                 "created_at": format_time(item[6]),
                 "ended_at": None if item[7] is None else format_time(item[7]),
-                **_figures(item[8:]),
+                **_figures(each[item[0]]),
             }
             for item in found[:limit]
         ]
@@ -201,21 +178,14 @@ def usage(
             " ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
             params,
         ).fetchall()
-        params["tasks"] = [item[0] for item in found[:limit]]
-        sums = {
-            item[0]: item[1:]
-            for item in connection.execute(
-                f"{_SESSIONS.format(only=' AND s.task_id = ANY(%(tasks)s)')}"
-                f" SELECT task_id, count(*), {_SUMS} FROM s GROUP BY task_id",
-                params,
-            )
-        }
+        page = [item[0] for item in found[:limit]]
+        by_task = figures.of_tasks(connection, wg, page, when.since, when.until, now=now)
         rows = [
             {
                 "task_id": str(item[0]),
                 "created_at": format_time(item[1]),
-                "sessions": int(sums[item[0]][0]),
-                **_figures(sums[item[0]][1:]),
+                "sessions": by_task[item[0]][0],
+                **_figures(by_task[item[0]][1]),
             }
             for item in found[:limit]
         ]
@@ -254,30 +224,58 @@ def audit(
     """The audit rows of the workgroup (module docstring); `filters` from `audit_query.parse_filters` without `wg` and
     `actor`; `grouped`: the counts per action and result instead."""
     org = _workgroup(connection, view, wg)
-    # never the spread rows of moves (`agent_hub.audit.query.HIDDEN`), in a count neither
-    clauses = ["org_id = %s", "wg_id = %s", audit_query.HIDDEN]
-    params = list[Any]([org, wg])
-    audit_period.bounds(when.since, when.until, clauses, params)
-    for name, value in filters.items():
-        if name == "action":
-            clauses.append("(action = %s OR left(action, %s) = %s)")
-            params.extend([value, len(value) + 1, value + "."])
-        else:
-            clauses.append(f"{name}_id = %s")
-            params.append(value)
+    action, task, session = (filters.get(name) for name in ("action", "task", "session"))
     if grouped:
-        return _groups(connection, "hub.audit", ("action", "result"), clauses, params)
-    if before is not None:
-        clauses.append("seq < %s")
-        params.append(audit_query.decode_before(before))
-    found = connection.execute(
-        f"SELECT {audit_query.COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
-        (*params, limit + 1),
-    ).fetchall()
+        since, until, most = when.since, when.until, LIST_MAX + 1
+        if task is None and session is None:
+            counted = audit_counts.grouped(connection, org, wg, since, until, action=action, limit=most)
+        else:
+            scope = {"task": task, "session": session}
+            counted = audit_counts.scoped(connection, org, wg, since, until, action=action, limit=most, **scope)
+        groups = [dict(zip(("action", "result", "count"), item, strict=True)) for item in counted[:LIST_MAX]]
+        return {"groups": groups, "truncated": len(counted) > LIST_MAX}
+    found = audit_counts.page(
+        connection,
+        org,
+        wg,
+        when.since,
+        when.until,
+        action=action,
+        task=task,
+        session=session,
+        before=None if before is None else audit_query.decode_before(before),
+        limit=limit + 1,
+    )
     rows = [audit_query.row(record) for record in found[:limit]]
     for row in rows:
         row["detail"] = detail_entries(row["detail"])
     return {"rows": rows, "next_before": audit_query.encode_before(rows[-1]["seq"]) if len(found) > limit else None}
+
+
+_OPERATION_COLUMNS = ("id", "task_id", "session_id", "type", "state", "error_code", "created_at", "finished_at")
+
+
+def operations_statement(*, op_type: str | None, state: str | None, cursor: str) -> str:
+    """The statement of one page of operations. Each form reads its rows in the page's order from one index and stops at
+    the page, so a type or state that is rare in the period, or does not occur, reads no other operation (V54): without
+    a filter `operation_wg`, with a state alone `operation_wg_state`, with a type `operation_wg_type`, once per state of
+    `OPERATION_STATES` (or the one given), since that index orders the operations of a type within each state: the page
+    is chosen from the index alone and only its own rows are read from the table (with nine states those were up to nine
+    pages of rows, ADR-1191)."""
+    order = "ORDER BY created_at DESC, id DESC LIMIT %(limit)s"
+    period = f"created_at >= %(since)s AND created_at < %(until)s{cursor}"
+    columns = ", ".join(_OPERATION_COLUMNS)
+    if op_type is None:
+        only = "" if state is None else " AND state = %(state)s"
+        return f"SELECT {columns} FROM hub.operation WHERE wg_id = %(wg)s{only} AND {period} {order}"
+    page = ", ".join(f"page.{name}" for name in _OPERATION_COLUMNS)
+    return (
+        f"SELECT {page} FROM (SELECT key.id FROM unnest(%(states)s::text[]) AS known (name) CROSS JOIN LATERAL"
+        " (SELECT created_at, id FROM hub.operation WHERE wg_id = %(wg)s AND type = %(type)s AND state = known.name"
+        f" AND {period} {order}) AS key ORDER BY key.created_at DESC, key.id DESC LIMIT %(limit)s) AS chosen"
+        f" CROSS JOIN LATERAL (SELECT {columns} FROM hub.operation WHERE id = chosen.id OFFSET 0) AS page"
+        " ORDER BY page.created_at DESC, page.id DESC"
+    )
 
 
 def operations(
@@ -296,24 +294,21 @@ def operations(
     error code instead."""
     # `runner_outdated` in the form the reading device knows (`agent_hub.compat`), read with the workgroup's check
     knows = _workgroup_and_code(connection, view, wg)
-    clauses = ["wg_id = %s", "created_at >= %s", "created_at < %s"]
-    params = list[Any]([wg, when.since, when.until])
-    for column, value in (("type", op_type), ("state", state)):
-        if value is not None:
-            clauses.append(f"{column} = %s")
-            params.append(value)
     if grouped:
-        found_groups = _groups(connection, "hub.operation", ("type", "state", "error_code"), clauses, params)
-        return {**found_groups, "groups": device_groups(found_groups["groups"], knows=knows)}
+        counted = counts.grouped(
+            connection, wg, when.since, when.until, op_type=op_type, state=state, limit=LIST_MAX + 1
+        )
+        names = ("type", "state", "error_code", "count")
+        groups = [dict(zip(names, item, strict=True)) for item in counted[:LIST_MAX]]
+        return {"groups": device_groups(groups, knows=knows), "truncated": len(counted) > LIST_MAX}
+    params: dict[str, Any] = {"wg": wg, "since": when.since, "until": when.until, "limit": limit + 1}
+    cursor = ""
     if before is not None:
-        at, op_id = decode_cursor(before)
-        clauses.append("(created_at, id) < (%s, %s)")
-        params.extend([at, op_id])
-    found = connection.execute(
-        "SELECT id, task_id, session_id, type, state, error_code, created_at, finished_at FROM hub.operation"
-        f" WHERE {' AND '.join(clauses)} ORDER BY created_at DESC, id DESC LIMIT %s",
-        (*params, limit + 1),
-    ).fetchall()
+        params["at"], params["id"] = decode_cursor(before)
+        cursor = " AND (created_at, id) < (%(at)s, %(id)s)"
+    params.update(type=op_type, state=state)
+    params["states"] = sorted(OPERATION_STATES) if state is None else [state]
+    found = connection.execute(operations_statement(op_type=op_type, state=state, cursor=cursor), params).fetchall()
     rows = [
         {
             "operation_id": str(item[0]),

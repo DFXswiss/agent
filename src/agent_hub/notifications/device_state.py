@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.notifications.pings import undelivered
+from agent_hub.notifications.pings import undelivered, undelivered_read
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -17,4 +17,4 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {"pings": undelivered(request.connection, request.device_id)}
 
 
-SECTION = Section(fields=("pings",), provide=provide)
+SECTION = Section(fields=("pings",), provide=provide, lists=lambda r: (undelivered_read(r.device_id),))

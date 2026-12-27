@@ -31,6 +31,8 @@ export const LIST_IDS = [
   // every core repository and the pull requests of one repository (ADR-1035 section 7, ADR-1137 section 7)
   'repos.all',
   'repos.pulls',
+  // the test runs, endpoints and ignored entries behind the figures of the page of a GitHub owner, 100 a page of the hub
+  'github-owner.entries',
   // every repository of the open pull request overview of an organization (ADR-1516, at most 50; calm pages C4)
   'open-pulls.all',
   // the open pull requests of one repository of that overview, loaded in pages of 50 (ADR-1516 section 5)
@@ -85,6 +87,8 @@ export const LIST_IDS = [
   'pulls',
   // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
   'pulls.people',
+  // every approval key of the person, below the pull requests page of a workgroup (ADR-1821 section 2, C3 and C4)
+  'release.keys',
   'task.pulls',
   // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
   'task.glance.pulls',
@@ -93,6 +97,9 @@ export const LIST_IDS = [
   // every start of checks of one pull request in one workgroup, newest first, 20 a page from the hub (the sub-page of
   // the section "Heavy checks" of its page; docs/platform/pull-request-records.md, "The comments end")
   'ci.starts',
+  // every note of tasks about one pull request in one organization, newest first, 20 a page from the hub (the list page of
+  // the notes card of its page; ADR-2925)
+  'pulls.notes',
   // every approval key of the person on the sub-page of a production deploy request (ADR-849 section 7, C3 and C4)
   'deploy.keys',
   // the history of a task (ADR-455 section 1)
@@ -160,6 +167,8 @@ export const LIST_IDS = [
   'milestone.prs',
   'milestone.tasks',
   'milestone.items',
+  // every rule of when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26; at most 100)
+  'merge-rules',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

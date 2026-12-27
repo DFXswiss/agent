@@ -36,6 +36,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the responsible part of each organisation the user belongs to that names the pull request, and its sections ' +
       '"Merge by the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
+  'src/ui/screens/github-owner/OwnerScreen.tsx': {
+    count: 8,
+    reason:
+      'the maintained repositories of one GitHub owner (those of the closed list src/agent_hub/pulls/core_repos.json, a ' +
+      'handful) and in each card its pull request states and two lists (closed lists), its branches (at most three in ' +
+      'that file) and the release pull requests between them, and the organisations of the user (a handful)',
+  },
+  'src/ui/screens/github-owner/holds.tsx': {
+    count: 2,
+    reason:
+      'what holds one release pull request: a line per kind of the hub (closed), and in it its counts or the items of the ' +
+      'gate (a handful)',
+  },
   'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
@@ -455,10 +468,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the first people of a workspace above its bars (at most PEOPLE_SHOWN, five; ADR-896 section 8)',
   },
   'src/ui/charts/Sparkline.tsx': {
-    count: 3,
+    count: 4,
     reason:
       'the series of one chart (a closed list: the metrics of a chart or the providers of the platform), as lines or ' +
-      'as one path of bars each (SUB-HOURS), and the dots of its preview (at most one per series, ADR-091 section 3d)',
+      'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d) and ' +
+      'the names of the series below the drawing over the full width (ADR-1189 section 11)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
@@ -580,6 +594,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
   },
 
+  'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
+    count: 3,
+    reason:
+      'native <option>s of the form of one rule: the coordinated core repositories (a handful, at most 100), the two ' +
+      'times of the merge and the two choices of whose pull requests; the rules themselves are a ' +
+      'ResponsiveTable of ten and the windowed list `merge-rules`',
+  },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {
     count: 1,
@@ -660,7 +681,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
-    reason: 'the counter buttons: the nine situations, three statuses and four urgencies (fixed sets)',
+    reason: 'the counter buttons: the ten situations, three statuses and four urgencies (fixed sets)',
   },
   'src/ui/screens/tasks/TaskTable.tsx': {
     count: 5,
@@ -769,6 +790,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+  },
+  'src/ui/records/PullNotes.tsx': {
+    count: 2,
+    reason:
+      'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
+      'NOTES_SHOWN = 5, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
+  },
+  'src/ui/release/ReleaseReviews.tsx': {
+    count: 1,
+    reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
   'src/ui/release/RolloutSteps.tsx': {
     count: 1,

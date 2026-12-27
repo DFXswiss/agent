@@ -70,8 +70,12 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G4, [11-agent-access.md](../spec/11-agent-access.md) section 11a still describes the limit of ADR-320 section 3, and the rows `telegram-unlink` and `telegram-disconnect` of [agent-parity.md](../agent-parity.md) still say "never the hosted orchestrator"; both texts are reconciled with ADR-1528 and this ADR when the code is.
   Closed on 2026-12-19: section 11a and the two rows describe the built code of ADR-1528 and of the changes of section 5.
 - G5, the harness block "Hosted orchestrator" (`images/harness/RULES.md`) describes the built limits of G1 to G3 to the running session; it follows the code when a gap closes, not before.
+  Since #3125 the harness block is the block "You are the user's hosted orchestrator" of `images/harness/RULES.md` and the topic `hosted-orchestrator` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 - G6, no test holds this parity: a test like `tests/platform/test_agent_parity.py` that fails on a platform action one side has and the other lacks is open.
 - G7, `AGENTS.md` is a protected name that no platform session writes (ADR-045, ADR-1040); its paragraph on this rule is added by a person.
+- G8 (added on 2026-12-27), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md): the hosted orchestrator writes a note about a pull request with `pull.note`, while a locally connected agent has no command and no route for it, because a note belongs to a session and its task.
+  A local agent reads the notes through the Agent API and reaches the responsible task with `agent-platform task prompt`.
+  Target: a note of a person's agent without a session, written by the same rules and shown on the same page.
 
 ### 5. Implementation status (2026-12-19)
 
@@ -79,12 +83,13 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
   Some operation types the hosted orchestrator's profile refuses are reached by both sides through the same agent tool command: milestones, working modes, a task's title, a task for a person, a further task, prompt, stop or close of a task or session, the GitHub accounts and connection.
   Every other refused type is an operation of a session's own work that no local agent has as a platform action: GitHub writes, mail, Telegram sends, `dfx.debug`, `loki.query`, `web.request`, the laptop bridge's operations, work VMs, Macs, questions to a person, reviews and deploys.
   `tests/platform/hub/agents/test_local_hosted_parity.py` pins this classification, so a new operation type fails until it is classified.
+  Since [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) the profile has the coordinating GitHub writes of the mission both orchestrators share; a local orchestrator does them with the GitHub login of its own computer (section 2).
 - G6: closed by that guard: it fails on every route of the gate, every refused command or option of the agent tool in a session and every operation type that differs between the two sides without an open gap or a reason of section 2, and on a gap that no longer differs.
   For the handlers it is a net, not a proof: it fails on every new call of a predicate on the connection origin and every new SQL line that reads an agent's session, and the review finds the rest.
 - Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
 - G1: closed behind the feature switch `step_confirmation` of `src/agent_hub/features.json` (below).
 - G4: closed: section 11a of `11-agent-access.md` and the rows `telegram-unlink` and `telegram-disconnect` of `agent-parity.md` describe the built code.
-- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5 and G7.
+- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5, G7 and, since 2026-12-27, G8.
 
 #### Decision of 2026-12-19 on G1
 
@@ -100,7 +105,9 @@ How it is built (`agent_hub.stepconfirm`, migration `20261219174500_step_confirm
   It also keeps each field the handler fills in with its default when the body leaves it out (`gate.DEFAULTS`, held equal to the optional fields of each step's request contract).
   For several steps the body is the decision itself: `allow` of a held message, `confirm` and `business` of a release, `task_id` and `minutes` of a VM release.
 - The person sees the open confirmations in the web client with the step, its target and these fields, and confirms one with the passkey assertion of a `recovery_rotate` ceremony, checked as before a further passkey is added; `POST /v1/me/step-confirmations/{confirmation_id}/confirm` is an entry of `agents.scope.EXCEPTIONS`, so no agent confirms.
-- The trust entry of an organization (`org catch-up --trust`) is decided by the same confirmation in `agent_hub.orgs.routes.post_log`, the one step whose route is decided by the content of its body.
+- The trust entry of an organization (`org catch-up --trust`) is decided by the same confirmation in `agent_hub.orgs.routes.post_log`, a step decided by the content of its body.
+- An entry that makes an admin of an organization is decided by the content of its body as well (`orgs.routes.admin_gate`, ADR-1528 section 3): the hosted orchestrator takes it with the same confirmation.
+  A local agent appends it without one, as before (since 2026-12-26; a difference between the two sides that this step keeps on purpose, the review's decision for the organization's KAS login, ADR-418).
 - An agent paired to a session that is not the hosted orchestrator (E-72) keeps the refusal.
 - An account without a passkey keeps the behaviour without the switch: it has no person's authenticator, and the hosted orchestrator exists only for an account with a passkey, because its pairing is confirmed by the person's browser session and an account's last passkey cannot be removed.
 - Every stored, confirmed, declined and consumed confirmation is audited as `auth.step_confirmation` with the agent; the hub never deletes a row (E-66).
@@ -109,7 +116,8 @@ How it is built (`agent_hub.stepconfirm`, migration `20261219174500_step_confirm
 - `agents revoke --all` and an agent's revocation of itself write nothing before the person's decision.
   While the step confirmation decides, the tool sends the gated request first and leaves the log clean-up to the user's other clients and the web client's background job.
   Without it, an agent in a session is refused them (`not_in_session`) before anything is written, because the hub refuses the request to an agent paired to a session.
-- Still open of G1: `recovery new` (the tool draws a new code each run and shows it on the agent's terminal, so the person would never see it), `vnc` (a screen with the user's own identity, ADR-106) and the options `--vnc`, `--click` and `--from-kas` of the subscription commands, which the tool itself refuses to an agent without the user's own identity; no hub route decides them.
+- Still open of G1: `recovery new` (the tool draws a new code each run and shows it on the agent's terminal, so the person would never see it), `vnc` and the option `--vnc` (the viewer opens on the person's own computer, which a session has not; ADR-106 section 3b)
+  and the options `--click` and `--from-kas` of the subscription commands, which the tool itself refuses to an agent without the user's own identity.
 - Also still open of G1 (ADR-418 as amended on 2026-12-23, the owner's order "never to a session"): the organization's KAS login never reaches a session, and the hub enforces it, since an admin's agent reads the organization's key.
   Every route of `/v1/orgs/{org}/kas` answers an agent paired to a session `403 forbidden` `human_only` after the `404` rule, the list of the organization's subscriptions leaves the `kas` item out for it, and its rotation of the organization's key is refused while the organization holds the KAS login; the reveal's audit route refuses every agent alike.
   The agent tool in a session refuses `credentials show-kas`, `reveal-kas`, `move-kas` and `delete-kas` (`relay.SESSION_REFUSED`), and in part, in the command itself like an agent's revocation of itself, `credentials set-kas` while both `org_kas` and `org_subscriptions` are on and `subscriptions org-rotate` of an organization that holds the KAS login (`relay.ORG_KAS_IN_SESSION`).

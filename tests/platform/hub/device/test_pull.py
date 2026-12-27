@@ -159,7 +159,8 @@ def test_cursors_kinds_and_pages(world: World, fleet: Fleet) -> None:
 
 def test_pulls_with_moving_cursors_are_one_read(world: World, fleet: Fleet) -> None:
     """ADR-063 section 3, addendum of 2026-12-14: the cursors are the device's position in its feed, not a new read -
-    two pulls are one row and a counted repeat; another `kinds` filter stays another read."""
+    two pulls are one row and a counted repeat. Another `kinds` filter is no new read either: the row never named it
+    (ADR-3022)."""
     scene = org_device_scene(world)
     fill(scene)
     client = fleet.client(scene.device)
@@ -171,7 +172,7 @@ def test_pulls_with_moving_cursors_are_one_read(world: World, fleet: Fleet) -> N
     profiles = client.get("/v1/device/pull", params={"cursor": f"{scene.org}:0", "kinds": "org.profile"})
     assert kinds(prompts.json()) == [(scene.wg, 1, "prompt")]
     assert kinds(profiles.json()) == [(scene.org, 1, "org.profile")]
-    assert feed_reads(world.hub, scene.device.id, "read.device.pull") == (3, [1])
+    assert feed_reads(world.hub, scene.device.id, "read.device.pull") == (2, [1, 1])
 
 
 def test_a_pull_is_bounded_in_bytes_over_its_scopes(
@@ -315,3 +316,35 @@ def test_pull_query_values(world: World, fleet: Fleet) -> None:
     assert error(response) == (404, "not_found")
     with pytest.raises(HubError, match="request_invalid"):
         routes._cursors(many)  # the contract's limit of 10000 cursors (a URL that long exceeds the test client)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_pull_reads_one_snapshot_and_hands_its_connection_back_as_it_was(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """The `BEGIN` of a pull names the isolation level (ADR-1191): the whole pull reads one snapshot, and whether it
+    answers or is refused, the next borrower of its connection gets the level of the database again."""
+    scene = org_device_scene(world)
+    fill(scene)
+    level = "SELECT current_setting('transaction_isolation'), current_setting('default_transaction_isolation')"
+    lent: list[Any] = []
+    levels: list[tuple[str, str]] = []
+    page = pull.pull_page
+
+    def observed(connection: Any, *args: Any, **kwargs: Any) -> pull.PullPage:
+        lent.append(connection)
+        levels.append(connection.execute(level).fetchone())
+        if fails:
+            raise HubError("forbidden")
+        return page(connection, *args, **kwargs)
+
+    monkeypatch.setattr(pull, "pull_page", observed)
+    answer = fleet.client(scene.device).get("/v1/device/pull", params={"cursor": [f"{scene.wg}:0"]})
+    assert answer.status_code == (403 if fails else 200), answer.text
+    assert levels == [("repeatable read", "read committed")]
+    (connection,) = lent
+    assert connection.isolation_level is None
+    assert connection.autocommit is False
+    assert connection.info.transaction_status is psycopg.pq.TransactionStatus.IDLE
+    with connection.transaction():
+        assert connection.execute(level).fetchone() == ("read committed", "read committed")

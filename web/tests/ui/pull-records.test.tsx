@@ -47,6 +47,7 @@ import todosEmpty from '../core/records/contract/todos-empty.json';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { held } from './task-page/kit';
+import { explained } from './explained';
 
 const PULL: PullRef = { repo: REPO, number: NUMBER };
 
@@ -128,6 +129,33 @@ describe('the records of the head', () => {
     expect(screen.queryByTestId('records.decision')).toBeNull();
     expect(screen.queryByTestId('records.reviews')).toBeNull();
     expect(document.body.textContent).not.toMatch(/can merge/i);
+  });
+
+  it('names the head a review was carried over from and why the other one lapsed (ADR-2930)', async () => {
+    const t = await taskWorld();
+    const record = reviewRecord(R1, 1, {});
+    const review = { ...record.review, carried: { record_id: R3, head_sha: OLD, proof: 'lists' } };
+    const compared = { reviewed_head: OLD, at: AT };
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({
+        head_records: [{ ...record, review }],
+        counts: counts(0, 0),
+        review_carry: [
+          { ...compared, run: 1, record_id: R3, proof: 'lists', reason: null },
+          { ...compared, run: 2, record_id: R4, proof: null, reason: 'own_change' },
+        ],
+      }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const carried = await screen.findByTestId('records.review.carried');
+    expect(carried).toHaveAttribute('data-head', OLD);
+    expect(carried).toHaveAttribute('data-proof', 'lists');
+    expect(carried).toHaveTextContent(OLD.slice(0, 7));
+    const lapsed = screen.getAllByTestId('records.review.lapsed');
+    expect(lapsed).toHaveLength(1);
+    expect(lapsed[0]).toHaveAttribute('data-run', '2');
+    expect(lapsed[0]).toHaveTextContent("the pull request's own change is no longer the same");
   });
 
   it('says that the platform keeps no records of a pull request the hub has no row of', async () => {
@@ -369,6 +397,7 @@ describe('the stored decision', () => {
     expect(list.querySelector('details, button')).toBeNull();
     expect(screen.getByTestId('records.decision.assessed')).toHaveAttribute('data-variant');
     expect(screen.getByTestId('records.decision')).toHaveTextContent('Assessed');
+    expect(explained('records.decision.info')).toContain('The hub judges them once more right before the merge.');
     expect(screen.queryByTestId('records.decision.blockers.rest')).toBeNull();
   });
 

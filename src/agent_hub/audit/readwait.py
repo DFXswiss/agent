@@ -37,19 +37,24 @@ A chained first row is the very row the read would have appended at once (`at` t
 and detail); a chained repeat row is the row the sweeper would have appended, with `first_seq` in place of
 `first_wait`; only their place in the chain is later, after rows of writers that committed meanwhile.
 
-Two write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
-V51, and `20261221113000_audit_wait_head_read`, ADR-1778 section 9): `org.pull_overview` of
-`PUT /v1/orgs/{org}/pull-overview` and `github.head_read_installation` of
-`PUT /v1/github-identities/{id}/head-read-installation`, the actions of `ORDERED`, each written with `record` in
-the route's own transaction - appended at once while the lock is free, else stored here, committed with the change it
+Five write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
+V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, `20261226234000_org_unique_name`, ADR-2813,
+`20261227044500_audit_wait_installation`, ADR-1191 V52, and `20261227090552_core_merge_rule`, ADR-1153):
+`org.pull_overview` of `PUT /v1/orgs/{org}/pull-overview`, `github.head_read_installation` of
+`PUT /v1/github-identities/{id}/head-read-installation`, `github.installation` of
+`PUT /v1/github-identities/{id}/installation`, `org.unique_name` of `PUT /v1/orgs/{org}/unique-name` and
+`org.merge_rule` of `PUT /v1/orgs/{org}/merge-rules`: the actions of `ORDERED`, each written with `record` in the
+route's own transaction - appended at once while the lock is free, else stored here, committed with the change it
 records. Such a row is stored, never appended at once, while a row of the same action and organization still waits
 here, so rows the route's own row lock orders reach the chain in that order (the passes append in `id` order). That
-lock decides what is ordered: the overview's lock is the organization's setting row, so the saves of one organization
-are in the order of their commits; the head read installation's lock is one company record's `hub.github_app` row, so
-the writes of one record are, while writes of two different records (two App identities of one organization) are
-ordered only by when each took its place, which for two writes at the same instant may differ from their commit order.
-Each row carries its own record as its target, so none is lost or attributed to another. The route then declares its
-audit deferred (`agent_hub.audit.recorder.deferred`), so the write log adds no row of its own.
+lock decides what is ordered: the overview's lock is the organization's setting row and the unique name's the row of
+the organization's current name, so the saves of one organization are in the order of their commits; the merge rules'
+lock is the row of one repository and base, so the saves of one rule are, and those of two rules only by when each took
+its place; the lock of both installation routes is one company record's `hub.github_app` row, so the writes of one
+record are, while writes of two different records (two App identities of one organization) are ordered only by when each
+took its place, which for two writes at the same instant may differ from their commit order. Each row carries its own
+record as its target, so none is lost or attributed to another. The route then declares its audit deferred
+(`agent_hub.audit.recorder.deferred`), so the write log adds no row of its own.
 
 The write log's first row of a key (`request.write` of an unchanged save, `request.refused` of a refused one) of the
 same routes takes the way of a read's first row (`deferrable_write`): exactly the method and route template of one of
@@ -87,6 +92,27 @@ The write log's first rows of the report of a build of an image and of the opera
 ML-05; `IMAGE_ROUTES`: `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds`, the check
 widened in migration `20261223114500_vm_images`) wait the same way; the routes write no audit row of their own (their
 record is `hub.vm_image_build` and `hub.vm_image` with their history).
+
+So do the rows `pr.release_approval` of a device's update in a production rollout and the write log's first rows of its
+report (ADR-1821 section 14; `RELEASE_ROUTE`, migration `20261225105448_release_update`), ordered per release request.
+
+The write log's first rows of the two routes that take one sealed piece of an object (`PIECE_ROUTES`: a checkpoint of
+a session and a file attached to a prompt, the check widened in migration `20261225094600_audit_wait_pieces`) wait the
+same way: the row of a refused piece, and the row that names every accepted piece of an object in a window when the
+sweep that writes it finds the lock held (`agent_hub.audit.pieces.write_ended`). The commit of the object writes its own
+row in its transaction as before.
+
+So do the write log's first rows of the central admission of a VM start and of a placed test run's report and cancel
+(ADR-1191 V23 and V66; `WORK_START_ROUTES`: `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and
+`.../cancel`, the check widened in migration `20261226103900_audit_wait_work_start`); the routes write no audit row of
+their own (their records are `hub.work_start` and `hub.run_placement` with their history). Only the row waits here: a
+work start the hub judges takes the lock of the placements alone (`agent_hub.capacity.starts`, "Lock order"), so no
+path of it waits for the lock of the chain.
+
+So do the write log's first rows of a device's asks for the answer of a log query (ADR-1191; `LOKI_ROUTE`:
+`POST /v1/device/loki/query`, the check widened in migration
+`20261227081000_audit_wait_loki`). Only the asks wait here: the admission of a query and its outcome write their
+own rows `loki.read` as before.
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
@@ -126,7 +152,13 @@ FOUND_BATCH = 1000
 REPEAT_ACTION = "audit.repeat"
 FIRST_WAIT = "first_wait"
 """The detail key of a waiting repeat row whose first row waits too: that first row's `id` here."""
-ORDERED = ("org.pull_overview", "github.head_read_installation")
+ORDERED = (
+    "org.pull_overview",
+    "github.head_read_installation",
+    "github.installation",
+    "org.unique_name",
+    "org.merge_rule",
+)
 """The actions of the write routes that write their row with `record` (module docstring)."""
 WRITE_LOG = ("request.write", "request.refused")
 """The write log's actions (`agent_hub.http.writelog`) whose first row may wait here, for `ROUTES` only."""
@@ -135,8 +167,16 @@ ROUTE = ("PUT", "/v1/orgs/{org}/pull-overview")
 write log rows wait here (`deferrable_write`, module docstring)."""
 HEAD_READ_ROUTE = ("PUT", "/v1/github-identities/{id}/head-read-installation")
 """The route of `github.head_read_installation` (ADR-1778 section 9), which takes the same way as `ROUTE`."""
-TARGETED = ("device.launcher_order",)
-"""The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03)."""
+INSTALLATION_ROUTE = ("PUT", "/v1/github-identities/{id}/installation")
+"""The route of `github.installation` (ADR-1759 section 1, ADR-1191 V52), which takes the same way as `ROUTE`."""
+UNIQUE_NAME_ROUTE = ("PUT", "/v1/orgs/{org}/unique-name")
+"""The route of `org.unique_name` (ADR-2813), which takes the same way as `ROUTE`."""
+MERGE_RULE_ROUTE = ("PUT", "/v1/orgs/{org}/merge-rules")
+"""The route of `org.merge_rule` (ADR-1153, amendment of 2026-12-26, migration `20261227090552_core_merge_rule`), which
+takes the same way as `ROUTE`."""
+TARGETED = ("device.launcher_order", "pr.release_approval")
+"""The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03; of the
+release approvals only the rows of `agent_hub.release.update`, ADR-1821 section 14)."""
 LAUNCHER_ROUTES = (("POST", "/v1/device/launcher/orders/{id}/result"), ("POST", "/v1/device/launcher/report"))
 """The routes of the minimal VM launcher whose write log rows wait here (ADR-2020 section 4, ML-03)."""
 CI_PLACEMENT_ROUTES = tuple(
@@ -157,14 +197,47 @@ GUEST_LINK_ROUTES = (
 IMAGE_ROUTES = (("POST", "/v1/device/image-builds/{id}/report"), ("POST", "/v1/platform/image-builds"))
 """The routes of the images of the VMs whose write log rows wait here (ADR-2020 D-2020-8, ML-05; `agent_hub.images`,
 migration `20261223114500_vm_images`)."""
+RELEASE_ROUTE = ("POST", "/v1/device/release-update/report")
+"""The report of a device's own update, whose write log rows wait here (ADR-1821 section 14,
+`agent_hub.release.update`, migration `20261225105448_release_update`)."""
+PIECE_ROUTES = (
+    ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
+    ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
+)
+"""The routes that take one sealed piece of an object, whose write log rows wait here (ADR-1191; `agent_hub.contexts`,
+`agent_hub.attachments`, migration `20261225094600_audit_wait_pieces`)."""
+MEASURING_ROUTES = (
+    ("POST", "/v1/device/measuring-jobs/{id}/start"),
+    ("POST", "/v1/device/measuring-jobs/{id}/end"),
+)
+"""The routes of the VMs of a measuring run, whose write log rows wait here (ADR-2852; `agent_hub.measuring.routes`,
+migration `20261226221217_audit_wait_measuring`); they write no row of their own."""
+WORK_START_ROUTES = (
+    ("POST", "/v1/device/work-start"),
+    ("POST", "/v1/device/run-placements/report"),
+    ("POST", "/v1/device/run-placements/cancel"),
+)
+"""The central admission of a VM start and the report and cancel of a placed test run, whose write log rows wait here
+(ADR-1191 V23 and V66; migration `20261226103900_audit_wait_work_start`)."""
+LOKI_ROUTE = ("POST", "/v1/device/loki/query")
+"""The route of a log query, whose write log rows - a device's asks for the answer - wait here (ADR-1191,
+`agent_hub.loki.routes`, migration `20261227081000_audit_wait_loki`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
+    INSTALLATION_ROUTE,
+    UNIQUE_NAME_ROUTE,
+    MERGE_RULE_ROUTE,
     *LAUNCHER_ROUTES,
     *CI_PLACEMENT_ROUTES,
     *WORK_PLACEMENT_ROUTES,
     *GUEST_LINK_ROUTES,
     *IMAGE_ROUTES,
+    RELEASE_ROUTE,
+    *PIECE_ROUTES,
+    *MEASURING_ROUTES,
+    *WORK_START_ROUTES,
+    LOKI_ROUTE,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""

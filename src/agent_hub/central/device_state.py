@@ -27,7 +27,8 @@ field it does not know, so it keeps the behaviour of `api` 2):
   `handover-boot` signature over it, which the executor verifies, 04-crypto.md section 4.15f; null without hand-over);
 - `routed` - for the device of the sessions: its operations routed to a central executor that are open or ended within
   the last `ROUTED_WINDOW`, with their state and result event, at most `PAGE`: the open ones first, each group oldest
-  decision first, so the bound cuts only ended operations while fewer than `PAGE` are open;
+  decision first, so the bound cuts only ended operations while fewer than `PAGE` are open; of more than `PAGE` ended
+  ones the list takes those that ended first;
 - `renewals` - for a central executor: the pending renewals runner devices handed to it, sealed to its valid
   certification, that nobody confirmed (`agent_hub.central.renewals.listed`, ADR-538 section 6, step P2), oldest
   first: it opens each with its device key,
@@ -41,7 +42,8 @@ field it does not know, so it keeps the behaviour of `api` 2):
   decertified or whose signature fails, instead of refusing it (the sender may be certified again, ADR-471); it
   refuses only at this head (`agent_runner.central.renewals.behind`);
 - `relay` - for a central executor that announced `central.relay`: the sessions whose grants it issues and serves
-  (`agent_hub.central.relay.listed`, ADR-538 section 3a); absent for every other device;
+  (`agent_hub.central.relay.listed`, ADR-538 section 3a) and the placed test runs that asked for model access
+  (`agent_hub.central.runs.listed`, ADR-2970); absent for every other device;
 - `builds` - for a central executor that announced `central.builds`: its running image builds with the step each
   orders (`agent_hub.centralbuilds.store.executor_orders`, ADR-538 section 4c point 2); absent for every other device.
 
@@ -79,11 +81,12 @@ from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
-from agent_hub.central import minted, relay, renewals, store
+from agent_hub.central import minted, relay, renewals, runs, store
 from agent_hub.central.transfer import KEEP
 from agent_hub.central.transfers import GONE_AFTER
 from agent_hub.centralbuilds import store as builds
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.db import kept
 from agent_hub.device import row as device_row
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.orgs.logs import platform_head
@@ -92,6 +95,15 @@ API = 3
 PAGE = 500
 ROUTED_WINDOW = timedelta(hours=1)
 OPEN = ["accepted", "executing"]
+"""The states of an open operation. `OPERATIONS` and `ROUTED` name them as constants, never as a parameter: the route
+plans each statement once for all values (`agent_hub.device.routes.STATE_SNAPSHOT`), and such a plan uses a partial
+index only when the statement itself proves the index's condition."""
+OPERATIONS = (
+    "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, params_event_id, github_identity,"
+    " triggered_by, boot_key, boot_sig, decided_at FROM hub.operation"
+    " WHERE executor_id = %s AND state IN ('accepted', 'executing') ORDER BY decided_at, id LIMIT %s"
+)
+"""The open operations routed to an executor (module docstring; index `operation_executor_open`)."""
 CHECKS = (
     "SELECT t.operation_id, t.session_id, t.device_id, r.type, t.at FROM hub.central_transfer t"
     " JOIN LATERAL (SELECT n.device_id, n.type, n.executor_id FROM hub.central_route n"
@@ -142,18 +154,18 @@ ROUTED = (
     " UNION ALL"
     " (SELECT id, executor_id, state, error_code, result_event_id, decided_at, false AS open FROM hub.operation"
     " WHERE device_id = %s AND executor_id IS NOT NULL AND finished_at > %s AND finished_at < %s"
-    " AND state NOT IN ('accepted', 'executing'))) r"
+    " AND state NOT IN ('accepted', 'executing') ORDER BY finished_at, id LIMIT %s)) r"
     " ORDER BY r.open DESC, r.decided_at, r.id LIMIT %s"
 )
 """A device's operations routed to a central executor that are open or finished within `ROUTED_WINDOW` (module
-docstring), at most `PAGE`: the open ones first, each group oldest first. Each half is a range of its own index
-(migration `20261216141431_operation_routed_window_indexes`): the open ones of `operation_routed_open` in the order
-of the list, cut at the page; the finished ones of `operation_routed_finished` within the window, which bounds them.
-Both on purpose for the generic plan a prepared statement keeps after its first runs: the finished half has no order
-and no limit of its own (with them, it walks `operation_routed` by decision time through every routed operation of the
-device), and its window is a range with an upper bound one window after the hub's time, which excludes nothing the hub
-wrote (with a lower bound alone, a generic plan takes a third of the table for it and reads it whole). The states are
-those of `OPEN`."""
+docstring), at most `PAGE`: the open ones first, each group oldest first. Each half walks its own index
+(migration `20261216141431_operation_routed_window_indexes`) in its order and stops at the page, however many
+operations the window holds (ADR-1191): the open ones on `operation_routed_open` by their decision, the finished ones
+on `operation_routed_finished` by their end. The finished half is cut by its end and not by its decision on purpose:
+ordered by the decision, the generic plan a prepared statement keeps after its first runs walks `operation_routed`
+through every routed operation of the device. Its window is a range with an upper bound one window after the hub's
+time, which excludes nothing the hub wrote (with a lower bound alone, a generic plan takes a third of the table for it
+and reads it whole). The states are those of `OPEN`."""
 
 
 def _text(value: object) -> str | None:
@@ -165,12 +177,8 @@ def _b64u(value: bytes | None) -> str | None:
 
 
 def _operations(request: StateRequest) -> list[dict[str, Any]]:
-    rows = request.connection.execute(
-        "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, params_event_id, github_identity,"
-        " triggered_by, boot_key, boot_sig, decided_at FROM hub.operation WHERE executor_id = %s AND state = ANY(%s)"
-        " ORDER BY decided_at, id LIMIT %s",
-        (request.device_id, OPEN, PAGE),
-    ).fetchall()
+    """`operations` of a central executor (module docstring)."""
+    rows = request.connection.execute(OPERATIONS, (request.device_id, PAGE)).fetchall()
     names = (
         "operation_id",
         "org_id",
@@ -227,9 +235,13 @@ def _redeliveries(request: StateRequest) -> list[dict[str, Any]]:
     ]
 
 
+def _transfers_read(request: StateRequest) -> kept.Read:
+    return kept.Read(TRANSFERS, (request.device_id, request.now - KEEP, PAGE))
+
+
 def _transfers(request: StateRequest) -> list[dict[str, Any]]:
     """`transfers` of a session's device (module docstring)."""
-    rows = request.connection.execute(TRANSFERS, (request.device_id, request.now - KEEP, PAGE)).fetchall()
+    rows = kept.rows(request.connection, _transfers_read(request))
     return [
         {
             "operation_id": str(row[0]),
@@ -242,10 +254,13 @@ def _transfers(request: StateRequest) -> list[dict[str, Any]]:
     ]
 
 
-def _routed(request: StateRequest) -> list[dict[str, Any]]:
+def _routed_read(request: StateRequest) -> kept.Read:
     since, until = request.now - ROUTED_WINDOW, request.now + ROUTED_WINDOW
-    params = (request.device_id, PAGE, request.device_id, since, until, PAGE)
-    rows = request.connection.execute(ROUTED, params).fetchall()
+    return kept.Read(ROUTED, (request.device_id, PAGE, request.device_id, since, until, PAGE, PAGE))
+
+
+def _routed(request: StateRequest) -> list[dict[str, Any]]:
+    rows = kept.rows(request.connection, _routed_read(request))
     return [
         {
             "operation_id": str(row[0]),
@@ -286,7 +301,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         **({} if head is None else {"platform_head": head[0]}),
     }
     if executor and relay.serves(request.connection, request.device_id, root, online):
-        section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root, online)}
+        section["relay"] = {
+            "sessions": relay.listed(request.connection, request.device_id, root, online),
+            "runs": runs.listed(request.connection, request.device_id, request.now),
+        }
     if executor:
         section["checks"] = _checks(request)
         section["redeliveries"] = _redeliveries(request)
@@ -301,4 +319,15 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
 
 
-SECTION = Section(fields=("central", "central_builds"), provide=provide)
+def lists(request: StateRequest) -> tuple[kept.Read, ...]:
+    """The reads of `routed` and `transfers`, for the devices that have the fields."""
+    row = request.device()
+    if row is None or row.kind != "platform":
+        return ()
+    routed = _routed_read(request)
+    return (routed, _transfers_read(request)) if store.HANDOVER in row.features else (routed,)
+
+
+SECTION = Section(
+    fields=("central", "central_builds"), provide=provide, lists=lists, ahead=lambda _request: (store.FACTS_READ,)
+)

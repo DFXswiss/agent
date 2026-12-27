@@ -1,11 +1,12 @@
 """`subscriptions mailbox --from-kas`: further subscriptions without an own mailbox take it over from the KAS account
 of the mail provider (ADR-418; 11-agent-access.md section 8.4; ADR-100 section 1).
 
-Only the user's own identity runs it (`vnc.human_only`, reason `owner_only`): it replaces passwords at the provider.
+Only the user's own identity runs it (`account.user_identity_only`, reason `owner_only`): it replaces passwords at the
+provider.
 
 Whose KAS login and subscriptions (ADR-418 as amended on 2026-12-23): while the hub's switches `org_kas` and
 `org_subscriptions` are both on (`orgkas.org_kas_on`; "the switch" below means both) the KAS login is the
-organization's (`agent_platform.orgkas`; `--org`, else the caller's only team organization), every active
+organization's (`agent_platform.orgkas`; `--org`, else the one `orgkas.team_org` takes), every active
 admin runs the command alike, and the candidates are the organization's subscriptions only, each opened with the
 organization's key; their mailboxes are stored and checked as the organization's (the check names it). A further
 subscription of the user's own is no candidate then (`--id` of one is `invalid_argument` `kas_not_org`): the owner
@@ -101,8 +102,8 @@ from contextlib import suppress
 from datetime import timedelta
 from typing import Any
 
-from agent_platform import mailboxes, orgkas, subscriptions, vnc
-from agent_platform.account import Account
+from agent_platform import mailboxes, orgkas, subscriptions
+from agent_platform.account import Account, user_identity_only
 from agent_platform.commands import Context
 from agent_platform.credentials import read_record, valid_kas
 from agent_platform.devicereq import submit, wait
@@ -478,7 +479,7 @@ def _org(account: Account, args: Any) -> tuple[str | None, dict[str, Any] | None
 
 def from_kas(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     """`subscriptions mailbox --from-kas` (module docstring)."""
-    vnc.human_only(account, reason="owner_only")
+    user_identity_only(account)
     if (args.id is None) == (not args.all_missing):
         raise PlatformError("invalid_argument", reason="kas_target")
     subscriptions._wait_option(args)

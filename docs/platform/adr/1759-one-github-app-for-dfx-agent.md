@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-19, the owner's decision that one existing GitHub App, "DFX Agent" 6080269, serves every DFX GitHub function of the Agent).
 Amended the same day by the owner's rule that DEV and STG are development environments without any real access to DFX repositories (section 0), by its correction that this restricts real access and real credentials, never features, and by the owner's rule that access to a repository is a decision of the organization, never of repository code (sections 0, 1 and 3).
+Amended on 2026-12-26 by [ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md): beside the installation it chose, the organization may name further installations of the App on other GitHub accounts, each with its own verification, tokens and rate limit.
 Decides [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-1 against its recommendation of a second App held only by the hub.
 Supersedes the separate merge App of [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7 and, once parity is verified (section 7), the separate read-only App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 2.
 It weakens no condition of [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md), [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) or [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md).
@@ -86,14 +87,19 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - No repository list of the hub narrows or widens the scope: `core_repos.json` and `hub.core_repo` are an inventory of what the hub reads and shows, never a grant.
 - The rights of a workgroup and of a person - who may order a merge (ADR-1433), which task acts on which pull request (ADR-1661) - are checked in the hub by the calling component before it asks; the provider is the last gate, for the organization, the installation, the repository and the operation.
 - A permission the installation does not grant at the operation's level is refused (`permission_missing`), never silently narrowed.
-- The ten operations are:
+- The operations are:
   - `pulls.read` (reader): metadata, contents, pull requests, checks, statuses, actions and issues at read, GraphQL queries without mutations.
     Issues at read serves the reconciliation's count of open issues (ADR-1137 section 3); GitHub refuses that count of a private repository without it, and the refusal nulls the whole repository of the answer.
     The reader App of ADR-1137 held it; the first catalogue of this operation left it out, so every private core repository read `forbidden` until #1820 restored it.
   - `merge.read` (writer, protected): metadata and pull requests at read, the merge writer's reads of a pull request and of the merge queue.
   - `merge` and `merge.workflows` (writer, protected): contents and pull requests at write, and workflows at write only for a merge that changes `.github/workflows/`.
-  - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel and re-run, a comment, and ready or draft.
+  - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel, re-run and (since #2801) the approval of a workflow run, a comment, and ready or draft.
+    Amended on 2026-12-26: `status.hub` also writes the status `agent/light-checks`, the state of the light checks ([ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md)).
     Since the owner's decision of 2026-12-21 (ADR-1316 D-1 as extended, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6) `pull.comment` also adds a label (`POST issues/{number}/labels`, never a replacement or a removal): the coordinator's comments and its label `ci`, written by `agent_hub.coordinator.writes`.
+    Amended on 2026-12-26 (#2889): `status.release` (coordinator), metadata at read and statuses at write, writes the results of the two reviews of a release on its head and nothing else ([pull request records](../pull-request-records.md), "How a release gate learns the result").
+    Amended on 2026-12-27 (#3152): `measuring.results` (coordinator), metadata at read, contents and pull requests at write, writes the commit and the pull request of a measuring run ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 15).
+    Amended on 2026-12-27 (#3205): `measuring.source` (reader), metadata and contents at read, asks for GitHub's download link of the commits a measuring run needs (ADR-2852 point 19).
+    `provider.RELEASE_CONTEXTS` names the two statuses; the client refuses every other name, state or field (`body_refused`), and `status.hub` refuses these two names (`release_forgery`).
   - `approval.check` (approval): checks at write with contents, pull requests and statuses at read.
 - `pull.lifecycle` holds contents at write because GitHub refuses `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it; its client sends no REST write at all and no mutation but these two.
 - No operation asks for an organization permission, administration, members, secrets, variables, environments or hooks.
@@ -103,10 +109,11 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
   "Webhooks" at write is the credential of the exception from E-62 and KM-36, which stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; it is not set before then.
 - Only the role `approval` writes checks, and no other role posts a commit status named `agent/approval`, so no writer forges an approval (`approval_forgery`).
 - Every write path and every GraphQL mutation of a client is fixed per operation (`WRITES`, `MUTATIONS`): no path under `git/refs`, no contents write and no `updateRef`, `createCommitOnBranch` or `mergePullRequest` is among them.
+  The one exception is `measuring.results`, whose bodies are fixed as well (`agent_hub.dfx_app.results`): a tree with the two lists of the repository, a commit without an author, and the one branch `measuring/results`, never by force; every ID in them is one GitHub gave the same client.
 
 ### 4. Protected ref updates
 
-- A merge is the only ref update of the hub, decided by the merge executor of ADR-1660, whose assessment of ADR-1688 passed exactly its repository, pull request and pinned head.
+- A merge is the only ref update of the hub on a branch of people, next to the branch of the measuring runs (section 3), and is decided by the merge executor of ADR-1660, whose assessment of ADR-1688 passed exactly its repository, pull request and pinned head.
 - A client of the provider sends a merge only with an `Authorization` of exactly that repository, pull request and head: `PUT /repos/{repo}/pulls/{number}/merge` only for that number and with `sha` that head, and the queue's `enqueuePullRequest` and `dequeuePullRequest` only for that pull request's node ID, the enqueue only with that head as `expectedHeadOid`.
 - The merge executor's writer of #1682 takes no client but a token of exactly one of the writer's three scopes (`agent_hub.dfx_app.tokens.HubTokens.token`, its `TokenSource`); every other scope is refused (`scope_refused`), and no other role is offered a token.
 - The writer asks for the organization of the request (`TokenSource.token(repo, permissions, org=...)`, the merge request's `org_id`, `merging.policy.Pinned.org`); a request of another organization than the one whose installation the provider holds gets no token (`cross_tenant`) before any request, so no token of one organization ever writes for another.
@@ -141,7 +148,8 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 Each consumer moves in its own pull request, behind its existing switch, and keeps its old path until parity is verified on that path:
 
 - The merge writer of #1682 (`agent_hub.merging.github_writer.AppWriter`, already on `develop`) takes its tokens from `context.github_tokens`, which this decision supplies (`HubTokens`, section 4) with the contract's own `merging.policy.TokenUnavailable`; no separate merge App is configured anywhere.
-- `agent_hub.prflow.live.GitHubWriter` takes its calls from the role `coordinator`: `status` through `status.hub`, `ready` and `draft_hold` through `pull.lifecycle`, `ci_cancel` and `ci_rerun` through `actions.runs`, `ci_dispatch` and `ci_recover` through `actions.dispatch`.
+- `agent_hub.prflow.live.GitHubWriter` takes its calls from the role `coordinator`: `status` through `status.hub`, `ready` and `draft_hold` through `pull.lifecycle`, `ci_cancel`, `ci_rerun` and `ci_approve` through `actions.runs`, `ci_dispatch` and `ci_recover` through `actions.dispatch`.
+  Since #2801 `agent_hub.prflow.full_writer` does so, registered by the hub's start while `hub_pr_live` is on; the path `actions/runs/<id>/approve` needs no permission `actions.runs` did not hold.
 - The approval gate of P10 writes `agent/approval` through the role `approval` when it moves into the hub process (ADR-1316 D-3).
 - The coordination part of the CI controller (P11a) moves to the hub and uses the role `coordinator`; its key copy on pool devices is then retired by the operator (ADR-538, rule E-62), never moved.
 - The reader of ADR-1137 moves to the role `reader` (#1765) and keeps its separate read-only App until then, on the production hub only.

@@ -57,6 +57,7 @@ from agent_hub.auth.keys import (
 )
 from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.automerge.rules import policy
+from agent_hub.capacity import later as work_starts
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.db.pool import open_pool
@@ -65,6 +66,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
+from agent_hub.platform import fleet_store
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
@@ -72,6 +74,7 @@ from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget
 from tests.platform.hub.contract_checks import held
+from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
 
 with warnings.catch_warnings():
     # Starlette asks for `httpx2`; the platform extras pin httpx (00-overview.md section 4).
@@ -198,6 +201,30 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
     the sessions of one account past the release (`agent_hub.models.access.spread`, 2026-12-14) is 0 here. Its own
     tests set the real bound again (`tests/platform/hub/models/test_access_none.py`)."""
     monkeypatch.setattr(access, "SPREAD", timedelta(0))
+
+
+WORK_START_TRY = scheduler_occupancy.try_alone
+"""The hub's own try of the placement lock by a work start (`agent_hub.capacity.starts.dispatch`), which never waits."""
+
+
+@pytest.fixture(autouse=True)
+def work_starts_judged_in_their_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub suites read the judgement of a work start in the answer to its request: it waits for the placement lock
+    here (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test hub that
+    holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use `work_start_tries`."""
+
+    def waits(db: Any) -> bool:
+        if not WORK_START_TRY(db):
+            db.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (scheduler_occupancy.LOCK,))
+        return True
+
+    monkeypatch.setattr(scheduler_occupancy, "try_alone", waits)
+
+
+@pytest.fixture
+def work_start_tries(work_starts_judged_in_their_request: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's own try again (`WORK_START_TRY`), for the tests of a held placement lock."""
+    monkeypatch.setattr(scheduler_occupancy, "try_alone", WORK_START_TRY)
 
 
 _IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()
@@ -595,6 +622,16 @@ def images_switch_unbound() -> Iterator[None]:
     scheduler_occupancy._bound["central_images"] = before
 
 
+@pytest.fixture(autouse=True)
+def fleet_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The builder of the platform overview's stored answer (`agent_hub.platform.fleet_store`) builds for a read and
+    ends, keeping the answer current for no span after it (`KEEP_SECONDS` 0): a test that reads the fleet - its own
+    checks, or the statement budget and timing tests of other areas through `tests/platform/hub/fleet_beat.py` - leaves
+    no builder that builds every `REFRESH_SECONDS` beside its later work. The tests of the span name their own
+    (`tests/platform/hub/monitoring/test_fleet.py`)."""
+    monkeypatch.setattr(fleet_store, "KEEP_SECONDS", 0.0)
+
+
 @pytest.fixture
 def switches() -> Switches | None:
     """The feature switches of the test hub. None: those of the test feature file for the test hub's environment
@@ -910,8 +947,16 @@ def check_response_signature(response: httpx.Response, exchange: Exchange) -> No
         raise AssertionError(f"a successful response to a signed request is not signed ({response.status_code})")
 
 
+SUMMARY_PATH = "/v1/me/subscriptions/summary"
+"""The route whose figures are made after the request (SUB-SUMMARY-ORDER, `agent_hub.subscriptions.orders`)."""
+SUMMARY_WAIT_SECONDS = 60.0
+
+
 class SignedClient:
-    """Requests of one key (or anonymous) through the hub's test client."""
+    """Requests of one key (or anonymous) through the hub's test client. A read of `SUMMARY_PATH` follows its order as
+    the clients do and returns the answer with the figures (or the refusal); with `one_answer` in the request's
+    `extensions` it returns the first answer. So a time taken around it is that of all its requests together, never less
+    than the slowest of them."""
 
     def __init__(self, base: TestClient, auth: RequestSigner | None) -> None:
         self.base = base
@@ -925,6 +970,13 @@ class SignedClient:
         if self.auth is not None:
             kwargs.setdefault("auth", self.auth)
         response: httpx.Response = self.base.request(method, url, **kwargs)
+        if method == "GET" and url == SUMMARY_PATH and not (kwargs.get("extensions") or {}).get("one_answer"):
+            until = time.monotonic() + SUMMARY_WAIT_SECONDS
+            while response.status_code == 200 and "order" in response.json():
+                assert time.monotonic() < until, "the figures were not made in time"
+                time.sleep(0.005)
+                asked = {**(kwargs.get("params") or {}), "order": response.json()["order"]["id"]}
+                response = self.base.request(method, url, **{**kwargs, "params": asked})
         return response
 
     def get(self, url: str, **kwargs: Any) -> httpx.Response:
@@ -995,11 +1047,34 @@ def start_hub(
     _LIVE_IMAGES.append(scheduler_occupancy.counting_images())
     try:
         with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
-            base.event_hooks = {"request": [check_contract_request], "response": [check_contract_response]}
+            base.event_hooks = {
+                "request": [check_contract_request],
+                "response": [check_contract_response, placed_after_the_answer],
+            }
             yield HubHarness(app=app, config=config, clock=clock, keys=keys, pool=pool, base=base)
+            work_starts.wait()  # a work start left to the worker is judged on this test's database, never on the next
     finally:
         _LIVE_BINDINGS.pop()
         _LIVE_IMAGES.pop()
+
+
+PLACING_ROUTES = re.compile(r"/v1/tasks(/[^/]+/prompts)?")
+"""The paths of `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: each leaves the main session it creates for the
+scheduler's worker right after its answer (ADR-2431 decision 9 as amended, `agent_hub.scheduler.core.AFTER_ANSWER`)."""
+
+
+def placed_after_the_answer(response: httpx.Response) -> None:
+    """After the answer of a route that leaves its new main session for the scheduler's worker (`PLACING_ROUTES`):
+    wait until the worker ran (`agent_hub.scheduler.signals.wait`), so the caller reads the placement when the call
+    returned, as `inline_decisions` does for the access worker. The worker runs on its own thread as in production, and
+    its statements count under `signal scheduler`, never under the route. Not while a test holds the worker
+    (`tests/platform/hub/scheduler_hold.SCHEDULER_HELD`). Only these routes: each takes the global audit lock itself,
+    so a test that holds that lock calls neither, and the wait never meets a placement that waits for the test."""
+    from agent_hub.scheduler import signals as scheduler_signals  # noqa: PLC0415 - imported with the app's areas
+
+    request = response.request
+    if request.method == "POST" and PLACING_ROUTES.fullmatch(request.url.path) and not SCHEDULER_HELD.is_set():
+        scheduler_signals.wait()
 
 
 class _Inline:

@@ -21,6 +21,8 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.whiteboards.projection import ENTRY, ORG, TASK, BoardEvent
 
 Connection = psycopg.Connection[Any]
@@ -97,14 +99,19 @@ def asker_hints(connection: Connection, ref: str) -> list[tuple[UUID, dict[str, 
     return [(device, hint_body(TASK, org, wg, task, UUID(ref))) for device, org, wg, task in rows]
 
 
-def undelivered(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
-    """The undelivered pings of the sessions on the device that have not ended, oldest first."""
-    rows = connection.execute(
+def undelivered_read(device_id: UUID) -> Read:
+    """The read of `undelivered`."""
+    return Read(
         "SELECT p.id, p.session_id, p.kind, p.level, p.ref, p.created_at FROM hub.session_ping p"
         " JOIN hub.session s ON s.id = p.session_id WHERE s.device_id = %s AND p.delivered_at IS NULL"
         " AND s.state <> ALL(%s) ORDER BY p.created_at, p.id LIMIT %s",
         (device_id, list(FINAL), STATE_LIMIT),
-    ).fetchall()
+    )
+
+
+def undelivered(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
+    """The undelivered pings of the sessions on the device that have not ended, oldest first."""
+    rows = kept.rows(connection, undelivered_read(device_id))
     return [
         {
             "ping_id": str(ping),

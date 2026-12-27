@@ -24,6 +24,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_runner.contexts import leaving
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.operations import journal as op_journal
 from agent_runner.operations import records as op_records
@@ -270,6 +271,166 @@ def test_an_idle_main_session_is_released_once_and_ends_stopped_with_device_shor
     go(rig, tmp_path, body)
 
 
+@pytest.mark.parametrize("cut", [False, True])
+@pytest.mark.parametrize("why", ["workspace_incomplete", "late", None])
+def test_a_move_never_costs_files_git_does_not_hold(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: bool, why: str | None
+) -> None:
+    """A checkpoint holds no workspace (ADR-072 addendum 2026-12-12). A release and a cut wait for what the session's
+    checkpoint says, beside the reconcile step: the step ends at once and no gate or lock is held meanwhile. Files git
+    does not hold, or no checkpoint in time, answer `busy` and the session stays as it was; a complete checkpoint lets
+    the move go on. One request is asked and answered once."""
+
+    async def body(r: R) -> None:
+        told, asked = asyncio.Event(), []
+
+        async def saved(session: records.LocalSession, *, fresh: bool) -> str | None:
+            asked.append((session.id, fresh))
+            await told.wait()
+            return why
+
+        r.releaser.saved = saved
+        if why == "late":
+            monkeypatch.setattr(release, "SAVE_S", 0.05)
+        prompt = waiting = None
+        if cut:
+            await r.occupy()
+            prompt = await r.turn()
+            waiting = await r.waiting_request()
+        state = (await r.local_session()).state
+        await r.ask(cut=cut, prompt=prompt)
+        await r.ask(cut=cut, prompt=prompt)  # the next step, while the checkpoint is still taken
+        await asyncio.sleep(0)
+        assert asked == [(MAIN, cut)]
+        assert await r.answers() == []
+        assert r.moves.gated == set()
+        assert not r.pk.deliverer.lock(MAIN).locked()
+        if why != "late":
+            told.set()
+        await r.releaser.settle()
+        await r.ask(cut=cut, prompt=prompt)
+        assert len(asked) == 1
+        if why is None:
+            assert await r.answers() == [(MAIN, CUTTING if cut else RELEASING)]
+            assert (await r.local_session()).state in ("stopping", "stopped")
+        else:
+            assert await r.answers() == [(MAIN, BUSY)]
+            assert r.why() == ["checkpoint_due" if why == "late" else why]
+            assert (await r.local_session()).state == state
+            assert r.moves.leaving == {}
+            assert r.moves.gated == set()
+        if waiting is not None:
+            waiting.cancel()
+            with contextlib.suppress(asyncio.CancelledError, OperationFailed):
+                await waiting
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_the_checkpoint_is_looked_at_again_under_the_locks(rig: Rig, tmp_path: Path, cut: bool) -> None:
+    """Review 2 of #2948: a turn that ends between the checkpoint and the locks leaves files no checkpoint knows.
+    `kept` is asked once every lock of the decision is held, without a new checkpoint; what it names keeps the session
+    as it was (`busy`), and the gate of a cut opens again."""
+
+    async def body(r: R) -> None:
+        saves, looks = [], []
+
+        async def saved(session: records.LocalSession, *, fresh: bool) -> str | None:
+            saves.append((session.id, fresh))
+            return None
+
+        async def kept(session: records.LocalSession) -> str | None:
+            looks.append((session.id, r.pk.deliverer.lock(MAIN).locked()))
+            return "checkpoint_due"
+
+        r.releaser.saved, r.releaser.kept = saved, kept
+        prompt = waiting = None
+        if cut:
+            await r.occupy()
+            prompt = await r.turn()
+            waiting = await r.waiting_request()
+        state = (await r.local_session()).state
+        await r.ask(cut=cut, prompt=prompt)
+        await r.releaser.settle()
+        assert (saves, looks) == ([(MAIN, cut)], [(MAIN, True)])
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["checkpoint_due"])
+        assert (await r.local_session()).state == state
+        assert (r.moves.leaving, r.moves.gated) == ({}, set())
+        if waiting is not None:
+            assert not waiting.done()
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
+
+    go(rig, tmp_path, body)
+
+
+@pytest.mark.parametrize("worked", ["before", "under_the_locks", "never"])
+def test_a_subagent_that_worked_here_keeps_its_files_and_the_task(rig: Rig, tmp_path: Path, worked: str) -> None:
+    """Review 2 of #2948: the end of the main session ends its subagents, and no checkpoint holds a subagent's files or
+    conversation. One that worked on this device and has not ended keeps the task (`subagent_files`): before any
+    checkpoint is taken, and also when its turn came and went before the locks. One that never worked, or that ended,
+    keeps nothing."""
+
+    async def body(r: R) -> None:
+        saves = []
+
+        async def works() -> None:
+            await r.sql("UPDATE runner.session SET prompt_turn = 1 WHERE id = %s", CHILD)  # `subagents.session_state`
+
+        async def saved(session: records.LocalSession, *, fresh: bool) -> str | None:
+            saves.append(session.id)
+            if worked == "under_the_locks":
+                await works()
+            return None
+
+        r.releaser.saved = saved
+        await r.child(state="idle")
+        if worked == "before":
+            await works()
+        await r.ask()
+        await r.releaser.settle()
+        assert saves == ([] if worked == "before" else [MAIN])
+        if worked == "never":
+            assert await r.answers() == [(MAIN, RELEASING)]
+            return
+        assert (await r.answers(), r.why()) == ([(MAIN, BUSY)], ["subagent_files"])
+        assert (await r.local_session()).state == "idle"
+        await r.pk.set_state(CHILD, "stopped")
+        await r.ask(at="2026-12-05T10:05:00.000Z")
+        await r.releaser.settle()
+        assert (await r.answers())[-1] == (MAIN, RELEASING)
+
+    go(rig, tmp_path, body)
+
+
+def test_a_failed_look_at_the_checkpoint_answers_nothing_and_the_next_step_decides_again(
+    rig: Rig, tmp_path: Path
+) -> None:
+    """A checkpoint that cannot even be asked for is no answer: the request stays unanswered with a log line, nothing
+    is held, and the next reconcile step decides it again."""
+
+    async def body(r: R) -> None:
+        fails = [OSError("store")]
+
+        async def saved(session: records.LocalSession, *, fresh: bool) -> str | None:
+            if fails:
+                raise fails.pop()
+            return None
+
+        r.releaser.saved = saved
+        await r.ask()
+        await r.releaser.settle()
+        assert (await r.answers(), r.releaser.answered, r.releaser.deciding) == ([], set(), {})
+        assert f"runner.prompts release_failed session_id={MAIN} error=OSError" in r.pk.lines
+        assert not r.pk.deliverer.lock(MAIN).locked()
+        await r.ask()
+        await r.releaser.settle()
+        assert await r.answers() == [(MAIN, RELEASING)]
+
+    go(rig, tmp_path, body)
+
+
 def test_after_releasing_a_prompt_routed_late_and_a_terminal_start_no_turn(
     rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -399,6 +560,30 @@ def test_a_session_that_is_not_free_between_turns_is_busy(rig: Rig, tmp_path: Pa
         assert await r.pk.kit.transitions(MAIN) == []
 
     go(rig, tmp_path, body, state="working" if case == "state" else "idle")
+
+
+def test_an_instruction_the_agent_did_not_take_holds_no_release(rig: Rig, tmp_path: Path) -> None:
+    """The guest took a subagent's instruction and could not hand it over (`instructions.refused`): it waits for nothing
+    any more, so the session is released."""
+
+    async def body(r: R) -> None:
+        await r.child(state="idle")
+        operation_id, now = str(uuid.uuid4()), datetime.now(UTC)
+        async with r.env.pool.connection() as conn:
+            await instructions.add(
+                conn,
+                operation_id=operation_id,
+                child_id=CHILD,
+                parent_id=MAIN,
+                actor_id=None,
+                created_at=now,
+                delivered_at=now,
+            )
+            await instructions.refused(conn, operation_id, now)
+        await r.ask()
+        assert (await r.answers(), r.why()) == ([(MAIN, RELEASING)], [])
+
+    go(rig, tmp_path, body)
 
 
 def test_the_decision_does_not_consume_the_record_of_attaches_the_idle_suspension_reads(
@@ -1957,6 +2142,25 @@ def test_the_releaser_is_built_once_per_daemon_and_the_step_skips_a_state_withou
         assert built is not None
         assert release.releaser_for(r.env.context) is built
         assert (built.deliverer, built.turns, built.workvms, built.calls) == (r.pk.deliverer, None, r.vms, r.calls)
+        # what a move would lose is asked of the checkpoints, before and under the locks
+        asked: list[tuple[Any, ...]] = []
+
+        async def holds(context: Any, session: Any, *, fresh: bool) -> str:
+            asked.append((context, session, fresh))
+            return "workspace_incomplete"
+
+        async def kept(context: Any, session: Any) -> str:
+            asked.append((context, session))
+            return "checkpoint_due"
+
+        monkeypatch.setattr(leaving, "holds", holds)
+        monkeypatch.setattr(leaving, "kept", kept)
+        local = await r.local_session()
+        assert built.saved is not None
+        assert built.kept is not None
+        assert await built.saved(local, fresh=True) == "workspace_incomplete"
+        assert await built.kept(local) == "checkpoint_due"
+        assert asked == [(r.env.context, local, True), (r.env.context, local)]
         await step.release_step(SimpleNamespace(desired=None, context=r.env.context))  # type: ignore[arg-type]
         await step.release_step(
             SimpleNamespace(desired={"capacity_move": {"api": 1}, "sessions": []}, context=r.env.context)  # type: ignore[arg-type]

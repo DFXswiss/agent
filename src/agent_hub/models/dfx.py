@@ -50,6 +50,8 @@ from agent_hub.billing import credit, prices
 from agent_hub.billing.outbox import book
 from agent_hub.crypto.encoding import b64u_encode, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device import row as device_row
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
@@ -79,7 +81,13 @@ _REQUEST = (
 def issuer(connection: Connection, now: datetime, window: int) -> UUID | None:
     """The elected issuer (module docstring), None without one; never a device whose runner is below the minimum runner
     version (KONZEPT E-89)."""
-    row = connection.execute(
+    row = next(iter(kept.rows(connection, issuer_read(now, window))), None)
+    return None if row is None else UUID(str(row[0]))
+
+
+def issuer_read(now: datetime, window: int) -> kept.Read:
+    """The read of `issuer`."""
+    return kept.Read(
         "SELECT d.id FROM hub.dfx_issuer i JOIN hub.device d ON d.id = i.device_id AND d.kind = 'platform'"
         f" AND d.state = 'active' AND {runner_version.meets_sql('d')}"
         " JOIN hub.principal p ON p.id = d.id AND p.disabled_at IS NULL"
@@ -87,8 +95,7 @@ def issuer(connection: Connection, now: datetime, window: int) -> UUID | None:
         " AND dp.last_heartbeat_at > %s"
         " ORDER BY d.id::text LIMIT 1",
         (now - timedelta(seconds=window),),
-    ).fetchone()
-    return None if row is None else UUID(str(row[0]))
+    )
 
 
 @dataclass(frozen=True)
@@ -197,13 +204,18 @@ def issuer_state(connection: Connection, now: datetime, cap: Decimal) -> dict[st
     return {"requests": requests, "keys": listed}
 
 
-def held(connection: Connection, device: UUID) -> list[dict[str, str]]:
-    """`dfx_key_held` of an org device: the envelope of each of its live keys."""
-    rows = connection.execute(
+def held_read(device: UUID) -> Read:
+    """The read of `held`."""
+    return Read(
         "SELECT org_id, key_ref, envelope, issuer_device_id FROM hub.dfx_key WHERE device_id = %s"
         " AND envelope IS NOT NULL AND revoked_at IS NULL ORDER BY org_id",
         (device,),
-    ).fetchall()
+    )
+
+
+def held(connection: Connection, device: UUID) -> list[dict[str, str]]:
+    """`dfx_key_held` of an org device: the envelope of each of its live keys."""
+    rows = kept.rows(connection, held_read(device))
     return [
         {"org_id": str(org), "key_ref": key_ref, "envelope": envelope, "issuer_device_id": str(issuer_device)}
         for org, key_ref, envelope, issuer_device in rows
@@ -272,7 +284,7 @@ def _allocate(connection: Connection, org: UUID, device: UUID, delta: int) -> li
         for session, cost in connection.execute(
             "SELECT c.session_id, c.cost_micro_usd FROM hub.dfx_key_cost c JOIN hub.session s ON s.id = c.session_id"
             " WHERE c.org_id = %s AND c.device_id = %s AND c.cost_micro_usd > 0 ORDER BY c.session_id"
-            " FOR NO KEY UPDATE",
+            " FOR NO KEY UPDATE OF c",  # the cost rows only: the join reads the sessions without a lock
             (org, device),
         ).fetchall()
     ]

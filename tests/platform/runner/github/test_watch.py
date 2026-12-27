@@ -32,7 +32,7 @@ from agent_runner.sync.http import HubTransportError
 
 from ..operations.kit import TASK, WG
 from .conftest import REPO
-from .run10_kit import R10, run10
+from .run10_kit import R10, no_git, run10
 from .test_merge_base import APP, advance, repo, world
 from .watch_kit import SIGNED, Deliverer, guest, opened, state
 
@@ -918,13 +918,13 @@ def test_the_daemon_tick_runs_the_watch(monkeypatch: pytest.MonkeyPatch) -> None
 
 RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")
 KEPT = (
-    "EN:\nThe feature.\n\n## Production impact\n\n- Running processes: the feature runs.\n"
+    "EN:\nThe feature.\n\nDE:\nDas Feature.\n\n## Production impact\n\n- Running processes: the feature runs.\n"
     "- Customers and partners: none - nobody sees a change.\n- Data changes: none - no row changes.\n"
     "- Deploy concerns: none - any order works.\n- Who has to act after the merge: nobody - no manual step.\n\n"
     "## Depends on\n\n- Companion PRs: none - it ships alone.\n"
     "- PRs touching the same files or functions: none - no other open change.\n- Merge order: any.\n"
 )
-PROSE = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+PROSE = "EN:\nThe feature.\n\nDE:\nDas Feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
 """#1184's form: both headings, prose instead of the lines of the template (ADR-702 second amendment)."""
 
 
@@ -949,7 +949,7 @@ def test_a_pull_request_text_edited_outside_the_platform_is_marked_and_told(
         assert hub.reports[-1]["text"] == []
         assert files.prompts == []
         # a person removes the sections on GitHub
-        pull.body = "EN:\nThe feature."
+        pull.body = "EN:\nThe feature.\n\nDE:\nDas Feature."
         await watch.run_once(deliverer)
         assert hub.reports[-1]["text"] == ["section_missing"]
         [(to, _id, text, line)] = files.prompts
@@ -957,6 +957,7 @@ def test_a_pull_request_text_edited_outside_the_platform_is_marked_and_told(
         assert "pull request octo-org/hello#1 breaks the binding rule" in text
         assert "comment_rules=section_missing" in text
         assert "github.update_pull_request" in text
+        assert text.endswith(f"until then {watch.TEXT_HELD}.")
         # marked again, told once per text
         await watch.run_once(deliverer)
         assert hub.reports[-1]["text"] == ["section_missing"]
@@ -977,6 +978,14 @@ def test_a_pull_request_text_edited_outside_the_platform_is_marked_and_told(
         await watch.run_once(deliverer)
         assert hub.reports[-1]["text"] == []
         assert len(files.prompts) == 3
+        # only the German block is missing: told once, and the notice names Ready, not the merge (2026-12-26)
+        pull.body = KEPT.replace("DE:\nDas Feature.\n\n", "")
+        await watch.run_once(deliverer)
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == ["summary_missing"]
+        assert len(files.prompts) == 4
+        assert "**DE:** <the same in German>" in files.prompts[-1][2]
+        assert files.prompts[-1][2].endswith(f"until then {watch.TEXT_NOT_READY}.")
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -1054,9 +1063,10 @@ def test_a_rule_changed_on_the_base_is_applied_in_the_next_round(
 @pytest.mark.parametrize(
     "unread",
     [
-        # the base branch's tip: no batch answer (GraphQL fails), and its REST read answers 502
+        # the base branch's tip: no batch answer (GraphQL fails), and its reads over Git and REST answer 502
         (
             {"route": "POST /graphql", "kind": "error", "status": 502, "times": 100},
+            {"route": "POST /{owner}/{repo}.git/git-upload-pack", "kind": "error", "status": 502, "times": 100},
             {"route": "GET /repos/{owner}/{repo}/git/ref/{ref}", "kind": "error", "status": 502, "times": 100},
         ),
         # the rule: the repository's CONTRIBUTING.md answers 503
@@ -1077,6 +1087,8 @@ def test_a_text_that_cannot_be_judged_is_not_reported_and_not_told(
     judge the text: its report item carries no `text` (the hub keeps the codes it stored) and no notice is handed for
     the new text. The base moves first, so its rule is read again (it is read once per base and tip,
     `watch._rule_of`)."""
+    if "contents" in unread[-1]["route"]:  # GitHub serves the file neither way
+        no_git(monkeypatch)
     github = start_github(world=world())
     advance(github, "main", {"CONTRIBUTING.md": RULES})
     hub = Hub()
@@ -1193,6 +1205,7 @@ def test_a_base_that_moves_without_changing_the_rule_reads_the_rule_once_and_tel
     """Review 2 of #1156: commits on the base that leave the rule alone neither tell a text again (once per text and
     verdict) nor cost a read per pull request: the rule is read once per base and tip for all its pull requests, and
     no pull request's changed files are read again (ADR-809 section 3); the reports keep the codes."""
+    no_git(monkeypatch)  # the way over REST, which names each file it reads
     found = world()
     found["repositories"][0]["pulls"].append(
         {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
@@ -1221,11 +1234,11 @@ def test_a_base_that_moves_without_changing_the_rule_reads_the_rule_once_and_tel
             paths = github.paths()[seen:]
             assert [report["text"] for report in hub.reports[-2:]] == [codes, codes]
             assert len(files.prompts) == 2  # nothing told again
-            contents = [path for path in paths if "/contents/" in path]
+            contents = [path for path in paths if "/contents" in path]
             assert sorted(contents) == [
-                f"GET /repos/{REPO}/contents/.github",
+                f"GET /repos/{REPO}/contents",
                 f"GET /repos/{REPO}/contents/CONTRIBUTING.md",
-            ]  # the rule: one read for the base, shared by both pull requests (the listing of `.github` first)
+            ]  # the rule: one read for the base, shared by both pull requests (the listing without `.github` first)
             assert not [path for path in paths if path.endswith("/files")]  # no pull request's files
         await watch.run_once(deliverer)  # the base did not move: not even the rule is read
         assert len(files.prompts) == 2

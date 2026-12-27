@@ -14,6 +14,8 @@ import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { STATES } from '../../src/core/repos/openAll';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
+import { readOn } from './reach';
 
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 const TASK = '0190f000-0000-7000-8000-0000000000a1';
@@ -139,7 +141,7 @@ describe('every open pull request on the one page', () => {
     const t = await taskWorld();
     switches(t);
     scene(t);
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     const section = await screen.findByTestId('pulls.every');
     expect(screen.getByTestId('pulls.every.title')).toHaveTextContent('Every open pull request');
     const feature = within(section).getByTestId('pulls.every.feature');
@@ -182,24 +184,32 @@ describe('every open pull request on the one page', () => {
     expect(within(release).getByTestId('pulls.every.release.total')).toHaveTextContent('1 open');
     expect(within(release).getByTestId('pulls.every.next')).toHaveTextContent('A person merges');
     expect(release).toHaveTextContent('Release into staging');
+    // each way the hub takes for a release (`RELEASE_HEADS` of src/agent_hub/pulls/derive.py), also past staging
+    expect(explained('pulls.every.release.info', release)).toBe(
+      'A release pull request carries develop to staging, staging to main, or develop directly to main. ' +
+        'A person merges it.',
+    );
+    expect(screen.queryByTestId('pulls.every.feature.info')).toBeNull();
     expect(feature.compareDocumentPosition(release) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // the workgroup's linked list with its actions stays below, under its own title
     const linked = screen.getByTestId('pulls.all');
     expect(section.compareDocumentPosition(linked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(linked).getByTestId('pulls.all.title')).toHaveTextContent('Linked to tasks of');
-    expect(within(linked).getByTestId('pulls.every.linked.intro')).toHaveTextContent('with their actions');
+    expect(explained('pulls.all.info', linked)).toContain('Only the pull requests linked to a task of this workgroup');
   });
 
   it('sends the filters, the order and the chosen person to the hub and keeps them in the address', async () => {
     const t = await taskWorld();
     switches(t);
     const served = scene(t);
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     await screen.findByTestId('pulls.every');
     await waitFor(() => expect(reads(served).length).toBeGreaterThan(0));
     expect(reads(served)[0]!.toString()).toBe('');
     // the filter "Task" offers "No task" while no person is chosen
-    await act(() => router.navigate(`/o/${t.org}/pulls?ostate=red&oage=week&orepo=example-org%2Flib&otask=none`));
+    await act(() =>
+      router.navigate(`/o/${t.org}/pulls?person=all&ostate=red&oage=week&orepo=example-org%2Flib&otask=none`),
+    );
     await waitFor(() =>
       expect(reads(served).at(-1)!.toString()).toBe('repo=example-org%2Flib&state=red&age=week&person=none'),
     );
@@ -216,9 +226,9 @@ describe('every open pull request on the one page', () => {
     await act(() => router.navigate(`/o/${t.org}/pulls?person=${OTHER}&otask=none`));
     await waitFor(() => expect(reads(served).at(-1)!.get('person')).toBe(OTHER));
     // "Reset" clears the list's filters and order
-    await act(() => router.navigate(`/o/${t.org}/pulls?ostate=red&osort=oldest`));
+    await act(() => router.navigate(`/o/${t.org}/pulls?person=all&ostate=red&osort=oldest`));
     fireEvent.click(within(screen.getByTestId('pulls.every')).getByTestId('pulls.every.filter.reset'));
-    await waitFor(() => expect(router.state.location.search).toBe(''));
+    await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
   });
 
   it('loads further pages on request, all of them with "Load all", and says when it shows a part', async () => {
@@ -230,13 +240,13 @@ describe('every open pull request on the one page', () => {
       const page = after === null ? 1 : Number(after.slice(-4)) + 1;
       return { total: 100, uncounted: 0, pulls: [row(page)], more: true, next: id(page) };
     });
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     const feature = await screen.findByTestId('pulls.every.feature');
     await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1));
     expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('100 open');
     // the empty release list says so
     expect(await screen.findByTestId('pulls.every.release.empty')).toHaveTextContent('No open release pull request');
-    fireEvent.click(within(feature).getByTestId('pulls.every.feature.rows.load-more'));
+    readOn('pulls.every.feature.rows', feature);
     await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
     expect(reads(served).at(-1)!.get('after')).toBe(id(1));
     fireEvent.click(within(feature).getByTestId('pulls.every.feature.all'));
@@ -245,6 +255,33 @@ describe('every open pull request on the one page', () => {
     });
     expect(within(feature).getByTestId('pulls.every.feature.capped')).toHaveTextContent(`first ${MAX_PAGES}`);
     expect(within(feature).queryByTestId('pulls.every.feature.all')).toBeNull();
+    // the hub has more: no control reads on, and the rows are not announced as the whole list
+    expect(within(feature).queryByTestId('pulls.every.feature.rows.older')).toBeNull();
+    expect(feature.querySelector('[aria-setsize]')).toHaveAttribute('aria-setsize', '-1');
+  });
+
+  it('keeps the rows when a further page fails, and reads it again with "Try again"', async () => {
+    const t = await taskWorld();
+    switches(t);
+    let fail = true;
+    serve(t, (query) => {
+      if (query.get('kind') === 'release') return { total: 0, uncounted: 0, pulls: [], more: false, next: null };
+      if (query.get('after') === null) return { total: 2, uncounted: 0, pulls: [row(1)], more: true, next: id(1) };
+      if (fail) throw new Error('down');
+      return { total: 2, uncounted: 0, pulls: [row(2)], more: false, next: null };
+    });
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1));
+    readOn('pulls.every.feature.rows', feature);
+    const retry = await within(feature).findByTestId('pulls.every.feature.rows.retry');
+    expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1);
+    expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('2 open');
+    expect(within(feature).queryByTestId('pulls.every.feature.failed')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
+    expect(within(feature).queryByTestId('pulls.every.feature.rows.retry')).toBeNull();
   });
 
   it('renders at most ONE_PAGE_MAX_ROWS rows of a list, below the window of a table (KOR-35)', async () => {
@@ -262,7 +299,7 @@ describe('every open pull request on the one page', () => {
             next: null,
           },
     );
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     const feature = await screen.findByTestId('pulls.every.feature');
     const shown = () => within(feature).getAllByTestId('pulls.every.row');
     await waitFor(() => expect(shown().length).toBeGreaterThan(0));
@@ -271,7 +308,7 @@ describe('every open pull request on the one page', () => {
     expect(ONE_PAGE_MAX_ROWS).toBe(50);
     let moves = 0;
     while (within(feature).queryByTestId('pulls.every.feature.rows.older') !== null && moves < 10) {
-      fireEvent.click(within(feature).getByTestId('pulls.every.feature.rows.older'));
+      readOn('pulls.every.feature.rows', feature);
       moves += 1;
       expect(shown().length).toBeLessThanOrEqual(ONE_PAGE_MAX_ROWS);
     }
@@ -295,7 +332,7 @@ describe('every open pull request on the one page', () => {
         ? { total: 0, uncounted: 0, pulls: [], more: false, next: null }
         : { total: 1, uncounted: 0, pulls: [row(1)], more: false, next: null };
     });
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     const feature = await screen.findByTestId('pulls.every.feature');
     expect(await within(feature).findByTestId('pulls.every.feature.failed')).toBeInTheDocument();
     fail = false;
@@ -322,7 +359,7 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () => 
     const t = await taskWorld();
     aged(t);
     const served = scene(t);
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?age=3d&oage=week`);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=3d&oage=week`);
     const section = await screen.findByTestId('pulls.every');
     // the page's age goes to the hub, the list's own `oage` of an old link counts for nothing
     await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe('age=3d'));
@@ -345,7 +382,7 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () => 
     const t = await taskWorld();
     aged(t);
     const served = scene(t);
-    mount(t, ROUTES, `/o/${t.org}/pulls?age=stale`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=stale`);
     await screen.findByTestId('pulls.every');
     await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe('age=24h'));
   });

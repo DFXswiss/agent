@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from agent_hub.db.migrate import load_migrations
-from agent_hub.ghmirror import checks, ci, cli, facts, projector, rebuild, store, totals
+from agent_hub.ghmirror import checks, checkstore, ci, cli, facts, projector, rebuild, store, totals
 from agent_hub.pulls import derive
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import APP_HOOK, INSTALLATION, MARKER, Connection, Sent, one, stored
@@ -117,11 +117,13 @@ def workflow_run(
     run_id: int = 900,
     path: str = ".github/workflows/ci.yml",
     suite: int | None = None,
+    branch: str | None = None,
 ) -> dict[str, Any]:
     return {
         "action": action,
         "workflow_run": {
             "id": run_id,
+            "head_branch": branch,
             "run_attempt": attempt,
             "path": path,
             "event": "pull_request",
@@ -167,7 +169,8 @@ MIRROR = {
     "gh_status": "SELECT id, repository_id, sha, context, state, creator_login, as_of, source FROM hub.gh_status"
     " ORDER BY id",
     "gh_workflow_run": "SELECT id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status, conclusion,"
-    " linked_numbers, created_at, fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id, attempt",
+    " linked_numbers, created_at, event, head_branch, head_repository_id, linked_head_sha, linked_base_sha,"
+    " fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id, attempt",
     "open_reasons": "SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason"
     " WHERE closed_at IS NULL ORDER BY kind, object_id, cause",
 }
@@ -236,6 +239,18 @@ OWNED = {
 
 def owned(writer: Connection, owner: str = OWNER) -> dict[str, list[str]]:
     return {table: [row[0] for row in writer.execute(query, (owner,)).fetchall()] for table, query in OWNED.items()}
+
+
+def test_a_workflow_run_keeps_the_event_that_started_it_outside_its_digest(writer: Connection) -> None:
+    """ADR-2915: the event decides no tie, so a row mirrored before it was kept is no other fact."""
+    flow = workflow_run(1, "completed", 2, conclusion="success")
+    rows = []
+    for event in ("workflow_dispatch", "pull_request", 7):
+        with writer.transaction(force_rollback=True):
+            deliver(writer, [Sent("workflow_run", {**flow, "workflow_run": {**flow["workflow_run"], "event": event}})])
+            rows.append(writer.execute("SELECT event, fact_digest FROM hub.gh_workflow_run").fetchone())
+    assert [row[0] for row in rows if row is not None] == ["workflow_dispatch", "pull_request", None]
+    assert len({bytes(row[1]) for row in rows if row is not None}) == 1
 
 
 def test_another_owner_s_hook_changes_no_check_of_the_owner(writer: Connection) -> None:
@@ -437,6 +452,36 @@ def test_a_re_run_keeps_each_attempt_and_its_actions_runs_count(writer: Connecti
         assert [(item.attempt, item.conclusion) for item in found.workflow_runs] == [(2, "success")]
 
 
+def test_a_run_keeps_its_branch_with_the_repository_the_branch_lies_in(writer: Connection) -> None:
+    """A fork's `develop` is told from the repository's own by its repository, None when GitHub names none any more, and
+    the branch is no part of the digest: a row written before the hub kept it stays the same fact."""
+    gone = workflow_run(1, "requested", 1, run_id=902, branch="develop")
+    gone["workflow_run"]["head_repository"] = None
+    deliver(
+        writer,
+        [
+            Sent("workflow_run", workflow_run(1, "requested", 1, run_id=900, branch="develop")),
+            Sent("workflow_run", workflow_run(1, "requested", 1, run_id=901, branch="develop", fork=True)),
+            Sent("workflow_run", gone),
+            Sent("workflow_run", workflow_run(1, "requested", 1, run_id=903, branch="b" * 256)),
+            Sent("workflow_run", workflow_run(1, "requested", 1, run_id=904)),
+        ],
+    )
+    rows = writer.execute("SELECT id, head_branch, head_repository_id FROM hub.gh_workflow_run ORDER BY id").fetchall()
+    assert rows == [
+        (900, "develop", REPO_ID),
+        (901, "develop", 8),
+        (902, "develop", None),
+        (903, None, REPO_ID),
+        (904, None, REPO_ID),
+    ]
+    named, unnamed = (
+        checks._workflow_run(workflow_run(1, "requested", 1, branch=branch), REPO_ID) for branch in ("a", None)
+    )
+    assert named != unnamed
+    assert checkstore.fact_digest(named) == checkstore.fact_digest(unnamed)
+
+
 def test_a_fork_s_check_names_no_pull_request_and_is_read_by_its_head(writer: Connection) -> None:
     with writer.transaction(force_rollback=True):
         deliver(writer, [Sent("check_run", run(5, "completed", 3, conclusion="success", sha=FORK_HEAD, pulls=()))])
@@ -571,6 +616,18 @@ def test_a_failing_or_pending_head_is_never_green(writer: Connection) -> None:
         deliver(writer, [Sent("check_run", run(2, "completed", 5, conclusion="success"))])  # a re-run of lint
         found = head(writer)
         assert (found.state, found.counts) == ("pending", {"success": 1, "pending": 1})
+
+
+def test_the_hub_s_entry_of_the_light_checks_never_counts(writer: Connection) -> None:
+    """ADR-2915: a head with only `agent/light-checks` has no check, and beside a run the run alone decides."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("status", status(70, "failure", 9, context="agent/light-checks"))])
+        found = head(writer)
+        assert (found.state, found.reasons, found.as_of) == ("unknown", ("not_held",), None)
+        deliver(writer, [Sent("check_run", run(1, "completed", 3, conclusion="success"))])
+        found = head(writer)
+        assert (found.state, found.counts) == ("success", {"success": 1})
+        assert [item.context for item in found.statuses] == ["agent/light-checks"]
 
 
 @pytest.mark.parametrize("case", ["not_held", "switch_off", "unsettled", "projector_behind", "rebuilding"])

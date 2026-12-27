@@ -521,7 +521,7 @@ def _jwt(claims: Json) -> str:
     return f"{part({'alg': 'RS256'})}.{part(claims)}.c2ln"
 
 
-@pytest.mark.parametrize("case", ["address", "no_address", "not_logged_in", "author", "epoch"])
+@pytest.mark.parametrize("case", ["address", "no_address", "kept", "logged_out", "not_logged_in", "author", "epoch"])
 def test_the_organizations_program_login_is_opened_and_titled_in_the_list(account: Account, case: str) -> None:
     # finding 7 of the second review of #2312: the same opener, token reader and naming as every other row; `bob` is a
     # member who reads no credential key of the organization
@@ -529,6 +529,8 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
     bodies = {
         "address": {"token": _jwt({"email": "org-gpt@example.com"}), "kind": "oauth_login"},
         "no_address": {"token": "pasted-token", "kind": "oauth_login"},
+        "kept": {"token": "pasted-token", "email": "kept@example.com"},
+        "logged_out": {"relogin": "logged_out", "email": "kept@example.com"},
         "not_logged_in": {"kind": "oauth_login"},
     }
     plain = body_json(bodies[case]) if case in bodies else None
@@ -547,6 +549,14 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
         expected.update(status="logged_in", title="org-gpt@example.com", email="org-gpt@example.com")
     elif case == "no_address":
         expected.update(status="logged_in", **subaddresses.missing("program", rid))
+    elif case in ("kept", "logged_out"):
+        # Review 2 of #2748: the stored address of an undecodable token names its reason, a logged-out login none
+        expected.update(title="kept@example.com", email="kept@example.com")
+        expected.update(
+            {"status": "logged_in", "address_fallback": "token_unreadable"}
+            if case == "kept"
+            else {"status": "not_logged_in"}
+        )
     elif case == "not_logged_in":
         expected.update(status="not_logged_in", **subaddresses.missing("program", rid))
     else:
@@ -588,6 +598,25 @@ def test_a_rotation_of_more_records_uploads_them_in_parts(account: Account, monk
     sent = [path.removeprefix(base) for method, path in account.hub.calls if method == "POST" and path.startswith(base)]
     rotation = account.hub.parts[0][0]
     assert sent == [f"rotations/{rotation}/records"] * 3 + [f"rotations/{rotation}/finish"]
+    assert all(account.hub.records[rid]["header"]["epoch"] == 2 for rid in ids)
+
+
+@pytest.mark.parametrize("room", [0, -1], ids=["exactly_the_bound", "one_character_more"])
+def test_a_rotation_with_much_ciphertext_uploads_it_in_parts(
+    account: Account, monkeypatch: pytest.MonkeyPatch, room: int
+) -> None:
+    """Few records whose ciphertext together passes `PART_BYTES` go in parts as well: the hub takes no more of it in one
+    request. Exactly the bound still goes in one."""
+    ids = [account.own(f"{n}@example.com") for n in range(3)]
+    args = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
+    orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
+    total = sum(len(account.hub.records[rid]["ct"]) for rid in ids)  # as long again under the next key
+    monkeypatch.setattr(orgsubs, "PART_BYTES", total + room)
+    account.hub.calls.clear()
+    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 3}
+    assert [len(part) for _rotation, part in account.hub.parts] == ([2, 1] if room else [])
+    rotated = [path for method, path in account.hub.calls if method == "POST" and path.endswith("/credentials/rotate")]
+    assert len(rotated) == (0 if room else 1)
     assert all(account.hub.records[rid]["header"]["epoch"] == 2 for rid in ids)
 
 

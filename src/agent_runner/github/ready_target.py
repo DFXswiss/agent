@@ -136,6 +136,11 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         "The line Merge order of the pull request's text names an earlier pull request that is still open, so it stays"
         " a draft; it is free once the earlier one is merged or closed, or the text no longer names it."
     ),
+    "summary_missing": (
+        "The pull request text lacks the English or the German summary block, or breaks another rule its repository"
+        " states for the text (CONTRIBUTING.md): correct it with github.update_pull_request, then ask again; it is no"
+        " review finding."
+    ),
     "review_unreadable": (
         "The approval policy did not load when the hub read this head, so the model Review 2 must name is not decided;"
         " the pull request stays a draft until the hub reads it again."
@@ -148,7 +153,7 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     ),
     "hub_writer_unavailable": (
         "The hub cannot write to this organization's repositories now (no pull request writer is registered for it),"
-        " so it marks nothing ready; ask a person with human.question and the reason missing_access."
+        " so it marks nothing ready; record an open step with person.request and the reason missing_access."
     ),
     "guard_sets_ready": (
         "The repository's trusted .github/pr-guard.json lets its A38 guard set Ready, so the hub marks nothing ready;"

@@ -314,7 +314,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs); the session checks out a repository through the platform, requests a work VM without a size, runs the failing tests as root, fixes the code, runs them green and opens a draft pull request.
     A follow-up prompt starts a web service in the same VM, reads its page with the VM's browser and requests a work VM of 4 cores, which is offered nowhere (a work VM has exactly 1 core, KONZEPT E-97, ADR-2054); the task is closed.
-  - Asserted outcomes: The work VM has 1 core and 2048 MiB and no size name, cloned on demand (its start time recorded); `workvm.run` items in the chat with exit codes 1 then 0; draft PR #1 on the double; the page text in the answer; one VM per task.
+  - Asserted outcomes: The work VM has 1 core and 2048 MiB and no size name, cloned on demand (its start time recorded); no `workvm.run` or `workvm.state` event is stored (ADR-3022); draft PR #1 on the double; the page text in the answer; one VM per task.
     The request of 4 cores is refused with `vm_size_invalid` and the sentence `work_vm.message` of the catalogue, and the answer names that refusal.
     After closing the task the VM row is `deleted` with `task_closed` and 1 core (KOR-43: the device state names the task closed and the runner deletes its VMs before its sessions stop); no plaintext at the hub.
     Deviation from the egress rule: connections of a work VM's host agent are recorded, not refused (a work VM has internet by design, ADR-059); the scenario itself needs none.
@@ -377,7 +377,8 @@ and the agent tool.
 - ID: E2E-58
   - Name: Situation view (KOR-39, ADR-076)
   - Topology: T1
-  - Steps (summary): A session asks a person with `human.question` and ends its turn → entry under "Needs your decision" with the question opened in the browser, one `task.attention` notification, the answer from the situation view continues the same session; an approval asked with `human.approval` → "Approve" in the situation view sends exactly `Approved.` and the session goes on;
+  - Steps (summary): A session tries `human.question` and is refused (ADR-2911), then records an open step with `person.request` for the task owner and ends its turn → the step stands under the open steps of Home with its title opened in the browser, one `task.attention` notification;
+    the person closes the step → it leaves Home and the platform wakes the same session, which finishes;
     a main agent whose subagent still works → "Running" with "Helpers are working" and the subagent in the tree; plaintext scan
 - ID: E2E-59
   - Name: GitHub with every repository (rule E-29, KOR-65, ADR-077)
@@ -419,7 +420,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of two); the session runs one command in its work VM (implicit start), runs the tests with `test.run` (red, printing more than 1 MiB), fixes the code, runs them again (green) and opens a draft pull request; the user sees the red run's card; the task is closed
   - Asserted outcomes: Operation results `failed` (exit code 1, a log reference over 1 MiB, kept nowhere) then `passed` (exit code 0), each in its own run VM deleted with `run_ended` right after its run; the hub holds no object of kind `log` or `workspace` of the task (ADR-080 and ADR-631, addenda of 2026-12-12); `test.run` events and chat cards for both runs;
-    the red card says "Full log not kept by the hub" without a viewer; the implicit start wrote `starting` before `created`;
+    the red card says "Full log not kept by the hub" without a viewer; the work VM started implicitly by the runner's record, and no `workvm.state` event is stored (ADR-3022);
     after closing the task the work VM is `deleted` with `task_closed`; run VM start times in the artefacts; no plaintext at the hub.
     Duplicates during a run, a restart in the middle of a run, the time limit, credit used up and the runtime charges of work and run VMs are covered by the runner's tests with real PostgreSQL
 - ID: E2E-63
@@ -444,7 +445,7 @@ and the agent tool.
   - Steps (summary): A task opens a pull request through the platform operations (checkout, branch, file, commit, push, `github.create_pull_request`) beside a foreign pull request seeded in the GitHub double; the base advances with a change conflicting with both (`POST /_double/commits`), the double keeps the first `mergeable` reads unknown; "Fix conflicts" in the task's "Pull requests" tab;
     the session calls `github.merge_base`, `github.commit` with `merge: true` while the markers are left, reads the file, writes it resolved, commits with `merge: true` and pushes; the foreign pull request is linked by pasting its address in the workgroup's "Pull requests" view;
     the paired agent runs `pr list --task --fresh`, `pr show`, `pr link` and `pr fix-conflicts` for it, which the same session resolves the same way after checking the foreign branch out
-  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v2 without its reason line (ADR-1088 section 9) and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
+  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v3 without its reason line (ADR-1088 section 9) and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
     the branch points to a merge commit with the parents old head and base tip (git ID of the stored object), updated without force; the pull requests stay open and nothing merges them; "Conflicts fixed, branch updated" with the merge commit, then "no conflict";
     the tool lists both pull requests with origin and state, the existing link answers `created: false`, `pr fix-conflicts` sends the same instruction and the foreign branch gets its merge commit; the hub holds two links (device, person) with sealed bodies of fixed length; zero-knowledge scan green
 - ID: E2E-67
@@ -647,7 +648,7 @@ read of foreign data, no egress, attempt journaled.
   - Content: Contracts version computed by `scripts/contracts_version.py` equal in both checkouts (pre-check of every E2E run)
 - ID: CON-05
   - Content: Stored forms (03-api.md §10, owner decision of 2026-12-12): every event and row of the hub that an operation, a run or the laptop bridge writes carries no file contents - `tests/platform/runner/operations/test_contentfree.py` (each type's stored form of the ops fixtures is a valid `stored_result` without content, and an answer from it fits the session's result contract),
-    the producers' tests (`operation.params`/`operation.result` of the pipeline, `test.run`, `workvm.run` of a work VM and a Mac), `tests/platform/hub/hostbridge` (no row or audit holds the relayed parameters or answer) and the fixtures of `contracts/fixtures/events/operation.{params,result}`
+    the producers' tests (`operation.params`/`operation.result` of the pipeline, `test.run`), `tests/platform/hub/hostbridge` (no row or audit holds the relayed parameters or answer) and the fixtures of `contracts/fixtures/events/operation.{params,result}`
 - ID: MIG-01..MIG-nn
   - Content: One per migration file (hub and runner): applies on the previous schema with fixtures; checksum mismatch refused; `unchanged` on re-run
 
@@ -936,7 +937,7 @@ Every other spec runs in `ci` only.
 - Command: `make platform-test-affected [SINCE=<rev>]` (agent)
   - Where: any work device
   - Content: the tests the change since `SINCE` (default `HEAD^1`, the branch before a merge commit) touches, plus the top-level tests (`scripts/affected_tests.py`), and `make platform-web-check` (`npm run build:check`: the release checks of the web build with the first-load budget) when `web/` differs from `SINCE` or from where the branch left `WEB_BASE` (default `origin/develop`;
-    a revision git cannot resolve runs it as well); which of them run, and how, says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) (HOT-43)
+    a revision git cannot resolve runs it as well); which of them run, and how, says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) (HOT-43)
 - Command: `make platform-ci-linux` (agent)
   - Where: runner device
   - Content: Linux-only guest tests inside the `guest-ci` VM, coverage copied back and combined; the web build of the runner device (macOS) compared with the one of the VM below another directory: equal build hash or red (06-web.md §10.3, HOT-18)
@@ -1032,7 +1033,7 @@ starts only the jobs that decide something about it: `platform-static`, which th
 `platform-pr-check`, two parts on runners of their own and the required job `check` after them, which runs no test and is green only when every part is green.
 Its part `platform tests` runs the fast consistency tests of `tests/platform/light-consistency.json`, and its part `web checks and release build`, when the change touches what the release build reads, also the release build checks of the web client (`npm run build:check`, the check of `make platform-web-check`).
 For a feature PR that changes what they read, `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`); for any other it runs only the Python checks of the E2E harness ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
-A release branch push runs only light checks ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)): `platform-static` runs the Python lint and types alone, `platform-pr-check` the JSON, Markdown and platform consistency checks; the web release build checks run there only on a dispatch and in the merge queue.
+A release branch push runs only light checks ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)): `platform-pr-check` the JSON and Markdown checks, the Python lint and types and the platform consistency checks; the web release build checks run there only on a dispatch and in the merge queue.
 The jobs `web`, `vitest` and `e2e static` of `platform-web.yml` run those commands as well, and the release into `main` needs their fresh results ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 The check of the launcher (`make launcher-check`) runs in no automatic job, so a broken launcher is no longer seen on a pull request: the job `e2e static` runs it, started by hand, and the row of its run in `docs/platform/test-results.csv` documents the last result.
 The four pytest workers take whole files in descending order of measured cost from `tests/platform/shard_seconds/` so the slow repository scans can start early.
@@ -1083,13 +1084,19 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The one guard of `tests/platform/launcher` that reads its build is skipped in the platform tests (`LAUNCHER_CHECK=skipped`, `tests/platform/launcher/source.py`), since no light job builds the launcher.
     A dispatch on `staging` runs what the push run of `staging` runs, the platform consistency tests alone: the release gate counts it as the `check` of that head and requires the fresh results of the jobs of `platform-web.yml`.
     A dispatch on `develop` or `main` runs every part.
-    Each part says its time last and warns when it took more than 7 minutes, and `check` warns when the jobs of its run took more than the run's share of the budget (360 s for a dispatch, 360 s for a push); the part `web` prints the output of each of its two checks in a group of its own and fails unless both passed.
+    Each part says its time last and warns when it took more than 7 minutes; the part `web` prints the output of each of its two checks in a group of its own and fails unless both passed.
+    `platform` also runs the static checks of `platform-static.yml` with its one setup, on every event, after its install of the platform, platform-test and login extras and before the platform consistency tests ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+    On a dispatch it posts their commit status `platform-static / static (workflow_dispatch)`, `pending` before its checkout and their result in its last step; a failure of them fails `platform` and so `check`.
+    `check` warns when the whole event passes 540 s of the 600 s of the budget: the jobs of its run, the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+    The parts `platform` and `web` keep the installed Python environment in a cache, which `platform` saves and `web` only reads, and `platform` also keeps mypy's cache, under the scope rule of [ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
 - Workflow: `platform-static.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...`; the first step accepts no other branch ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), [ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
-  - Jobs: `static` runs `make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint` on Python 3.12 after the platform, platform-test and login install, on every event the same ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)).
-    The lint and type checks share a runner and include Ruff, migration checks and mypy, as in the A38 job `platform-static` of `.github/a38.json`.
+  - Jobs: `static` runs its fail-closed head check and one shell step and ends within seconds, without checkout, setup or commit status ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+    Its checks, `make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint` on Python 3.12 after the platform, platform-test and login install, on every event the same ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)), run in the part `platform` of `platform-pr-check.yml`, which posts their commit status.
+    The lint and type checks include Ruff, migration checks and mypy, as in the A38 job `platform-static` of `.github/a38.json`.
+    The workflow keeps its triggers, its condition and its job name, so the gate, the hub, the CI controller, `.github/pr-guard.json`, the rulesets of `staging` and `main` and the release gate still find a passed run of it on each head.
 - Workflow: `platform-runner.yml`
   - Trigger: manual on any branch (ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
   - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes),
@@ -1113,12 +1120,15 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `heavy-results.yml`
   - Trigger: manual only, by a person
   - Jobs: `commit` fixes the tested commit of develop; one call per heavy suite and of `platform-hub-volume.yml`; `enter` enters the reports in `docs/platform/test-results.csv` without a write right; `open` runs no code of that commit, checks the file and opens the pull request with it (CONTRIBUTING, "Heavy test suites"); one hosted job at a time
+- Workflow: `due-tests.yml`
+  - Trigger: manual only, by a person or on a person's order, on any branch, with the optional input `runs` ([ADR-2968](../adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md))
+  - Jobs: `due-tests` (360 minutes) names the heavy test runs with `scripts/due_tests.py select`, prepares what the workflows of their suites prepare, starts them one after the other with `scripts/due_tests.py run` and publishes the lines for `scripts/due_tests.py enter`; it commits nothing and posts no commit status
 - Workflow: `platform-heavy-results-check.yml` (`heavy results check`)
   - Trigger: manual only, by a person on `develop` who wants to know how the results stand; it holds nothing ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)); on any other branch it fails
   - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,
-    and posts the commit status `heavy results check` on that head, which no ruleset requires; the release gate ends a green one on its first judgement after the time in its text
+    and posts the commit status `heavy results check` on that head, which no ruleset requires
 - Workflow: `platform-release-gate.yml` (`release gate`)
-  - Trigger: the release pull request `staging` -> `main`, a release record comment, a run of a light workflow on `staging`, a schedule (cron line four times an hour, in fact far less often), and a manual run on `main`
+  - Trigger: the release pull request `staging` -> `main` (opened, reopened, new head) and a person's re-run, nothing else ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13)
   - Jobs: `gate` judges the light checks, the items `heavy results` (the same script at the head of that pull request) and `response times` (`scripts/response_times_check.py` at that head) and the two review records, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`; it starts no suite and no measurement
     A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`
@@ -1136,7 +1146,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The job `e2e static` also runs the check of the launcher (`make launcher-check`) and right after it the guard of its build (`python3 -I scripts/light_consistency.py launcher`), which no automatic job runs since the amendment on runners of their own to ADR-1998; the row of its run `web/static checks of the end-to-end tests` in `docs/platform/test-results.csv` documents the last result.
 - Workflow: `platform-web-e2e.yml`
   - Trigger: manual on any branch (ADR-854, ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
-  - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; `merge` has no row in the result file ([ADR-2663](../adr/2663-one-row-per-heavy-test-run.md)), and what the releases need says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures)
+  - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; `merge` has no row in the result file ([ADR-2663](../adr/2663-one-row-per-heavy-test-run.md)), and what the releases need says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md)
     - `cancelled` (2 minutes): needs `merge`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
       It has no row in the result file, since it tests nothing.
     - Why shards: in one job every lane, the hubs, PostgreSQL and the instrumented build shared four cores; run 50335808712 ended at its 90 minutes with 78 failures and 502 passed, run 50316507542 with 179 failures.

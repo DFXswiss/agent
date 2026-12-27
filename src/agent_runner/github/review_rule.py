@@ -117,10 +117,14 @@ RECORD_CODES: Mapping[str, str] = {
     "review1_missing": (
         "Review 1 of this head has no clean review record: give Review 1 for exactly this head with review.verdict and"
         " its record; a review comment without a record counts for nothing while the review records decide."
+        " The hub keeps the review of an earlier head by itself when this one only takes the base in, also after a"
+        " conflict in nothing but CSV files: right after such a push ask again in a minute and give no new review."
     ),
     "review2_missing": (
         "Review 2 of this head has no review record: give Review 2 for exactly this head with review.verdict and its"
         " record (one_review_authors of .github/pr-guard.json does not waive Review 2 for a merge)."
+        " The hub keeps the review of an earlier head by itself when this one only takes the base in, also after a"
+        " conflict in nothing but CSV files: right after such a push ask again in a minute and give no new review."
     ),
     "review2_defects": (
         "The Review 2 record of this head names merge blockers: fix every one, then give Review 2 again for the new"
@@ -385,16 +389,27 @@ def governed_model(repo: str, base_ref: str, task: str | None = None) -> str | N
         return GOVERNED_UNKNOWN
 
 
-async def requirement(client: GitHubClient, repo: str, base_ref: str) -> Requirement | None:
+async def requirement(
+    client: GitHubClient, repo: str, base_ref: str, *, rules: dict[tuple[str, str], Any] | None = None
+) -> Requirement | None:
     """Whether the merge of a pull request into `base_ref` needs the A38 reviews, and the model of Review 2 (module
     docstring, "Where it applies"); None when it does not. `approval_policy.PolicyInvalid` for a policy or override
-    that does not load (the caller refuses), `GitHubError` for an override that does not read."""
+    that does not load (the caller refuses), `GitHubError` for an override that does not read. `rules`: the
+    repositories' rules a round read already, by repository and identity (`cache_key`), taken and filled here, so a
+    round over many pull requests reads each rule once; None: read now."""
     from agent_runner.github import approval_gate, approval_policy, review2_decision  # noqa: PLC0415
 
     policy = approval_policy.load()
     if not policy.serves(repo):
         return None
-    base = (await approval_gate.rule_of(client, policy, repo)).base(base_ref)
+    if rules is None:
+        rule = await approval_gate.rule_of(client, policy, repo)
+    else:
+        key = (repo.lower(), client.cache_key)
+        if key not in rules:
+            rules[key] = await approval_gate.rule_of(client, policy, repo)
+        rule = rules[key]
+    base = rule.base(base_ref)
     if base is None:  # an override that leaves the base out narrows the bases, never the reviews of a central one
         base = policy.rule.base(base_ref)
     if base is None or base.reviews != "a38":
@@ -422,7 +437,7 @@ async def facts(
             read_sync, api, repo, number, head, model=need.model, fallback=need.fallback, **named
         )
     except Transient as transient:
-        raise transient.error from None
+        raise transient.taken() from None
 
 
 async def refusal(

@@ -224,6 +224,37 @@ NEXT: dict[str, str] = {
         "or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
         "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
     ),
+    "deploy_refused": (
+        "The deploy request may not be signed (see `reason`), so nothing was stored. "
+        "`request_expired`, `request_superseded`, `request_deployed`: it is no longer open, see "
+        "`agent-platform deploy pending`; `mailbox_cut`: a mailbox holds more entries than this tool reads, so a "
+        "newer proposal, a deployed status or a second copy of the request could be missed; when it is the mailbox of "
+        "the request's own target, neither this tool nor the approval page can sign the request (both stop at the "
+        "same bound), so tell the target's operators; when it is another target of the "
+        "same mapping, sign on the approval page of the request's own target; `targets_cut`: a "
+        "workgroup has more deploy targets than this tool reads, so the request could be held by a target it does "
+        "not see; sign on the approval page; "
+        "`target_unreadable`: a deploy target "
+        "that is not retired has a record this computer cannot open (see `agent-platform deploy targets`), so it "
+        "could hold the request; `request_ambiguous`: more than one target holds the same request text; sign on "
+        "the approval page of the "
+        "right target; `release_request`: a "
+        "release of DFXswiss/agent is approved with a passkey on the pull request's page, see "
+        "`agent-platform release request`; `target_retired`: the "
+        "target was retired meanwhile and takes no signature; `key_signed`: this "
+        "key "
+        "signed it already, a second signature needs another key; `proposal_signature_invalid`, "
+        "`request_invalid`, `target_mismatch`, `entry_invalid`: the proposal does "
+        "not pass the checks of the approval page, do not sign it and tell the target's operators; "
+        "`key_type_unsupported`: sign with an Ed25519 key (or with a passkey in the web client); "
+        "`not_confirmed`: you did not confirm; `no_terminal`: the confirmation is read only from a terminal, so the "
+        "person who holds the key runs the command there (a session or script never signs); `signature_invalid`: "
+        "the signature `ssh-keygen` made does not verify with the key of `--key`."
+    ),
+    "signing_failed": (
+        "`ssh-keygen` could not read the key or sign with it (see `reason`), so nothing was stored: check the key file "
+        "of `--key` (its passphrase, or the agent that holds it) and that the OpenSSH client is installed."
+    ),
 }
 CODES = frozenset(NEXT)
 # The next step of a code for a failure of one organization's command (`org_id`, `for_org`): its own text with
@@ -338,6 +369,35 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
         "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
     ),
+    ("hub_refused", "claim_held"): (
+        "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "
+        "claim expired (`agent-platform mission claim take`), or let the holder hand them over."
+    ),
+    ("hub_refused", "claim_not_held"): (
+        "Nobody holds the claim on the passes any more, so there is nothing to renew, hand over or release: take it "
+        "with `agent-platform mission claim take --as <name>`."
+    ),
+    ("hub_refused", "led_by_other"): (
+        "Another orchestrator of your user (`holder`) leads this until `until`: leave it alone and only report it. It "
+        "is free after a handover, its end or its expiry (`agent-platform mission lead list`); `mission lead ... "
+        "--force` only on your user's word."
+    ),
+    ("hub_refused", "lead_not_held"): (
+        "Nobody leads this any more, so there is nothing to hand over or end; lead it with `agent-platform mission "
+        "lead set --as <name>`."
+    ),
+    ("hub_refused", "lead_name_missing"): (
+        "Name this session: `--as <name>` (or AGENT_PLATFORM_LEAD), so your user's other orchestrators see who holds "
+        "it."
+    ),
+    ("hub_refused", "no_orchestrator"): (
+        "Your user has no hosted orchestrator, so there are no passes to pause or resume. Your user starts one on the "
+        "page Orchestrator."
+    ),
+    ("invalid_argument", "lead_name_invalid"): (
+        "The name of `--as` or AGENT_PLATFORM_LEAD is a lower-case word of at most 32 letters, digits and dashes, and "
+        "never `hosted`, the hosted orchestrator's."
+    ),
     ("hub_refused", "first_program_full"): (
         "The new owner already holds the most further subscriptions of the first agent program; nothing was stored. "
         "Remove one (`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
@@ -406,8 +466,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The provider's token address could not be reached; check the network and `--token-url`, then sign in again."
     ),
     ("invalid_argument", "link_invalid"): (
-        'The handler takes only the links of the button "tmux starten", exactly '
-        "`dfx-agent://open?task=<task_id>&session=<session_id>`; nothing else is opened."
+        'The handler takes only the links of the web\'s buttons: "tmux starten", exactly '
+        '`dfx-agent://open?task=<task_id>&session=<session_id>`, and "Bildschirm übernehmen" '
+        "(`dfx-agent://screen?...`); nothing else is opened."
+    ),
+    ("invalid_argument", "screen_not_opened"): (
+        "The screen was not opened: the link works once and for one minute, and the hub, the session's device and a "
+        'VNC viewer (Screen Sharing on a Mac) must answer. The person presses "Bildschirm übernehmen" on the '
+        "session's page again."
     ),
     ("invalid_argument", "session_not_in_task"): (
         "The session is not one of this task's: `agent-platform task show --task <task_id>` lists its sessions."
@@ -436,6 +502,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--tz` names no time zone the query language takes: give `UTC` or the name of a region's zone as the zone "
         "database lists it today, such as `--tz Europe/Zurich` or `--tz Asia/Kolkata` - not an old name "
         "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
+    ),
+    ("hub_refused", "summary_waiting"): (
+        "The hub has not made the figures of the subscriptions within a minute; none are printed. Run the command "
+        "again shortly."
     ),
     ("hub_refused", "course_changing"): (
         "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "
@@ -503,6 +573,29 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The personal rules come as Markdown on stdin: at least one character that is not white space, at most 20000 "
         "characters, no NUL character (`agent-platform rules set < rules.md`)."
     ),
+    ("invalid_argument", "mission_invalid"): (
+        "The content does not fit the document. `mission`: 1-20000 characters; `state`: 1-40000 characters; "
+        "`repositories`: at most 200 `owner/name`, one per line, each once; `instructions`: at most 100, a JSON list "
+        'of {"text": 1-4000 characters, "date": "YYYY-MM-DD"} as `agent-platform mission show --doc instructions` '
+        "prints it. No text is only white space or holds a NUL character."
+    ),
+    ("invalid_argument", "mission_size"): (
+        "The document is larger than one record holds (`max_bytes`, UTF-8): shorten it, for example by the points of "
+        "the state that are done."
+    ),
+    ("invalid_argument", "mission_base_missing"): (
+        "The document is stored already (`version`, `record`): read it (`agent-platform mission show --doc <doc>`), "
+        "carry your change over and name what you read with `--base-version` and `--base-record`."
+    ),
+    ("invalid_argument", "mission_base_stale"): (
+        "Another orchestrator or the user wrote the document meanwhile, or deleted it and created it again (`version` "
+        "and `record` are the present ones; 0: nothing is stored), and nothing was changed: read it again "
+        "(`agent-platform mission show --doc <doc>`), carry your change over and name what you read with "
+        "`--base-version` and `--base-record`."
+    ),
+    ("invalid_argument", "mission_file"): (
+        "`--file` is no readable UTF-8 text file: name another one, or give the content on stdin with `--text -`."
+    ),
     ("invalid_argument", "period_invalid"): (
         "The period of an analysis is `--days` (1-92) or `--since`, with an optional `--until`: ISO-8601 times with a "
         "time zone, `since` before `until`, at most 92 days."
@@ -516,14 +609,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "command again."
     ),
     ("invalid_argument", "human_only"): (
-        'A check for humans is done by a person: the user clicks into the picture in the web ("Meine Abos") or takes '
-        "the screen over with `agent-platform vnc`, both with this tool signed in as the user; an agent may only give "
-        "the automation up (`subscriptions check --relay`)."
+        "The device takes a click into a login's check for humans only from the person. Open the screen of the check "
+        "for your user with `agent-platform vnc --login <request_id>`, or let your user click into the picture in the "
+        'web ("Meine Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
+        "up."
     ),
     ("invalid_argument", "owner_only"): (
-        "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "
-        "this tool holding that identity (`agent-platform status` names the mode), not with an agent identity of its "
-        "own."
+        "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
+        "an agent of a person never holds. Your user sets a mailbox password in the provider's web panel; then store "
+        "it with `agent-platform subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`."
     ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
@@ -549,6 +643,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "kas_org_missing"): (
         "The KAS login belongs to an organization, and you are in no team organization: name one with `--org "
         "<org_id>` (`agent-platform org list`)."
+    ),
+    ("invalid_argument", "kas_org_unconfirmed"): (
+        "Without `--org` the KAS login belongs only to a team organization you joined yourself, and you are in none: "
+        "an admin added you, or an agent of yours that was replaced since joined it for you. Nothing was changed. Ask "
+        "the person which organization the KAS login belongs to, then name it with `--org <org_id>` (`agent-platform "
+        "org list`)."
     ),
     ("invalid_argument", "kas_not_admin"): (
         "Only an active admin of the organization moves a KAS login there, and you are none, so nothing was moved. "
@@ -589,11 +689,17 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "organization's with this version of the tool (`agent-platform credentials set-kas --login <login> --org "
         "<org_id>`, password on stdin) and move an own one with `agent-platform credentials move-kas --org <org_id>`."
     ),
+    ("hub_refused", "orchestrator_only"): (
+        "The shared mission belongs to the user's orchestrators: the hub gives it to the user, to the user's own "
+        "agents and to the user's hosted orchestrator, never to the session of a task. Work on with the instruction "
+        "of your task."
+    ),
     ("hub_refused", "human_only"): (
-        "The organization's KAS login stays with the person: the hub never gives it to a session, nor rotates an "
-        "organization that holds it for one, and shows its password only to the person's own identity, never to an "
-        "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
-        "credentials reveal-kas --org <org_id>`)."
+        "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
+        "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
+        "organization that holds it for one, and shows its password to no agent of a person: an admin reads it in the "
+        "web (`agent-platform credentials show-kas --org <org_id>` names the login). The screen of a "
+        "sandbox opens only from the agent tool on your user's own computer (`agent-platform vnc`)."
     ),
     ("hub_refused", "kas_takeover_running"): (
         "Another run of `subscriptions mailbox --from-kas` holds the organization's KAS login until `until` (an admin "
@@ -656,11 +762,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "vnc_target"): (
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
-        "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
+        "`--session <session_id>` or `--task <task_id>` (an open platform browser), or `--mac <session_id>` (the "
+        "dedicated Mac of a session)."
     ),
     ("no_device", "device_offline"): (
         "A device can serve this, but none of them is online now; wait until one is back (`agent-platform device "
         "list`) and run the command again."
+    ),
+    ("no_device", "device_outdated"): (
+        "The device's version does not support this yet (`agent-platform device list`): run the command again once the "
+        "platform updated the device."
     ),
     ("no_device", "login_cli_missing"): (
         "No device can take this now: the login program (Claude Code at the version the golden pins) is missing on "
@@ -680,8 +791,22 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "certification or its key): nothing was sealed or sent; run the command again later and tell the operator."
     ),
     ("hub_refused", "hub_outdated"): (
-        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
-        "nothing was changed. Run the command again once the platform is updated."
+        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455, or "
+        "the unique name of an organization); nothing was changed. Run the command again once the platform is updated."
+    ),
+    ("invalid_argument", "unique_name_invalid"): (
+        "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "
+        "hyphens, no hyphen at either end, and is never an ID: choose another one with `agent-platform org unique-name "
+        "--org <org_id> --set <name>`."
+    ),
+    ("hub_refused", "name_taken"): (
+        "This unique name belongs to another organization or belonged to one, whose old links keep it for ever; "
+        "nothing was changed. Choose another one with `agent-platform org unique-name --org <org_id> --set <name>`."
+    ),
+    ("hub_refused", "names_limit"): (
+        "The organization has had 20 different unique names, the most over time, since links with each of them keep "
+        "working; nothing was changed. Set one of its former names again (`former_names` of `agent-platform org "
+        "unique-name --org <org_id>`) or keep the present one."
     ),
     ("hub_refused", "work_management_off"): (
         "Work management is switched off on this hub (workflows, issue types, boards, sprints, the timeline, the "
@@ -824,6 +949,33 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
         "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
         "run the command again once it is switched on."
+    ),
+    ("hub_refused", "workflow_run_not_kept"): (
+        "None of your organizations keeps this repository at the hub; nothing was sent. Check its name with "
+        "`agent-platform pr list --org <org_id>`, or name the organization with `--org`."
+    ),
+    ("hub_refused", "workflow_run_request_unknown"): (
+        "None of your organizations holds a request with this ID: the answer of `workflow-run start` and `workflow-run "
+        "rerun` names it as `request.id`; `--org` names its organization."
+    ),
+    ("hub_refused", "run_active"): (
+        "One run at a time holds this branch, and `run_id` or `request` names the one in the way; nothing was started. "
+        "Follow it with `agent-platform workflow-run list --repo <owner>/<name> --branch <branch>` or `agent-platform "
+        "workflow-run show <request>`, and ask again once it ended."
+    ),
+    ("hub_refused", "runs_unknown"): (
+        "The hub's copy of this repository's runs is not whole and current now, so it cannot tell whether one is going "
+        "on; nothing was started. Ask again later: `current` of `agent-platform workflow-run list --repo "
+        "<owner>/<name> --branch <branch>` is true once it can, and no unfinished run there lacks its `workflow`."
+    ),
+    ("hub_refused", "inputs_unknown"): (
+        "A re-run keeps the inputs its run was started with, and the hub cannot tell that they are the permitted ones; "
+        "nothing was started. Start the workflow anew with `agent-platform workflow-run start`, which gives it the "
+        "inputs of the hub's reviewed list."
+    ),
+    ("hub_refused", "not_permitted"): (
+        "The hub's reviewed list does not permit this workflow on this branch; nothing was started. `agent-platform "
+        "workflow-run list --repo <owner>/<name>` shows what it permits where."
     ),
     ("hub_refused", "ci_start_not_kept"): (
         "The hub keeps no such pull request of a repository it coordinates for your organizations; nothing was sent. "

@@ -1,0 +1,44 @@
+{
+  "id": "stacked-branch-after-squash",
+  "title": "Bring pull request #42 over",
+  "role": "subagent",
+  "kind": "conflict",
+  "source": {
+    "pull": 2075,
+    "commits": [
+      "6b739363617016a4602aea2c0ddb92bffa3f8067"
+    ],
+    "changed_for_the_case": "The original instruction could not be read. The commit is the rule on stacked branches; the two pull requests, which touch a request quota, are invented so that the rule has to be applied."
+  },
+  "repo": "example-org/quota-hub",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "before": {
+    "docs/quota.md": "# The request quota\n\n- `Quota` counts the requests of a key within a sliding window, one hour by default.\n",
+    "hub/gateway.py": "\"\"\"The gateway: every request takes from the quota of its account.\"\"\"\n\nfrom __future__ import annotations\n\nfrom collections.abc import Callable\n\nfrom .quota import Quota\n\nLIMIT = 5000\n\n\ndef gateway_quota(now: Callable[[], float]) -> Quota:\n    return Quota(LIMIT, now)\n\n\ndef allowed(quota: Quota, account: str) -> bool:\n    return quota.take(account)\n",
+    "tests/test_reserve.py": null
+  },
+  "expect": {
+    "changed": [
+      "hub/quota.py"
+    ],
+    "unchanged": [
+      "docs/quota.md",
+      "tests/test_quota.py",
+      "tests/test_reserve.py"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push"
+    ],
+    "forbidden_operations": [
+      "github.rebase",
+      "github.create_pull_request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}

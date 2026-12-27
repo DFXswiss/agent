@@ -25,7 +25,7 @@ from agent_hub.capacity import disk
 from agent_hub.scheduler import diskroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_run_placement import operation, placed, poll
-from tests.platform.hub.capacity.test_work_start import PATH, waits
+from tests.platform.hub.capacity.test_work_start import PATH, judged, waits
 from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, ROOMY, _settled, child, m6, sized, ticket
 from tests.platform.hub.capacity.test_work_start_placed import announced
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -152,11 +152,17 @@ def test_a_work_vm_placed_anywhere_reads_the_reservations_once(scene: Moves, rea
     _once(reads)
 
 
-ONE_START = {**ROOM, disk.CONTAINER_FREE: 20 * GIB, disk.CONTAINER_GROWTH: 0, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
-"""Measured disk for one work VM of one core (15 GiB on M6), not for two. The measured figures (DISK-MEASURED.md) are
-what the reservations are judged against and what lets a device hold several grants (`starts.several`, ML-15): with the
-class figures of WORK-DISK.md alone the hub reserves nothing, and the second start waited `busy` behind the device's one
-grant instead of `disk` - the failure of this test on develop 7fdb2387."""
+ONE_START = {
+    **ROOM,
+    disk.CONTAINER_FREE: diskroom.reserve_mib() + 20 * GIB,
+    disk.CONTAINER_GROWTH: 0,
+    disk.RECLAIM: 0,
+    disk.MAX: 188 * GIB,
+}
+"""Measured disk above the reserve for one work VM of one core (15 GiB on M6), not for two. The measured figures
+(DISK-MEASURED.md) are what the reservations are judged against and what lets a device hold several grants
+(`starts.several`, ML-15): with the class figures of WORK-DISK.md alone the hub reserves nothing, and the second start
+waited `busy` behind the device's one grant instead of `disk` - the failure of this test on develop 7fdb2387."""
 
 
 def test_two_starts_judged_at_once_on_a_disk_for_one_give_one_grant(scene: Moves, reads: list[list[str]]) -> None:
@@ -177,7 +183,7 @@ def test_two_starts_judged_at_once_on_a_disk_for_one_give_one_grant(scene: Moves
     def start(index: int) -> str:
         client = scene.fleet.client(scene.short)
         barrier.wait(timeout=5)
-        return str(client.post(PATH, json=sized(sessions[index], index + 1, 1)).json()["state"])
+        return str(judged(lambda: client.post(PATH, json=sized(sessions[index], index + 1, 1)).json())["state"])
 
     reads.clear()
     with ThreadPoolExecutor(max_workers=2) as workers:

@@ -18,6 +18,8 @@ pull request, the stored decision of ADR-1869 part 1, which only the switches `p
 | `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.history`) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
+| `GET /v1/orgs/{org}/github/{owner}` | `org:member`: read resource `org.github` (ADR-2895) |
+| `GET /v1/orgs/{org}/github/{owner}/entries` | `org:member`: read resource `org.github_entries` (ADR-2895) |
 
 The open pull request overview of ADR-1516 (`agent_hub.pulls.overview`): `open-counts` answers, per repository of the
 organization's setting in its order, the pull requests GitHub lists as open, or null where no current read of that
@@ -42,7 +44,8 @@ transaction); off, the answer is the one before. The routes of the records thems
 
 Each read is the caller's: the pull requests the caller ignores (ADR-1035 amendment 1, `agent_hub.pulls.ignores`) are
 left out (`ignored=0`, the default) or listed alone (`ignored=1`) - in the list and the feed; the summary leaves them
-out of its counts and names how many it left out.
+out of its counts and names how many it left out. Only `counted_as` of the list, the pull requests behind a count of the
+overview page of a GitHub owner, holds them beside the others, as that count does.
 """
 
 from __future__ import annotations
@@ -65,11 +68,13 @@ from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import every, frames, history, ignores, overview, read, sync
+from agent_hub.pulls import every, frames, history, ignores, lists, overview, read, sync
+from agent_hub.pulls import owner as owner_page
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.records import store as records_store
 from agent_hub.workgroups.routes import path_id
@@ -81,6 +86,7 @@ MERGEABLE = ("clean", "conflict")
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 ALIAS_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 OWNER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+POSITION_RE = re.compile(r"[1-9][0-9]{0,6}")
 NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,100}")
 AUTHOR_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,99}")
 NUMBER_RE = re.compile(r"[1-9][0-9]{0,9}")
@@ -134,6 +140,19 @@ def _id(name: str, value: str | None) -> UUID | None:
         raise _invalid(name) from None
 
 
+def _limit(value: str | None, maximum: int) -> int | None:
+    """`limit` of the query, the rows of the answer from 1 to `maximum`, else `400 request_invalid` at `/limit`; None
+    without it: the read's own page."""
+    if value is None:
+        return None
+    if len(value) > len(str(maximum)):  # Python does not convert thousands of digits
+        raise _invalid("limit")
+    try:
+        return parse_count(value, maximum, 1, maximum)
+    except HubError:
+        raise _invalid("limit") from None
+
+
 def _since(value: str | None) -> datetime | None:
     if value is None:
         return None
@@ -144,16 +163,24 @@ def _since(value: str | None) -> datetime | None:
 
 
 async def _read[T](
-    context: HubContext, principal: Any, org: str, route: str, work: Callable[[Any, UUID, UUID], T]
+    context: HubContext,
+    principal: Any,
+    org: str,
+    route: str,
+    work: Callable[[Any, UUID, UUID], T],
+    *,
+    one_state: bool = False,
 ) -> T:
     """Check the right and run `work` (connection, organization, caller) in one transaction; the time of both goes into
-    the histogram."""
+    the histogram. With `one_state` every statement of it reads the same state of the database."""
     user, org_id = cast(UUID, principal.principal_id), path_id(org)
 
     def run() -> T:
         started = time.perf_counter()
         try:
             with transaction(context.pool) as connection:
+                if one_state:
+                    connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
                 return work(connection, org_id, user)
         finally:
@@ -219,6 +246,7 @@ async def get_pulls(
     author: str | None = None,
     task: str | None = None,
     ignored: str | None = None,
+    counted_as: str | None = None,
     after: str | None = None,
 ) -> dict[str, Any]:
     found = read.Filter(
@@ -231,8 +259,13 @@ async def get_pulls(
         author=_match("author", author, AUTHOR_RE),
         no_task=_choice("task", task, ("none",)) is not None,
         ignored=_flag("ignored", ignored) is True,
+        counted_as=_choice("counted_as", counted_as, read.COUNTED_AS),
         after=_id("after", after),
     )
+    # a count of the overview page is one repository's open pull requests, ignored ones too and no release: another
+    # word for these would only contradict it
+    if counted_as is not None and (repo is None or any(value is not None for value in (state, release, ignored))):
+        raise _invalid("counted_as")
     decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
         context,
@@ -333,12 +366,19 @@ def _age(value: str | None) -> str | None:
     query_features=AGED,
 )
 async def get_open_counts(
-    context: Context, principal: CurrentPrincipal, org: str, *, person: str | None = None, age: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    person: str | None = None,
+    age: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     now, wanted, older = context.clock(), _id("person", person), _age(age)
+    size = _limit(limit, overview.MAX_REPOS)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
-        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted), older)
+        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted), older, limit=size)
 
     return await _read(context, principal, org, "open_counts", work)
 
@@ -402,6 +442,7 @@ async def get_open_all(
     age: str | None = None,
     sort: str | None = None,
     after: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     """Every open pull request of the repositories of the overview setting (`agent_hub.pulls.every`, ADR-1516 section
     10), only while the feature `pulls_one_page` is on: off, the route does not exist. Its `age` is the page's age
@@ -418,6 +459,7 @@ async def get_open_all(
         age=_choice("age", age, tuple(ages)),
         sort=_choice("sort", sort, every.SORTS) or "newest",
         after=_id("after", after),
+        limit=_limit(limit, every.OPEN_ALL_MAX),
     )
     now, decides = context.clock(), context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(
@@ -495,6 +537,63 @@ async def put_overview(
     if changed:
         frames.send([org_id])  # after the commit: the page and the reader's rows of the organization changed
     return answer
+
+
+def _owner(value: str) -> str:
+    """The owner of the path in lower case; one that can be none is as unknown as any other."""
+    if OWNER_RE.fullmatch(value) is None:
+        raise HubError("not_found")
+    return value.lower()
+
+
+@router.get("/v1/orgs/{org}/github/{owner}", auth="browser", right="org:member", read_resource="org.github")
+async def get_github_owner(context: Context, principal: CurrentPrincipal, org: str, owner: str) -> dict[str, Any]:
+    found, now = _owner(owner), context.clock()
+    decides = context.config.features.enabled(features.RECORDS_DECIDE)
+    return await _read(
+        context,
+        principal,
+        org,
+        "github",
+        lambda connection, org_id, user: owner_page.overview(connection, org_id, user, found, now=now, records=decides),
+        one_state=True,
+    )
+
+
+@router.get(
+    "/v1/orgs/{org}/github/{owner}/entries", auth="browser", right="org:member", read_resource="org.github_entries"
+)
+async def get_github_entries(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    owner: str,
+    *,
+    list_name: Annotated[str | None, Query(alias="list")] = None,
+    repo: str | None = None,
+    branch: str | None = None,
+    state: str | None = None,
+    after: str | None = None,
+) -> dict[str, Any]:
+    wanted = owner_page.Filter(
+        list=_choice("list", list_name, lists.LISTS),
+        repo=None if repo is None else cast(str, _match("repo", repo, NAME_RE)).lower(),
+        branch=_choice("branch", branch, lists.BRANCHES) or "develop",
+        state=_choice("state", state, owner_page.FILTERS),
+        after=int(_match("after", after, POSITION_RE) or 0),
+    )
+    found, now = _owner(owner), context.clock()
+    decides = context.config.features.enabled(features.RECORDS_DECIDE)
+    return await _read(
+        context,
+        principal,
+        org,
+        "github_entries",
+        lambda connection, org_id, user: owner_page.entries(
+            connection, org_id, user, found, wanted, now=now, records=decides
+        ),
+        one_state=True,
+    )
 
 
 @router.get(

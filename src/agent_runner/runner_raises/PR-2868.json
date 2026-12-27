@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not know the answer pending of a log query, so its request waits for the log store at the hub"}

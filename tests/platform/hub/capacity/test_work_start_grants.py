@@ -23,7 +23,7 @@ from agent_hub.capacity import disk, starts
 from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH, waits
+from tests.platform.hub.capacity.test_work_start import PATH, judged, waits
 from tests.platform.hub.capacity.test_work_start_disk import GIB, ROOMY, _settled, m6, sized, ticket
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World, new_id
@@ -34,13 +34,13 @@ NEED_DISK = disk.need_mib(1, "M6")
 """The RAM and the disk of a work VM of one core of the class sold (M6)."""
 TWO = {
     **ROOM,
-    disk.CONTAINER_FREE: 2 * NEED_DISK + 5 * GIB,
+    disk.CONTAINER_FREE: diskroom.reserve_mib() + 2 * NEED_DISK + 5 * GIB,
     disk.CONTAINER_GROWTH: 0,
     disk.RECLAIM: 0,
     disk.MAX: 188 * GIB,
 }
-"""Measured disk for two work VMs of one core, and the RAM of `ROOM` for many: room for both starts."""
-ONE_DISK = {**TWO, disk.CONTAINER_FREE: NEED_DISK + 5 * GIB}
+"""Measured disk above the reserve for two work VMs of one core, and the RAM of `ROOM` for many."""
+ONE_DISK = {**TWO, disk.CONTAINER_FREE: diskroom.reserve_mib() + NEED_DISK + 5 * GIB}
 """Measured disk for one of them only."""
 ONE_RAM = {**TWO, "vm_memory_budget_mib": 4 * NEED_MIB, "memory_free_mib": NEED_MIB + NEED_MIB // 2}
 """The disk for both, the free RAM for one of them only (the capacity warning off: a tenth of the budget is free)."""
@@ -85,7 +85,7 @@ def _at_once(scene: Moves, sessions: list[str]) -> list[str]:
     def start(index: int) -> str:
         client = scene.fleet.client(scene.short)
         barrier.wait(timeout=5)
-        return str(client.post(PATH, json=sized(sessions[index], index + 1, 1)).json()["state"])
+        return str(judged(lambda: client.post(PATH, json=sized(sessions[index], index + 1, 1)).json())["state"])
 
     with ThreadPoolExecutor(max_workers=len(sessions)) as workers:
         return list(workers.map(start, range(len(sessions))))
@@ -176,6 +176,7 @@ def test_a_further_grant_counts_the_ram_of_an_image_build_placed_beside_it(
     with scene.desk.hub.pool.connection() as connection:
         reserved = diskroom.reservations(connection, [str(scene.short.id)], scene.now())[str(scene.short.id)]
     assert reserved.image_memory_mib == (BUILD_MIB if counting else 0)
+    assert reserved.image_cpus == (1 if counting else 0)
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}  # the first: its runner decides
     expected = (answer, "busy" if answer == "waiting" else None)  # RAM beside the open grant (ML-15) names `busy`

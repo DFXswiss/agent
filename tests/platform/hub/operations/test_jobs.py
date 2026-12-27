@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.jobs import Job
 from agent_hub.operations import jobs
@@ -110,6 +111,34 @@ def test_expiry_runs_in_batches(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> No
     ops.hub.clock.advance(3600)
     assert _run(ops) == 3
     assert ops.desk.rows("SELECT state, count(*) FROM hub.operation GROUP BY state") == [("expired", 3)]
+
+
+def test_a_batch_refreshes_the_records_of_its_tasks_together_and_each_once(
+    ops: Ops, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every audited write of the hub waits while a batch holds the audit lock, so the attention records are derived
+    after all expiries of the batch, not once per operation."""
+    first, session = ops.session()
+    second, other = ops.session()
+    for owner in (session, session, other):
+        ops.decide(owner)
+    passes: list[set[UUID]] = []
+    refresh_all = attention.refresh_all
+
+    def counted(connection: Any, task_ids: Collection[UUID], now: datetime, effects: Any) -> set[UUID]:
+        passes.append(set(task_ids))
+        return refresh_all(connection, list(task_ids), now, effects)
+
+    monkeypatch.setattr(attention, "refresh_all", counted)
+    ops.hub.clock.advance(3600)
+    published.clear()
+    assert _run(ops) == 3
+    tasks = {UUID(first), UUID(second)}
+    assert passes == [tasks]
+    sent = [entry.data["task_id"] for entry in published.items() if entry.frame == "attention"]
+    assert sorted(sent) == sorted([first, second])
+    kinds = ops.desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = ANY(%s)", [*tasks])
+    assert kinds == [("working", "working")] * 2
 
 
 def _run_beside(ops: Ops, statement: str, *params: object) -> int:

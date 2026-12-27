@@ -106,6 +106,33 @@ def claims(token: str) -> dict[str, Any]:
 # --- JWT and token answers ----------------------------------------------------------------------------
 
 
+def test_a_jwt_is_signed_once_per_key_and_period(monkeypatch: pytest.MonkeyPatch) -> None:
+    signed: list[tuple[str, float]] = []
+    real = app.app_jwt
+
+    def counted(issuer: str, key: bytes, now: float) -> str:
+        signed.append((issuer, now))
+        return real(issuer, key, now)
+
+    monkeypatch.setattr(app, "app_jwt", counted)
+    app._kept_jwt.cache_clear()
+    start = float(int(NOW) // app.JWT_KEEP_S * app.JWT_KEEP_S)
+    last = start + app.JWT_KEEP_S - 0.001
+    first = app.jwt_of(the_app(), start)
+    assert app.jwt_of(the_app(), last) == first
+    assert signed == [(CLIENT, start)]
+    # issued in the past and valid for at least five minutes more at the end of its period
+    assert claims(first)["iat"] < start
+    assert claims(first)["exp"] - last >= 300
+    assert app.jwt_of(the_app(), start + app.JWT_KEEP_S) != first  # the next period signs again
+    app.jwt_of(the_app(client_id="Iv23.other"), start)  # and so does another App
+    assert [issuer for issuer, _ in signed] == [CLIENT, CLIENT, "Iv23.other"]
+    broken = app.App(APP_ID, SLUG, pem_block("AAAA"), (), "b", 1)
+    for _ in range(2):  # a key that cannot sign is refused every time
+        with pytest.raises(app.AppKeyInvalid):
+            app.jwt_of(broken, start)
+
+
 def test_the_jwt_names_the_client_id_or_the_app_id_and_lives_ten_minutes() -> None:
     token = app.app_jwt("Iv23.octo", PEM, NOW)
     assert claims(token) == {"iat": int(NOW) - 60, "exp": int(NOW) + 540, "iss": "Iv23.octo"}

@@ -182,7 +182,10 @@ itself. It decides centrally **who** watches what and keeps the result:
   round takes instead of its own read until then (`_pull_state`). While `pr_outcomes_book` is on, `pull` also names
   `covered` and `covered_ended_at` (GitHub's time of a merge whatever the row's age, of a close only from a current
   row, `_covered`): the hub books the outcome of the link itself (`agent_hub.tasks.hub_booking`), and the device
-  reads nothing of it at GitHub. Both off, the statement and the item are those of before. Every item
+  reads nothing of it at GitHub. A current row also names the hub's own judgement of a due title and text
+  (`agent_hub.contexts.watch_text`): `text_kept` where the facts of auto-merge say that they keep the rule, which the
+  device reports under the mark with no read, `text_due` false while the hub's build of those facts is outstanding, and
+  `changed_files`, the reader's count for the head. Both off, the statement and the item are those of before. Every item
   carries `core`; a link of a listed repository whose item carries no `pull` (before its first report named it, while
   the reader does not keep the repository current, or while the hub's records do not tie its named pull request to
   the watching task) is reported `checking` and read by no device (ADR-1316 section 5: no device fallback); past the
@@ -209,8 +212,9 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK, AuditRow, append_audit, held, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import reads
+from agent_hub.automerge import hubfacts, reads
 from agent_hub.automerge import store as automerge
+from agent_hub.contexts import watch_text
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
@@ -240,17 +244,18 @@ NOTICES_MAX = 50
 """The waiting notices one read hands out at most (of links read with their last report first, then the oldest)."""
 ITEMS_MAX = 100
 """The items of one report."""
-STARTS_PER_REPORT = 2
+STARTS_PER_REPORT = 1
 """The most tasks one report starts a main session for (`_lock`, ADR-2431): each start creates a session, its first
 transition, its audit and the routing of its prompts inside the request, so the report's cost grew with its starts up
 to `ITEMS_MAX`, also with every placement after the answer. A start costs about 40 statements in the request (the
 checks of `_wake`, the item of its task read alone in `_one`, `create_main_session` with the task's state, frames and
 attention record), about 9 ms on a one-core test VM: with five starts a report of `ITEMS_MAX` notices made 238 to 241
 statements and took 87.5 to 97.5 ms at the hub, about half of its time in its starts; with two it made 114 to 115
-statements and took 59.9 to 73.1 ms (#2638, V17). So a report starts two, as it hands over two. Only a task
-the conditions of a start admit counts (`_startable`): a task they refuse takes no place, so refused tasks ahead in the
-items never keep a later one from its start. The notice of a task beyond the bound is kept, answered `waits` and
-started by one of the device's next reports, which name the conflict again while it is untold (as
+statements and took 59.9 to 73.1 ms (#2638), later 119 to 120 statements and up to 105.2 ms on a slower test VM
+(#3005, V17). So a report starts one task, which leaves it room on a slow machine as well. Only a task the conditions
+of a start admit counts (`_startable`): a task they refuse takes no place, so refused tasks ahead in the items never
+keep a later one from its start. The notice of a task beyond the bound is kept, answered `waits` and started by one of
+the device's next reports, which name the conflict again while it is untold (as
 `automerge.store.HAND_OVERS_PER_REPORT` bounds the hand-overs of a report)."""
 STATES = ("clean", "conflict", "checking", "merged", "closed")
 ENDED_STATES = ("merged", "closed")
@@ -497,16 +502,17 @@ def _in_order(link: str) -> str:
     )
 
 
-def _assignment(columns: str) -> str:
-    """The assignment's one statement with the `pull` columns `columns` (module docstring, "Assignment"), with the
-    parameters `wgs`, `device` and `max`: the page of the links the device watches (`_FOUND`) whose watch is not
-    `merged` or whose auto-merge outcome is pending, and only for the links of that page the told session, the waiting
-    notice and the reader's row of the pull request (`_PULL_STATE`). Each read of one row by its key is a `LATERAL` with
-    `LIMIT 1`, so the plan never reads a whole table for the page (every kept pull request, about 4 ms). It answers
-    exactly what one condition over every link of the workgroups answered (`test_pr_watch_assigned_volume.py`)."""
+def _assignment(columns: str, *, judged: bool = False) -> str:
+    """The assignment's one statement with the `pull` columns `columns` and, with `judged`, what `watch_text.COLUMNS`
+    reads (module docstring, "Assignment"), with the parameters `wgs`, `device` and `max`: the page of the links the
+    device watches (`_FOUND`) whose watch is not `merged` or whose auto-merge outcome is pending, and only for the links
+    of that page the told session, the waiting notice and the reader's row of the pull request (`_PULL_STATE`). Each
+    read of one row by its key is a `LATERAL` with `LIMIT 1`, so the plan never reads a whole table for the page (every
+    kept pull request, about 4 ms). It answers exactly what one condition over every link of the workgroups answered
+    (`test_pr_watch_assigned_volume.py`)."""
     page = (
         "SELECT f.wg_id, f.epoch, f.tag, f.created_at, f.sealed, f.task_id, f.session_id, f.linked_by, f.main,"
-        f" f.main_state, f.task_open, {_WATCH_COLUMNS} FROM found f"
+        f" f.main_state, f.task_open, {_WATCH_COLUMNS}{', w.text_at' if judged else ''} FROM found f"
         " LEFT JOIN LATERAL (SELECT * FROM hub.pr_link_watch w"
         " WHERE w.wg_id = f.wg_id AND w.epoch = f.epoch AND w.tag = f.tag LIMIT 1) w ON true"
         f" WHERE f.pending OR w.state IS DISTINCT FROM 'merged'{_in_order('f')} LIMIT %(max)s"
@@ -520,15 +526,15 @@ def _assignment(columns: str) -> str:
         f" AND p.task_id = w.task_id), {columns} FROM ({page}) w"
         " LEFT JOIN LATERAL (SELECT s.task_id FROM hub.session s WHERE s.id = w.told_session_id LIMIT 1) ts ON true"
         f"{_pull_repo('w.task_id')} LEFT JOIN LATERAL (SELECT * FROM hub.core_pull cp WHERE cp.repo_id = cr.id"
-        f" AND cp.number = w.number LIMIT 1) cp ON true{_in_order('w')}"
+        f" AND cp.number = w.number LIMIT 1) cp ON true{watch_text.JOIN if judged else ''}{_in_order('w')}"
     )
 
 
 _ASSIGNED = _assignment(PULL_COLUMNS)
 """The assignment while the switch `rounds_from_hub` is off: the columns of before ADR-2032."""
-_ASSIGNED_ENDS = _assignment(f"{PULL_COLUMNS}, {END_COLUMNS}")
+_ASSIGNED_ENDS = _assignment(f"{PULL_COLUMNS}, {END_COLUMNS}, {watch_text.COLUMNS}", judged=True)
 """The assignment while the switch `rounds_from_hub` or `pr_outcomes_book` is on: `END_COLUMNS` after `PULL_COLUMNS`,
-nothing else."""
+then the hub's own judgement of the title and text (`watch_text.COLUMNS`)."""
 _NOTICES = (
     "SELECT p.wg_id, p.epoch, p.tag, p.task_id, p.conflict_key, p.sealed, n.id FROM hub.pr_link_notice p"
     " JOIN hub.pr_link l ON l.wg_id = p.wg_id AND l.epoch = p.epoch AND l.tag = p.tag"
@@ -599,9 +605,10 @@ def _derived(
 
 def text_mark(head_sha: str, base: str, updated: datetime, base_sha: str | None) -> str:
     """What a judgement of the title and text of a pull request the hub's reader keeps depends on, as the hub sees it:
-    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it) and the base tip (a rule
-    changed on the base), as one SHA-256 in hex (module docstring, "The state from the hub's reader")."""
-    seen = "\n".join((head_sha, base, format_time(updated), base_sha or ""))
+    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it), the base tip (a rule
+    changed on the base) and the version of the check itself (`hubfacts.TEXT_VERSION`), as one SHA-256 in hex (module
+    docstring, "The state from the hub's reader")."""
+    seen = "\n".join((head_sha, base, format_time(updated), base_sha or "", hubfacts.TEXT_VERSION))
     return hashlib.sha256(seen.encode()).hexdigest()
 
 
@@ -611,13 +618,18 @@ def _pull_state(row: Sequence[Any], *, now: datetime | None = None, covered: boo
     the hub's own state of the link (`_derived`), the branches, the head, the base tip of a conflict, and whether the
     title and text are due to be judged again (`text_due`: the reader's state moved since the mark of the last
     judgement, `text_mark`). With `now` (the switch `rounds_from_hub` or `pr_outcomes_book` on, `row` of
-    `_ASSIGNED_ENDS`: `PULL_COLUMNS` and then `END_COLUMNS`) and a row at most `FRESH_S` old at `now`
+    `_ASSIGNED_ENDS`: `PULL_COLUMNS`, `END_COLUMNS` and `watch_text.COLUMNS`) and a row at most `FRESH_S` old at `now`
     (`pulls.device_pull`'s bound), the item names `ended_at`, GitHub's `merged_at` of a merged pull request (a merge is
     final), else null, and `served_until`, the row's time plus `FRESH_S`: until then the device's outcome round takes a
     merge with its time, or the open state, instead of reading the pull request (`agent_runner.contexts.outcomes`), and
     it reads a close at GitHub itself. A row older than that names neither, so the device reads GitHub as before.
+    Such a row also names the hub's own judgement of a due title and text and the count of the changed files
+    (`watch_text.served`).
     `covered` (the switch `pr_outcomes_book` on, with `now`): the item also names `covered` and `covered_ended_at`
     (`_covered`)."""
+    judged = row[-watch_text.WIDTH :]
+    if now is not None:
+        row = row[: -watch_text.WIDTH]
     ends = row[-3:] if now is not None else (None, None, None)
     columns = row[-15:-3] if now is not None else row[-12:]
     repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated, kept = columns
@@ -644,6 +656,8 @@ def _pull_state(row: Sequence[Any], *, now: datetime | None = None, covered: boo
     if fresh and until is not None:
         found["ended_at"] = format_time(merged_at) if derived == "merged" and merged_at is not None else None
         found["served_until"] = format_time(until)
+        if found["text_due"] and now is not None:
+            found.update(watch_text.served(judged, head_sha=head_sha, base=base, updated=updated, now=now))
     if covered and now is not None:
         found.update(_covered(derived, merged_at, closed_at if fresh else None))
     return found
@@ -1371,6 +1385,43 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     return row is not None and _restarts(connection, task, session, (row[0], row[1], row[2], bool(row[3])))
 
 
+def _start_at(connection: Connection, task_id: UUID, now: datetime) -> datetime:
+    """The time of a new main session of the task: at least one tick after its newest main session (`_start`)."""
+    from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
+
+    newest = connection.execute(
+        "SELECT max(created_at) FROM hub.session WHERE task_id = %s AND depth = 0", (task_id,)
+    ).fetchone()
+    return now if newest is None or newest[0] is None else max(now, cast(datetime, newest[0]) + TICK)
+
+
+def _placement(
+    connection: Connection, task_id: UUID, *, wg_id: UUID, owner_id: UUID, at: datetime, online_seconds: int
+) -> Decision:
+    """The placement of a new main session of the task (`load.decide` with the task's pin and model)."""
+    return load.decide(
+        connection,
+        wg_id,
+        at,
+        online_seconds,
+        pin=load.task_pin(connection, task_id),
+        owner=owner_id,
+        task=task_id,
+        model=load.task_model(connection, task_id),
+    )
+
+
+def placement(connection: Connection, task: TaskRow, now: datetime, online_seconds: int) -> Decision:
+    """The placement `_start` would decide for the task now, read without the task's row (`decided` of `_start`): the
+    sweep of auto-fix decides it before it tries the row, so the placement's reads never run under a held task row
+    (Review 1 of #2562). The caller locks the row next and passes it on only while the task's workgroup and owner are
+    the ones read here."""
+    at = _start_at(connection, task.id, now)
+    return _placement(
+        connection, task.id, wg_id=task.wg_id, owner_id=task.owner_id, at=at, online_seconds=online_seconds
+    )
+
+
 def _start(
     connection: Connection,
     task: TaskRow,
@@ -1381,6 +1432,7 @@ def _start(
     reason: str = WAKE_REASON,
     placed: Callable[[], None] | None = None,
     later: bool = False,
+    decided: Decision | None = None,
 ) -> str:
     """A new main session of the task for the notice (or, `reason` `platform_conflict_fix`, for an order of auto-fix,
     ADR-1088 section 6a), created at least one tick after the task's newest main session
@@ -1390,27 +1442,18 @@ def _start(
     raise to give the start up. `later` (a report, `_wake`): the session is created waiting and placed by the
     scheduler's worker right after the answer (`scheduler.core.after_answer`, ADR-2431), since one report may start a
     session for each of its `ITEMS_MAX` items (100 placements took about 1.4 s inside the request, #2397 on `develop`,
-    V17)."""
-    from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
-
-    newest = connection.execute(
-        "SELECT max(created_at) FROM hub.session WHERE task_id = %s AND depth = 0", (task.id,)
-    ).fetchone()
-    at = now if newest is None or newest[0] is None else max(now, cast(datetime, newest[0]) + TICK)
+    V17). `decided`: the placement the caller decided before it took the task's row (`placement`; the sweep of
+    auto-fix, so it holds no row while the placement reads)."""
+    at = _start_at(connection, task.id, now)
     decision: Decision
-    if later:
+    if decided is not None:
+        decision = decided
+    elif later:
         decision = AFTER_ANSWER
         after_answer(effects, task.wg_id)
     else:
-        decision = load.decide(
-            connection,
-            task.wg_id,
-            at,
-            online_seconds,
-            pin=load.task_pin(connection, task.id),
-            owner=task.owner_id,
-            task=task.id,
-            model=load.task_model(connection, task.id),
+        decision = _placement(
+            connection, task.id, wg_id=task.wg_id, owner_id=task.owner_id, at=at, online_seconds=online_seconds
         )
     if placed is not None:
         placed()

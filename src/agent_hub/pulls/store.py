@@ -54,6 +54,7 @@ from agent_hub.pulls import a38_reviews, derive, review_source, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
+from agent_hub.records.lists import DECIDING
 
 READ_ERRORS = frozenset({"not_installed", "forbidden"})
 MAX_VALUE_BYTES = 1024
@@ -248,13 +249,15 @@ def _write_checks(
 
 
 def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:
-    """The CI of a head and its counts: `derive.rollup` over its check runs and commit statuses."""
-    return derive.rollup(check.conclusion for check in checks if check.kind in derive.ROLLUP_KINDS)
+    """The CI of a head and its counts: `derive.rollup` over its check runs and commit statuses, without the hub's own
+    entry of the light checks (`derive.counts_as_check`)."""
+    return derive.rollup(check.conclusion for check in checks if derive.counts_as_check(check.kind, check.name))
 
 
 def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> bool:
     """A listed branch's head and CI with its checks; True when its head, CI or a check changed. A branch GitHub
-    does not have keeps its last head."""
+    does not have keeps its last head. `lists_sha` is this head as well: the caller keeps the blob IDs of the lists
+    GitHub named with it (`agent_hub.pulls.lists.see`) in the same transaction."""
     if branch.head_sha is None:
         return False
     before = connection.execute(
@@ -263,9 +266,9 @@ def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> 
     ).fetchone()
     ci, counts = _ci(branch.checks)
     connection.execute(
-        "UPDATE hub.core_branch SET head_sha = %s, ci = %s, ci_counts = %s, read_at = %s"
+        "UPDATE hub.core_branch SET head_sha = %s, lists_sha = %s, ci = %s, ci_counts = %s, read_at = %s"
         " WHERE repo_id = %s AND name = %s",
-        (branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
+        (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
     checks = _write_checks(connection, repo, branch.head_sha, branch.checks, heavy=frozenset(), now=now)
     return tuple(before or ()) != (branch.head_sha, ci, counts) or checks
@@ -315,6 +318,9 @@ class Stored:
     count (`review_source.stale`: columns counted from comments before the activation, or from records before the way
     back): the reconciliation reads the pull request once more (`reader._differs`), which writes the columns from the
     counted source."""
+    light: str | None = None
+    """The state of the hub's own entry of the light checks on the head (`derive.LIGHT_STATUS`), None without one: the
+    stored `ci` leaves it out and GitHub's rollup counts it (`derive.with_light`)."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -336,30 +342,34 @@ class Stored:
         )
 
 
-_UNFLAGGED = (
-    "(p.state = 'open' AND EXISTS (SELECT 1 FROM hub.core_review v WHERE v.repo_id = p.repo_id"
-    " AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2 AND v.result = 'defects'"
-    " AND v.blocks_merge IS NULL))"
-)
-"""`Stored.unflagged` of a row of `hub.core_pull` named `p` (by the index of `hub.core_review` on repository, number
-and time)."""
+def _stored(records: bool) -> str:
+    """The statement of `stored_pulls` for the counted source `records`: the reviews of a pull request's head are read
+    once per pull request (`h`), by the index of `hub.core_review` on repository, number and time. As one `EXISTS` per
+    question the planner read the reviews of every repository into a hash instead, up to four times: 63 ms instead of 6
+    for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191)."""
+    return (
+        "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
+        " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
+        " review2_result, review2_head_sha, class, merge_ready, h.model_unread, p.review2_count > 0, p.review2_model,"
+        " (p.state = 'open' AND h.unflagged), "
+        + review_source.stale("h")
+        + ", (SELECT COALESCE(c.conclusion, 'pending') FROM hub.core_check c WHERE c.repo_id = p.repo_id"
+        " AND c.head_sha = p.head_sha AND c.kind = 'status' AND c.name = %s LIMIT 1)"
+        " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT"
+        " coalesce(bool_or(v.run = 2 AND v.result <> 'invalid' AND NOT v.model_read), false) AS model_unread,"
+        " coalesce(bool_or(v.run = 2 AND v.result = 'defects' AND v.blocks_merge IS NULL), false) AS unflagged, "
+        + review_source.held_columns(records)
+        + f" {review_source.HEAD_ROWS}) h WHERE p.repo_id = %s"
+    )
+
+
+STORED = {records: _stored(records) for records in (False, True)}
 
 
 def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[int, Stored]:
     """The stored pull requests of `repo` (`Stored`); `records` is the switch `records_decide` for the repository, the
     source whose runs the review columns must rest on (`Stored.stale_source`)."""
-    rows = connection.execute(
-        "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
-        " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
-        " review2_result, review2_head_sha, class, merge_ready, EXISTS (SELECT 1 FROM hub.core_review v"
-        " WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2"
-        " AND v.result <> 'invalid' AND NOT v.model_read), p.review2_count > 0, p.review2_model, "
-        + _UNFLAGGED
-        + ", "
-        + review_source.stale(records)
-        + " FROM hub.core_pull p WHERE p.repo_id = %s",
-        (repo.id,),
-    ).fetchall()
+    rows = connection.execute(STORED[records], (derive.LIGHT_STATUS, repo.id)).fetchall()
     found: dict[int, Stored] = {}
     for number, *values in rows:
         values[14] = tuple(values[14])  # labels
@@ -389,24 +399,27 @@ class Context:
 HEAD_REVIEWS = (
     "SELECT v.run, v.head_sha, v.result, v.defects, v.model, v.at FROM hub.pull_record x"
     " JOIN hub.core_review v ON v.record_id = x.id WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s"
-    " AND x.kind = 'review'"
+    " AND " + DECIDING
 )
-"""The review rows of the review records of a head: at most one per run (the unique index `pull_record_review` of the
-records, each record's row by the unique index `core_review_record`), so at most two rows. A row of a comment has no
+"""The review rows of the review records of a head: at most one per run - the review of the head itself, else the one
+carried over to it (`records.lists.DECIDING`), each record's row by the unique index `core_review_record` -, so at most
+two rows. A row of a comment has no
 record and is never read here: it stays as history and authorizes nothing."""
 HEAD_REVIEWS_OF_ROW = (
     "SELECT w.run, w.head_sha, w.result, w.defects, w.model, w.at FROM hub.pull_record x"
     " JOIN hub.core_review w ON w.record_id = x.id WHERE x.repo_id = r.id AND x.number = p.number"
-    " AND x.head_sha = %(head)s AND x.kind = 'review'"
+    " AND x.head_sha = %(head)s AND " + DECIDING
 )
 """`HEAD_REVIEWS` as the lateral of a statement that names the repository `r`, the pull request `p` and the head
 `%(head)s` (`agent_hub.pulls.device_reviews.BY_NUMBER`, `BY_HEAD`): the same rows by the same unique indexes."""
 RECORD_COUNTS = (
-    "SELECT count(*) FILTER (WHERE run = 1), count(*) FILTER (WHERE run = 2) FROM hub.core_review"
-    " WHERE repo_id = %s AND number = %s AND record_id IS NOT NULL"
+    "SELECT count(*) FILTER (WHERE v.run = 1), count(*) FILTER (WHERE v.run = 2) FROM hub.core_review v"
+    " WHERE v.repo_id = %s AND v.number = %s AND v.record_id IS NOT NULL"
+    " AND (SELECT x.kind FROM hub.pull_record x WHERE x.id = v.record_id) = 'review'"
 )
-"""How many review records of each run the pull request has over all its heads (one index range of
-`core_review_number`): the counts of the review columns, apart from the runs of the head, so no limit drops a run."""
+"""How many review records of each run the pull request has over all its heads, a review carried over to a later head
+counted once (one index range of `core_review_number`, each record by its primary key): the counts of the review
+columns, apart from the runs of the head, so no limit drops a run."""
 
 
 def recorded_runs(

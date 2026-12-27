@@ -724,6 +724,50 @@ def test_a_course_is_refused_for_an_unknown_range_or_without_it(tool: Tool, hub:
     assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid")
 
 
+def _ordered(name: str) -> Json:
+    return {"id": name * 22, "state": "waiting"}
+
+
+def test_the_figures_are_asked_for_again_until_the_hub_has_made_them(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SUB-SUMMARY-ORDER: an answer with an `order` holds no figures yet; the tool asks again with that order and the
+    same query, with the one of the newest answer (the hub started a new one), and prints the figures once they are
+    there."""
+    seed(hub, account)
+    pauses: list[float] = []
+    monkeypatch.setattr(subsummary, "SLEEP", pauses.append)
+    state_of(hub).summary = _page([7.5], None, 4)
+    state_of(hub).summary_orders = [_ordered("a"), _ordered("a"), _ordered("b")]
+    code, found = tool.run("subscriptions", "history")
+    assert code == 0, found
+    assert found["lines"][0]["points"][0]["free_percent"] == 7.5
+    first, *rest = state_of(hub).summary_queries[-4:]
+    assert "order" not in first
+    assert rest == [{**first, "order": name * 22} for name in ("a", "a", "b")]
+    assert pauses == list(subsummary.ORDER_PAUSES[:3])
+
+
+def test_figures_the_hub_does_not_make_in_time_are_reported(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(hub, account)
+    monkeypatch.setattr(subsummary, "SLEEP", lambda _seconds: None)
+    monkeypatch.setattr(subsummary, "ORDER_ASKS", 7)
+    state_of(hub).summary_orders = [_ordered("a")] * 8
+    code, found = tool.run("subscriptions", "summary")
+    assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "summary_waiting")
+    assert state_of(hub).summary_orders == []
+
+
+@pytest.mark.parametrize("order", ["x", None, {"state": "waiting"}, {"id": 5, "state": "waiting"}])
+def test_a_malformed_order_is_refused(tool: Tool, hub: HubFake, account: User, order: Any) -> None:
+    seed(hub, account)
+    state_of(hub).summary_orders = [order]
+    code, found = tool.run("subscriptions", "summary")
+    assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid")
+
+
 CURSOR = "Qm9vdGgtY3Vyc29yLXRlc3"
 
 
@@ -751,13 +795,30 @@ def test_the_course_is_read_page_after_page_and_printed_once_complete(tool: Tool
     assert "cursor" not in queries[-2]
     assert queries[-1] == {**queries[-2], "cursor": f"{CURSOR}.2"}
     assert found["lines"][0]["points"][0]["free_percent"] == 7.5
-    # an older hub sends the whole course in one answer, without `history_page`
-    state_of(hub).summary = {key: value for key, value in last.items() if key != "history_page"}
+    # an older hub sends the whole course in one answer, without `history_page`; null says the same
     state_of(hub).summary_pages = {}
-    code, found = tool.run("subscriptions", "history")
-    assert code == 0, found
-    assert "cursor" not in state_of(hub).summary_queries[-1]
-    assert found["lines"][0]["points"][0]["free_percent"] == 7.5
+    older = {key: value for key, value in last.items() if key != "history_page"}
+    for answer in (older, {**older, "history_page": None}):
+        state_of(hub).summary = answer
+        code, found = tool.run("subscriptions", "history")
+        assert code == 0, found
+        assert "note" not in found
+        assert "cursor" not in state_of(hub).summary_queries[-1]
+        assert found["lines"][0]["points"][0]["free_percent"] == 7.5
+
+
+def test_a_course_the_hub_still_prepares_carries_a_note(tool: Tool, hub: HubFake, account: User) -> None:
+    """`history_page.prepared` false (SUB-COURSE-PREPARED): the course is printed with `note`, and without it again once
+    the hub has prepared it."""
+    seed(hub, account)
+    page = _page([7.5], None, 4)
+    for prepared in (False, True):
+        page["history_page"]["prepared"] = prepared
+        state_of(hub).summary = page
+        code, found = tool.run("subscriptions", "history")
+        assert code == 0, found
+        assert found.get("note") == (None if prepared else subsummary.UNPREPARED)
+        assert found["lines"][0]["points"][0]["free_percent"] == 7.5
 
 
 def test_a_course_that_keeps_starting_again_is_refused(tool: Tool, hub: HubFake, account: User) -> None:
@@ -784,6 +845,7 @@ def test_a_course_that_keeps_starting_again_is_refused(tool: Tool, hub: HubFake,
         {"next": None, "counted": 4, "total": 4},
         {"next": None, "counted": 4, "total": 4, "restarted": "no"},
         {"next": 5, "counted": 4, "total": 4, "restarted": False},
+        {"next": None, "counted": 4, "total": 4, "restarted": False, "prepared": 1},
     ],
 )
 def test_a_malformed_page_of_the_course_is_refused(tool: Tool, hub: HubFake, account: User, page: Any) -> None:
@@ -902,6 +964,9 @@ def test_the_reason_of_a_title_reaches_the_rows_of_summary_and_history(monkeypat
     assert subsummary._named_fields(shared, by_id) == {"name": outside["title"], **outside}
     by_id = subsummary._titled({POOL: {"id": POOL, **outside}}, {POOL: {"title": "b@example.com"}})
     assert subsummary._named_fields(shared, by_id) == {"name": "b@example.com", "title": "b@example.com"}
+    stored = {"id": POOL, "title": "a@example.com", "address_fallback": subaddresses.TOKEN_UNREADABLE}
+    by_id = subsummary._titled({POOL: stored}, {POOL: {"title": "b@example.com"}})
+    assert subsummary._named_fields(shared, by_id) == {"name": "b@example.com", "title": "b@example.com"}
     # the own login of the second program: the reason of `program_title` reaches the row as well
     program = "0193002d-0000-7000-8000-0000000000c3"
     answer = {name: {"subscriptions": [{"key": program, "source": "program"}]} for name in ("general", "fable")}
@@ -909,6 +974,19 @@ def test_the_reason_of_a_title_reaches_the_rows_of_summary_and_history(monkeypat
     titles = subsummary.program_titles(object(), answer, {POOL: outside})  # type: ignore[arg-type]
     assert titles == {POOL: outside, program: subaddresses.program_title(None, program)}
     assert titles[program]["address_missing"] == "unloaded"
+    # Review 2 of #2748: the reason of a stored address reaches the row and, where only a line names it, the line
+    monkeypatch.setattr(
+        subaddresses, "own_program", lambda _account: (program, "kept@example.com", subaddresses.TOKEN_UNREADABLE)
+    )
+    titles = subsummary.program_titles(object(), answer, None)  # type: ignore[arg-type]
+    by_id = subsummary._titled({}, titles)
+    item = {"key": program, "source": "program", "verdict": "verified"}
+    row = {"name": "kept@example.com", "title": "kept@example.com", "address_fallback": "token_unreadable"}
+    assert subsummary._named_fields(item, by_id) == row
+    line = "kept@example.com [address_fallback: token_unreadable]"
+    assert subsummary._asking_line({"count": 1, "subscriptions": [row]}) == f"Action needed: 1 ({line})"
+    held = {"reason": "blocked", "count": 1, "subscriptions": [row]}
+    assert subsummary._held_text(held) == f"1 refused by the provider (a new login: {line})"
 
 
 def test_the_second_programs_own_login_is_named_by_the_address_of_its_opened_record() -> None:

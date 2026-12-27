@@ -28,7 +28,15 @@ export const COVERS = [
   'route:/o/:org/open-pulls',
   'route:/o/:org/open-pulls/all',
   'route:/o/:org/settings/pull-overview',
+  'route:/o/:org/settings/merge-rules',
+  'route:/o/:org/settings/merge-rules/all',
+  'list:merge-rules',
 ];
+
+/** Both filters of the one page on "All": without them the page starts with the reader's own pull requests older than 24
+ *  hours (ADR-1516 section 9), and the gate would measure a part of the volume. The addresses that end in `/repos` or
+ *  `/all` name both on their way there. */
+const EVERYTHING = '?person=all&age=all';
 
 const landing: Pick<ViewSpec, 'primary' | 'ready'> = {
   primary: (page) => page.getByTestId('open-pulls.title'),
@@ -46,7 +54,7 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
   // current
   await openView(volume, info, {
     id: 'route:/o/:org/pulls',
-    path: orgPath(volume.data, '/pulls'),
+    path: orgPath(volume.data, `/pulls${EVERYTHING}`),
     ...landing,
     also: ['list:open-pulls.every', 'list:open-pulls.every.release'],
   });
@@ -90,7 +98,7 @@ test('route:/o/:org/pulls/repos/:owner/:name', async ({ volume }, info) => {
 test('route:/o/:org/open-pulls', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/open-pulls',
-    path: orgPath(volume.data, '/open-pulls'),
+    path: orgPath(volume.data, `/open-pulls${EVERYTHING}`),
     ...landing,
   });
 });
@@ -109,5 +117,28 @@ test('route:/o/:org/settings/pull-overview', async ({ volume }, info) => {
     path: orgPath(volume.data, '/settings/pull-overview'),
     primary: (page) => page.getByTestId('pull-overview.title'),
     ready: (page) => page.getByTestId('pull-overview.stored'),
+  });
+});
+
+// when the hub merges (ADR-1153, amendment of 2026-12-26): the most rules an organization may hold (`merge_rules` of the
+// seed), ten on the landing page and every one in the full list with the admin's form
+test('route:/o/:org/settings/merge-rules', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/settings/merge-rules',
+    path: orgPath(volume.data, '/settings/merge-rules'),
+    primary: (page) => page.getByTestId('merge-rules.title'),
+    ready: (page) => page.getByTestId('merge-rules.table'),
+  });
+  await expect(volume.page.getByTestId('merge-rules.table')).toContainText('volume-org/volume-repo-0');
+  await expect(volume.page.getByTestId('merge-rules.overview.show-all')).toHaveAttribute('data-total', '100');
+});
+
+test('route:/o/:org/settings/merge-rules/all', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/settings/merge-rules/all',
+    path: orgPath(volume.data, '/settings/merge-rules/all'),
+    primary: (page) => page.getByTestId('merge-rules.all.title'),
+    ready: (page) => page.getByTestId('merge-rules.row').first(),
+    also: ['list:merge-rules'],
   });
 });

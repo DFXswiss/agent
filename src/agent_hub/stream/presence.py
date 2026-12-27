@@ -65,6 +65,7 @@ from agent_hub import signals
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device import runner_version
 from agent_hub.device.features import MODEL_ACCESS_ORDER, announced, record_features
+from agent_hub.device.host_name import record_host
 from agent_hub.device.name_hint import record_name
 from agent_hub.scheduler import diskroom
 from agent_hub.scheduler.core import DISK_SIZE, LOAD_FRESH_SECONDS, LOAD_KEYS, free_share, measurement, score
@@ -133,9 +134,11 @@ def connect(
     name: str | None = None,
     effects: Effects | None = None,
     runner: runner_version.Reported | None = None,
+    host: str | None = None,
 ) -> bool | None:
     """Record a new connection, the features the device announced with it (`agent_hub.device.features`), the
-    hardware name it proposed (`agent_hub.device.name_hint`) and the version its runner named (`runner`, KONZEPT
+    hardware name it proposed (`agent_hub.device.name_hint`), its host name (`agent_hub.device.host_name`, kept for a
+    platform device only) and the version its runner named (`runner`, KONZEPT
     E-89: the live channel always passes it, None only for a caller that is no connection of a runner and leaves the
     stored version as it is); None when the device is not active, else whether it was online before. `effects`: what
     the orders of an adopted device announce (the `session` frame of a wait), sent by the caller after its commit."""
@@ -152,6 +155,7 @@ def connect(
 
         access.adopt(connection, device_id, now, effects)
     record_name(connection, device_id, name)
+    record_host(connection, device_id, host)
     previous = connection.execute(
         "SELECT last_heartbeat_at, disconnected_at FROM hub.device_presence WHERE device_id = %s FOR UPDATE",
         (device_id,),
@@ -232,7 +236,9 @@ def heartbeat(
 ) -> Heartbeat:
     """Record a heartbeat of this connection, the reported capacity and its load measurement, if it carries one
     (`record_load`; lock order: device row, presence row - the same as `connect`)."""
-    device = _device(connection, device_id, "UPDATE")
+    # `NO KEY UPDATE` (`agent_hub.platform.pause.DEVICE_ROW_LOCK`): the heartbeat changes no key of the row, and the
+    # weaker lock never holds up the `FOR KEY SHARE` of an insert that names the device under the audit lock
+    device = _device(connection, device_id, "NO KEY UPDATE")
     owned = connection.execute(
         "UPDATE hub.device_presence SET last_heartbeat_at = %s"
         " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s AND disconnected_at IS NULL RETURNING 1",

@@ -10,7 +10,9 @@
 //    (ADR-1869 section 3).
 // 2. The reviews of the current head: per run the models of its lanes, its complete passes and its counts per class;
 //    its summary (the sealed parameters of its `review.verdict`) and its findings on request, merge blockers first,
-//    each by its position, class, harm and to-do (a finding has no sealed words).
+//    each by its position, class, harm and to-do (a finding has no sealed words). A review the hub carried over from an
+//    earlier head names that head and what proved it; a run without a review names why the one of the earlier head
+//    lapsed (ADR-2930).
 // 3. The tasks that link the pull request, each with its to-do list (`TodoList`), the to-dos this pull request left
 //    marked.
 // 4. The other records of the head (the newest of each kind; a release record of each type), with who gave it and when;
@@ -43,6 +45,7 @@ import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
 import { type DeepLinkHit, deepLinkPath } from '../../core/pulls/deeplink';
 import {
+  type PullBranches,
   type PullView,
   readFindings,
   readOutside,
@@ -104,8 +107,17 @@ function useVisible(): boolean {
   return visible;
 }
 
-/** The sections of every organization that links the pull request (module comment). */
-export function PullRecords({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+/** The sections of every organization that links the pull request (module comment); `onBranches` gets the branches of
+ *  the hub's row once it is read, so another part of the page needs no read of its own. */
+export function PullRecords({
+  pull,
+  hits,
+  onBranches,
+}: {
+  readonly pull: PullRef;
+  readonly hits: readonly DeepLinkHit[];
+  readonly onBranches?: (branches: PullBranches) => void;
+}) {
   const { app } = useAppEnv();
   const records = useStore(pullRecordsOn, app.store);
   const todos = useStore(taskTodosOn, app.store);
@@ -131,6 +143,7 @@ export function PullRecords({ pull, hits }: { readonly pull: PullRef; readonly h
           records={records}
           todos={todos}
           several={orgs.length > 1}
+          onBranches={onBranches}
         />
       ))}
     </>
@@ -149,6 +162,7 @@ const signature = (view: PullView): string =>
   JSON.stringify([
     view.headSha,
     view.head.map((row) => row.record.id),
+    view.carry.map((item) => item.run),
     view.decision === null ? null : [view.decision.verdict, view.decision.blockers, view.decision.assessed_at],
   ]);
 
@@ -226,6 +240,7 @@ function OrgRecords({
   records,
   todos,
   several,
+  onBranches,
 }: {
   readonly org: string;
   readonly pull: PullRef;
@@ -233,6 +248,7 @@ function OrgRecords({
   readonly records: boolean;
   readonly todos: boolean;
   readonly several: boolean;
+  readonly onBranches: ((branches: PullBranches) => void) | undefined;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -249,6 +265,10 @@ function OrgRecords({
   );
   const { load, fresh, apply, retry } = usePullRead(org, pull, wgOf, records);
   const view = load.kind === 'ready' ? load.view : null;
+  const branches = view?.branches ?? null;
+  useEffect(() => {
+    if (branches !== null) onBranches?.(branches);
+  }, [branches, onBranches]);
   return (
     <section className={CARD_SECTION} aria-labelledby={heading} data-testid="records.section" data-org={org}>
       <InfoRow
@@ -344,7 +364,15 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
   const rest = decision.blockers.slice(first.length);
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="records.decision" data-verdict={decision.verdict}>
-      <h3 className="m-0 text-sm font-semibold text-gray-900">{t('records.decision.title')}</h3>
+      <InfoRow
+        info={
+          <Info topic={t('records.decision.title')} testId="records.decision.info">
+            {t('records.decision.info.text')}
+          </Info>
+        }
+      >
+        <h3 className="m-0 text-sm font-semibold text-gray-900">{t('records.decision.title')}</h3>
+      </InfoRow>
       <StateLabel
         label={t(`records.decision.${decision.verdict}`)}
         tone={decision.verdict === 'merge' ? 'good' : decision.verdict === 'blocked' ? 'bad' : 'neutral'}
@@ -370,9 +398,6 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
           <Blockers codes={rest} testId="records.decision.blockers.more" />
         </Disclosure>
       )}
-      <p className="m-0 text-xs text-gray-500" data-testid="records.decision.note">
-        {t('records.decision.note')}
-      </p>
     </div>
   );
 }
@@ -411,9 +436,30 @@ function HeadReviews({ org, view }: { readonly org: string; readonly view: PullV
           {t('records.reviews.none')}
         </p>
       )}
-      {first !== null && <Review org={org} row={first} />}
-      {second !== null && <Review org={org} row={second} />}
+      {first !== null ? <Review org={org} row={first} /> : <Lapsed run={1} view={view} />}
+      {second !== null ? <Review org={org} row={second} /> : <Lapsed run={2} view={view} />}
     </div>
+  );
+}
+
+/** Why the review of an earlier head lapsed, for a run without a review of the current one (module comment, point 2). */
+function Lapsed({ run, view }: { readonly run: 1 | 2; readonly view: PullView }) {
+  const { t } = useI18n();
+  const found = view.carry.find((item) => item.run === run);
+  if (!found?.reason) return null;
+  return (
+    <p
+      className="m-0 text-sm text-gray-700"
+      data-testid="records.review.lapsed"
+      data-run={run}
+      data-reason={found.reason}
+    >
+      {t('records.review.lapsed', {
+        run: String(run),
+        head: found.reviewed_head.slice(0, SHORT),
+        reason: t(`records.review.lapsed.${found.reason}`),
+      })}
+    </p>
   );
 }
 
@@ -435,6 +481,16 @@ function Review({ org, row }: { readonly org: string; readonly row: RecordRow })
         <span className="font-semibold text-gray-900">{t('records.review.run', { run: String(review.run) })}</span>
         <TimeLabel at={Date.parse(row.record.at)} testId="records.review.at" />
       </p>
+      {review.carried && (
+        <p
+          className="m-0 text-sm text-gray-700"
+          data-testid="records.review.carried"
+          data-head={review.carried.head_sha}
+          data-proof={review.carried.proof}
+        >
+          {t(`records.review.carried.${review.carried.proof}`, { head: review.carried.head_sha.slice(0, SHORT) })}
+        </p>
+      )}
       <p className="m-0 font-mono text-xs text-gray-700 [overflow-wrap:anywhere]" data-testid="records.review.models">
         {t('records.review.models', { models: review.models.join(', ') })}
       </p>

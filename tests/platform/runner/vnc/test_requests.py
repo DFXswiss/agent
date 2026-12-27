@@ -1,7 +1,7 @@
 """U-RUN-vnc (handler): `vnc.open` (ADR-106) with the VNC double behind the screen and the hub's real relay in
-memory - an agent is refused, a malformed body, no screen and a server that does not start fail, and the connection
-ends with every reason the final response names: `ended`, `idle`, `closed`, `unpaired`, `timeout`, `broken`,
-`unreachable`; the VNC server is stopped on every path and the password never reaches the log."""
+memory - the owner's agent is served like the owner, a malformed body, no screen and a server that does not start
+fail, and the connection ends with every reason the final response names: `ended`, `idle`, `closed`, `unpaired`,
+`timeout`, `broken`, `unreachable`; the VNC server is stopped on every path and the password never reaches the log."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from .kit import FakeFlow, Wire
 
 LOGIN = "01930060-0000-7000-8000-000000000301"
 SESSION = "01930060-0000-7000-8000-000000000302"
+BROWSER = "br-0123456789ab"
 
 
 def run(main: Callable[[], Coroutine[Any, Any, None]]) -> None:
@@ -51,46 +52,56 @@ def final(flow: FakeFlow) -> dict[str, Any]:
         {"kind": "desktop", "id": LOGIN},
         {"kind": "login", "id": "nope"},
         {"kind": "login", "id": LOGIN, "x": 1},
+        {"kind": "login", "id": LOGIN, "browser_id": BROWSER},  # only a session has a browser
+        {"kind": "session", "id": SESSION, "browser_id": None},
+        {"kind": "session", "id": SESSION, "browser_id": "br-1"},
+        {"kind": "session", "browser_id": BROWSER},
     ],
 )
 def test_a_malformed_body_is_upstream_error(body: dict[str, Any]) -> None:
     flow = FakeFlow(body)
     run(lambda: vnc_open(flow))  # type: ignore[arg-type]
     assert flow.responses == [({"step": "failed", "code": "upstream_error"}, True)]
-    assert target({"kind": "session", "id": SESSION}) == ("session", SESSION)
+    assert target({"kind": "session", "id": SESSION}) == ("session", SESSION, None)
+    assert target({"kind": "session", "id": SESSION, "browser_id": BROWSER}) == ("session", SESSION, BROWSER)
 
 
-def test_an_agent_never_takes_a_screen_over() -> None:
+def test_the_owners_agent_gets_the_owners_screen_and_no_other() -> None:
+    """ADR-106 section 3b: the request acts for the agent's user (`user`), whose login offers the screen; the screen of
+    another user stays `no_screen` for the agent, and the log names who asked."""
+    flow = FakeFlow({"kind": "login", "id": LOGIN}, requester="alice-agent")
+    flow.context.vnc_options = opts()
+    assert _reason(flow, VncServer()) == "ended"
+    assert flow.responses[0][0]["step"] == "vnc"
+    assert "runner.vnc offered kind=login by=agent" in flow.log()
+    person = FakeFlow({"kind": "login", "id": LOGIN})
+    person.context.vnc_options = opts()
+    assert _reason(person, VncServer()) == "ended"
+    assert "runner.vnc offered kind=login by=person" in person.log()
+
     async def main() -> None:
-        flow = FakeFlow({"kind": "login", "id": LOGIN}, requester="alice-agent")
+        other = FakeFlow({"kind": "login", "id": LOGIN}, user="bob", requester="bob-agent")
         screen = DoubleScreen(VncServer())
-        screens_for(flow.context).offer("login", LOGIN, "alice", screen)
-        await vnc_open(flow)  # type: ignore[arg-type]
-        assert flow.responses == [({"step": "failed", "code": "forbidden"}, True)]
+        screens_for(other.context).offer("login", LOGIN, "alice", screen)
+        await vnc_open(other)  # type: ignore[arg-type]
+        assert other.responses == [({"step": "failed", "code": "no_screen"}, True)]
         assert screen.starts == 0
-        assert "runner.vnc refused reason=agent" in flow.log()
 
     run(main)
 
 
-def test_an_admin_takes_the_screen_of_the_organizations_login_and_an_admins_agent_does_not() -> None:
+@pytest.mark.parametrize(("requester", "person"), [("admin", True), ("admin-agent", False)])
+def test_an_admin_and_the_admins_agent_get_the_screen_of_the_organizations_login(requester: str, person: bool) -> None:
     """ADR-1892: the login of an organization's subscription offers its screen under the organization; an active
-    admin's `vnc.open` acts for the organization (`user`) with the admin's own identity (`person`), so it finds that
-    offer and the screen starts (here a server that fails, which shows the offer was found); an admin's agent is
-    refused before any screen starts."""
+    admin's `vnc.open`, or that of the admin's agent, acts for the organization (`user`), so it finds that offer and the
+    screen starts (here a server that fails, which shows the offer was found)."""
 
     async def main() -> None:
-        agent = FakeFlow({"kind": "login", "id": LOGIN}, user="org", requester="admin-agent", person=False)
-        screen = DoubleScreen(VncServer())
-        screens_for(agent.context).offer("login", LOGIN, "org", screen)
-        await vnc_open(agent)  # type: ignore[arg-type]
-        assert agent.responses == [({"step": "failed", "code": "forbidden"}, True)]
-        assert screen.starts == 0
-        admin = FakeFlow({"kind": "login", "id": LOGIN}, user="org", requester="admin", person=True)
-        screens_for(admin.context).offer("login", LOGIN, "org", DoubleScreen(VncServer(), fail=True))
-        await vnc_open(admin)  # type: ignore[arg-type]
-        assert admin.responses == [({"step": "failed", "code": "upstream_error"}, True)]
-        assert "runner.vnc start_failed reason=vnc_start_failed" in admin.log()
+        flow = FakeFlow({"kind": "login", "id": LOGIN}, user="org", requester=requester, person=person)
+        screens_for(flow.context).offer("login", LOGIN, "org", DoubleScreen(VncServer(), fail=True))
+        await vnc_open(flow)  # type: ignore[arg-type]
+        assert flow.responses == [({"step": "failed", "code": "upstream_error"}, True)]
+        assert "runner.vnc start_failed reason=vnc_start_failed" in flow.log()
 
     run(main)
 
@@ -140,7 +151,7 @@ def test_the_dedicated_mac_of_a_session_is_a_target(monkeypatch: pytest.MonkeyPa
 
     run(main)
     assert [session for session, _check in asked] == [SESSION, SESSION]
-    assert target({"kind": "mac", "id": SESSION}) == ("mac", SESSION)
+    assert target({"kind": "mac", "id": SESSION}) == ("mac", SESSION, None)
 
 
 async def _offered(
@@ -351,11 +362,19 @@ class Browsers:
         self.shell_calls: list[list[str]] = []
 
         async def shell(argv: Any, **kw: Any) -> ShellResult:
+            assert self.held == [SESSION]  # the session stands still as long as the screen is served
             self.shell_calls.append(list(argv))
             return ShellResult(0, b'{"ok":true}', False)
 
         self.workvms = SimpleNamespace(deps=SimpleNamespace(shell_for=lambda vm: shell))
         self.db = self
+        self.held: list[str] = []
+
+    @contextlib.asynccontextmanager
+    async def person(self, session_id: str) -> AsyncIterator[None]:
+        self.held.append(session_id)
+        yield
+        self.held.remove(session_id)
 
     async def running(self, session_id: str) -> Any:
         assert session_id == SESSION
@@ -366,7 +385,7 @@ class Browsers:
         yield None
 
 
-def _session(monkeypatch: pytest.MonkeyPatch, browsers: Browsers | None, **flow_options: Any) -> FakeFlow:
+def _session(monkeypatch: pytest.MonkeyPatch, browsers: Browsers | None, **named: str) -> FakeFlow:
     async def get(conn: Any, session_id: str) -> Any:
         if browsers is None or browsers.owner is None:
             return None
@@ -374,7 +393,7 @@ def _session(monkeypatch: pytest.MonkeyPatch, browsers: Browsers | None, **flow_
 
     monkeypatch.setattr(vnc_requests, "browsers_for", lambda context: browsers)
     monkeypatch.setattr("agent_runner.sessions.records.get", get)
-    flow = FakeFlow({"kind": "session", "id": SESSION}, **flow_options)
+    flow = FakeFlow({"kind": "session", "id": SESSION, **named})
     flow.context.vnc_options = opts()
     run(lambda: vnc_open(flow))  # type: ignore[arg-type]
     return flow
@@ -395,8 +414,22 @@ def test_the_platform_browser_of_a_session_is_offered_to_its_task_owner_only(mon
         ["sudo", "-n", "/usr/local/bin/workvm-vnc", "start"],
         ["sudo", "-n", "/usr/local/bin/workvm-vnc", "stop"],
     ]
+    assert browsers.held == []
     gone = Browsers("alice", (None, vm), None)
     assert final(_session(monkeypatch, gone)) == {"step": "done", "reason": "ended"}  # the browser session closed
+
+
+def test_a_request_that_names_a_browser_gets_that_browser_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-106 section 3a: the person pressed the button at one browser session; another one that took its place before
+    the device answers is never offered, and nothing starts in it."""
+    vm = SimpleNamespace(id="wvm-1")
+    replaced = Browsers("alice", (SimpleNamespace(browser_id="br-ba9876543210"), vm))
+    assert final(_session(monkeypatch, replaced, browser_id=BROWSER))["code"] == "no_screen"
+    assert replaced.shell_calls == []
+    shown = Browsers("alice", (SimpleNamespace(browser_id=BROWSER), vm), None)
+    flow = _session(monkeypatch, shown, browser_id=BROWSER)
+    assert flow.responses[0][0]["step"] == "vnc"
+    assert final(flow) == {"step": "done", "reason": "ended"}
 
 
 def test_the_viewer_double_authenticates_and_clicks() -> None:

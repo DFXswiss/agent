@@ -431,6 +431,36 @@ class Starter:
             )
         if not created:
             return StartReport(session_id=sid, started=False, reason="known")
+        return await self._run(desired)
+
+    async def take_up(self, session: records.LocalSession, desired: Desired) -> StartReport:
+        """Go on with a start the stop of the daemon cut off before its agent was starting (PR 3021; a subagent whose
+        request the pipeline takes up again, `subagents.controller`). Before `vm_ready` no guest knows the session: the
+        steps run as at a first start. From `vm_ready` on the guest of its VM may hold a half-made session, which it
+        never makes a second time: the start is set up again on another VM (`restart`)."""
+        sid = session.id
+        async with self.env.turn("start", sid):
+            await operation_records.task_key(desired.task_id)
+            self.env.line(f"start_taken_up session_id={sid} state={session.state}")
+            if session.vm_id is None or session.state in ("requested", "vm_assigning"):
+                return await self._run(desired)
+            timer = self.timers[sid] = StartTimer(started=self.env.clock())
+            try:
+                if not await self.restart(session, desired):
+                    raise StartFailed("device_shutdown")
+                await self._step(sid, "sandbox_ready")
+                await self._step(sid, "agent_starting")
+            except Ended:
+                self.timers.pop(sid, None)
+                await self._stop_guest(sid)
+                return StartReport(session_id=sid, started=False, reason="ended", timer=timer)
+            except Exception as exc:
+                return await self._failed(sid, exc, timer, guest_made=True)
+            return StartReport(session_id=sid, started=True, timer=timer)
+
+    async def _run(self, desired: Desired) -> StartReport:
+        """The steps of a recorded session, taken up again after a busy store or an unanswered claim."""
+        env, sid = self.env, desired.session_id
         timer = StartTimer(started=env.clock())
         self.timers[sid] = timer
         guest_made = [False]
@@ -666,7 +696,9 @@ class Starter:
             raise OrderPending from None
         return resolved.choice, resolved.credential
 
-    async def _context(self, desired: Desired) -> str:
+    async def _context(self, desired: Desired, vm_id: str | None) -> str:
+        """The context block for the guest of `vm_id`, the VM the request goes to: short lines for a guest with the
+        change HARNESS-CORE, the former ones for an older guest."""
         env = self.env
         async with env.transaction() as conn:
             names = await self._names(conn, desired)
@@ -689,6 +721,7 @@ class Starter:
             owner_id=desired.owner_id,
             limits=subagent_limits.values(subagent_limits.of(env.desired)),
             github=await harness.github_login(env.context, desired.owner_id),
+            short=await guest_features.current_guest(env.db, vm_id, guest_features.HARNESS_CORE),
         )
 
     async def _wiped_title(self, desired: Desired, names: profiles.Names) -> profiles.Names:
@@ -737,7 +770,7 @@ class Starter:
             "task_id": desired.task_id,
             "parent_session_id": desired.parent_session_id,
             "depth": desired.depth,
-            "harness": {"context_markdown": await self._context(desired)},
+            "harness": {"context_markdown": await self._context(desired, session.vm_id)},
             # the first program's default models the hub decided (decisions/CLI-355.md decision 9)
             "model": await model_body(env, desired, choice, session.vm_id),
             # the hosted orchestrator's main session runs without a lifetime (`lifetime`, ADR-320 section 4); a child's

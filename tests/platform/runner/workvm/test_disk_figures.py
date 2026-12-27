@@ -28,7 +28,7 @@ from agent_runner.workvm import records, service
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import Pooled
 
-from .kit import START, World, session
+from .kit import START, TASK_B, World, session
 
 GIB = 1024
 GIB_BYTES = 1024**3
@@ -385,9 +385,96 @@ def test_the_last_check_of_a_clone_holds_a_legacy_work_volume_as_well(world: Wor
 
     async def body(vms: WorkVms) -> list[bool]:
         async def measured(_pool_gib: int) -> diskfit.Figures:
-            return diskfit.Figures(100 * GIB, 10 * GIB, 30 * GIB, 20 * GIB)
+            return diskfit.Figures(100 * GIB, 10 * GIB, 30 * GIB, 20 * GIB)  # 10 GiB beside the reserve of 20
 
         vms.deps = dataclasses.replace(vms.deps, disk_measured=measured)
-        return [await vms._disk_fits(9, 1, pool_gib=15), await vms._disk_fits(11, 1, pool_gib=15)]
+        return [await vms._disk_fits(10, 1, pool_gib=15), await vms._disk_fits(11, 1, pool_gib=15)]
 
     assert world.run(body) == [True, False]
+
+
+def short_world(world: World, free: int) -> tuple[list[str], Callable[[], Any], Callable[[int], Any]]:
+    """A device of 200 GiB (a reserve of 20) with `free` GiB free and one ready agent pool VM; every VM that goes gives
+    10 GiB back."""
+    state = {"free": free}
+    given: list[str] = []
+
+    async def finish() -> None:
+        given.append("agent_pool")
+        state["free"] += 10
+
+    async def claim() -> Any:
+        return None if "agent_pool" in given else finish
+
+    async def disk_measured(_pool_gib: int) -> diskfit.Figures | None:
+        return diskfit.figures(state["free"] * GIB_BYTES, None, [], 200 * GIB_BYTES)
+
+    return given, claim, disk_measured
+
+
+def test_a_short_disk_gives_unused_vms_back_one_per_pass(world: World) -> None:
+    """ADR-2928: below the reserve and one further start (20 + 16 GiB) one unused VM goes per pass - the ready pool
+    entry first, then the ready agent pool VM, then the oldest stopped work VM; a running one never does. With room
+    nothing goes, and each change is logged once."""
+    given, claim, disk_measured = short_world(world, 100)
+    lines: list[str] = []
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 1})
+        [stopped] = await records.live(vms.deps.db)
+        await vms.stop(stopped, reason="idle")
+        other = session("0193000a-0000-7000-8000-0000000000b2", task_id=TASK_B)  # another task: a VM of its own
+        await vms.request(other, {"cpus": 1})
+        await records.pool_add(vms.deps.db, Pooled("wp-t-ready", 7, "img", 8192, "ready", START, 60))
+        vms.deps = dataclasses.replace(vms.deps, claim_agent_pool=claim, disk_measured=disk_measured, log=lines.append)
+        assert await vms.space_pass() == 0  # 80 GiB beside the reserve
+        given_low, claim_low, measured_low = short_world(world, 10)
+        vms.deps = dataclasses.replace(vms.deps, claim_agent_pool=claim_low, disk_measured=measured_low)
+        assert await vms.space_pass() == 1
+        assert (await records.pool(vms.deps.db), given_low) == ([], [])
+        assert await vms.space_pass() == 1
+        assert given_low == ["agent_pool"]
+        assert await vms.space_pass() == 1
+        assert await records.live(vms.deps.db, "stopped") == []
+        assert await vms.space_pass() == 0  # nothing unused is left: the running work VM stays
+        assert len(await records.live(vms.deps.db, "running")) == 1
+        vms.deps = dataclasses.replace(vms.deps, disk_measured=disk_measured)
+        assert await vms.space_pass() == 0
+
+    world.run(body)
+    assert given == []
+    assert [line for line in lines if "space_short" in line or "space_ok" in line] == [
+        f"runner.workvm space_short room_mib={-10 * GIB}",
+        f"runner.workvm space_ok room_mib={80 * GIB}",
+    ]
+    assert [line.split()[2] for line in lines if "space_given_back" in line] == [
+        "from=pool",
+        "from=agent_pool",
+        "from=stopped",
+    ]
+
+
+def test_a_new_work_vm_is_refused_at_the_reserve_to_the_mib(world: World) -> None:
+    """ADR-2928: a start is charged 16 GiB beside the reserve (a tenth of the container, here 92.6 GiB); one MiB less
+    refuses it, and a VM being started counts before its blocks show in the free space. The warm pool also leaves
+    room for a further start."""
+    reserve = diskfit.reserve_mib(926 * GIB)
+    free = {"mib": reserve + 16 * GIB, "starting": 0}
+
+    async def measured(_pool_gib: int) -> diskfit.Figures:
+        return diskfit.Figures(free["mib"], 900 * GIB, None, 0, 926 * GIB, container_starting_mib=free["starting"])
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps = dataclasses.replace(vms.deps, disk_measured=measured)
+        assert await vms._disk_fits(120, 8, pool_gib=60)
+        free["mib"] -= 1
+        assert not await vms._disk_fits(120, 8, pool_gib=60)
+        free["mib"] += 1
+        free["starting"] = 1
+        assert not await vms._disk_fits(120, 8, pool_gib=60)
+        free.update(mib=reserve + 48 * GIB, starting=0)
+        assert await vms._disk_fits(120, 4, count=2, pool_gib=60, spare=1)
+        free["mib"] -= 1
+        assert not await vms._disk_fits(120, 4, count=2, pool_gib=60, spare=1)
+
+    world.run(body)

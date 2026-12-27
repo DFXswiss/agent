@@ -249,7 +249,8 @@ export interface Variant {
   readonly ahead: Preview | null;
   /** The course of the range asked for (x the start of each step in Unix seconds, a series per line), null without. */
   readonly history: ChartData | null;
-  /** How far the pages of `history` reach (`Summary.coursePage`): with `next` set the course is incomplete. */
+  /** How far the pages of `history` reach (`Summary.coursePage`): with `next` set, or not `prepared`, the course is
+   *  incomplete. */
   readonly historyPage: CoursePage | null;
 }
 
@@ -278,6 +279,9 @@ export interface CoursePage {
   readonly next: string | null;
   readonly counted: number;
   readonly total: number;
+  /** False while the hub still prepares the course of older measurements: a step may miss its value
+   *  (SUB-COURSE-PREPARED). An older hub names none, and its course misses none. */
+  readonly prepared: boolean;
 }
 
 /** Whether the course of `summary` is still being read (more pages to come). */
@@ -331,9 +335,36 @@ export async function summaryTarget(
  *  (`withPreview`). */
 export const leadRange = (range: HistoryRange): HistoryRange => ({ ...range, seconds: range.seconds + range.step });
 
+/** The pauses before the figures are asked for again in ms, the last one for every later time (SUB-SUMMARY-ORDER). */
+const ORDER_PAUSES: readonly number[] = [100, 150, 250, 400, 500];
+/** How often the figures are asked for again: for about a minute. */
+const ORDER_ASKS = 120;
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The order an answer without figures names (SUB-SUMMARY-ORDER), null for one with figures. */
+function orderOf(body: unknown): string | null {
+  if (!isRecord(body) || body.order === undefined) return null;
+  if (!isRecord(body.order) || typeof body.order.id !== 'string') return unavailable();
+  return body.order.id;
+}
+
+/** The answer with the figures of `target` (SUB-SUMMARY-ORDER): the hub makes them after the request and names an order
+ *  until they are there, by which they are asked for again - with every answer's own one, as the hub starts a new order
+ *  for one it no longer keeps; `unavailable` after `ORDER_ASKS` times or once the read was replaced (`live`). */
+async function ordered(context: RequestsContext, target: string, live: () => boolean): Promise<unknown> {
+  let body = await context.client.request('GET', target);
+  for (let turn = 0; ; turn += 1) {
+    const order = orderOf(body);
+    if (order === null) return body;
+    if (turn === ORDER_ASKS || !live()) return unavailable();
+    await pause(ORDER_PAUSES[Math.min(turn, ORDER_PAUSES.length - 1)]!);
+    body = await context.client.request('GET', `${target}${target.includes('?') ? '&' : '?'}order=${order}`);
+  }
+}
+
 /** The figures of the page for `rows` (module comment), with the course of `range` up to `now` when one is given: read
- *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). The course comes in pages
- *  (SUB-COURSE-PAGED): the pages are read one after the other with the cursor of the one before, each answer handed to
+ *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). An earlier hub sends the course in
+ *  pages (SUB-COURSE-PAGED): the pages are read one after the other with the cursor of the one before, each answer handed to
  *  `onPage` while more follow (its course that of the pages so far, `courseIncomplete`), and the answer of the last
  *  page returned; `live` false stops after the page in flight (the read was replaced). */
 export async function loadSummary(
@@ -353,7 +384,7 @@ export async function loadSummary(
   let cursor: string | null = null;
   for (;;) {
     const target = await summaryTarget(rows, window, named, range === null ? null : range.seconds, only, cursor);
-    const found = parseSummary(await context.client.request('GET', target));
+    const found = parseSummary(await ordered(context, target, live));
     // the variant asked for must be there (the other one is null only when one was asked for)
     if (only !== null ? found[only] === null : found.general === null || found.fable === null) return unavailable();
     const shown = await withProgramAddress(found, address);
@@ -679,10 +710,11 @@ function coursePage(value: unknown): CoursePage | null {
     !(value.next === null || typeof value.next === 'string') ||
     !count(value.counted) ||
     !count(value.total) ||
-    value.counted > value.total
+    value.counted > value.total ||
+    !(value.prepared === undefined || typeof value.prepared === 'boolean')
   )
     return unavailable();
-  return { next: value.next, counted: value.counted, total: value.total };
+  return { next: value.next, counted: value.counted, total: value.total, prepared: value.prepared !== false };
 }
 
 /** The answer of `GET /v1/me/subscriptions/summary` (module comment). */

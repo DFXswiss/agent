@@ -8,7 +8,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 
 - `contracts/modes/INDEX.json` lists the modes in order, one data file each (`contracts/modes/<name>.json`), every
   entry valid against `contracts/modes/mode.json#/$defs/mode`: `name` (stable identifier), `version`, `title` and
-  `summary` (de, en), `brief` (the heading `Working mode: <name>` of its section in `images/harness/RULES.md`),
+  `summary` (de, en), `brief` (`Working mode: <name>`, the name of its rules in the line of section 5),
   `operations`, `drivers`, `settings` (a JSON schema; catalogue v1 admits only the empty closed object), `needs`
   (`modes`, `prerequisites` of [15-prerequisites.md](15-prerequisites.md)), `accesses` (D1–D9 of ADR-098 §7),
   `passes_on` (a session of a task with the mode may pass it on to the tasks it creates), `test`.
@@ -107,7 +107,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   A head that adds nothing to its base waits in `observe` with the reason `no_change_yet` (ADR-1417, addendum of
   2026-12-22).
   The reason `merge_unknown` names a wait without a review job while GitHub's merge state of the head is not current,
-  for at most 15 minutes, after which the session merges the base (ADR-1417, addendum of 2026-12-23).
+  for at most 15 minutes (ADR-1417, addendum of 2026-12-23).
+  Only two heads wait so (ADR-1417, addendum "A review needs no fresh read"): one whose last answer was a conflict, for which the session then merges the base, and one without any answer, whose review the hub then orders.
+  The reasons `review_late` and `light_late` name a review job, or a start of the light checks, that has not come 15 minutes after nothing else was left to wait for; both are errors of the hub.
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
   The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last
@@ -118,11 +120,11 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 
 ## 5. Brief
 
-- `images/harness/RULES.md` has the section "Working modes" (how a mode is chosen, quoted, refused and switched off)
-  and one section per catalogue entry ("Working mode: test", "Working mode: auto_merge"); a test checks every entry
-  has its section.
+- `images/harness/RULES.md` has the section "Working modes", which maps every mode of the catalogue to its topic of the reference (`05-runner.md` §8): `mode-coordinator`, `mode-monitor`, `merge` for `auto_merge` and `working-modes` for `test`; a test checks every entry.
+  How a mode is chosen, quoted, refused and switched off says the topic `working-modes`.
 - The runner adds to the context block of a session start the line "Working modes of this task: …" naming the
   sections (request amender `modes.brief`).
+  A guest with the change `HARNESS-CORE` gets the names of the modes alone, and only in a main session.
   Without a mode nothing is added.
 
 ## 6. Drivers

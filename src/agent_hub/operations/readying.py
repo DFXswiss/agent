@@ -37,14 +37,15 @@ order; ADR-1191: indexed statements of one pull request, no GitHub call in the r
 - the pull request is not open: `not_open`; its head is not the one the runner read: `stale_head`; the reader's row
   names no draft although the runner read one: `facts_unavailable` (an accepted answer always records an intent);
 - no fresh facts of exactly that head and base (`prflow.facts.FactsAssessor`, the hub's own reads of ADR-1316 P5):
-  `facts_unavailable`;
+  `facts_unavailable`; the refusal asks for no build, the job `pulls.ready` builds them by itself (ADR-2939);
 - the refusal of the facts (`refusal_of`, the rule of ADR-1298 as ADR-1905 left it: who asks is no condition, so the
   trusted `.github/pr-guard.json` refuses nothing, and a file that does not read built no facts: `facts_unavailable`):
   a person's draft hold as ADR-1905 reads it `draft_hold` (`hubfacts.READY_HOLD`: only a person's Ready ends it, and
   the draft events of the account the session acts as - `actor` - hold nothing, so a session takes its own pull
   request out of draft again; a timeline that did not read: `facts_unavailable`), a label `waits-for:<login>`
   `waits_for`, an earlier pull request of the line `Merge order` that is still open `earlier_open` (both
-  `agent_hub.automerge.holds`, whoever asks), Review 1 not clean `review1_missing`,
+  `agent_hub.automerge.holds`, whoever asks), a text without the English or German summary block its repository requires
+  `summary_missing` (ADR-702, amendment of 2026-12-26; no merge asks it), Review 1 not clean `review1_missing`,
   Review 2 with defects `review2_defects`, Review 2 not clean `review2_missing` (the hub's facts count Review 2 only
   with the model the hub decided for the base, `agent_hub.automerge.rules.policy.decide`);
 - the hub cannot write for the organization now (`writes_for`: the organization has no available writer of the
@@ -110,6 +111,7 @@ FIELD = "ready_target"
 MODE = "hub"
 """The mode of a `ready` intent the hub's own writer carries out (`agent_hub.prflow.ready`)."""
 KIND: Final[Literal["ready"]] = "ready"
+SUMMARY_MISSING = "summary_missing"
 REASONS = (
     "not_own",
     "not_coordinated",
@@ -119,6 +121,7 @@ REASONS = (
     "draft_hold",
     "waits_for",
     "earlier_open",
+    SUMMARY_MISSING,
     "review_unreadable",
     "review1_missing",
     "review2_defects",
@@ -153,21 +156,29 @@ MARK = (
 )
 """The auto-merge state of every link of the task's pull request names the head readied, under whatever epoch each was
 tagged (`core_pull_task_pull`, the involvement's primary key and the state's), as auto-merge's own Ready marks it."""
-COUNT = (
-    "SELECT count(*) FROM hub.core_pull_intent WHERE repo_id = %s AND number = %s AND head_sha = %s"
-    " AND kind = 'ready' AND mode = 'hub'"
+_UNSENT = (
+    "count(*) FILTER (WHERE EXISTS (SELECT 1 FROM hub.core_pull_intent_run u WHERE u.org_id = i.org_id"
+    " AND u.key = i.key AND u.outcome LIKE 'refused:unsent%%'))"
 )
-"""The hub Ready intents of a head so far (`core_pull_intent_pull`): the attempt of auto-merge's next one."""
+"""Of the hub Readies `i` those whose write provably never left the hub (`prflow.store.UNSENT`), by the run's key."""
+COUNT = (
+    f"SELECT count(*), {_UNSENT} FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s"
+    " AND i.head_sha = %s AND i.kind = 'ready' AND i.mode = 'hub'"
+)
+"""The hub Ready intents of a head so far (`core_pull_intent_pull`), the number in the key of auto-merge's next one, and
+how many of them never left the hub, which are no attempt (`MAX_ATTEMPTS`)."""
 _HEADS = "unnest(%s::uuid[], %s::int[], %s::text[]) AS k(repo, number, head)"
 """The heads of one report's links (`Looks`): repository, number and head SHA in three arrays of one order."""
 COUNTS = (
-    f"SELECT k.repo, k.number, k.head, c.n FROM {_HEADS} CROSS JOIN LATERAL (SELECT count(*) AS n"
-    " FROM hub.core_pull_intent i WHERE i.repo_id = k.repo AND i.number = k.number AND i.head_sha = k.head"
-    " AND i.kind = 'ready' AND i.mode = 'hub') c"
+    f"SELECT k.repo, k.number, k.head, c.n FROM {_HEADS} CROSS JOIN LATERAL"
+    f" (SELECT count(*) - {_UNSENT} AS n FROM hub.core_pull_intent i"
+    " WHERE i.repo_id = k.repo AND i.number = k.number AND i.head_sha = k.head AND i.kind = 'ready'"
+    " AND i.mode = 'hub') c"
 )
-"""`COUNT` of every given head in one statement (`attempts_many`, one probe of `core_pull_intent_pull` each)."""
+"""The attempts of every given head by `COUNT` in one statement (`attempts_many`, one probe of `core_pull_intent_pull`
+each)."""
 NEWEST = (
-    f"SELECT k.repo, k.number, k.head, n.recorded_at, n.outcome, n.claimed_at, n.written FROM {_HEADS}"
+    f"SELECT k.repo, k.number, k.head, n.recorded_at, n.outcome, n.claimed_at, n.written, n.unsent FROM {_HEADS}"
     " CROSS JOIN LATERAL (SELECT i.recorded_at AS recorded_at,"
     " (SELECT r.outcome FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key"
     "   AND r.outcome <> 'claimed' LIMIT 1) AS outcome,"
@@ -175,13 +186,17 @@ NEWEST = (
     " AS claimed_at,"
     " EXISTS (SELECT 1 FROM hub.core_pull_intent d JOIN hub.core_pull_intent_run w ON w.org_id = d.org_id"
     "   AND w.key = d.key AND w.outcome = 'done' WHERE d.repo_id = i.repo_id AND d.number = i.number"
-    "   AND d.head_sha = i.head_sha AND d.kind = 'ready' AND d.mode = 'hub') AS written"
+    "   AND d.head_sha = i.head_sha AND d.kind = 'ready' AND d.mode = 'hub') AS written,"
+    " (SELECT count(*) FROM hub.core_pull_intent d JOIN hub.core_pull_intent_run w ON w.org_id = d.org_id"
+    "   AND w.key = d.key AND w.outcome LIKE 'refused:unsent%%' WHERE d.repo_id = i.repo_id AND d.number = i.number"
+    "   AND d.head_sha = i.head_sha AND d.kind = 'ready' AND d.mode = 'hub') AS unsent"
     " FROM hub.core_pull_intent i WHERE i.repo_id = k.repo AND i.number = k.number AND i.head_sha = k.head"
     " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1) n"
 )
-"""The newest hub Ready of each given head with its outcome and when it was claimed, if it ran at all, and whether any
-hub Ready of the head was written (`failed_many`): one statement for all heads of a report, a head without a hub Ready
-absent (ADR-1191, #1939: per link it was one round trip of the report each)."""
+"""The newest hub Ready of each given head with its outcome and the time of its newest run row, if it ran at all,
+whether any hub Ready of the head was written and how many never left the hub (`failed_many`): one statement for all
+heads of a report, a head without a hub Ready absent (ADR-1191, #1939: per link it was one round trip of the report
+each)."""
 SHOWN = (
     "SELECT p.repo_id, p.number, p.org_id, r.full_name, p.head_sha, p.state, p.draft"
     " FROM unnest(%s::uuid[], %s::int[]) AS k(repo, number)"
@@ -207,11 +222,12 @@ Review 2 of #1939."""
 MAX_ATTEMPTS = 3
 """The most hub Ready intents auto-merge records for one head (as `automerge.store.MAX_REFUSALS` bounds merges): after
 that many ended without the write, it wants no further one for the head and tells the task once
-(`automerge.store._ready_failed`); a session may still ask with H3e."""
+(`automerge.store._ready_failed`); a session may still ask with H3e. A Ready whose write provably never left the hub
+(`prflow.store.UNSENT`) is none of them: the next one waits after it as in `prflow.live` (`plan.unsent_wait`)."""
 RECORDED, NO_WRITER, NOT_NOW, EXHAUSTED, HELD = "recorded", "no_writer", "not_now", "exhausted", "held"
 """The outcomes of `ordered`: the intent recorded; nothing recorded because the hub cannot write for the organization
 now; nothing recorded because the reader's row or the hub's facts do not allow Ready of that head now; nothing recorded
-because `MAX_ATTEMPTS` hub Ready intents of the head exist already; nothing recorded because a person's draft hold
+because the head had its `MAX_ATTEMPTS` hub Ready intents already; nothing recorded because a person's draft hold
 stands, which only a person's Ready ends (auto-merge tells the task once per head, `automerge.store._readied`)."""
 
 
@@ -285,10 +301,11 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
     reads it (`ready_hold` exactly `none` for the account `own` the session acts as, whose draft events hold nothing:
     a person's `convert_to_draft` newer than a person's Ready is `draft_hold`, and only a person's Ready ends it, never
     a review comment; a timeline that did not read, or kept facts that do not name it yet, `facts_unavailable`),
-    nothing the pull request waits for (`Assessment.waits`: `waits_for`, `earlier_open`), a Review 2 model the
+    nothing the pull request waits for (`Assessment.waits`: `waits_for`, `earlier_open`), every summary block the
+    repository requires in the text (`Assessment.summary_both`, else `summary_missing`), a Review 2 model the
     hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1 and a clean
     Review 2 of the head -, never a merge condition. Where Review 2 follows the merge (`Assessment.review2_after`),
-    Review 1 is enough."""
+    Review 1 is enough while no Review 2 of the head has defects (`Assessment.review2_holds`)."""
     hold = draft_hold.hold_for(assessment.ready_hold, own)
     if hold == "held":
         return "draft_hold"
@@ -296,16 +313,14 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
         return "facts_unavailable"  # a timeline that did not read, or facts built before the fact: read again
     if assessment.waits is not None:
         return assessment.waits  # the label `waits-for:<login>` or an earlier pull request that is still open
+    if not assessment.summary_both:
+        return SUMMARY_MISSING
     if assessment.review2_model_read is not True:
         return "review_unreadable"  # the approval policy did not load: no Review 2 model decided (develop's code)
     if assessment.review1 != "clean":
         return "review1_missing"
-    if assessment.review2_after:
-        return None
-    if assessment.review2 == "defects":
-        return "review2_defects"
-    if assessment.review2 != "clean":
-        return "review2_missing"
+    if assessment.review2_holds:
+        return "review2_defects" if assessment.review2 == "defects" else "review2_missing"
     return None
 
 
@@ -330,8 +345,8 @@ reads the pull request's whole history; `core_pull_intent_pull`, the run's uniqu
 takes the head the link marks readied (Review 1 of 72ab7f8: never another head's Ready) and of its Readies the one
 `_judged` names (Review 1 of 3a898eb: a later Ready of the same head after a settled one is judged on its own). The
 rank of each head: the Ready that wrote (`done`), else one that may have written (Review 1 of 72ab7f8, ADR-1298:
-`failed` - a timeout or transport error after the POST -, `refused:github_5xx` - a gateway status after the mutation
--, or a claim older than `CLAIM_WINDOW` without an outcome, `stuck` - the hub stopped after the write), else one still
+`failed` - an error the writer did not name -, `refused:github_5xx` - a gateway status after the mutation -, or a claim
+older than `CLAIM_WINDOW` without an outcome, `stuck` - the hub stopped after the write), else one still
 in flight (a younger claim), else the newest other (a clear refusal, `stale`, or an intent not yet claimed). Its head,
 the time of its claim, the time of its newest row, whether it wrote, whether it has an outcome at all, its key (the
 compensation's `detail.readied_key`), whether its outcome is unclear, and when it was recorded."""
@@ -751,9 +766,9 @@ def _reason(connection: Connection, pull: pull_store.Pull | None, head_sha: str,
     if moved is not None or not pull.view.draft:
         return moved or "facts_unavailable"
     assessment = FactsAssessor().assess(connection, pull)
-    if assessment is None or assessment.head_sha != head_sha:
-        return "facts_unavailable"
-    found = refusal_of(assessment, own)
+    found: str | None = "facts_unavailable"
+    if assessment is not None and assessment.head_sha == head_sha:
+        found = refusal_of(assessment, own)
     return "hub_writer_unavailable" if found is None and not writes_for(pull.org_id) else found
 
 
@@ -808,22 +823,21 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     if refused is not None:
         return HELD if refused == "draft_hold" else NOT_NOW
     # each Ready of a head that ended without the write is wanted again under a new attempt (`failed`), at most
-    # `MAX_ATTEMPTS` per head
-    attempt = attempts(connection, repo_id, number, head_sha)
-    if attempt >= MAX_ATTEMPTS:
+    # `MAX_ATTEMPTS` per head; one that never left the hub is no attempt, but has its number in the key
+    recorded, unsent = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone() or (0, 0)
+    if recorded - unsent >= MAX_ATTEMPTS:
         return EXHAUSTED
-    key = plan.intent_key(pull.full_name, number, head_sha, KIND, f"auto_merge:{head_key}:{attempt}")
+    key = plan.intent_key(pull.full_name, number, head_sha, KIND, f"auto_merge:{head_key}:{recorded}")
     intent = plan.Intent(KIND, key, head_sha, {"origin": "auto_merge"})
     pull_store.record_new(connection, pull, [intent], now, mode=MODE)
     return RECORDED
 
 
 def attempts(connection: Connection, repo_id: UUID, number: int, head_sha: str, *, looks: Looks | None = None) -> int:
-    """The hub Ready intents of the head so far (`COUNT`), a session's among them; a report's from its `looks`."""
-    if looks is not None:
-        return looks.attempts(connection, _head(repo_id, number, head_sha))
-    counted = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone()
-    return 0 if counted is None else int(counted[0])
+    """The hub Ready intents of the head so far that count as an attempt (`MAX_ATTEMPTS`), a session's among them; a
+    report's from its `looks`."""
+    head = _head(repo_id, number, head_sha)
+    return attempts_many(connection, [head])[head] if looks is None else looks.attempts(connection, head)
 
 
 def attempts_many(connection: Connection, heads: Sequence[Head]) -> dict[Head, int]:
@@ -893,12 +907,17 @@ def failed_many(connection: Connection, heads: Sequence[Head], now: datetime) ->
     return {head: _failed(newest.get(head), shown.get((head[0], head[1])), head[2], now) for head in wanted}
 
 
+def never_left(outcome: str) -> bool:
+    """The outcome of a hub Ready whose write provably never left the hub (`prflow.store.UNSENT`)."""
+    return outcome.startswith(pull_store.UNSENT)
+
+
 def _failed(row: Sequence[Any] | None, pull: Shown | None, head_sha: str, now: datetime) -> str | None:
     """`failed` of one head from its newest hub Ready (`NEWEST`) and the reader's row (`SHOWN`)."""
     drafted = pull is not None and pull.state == "open" and pull.draft and pull.head_sha == head_sha
     if row is None:
         return ORPHANED if pull is not None and drafted and writes_for(pull.org_id) else None
-    recorded_at, outcome, claimed_at, written = row
+    recorded_at, outcome, claimed_at, written, unsent = row
     if written or outcome == "done":
         return None  # a hub Ready of the head was written: a later one that ended without the write is no failure
     found: str | None
@@ -906,6 +925,8 @@ def _failed(row: Sequence[Any] | None, pull: Shown | None, head_sha: str, now: d
         found = EXPIRED if recorded_at <= now - pull_store.LIVE_WINDOW else None
     elif outcome is None:
         found = UNSETTLED if claimed_at <= now - CLAIM_WINDOW else None
+    elif never_left(outcome) and now < claimed_at + plan.unsent_wait(unsent):
+        found = None  # the next one waits (`MAX_ATTEMPTS`)
     else:
         found = str(outcome)
     # still waiting, or the reader's row shows no draft at the head any more (written, or moved on): None
@@ -921,7 +942,8 @@ def failed(
     that happened is never told as failed (Review 1 of #1939):
 
     - the newest hub Ready's run outcome - `stale` (the pull request or the facts no longer allowed it), `failed` or
-      `refused:<code>` -, or `EXPIRED` when it never ran within `store.LIVE_WINDOW`;
+      `refused:<code>` -, or `EXPIRED` when it never ran within `store.LIVE_WINDOW`; one that never left the hub
+      (`never_left`) only once its wait ended (`plan.unsent_wait`);
     - `UNSETTLED` when it was claimed and has no outcome after `CLAIM_WINDOW` (the hub stopped between the claim and the
       write, or the transaction of the outcome failed);
     - `ORPHANED` when there is no hub Ready of the head at all while the reader's row shows the draft at that head and

@@ -479,6 +479,54 @@ def test_the_device_state_books_nothing_without_a_free_box_or_credit(world: MacW
     assert rows(world) == []
 
 
+def test_a_booking_cancelled_before_its_box_gets_none(world: MacWorld, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1106 section 2: a member cancelled the booking before this device booked a box for it - the device state no
+    longer lists it, so no box is booked and nothing is metered, also with a free box."""
+    world.add("mini-01")
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> None:
+        monkeypatch.setattr(reconcile, "existing", lambda context: macs)
+        await reconcile.step(cast(Any, SimpleNamespace(context=None, desired={"mac_bookings": []})))
+
+    world.run(body)
+    assert rows(world) == []
+    assert world.box_rows()["mini-01"]["state"] == "free"
+
+
+def test_a_box_handed_over_before_the_cancel_keeps_its_minimum_period(
+    world: MacWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2796 (E-86, ADR-1106 section 1): the device booked the box and handed it to the holder before a
+    member's cancel reached it. That is an actual allocation: when the device state no longer lists the booking, the
+    holder keeps the Mac until its minimum period passed - never released or erased at once - and only then it ends."""
+    world.add("mini-01")
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> list[Any]:
+        monkeypatch.setattr(reconcile, "existing", lambda context: macs)
+
+        async def step(entries: list[dict[str, Any]]) -> None:
+            await reconcile.step(cast(Any, SimpleNamespace(context=None, desired={"mac_bookings": entries})))
+
+        await step([entry(SESSION, 1)])  # the box is booked and handed to the holder
+        world.now += timedelta(minutes=10)
+        await step([])  # the member cancelled: the hub lists the booking no more
+        [row] = rows(world)
+        found: list[Any] = [(row["state"], row["holder"], row["until"])]
+        found.append(len(await macs.idle_pass()))
+        world.now = START + timedelta(hours=24, seconds=1)
+        found.append(len(await macs.idle_pass()))
+        return found
+
+    found = world.run(body)
+    assert found == [("assigned", SESSION, START + timedelta(hours=24)), 0, 1]
+    [row] = rows(world)
+    assert row["state"] == "released"
+    first = world.states()[0]
+    assert (first["state"], first["reason"]) == ("assigned", None)
+
+
 def test_a_guest_before_the_booking_reads_a_booked_mac_as_one_of_its_task(
     world: MacWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -7,14 +7,18 @@ release itself is the protocol of ADR-631 and is tested there.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 
 import pytest
 
 from agent_hub.capacity import balance, marks, room
 from agent_hub.db.pool import transaction
+from agent_hub.scheduler import delivery
 from agent_hub.scheduler.core import Capacity
-from tests.platform.hub.capacity.test_moves import ROOM, WARNING, Moves, moves
+from tests.platform.hub.capacity.test_model_move import _plan
+from tests.platform.hub.capacity.test_moves import ROOM, Moves, moves
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.placement.test_placement import operator_choice
 
 __all__ = ["moves"]
@@ -79,6 +83,35 @@ def test_an_uneven_start_converges_over_rounds(moves: Moves) -> None:
         "SELECT count(*) FROM hub.task WHERE id = ANY(%s::uuid[]) AND moved_at IS NOT NULL",
         [task for task, session in found if session in released],
     ) == [(3,)]
+
+
+def test_a_session_whose_device_answered_busy_is_left_alone_and_the_next_one_is_asked(moves: Moves) -> None:
+    """A session that keeps files git does not hold answers `busy` every time. It is not asked again within the
+    cooldown, so its prompts are not held back every round and the other idle sessions get their turn."""
+    found = tasks(moves, 4)
+    calm(moves)
+    assert moves.run() == 1
+    [first] = marked(moves, found)
+    moves.answer(first, "busy")
+    assert not moves.mark(first).open
+    calm(moves, later=16)
+    assert moves.run() == 1
+    [second] = marked(moves, found)
+    assert second != first
+    moves.answer(second, "releasing")
+    moves.end(second)
+    for _task, session in found:  # only the first is left to ask
+        if session not in (first, second):
+            moves.desk.execute(
+                "UPDATE hub.task SET moved_at = %s WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)",
+                moves.now() + marks.MOVE_COOLDOWN,
+                session,
+            )
+    calm(moves, later=16)
+    assert moves.run() == 0
+    calm(moves, later=marks.MOVE_COOLDOWN.total_seconds())
+    assert moves.run() == 1
+    assert marked(moves, found) == [first]
 
 
 def test_a_session_with_a_live_work_vm_stays(moves: Moves) -> None:
@@ -168,7 +201,7 @@ def test_a_balanced_fleet_moves_nothing(moves: Moves) -> None:
 def test_a_target_without_room_or_capacity_move_takes_nothing(moves: Moves) -> None:
     found = tasks(moves, 3)
     calm(moves)
-    moves.desk.online(moves.room, {**ROOM, **WARNING})  # its capacity warning is on: no room
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 0})  # no free RAM: no room
     assert moves.run() == 0
     moves.desk.online(moves.room, ROOM)
     moves.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["log.trust"], moves.room.id)
@@ -278,6 +311,58 @@ def test_an_improving_target_without_room_beside_its_bookings_takes_nothing(move
     )
     assert moves.run() == 0
     assert marked(moves, found[1:]) == []
+
+
+@pytest.fixture
+def late() -> Iterator[Callable[[Moves, Actor], None]]:
+    """Too many prompts wait on a device: its runner is delayed (`agent_hub.scheduler.delivery`)."""
+
+    def mark(moves: Moves, device: Actor) -> None:
+        waits = delivery.Waits(delivery.DELAYED_THRESHOLD, 60.0)
+        delivery.STATE.keep(delivery.Measured(moves.now(), {device.id: waits}))
+
+    delivery.STATE.keep(None)
+    yield mark
+    delivery.STATE.keep(None)
+
+
+@pytest.mark.parametrize("room_on_b", [True, False])
+def test_no_idle_work_moves_to_a_delayed_device_although_it_holds_the_least(
+    moves: Moves, late: Callable[[Moves, Actor], None], room_on_b: bool
+) -> None:
+    """Review 1 of #3095: `B` holds one session, `C` none but its runner is delayed. The idle work goes to `B`, and
+    stays where it is when `B` has no room. Once the runner of `C` delivers again, `C` takes it."""
+    third = moves.device()
+    found = [moves.task(away=(third,)) for _ in range(5)]
+    moves.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", moves.room.id, found[0][1])
+    calm(moves)
+    moves.desk.online(third, ROOM)
+    if not room_on_b:
+        moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 0})
+    late(moves, third)
+    assert moves.run() == int(room_on_b)
+    assert [moves.mark(session).target for _task, session in found if moves.mark(session).open] == (
+        [moves.room.id] if room_on_b else []
+    )
+    if not room_on_b:
+        delivery.STATE.keep(None)
+        assert moves.run() == 1
+        assert [moves.mark(session).target for _task, session in found if moves.mark(session).open] == [third.id]
+
+
+def test_a_delayed_stored_target_is_taken_last(moves: Moves, late: Callable[[Moves, Actor], None]) -> None:
+    """Reviews of #3095: the target stored at the release request became delayed since: the next session goes to
+    another device with room."""
+    third = moves.device()
+    task, _session = moves.task(away=(third,))
+    for expected in (third, moves.room):
+        _row, plan = _plan(moves, task)
+        assert {item.device_id for item in plan.candidates} == {moves.room.id, third.id}
+        with moves.desk.hub.pool.connection() as connection:
+            target = room.pick(connection, plan, moves.now(), prefer=third.id)
+        assert target is not None
+        assert target.device_id == expected.id
+        late(moves, third)
 
 
 def test_fewer_than_two_devices_balance_nothing(moves: Moves, monkeypatch: pytest.MonkeyPatch) -> None:

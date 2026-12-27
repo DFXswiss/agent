@@ -65,6 +65,8 @@ def words(text: str) -> set[str]:
 SPEC_GUEST = {
     ("GET", "/v1/health"): ("", "guest_version claude_version state org_id wg_id sessions landlock_abi boot_id"),
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
+    # the session VM's own link to the hub: src/agent_guest/contract_changes/GUEST-HUB-LINK.json (ML-06 second part)
+    ("POST", "/v1/hub-link"): ("code expires_at hub", ""),
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
         # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;
@@ -320,6 +322,13 @@ SPEC_TOOLS = {
     "get_task_messages": ("task_id after limit", "messages=seq,kind,author_id,ts,text next_after"),
     "get_whiteboard": ("level task_id workgroup_id", "entries=entry_id,author_id,created_at,updated_at,text"),
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),
+    # ADR-2944: a text of the rules, or the names that exist (its objects are in SPEC_NESTED)
+    "get_reference": ("operation topic", "found name text allowed parameters entries"),
+    # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md): the list, or a page of a file
+    "read_skill": (
+        "skill path offset files_offset",
+        "skills next_offset skill path text files next_files_offset encoding",
+    ),
     # HOT-52: a pending answer names its GitHub wait (`waiting`)
     # contracts/changes/PARAMS-JSON.md: params also as the text of one JSON object
     "request_operation": (
@@ -405,6 +414,8 @@ WORKVM_TOOLS = (
 )
 OPERATION_TOOLS = frozenset({"request_operation", "dfx_debug"})
 """Tools that request an operation (the operation's records and audit, no read audit)."""
+IMAGE_TOOLS = frozenset({"get_reference"})
+"""Tools that return text of the image and no platform data: the guest answers them alone, nothing is audited."""
 SPEC_TOOL_STATUS = "succeeded failed rejected duplicate denied pending"
 # 03-api.md section 8.1 and 12: upper limits of integer arguments (and the idempotency key length).
 SPEC_TOOL_LIMITS = [
@@ -476,7 +487,7 @@ def test_tools_match_the_specification(mcp_index: dict[str, Any], contracts: Con
         assert fields(contracts, row["output"]) == top, tool
         for name, inner in nested.items():
             assert fields(contracts, "mcp/objects.json", f"/$defs/output_{tool}/properties/{name}/items") == inner
-        unaudited = tool in OPERATION_TOOLS or tool in WORKVM_TOOLS
+        unaudited = tool in OPERATION_TOOLS | WORKVM_TOOLS | IMAGE_TOOLS
         assert row["read_audit"] == (None if unaudited else f"read.session.{tool}")
         assert row["via"] == ("workvm.call" if tool in WORKVM_TOOLS else row["via"])
     audit = {row["action"] for row in load_json(CONTRACTS / "enums/audit-actions.json")["actions"]}
@@ -518,6 +529,10 @@ SPEC_NESTED = {
     " task_id session_id type state error_code created_at finished_at",
     ("mcp/objects.json", "/$defs/output_list_workgroup_operations/anyOf/1/properties/groups/items"): "type state"
     " error_code count",
+    # ADR-2944: a parameter of an operation type, and a name that exists with when to read it
+    ("mcp/objects.json", "/$defs/output_get_reference/oneOf/0/properties/parameters/items"): "name type required"
+    " description",
+    ("mcp/objects.json", "/$defs/output_get_reference/oneOf/1/properties/entries/items"): "name when",
     # 13-work-vm.md section 13.4 (KOR-44): the answer of every browser tool
     ("mcp/objects.json", "/$defs/output_browser/properties/tabs/items"): "index url title active",
     ("mcp/objects.json", "/$defs/output_browser/properties/file/anyOf/0"): "path name bytes",
@@ -748,12 +763,12 @@ def test_notice_text(contracts: Contracts, n: int, kinds: list[str], ok: bool) -
 
 def test_deny_reason_file_matches_the_schema(deny: dict[str, Any], contracts: Contracts) -> None:
     reasons = deny["pre_tool_use"]
-    assert {row["rule"] for row in reasons} == {1, 2, 3, 4, 5, 6}  # rule 1: question_passed (KOR-39)
+    assert {row["rule"] for row in reasons} == {2, 3, 4, 5, 6}  # rules 1 and 7 allow (ADR-2911: no rule 1a)
     assert "input_invalid" in {row["id"] for row in reasons}
     assert len({row["id"] for row in reasons}) == len(reasons)
     fixed = [row["text"] for row in reasons if "text" in row]
     schema = contracts.schemas["mcp/objects.json"]["$defs"]["deny_reason"]
-    assert sorted(schema["anyOf"][0]["enum"]) == sorted(fixed)  # same sentences; the file lists rule 1 first
+    assert sorted(schema["anyOf"][0]["enum"]) == sorted(fixed)  # same sentences
     template = next(row for row in reasons if "template" in row)
     assert template["template"] == SPEC_TOOL_FORBIDDEN.replace("<name>", "{name}")
     rel = "mcp/hooks/PreToolUse.response.json"
@@ -877,7 +892,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
-        "kind command cwd timeout_seconds cpus vault files files_from",
+        "kind command cwd timeout_seconds cpus vault files files_from model",
         "run_id state exit_code duration_ms ready_ms summary log tail reason resources lifetime files files_from",
         "",
         None,
@@ -1058,6 +1073,9 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "task.todo_drop": ("todo_id", "todo open_todos", "", None),
     # ADR-2778: the hub assigns the entry, or names its open target, when it accepts the registration
     "task.capture": ("repo list entry title text task_id number", "target existing", "", None),
+    # ADR-2925: the notes of tasks about a pull request, kept by the hub, their texts sealed
+    "pull.note": ("repo number class text head_sha", "id class head_sha told", "", None),
+    "pull.note_list": ("repo number before", "head_sha notes next", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
@@ -1078,6 +1096,7 @@ SPEC_TEXT_LIMITS = [
     ("task.capture", "text", 4000),
     ("task.capture", "title", 120),
     ("task.capture", "entry", 200),
+    ("pull.note", "text", 4000),
     ("mail.find", "from", 200),
     ("mail.find", "subject", 200),
     ("mac.request", "purpose", 500),

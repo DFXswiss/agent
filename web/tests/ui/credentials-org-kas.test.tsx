@@ -8,6 +8,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Profiler, type ProfilerOnRenderCallback } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Secret } from '../../src/core/crypto/secret';
+import { VerifiedLog } from '../../src/core/log/verify';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
@@ -27,13 +28,14 @@ import type { PlatformConfig } from '../../src/core/config/check';
 import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
 import { frames as connectionFrames } from '../../src/core/store/slices/connection';
-import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
+import { blockOrg, ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { OVERVIEW_LIMIT } from '../../src/ui/calm/Overview';
 import { CLOCK_MS } from '../../src/ui/calm/TimeLabel';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { seed } from '../core/credentials/world';
 import { actor, idOf, World } from '../core/log/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const consoleText: string[] = [];
 
@@ -269,6 +271,16 @@ async function addOrg(
   return { org: world.org, moves };
 }
 
+/** The world's team organization as one an admin added the user to (`admit`, ADR-060: `consented` false). */
+function addedByAdmin(w: KasWorld): void {
+  const log = w.t.world.log!;
+  const member = log.state.principals.get(w.t.me.id)!;
+  const state = log.state.with({
+    principals: new Map(log.state.principals).set(member.id, { ...member, consented: false }),
+  });
+  setLog(w.t.store, w.t.org, new VerifiedLog(log.entries, [...log.states.slice(0, -1), state]));
+}
+
 /** The radio of `org` in the move's choice (the shared `Picker`). */
 async function target(org: string): Promise<HTMLInputElement> {
   return (await screen.findByTestId(`credentials.item.kas.move.org.${org}`)) as HTMLInputElement;
@@ -321,6 +333,57 @@ describe('the organization a KAS login moves to', () => {
     await waitFor(() => expect(second.moves).toHaveLength(1));
     expect(w.kas.stored).toBeNull();
   });
+
+  it('preselects no organization an admin added the user to: it moves there only after a choice', async () => {
+    const w = await kasWorld();
+    addedByAdmin(w);
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    expect(await target(w.t.org)).not.toBeChecked();
+    const move = screen.getByTestId('credentials.item.kas.move');
+    expect(move).toBeDisabled();
+    fireEvent.click(move);
+    expect(w.t.client.calls.some((call) => call.target.endsWith('/kas/move'))).toBe(false);
+    fireEvent.click(await target(w.t.org));
+    expect(move).toBeEnabled();
+    fireEvent.click(move);
+    await waitFor(() => expect(w.kas.stored).not.toBeNull());
+  });
+
+  it('preselects the one team organization the user joined itself beside one an admin added it to', async () => {
+    const w = await kasWorld();
+    addedByAdmin(w);
+    const joined = await addOrg(w, false);
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    expect(await target(joined.org)).toBeChecked();
+    expect(await target(w.t.org)).not.toBeChecked();
+  });
+
+  it.each(['missing', 'blocked'] as const)(
+    'preselects nothing while the log of another organization of the user is %s: the choice stays possible',
+    async (gap) => {
+      const w = await kasWorld();
+      const own = await addOrg(w, true);
+      if (gap === 'blocked') {
+        blockOrg(w.t.store, own.org, { code: 'signature_invalid', stored: null, served: null, lh: null });
+      } else {
+        w.t.store.update('orgs', (orgs) => ({
+          ...orgs,
+          byId: { ...orgs.byId, [own.org]: { ...orgs.byId[own.org]!, log: null } },
+        }));
+      }
+      await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+      show(w);
+      expect(await target(w.t.org)).not.toBeChecked();
+      const move = screen.getByTestId('credentials.item.kas.move');
+      expect(move).toBeDisabled();
+      fireEvent.click(await target(w.t.org));
+      expect(move).toBeEnabled();
+      fireEvent.click(move);
+      await waitFor(() => expect(w.kas.stored).not.toBeNull());
+    },
+  );
 
   it('never moves to another organization when the chosen one stops being a target before "Move"', async () => {
     const w = await kasWorld();
@@ -1104,10 +1167,12 @@ describe('the calm rules of the card and the move (ADR-796)', () => {
     const w = await kasWorld();
     await seedOrgKas(w);
     show(w);
-    expect(await screen.findByTestId('orgkas.about.toggle')).toHaveTextContent('What is the KAS login?');
-    expect(screen.queryByText(/every active admin can store, show and delete it/)).toBeNull();
-    fireEvent.click(screen.getByTestId('orgkas.about.toggle'));
-    expect(screen.getByText(/every active admin can store, show and delete it/)).toBeInTheDocument();
+    expect(await screen.findByTestId('orgkas.info')).toHaveAccessibleName(/KAS login/);
+    expect(screen.getByTestId('orgkas.readers')).toHaveTextContent('Every active admin can store, show and delete');
+    expect(screen.queryByText(/of the mail provider belongs to the organization/)).toBeNull();
+    fireEvent.click(screen.getByTestId('orgkas.info'));
+    expect(screen.getByTestId('orgkas.info.text')).toHaveTextContent('belongs to the organization');
+    fireEvent.click(screen.getByTestId('orgkas.info.close'));
     fireEvent.click(await screen.findByTestId('orgkas.reveal'));
     expect(await screen.findByTestId('orgkas.revealed')).toHaveTextContent('hidden again after 30 seconds');
     fireEvent.click(screen.getByTestId('orgkas.hide'));
@@ -1689,7 +1754,7 @@ describe("the words and the behaviour of the section on the card and its full li
     expect(screen.getByTestId('orgkas.org')).not.toHaveTextContent('(private)');
   });
 
-  it('titles the full list, names its way back and shows its remaining rows on request', async () => {
+  it('titles the full list, names its way back and shows its remaining rows at the end', async () => {
     const w = await kasWorld();
     // more organizations than the window's 50 rows
     await manyOrgs(w, 54);
@@ -1699,7 +1764,7 @@ describe("the words and the behaviour of the section on the card and its full li
     expect(screen.getByTestId('calm.filter.search')).toHaveAccessibleName('Search organizations');
     await waitFor(() => expect(screen.getAllByTestId('orgkas.row').length).toBeGreaterThan(0));
     expect(screen.getAllByTestId('orgkas.row')).toHaveLength(50);
-    fireEvent.click(screen.getByText('5 more entries – show'));
+    readOn('orgkas.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('orgkas.row')).toHaveLength(55));
   });
 });

@@ -5,10 +5,10 @@
 task, empty `session` and `ref`; 04-crypto.md section 4.3 allows a device author for exactly this) through the
 outbox; the result is `{}`. The title was checked by the formal checks (1-120 characters, single line).
 
-`human.question` / `human.approval` (KOR-39, ADR-076 section 3): nothing to do - the question travels sealed in the
-operation's `operation.params` event, the hub derives `needs_decision` from the succeeded operation, and the result is
-`{}` at once. Only a main session may ask a person: the hub denies a subagent's request (`rights_denied`, check H4);
-should a hub accept one anyway (00 section 3 B2: the hub is not trusted), the executor fails it `rights_denied`.
+`human.question` / `human.approval` (KOR-39, ADR-076 section 3): no session asks a question (ADR-2911), so the pre-check
+of the rules area refuses them with `question_needs_reason` and the hub does as well (check H4a). The executor stays for
+one an older runner registered before its update: nothing to do, the result is `{}`; a subagent's it fails
+`rights_denied`.
 
 `task.complete` (HOT-53): the main session books its own task as done with one sentence of result. Nothing to do on
 the device - the sentence travels sealed in `operation.params`, and the hub books the task at the end of the turn when
@@ -17,12 +17,17 @@ result is `{}`. Only a main session may book its task: the hub denies a subagent
 and the executor fails one a hub accepted anyway.
 
 `person.request` (ADR-351): the same rule; the hub captured the task for the person when it accepted the registration
-(`register.person_request`), the result is `{task_id}` of that task. The session reads the answers on its whiteboard
-(`get_whiteboard` level task) and is pinged for each one and for the close.
+(`register.person_request`), the result is `{task_id}` of that task. It is the open step of a person, the task owner
+included (ADR-2911). The session reads the answers on its whiteboard (`get_whiteboard` level task), is pinged for each
+one and for the close, and an idle session is woken by the close (`agent_runner.pings.wake`).
 
 `task.capture` (ADR-2778): the hub answered who repairs the entry when it accepted the registration
 (`register.task_capture`); the result is that answer, `{target}`, with `existing: true` when the target was open
 already, which the pipeline answers as `duplicate`. A subagent may ask as well: the operation asks nobody.
+
+`pull.note` and `pull.note_list` (ADR-2925): the hub stored the note, or read the notes of the pull request, when it
+accepted the registration (`pull_note.fields`). The result is that answer; the list's with the text of each note, which
+this device fetches and opens itself (`agent_runner.queries.notes`).
 
 `milestone.list`, `milestone.show`, `milestone.link_pr`, `milestone.link_task` (ADR-1049 section 8): the hub did the
 work when it accepted the registration (`register.milestone_fields` wrote its clear fields); the pipeline keeps the
@@ -40,8 +45,12 @@ from collections.abc import Callable
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.operations import pull_note
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.register import CAPTURE_ANSWER, MILESTONE_ANSWER, TODO_ANSWER
+from agent_runner.profiles import check as profile_check
+from agent_runner.queries import notes
+from agent_runner.queries.rights import ReadRefused
 from agent_runner.sync.outbox import event_draft
 
 
@@ -65,7 +74,7 @@ async def set_title(ctx: OperationContext) -> dict[str, Any]:
 
 async def ask_person(ctx: OperationContext) -> dict[str, Any]:
     if ctx.session.depth > 0:
-        raise OperationFailed("rights_denied", message="Only the main session of a task may ask a person.")
+        raise OperationFailed("rights_denied", message="Only the main session of a task may turn to a person.")
     return {}
 
 
@@ -103,6 +112,33 @@ async def capture_answer(ctx: OperationContext) -> dict[str, Any]:
     if not isinstance(found, dict):
         raise OperationFailed("upstream_error", message="The hub sent no answer for this entry.")
     return found
+
+
+def _note_answer(ctx: OperationContext) -> dict[str, Any]:
+    found = (ctx.operation.checked or {}).get(pull_note.ANSWER)
+    if not isinstance(found, dict):
+        raise OperationFailed("upstream_error", message="The hub sent no answer for this note.")
+    return found
+
+
+async def note_answer(ctx: OperationContext) -> dict[str, Any]:
+    """`pull.note` (ADR-2925): the note as the hub stored it. The executor decides nothing (E-76)."""
+    return _note_answer(ctx)
+
+
+async def notes_answer(ctx: OperationContext) -> dict[str, Any]:
+    """`pull.note_list` (ADR-2925): the notes the hub answered, each with the text this device fetches and opens
+    (`agent_runner.queries.notes`); a hub that does not answer fails the operation, never a note without its text. A
+    session whose profile reads only its own task gets the texts of that task's notes alone, as in
+    `github.merge.list_reviews`."""
+    found, op, session = _note_answer(ctx), ctx.operation, ctx.session
+    reach = await profile_check.reach(ctx.context.pool, session.id, session.parent_id)
+    own = session.task_id if reach == "task" else None
+    try:
+        opened = await notes.texts(ctx.context, wg_id=op.wg_id, org_id=op.org_id, notes=found["notes"], task_id=own)
+    except ReadRefused as refused:
+        raise OperationFailed("hub_unreachable", message=refused.message, retryable=True) from None
+    return {**found, "notes": opened}
 
 
 MILESTONE_MESSAGES = {
@@ -183,4 +219,6 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "task.todo_done": todo_answer,
     "task.todo_drop": drop_todo,
     "task.capture": capture_answer,
+    "pull.note": note_answer,
+    "pull.note_list": notes_answer,
 }

@@ -584,6 +584,11 @@ BODY_FIELDS = frozenset({"body_offset", "body_next_offset", "comment_offset", "c
 """The fields of `READABLE` in a full answer of `github.get_issue` or `github.get_pull_request`."""
 
 
+GUEST_HUB_LINK = Change("GUEST-HUB-LINK")
+"""The guest change that takes the hub's code of the session VM's own link (`POST /v1/hub-link`, ML-06 second part) and
+then reports the VM's health to the hub itself (`agent_runner.vm.guest_hub`): an older guest has no such route, so the
+device hands a code only to a guest with this change."""
+
 HUB_PULL_STATE = Change("HUB-PULL-STATE")
 """The guest change that knows `hub_read_at` in the brief result of `github.get_pull_request` (ADR-1417 addendum of
 2026-12-21: the answer came from the hub's state of a core pull request, `github.hubpull`)."""
@@ -705,6 +710,11 @@ OUTSIDE_HUB_RULES = Change("OUTSIDE-HUB-RULES")
 light checks, Ready and merge outside the core repositories, docs/platform/pull-request-records.md, "The hub acts
 outside the core repositories"): an older guest refuses that value (its enum is closed), so it is sent only to a guest
 with this change (`agent_runner.rules.switches`)."""
+HARNESS_CORE = Change("HARNESS-CORE")
+"""The guest change whose session rules are a small core with topics and operation entries read on demand (ADR-2944):
+the runner adds short lines to the harness context, none for what those rules or the guest's own block say (the parent
+session, the size of a work VM), and the working modes only for a main session. A guest without it keeps the former
+lines, whose words its rules refer to (`sessions.harness`, `modes`, `profiles`, `subagents.controller`, `workvm`)."""
 WORK_THROUGH = Change("WORK-THROUGH")
 """The one guest change of ADR-2194 (the switch `work_through`, one guest version step): the guest takes the hub's
 question rule and early-stop rule with the start of a main session. An older guest refuses both fields (its contract is
@@ -715,10 +725,10 @@ EARLY_STOP_RULE = WORK_THROUGH
 turn (`sessions-create.request.json#/properties/early_stop_rule`, `agent_runner.rules.early_stop`)."""
 QUESTION_RULE = WORK_THROUGH
 """The gate of the question rule (`sessions-create.request.json#/properties/question_rule`): the guest refuses
-`AskUserQuestion` of the session with the text of `question_needs_reason` instead of passing it on, knows `reason` of
-`human.question`, `human.approval` and `person.request` and the operation error code `question_needs_reason`; only the
-operations of such a guest's sessions are checked (`agent_runner.rules.questions`): an older guest's session asks as
-before."""
+`AskUserQuestion` of the session with the text of `question_needs_reason` instead of passing it on (a guest with the
+change `OPEN-STEPS` does so without the rule as well), knows `reason` of `human.question`, `human.approval` and
+`person.request` and the operation error code `question_needs_reason`; only the reason of a `person.request` of such a
+guest's sessions is checked (`agent_runner.rules.questions`), while a question of any session is refused."""
 QUESTION_ACCEPTED = Change("WORK-THROUGH-ACCEPTED")
 """The guest change of #2310 (one guest version step): the guest's `sandbox_ready` names the question rule of the start
 it accepted (`question_rule`, null for none), so the runner expects that form of acknowledgement from it
@@ -749,9 +759,8 @@ QUESTION_ATTEMPT = HANDOVER
 attempt (`sessions-create.request.json#/properties/question_attempt`), and the guest's `sandbox_ready` names the
 attempt it accepted, so the runner records its own stored rule of exactly that attempt."""
 QUESTION_CODES = {"question_needs_reason": "params_invalid"}
-"""The operation error code of `QUESTION_RULE` -> the code a guest without it knows (the message stays). Such a guest's
-own questions are never refused with it; it may read the refusal of another session of its task or workgroup
-(`list_operations`, `list_workgroup_operations`)."""
+"""The operation error code of `QUESTION_RULE` -> the code a guest without it knows (the message stays): the refusal of
+such a guest's own question, and of another session's it reads (`list_operations`, `list_workgroup_operations`)."""
 
 
 def question_code(code: Any) -> Any:

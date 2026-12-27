@@ -128,6 +128,54 @@
     "input_get_notifications": {
       "$ref": "../common.json#/$defs/empty"
     },
+    "input_get_reference": {
+      "type": "object",
+      "description": "exactly one of operation and topic; the guest checks this rule (a tool input schema is a plain object: the model API refuses oneOf, anyOf and allOf at its top level)",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "description": "an operation type, for example github.commit",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "topic": {
+          "type": "string",
+          "description": "the name of a topic of the rules; an unknown one returns the list of topics",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "input_read_skill": {
+      "type": "object",
+      "description": "without skill the names and descriptions of the organization's skills of this session, with it a page of a file of that skill (ADR-433 section 4)",
+      "properties": {
+        "skill": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "the name of a skill; absent: list the skills"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "a file of the skill, as its SKILL.md answer names it (absent: SKILL.md); only with skill"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 262144,
+          "description": "the next_offset of the answer before (absent: 0)"
+        },
+        "files_offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64,
+          "description": "the next_files_offset of the answer before: lists the next files of the skill instead of a page; only with skill, without path and offset"
+        }
+      },
+      "additionalProperties": false
+    },
     "input_request_operation": {
       "type": "object",
       "properties": {
@@ -1184,6 +1232,261 @@
       ],
       "additionalProperties": false
     },
+    "output_get_reference": {
+      "description": "a text of the reference as this session reads it (ADR-2944), or the names that exist for a name that is unknown",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "found": {
+              "type": "boolean",
+              "const": true
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 65536
+            },
+            "allowed": {
+              "type": "boolean",
+              "description": "only for an operation: whether the rights profile of this session allows the type"
+            },
+            "parameters": {
+              "type": "array",
+              "description": "only for an operation: the parameters of its contract ops/<type>.params.json, required ones first",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "type": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240
+                  }
+                },
+                "required": [
+                  "name",
+                  "type",
+                  "required"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "found",
+            "name",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "found": {
+              "type": "boolean",
+              "const": false
+            },
+            "entries": {
+              "type": "array",
+              "description": "the topics, or the operation types closest to the unknown one (every type when none is close)",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+                  },
+                  "when": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "name",
+                  "when"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 1000
+            }
+          },
+          "required": [
+            "found",
+            "entries"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "output_read_skill": {
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "the skills of the session, without the first offset ones; next_offset counts skills",
+          "properties": {
+            "skills": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "$ref": "../skills/manifest.json#/$defs/skill_name"
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "name",
+                  "description"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 64
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 262144
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "skills",
+            "next_offset"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "a page of a file: at most 20000 characters from offset on, less when they take more than 36000 bytes; offset and next_offset count characters, with encoding base64 bytes of the file",
+          "properties": {
+            "skill": {
+              "$ref": "../skills/manifest.json#/$defs/skill_name"
+            },
+            "path": {
+              "$ref": "../skills/manifest.json#/$defs/skill_file_path"
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 262144
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "files": {
+              "type": "array",
+              "description": "the files of the skill, as many as fit; only with the first page of its SKILL.md",
+              "items": {
+                "$ref": "../skills/manifest.json#/$defs/skill_file_path"
+              },
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true
+            },
+            "next_files_offset": {
+              "description": "with files: the files_offset of the next files of the skill, null when files names the last one",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 64
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "encoding": {
+              "description": "only for a file that is not UTF-8: text is the base64 (RFC 4648 section 4) of at most 15000 bytes of it; the pages joined are the base64 of the file",
+              "const": "base64"
+            }
+          },
+          "required": [
+            "skill",
+            "path",
+            "text",
+            "next_offset"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "the files of a skill without the first files_offset ones, as many as fit 36000 bytes",
+          "properties": {
+            "skill": {
+              "$ref": "../skills/manifest.json#/$defs/skill_name"
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "$ref": "../skills/manifest.json#/$defs/skill_file_path"
+              },
+              "minItems": 0,
+              "maxItems": 64,
+              "uniqueItems": true
+            },
+            "next_files_offset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 64
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "skill",
+            "files",
+            "next_files_offset"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "output_list_operations": {
       "type": "object",
       "properties": {
@@ -1764,6 +2067,12 @@
           "$ref": "#/$defs/output_get_notifications"
         },
         {
+          "$ref": "#/$defs/output_get_reference"
+        },
+        {
+          "$ref": "#/$defs/output_read_skill"
+        },
+        {
           "$ref": "#/$defs/output_request_operation"
         },
         {
@@ -1852,7 +2161,7 @@
     },
     "session_notice": {
       "type": "string",
-      "description": "platform session notice of a resumed or restored session (ADR-072 section 7, 05-runner.md section 5.5): what changed and the current session facts, attached once to the first decorated hook answer after the resume; a changed block of the organization's skills (ADR-433 section 4) follows as further notices, one piece of at most 3000 characters on each following decorated hook answer, so it fits Claude Code's 10 000 characters of a hook's context next to the other texts of that answer; a ping notice may follow after a blank line",
+      "description": "platform session notice of a resumed or restored session (ADR-072 section 7, 05-runner.md section 5.5): what changed and the current session facts, attached once to the first decorated hook answer after the resume; it also tells which of the organization's skills changed (ADR-433 section 4); it holds at most 5000 characters, so it fits Claude Code's 10 000 characters of a hook's context next to the other texts of that answer, and facts that do not fit follow in the next hook answers, each a notice of its own; when the conversation began under other session rules, the current rules follow once after them, in parts over the next answers (ADR-3132); a ping notice may follow after a blank line",
       "minLength": 1,
       "maxLength": 131072,
       "pattern": "^agent\\.dfx\\.swiss session notice: (.|\\n)+$"
@@ -1884,8 +2193,7 @@
             "This path is protected in agent.dfx.swiss sessions and cannot be written.",
             "The orchestrator changes no files. Create a task for the change and instruct it through the orchestrator tools.",
             "Read, Glob and Grep are allowed only inside the session workspace and the session harness file.",
-            "Your question was passed to the person through agent.dfx.swiss. End your turn now; the answer arrives as your next prompt.",
-            "AskUserQuestion was not passed to a person: a person is asked only for what a person alone can do, named in reason: sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of the core the person decided). Decide everything else yourself: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional', record the decision with its reason (in the pull request text, or in your answer when there is no pull request) and go on. When one of the four applies, ask with request_operation type human.question and its reason, for example params {question: '...', reason: 'sign_in'}."
+            "AskUserQuestion was not passed to a person: a session asks no question. Decide it yourself: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional' - your recommendation is the decision -, record it with its reason (in the pull request text, or in your answer when there is no pull request) and go on. What only a person can do (a login, a missing right or secret, a reserved approval, spending money, an irreversible step, a contradiction to an explicit order, a security message) is an open step: do everything else first, then record it with request_operation type person.request for that person (the task owner is task.owner.id of get_context), naming what to do, why only a person can do it and the link or command."
           ]
         },
         {

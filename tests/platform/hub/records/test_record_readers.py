@@ -11,7 +11,7 @@ from pathlib import Path
 import agent_hub
 
 NAMES = re.compile(
-    r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
+    r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_record_comparison|pull_finding|task_todo_item)\b"
     r"|\b(open_todos|open_blockers|todos_left|contained_open_todos)\b"
 )
 """A statement on a table of the records, or a column of their counts."""
@@ -39,6 +39,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The hub's own merge outside the core builds and asks for the merge of that row by `records/outside_merge.py`,
       only while `pull_records_outside_hub` and `merge_executor` are on
       (`tests/platform/hub/contexts/test_merge_outside_hub.py`).
+    - The status of a resting task reads the review records of a pull request outside the core through
+      `records/outside.py` (`BLOCKERS_1`, `BLOCKERS_2`), only while `pull_records` and `pull_records_all_repositories`
+      are on (`kept`; `tests/platform/hub/attention/test_pulls.py`), and names neither table nor column itself.
     - The hub's closing and notice records (`records/hub_records.py`) write only while `pull_records` and the switch of
       their kind are on (`tests/platform/hub/records/test_hub_records.py`).
     - The review records of a head are read through `pulls/store.py` (`HEAD_REVIEWS`, `RECORD_COUNTS`) by the device
@@ -59,6 +62,13 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The tree of the merge conditions reads the review records of the head and the harms of their merge blockers
       (`merging/conditions.py`, `REVIEWS`) only while `records_decide` is on
       (`tests/platform/hub/merging/test_merge_conditions.py`).
+    - The comparison of a new head with a reviewed one and the condition which record of a head decides (ADR-2930):
+      `pulls/review_carry.py` compares, stores and carries over only while `records_decide` is on
+      (`tests/platform/hub/pulls/test_review_carry.py`); `records/lists.py` holds the condition `DECIDING`, which
+      `coordinator/store.py` and the readers above put into their statements.
+    - The executor reads the recorded merge blockers of the pinned head last before its write (`merging/executor.py`,
+      `_BLOCKERS_AT_HEAD`) under no switch, by the owner's decision of 2026-12-27 (ADR-1153): without a record it finds
+      nothing and changes nothing (`tests/platform/hub/merging/test_merge_blockers.py`).
     - The operator's evidence report `agent-hub evaluation self-merge` reads the stored decisions and the review
       records in one read-only snapshot (`evaluation/cli.py`, `evaluation/replay.py`, `RECORDS`): a command a person
       runs by hand, under no switch, that writes nothing (`tests/platform/hub/evaluation/test_replay.py`)."""
@@ -72,17 +82,21 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "automerge/review_columns.py",
         "coordinator/carry.py",
         "coordinator/scope.py",
+        "coordinator/store.py",
         "evaluation/cli.py",
         "evaluation/replay.py",
         "mergepolicy/assess.py",
         "mergepolicy/engine.py",
         "merging/conditions.py",
+        "merging/executor.py",
         "operations/local_ci_records.py",
         "prflow/start.py",
+        "pulls/review_carry.py",
         "pulls/store.py",
         "records/contained.py",
         "records/device_local_ci.py",
         "records/hub_records.py",
+        "records/lists.py",
         "records/operations.py",
         "records/outside.py",
         "records/outside_merge.py",

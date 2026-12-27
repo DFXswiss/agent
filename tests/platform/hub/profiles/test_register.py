@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.device.features import ORCHESTRATOR_LOOKUPS
 from agent_hub.milestones.operations import TYPES as MILESTONE_TYPES
 from agent_hub.operations.types import OPERATION_TYPES
-from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_NOTES, ORCHESTRATOR_OPERATIONS
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 
@@ -45,6 +45,8 @@ def test_without_a_profile_every_type_is_accepted(ops: Ops) -> None:
     # (tests/platform/hub/operations/test_task_capture.py, ADR-2778)
     asking = {SUBAGENT, "human.question", "human.approval", "person.request", "github.workflow_dispatch"}
     asking.add("task.capture")
+    # a note type needs its pull request (tests/platform/hub/operations/test_pull_notes.py, ADR-2925)
+    asking.update({"pull.note", "pull.note_list"})
     # a session's merge is the hub's merge request and answers it (ADR-1905, tests/platform/hub/merging/
     # test_session_merge.py); the scene's hub keeps no pull request, so the request is refused `not_found`
     merge = {"github.merge"}
@@ -116,14 +118,21 @@ def test_narrowing_the_task_reaches_a_child_started_before(ops: Ops) -> None:
     assert ops.decide(session, SUBAGENT)[1]["state"] == "accepted"
 
 
-def test_the_orchestrator_registers_only_its_read_only_lookups(ops: Ops) -> None:
-    """ADR-912 sections 1 and 2 at H2b: a session of a task with the built-in `orchestrator` gets every lookup accepted
-    and every other type denied (`rights_denied`, audited) - GitHub writes, merges, verdicts, work VMs, tests, mail,
-    `dfx.debug`, subagents, questions and the task's own writes alike."""
+def test_the_orchestrator_registers_only_its_lookups_and_the_writes_of_its_mission(ops: Ops) -> None:
+    """ADR-912 sections 1 and 2 and ADR-2807 at H2b: a session of a task with the built-in `orchestrator` gets every
+    lookup and every coordinating GitHub write accepted and every other type denied (`rights_denied`, audited) -
+    commits, merges, verdicts, workflow starts, work VMs, tests, mail, `dfx.debug`, subagents, questions and the task's
+    own writes alike. The notes (ADR-2925) pass the profile: the scene's hub keeps no pull request, so they end
+    `not_found` instead of denied."""
     task, session = ops.session()
     _task_profile(ops, task, ORCHESTRATOR)
-    for op_type in sorted(ORCHESTRATOR_OPERATIONS):
+    for op_type in sorted(ORCHESTRATOR_OPERATIONS - ORCHESTRATOR_NOTES):
         assert ops.decide(session, op_type)[1] == {"state": "accepted"}, op_type
+    for op_type in sorted(ORCHESTRATOR_NOTES):
+        place = {"repo": "example-org/example-repo", "number": 42}
+        fields = place | {"class": "merge_blocker"} if op_type == "pull.note" else place
+        answer = ops.register(ops.request(session, op_type) | {"pull_note": fields}).json()
+        assert answer == {"state": "rejected", "error_code": "not_found"}, op_type
     for op_type in sorted(OPERATION_TYPES - ORCHESTRATOR_OPERATIONS):
         operation, answer = ops.decide(session, op_type)
         assert answer == {"state": "denied", "error_code": "rights_denied"}, op_type

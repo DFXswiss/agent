@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import tarfile
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
@@ -17,6 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, BinaryIO
 
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
 from agent_runner import sealfile
 from agent_runner.ci.area import FETCH_SCRIPT
 from agent_runner.ci.build import COPY_SCRIPT
@@ -25,10 +28,10 @@ from agent_runner.operations.extensions import PrecheckRequest
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import diskfit
-from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
-from agent_runner.workvm import browser_helper, jobs, records, sync
+from agent_runner.vm.lima import Asked, Instance, LimaError, LimaNotFound, end_starts
+from agent_runner.workvm import browser_helper, jobs, records, sync, unsaved
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import Deps, GuestGrant, GuestState, Settings, WorkVms
+from agent_runner.workvm.manager import OWNED_SCOPES, Deps, GuestGrant, GuestState, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 TASK = "0193000a-0000-7000-8000-0000000000a1"
@@ -40,6 +43,8 @@ WG = "0193000a-0000-7000-8000-0000000000a5"
 OWNER = "0193000a-0000-7000-8000-0000000000a6"
 VM_ID = "vm-0000000a"
 START = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
+VM_LINE = re.compile(r"runner\.workvm (created|resumed|stopped|deleted) workvm_id=(\S+)")
+"""The runner's log lines of what happened to a work VM (`World.vm_changes`)."""
 
 
 async def operation(
@@ -177,8 +182,10 @@ class FakeLima:
         self.world.slot_of[name] = self.slot
         self.world.instances[name] = "Stopped"
 
-    def start(self, name: str, **_: Any) -> None:
+    def start(self, name: str, *, asked: Asked | None = None, **_: Any) -> None:
         self._check("start")
+        if asked is not None and asked.over():  # as `Lima.start`
+            raise LimaError("lima_cut_off", "start")
         if name not in self.world.instances:  # as `Lima._require`: also an instance out of sight (`unmount`)
             raise LimaNotFound("start")
         self.world.instances[name] = "Running"
@@ -187,7 +194,15 @@ class FakeLima:
         self._check("stop")
         self.world.instances[name] = "Stopped"
 
+    def halt(self, name: str) -> None:
+        end_starts(name.__eq__)
+        self._check("halt")
+        if name not in self.world.instances:
+            raise LimaNotFound("stop")
+        self.world.instances[name] = "Stopped"
+
     def delete(self, name: str, *, missing_ok: bool = True) -> bool:
+        end_starts(name.__eq__)
         self._check("delete")
         existed = self.world.instances.pop(name, None) is not None
         if self.world.on_delete is not None:
@@ -343,6 +358,7 @@ class FakeHelper:
         self.jobs: dict[str, Job] = {}
         self.applied: list[tuple[str, bytes]] = []
         self.pack: bytes = b""
+        self.relay_key = X25519PrivateKey.generate()
 
     async def __call__(  # noqa: PLR0911, PLR0912, PLR0915 - one branch per helper command
         self,
@@ -369,6 +385,13 @@ class FakeHelper:
             if answered.returncode == 0 and vm.id not in self.world.unsigned:  # it signed in before the helper answered
                 self.world.enrolled.add(vm.id)
             return answered
+        if list(argv) == unsaved.first_argv():
+            return self.world.first_look
+        if list(argv) == unsaved.outside_argv():
+            return self.world.outside
+        if "sha256sum" in argv:
+            self.world.left_asked.append([part for part in argv if part.startswith("/workspace/")])
+            return self.world.left
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -417,6 +440,9 @@ class FakeHelper:
                 "duration_ms": 7,
             }
             return ShellResult(0, json.dumps(header).encode() + b"\n" + body, False)
+        if command == "relaykey":  # the key of the VM for a run's model access (ADR-2970)
+            public = self.relay_key.public_key().public_bytes_raw()
+            return ShellResult(0, base64.urlsafe_b64encode(public).rstrip(b"=") + b"\n", False)
         if command == "crypt":  # the task volume (ADR-776 section 4): idempotent in the VM
             assert isinstance(stdin, bytes)
             assert len(stdin) == 64
@@ -426,6 +452,8 @@ class FakeHelper:
             job = self.jobs[args[0]]
             job.state, job.exit_code = "killed", 143
             return ShellResult(0, b"{}", False)
+        if command == "disk":
+            return ShellResult(0, json.dumps(self.world.disk_record).encode() + b"\n", False)
         if command == "memory":
             answer = self.world.timelines.get(args[0], self.world.timelines.get("*", {"error": "not_found"}))
             return ShellResult(0, json.dumps(answer).encode() + b"\n", False)
@@ -496,11 +524,17 @@ def export_tar(
     return buffer.getvalue()
 
 
-def pack_tar(files: Mapping[str, bytes], excluded: Sequence[str] = ()) -> bytes:
-    """A `workvm-job pack` answer: the pack manifest first, then the files."""
+def pack_tar(
+    files: Mapping[str, bytes], excluded: Sequence[str] = (), executable: Sequence[str] | None = None
+) -> bytes:
+    """A `workvm-job pack` answer: the pack manifest first, then the files. With `executable` (a helper from HOT-62)
+    it names the files whose owner may execute them."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        manifest = json.dumps({"files": sorted(files), "excluded": list(excluded)}).encode()
+        listing = {"files": sorted(files), "excluded": list(excluded)}
+        if executable is not None:
+            listing["executable"] = sorted(executable)
+        manifest = json.dumps(listing).encode()
         info = tarfile.TarInfo(sync.PACK_MANIFEST)
         info.size = len(manifest)
         archive.addfile(info, io.BytesIO(manifest))
@@ -680,9 +714,11 @@ class World:
         )
     )
     disk_free_gib: int | None = None
-    """The measured free space of the device's VM storage (`Deps.disk_measured`, #1855); every work VM and pool entry
-    counts with its whole disk as growth (APFS sharing unknown), so a start fits while this holds its disk beside them.
-    None: not measured (no disk figure, the hub's judgement stands)."""
+    """The measured free space of the device's VM storage (`Deps.disk_measured`, #1855) while no work VM and no pool
+    entry is there; a start fits while it holds the start's charge beside the reserve and the VMs being started
+    (ADR-2928). None: not measured (no disk figure, the hub's judgement stands)."""
+    disk_written_gib: int = 0
+    """What each started work VM and ready pool entry wrote: less free space until it is deleted."""
     sleeps: list[float] = field(default_factory=list)
     on_sleep: Callable[[World], None] | None = None
     exhausted: set[str] = field(default_factory=set)
@@ -698,6 +734,8 @@ class World:
     """VM paths `workvm-job packfile` brought out of a VM."""
     timelines: dict[str, Any] = field(default_factory=dict)
     """`workvm-job memory ID` answers per job, `*` for every job (JOB-TIMELINE); else `not_found`."""
+    disk_record: dict[str, Any] = field(default_factory=lambda: {"error": "not_found"})
+    """What `workvm-job disk ID` answers for every job (JOB-DISK)."""
     proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
     """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
     disk_text: bytes = GUEST_DISK_TEXT
@@ -705,6 +743,19 @@ class World:
     every fake VM: a root file system and a task volume of its own (DISK-SERIES)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
+    outside: ShellResult = field(default_factory=lambda: ShellResult(1, b"", False))
+    """What the look for files the task wrote outside `/workspace` answers (`unsaved.outside_argv`); by default it
+    fails, so every stopped VM counts as holding unsaved work and stays."""
+    first_look: ShellResult = field(default_factory=lambda: ShellResult(0, b"", False))
+    """What the look for running jobs and `.git` directories answers (`unsaved.first_argv`)."""
+    left: ShellResult = field(default_factory=lambda: ShellResult(0, b"", False))
+    """What the listing of mirrored files the pack left out answers (`unsaved.left_argv`)."""
+    left_asked: list[list[str]] = field(default_factory=list)
+    """The paths of each such listing."""
+    checkpointed: bool = True
+    """`Deps.checkpointed`: the newest checkpoint of the asked sessions is complete."""
+    checkpoint_asked: list[list[str]] = field(default_factory=list)
+    """The sessions of each such question."""
     packfile: bytes | None = None
     """The pack `workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
     built: bytes | ShellResult | None = None
@@ -714,6 +765,28 @@ class World:
     on_copy: Callable[[], Awaitable[None]] | None = None
     """Awaited before that copy answers (a copy that is still running)."""
     helper: FakeHelper = field(init=False)
+
+    def vm_changes(self) -> list[tuple[str, int, str | None]]:
+        """What happened to the work VMs, from the runner's log lines - no event names it (ADR-3022): `(state, cores,
+        reason)` with the states `created` (also a stopped VM that started again), `stopped` and `deleted`. The VMs of
+        an owned scope (a run, a browser, a login, a CI job) are left out."""
+        cores: dict[str, int] = {}
+        found: list[tuple[str, int, str | None]] = []
+        for line in self.logs:
+            match = VM_LINE.match(line)
+            if match is None:
+                continue
+            what, vm_id = match.group(1), match.group(2)
+            fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
+            if "scope" in fields and fields["scope"] not in OWNED_SCOPES:
+                cores[vm_id] = int(fields["cpus"])  # `created`, and `deleted` also of a start that never came up
+            if vm_id in cores:
+                found.append(("created" if what == "resumed" else what, cores[vm_id], fields.get("reason")))
+        return found
+
+    def vm_states(self) -> list[tuple[str, str | None]]:
+        """`vm_changes` without the cores."""
+        return [(state, reason) for state, _cores, reason in self.vm_changes()]
 
     @property
     def report_memory(self) -> Any:
@@ -877,7 +950,12 @@ class World:
                 diskfit.Disk((pool_gib if entry.disk_gib is None else entry.disk_gib) * gib, None, work_volume=True)
                 for entry in await records.pool(db)
             ]
-            return diskfit.figures(world.disk_free_gib * gib, None, disks)
+            starting = [(await records.disk_starting(db, pool_gib), False)]
+            states = [row["state"] for row in await records.disks(db)] + [
+                entry.state for entry in await records.pool(db)
+            ]
+            written = world.disk_written_gib * sum(state != "starting" for state in states)
+            return diskfit.figures((world.disk_free_gib - written) * gib, None, disks, None, starting)
 
         # the hub's guest link routes (ML-06): the hub gives no link, ends nothing and names no state; a test that
         # names the switch replaces them (`Deps.guest_links` is off by default, so these are not called otherwise)
@@ -890,7 +968,12 @@ class World:
         async def guest_states() -> dict[str, GuestState]:
             return {}
 
+        async def checkpointed(session_ids: Sequence[str], _since: datetime | None) -> bool:
+            world.checkpoint_asked.append(list(session_ids))
+            return world.checkpointed
+
         return Deps(
+            checkpointed=checkpointed,
             guest_link=guest_link,
             guest_end=guest_end,
             guest_states=guest_states,

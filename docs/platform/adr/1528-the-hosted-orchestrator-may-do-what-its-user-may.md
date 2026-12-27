@@ -61,6 +61,7 @@ The hub refuses the routes of these steps to every agent paired to a platform se
 A step that has no hub route of its own (an option of a command) is refused by the tool only, as each item says:
 
 - Adding a passkey or an approval key of the release to production (`passkey add`, the approval passkeys): a WebAuthn ceremony of the person's authenticator.
+  So is every approval of a release, since 2026-12-26 also with a passkey the person signs in with (ADR-849 section 5).
 - Removing a passkey or an approval key: the account's security and the key approval of a release to production stay with the person.
 - Confirming or revoking an agent of the account (`agents confirm`, `agents revoke`): the account's security.
 - A new recovery code, a sealed key bundle or a rotation of the credential key (`recovery new`, `credentials rotate`): the account's security.
@@ -69,7 +70,13 @@ A step that has no hub route of its own (an option of a command) is refused by t
 - Making a session a main orchestrator and its handover: the person's passkey approval (ADR-082 section 6.4).
 - The person's confirmation of an organization (`org catch-up --trust`, ADR-082 section 9.1): the user's credential key is wrapped to that organization's devices after it, so it is the account's security.
   The hub cannot tell it apart by its route (an ordinary `POST /v1/orgs/{org}/log`), so the log route refuses a batch with a `trust` entry to every agent paired to a session (`agent_hub.orgs.append.trust_entry`), and the tool refuses the option (`relay.LOCAL_OPTIONS`); `org catch-up` without `--trust` runs.
-- The person's steps of a subscription login (`relay.LOCAL_OPTIONS`): taking over the screen of a check for humans (`subscriptions add --vnc`, `subscriptions login --vnc`; ADR-106 section 1), a person's click into that check (`subscriptions check --click`; E-39) and replacing the mailbox passwords at the provider (`subscriptions mailbox --from-kas`); the commands run without these options.
+- A new admin of an organization (`org invite --role admin`, `org admit --role admin`, `member role` to `admin`; since 2026-12-26): an admin has every right in the organization and reads its key, so the person decides it.
+  The hub reads it from the entry (`agent_hub.orgs.appoint`): an agent paired to a session appends an `invite` or `admit` with the role `admin`, or a `role` change to it, only with the person's step confirmation of exactly that request (ADR-1750 gap G1, `orgs.routes.admin_gate`), on the invitation route and the log route alike.
+  The person sees that the request makes an admin and, except for an invitation, of which account; one confirmation decides one admin.
+  Where no confirmation is possible - another session's agent, an account without a passkey, the feature `step_confirmation` off - it is `403 forbidden` with reason `human_only`, and the identity routes of an agent take no such entry at all.
+  A browser session and a local agent make an admin as before; members, roles below and removals are unchanged.
+- The person's steps of a subscription login (`relay.LOCAL_OPTIONS`): the viewer of a check for humans on the person's own computer (`subscriptions add --vnc`, `subscriptions login --vnc`; ADR-106 section 3b), a person's click into that check (`subscriptions check --click`; E-39) and replacing the mailbox passwords at the provider (`subscriptions mailbox --from-kas`);
+  the commands run without these options.
 - The bridge of the person's own laptop (`host on`, `off`, `release`, `confirm`, `allow`, `revoke`): only the agent tool on that laptop (ADR-904 section 4).
   Its routes are no entry of `ORCHESTRATOR_EXCEPTIONS`: their handler already refuses every agent paired to a session (`hostbridge.service.require_personal`, `403 forbidden` `personal_agent_only`), and that one check stays; `host confirm`, `allow` and `revoke` have no hub route and are refused by the tool only.
 - The automatic rotation of the credential key that the agent tool's upkeep starts before a writing command, when one is owed, is refused in a session as well (`POST /v1/me/credentials/rotate`): the rotation waits for the person's own client.
@@ -77,12 +84,13 @@ A step that has no hub route of its own (an option of a command) is refused by t
 The tool also refuses the commands that act on the computer the tool runs on, which in a session is the guest's account that holds the agent's keys.
 They are pairing, registering and recovering an agent, the login program's login and service, a program login, a Telegram sign-in, a mailbox sign-in and terminal windows.
 They are also writing the personal rules into this computer's configuration (`rules sync`) and the options of `github connect` that read this computer's GitHub login or a key file (`--from-gh`, `--private-key`).
-They are also the MCP server and its installation, the community key server, making this computer a device or removing it, writing a device's profile files here (`device profile`), taking over a screen (`vnc`, ADR-106 section 1) and the guest's own command for a Telegram text.
+They are also the MCP server and its installation, the community key server, making this computer a device or removing it, writing a device's profile files here (`device profile`), opening a screen in the viewer of this computer (`vnc`, ADR-106 section 3b) and the guest's own command for a Telegram text.
 The release of production itself has no tool yet (CONTRIBUTING.md, one valid approval from an allowlisted key); when it gets one, its approval is a step of the person and joins these exceptions.
 
 ### 4. What does not change
 
 - The platform's operations of the orchestrator's session (`profiles.model.ORCHESTRATOR_OPERATIONS`) stay as ADR-320 and ADR-912 set them: it does no work itself (no GitHub writes, work VMs, tests or code), it captures that work as tasks.
+  Changed by [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md): it has the coordinating GitHub writes of its mission; work VMs, tests, code and reviews stay with tasks.
 - A user's hosted orchestrator stays one per user (ADR-763), its profile stays locked (`hosted.locked`), and its subscriptions stay those of its user's organizations.
 
 ## Consequences

@@ -106,6 +106,9 @@ NOT_PULL_REQUEST_PREFIXES = (
     # (migration 20261223213000_pull_record_pull)
     "pull_record",
     "pull_finding",
+    # the notes of tasks about a pull request, `pull_note` and its indexes, beside the records above (ADR-2925,
+    # migration 20261226153000_pull_note): each names a pull request the hub keeps, its text is sealed
+    "pull_note",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",
@@ -122,6 +125,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         # the row of `hub.pull_record_pull` a to-do was done by outside the core repositories, the done counterpart of
         # `task_todo_item.pull_id` (migration 20261223213000_pull_record_pull): an ID, the clear facts are that row's
         "done_pull_id",
+        # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
+        # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
+        "pulls",
     }
 )
 """The exact names that hold no pull-request data in the sense of ADR-072 section 8, each with its reason."""
@@ -223,6 +229,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # and the time of a core pull request's newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
     assert functions == sorted(
         [
+            ("audit_piece_window_kept",),  # ADR-063 section 1, amendment of 2026-12-25: a window only gains pieces
+            # V54, migration 20261226113000_audit_counts: the step of the audit's kept counts
+            ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
             ("core_pull_changed",),
             ("core_pull_changed_by",),
@@ -235,6 +244,14 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of the columns of a core repository the stored decision reads (#2383, migration
             # 20261223230115_core_repo_decision_revision)
             ("core_repo_decision_revision",),
+            # the differences of the computed costs and the sum of whole numbers (ADR-1010 section 4a, migration
+            # 20261226115850_cost_day)
+            ("cost_day_delta",),
+            ("sum_bigint",),
+            # the packed steps of a course: the newer sample per step wins, and what a write changes (ADR-3046,
+            # migration 20261226203500_subscription_course)
+            ("course_changes",),
+            ("course_merge",),
             # the digest of a record's stored bytes (ADR-1963, migration 20261222135549_credential_digest)
             ("credential_digest",),
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
@@ -251,7 +268,17 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
+            # the links of the open merge obligations (ADR-1191, migration 20261226171500_merge_obligation_open)
+            ("merge_obligation_open",),
+            # the kept state of a pull request of a milestone (ADR-1049 section 3, migration
+            # 20261226105659_milestone_pr_state)
+            ("milestone_pr_state",),
+            ("milestone_pr_state_kept",),
+            ("milestone_pr_state_new",),
             ("nonce_owner",),
+            # V54, migration 20261226160742_operation_counts: the operations' delta rows and their fold
+            ("operation_count_delta",),
+            ("operation_count_fold",),
             ("request_nonce_owner",),
             # the core pull request of a link's auto-merge setting (ADR-695 section 1 amendment of 2026-12-22,
             # migration 20261222193551_pr_link_auto_merge_pull)
@@ -263,11 +290,23 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # (migration 20261215135002_event_contents_cleanup)
             ("event_contents_2026_12",),
             ("prune_event_contents",),
+            # what bounds the archive of removed chunks and the hook and read records, and the one way out of each
+            # (ADR-3022, migration 20261226200100_bounded_retention)
+            ("context_archive_expired",),
+            ("event_expired",),
+            ("prune_context_archive",),
+            ("prune_expired_events",),
             ("refuse_audit_change",),
             ("refuse_change",),
             ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
             ("session_agent_path",),
             ("session_binding_fixed",),
+            # V54, migration 20261226123000_session_figures: the figures per session, their delta rows and their fold
+            ("session_figure_charge",),
+            ("session_figure_fold",),
+            ("session_figure_operation",),
+            ("session_figure_session",),
+            ("session_figure_usage",),
             # the device of a child's parent on the child's row (ADR-1191, migration
             # 20261224133000_session_parent_device_kept): written into the children on a move, read from the parent
             ("session_children_device",),
@@ -283,6 +322,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the token use of a subscription per hour (ADR-103 section 6, migration
             # 20261225031248_subscription_usage_hour)
             ("subscription_usage_hour",),
+            # what is added to an hour in the day sums (ADR-2880, migration 20261226115432_usage_day)
+            ("subscription_usage_late",),
+            ("token_usage_late",),
             # the completion order of a record's done moves (ADR-1882 amendment, migration
             # 20261223200001_transfer_login_replay_order)
             ("subscription_transfer_item_done_seq",),
@@ -303,6 +345,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_count_writer",),
             ("task_key_assign",),
             ("task_level",),
+            # the workgroup of a mode, set from its task (ADR-1191, migration 20261227070500_task_mode_wg)
+            ("task_mode_wg",),
             ("task_number",),
             # the rank and the boards (ADR-906 section 3, migration 20261214072649_boards: the head of a value, the
             # value of a head, the rank of every insert from its organization's source, the status a task stands in on
@@ -531,7 +575,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
     # 20261214110324_core_pulls); an ignored core pull request is ended by a mark (migration
     # 20261214222314_core_pull_ignore); the list of the open pull request overview is overwritten by an
-    # admin's change, every version kept by hub.keep_row() (ADR-1516, migration 20261217195912_pull_overview);
+    # admin's change, every version kept by hub.keep_row() (ADR-1516, migration 20261217195912_pull_overview); a rule
+    # of when the hub merges likewise, `both` being the stored form of its default (ADR-1153, amendment of 2026-12-26,
+    # migration 20261227090552_core_merge_rule);
     # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
     # 20261211140635_renewal_handover); a handed-over minted token alike (migration
     # 20261215193222_minted_handover);
@@ -570,6 +616,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
     # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its
     # chained_seq set once (ADR-063 section 3 amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
+    # - so is a window of accepted pieces, which only gains positions until its audit row is written (ADR-063 section 1,
+    # amendment of 2026-12-25, migration 20261225101500_audit_piece_window) -
     # - the relay's position in the stored GitHub deliveries is only moved forward, never deleted
     # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw) - and the totals of an
     # organization's accounts and access are replaced by the job's steps, never deleted (ADR-1811, migration
@@ -621,6 +669,10 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "prune_browser",
         "event_contents_2026_12",
         "prune_event_contents",
+        "context_archive_expired",
+        "event_expired",
+        "prune_context_archive",
+        "prune_expired_events",
         "prune_audit_reads",  # ADR-063 addendum of 2026-12-15: only the owner calls it, nobody else is granted it
         "device_presence_kept",
         "keep_row",
@@ -638,8 +690,12 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_title_task",
         "core_pull_changed",
         "core_pull_changed_by",
+        "milestone_pr_state",  # migration 20261226105659_milestone_pr_state
+        "milestone_pr_state_kept",
+        "milestone_pr_state_new",
         "session_parent_device",  # ADR-1191, migration 20261224133000_session_parent_device_kept
         "session_children_device",
+        "merge_obligation_open",  # migration 20261226171500_merge_obligation_open
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
         "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
     )

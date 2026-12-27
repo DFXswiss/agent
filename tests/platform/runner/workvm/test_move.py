@@ -243,16 +243,16 @@ def test_a_request_withdrawn_after_it_got_its_slot_fails_once_its_start_ended(wo
             withdrawn.extend(await vms.withdraw(TASK, set()))  # the cut, while the granted request boots
             return await boot(*args)
 
-        async def starting(*args: Any) -> Any:
+        async def starting(*args: Any, **named: Any) -> Any:
             withdrawn.extend(await vms.withdraw(TASK, set()))
-            return await start_stopped(*args)
+            return await start_stopped(*args, **named)
 
         vms._boot = booting  # type: ignore[method-assign,assignment]
         with pytest.raises(OperationFailed) as new:
             await vms.request(main, {"cpus": 4})
         found: list[Any] = [new.value.code, [vm.state for vm in await vms.task_vms(TASK)]]
         await vms.stop((await vms.task_vms(TASK))[0], reason="idle")
-        vms._start_stopped = starting  # type: ignore[method-assign,assignment]
+        vms._start_stopped = starting  # type: ignore[method-assign]
         with pytest.raises(OperationFailed) as resumed:
             await vms.request(main, {"cpus": 4})
         found += [resumed.value.code, [vm.state for vm in await vms.task_vms(TASK)]]
@@ -440,7 +440,4 @@ def test_a_withdrawn_implicit_start_is_cancelled_and_frees_its_place(world: Worl
     assert [line for line in world.logs if "withdrawn" in line] == [
         f"runner.workvm withdrawn task_id={TASK} requests=0 starts=1"
     ]
-    assert any(
-        kind == "workvm.state" and body["state"] == "deleted" and body["reason"] == "session_ended"
-        for _identity, kind, body in world.events
-    )
+    assert any("implicit_start_failed" in line and "error=cancelled" in line for line in world.logs)

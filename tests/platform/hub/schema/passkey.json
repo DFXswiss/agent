@@ -10,5 +10,14 @@
     ["last_used_at", "timestamp with time zone"],
     ["removed_at", "timestamp with time zone"]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+  "indexes": [
+    "(user_id, last_used_at DESC, credential_id) WHERE (removed_at IS NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "indexes": [
+      "a person's active sign-in passkeys, most recently used first (ADR-1191, #3190,",
+      "migration 20261227063743_passkey_user_used)"
+    ]
+  }
 }

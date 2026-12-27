@@ -13,14 +13,17 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.deploy import attention, jobs, mailbox
+from agent_hub.device.tasks import encode_cursor
 from agent_hub.jobs import Job
 from agent_hub.notifications import view
 from agent_hub.push import sender
@@ -260,6 +263,71 @@ def test_the_list_pages_and_refuses_strangers(bench: Bench) -> None:
     assert ([item["request"] for item in rest["items"]], rest["next_before"]) == (requests[2:], None)
     stranger = scene.stranger.browser.get(f"/v1/orgs/{org}/deploy-attention")
     assert stranger.status_code == 404
+    # an empty value is a value outside its form, never a parameter left out; a number with more digits than Python
+    # converts and a cursor whose time no date holds are refused as well, never a failure
+    far = [json.dumps({"at": at, "id": str(uuid7())}, separators=(",", ":")) for at in (10**100, 10**400)]
+    cursors = [("before", b64u_encode(text.encode())) for text in far]
+    for name, value in (("limit", ""), ("limit", "1" * 5000), ("before", ""), *cursors):
+        refused = scene.reader.browser.get(
+            f"/v1/orgs/{org}/deploy-attention", params={name: value}, extensions={"contract": False}
+        )
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), (name, len(value))
+
+
+def _total(bench: Bench, person: Actor, **params: str) -> tuple[int, int]:
+    """`(rows, total)` of a page of the person's list."""
+    response = person.browser.get(f"/v1/orgs/{bench.desk.scene.org}/deploy-attention", params=params)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    return len(body["items"]), body["total"]
+
+
+def test_the_total_is_the_same_on_every_page_and_counts_what_the_pages_list(bench: Bench) -> None:
+    scene = bench.desk.scene
+    assert _total(bench, scene.reader) == (0, 0)  # an empty list answers its total as well
+    for hours in (24, 24, 1):
+        target, device = bench.created()
+        _propose(bench, target, device, hours=hours)
+        bench.hub.clock.advance(1)
+    assert _total(bench, scene.reader, limit="2") == (2, 3)
+    url = f"/v1/orgs/{scene.org}/deploy-attention"
+    first = scene.reader.browser.get(url, params={"limit": "2"}).json()
+    assert _total(bench, scene.reader, limit="2", before=first["next_before"]) == (1, 3)
+    # a cursor behind the last record: no row, the same total
+    beyond = encode_cursor(bench.hub.clock() + timedelta(hours=1), UUID(uuid7()))
+    assert _total(bench, scene.reader, before=beyond) == (0, 3)
+    # a record that expired before the job ended it is in neither
+    bench.hub.clock.advance(3600)
+    assert _total(bench, scene.reader) == (2, 2)
+    assert _mine(bench, scene.reader) == (2, 2)
+
+
+def test_the_total_counts_only_the_caller_s_records_in_workgroups_the_caller_reads(bench: Bench) -> None:
+    scene = bench.desk.scene
+    shared, device = bench.created(ask=[scene.reader.id, scene.writer.id])
+    _propose(bench, shared, device)
+    target, device = bench.created(ask=[scene.writer.id])
+    _propose(bench, target, device)
+    assert _total(bench, scene.reader) == (1, 1)
+    assert _total(bench, scene.writer) == (2, 2)
+    assert _total(bench, scene.admin) == (0, 0)
+    # the record still stands, the person no longer reads the workgroup: neither listed nor counted
+    _access(bench, scene.reader, 999)
+    assert len(_records(bench, shared)) == 2
+    assert _total(bench, scene.reader) == (0, 0)
+
+
+def test_the_total_is_bounded(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`MINE_TOTAL_MAX` exactly, and one more for every count above it: "more than", never how many."""
+    scene = bench.desk.scene
+    contract = Path(__file__).resolve().parents[4] / "contracts/api/orgs-deploy-attention.response.json"
+    maximum = json.loads(contract.read_text(encoding="utf-8"))["properties"]["total"]["maximum"]
+    assert attention.MINE_TOTAL_MAX + 1 == maximum
+    monkeypatch.setattr(attention, "MINE_TOTAL_MAX", 2)
+    for total in (1, 2, 3, 3):
+        target, device = bench.created()
+        _propose(bench, target, device)
+        assert _total(bench, scene.reader, limit="1") == (1, total)
 
 
 def test_the_notification_names_the_approval_page() -> None:
@@ -355,3 +423,27 @@ def test_the_job_derives_a_lost_record(bench: Bench) -> None:
     assert _sweep(bench) == 0
     assert _records(bench, target) == [(scene.reader.id, request)]
     assert len(_told(bench)) == 1
+
+
+@pytest.mark.parametrize("page", [1, 2, 3, 200])
+def test_the_job_looks_at_every_open_proposal_page_by_page(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, page: int
+) -> None:
+    """The look follows its cursor over proposals that expire at the same moment, over two of one target with the same
+    expiry and to a later expiry, at every page size, also when the last page is full; an expired proposal and one that
+    expires at this moment are not in it."""
+    monkeypatch.setattr(attention, "OPEN_PAGE", page)
+    now = bench.hub.clock()
+    same = [bench.created()[0] for _ in range(4)]
+    for target in same:
+        _stored(bench, target, 1, kind="proposal", request="a1" * 32, received=now)
+    _stored(bench, same[0], 2, kind="proposal", request="b2" * 32, received=now)
+    with bench.hub.pool.connection() as connection:
+        assert attention.due(connection, now) == sorted(UUID(target) for target in same)
+    bench.hub.clock.advance(60)
+    later = bench.created()[0]
+    _stored(bench, later, 1, kind="proposal", request="c3" * 32, received=now)
+    with bench.hub.pool.connection() as connection:
+        assert attention.due(connection, now) == sorted(UUID(target) for target in (*same, later))
+        assert attention.due(connection, now + timedelta(hours=1)) == [UUID(later)]
+        assert attention.due(connection, now + timedelta(hours=1, seconds=60)) == []

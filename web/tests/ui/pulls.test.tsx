@@ -43,6 +43,8 @@ import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { names } from './org-world';
 import { appStandIn } from './app-stand-in';
+import { explained } from './explained';
+import { readOn } from './reach';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const OTHER = '0190f000-0000-7000-8000-000000000002';
@@ -176,6 +178,7 @@ describe('registration', () => {
       '/o/:org/w/:wg/pulls/people',
       '/o/:org/pulls/obligations',
       '/o/:org/w/:wg/pulls/obligations',
+      '/o/:org/w/:wg/pulls/release-keys',
     ]);
     expect(nav).toEqual([
       {
@@ -196,6 +199,7 @@ describe('registration', () => {
           '/o/:org/w/:wg/pulls/people',
           '/o/:org/pulls/obligations',
           '/o/:org/w/:wg/pulls/obligations',
+          '/o/:org/w/:wg/pulls/release-keys',
         ],
       },
     ]);
@@ -328,13 +332,12 @@ describe('Pull requests screen', () => {
     expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
     // the next page, on the full list (once it read its first page again)
     await waitFor(() => {
-      const next = screen.queryByTestId('pulls.all.rows.load-more');
-      if (next !== null) fireEvent.click(next);
+      if (screen.queryByTestId('pulls.all.rows.older') !== null) readOn('pulls.all.rows');
       expect(screen.getAllByTestId('pulls.item')).toHaveLength(3);
     });
     expect(within(item(null)).getByTestId('pulls.unavailable')).toHaveAttribute('data-code', 'legacy');
     expect(within(item(null)).getByTestId('pulls.task')).toBeInTheDocument();
-    expect(screen.queryByTestId('pulls.all.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('pulls.all.rows.older')).toBeNull();
     fireEvent.click(within(item(A)).getByTestId('pulls.task'));
     expect(await screen.findByTestId('task-page')).toBeInTheDocument();
   });
@@ -715,7 +718,7 @@ describe('row variants', () => {
   });
 
   it.each([
-    ['not_kept', 'The hub keeps no state row of this repository: that row exists only for the core repositories'],
+    ['not_kept', 'The hub keeps a state only for the core repositories of the organization'],
     ['no_row', 'The hub keeps this repository but holds no pull request of this number yet.'],
     ['no_row_throttled', "The hub holds no pull request of this number yet: GitHub's budget of its reader is used up"],
     ['no_row_not_configured', 'The hub holds no pull request of this number: it has no GitHub App to read with'],
@@ -1948,7 +1951,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(await screen.findByTestId('pulls.obligations.title')).toHaveTextContent('Merged pull requests of');
     expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls/obligations`);
     await waitFor(() => expect(shown()).toEqual(['o/r#2', 'o/r#3']));
-    expect(screen.getByTestId('pulls.obligations.explain')).toHaveTextContent('A merge never waives Review 2');
+    expect(explained('pulls.obligations.info')).toContain('Their tasks stay open until that is done.');
+    // one workgroup and no failed read: nothing stands between the heading and the list
+    expect(screen.queryByTestId('pulls.obligations.intro')).toBeNull();
     expect(screen.getAllByTestId('pulls.obligation.label').map((node) => node.dataset.state)).toEqual([
       'review',
       'fix',
@@ -2006,9 +2011,8 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     await waitFor(() => expect(shown()).toHaveLength(2));
     // a failed further page stands above the rows already loaded, with "Try again"
-    const more = await screen.findByTestId('pulls.obligations.rows.load-more');
-    await waitFor(() => expect(more).toBeEnabled());
-    fireEvent.click(more);
+    await waitFor(() => expect(screen.getByTestId('pulls.obligations.rows.older')).toBeEmptyDOMElement());
+    readOn('pulls.obligations.rows');
     const failed = await screen.findByTestId('pulls.error.list');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(within(screen.getByTestId('pulls.obligations.intro')).getByTestId('pulls.error.list')).toBe(failed);
@@ -2016,9 +2020,8 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('pulls.reload'));
     await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
-    const next = await screen.findByTestId('pulls.obligations.rows.load-more');
-    await waitFor(() => expect(next).toBeEnabled());
-    fireEvent.click(next);
+    await waitFor(() => expect(screen.getByTestId('pulls.obligations.rows.older')).toBeEmptyDOMElement());
+    readOn('pulls.obligations.rows');
     await waitFor(() => expect(shown()).toHaveLength(3));
     // the level bar of the workgroups the user reads leads to the same list of the other one
     const levels = within(screen.getByTestId('pulls.obligations.intro')).getAllByTestId('pulls.level');
@@ -2130,7 +2133,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(PULLS_MAX_ROWS).toBe(100);
     let moves = 0;
     while (screen.queryByTestId('pulls.all.rows.older') !== null && moves < 10) {
-      fireEvent.click(screen.getByTestId('pulls.all.rows.older'));
+      readOn('pulls.all.rows');
       moves += 1;
       expect(shown().length).toBeLessThanOrEqual(PULLS_MAX_ROWS);
     }
@@ -2476,9 +2479,8 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     });
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     await screen.findByTestId('pulls.item');
-    const more = await screen.findByTestId('pulls.all.rows.load-more');
-    await waitFor(() => expect(more).toBeEnabled());
-    fireEvent.click(more);
+    await waitFor(() => expect(screen.getByTestId('pulls.all.rows.older')).toBeEmptyDOMElement());
+    readOn('pulls.all.rows');
     const failed = await screen.findByTestId('pulls.error.list');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(within(screen.getByTestId('pulls.all.intro')).getByTestId('pulls.error.list')).toBe(failed);
@@ -2487,10 +2489,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('pulls.reload'));
     await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
-    // the first page is read anew; "Load more" is usable once that read is done
-    const next = await screen.findByTestId('pulls.all.rows.load-more');
-    await waitFor(() => expect(next).toBeEnabled());
-    fireEvent.click(next);
+    // the first page is read anew; the list reads on once that read is done
+    await waitFor(() => expect(screen.getByTestId('pulls.all.rows.older')).toBeEmptyDOMElement());
+    readOn('pulls.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
   });
 

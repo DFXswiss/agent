@@ -30,6 +30,7 @@ import { FROM, moveRow, TO } from '../core/sessions/move-rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { closeSessionSheet, sessionSheet } from './session-sheet';
+import { readOn } from './reach';
 
 /** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
 const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
@@ -691,20 +692,20 @@ describe('task list and home', () => {
     expect(screen.getAllByTestId('tasks.row')[0]!.querySelector('a button')).toBeNull();
     // the landing page shows the first rows only, without paging and without filters: those are the sub-page's
     expect(within(screen.getByTestId('tasks.list')).getAllByTestId('tasks.row')).toHaveLength(2);
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
     expect(screen.queryByTestId('calm.filter')).toBeNull();
     await act(() => router.navigate(`${base_}/all`));
     expect(screen.getByTestId('tasks.all.title')).toHaveTextContent(/^All tasks of Default$/);
     expect(screen.getByTestId('tasks.all.back')).toHaveAttribute('href', base_);
     expect(screen.getByTestId('tasks.all.back')).toHaveTextContent('Tasks of Default');
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
-    fireEvent.click(screen.getByTestId('tasks.more'));
+    readOn('tasks.list');
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
     // a row without the hub's task state shows none: the client never guesses a state
     expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent(/^$/);
     expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveAttribute('data-work-state', '');
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
     act(() =>
       putTasks(t.store, [
         taskRow(t, { task_id: 'u', title_event_id: 'bad', created_at: '2026-11-22T00:00:00.000Z' }) as TaskRow,
@@ -759,6 +760,7 @@ describe('task list and home', () => {
           decision: 0,
           stuck: 0,
           paused: 0,
+          pull: 0,
           result: 0,
           todo: 3,
           working: 2,
@@ -794,7 +796,7 @@ describe('task list and home', () => {
     // one way to the full list: the plain link gave way to the one with the number
     expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
     expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
     // the pages of the workgroup
     expect(screen.getByTestId('tasks.pulls')).toHaveAttribute('href', `${base}/pulls`);
     expect(screen.getByTestId('tasks.pulls')).toHaveTextContent(/^Pull requests$/);
@@ -833,7 +835,18 @@ describe('task list and home', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows(t, 12), next_before: null }));
     for (const scope of [t.org, t.wg])
       t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    const none = { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 };
+    const none = {
+      answer: 0,
+      person: 0,
+      merge: 0,
+      decision: 0,
+      stuck: 0,
+      paused: 0,
+      pull: 0,
+      result: 0,
+      todo: 0,
+      working: 0,
+    };
     let total: number | null = 10;
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
       if (total === null) throw new HubError('unavailable', 503);
@@ -885,7 +898,18 @@ describe('task list and home', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows(t, 12), next_before: null }));
     for (const scope of [t.org, t.wg])
       t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    const none = { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 };
+    const none = {
+      answer: 0,
+      person: 0,
+      merge: 0,
+      decision: 0,
+      stuck: 0,
+      paused: 0,
+      pull: 0,
+      result: 0,
+      todo: 0,
+      working: 0,
+    };
     let total: number | null = 11;
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () =>
       total === null
@@ -1306,7 +1330,12 @@ describe('task page', () => {
     expect(placement).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
     act(() => putSession(t.store, sessionRow(t, { state: 'working', vm_id: null }) as never, [], 0));
     expect(screen.getByTestId('task.placement')).toHaveAttribute('data-vm', '');
-    act(() => putSession(t.store, sessionRow(t, { state: 'requested', device_id: null }) as never, [], 0));
+    // a session never loses its device (`staleSession`, ADR-2431): only a new main session waits without one
+    const next = '0190f000-0000-7000-8000-0000000000a2';
+    act(() => {
+      putSession(t.store, sessionRow(t, { session_id: next, state: 'requested', device_id: null }) as never, [], 0);
+      putTasks(t.store, [{ ...row, main_session_id: next } as TaskRow]);
+    });
     expect(screen.queryByTestId('task.placement')).toBeNull();
   });
 

@@ -10,7 +10,13 @@ call and never an average: the pending read (its plan uses the index `core_pull_
 `live._RAN`, a claim and an outcome (`live._RUN`), the pending read of `prflow.dispatch` (`dispatch._PENDING`, on the
 partial index `core_pull_intent_start`) and its read of the trusted light workflows (`dispatch._TRUSTED`),
 the pending read of `prflow.live` again beside those marked starts, which it walks past,
-the view the revalidation reads (`store.read_pull`), what was
+the newest status of a head (`live.NEWEST`), the hub's own re-run of a head (`live.RERAN`, `RUN` of them) and the
+coordinator's states of a pull request (`live.ORDERED`, alone and with `live.LOCKED`, `TASKS` tasks with the mode), the
+hub's own Ready of a pull request before a time (`facts.HUB_READY`, `READIES` of them), the earlier
+starts that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, with `store._DONE` of that head),
+the draft changes of a pull request since a Ready (`facts.DRAFT_CHANGES`, `CHANGES` of them among `OLD` changes),
+the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
+of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
 switch `records_decide`) and the workgroup of the merge handoff
 (`handoff._WORKGROUP`).
@@ -20,8 +26,9 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
+from statistics import median
 from typing import Any
 from uuid import UUID
 
@@ -30,7 +37,7 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import dispatch, facts, handoff, live, store
-from agent_hub.prflow.plan import WRITES
+from agent_hub.pulls import handoff as pulls_handoff
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -41,6 +48,12 @@ LINKS = 3
 OLD = 100_000
 RUN = 2_000
 PENDING = 300
+BRANCHES = 2_000
+READIES = 200
+CHANGES = 2_000
+TASKS = 5_000
+DRIVERS = 20
+BRANCH = "release/1000"
 ORG = UUID("01930000-0000-7000-8000-000000000005")
 SEEDED = (
     "hub.core_repo",
@@ -49,6 +62,10 @@ SEEDED = (
     "hub.core_pull_task",
     "hub.core_pull_intent",
     "hub.core_pull_intent_run",
+    "hub.core_branch",
+    "hub.core_pull_change",
+    "hub.task",
+    "hub.task_mode",
 )
 
 
@@ -95,16 +112,34 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'done']) AS outcome",
         (ORG, now, OLD + RUN),
     )
+    owner.execute(
+        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts, read_at,"
+        " pushed_sha, linear_since) SELECT gen_random_uuid(), %s, %s, 'release/' || n, %s, lpad(to_hex(n), 40, '0'),"
+        " 'none', '{}', %s, lpad(to_hex(n), 40, '0'), %s FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, now, now, now, BRANCHES),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " SELECT gen_random_uuid(), %s, %s, CASE WHEN n <= 2 * %s THEN %s ELSE 1 + n %% %s END,"
+        " %s::timestamptz - n * interval '1 second', CASE WHEN n %% 2 = 0 THEN 'draft' ELSE 'ci' END,"
+        " CASE WHEN n %% 4 = 0 THEN 'true' ELSE 'false' END, CASE WHEN n %% 4 = 0 THEN 'false' ELSE 'true' END, 'read'"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, CHANGES, PULLS // 2, PULLS, now, OLD),
+    )
+    _tasks(owner, repo, now)
     return repo
 
 
 def _each_call(label: str, call: Callable[[], object]) -> None:
     call()  # the first call warms the plan cache, as the job's first pass does
+    durations = []
     for index in range(CALLS):
         started = time.perf_counter()
         call()
         took = time.perf_counter() - started
         assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+        durations.append(took * 1000)
+    print(f"ms max/median {label}: {max(durations):.1f} / {median(durations):.1f}")
 
 
 def _pending(writer: psycopg.Connection[Any], params: tuple[object, ...]) -> object:
@@ -119,6 +154,156 @@ def _trusted(writer: psycopg.Connection[Any], repo: UUID) -> object:
     return found
 
 
+def _tasks(owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """`TASKS` tasks with the working mode `coordinator`, each of an open pull request, `DRIVERS` of them of one."""
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT md5('t' || n)::uuid, %s, %s, %s, 'idle', %s, %s, %s FROM generate_series(1, %s::integer) AS n",
+        (ORG, ORG, ORG, now, now, now, TASKS),
+    )
+    owner.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+        " SELECT md5('t' || n)::uuid, 'coordinator', 1, 'on', %s, 'web', %s,"
+        " jsonb_build_object('head', lpad(to_hex(n), 40, '0'), 'reran', '[]'::jsonb)"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, now, TASKS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, CASE WHEN n <= %s THEN %s ELSE 1 + n %% %s END, md5('t' || n)::uuid,"
+        " 'title', %s FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, DRIVERS, PULLS // 4, PULLS, now, TASKS),
+    )
+
+
+def _own_reruns(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The hub's own re-runs of a head, each claimed and done, more than a head ever gets (`plan.RERUN_TRIES`), and the
+    coordinator's states of a pull request, read and held until the claim commits."""
+    number = PULLS // 4
+    head = f"{number:040x}"
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, %s, %s, 'ci_rerun', encode(sha256(('q' || n)::bytea), 'hex'), 'live',"
+        " '{}', %s FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, number, head, now - timedelta(minutes=5), RUN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), %s, encode(sha256(('q' || n)::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'done']) AS outcome",
+        (ORG, now, RUN),
+    )
+    owner.execute("ANALYZE hub.core_pull_intent, hub.core_pull_intent_run")
+    assert live.reran_at(writer, repo, number, head) == now
+    _each_call("own re-runs", lambda: live.reran_at(writer, repo, number, head))
+    linked = writer.execute(live.ORDERED, (repo, number)).fetchall()
+    assert len(linked) >= DRIVERS
+    _each_call("coordinator states", lambda: writer.execute(live.ORDERED, (repo, number)).fetchall())
+
+    def held() -> None:
+        with writer.transaction():
+            assert len(writer.execute(live.ORDERED + live.LOCKED, (repo, number)).fetchall()) == len(linked)
+
+    _each_call("coordinator states held", held)
+
+
+def _unclear_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The head's earlier starts of both kinds that may have arrived (`live.TRIED`), `RUN` of them on one head, more
+    than a head ever gets (`plan.AGAIN_TRIES` in a row), and what the planner reads of them all (`store._DONE`)."""
+    number = PULLS // 3
+    head = f"{number:040x}"
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, %s, %s, (%s::text[])[1 + n %% 2],"
+        " encode(sha256(('u' || n)::bytea), 'hex'), 'live',"
+        ' \'{"cycle": "0"}\', %s FROM generate_series(1, %s::integer) AS n',
+        (ORG, repo, number, head, sorted(live.START_KINDS), now - timedelta(minutes=5), RUN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), %s, encode(sha256(('u' || n)::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'refused:again_timeout']) AS outcome",
+        (ORG, now - timedelta(minutes=5), RUN),
+    )
+    owner.execute("ANALYZE hub.core_pull_intent, hub.core_pull_intent_run")
+    params = (repo, number, head, ORG, sorted(live.START_KINDS), "0")
+    assert len(writer.execute(live.TRIED, params).fetchall()) == RUN
+    assert writer.execute(live.TRIED, (*params[:5], "1")).fetchall() == []  # another open cycle
+    _each_call("earlier unclear attempts", lambda: writer.execute(live.TRIED, params).fetchall())
+    pull = store.read_pull(writer, repo, number)
+    assert pull is not None
+    assert store.read_done(writer, pull, now, live=True).lost
+    _each_call("read_done of unclear attempts", lambda: store.read_done(writer, pull, now, live=True))
+
+
+def _draft_changes(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The draft and ready changes of a pull request since a Ready (`facts.DRAFT_CHANGES`), of a pull request with
+    `CHANGES` such changes beside as many other ones (`_seed`): since the newest, and since before all of them."""
+    middle = PULLS // 2
+    for label, since in (("the newest", now - timedelta(seconds=10)), ("all", now - timedelta(days=1))):
+        params = (repo, middle, since - facts.CLOCK_SKEW, since)
+        assert len(writer.execute(facts.DRAFT_CHANGES, params).fetchall()) == 2
+        read = partial(writer.execute, facts.DRAFT_CHANGES, params)
+        _each_call(f"draft changes since a Ready ({label})", lambda read=read: read().fetchall())  # type: ignore[misc]
+
+
+def _hub_readies(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The hub's own Ready before a time (`facts.HUB_READY`), of a pull request with one on each of `READIES` heads,
+    each claimed and done, beside every other intent of the pull request."""
+    middle, at = PULLS // 2, now - timedelta(minutes=1)
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, %s, lpad(to_hex(n), 40, 'e'), 'ready',"
+        " encode(sha256(('r' || n)::bytea), 'hex'), 'hub', '{\"actor\": 4242}', %s"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, middle, at, READIES),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), %s, encode(sha256(('r' || n)::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'done']) AS outcome",
+        (ORG, at, READIES),
+    )
+    params = (repo, middle, ORG, now - store.LIVE_WINDOW, now)
+    assert writer.execute(facts.HUB_READY, params).fetchone() == ({"actor": 4242},)
+    _each_call("the hub's own Ready", lambda: writer.execute(facts.HUB_READY, params).fetchone())
+
+
+def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The facts the assessor reads, and what a write names from kept data: the node ID and the base's chain of pushes,
+    with that chain's own write."""
+    middle = PULLS // 2
+    assert writer.execute(facts._FACTS, (repo, middle)).fetchone() is not None
+    _each_call("facts", lambda: writer.execute(facts._FACTS, (repo, middle)).fetchone())
+    # the same statement with the review columns, read while the switch `records_decide` is on
+    assert writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone() is not None
+    _each_call("facts with records", lambda: writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone())
+    newest = (repo, middle, f"{middle:040x}", ORG)
+    assert writer.execute(live.NEWEST, newest).fetchone() is not None
+    _each_call("newest status", lambda: writer.execute(live.NEWEST, newest).fetchone())
+    _each_call("node ID", lambda: writer.execute(live.NODE, (repo, middle)).fetchone())
+    assert writer.execute(live.LINEAR, (repo, BRANCH)).fetchone() is not None
+    _each_call("base history", lambda: writer.execute(live.LINEAR, (repo, BRANCH)).fetchone())
+    heads = iter(range(10_000))
+
+    def pushed() -> None:
+        after = f"{next(heads):040x}"
+        chain = {"after": after, "before": None, "plain": True, "now": now, "repo": repo, "name": BRANCH}
+        writer.execute(pulls_handoff.LINEAR, chain)
+
+    _each_call("chain of pushes", pushed)
+
+    pull = store.read_pull(writer, repo, middle)
+    assert pull is not None
+    # the links name tasks of no workgroup here: the read walks every link of the pull request, its worst case
+    links = writer.execute(
+        "SELECT count(*) FROM hub.core_pull_task WHERE repo_id = %s AND number = %s", (repo, middle)
+    ).fetchone()
+    assert links is not None
+    assert links[0] >= LINKS
+    _each_call("workgroup", lambda: handoff.workgroup(writer, pull))
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
@@ -127,17 +312,21 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
     start = now - live.LIVE_WINDOW
-    params = (start, start, UUID(int=0), sorted(WRITES), live.LIVE_LIMIT)
+    params = (start, start, UUID(int=0), list(live.ORDER[1]), live.LIVE_LIMIT)
     first = writer.execute(live._PENDING, params).fetchall()
     assert len(first) == live.LIVE_LIMIT
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + live._PENDING, params).fetchall())
     assert "core_pull_intent_recorded" in plan
     _each_call("pending read", lambda: writer.execute(live._PENDING, params).fetchall())
     # the next page of a pass after a full page of deferred intents (`live.PAGES`)
-    page = (start, first[-1][7], first[-1][8], sorted(WRITES), live.LIVE_LIMIT)
+    page = (start, first[-1][7], first[-1][8], list(live.ORDER[1]), live.LIVE_LIMIT)
     following = writer.execute(live._PENDING, page).fetchall()
     assert len(following) == live.LIVE_LIMIT
     assert following[0][7:9] > first[-1][7:9]
+    # the kinds a pass reads first, of which none is pending: the read walks the whole window
+    urgent = (start, start, UUID(int=0), list(live.ORDER[0]), live.LIVE_LIMIT)
+    assert writer.execute(live._PENDING, urgent).fetchall() == []
+    _each_call("pending read of the first kinds", lambda: writer.execute(live._PENDING, urgent).fetchall())
     _each_call("pending page", lambda: writer.execute(live._PENDING, page).fetchall())
 
     ran = writer.execute("SELECT encode(sha256(('i' || %s::text)::bytea), 'hex')", (OLD + 1,)).fetchone()
@@ -163,12 +352,9 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     done = store.read_done(writer, pull, now)
     assert len(done.keys) >= OLD // PULLS
     _each_call("read_done", lambda: store.read_done(writer, pull, now))
+    _each_call("read_done while live", lambda: store.read_done(writer, pull, now, live=True))
 
-    assert writer.execute(facts._FACTS, (repo, middle)).fetchone() is not None
-    _each_call("facts", lambda: writer.execute(facts._FACTS, (repo, middle)).fetchone())
-    # the same statement with the review columns, read while the switch `records_decide` is on
-    assert writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone() is not None
-    _each_call("facts with records", lambda: writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone())
+    _named(writer, repo, now)
 
     # the pending read of `prflow.dispatch` (the starts the hub carries out while the records decide): its page is found
     # on the partial index `core_pull_intent_start` alone, beside every other live intent of the window
@@ -186,15 +372,11 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + dispatch._PENDING, starts).fetchall())
     assert "core_pull_intent_start" in plan
     _each_call("dispatch pending read", lambda: writer.execute(dispatch._PENDING, starts).fetchall())
+    for measured in (_own_reruns, _hub_readies, _unclear_starts):
+        measured(writer, owner, repo, now)
+    _draft_changes(writer, repo, now)
     # the trusted light workflows of the head of the pull request 1, by the primary key of `hub.core_pull_facts`
     _each_call("dispatch trusted light workflows", lambda: _trusted(writer, repo))
     # the pending read of `prflow.live` again, now that it walks past the marked starts it leaves to `prflow.dispatch`
     for label, read in (("pending read beside the marked starts", params), ("pending page beside them", page)):
         _each_call(label, partial(_pending, writer, read))
-
-    # the links name tasks of no workgroup here: the read walks every link of the pull request, its worst case
-    links = writer.execute(
-        "SELECT count(*) FROM hub.core_pull_task WHERE repo_id = %s AND number = %s", (repo, middle)
-    ).fetchone()
-    assert links == (LINKS,)
-    _each_call("workgroup", lambda: handoff.workgroup(writer, pull))

@@ -15,8 +15,9 @@ Every word below is closed: a consumer that reads a word it does not know treats
 - **Verdict** (`VERDICTS`): `merge` (every rule passes and the policy lets the hub merge unattended), `person` (every
   rule passes; a person's order through the Agent authorizes the merge), `wait` (a rule fails that this head can
   still meet), `blocked` (a rule fails that this head can never meet) and `unknown` (no fresh facts of the head).
-- **Authorization** (`AUTHORIZATIONS`): `unattended` (a class of ADR-1276 or a merge order of ADR-1433) or
-  `person_order` (everything else - always for a release and for `main_direct`).
+- **Authorization** (`AUTHORIZATIONS`): `unattended` (an admin's pull request, `agent_hub.automerge.admins`, in a class
+  of ADR-1276 or while the hub needs none, or a merge order of ADR-1433) or `person_order` (everything else - always for
+  a release and for `main_direct`).
 - **Executor**: always `hub` (the owner's mandate); the assessment never names a person or a session as executor.
 
 The assessment is metadata only: flags, words, counts, the head SHA and the base; never a name of a person, a path, a
@@ -37,6 +38,23 @@ VERDICTS = ("merge", "person", "wait", "blocked", "unknown")
 AUTHORIZATIONS = ("unattended", "person_order")
 EXECUTOR = "hub"
 ADR = "ADR-1658"
+BY_A_PERSON = frozenset({"protected_path", "fork", "base_not_allowed"})
+"""The rules that keep the hub from merging the head for good, and nobody else: a person merges it."""
+OPEN_CODES = frozenset({"not_mergeable", "draft", "closed", "facts", "assessment_unavailable"})
+"""The codes that say the hub waits for GitHub's state or for its own next pass, not for a condition of its own."""
+OPEN_TO_A_PERSON = frozenset(
+    {
+        "waits_for",
+        "earlier_open",
+        "draft_hold",
+        "checks",
+        "migrations",
+        "not_mergeable",
+        "changes_requested",
+        "pr_text",
+    }
+)
+"""The rules beside the reviews that a person's merge waits for as well, whoever merges the head."""
 
 
 @dataclass(frozen=True)

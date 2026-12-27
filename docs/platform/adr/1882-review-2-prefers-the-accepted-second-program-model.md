@@ -12,6 +12,9 @@ Amended a second time on 2026-12-23 by the owner's decision on a missing model (
 Amended on 2026-12-23 on production logs (section "Amendment of 2026-12-23: production logs are no reason"): with [ADR-775](775-production-logs-through-the-hub.md) section 3 as amended that day, a task that has read production logs gets the reviewer of the second program like any task; the fallback reason `logs_read` is no longer decided.
 Amended on 2026-12-24 by the owner's order on several subscriptions of the second program (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): an organization may hold several of them, treated like its first-program subscriptions; so far the store admits them, the hub chooses among them and its routes manage them by ID.
 Amended on 2026-12-25 on the owner's order to manage them completely (section "Built: the transfer, the commands and the web"): the transfer, the commands of the agent tool and the web handle an organization's subscriptions of both programs alike.
+Amended on 2026-12-26 (section "Built: a limit per program" point 7): the organization's list makes no signature check in its request; a record whose check is not made yet is named as such, and the hub makes the check right after the answer.
+Amended on 2026-12-26 (section "Amendment of 2026-12-26: a reviewer waits for a device of its program"): devices that are closed for new sessions, offline or full are no reason to fall back; `no_device` means that no other device of the workgroup could ever start the reviewer.
+Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation in one request takes at most 1 MiB of ciphertext; more comes in parts, like more than 222 records.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -128,6 +131,40 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    reviewer then fails before it works, and the parent's next request falls back with `start_failed` - the older side
    keeps the stricter rule until it is updated.
 
+## Amendment of 2026-12-26: a reviewer waits for a device of its program
+
+### Defect
+
+- A runner rollout closes devices for new sessions for some minutes.
+  The hub counts a closed device as offline, and the placement answered "no device now" for the reviewer, so the request fell back with `no_device` in the same second.
+- In a rollout the reviewer waited all the same, because the base's model runs on the same devices and on the parent's own one, which the rollout closes too: a pause of minutes changed the model of the review and saved no time.
+- In ten hours of 2026-12-26 with several rollouts the hub kept 114 fallbacks `no_device`, although the subscription of the second program was usable the whole day.
+
+### Decision
+
+1. **`no_device` means that no other device of the workgroup could ever start the reviewer.**
+   A device could when it is active and assigned, announces the program's runtime, `capacity.move` and what the reviewer's access needs, and passes the scheduler's conditions that do not depend on the moment (`agent_hub.scheduler.load.other_structural`, asked by `agent_hub.operations.placement.other_mover`).
+   The parent's device never counts, because it never starts such a child ("the reviewer never starts on its parent's device").
+2. **Closed for new sessions, offline, updating and full are states of the moment and no reason to fall back.**
+   While such a device exists, the reviewer keeps the preferred model and its own combination and waits without a device like every other subagent; the sweep places it on a device of its program.
+   At a bound on waiting children the request is denied `limit_exceeded`, as for every subagent; it does not fall back.
+3. **The same holds for the next attempt of a refused reviewer** (`agent_hub.sessions.child_retry.startable`, with `subagent.retry` in place of `capacity.move`), also for one held by the limit of refusals in a row.
+   An attempt whose access is not usable any more still falls back at once with `quota` or `credential`.
+4. **A reviewer a device had no room for is no `start_failed`.**
+   Its failure `capacity_exhausted` says something about the device and nothing about the program or the model (`review2_fallback.START_FAILED_SQL`).
+5. **The wait has no bound of its own.**
+   A first child that waits ends after 12 hours (`child_retry.OVERDUE`), before the parent's runner drops the request, and an attempt waits by the rules of every attempt.
+   A shorter bound for reviewers would let a long rollout decide the model again.
+   Where only the parent's own device has room, the base's model could start at once and the preferred one waits; that wait is accepted, because room is a state of the moment as well.
+6. With the hub switch `child_anywhere` off no first child waits at all, so there a reviewer without a device now still falls back.
+
+### Not covered
+
+- The last device that announces the program's runtime stops announcing it while a reviewer already waits: a waiting first child keeps its model until it ends as overdue, and the next request falls back with `no_device`.
+  A waiting attempt has no such end, as every attempt: it waits until a device takes it or its parent ends.
+- A device that stays offline for days but remains active and assigned still counts as one that could start the reviewer, as it does for every other session; retiring it or ending its assignment ends that.
+- An access that is used up while the reviewer waits is judged when it is placed, as for every waiting session.
+
 ## Amendment of 2026-12-23: Review 2 falls back to the base's model
 
 ### Owner decision (verbatim)
@@ -152,9 +189,9 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    - `quota`: every subscription of the family the access walk would take (`agent_hub.models.access._program_order`: the organization's, then the owner's own) is used up by the access decision's own rule, and the owner holds no API key of the family;
    - used up means a limit the hub keeps of the subscription (used up, refused by its provider, or refusing the preferred model) or its newest reading; a free own subscription or an API key keeps the preferred model;
    - a record the reviewer's session cannot open when it starts (the organization's without a relay that serves it) is the access decision's to judge: a reviewer that gets no access before it works fails (`model_quota_exhausted`), and the parent's next request falls back with `start_failed`;
-   - `start_failed`: a reviewer of the program for the task failed before it worked, within the hub's existing window of sessions that failed before they worked (`agent_hub.scheduler.health.START_WINDOW_SECONDS`, 30 minutes, reused);
-   - `no_device`: no device takes the reviewer now (`agent_hub.operations.placement.device_for` finds none that announces the program's runtime and `capacity.move` with room), decided before the registration's checks judge the request;
-   - `no_device` as well for the next attempt of a reviewer a device refused for lack of capacity, when no device of the program takes that attempt at its creation, also one held by the limit of refusals in a row (`agent_hub.sessions.child_retry.start`): the attempt is an ordinary child of the task on the base's model instead of one that waits for a device of the program;
+   - `start_failed`: a reviewer of the program for the task failed before it worked, within the hub's existing window of sessions that failed before they worked (`agent_hub.scheduler.health.START_WINDOW_SECONDS`, 30 minutes, reused), for another reason than a device without room (amendment of 2026-12-26 above);
+   - `no_device`: no other device of the workgroup could ever start the reviewer (amendment of 2026-12-26 above; until then: no device took it at that moment), decided before the registration's checks judge the request;
+   - `no_device` as well for the next attempt of a reviewer a device refused for lack of capacity, when no other device could ever start that attempt (`agent_hub.sessions.child_retry.start`): the attempt is an ordinary child of the task on the base's model;
    - since the amendment of 2026-12-24 below that attempt falls back with `quota` or `credential` when its access is not usable any more at that moment.
 3. **The hub decides, the device carries it out** ([ADR-820](820-a-device-decides-nothing.md)).
    On a fallback the registration starts the reviewer on the base's `review2_model` under the task's own pin, as an ordinary child of the task (`agent_hub.operations.register`, `_review_fallback` and `_child_placement`); its answer names that model (`child_model`), which the parent's runner starts the child with.
@@ -484,9 +521,9 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    Limits, readings, needs, probation and `429` marks are one statement each for all records and the placements two - the live ones and those since each reading (`access.PLACED`, `access.PLACED_SINCE`) -, never one per record (ADR-1191).
 4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
-   When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); without one the reason is `no_device`.
+   When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); where no other device that announced it could ever start the reviewer, the reason is `no_device`.
    The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment by the same rule (`child_retry.usable`), for an organization with one record too.
-   When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no device that opens it takes the attempt, with `no_device`.
+   When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no other device that opens it could ever start the attempt, with `no_device`.
    So a used-up primary record beside a free further one that no device of the organization opens gives `quota`, as at the request.
    When every subscription is used up and the owner holds an API key of the family, the attempt runs on that key.
    The reverse holds as well: the attempt of a reviewer that was refused on the owner's API key runs on a subscription once one is usable again.
@@ -655,16 +692,38 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
    - Each step makes a fixed number of indexed statements, whatever the number of records.
    - A rotation of at most 222 records stays one request, so an agent tool from before works up to that size.
      Beyond it the hub answers `size_exceeded` with the reason `rotation_in_parts`; the agent tool of this change uploads in parts by itself.
+     Amended on 2026-12-27: that request takes at most 1 MiB of ciphertext as well, in characters of base64url over all records (`orgowned.MAX_ROTATED_CHARS`), with the same refusal beyond it, before any signature is checked.
+     With a body of 4 MiB the slowest of ten rotations of test run tr-62b31d3487a5 took 129.5 ms, the longest statement 55.8 ms ([M73](../hub-call-inventory/M73.md)).
+     The agent tool goes in parts above 900 KiB of ciphertext, the bound of one part (`orgsubs.PART_BYTES`), so it never meets the refusal; an older one works up to 1 MiB.
 6. **The list right after a restart.**
    The hub keeps the result of each signature check in its process, by a digest of the exact stored bytes and the key (`verdict._signed_epoch`), and a write keeps the check it made (`verdict.keep`).
    A restart loses them; until now the job `subscriptions.warm_signatures` made them again right after the hub had begun to serve, so the first list of a full organization checked 400 signatures itself (up to 125.7 ms).
    Now the hub waits for that job before it serves its first request (`at_start`), for both programs and for the uploaded records of an open rotation.
-   A failure in it is logged and never stops the start; a verdict that finds no kept check still makes it, so no record counts as verified without one.
+   A failure in it is logged and never stops the start; a verdict that finds no kept check still makes it, so no record counts as verified without one; the list alone leaves it to point 7.
+7. **The list makes no signature check in its request.**
+   A kept check can still be missing: for a record beyond the 8,192 kept ones, after an author's signing key changed, and after a pass of `subscriptions.warm_signatures` that failed.
+   - `GET /v1/orgs/{org}/subscriptions`, plain and with `records=sealed`, asks for the verdicts without making a check (`verdict.verdicts` with `check` off, `summary.org_asking`).
+     A record without a kept check gets a third answer, `unchecked`: neither verified nor refused.
+     The list names those records in `unchecked {count,subscriptions}` and never in `owner_requests`, so nothing unchecked counts as verified and nothing is left out in silence.
+   - Right after the answer one background thread of the hub makes these checks (`agent_hub.subscriptions.checks`, `verdict.check`): 20 records per transaction with a pause of 20 ms between two, one hand-over per organization at a time.
+     They are handed over once the last byte of the answer is sent (`checks.answered`); a thread started before would run beside the rest of the same request.
+     The next read finds them kept.
+     A check that failed is logged (`subscriptions.check_signatures`), its record stays named, and the read that names it hands it over again.
+   - Only the list asks without a check.
+     The tile "Needs a decision", the figures of "My subscriptions", the choice of a session's subscription and the health count make a missing check themselves, as before, and never meet `unchecked`; a renewal, a transfer and a rotation check the signature of every record they write.
+   - The admin's web page says how many checks are open and offers to read again; `subscriptions org` names the subscriptions in `unchecked` while there are any.
+     Both check the signature of a record themselves before they open it, whatever the hub says.
+   - Not chosen: more kept checks (a changed key still leaves none), stored results (a new statement of trust in the database, see "Decisions of the orchestrator"), and a part of the checks in the request (the request would still make some).
+     The stored verdicts of the access decision ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md)) hold only released further records of the first program, and a changed key voids them as well.
+     A job that polls would only be later than the thread right after the answer, and the worker of the notifications would hold those up behind up to 401 checks.
 
 The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.
-So the switch goes on in no staging or production environment before a change of its own does that.
+Point 7 does that.
+The owner lifted the second condition on 2026-12-26 for the activation of #2800 alone, which came before point 7; `src/agent_hub/features.json` holds the current values of the switch.
+The limit of 100 ms stays in force; until point 7 runs in an environment where the switch is on, the list can still make the missing checks in its request there.
 Test run tr-08a29fa158fa (2026-12-24, commit dac6882a) measured points 5 and 6 with 422 records, three times: the end of a rotation at most 20.1 ms, the list at most 56.1 ms, its first call right after a restart included ([M73](../hub-call-inventory/M73.md)).
 Test run tr-097b6594947e (2026-12-25, commit 05893774) measured them three times also at the largest size, 4 MiB of ciphertext: a part at most 33.2 ms, the end 43.7 ms with its longest statement at 32.9 ms, and the list at most 59.5 ms.
+Test run tr-b34fbc2ef0f8 (2026-12-26, commit fdd9c6c7) measured point 7 with 422 records and no kept check, 60 requests per case: no signature check in any request, where develop made 401, and the list at most 70.7 ms, on develop 98.1 ms on the same machine ([M73](../hub-call-inventory/M73.md)).
 
 ### Built: the transfer, the commands and the web (amendment of 2026-12-25)
 
@@ -718,11 +777,11 @@ The session that runs this task took these decisions under the owner's order; th
   A stored result would be a new statement of trust in the database, with its own rules for every change of a record or a key.
   The results the hub keeps already are bound to the exact bytes and the key, no request of a client writes one, and the hub runs as one process, so making them before it serves closes the window without a new store.
   The start takes longer by the checks: 0.12 to 0.24 s per 1,000 records as measured in [V7](../hub-call-inventory/V7.md), for at most 8,192 records.
-  Two cases still check in the request, as before: records beyond those 8,192, and the first read after an author's signing key changed.
-  With both programs full that is up to 400 checks in one list, which took up to 125.7 ms.
-  Taking them out needs an answer for a record whose check is not made yet, in the contract and in every client that shows a verdict, and a job that makes the check at once; a higher number of kept checks alone would not cover the changed key.
+  Two cases find no kept check: records beyond those 8,192, and the first read after an author's signing key changed.
+  With both programs full that was up to 400 checks in one list, which took up to 125.7 ms.
+  Taking them out of the request needs an answer for a record whose check is not made yet, in the contract and in every client that shows a verdict, and work that makes the check at once; a higher number of kept checks alone would not cover the changed key.
   With the checks kept, the list of 422 records took at most 41.9 ms and with `records=sealed` 59.5 ms (the slowest of test runs tr-08a29fa158fa and tr-097b6594947e), so the ordinary list keeps to 100 ms up to the limits in force.
-  The two cases are the follow-up "the list answers without a signature check in the request": a change of its own and a condition for the switch `org_program_subscriptions` in staging and production ("Built: a limit per program").
+  The two cases are the follow-up "the list answers without a signature check in the request", a condition for the switch `org_program_subscriptions` in staging and production; point 7 of "Built: a limit per program" is that change.
 - **An upload is bounded in bytes; its copy stays in the request that switches the key.**
   The choice of the orchestrator's developer for point 5 of "Built: a limit per program".
   Copying the records after the switch would leave the organization between two keys, with records its members cannot open; that all records switch at once is the rule of the rotation since [ADR-1892](1892-subscriptions-owned-by-an-organization.md).
@@ -797,6 +856,7 @@ The parent's runner starts a child it keeps before any device state lists it, fr
   It also does not stay there for a task whose children otherwise stay with their parent - a test workgroup (ADR-112) or a task that holds a dedicated Mac (ADR-325) - or for a parent whose runner takes no remote child.
 - It goes only to another device that announces the program's runtime and `capacity.move`; that device's runner starts it from its device state entry, which names the program and the model.
 - Without another device that runs the program, and for a task or parent of the first point, the `subagent.request` is denied with `model_not_allowed`; with another device that runs it but none that can take it now (no `capacity.move` or no room) it is denied with `workvm_unavailable`, and such a child never waits without a device.
+  Since the amendment of 2026-12-26 it waits for such a device.
   In either case no child exists; it never runs on the wrong program, and the merge waits for a Review 2 of the preferred model (decision 9).
 - The rule is a deviation from rule E-92 (ADR-1774 section 1 points 2 and 3), recorded as gap (d) of V5 in [ADR-1774 section 5](1774-every-vm-is-self-contained-and-placed-independently.md#5-implementation-gaps-built-state-at-develop-0e570ae); the owner decides it.
   It can be lifted once the registration answer names the child's program under a feature the runner announces and the runner starts the child with it.

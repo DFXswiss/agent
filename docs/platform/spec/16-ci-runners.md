@@ -2011,7 +2011,7 @@ before the hub's link.
 A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
-- `capacity`: `WorkVms.can_start(cpus, kind=ci)` (the cores the check names, §7.2) - ready image and boundary, a free slot, the device's one admission (`agent_runner.admission`, kind `ci`, fewest active first) and the measured disk room (no quota since #1855).
+- `capacity`: `WorkVms.can_start(cpus, kind=ci)` (the cores the check names, §7.2) - ready image and boundary, a free slot account, the device's one admission (`agent_runner.admission`, kind `ci`, fewest active first) and the measured disk room (no quota since #1855).
   The controller acquires a job only while this holds (§6.6: no job without capacity); otherwise the check stays queued at the controller and starts here once `can_start` holds.
   When it does not hold, `capacity` also answers what keeps the VM (`reason`, `area.ROOM_REASONS`: `WorkVms.start_refusal` names `image`, `slot`, the admission's reason `cpu`, `memory`, `disk`, `macos` or `turn`, or `disk` for the disk room); a runner before this answers only `fits`.
   When it does not hold and the controller names the owner, `capacity` asks the hub whether another device of the owner's workgroup has room and answers `elsewhere` (ML-20, §18.1a); the check then runs there.
@@ -2227,6 +2227,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `.agent/ci.json` has `kind` `light` or `heavy` (default `heavy`).
    A pull request that is a draft without the label
    `ci` (compared without case) is not attributed and gets no archive, status or VM.
+   Where the review records decide, a Review 1 record of its head without a merge blocker takes the place of the label, but not for a release rule's head (ADR-889 section 2 point 2).
    A head's light checks are queued
    while its pull request is not a draft or carries the label `ci` (also a release rule's head) and start only once the
    head's Review 1 comment exists (step 5, ADR-902; a release rule's head is not held); setting the label, or
@@ -2463,6 +2464,7 @@ Each head the controller accepts is a run with an ID of its own (`Head.run`, UUI
 Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1, `queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start, end, duration, exit code,
 test counts and the log reference).
 The web shows the runs on the task's tab **CI**; one run alone is `<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the target of every status of the head's checks (`Controller.target`): the aggregate `agent/ci` and each `agent/<name>`, in every setting of `statuses`.
+`CiConfig.link` builds every link from `task_url` and puts the current unique name of the task's organization in place of the configured one (ADR-2813): the area hands it on from `org_names` of the device state with the op `retry` of every tick.
 The status of a definition that does not fit links to the task (the head has no checks), and so does every status once the runner answered `report` with `unknown_op` (an older runner, whose page would stay empty), until the controller restarts.
 The log of an ended check is only its reference `{bytes, kept: "nowhere"}` (step 5): the hub stores no full log (ADR-080, addendum of 2026-12-12), so the page shows the state, the counts and the size of the output and says that the full log is not kept by the hub; a log stored before (`{object_id, ...}`, under the job ID of the check's command) is still shown; there is no live log.
 The final event of a red check also carries `tail`, its masked failure tail of step 5 (ADR-080, clarification of 2026-12-16), which the page shows under the check.
@@ -2484,7 +2486,8 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
 
 1. **Room**: When the controller's device has no room for the check's VM (`capacity` of step 5 names a reason), the controller asks `capacity` again with the head's owner; while the device state names `ci_place` true, the CI area asks the hub (`POST /v1/device/ci-placements/room`) whether an eligible device of the owner's workgroup has room and answers `elsewhere` when one has.
    Eligible are the devices the hub would admit the check's CI VM on (assigned to the workgroup, the pull request's link registered, `agent_hub.capacity.starts._owner`), online, at the minimum runner version, with credit, announcing `ci.placed_check`, whose class offers the cores.
-   Room is a free VM slot and 2 GiB of the VM memory budget per core after the checks placed there whose VM the device's capacity sample cannot show yet (the room the central builds are placed by, §18.8).
+   Room is what the check's VM itself takes: its cores of the free CPU, its RAM of the free RAM and its disk of the free disk ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md), `agent_hub.capacity.single.short`), after the checks placed there whose VM the device's capacity sample cannot show yet.
+   The central builds are placed by the same room (§18.8); no number of free VMs is asked.
    These are every `placed` check and every `running` one claimed after the sample (`store.SAMPLED_SQL`: the device's own measurement time less 60 s, else when the hub stored the capacity), since the target claims a check before its VM exists (step 3) and the sample shows that VM only from the device's next report after the claim.
    The controller's own device is one candidate like every other, ordered by occupancy (ADR-1452).
    Among devices of equal occupancy the order is that of every other placement since ML-22 (ADR-2020 D-2020-15, `agent_hub.scheduler.core.free_ordered`, `core.free_key`): while the switch `placement_free_figure` is on and every device with room has a stored free figure, the freer device first; else, and always while the switch is off, the lower load score first, as before.
@@ -2496,7 +2499,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The check runs on the controller's device only on such an answer of the hub (`gone` with `no_room`, `refused`, `lost` or `unplaced`).
    The ticket is the digest of the check's key and the run nonce of the area's record of the check, made when the check starts and reused only for the repeats of a request whose answer was lost; a re-run of the same key (after `superseded` or `stopped`) gets a new nonce and so a new row, and never adopts the ended placement of an earlier run.
    A request whose answer was lost (the hub not reached, or a server error) is asked again with the same ticket, which the hub answers with the row it made; the check never runs on the controller's device while a placement of it may exist.
-   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`try_audit_lock`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
+   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`occupancy.tried`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
    The runner on that device neither downloads the archive nor keeps a spool of its own; on macOS it only passes the sealed order's link into the VM's start and relays the reports over the connection it already holds (D-2020-14: macOS gets nothing new).
@@ -2519,6 +2522,39 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
 
 The hub stores metadata and ciphertext only (`hub.ci_placement`, at most 16 KiB of order and 32 KiB of result: no code, E-67), counts an open placement in its target's occupancy and keeps every row (E-66).
 The acceptance after the release: `agent_hub.ciplace.store.waited_with_room` over the placements since the release is zero - no check waited more than 60 seconds for a device while one had room (a request not placed 60 seconds after it came counts too); a check that waits on its controller's device waits only while the hub found no device with room.
+
+### 18.1b The VMs of a measuring run (ADR-2852)
+
+A measuring run ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md)) is a list of VMs the hub places itself; no session and no model takes part.
+The VMs belong to a fixed task of the organization, as a scheduled run does (D-12): they run on the platform's runner devices that serve its workgroup, as the central builds do, never on an organization's own device, and are billed to its newest main session, which need not run.
+An administrator names the task and the share of every device's VM memory that stays free (`PUT /v1/orgs/{org}/measuring-setting`); without it no run starts.
+An administrator starts a run by hand; the hub of production also starts one per repository and night with its job `measuring.night` (every 60 s, `agent_hub.measuring.night`), between 02:00 and 05:00 in Europe/Zurich, once it holds the lists of the newest head of develop.
+
+1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
+   Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
+   A VM that gets the whole memory of its device goes only to a device that holds no VM, and at most one such device is taken at a time.
+   A VM that measures endpoints goes only to a device with a load score of at most 50 and without another measuring VM, and no other one joins it there.
+   People's work may still arrive beside it; the VM checks itself for a disturbance and reports a disturbed row as not finished.
+2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
+   The order names the task and session the placement was made for; when the administrator named another task before the start, nothing starts and the job is placed again.
+   Once the VM is there, the device asks the hub for GitHub's download links, which the hub's job `measuring.source` fetches, and the VM downloads the commit itself, as that of a placed check does; it gets no credential (`agent_runner.ci.measuring`).
+   Beside the commit a VM that measures downloads the repositories its entry in `repositories.json` names in `beside`, each into a new directory at the root.
+   It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
+   `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
+   Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
+   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above `over`).
+   A row without such a line has no result, and nothing runs twice.
+   Around every endpoint the program times a fixed piece of work of its own.
+   When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
+3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).
+   A VM it refused costs nothing and waits for another device; one the platform lost keeps its finished rows and is repeated once for the others.
+   A VM whose time limit cut a command is lost with the reason `time_up`: the cut row has no result, and entering that was cut names no change.
+   A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`.
+4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished.
+5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
+   Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
+   A person merges it.
+   A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:

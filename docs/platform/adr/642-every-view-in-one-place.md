@@ -8,6 +8,7 @@ label of its own; the package that changes a statement of this ADR names it in i
 row under the header, which wrapped into two lines (06-web.md §12.1)
 Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md) (§6 below): while the feature `start_net_free` is on, Home shows the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" as well.
 Extended by [ADR-1164](1164-ai-value-overview.md) (pull request #1164): §6 keeps the API value of the AI value overview beside the token costs of the cost monitoring.
+Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the register of operations reads its further pages while scrolling, without "Load more".
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
@@ -147,7 +148,7 @@ other items of the top level, the settings and the security page.
   - View: The usage through DFX access per person
   - Was shown in: "Who used how much" (`/subscriptions/usage`)
   - Now shown in: "Credit and usage" (`/o/:org/billing`)
-  - In its former place: its heading, sentence and the link
+  - In its former place: its heading, sentence and the link (amended 2026-12-26: the sentence stands behind the i symbol of the heading, `subusage.dfx.info`)
 - #: 5
   - View: The charges of a task (total and per session)
   - Was shown in: task tab "Consumption"
@@ -167,6 +168,7 @@ other items of the top level, the settings and the security page.
   - View: The runs and test runs of a session (each with state, exit code, duration, output and log)
   - Was shown in: the session's chat and the panel "Work VM" of the session page
   - Now shown in: the session's chat (`workvm.run`, `test.run` items)
+    Since [ADR-3022](3022-what-the-hub-stops-keeping.md) only test runs and the work VM commands stored before; a new command in a work VM leaves no record of its own, only the session's tool call with its program name.
   - In its former place: removed; the panel keeps the state, size and runtime of the VM
 - #: 9
   - View: The summary of a test run with "Open log"

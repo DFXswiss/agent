@@ -1,20 +1,24 @@
 """Daemon task `workvm` (docs/platform/spec/13-work-vm.md sections 6.4, 7 and 12): reconciliation after a restart (the
-live VMs are taken first; the test runs still `running` end `error`, with the log of a run VM that still runs, which
-goes after its capture; then every VM taken goes, ADR-087 section 5), then every `INTERVAL` seconds (and at once after a
-pool entry was assigned) the boundary guard (every live VM and pool entry goes when the host filter check fails), the
-idle pass of the platform browser sessions (`browser_idle`) and of the work VMs (an idle VM is stopped and gives its
-slot back), the pressure pass (idle work VMs give way while the host's really free memory is below the reserve,
-ADR-364), the slot pass (the slots against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep
-of failed deletions and orphan instances, the warm pool refill, and the removal of the result files of test runs whose
-time passed (ADR-2488). A volume of the slot homes that does not hang at
-its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it does. Every round
-first takes a fresh look at the volume (`volume_pass`, before the retried reconciliations too: mounted back when it was
-unmounted, the alarm while it stays away); every deletion a pass decides because something is absent waits for a fresh
-look and for the volume to have stayed in place since the pass gathered that evidence (`WorkVms.volume_gone`). Every
-pass of this task that stops or deletes VMs is held while the volume is away (`WorkVms.volume_away`): the
-reconciliation of the test runs and of the work VMs, the browser idle pass with its sweep, the idle pass, the pressure
-pass, the slot pass, the sweep and the pool refill - except the boundary guard (`guard_pass`): a host filter that no
-longer holds is a breach of the boundary, and every VM goes at once whatever the volume (an instance whose deletion
+live VMs are taken first; the test runs still `running` go on in their VMs or end `error`, with the log of a run VM that
+still runs, which goes after its capture; then every VM taken that nobody goes on with goes, ADR-087 section 5), then
+every `INTERVAL` seconds (and at once after a
+pool entry was assigned) the boundary guard (every live VM is ended when the host filter check fails; a session's VM
+keeps its disk), the
+idle pass of the platform browser sessions (`browser_idle`), the test runs of sessions that ended (`ended_pass`), the
+idle pass of the work VMs (an idle VM is stopped and gives its slot back), the stopped VMs of suspended sessions that
+hold nothing unsaved (`give_back_pass`: their disk is given back), the pressure pass (idle work VMs give way while the
+host's really free memory is below the reserve, ADR-364), the slot pass (the slots against the instances Lima lists and
+the sessions, ADR-059 addendum 4), the sweep of failed deletions and orphan instances, the space pass (an unused VM goes
+while the disk is short, ADR-2928), the warm pool refill, and the removal of the result files of test runs whose time
+passed (ADR-2488). A volume of the slot homes that does not hang at its mount point is logged at the start
+(`volume_missing`, HOT-25); no work VM is offered until it does. Every round first takes a fresh look at the volume
+(`volume_pass`, before the retried reconciliations too: mounted back when it was unmounted, the alarm while it stays
+away); every deletion a pass decides because something is absent waits for a fresh look and for the volume to have
+stayed in place since the pass gathered that evidence (`WorkVms.volume_gone`). Every pass of this task that stops or
+deletes VMs is held while the volume is away (`WorkVms.volume_away`): the reconciliation of the test runs and of the
+work VMs, the browser idle pass with its sweep, the idle pass, the pass that gives disks back, the pressure pass, the
+space pass, the slot pass, the sweep and the pool refill - except the boundary guard (`guard_pass`): a host filter that
+no longer holds is a breach of the boundary, and every VM ends at once whatever the volume (an instance whose deletion
 counted as done stays on the volume and the sweep deletes it as an orphan once the volume is back). The task ends at
 once on a device without work VMs."""
 
@@ -27,6 +31,7 @@ from typing import Any
 
 from agent_runner.failplace import guarded
 from agent_runner.registry import TaskSpec
+from agent_runner.workvm import proof
 from agent_runner.workvm.service import browsers_of, runs_of, workvms_for
 
 INTERVAL = 60.0
@@ -54,8 +59,8 @@ def _reconciled(workvms: Any) -> bool:
 
 
 async def _reconcile_runs(context: Any, workvms: Any) -> None:
-    """The test runs the old daemon left `running` end `error` (`TestRuns.reconcile`); while the volume of the slot
-    homes is away it answers None and the next round asks again."""
+    """The test runs the old daemon left `running` go on or end `error` (`TestRuns.reconcile`); while the volume of
+    the slot homes is away it answers None and the next round asks again."""
     if await runs_of(context, workvms).reconcile() is not None:
         workvms.runs_reconciled = True
 
@@ -85,10 +90,13 @@ async def run_workvm(context: Any) -> None:
                 workvms.alarm.clear("reconcile")
         await _round(workvms, "guard_pass", workvms.guard_pass())
         await _round(workvms, "browser_idle_pass", browsers.idle_pass())
+        await _round(workvms, "run_sessions_pass", runs_of(context, workvms).ended_pass())
         await _round(workvms, "idle_pass", workvms.idle_pass())
+        await _round(workvms, "give_back_pass", workvms.give_back_pass())
         await _round(workvms, "pressure_pass", workvms.pressure_pass())
         await _round(workvms, "slot_pass", workvms.slot_pass())
         await _round(workvms, "sweep", workvms.sweep())
+        await _round(workvms, "space_pass", workvms.space_pass())
         await _round(workvms, "pool_pass", workvms.pool_pass())
         await _round(workvms, "run_files_pass", runs_of(context, workvms).files_pass())
         with contextlib.suppress(TimeoutError):
@@ -128,8 +136,40 @@ async def run_workvm_disk(context: Any) -> None:
             await asyncio.wait_for(context.stopping.wait(), DISK_INTERVAL)
 
 
+async def run_workvm_placed(context: Any) -> None:
+    """Daemon task `workvm_placed` (ML-18): every `INTERVAL` seconds the sessions' work VMs on other devices are held
+    against what the hub says of their placements (`placed_source.PlacedSource.settle`). A task of its own: a call to
+    another device never delays the passes of this device's own VMs, the boundary guard above all."""
+    workvms = workvms_for(context)
+    if workvms is None or workvms.deps.placed is None:
+        return
+    while not context.stopping.is_set():
+        await _round(workvms, "placed_pass", workvms.deps.placed.settle(workvms))
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), INTERVAL)
+
+
+PROOF_INTERVAL = 5.0
+"""How often `workvm_proof` looks for a request: a release waits for the answer."""
+
+
+async def run_workvm_proof(context: Any) -> None:
+    """Daemon task `workvm_proof`: every `PROOF_INTERVAL` seconds a request of `agent-runner workvm prove` is looked for
+    and answered (`proof.answer`). A task of its own: the start of the proof's work VM never delays the other passes,
+    the boundary guard above all."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    while not context.stopping.is_set():
+        await _round(workvms, "proof_pass", proof.answer(workvms))
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), PROOF_INTERVAL)
+
+
 TASKS = [
     TaskSpec("workvm", run_workvm),
     TaskSpec("workvm_health", run_workvm_health),
     TaskSpec("workvm_disk", run_workvm_disk),
+    TaskSpec("workvm_placed", run_workvm_placed),
+    TaskSpec("workvm_proof", run_workvm_proof),
 ]

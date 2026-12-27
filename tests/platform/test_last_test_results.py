@@ -154,7 +154,7 @@ def test_pytest_names_are_functions_of_the_repository_and_their_parameters(root:
         ("tests/test_old.py::test_fails", ""): Run(AT, "2.000", "4", "fail"),
         ("tests/platform/hub/test_a.py::test_skips", ""): Run(AT, "0.000", "4", ""),
         ("tests/platform/hub/test_a.py::test_torn", ""): Run(AT, "1.000", "4", "fail"),
-        ("tests/platform/hub/test_a.py::test_late", ""): Run(AT, "3.000", "4", "fail"),
+        ("tests/platform/hub/test_a.py::test_late", ""): Run(AT, "4.000", "4", "fail"),
     }
 
 

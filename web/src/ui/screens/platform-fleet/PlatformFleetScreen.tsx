@@ -55,7 +55,8 @@
 // ever read: a task only by its ID (behind its copy control), beside the check names and work images the hub sends.
 //
 // Live (like the monitoring): the overview is read again every `POLL_MS` (the sampling interval of the runners) while
-// a page is visible; values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
+// a page is visible (`useFleet.ts`: an answer the hub is still building is no failure, one it marks outdated is read
+// again soon and shown as not live, `LiveLine.tsx`); values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
 // own cells. The groups and their counts, every share (CPU, memory, disk), the network rates and the summary are the
 // hub's (`core/platform/fleet.ts`).
 import '../../../core/i18n/lazy/monitoring';
@@ -66,7 +67,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { freshness, netRates } from '../../../core/monitoring/overview';
-import { actionErrorCode } from '../../../core/org/batch';
+import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
@@ -83,7 +84,6 @@ import {
   type HardwareTotal,
   type KnownNames,
   orgName,
-  readFleet,
   readRetired,
   type Retired,
   retireDevice,
@@ -102,6 +102,7 @@ import {
   fleetCounts,
   groupNeedsAttention,
   type Hardware,
+  hardwareHint,
   hardwareOf,
   hardwareTotals,
   type HardwareTotals,
@@ -139,6 +140,7 @@ import { CapacityBadge } from '../devices/CapacityBadge';
 import { wholeGib } from '../devices/Capacity';
 import { LoadFigure } from '../devices/LoadFigure';
 import { RunnerBelow } from '../devices/RunnerBelow';
+import { FeaturesDiffer } from '../devices/FeaturesDiffer';
 import { StartFailing } from '../devices/StartFailing';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
@@ -158,9 +160,11 @@ import {
 } from './WorkStarts';
 import { Info } from '../../calm/Info';
 import { PAGE, Page, PageHead } from '../../calm/Page';
+import { LiveLine } from './LiveLine';
+import { POLL_MS, useFleet } from './useFleet';
 
-/** The overview is read again this often while the page is visible (the runners sample every 15 s). */
-export const POLL_MS = 15_000;
+/** The overview is read again this often while the page is visible (`useFleet.ts`). */
+export { POLL_MS };
 
 /** The VMs of one group shown at first – few, so a device whose groups need attention still fits the height of a
  *  calm page (ADR-796) –, added per move, and the most rendered (ADR-086 section 1). */
@@ -173,13 +177,19 @@ const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const FLEET = '/platform/fleet';
 
-/** Verifies the log of one of the admin's orgs and reads its names once (renders nothing). */
+/** Verifies the log of one of the admin's orgs, reads its names once and labels its devices without a label once
+ *  (`device-names.ts`, ADR-3033; a static import of this lazy screen, since the release build admits no unchecked
+ *  `import()`; a failure is tried at the next open) (renders nothing). */
 function NameSource({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
   useEffect(() => {
-    if (!verified) app.tasks.refreshLog(org).catch(() => false);
-    else pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
+    if (!verified) {
+      app.tasks.refreshLog(org).catch(() => false);
+      return;
+    }
+    pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
+    void labelUnnamedDevicesOnce(app.tasks, org);
   }, [app, org, verified]);
   return null;
 }
@@ -194,37 +204,6 @@ function useKnownNames(): { readonly orgs: readonly string[]; readonly names: Kn
   const orgs = useMemo(() => (key === '' ? [] : key.split(' ')), [key]);
   const select = useMemo(() => selectKnownNames(orgs), [orgs]);
   return { orgs, names: useStore(select, app.store) };
-}
-
-interface Loaded {
-  readonly fleet: Fleet | null;
-  readonly code: string | null;
-}
-
-/** The overview, read now and every `POLL_MS` while the page is visible. */
-function useFleet(enabled: boolean): Loaded {
-  const { app } = useAppEnv();
-  const [loaded, setLoaded] = useState<Loaded>({ fleet: null, code: null });
-  useEffect(() => {
-    if (!enabled) return;
-    let alive = true;
-    const load = () => {
-      if (document.visibilityState === 'hidden') return;
-      readFleet(app.client).then(
-        (next) => alive && setLoaded({ fleet: next, code: null }),
-        (failure: unknown) => alive && setLoaded((before) => ({ ...before, code: actionErrorCode(failure) })),
-      );
-    };
-    load();
-    const timer = setInterval(load, POLL_MS);
-    document.addEventListener('visibilitychange', load);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', load);
-    };
-  }, [app, enabled]);
-  return loaded;
 }
 
 /** What every page of the overview reads: the admin right (null while the platform log is not verified yet), the
@@ -267,9 +246,7 @@ function Status({ page }: { readonly page: FleetPage }) {
       {page.orgs.map((org) => (
         <NameSource key={org} org={org} />
       ))}
-      <p className="text-xs text-gray-600" data-testid="platform-fleet.live">
-        {t('platform-fleet.live', { seconds: String(POLL_MS / 1000) })}
-      </p>
+      <LiveLine fleet={fleet} />
       {code !== null && (
         <div
           role="alert"
@@ -461,6 +438,8 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
       <RunnerOutdated device={device} />
       {/* rule E-78 point 6: its starts keep failing, the hub places no new session there - the device card's badge */}
       <StartFailing failures={device.start_failures} testId="platform-fleet.device.start-failing" />
+      {/* rule E-78: runner devices are interchangeable, the hub names the features by which this one differs */}
+      <FeaturesDiffer difference={device.feature_difference} testId="platform-fleet.device.features-differ" />
       {device.state !== 'active' && (
         <StateLabel
           label={t(
@@ -513,9 +492,9 @@ function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
 function HostSource() {
   const { t } = useI18n();
   return (
-    <p className="text-sm text-gray-700" data-testid="platform-fleet.devices.source">
+    <Info topic={t('platform-fleet.devices')} testId="platform-fleet.devices.info">
       {t('platform-fleet.devices.source')}
-    </p>
+    </Info>
   );
 }
 
@@ -562,8 +541,9 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
         shown.number === null
           ? base
           : t('platform-fleet.device.name-number', { name: base, number: units.number(shown.number) });
-      const hardware = hardwareOf(device.name_hint);
-      const hint = device.name_hint?.trim() ?? '';
+      // a hardware name that is only the host name (ADR-3033) is no hardware: the name stands once
+      const hardware = hardwareOf(hardwareHint(device));
+      const hint = hardwareHint(device)?.trim() ?? '';
       const rawHardware = hardware === null && hint !== '' && shown.source !== 'hint' ? hint : null;
       return { device, name, shown, hardware, rawHardware, totals: hardwareTotals(device) };
     });
@@ -1268,7 +1248,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             label={t('platform-fleet.figure.vms')}
             value={counts.vms}
             hint={hints(
-              t('platform-fleet.figure.vms.hint'),
               // FLEET-ASSIGNMENT: the ready warm pool VMs of the online devices with a fresh report
               fleet.hardware_total?.pool_ready == null
                 ? null
@@ -1312,7 +1291,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
           hub's total is the tile "Devices". The filters stand in the card of the table they filter, below its head (a
           card of their own above it made the page higher than ADR-796 C2 allows) */}
-      <Card title={t('platform-fleet.devices')} testId="platform-fleet.devices.section">
+      <Card title={t('platform-fleet.devices')} info={<HostSource />} testId="platform-fleet.devices.section">
         <div className="flex min-w-0 flex-wrap items-end gap-4 px-4 pb-4" data-testid="platform-fleet.filters">
           <label htmlFor={ids.search} className={`${FIELD_LABEL} basis-80 grow-[2]`}>
             {t('platform-fleet.filter.search')}
@@ -1416,9 +1395,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               {t('platform-fleet.filter.reset')}
             </button>
           )}
-        </div>
-        <div className="px-4 pb-2">
-          <HostSource />
         </div>
         <ResponsiveTable
           label={t('platform-fleet.devices')}
@@ -1745,6 +1721,7 @@ export function PlatformFleetAllScreen() {
   return (
     <FullListPage<DeviceItem>
       title={t('platform-fleet.all.title')}
+      info={<HostSource />}
       back={{ to: FLEET, label: t('platform-fleet.title') }}
       listId="platform.fleet"
       items={items}
@@ -1761,7 +1738,6 @@ export function PlatformFleetAllScreen() {
         <>
           <Status page={page} />
           {fleet !== null && <Truncated fleet={fleet} />}
-          {fleet !== null && <HostSource />}
         </>
       }
       empty={
@@ -1819,6 +1795,7 @@ export function PlatformFleetWorkStartsScreen() {
   return (
     <FullListPage<WorkStartsRow>
       title={t('platform-fleet.work-starts.title')}
+      info={<WorkStartsSource />}
       back={{ to: FLEET, label: t('platform-fleet.title') }}
       listId="platform.fleet.work-starts"
       items={rows}
@@ -1833,7 +1810,6 @@ export function PlatformFleetWorkStartsScreen() {
         <>
           <Status page={page} />
           {fleet !== null && <Truncated fleet={fleet} />}
-          {fleet !== null && <WorkStartsSource />}
           {fleet !== null && <Unreported view={view} />}
         </>
       }
@@ -2081,6 +2057,7 @@ function Group(props: {
             size={VM_FIRST}
             page={VM_PAGE}
             maxRows={VM_MAX_ROWS}
+            byHand
             testId={`platform-fleet.vms.${entry.group}`}
             className="flex min-w-0 flex-col divide-y divide-gray-100"
             rowClassName="min-w-0 py-2"
@@ -2339,11 +2316,13 @@ function DeviceDetail({
           heading={2}
           attention={deviceNeedsAttention(device)}
           lockId={deviceSection(device.device_id, 'values')}
+          aside={
+            <Info topic={t('platform-fleet.device.values')} testId="platform-fleet.device.values.info">
+              {t('platform-fleet.host.note')}
+            </Info>
+          }
           testId="platform-fleet.device.values"
         >
-          <p className="text-sm text-gray-700" data-testid="platform-fleet.device.host-note">
-            {t('platform-fleet.host.note')}
-          </p>
           <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
             <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
               <ActiveWork device={device} />
@@ -2351,10 +2330,11 @@ function DeviceDetail({
             <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
               <VmTotal device={device} groups={false} />
             </Metric>
-            {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
-            {shown.source === 'label' && device.name_hint !== undefined && (
+            {/* the hardware name the runner proposed, beside a label or a host name: alone it is the page's title, and
+                one that is only the host name is no hardware (`hardwareHint`) */}
+            {shown.source !== 'hint' && hardwareHint(device) !== undefined && (
               <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
-                {device.name_hint}
+                {hardwareHint(device)}
               </Metric>
             )}
             {/* the whole label where the title shows it without the hardware it also writes (`shortLabel`) */}

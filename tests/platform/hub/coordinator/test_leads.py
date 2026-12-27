@@ -3,7 +3,7 @@ every pull request"; `agent_hub.coordinator.enrol`, `agent_hub.coordinator.store
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -13,9 +13,10 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.autofix import store as autofix
-from agent_hub.coordinator import enrol, machine, store
+from agent_hub.coordinator import enrol, light, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.pulls import handoff
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -24,6 +25,8 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _another,
     _checks,
     _driver,
+    _ended,
+    _helper,
     _jobs,
     _now,
     _off,
@@ -35,6 +38,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _set,
     _state,
     _sweep,
+    _turn,
 )
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -113,6 +117,23 @@ def test_only_an_open_pull_request_of_an_open_task_in_a_core_repository_is_led(o
     assert _modes(ops, task) == []
 
 
+def test_a_running_review_of_a_release_is_never_led(ops: Ops) -> None:
+    """The driver of the mode writes prompts, and nobody puts words into a running review; once it has ended its task is
+    one like every other."""
+    task, _session_id = ops.session()
+    repo = _pull(ops, task)
+    ops.desk.execute(
+        "INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha, head_sha,"
+        " from_sha, person_id, state, created_at, updated_at)"
+        " VALUES (%s, %s, %s, %s, 7, 'release_review', 'main', %s, %s, %s, %s, 'running', now(), now())",
+        *(task, ops.desk.org, ops.desk.wg, repo, "e" * 40, "f" * 40, "e" * 40, ops.scene.writer.id),
+    )
+    assert _enrol(ops) == 0
+    assert _modes(ops, task) == []
+    ops.desk.execute("UPDATE hub.release_review_run SET state = 'ended', reason = 'session_idle'")
+    assert _enrol(ops) == 1
+
+
 def test_a_task_another_transaction_holds_is_left_for_the_next_pass(ops: Ops) -> None:
     task, _session_id = ops.session()
     _pull(ops, task)
@@ -135,6 +156,187 @@ def test_a_conflict_goes_ahead_of_the_task_s_other_work(ops: Ops) -> None:
     assert (newest["order"], newest["wait_reason"]) == (None, "other_job")
     [older] = newest["others"].values()
     assert older["order"]["kind"] == "conflict"
+
+
+def _wrote(ops: Ops, task: str, session: str, repo: str, *, number: int, at: datetime) -> None:
+    """The session pushed to the pull request at `at`: the row a device's `github.push` writes."""
+    operation = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', %s)",
+        *(operation, ops.desk.org, repo, number, task, session, operation, at),
+    )
+
+
+def _test_run(ops: Ops, session: str, at: datetime) -> None:
+    """A test run of the session, started at `at`, that has not ended."""
+    ops.desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'test.run', 'executing', %s"
+        " FROM hub.session WHERE id = %s",
+        *(str(uuid7()), at, session),
+    )
+
+
+def _two_pulls(ops: Ops, now: datetime) -> tuple[str, str]:
+    """A task whose session pushed the older pull request `NUMBER`, then the newest one: `(task, session)`."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _another(ops, task, repo, NUMBER + 1, "d" * 40)
+    _wrote(ops, task, session, repo, number=NUMBER, at=now - timedelta(minutes=20))
+    _wrote(ops, task, session, repo, number=NUMBER + 1, at=now - timedelta(minutes=10))
+    _session(ops, session, "idle")
+    return task, session
+
+
+def test_a_test_run_of_one_pull_request_holds_no_review_of_another(ops: Ops) -> None:
+    """The owner's order of 2026-12-26 (#2798, app#2427 and wallet-api#285 waited behind test runs of other pull
+    requests of their task): the pull request the run belongs to waits, the other one gets its quick checks and then
+    its Review 1 while the run goes on. Red on the old state: both waited `work_running`."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _test_run(ops, session, now - timedelta(minutes=5))
+    _sweep(ops, now)
+    newest = _driver(ops, task)
+    assert (newest["number"], newest["order"], newest["wait_reason"]) == (NUMBER + 1, None, "work_running")
+    [older] = newest["others"].values()
+    assert (older["number"], older["order"]["kind"]) == (NUMBER, "quick_checks")
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=1))
+    newest = _driver(ops, task)
+    assert (newest["order"], newest["wait_reason"]) == (None, "work_running")
+    [older] = newest["others"].values()
+    assert older["order"]["kind"] == "review_1"
+
+
+def test_a_test_run_of_the_quick_checks_still_holds_review_1(ops: Ops) -> None:
+    """The run started after the job of the older pull request was delivered, so it belongs to that one, although the
+    session pushed the other one last."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    ops.desk.execute("UPDATE hub.core_pull SET labels = ARRAY['waits-for:someone'] WHERE number = %s", NUMBER + 1)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _test_run(ops, session, now + timedelta(minutes=1))
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=2))
+    [older] = _driver(ops, task)["others"].values()
+    assert (older["order"]["kind"], older["wait_reason"]) == ("quick_checks", "quick_running")
+
+
+@pytest.mark.parametrize("profile", ["development", "review"])
+def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: Ops, profile: str) -> None:
+    """DFXswiss/agent#2666 and #2757 on 2026-12-26: a development subagent for a change of its own held every pull
+    request of the task (`work_running`, then `review_running`), and so did its test run. It holds none before its first
+    push and then only the pull request it wrote; a review whose pull request the hub cannot tell holds each one."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    helper = _helper(ops, session, now - timedelta(minutes=1), profile=profile)
+    ops.desk.execute(
+        "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
+        *(session, helper),
+    )
+    _test_run(ops, helper, now)
+    _sweep(ops, now)
+    newest = _driver(ops, task)
+    if profile == "review":
+        assert (newest["order"], newest["wait_reason"]) == (None, "work_running")
+        return
+    assert (newest["number"], newest["order"]["kind"]) == (NUMBER + 1, "quick_checks")
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=1))
+    assert _driver(ops, task)["order"]["kind"] == "review_1"  # red on the old state: `review_running`
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), now + timedelta(minutes=1))
+        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work()
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    _wrote(ops, task, helper, repo, number=NUMBER, at=now + timedelta(minutes=2))
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), now + timedelta(minutes=3))
+    wrote = store.work_on(found, store.key_of(REPO, NUMBER))
+    assert (wrote.helping, wrote.busy_since) == (True, None)  # it writes the head and reviews nothing
+    assert not store.work_on(found, store.key_of(REPO, NUMBER + 1)).helping
+
+
+def test_a_helper_of_another_pull_request_delays_no_second_start_of_a_review(ops: Ops) -> None:
+    """Review 2 of #2867: the quiet time of a review run counts the changes on its own pull request alone. Red on the
+    old state: the newest change of the task held the run."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    reviewer = _helper(ops, session, now - timedelta(minutes=1))
+    writer = _helper(ops, session, now - timedelta(minutes=1), profile="development")
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    _wrote(ops, task, reviewer, repo, number=NUMBER + 1, at=now)
+    _wrote(ops, task, writer, repo, number=NUMBER, at=now)
+    _ended(ops, reviewer, "idle", now + timedelta(minutes=1))
+    _ended(ops, writer, "idle", now + timedelta(minutes=9))
+    with transaction(ops.hub.pool) as connection:
+        main = store.newest_main(connection, UUID(task))
+        found = store.working_of(connection, UUID(task), now + timedelta(minutes=10))
+    assert main is not None
+    moved = (*main[:3], now + timedelta(minutes=5))
+    newest, older = (store.work_on(found, store.key_of(REPO, number), moved) for number in (NUMBER + 1, NUMBER))
+    assert newest.quiet_since == now + timedelta(minutes=5)  # the main session pushed this one last
+    assert older.quiet_since == now + timedelta(minutes=9)
+    late = (*main[:3], now + timedelta(minutes=12))
+    assert store.work_on(found, store.key_of(REPO, NUMBER), late).quiet_since == now + timedelta(minutes=9)
+
+
+def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
+    now = datetime(2026, 12, 26, 12, tzinfo=UTC)
+    main, writer, reviewer, fresh = UUID(int=1), UUID(int=2), UUID(int=3), UUID(int=4)
+
+    def at(minute: int) -> datetime:
+        return now + timedelta(minutes=minute)
+
+    subagents = {
+        writer: store.Subagent(at(1), runs=True, reviews=False),
+        reviewer: store.Subagent(at(8), runs=True, reviews=True),
+        fresh: store.Subagent(at(8), runs=True, reviews=False),
+    }
+    touches = [
+        store.Touch(main, "o/r#1", at(1)),
+        store.Touch(writer, "o/r#2", at(2)),
+        store.Touch(main, "o/r#3", at(5)),
+    ]
+    written = store.Touches(touches, subagents)
+    assert written.on(main, at(4)) == "o/r#1"
+    assert written.on(main, at(6)) == "o/r#3"
+    assert written.on(writer, None) == "o/r#2"
+    assert written.on(main, at(0)) is None
+    assert written.on(reviewer, None) is None  # it wrote nothing: the hub cannot tell
+    assert written.on(fresh, None) == store.ELSEWHERE  # no review and no push: no head of the task
+    jobs = [store.Touch(main, "o/r#1", at(7), job=True), store.Touch(main, "o/r#3", at(9), job=True)]
+    given = store.Touches([*touches, *jobs], subagents)
+    assert given.on(main, at(8)) == "o/r#1"
+    assert given.on(reviewer, None) == "o/r#1"  # the job it was started for, not a later one
+    assert given.on(fresh, None) == store.ELSEWHERE
+    # a review job that names no profile: the subagent started for it is its review, a writer of a head never is
+    plain = store.Touch(main, "o/r#1", at(7), job=True, plain=True)
+    asked = store.Touches([*touches, plain], subagents)
+    assert (asked.on(fresh, None), asked.reviews(fresh)) == ("o/r#1", True)
+    assert not asked.reviews(writer)
+
+
+def test_a_push_that_runs_names_no_pull_request(ops: Ops) -> None:
+    """A hint of Review 2 of #2867: it is not the work of the pull request the session turned to before."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _test_run(ops, session, now)
+
+    def operating() -> list[bool]:
+        with transaction(ops.hub.pool) as connection:
+            found = store.working_of(connection, UUID(task), now)
+        return [store.work_on(found, store.key_of(REPO, number)).operating for number in (NUMBER, NUMBER + 1)]
+
+    assert operating() == [False, True]
+    ops.desk.execute("UPDATE hub.operation SET type = 'github.push' WHERE state = 'executing'")
+    assert operating() == [True, True]
 
 
 def test_the_hub_leads_a_pull_request_once_its_machine_drives_it(ops: Ops) -> None:
@@ -332,3 +534,159 @@ def test_two_tasks_never_drive_the_same_pull_request(ops: Ops, responsible: int 
     _off(ops, driving)
     _sweep(ops, _now(ops))
     assert _state(ops, idle).order is not None
+
+
+def test_a_start_that_is_late_is_logged_audited_and_named_once(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
+    """The addendum "A review needs no fresh read" of ADR-1417: no run of the light checks after a clean Review 1."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _checks(ops, repo, "none", built=now, light_missing=True)
+    _sweep(ops, now)
+    assert _state(ops, task).late is None
+    after = now + machine.LATE_AFTER + timedelta(minutes=1)
+    _checks(ops, repo, "none", built=after, light_missing=True)
+    caplog.clear()
+    _sweep(ops, after)
+    _sweep(ops, after + timedelta(minutes=1))
+    assert _state(ops, task).late == "light_missing"
+    rows = [row[3]["reason"] for row in audit_rows(ops.desk, "task.mode_driver") if "reason" in row[3]]
+    assert rows.count("light_late") == 1
+    assert [record.message for record in caplog.records if "light_late" in record.message] == [
+        f"coordinator task={task} pull={REPO}#{NUMBER} light_late cause=light_missing"
+    ]
+
+
+BOTH = ["platform-pr-check", "platform-static"]
+FILES = [f".github/workflows/{name}.yml" for name in BOTH]
+
+
+@pytest.mark.parametrize(
+    ("repo", "delivered", "kept", "built", "absent"),
+    [
+        # the platform runs the checks: the aggregate status of its controller, whatever other status lies on the head
+        ("DFXswiss/backend", {}, None, None, True),
+        ("DFXswiss/backend", {"statuses": ["agent/migrations", "agent/hub"]}, None, None, True),
+        ("DFXswiss/backend", {"workflows": ["agent/ci"]}, None, None, True),
+        ("DFXswiss/backend", {"statuses": ["agent/hub", "agent/ci"]}, None, None, False),
+        # GitHub runs them: the usable facts of the head
+        (REPO, {}, {"light_missing": True}, None, True),
+        ("DFXswiss/agent", {"workflows": BOTH}, {"light_missing": True}, None, True),
+        (REPO, {}, {"light_missing": False}, None, False),
+        # without usable facts, as while the reader is throttled: every light workflow by its name or its file
+        ("DFXswiss/agent", {"workflows": ["another workflow"]}, None, {"fork": False}, True),
+        ("DFXswiss/agent", {"workflows": BOTH}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": BOTH[:1]}, None, {"fork": False}, True),
+        ("DFXswiss/agent", {"statuses": BOTH}, None, {"fork": False}, True),
+        ("DFXswiss/agent", {"files": FILES}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": BOTH[:1], "files": FILES[1:]}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"files": [".github/workflows/other.yml"]}, None, {"fork": False}, True),
+        # a run whose workflow nobody named yet: not known, whatever other run the mirror names
+        ("DFXswiss/agent", {"workflows": [""]}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": [""], "files": [".github/workflows/other.yml"]}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {}, {"light_missing": False, "light_unread": True}, None, True),
+        ("DFXswiss/agent", {"workflows": BOTH}, {"light_missing": True, "light_unread": True}, None, False),
+        (REPO, {}, None, {"fork": False}, False),
+        # the hub starts none for a fork, a draft a person holds, or while it does not know
+        ("DFXswiss/agent", {}, None, None, False),
+        ("DFXswiss/agent", {}, None, {"fork": True}, False),
+        (REPO, {}, {"light_missing": True, "fork": True}, None, False),
+        (REPO, {}, {"light_missing": True, "draft_hold": "held"}, None, False),
+    ],
+)
+def test_the_light_checks_are_absent_only_where_the_hub_knows_it(
+    repo: str,
+    delivered: dict[str, list[str]],
+    kept: dict[str, Any] | None,
+    built: dict[str, Any] | None,
+    absent: bool,
+) -> None:
+    assert store.light_absent(repo, store.Delivered(**delivered), kept, built or kept) is absent
+
+
+def test_a_late_light_check_is_found_while_the_reader_is_throttled(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The facts grow old while the reader is throttled. A delivered status does not hide the late start; a delivered
+    run ends it while its workflow has no name, and the mirror's workflow run of its check suite tells which one it is,
+    also when the two arrive out of order."""
+    monkeypatch.setattr(light, "LIGHT", {REPO: ("platform-static.yml",)})
+    monkeypatch.setattr(light, "RUNS", {REPO: ("platform-static",)})
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _checks(ops, repo, "none", built=now, light_missing=True)
+    _sweep(ops, now)
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = %s,"
+        " github_id = 7 WHERE id = %s",
+        now + timedelta(hours=1),
+        repo,
+    )
+    target = handoff.Repo(UUID(str(repo)), UUID(str(ops.desk.org)), None, frozenset())
+
+    owner = REPO.split("/")[0]
+
+    def deliver(name: str, run: int | None = None, app: str = "github-actions") -> None:
+        """A status, or the check run `run` of the check suite of the same number, which the mirror takes as well."""
+        kind = "status" if run is None else "check_run"
+        check = handoff.Check(kind, HEAD, name, "queued", None, run or 1, None, None, now, run)
+        with transaction(ops.hub.pool) as connection:
+            assert handoff.write_check(connection, target, check, now)
+        if run is not None:
+            ops.desk.execute(
+                "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_slug, status,"
+                " fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, %s, %s, %s, 'queued',"
+                " sha256('f'), 1, now(), now(), 'delivery', %s)",
+                run,
+                HEAD,
+                name,
+                run,
+                app,
+                owner,
+            )
+
+    def mirrored(suite: int, file: str) -> None:
+        ops.desk.execute(
+            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
+            " status, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, 1, %s, %s,"
+            " 'queued', '{}', sha256('f'), 1, now(), now(), 'delivery', %s)",
+            suite,
+            HEAD,
+            f".github/workflows/{file}",
+            suite,
+            owner,
+        )
+
+    after = now + machine.LATE_AFTER + timedelta(minutes=1)
+
+    def late(minutes: int) -> str | None:
+        _sweep(ops, after + timedelta(minutes=minutes))
+        found: str | None = _state(ops, task).late
+        return found
+
+    deliver("agent/hub")
+    assert late(0) == "light_missing"
+    deliver("cancel", 5)
+    assert ops.desk.rows("SELECT workflow FROM hub.core_check WHERE kind = 'check_run'") == [("",)]
+    assert late(1) is None
+    mirrored(5, "other.yml")  # the run was another workflow's
+    assert late(2) == "light_missing"
+    deliver("scan", 6, app="another-app")  # has no workflow, so it hides nothing
+    assert late(3) == "light_missing"
+    deliver("static", 7)  # its workflow run comes later: not known, although the mirror names the other run
+    assert late(4) is None
+    mirrored(7, "platform-static.yml")
+    assert late(5) is None
+
+
+def test_a_review_1_newer_than_a_person_s_hold_ends_it_for_a_late_start() -> None:
+    kept = {"light_missing": True, "draft_hold": "held", "draft_held_at": "2026-12-26T20:00:00Z"}
+    held_at = datetime(2026, 12, 26, 20, tzinfo=UTC)
+    none = store.Delivered()
+    assert store.light_absent(REPO, none, kept, kept, held_at + timedelta(minutes=1)) is True
+    assert store.light_absent(REPO, none, kept, kept, held_at - timedelta(minutes=1)) is False
+    unavailable = {**kept, "draft_hold": "unavailable"}
+    assert store.light_absent(REPO, none, unavailable, unavailable, held_at) is False

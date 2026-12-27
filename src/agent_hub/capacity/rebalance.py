@@ -5,10 +5,13 @@
   sessions of the open tasks on every short device (`room.is_short`) in turn - never asked first, then asked longest
   ago, then longest unused (the hub time of their newest transition; `candidates`) -, and asks at most
   `REBALANCE_PER_ROUND` of them per device and round (`consider`; the marks requested for the device within the last
-  `INTERVAL_SECONDS` are counted under the audit lock, so the bound holds across hub processes, `requested_lately`):
+  `INTERVAL_SECONDS` are counted under the placement lock, so the bound holds across hub processes,
+  `requested_lately`):
   - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
     `task.moved_at`; never after `busy` or a timeout; a task with `move_after_turn` does not wait for it), is bound to
-    its device or is busy (`marks.bound_to_device`, `marks.busy`);
+    its device or is busy (`marks.bound_to_device`, `marks.busy`); one that answered `busy` is asked again
+    `marks.BUSY_WAIT` after that answer at the earliest (a task with `move_after_turn` at once; `marks.RESTS_SQL`, read
+    again under the locks);
   - a `working` one whose task has a work start that had waited longer than `room.SLOW_QUEUE_SECONDS` in
     the device's queue when it was sampled (`room.waiting_work`),
     with a cut (section 6) when the bound holds (`marks.cut_prompt`) - the cut does not wait for the cooldown -;
@@ -45,7 +48,8 @@
   (`room.for_moves`); a device without it is never asked to release by this module, as before.
 - **No wait for the audit lock** (ADR-1191, rule E-87; ML-14 of ADR-2020): every step of the job takes the global
   audit lock only with a try that answers at once (`audit.chain.try_audit_lock`) - `_locked` (the releases of
-  ADR-631, ADR-953 and the balancing moves), `marks.expire`, the clearing of a stale flag (`stuck.clear_stale`) and the
+  ADR-631, ADR-953 and the balancing moves; it books, so it tries the placement lock after it, `occupancy.tried`),
+  `marks.expire`, the clearing of a stale flag (`stuck.clear_stale`) and the
   once-per-cooldown read of `stuck.record` - and every task and session row `SKIP LOCKED` after it. Every audited write
   of the hub holds that lock until its commit, so a waiting take lasted as long as the slowest holder (150 ms to 2.1 s
   in production on 2026-12-22). While another transaction holds it, the step is rolled back (`AuditHeld`) and tried
@@ -63,10 +67,10 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import try_audit_lock
 from agent_hub.capacity import marks, room
 from agent_hub.capacity.steps import Steps
 from agent_hub.db.pool import transaction
+from agent_hub.scheduler import occupancy
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import ROW_LOCK, TaskRow
 
@@ -93,34 +97,37 @@ def cooling(moved_at: datetime | None, now: datetime) -> bool:
     return moved_at is not None and moved_at > now - marks.MOVE_COOLDOWN
 
 
-def candidates(connection: Connection, device_id: str) -> list[tuple[UUID, UUID]]:
+def candidates(connection: Connection, device_id: str, now: datetime) -> list[tuple[UUID, UUID]]:
     """`(task, session)` of the newest main sessions of the open tasks on the device that are between their turns or
     working, without an open mark, in turn: never asked first, then asked longest ago (`release_requested_at`), then
     longest unused. A session that answered `busy` or did not answer keeps its request time, so it goes to the end of
     the order and the round asks the device's other sessions first (no session that keeps answering `busy` takes the
-    round's releases every time)."""
+    round's releases every time). Between its turns a session that answered `busy` within `marks.BUSY_WAIT` is left out,
+    unless its task waits for its move after a turn (`move_after_turn`)."""
     return [
         (UUID(str(row[0])), UUID(str(row[1])))
         for row in connection.execute(
             "SELECT s.task_id, s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.device_id = %s"
             f" AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'working') AND t.state <> 'closed' AND {_NEWEST}"
-            f" AND NOT {marks.OPEN_SQL} ORDER BY s.release_requested_at ASC NULLS FIRST,"
+            f" AND NOT {marks.OPEN_SQL} AND NOT (s.state <> 'working' AND t.move_after_turn IS NULL"
+            f" AND {marks.RESTS_SQL})"
+            " ORDER BY s.release_requested_at ASC NULLS FIRST,"
             " (SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id), s.id",
-            (device_id,),
+            (device_id, now - marks.BUSY_WAIT),
         ).fetchall()
     ]
 
 
 def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], now: datetime) -> str | None:
     """Under the audit lock: the state of the main session when the task and the session are free (`SKIP LOCKED`),
-    the task is open, the session still runs on the device without a mark, the task is not bound to its device, and -
-    between turns - it did not move within the cooldown, unless it waits for its move after a turn (`move_after_turn`:
+    the task is open, the session still runs on the device without a mark, and - between turns - it did
+    not move within the cooldown, unless it waits for its move after a turn (`move_after_turn`:
     the end of that turn asks without the cooldown, and so does the round that finds it between turns - but not a flag
     the queue rule of ADR-953 set, `marks.QUEUE_FLAG_SQL`: its own after-turn path moves it); None otherwise. The audit
     lock is taken without waiting: `AuditHeld` while another transaction holds it (module docstring, "No wait for the
     audit lock")."""
     task_id, session_id = pair
-    try_audit_lock(connection)
+    occupancy.tried(connection)
     task = connection.execute(_TASK + f" {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()
     session = connection.execute(
         f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn, {marks.QUEUE_FLAG_SQL}"
@@ -130,9 +137,20 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     if task is None or session is None or task[4] == "closed" or str(session[1]) != device.device_id or session[2]:
         return None
     cools = (session[4] is None or bool(session[5])) and cooling(session[3], now)
-    if (session[0] in WAITING and cools) or marks.bound_to_device(connection, task_id, session_id) is not None:
+    if session[0] in WAITING and cools:
         return None
     return str(session[0])
+
+
+def _rests(connection: Connection, session_id: UUID, now: datetime) -> bool:
+    """Under the locks: the session answered `busy` within `marks.BUSY_WAIT` and its task does not wait for its move
+    after a turn - the rule of `candidates` again, for an answer that arrived after the round listed it."""
+    row = connection.execute(
+        f"SELECT t.move_after_turn IS NULL AND {marks.RESTS_SQL} FROM hub.session s"
+        " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
+        (now - marks.BUSY_WAIT, session_id),
+    ).fetchone()
+    return bool(cast(tuple[bool], row)[0])
 
 
 def _cut(
@@ -172,8 +190,9 @@ def refused_cut(connection: Connection, task_id: UUID | str, session_id: UUID | 
 
 def requested_lately(connection: Connection, device_id: str, now: datetime) -> int:
     """The release marks requested for main sessions on the device within the last `INTERVAL_SECONDS`, by any hub
-    process and on any path (read under the audit lock, which every writer of a mark holds): `REBALANCE_PER_ROUND`
-    counts per short device and round across hub processes, not per process."""
+    process and on any path: `REBALANCE_PER_ROUND` counts per short device and round across hub processes, not per
+    process. Read under the placement lock (`agent_hub.scheduler.occupancy`), which every writer of a mark holds: the
+    judgement of a work start alone, every other one after the audit lock."""
     row = connection.execute(
         "SELECT count(*) FROM hub.session WHERE device_id = %s AND release_requested_at > %s",
         (device_id, now - timedelta(seconds=INTERVAL_SECONDS)),
@@ -201,11 +220,14 @@ def consider(
     if state is not None and requested_lately(connection, device.device_id, now) >= REBALANCE_PER_ROUND:
         return False
     prompt = None
+    if state == "working" and marks.bound_to_device(connection, task_id, session_id) is not None:
+        return False
     if state == "working":
         prompt = _cut(connection, device, pair, now, queued=queued)
         due = prompt is not None
     else:
-        due = state in WAITING and marks.busy(connection, task_id) is None
+        rests = not queued and state in WAITING and _rests(connection, session_id, now)
+        due = state in WAITING and not rests and _movable(connection, task_id, session_id)
     target = room.pick(connection, chosen, now) if due else None
     if target is None:
         return False
@@ -275,7 +297,7 @@ def run(context: Any) -> int:
     with transaction(context.pool) as connection:
         now = context.clock()
         short = [item for item in room.devices(connection, now, online).values() if room.is_short(item)]
-        listed = {item.device_id: candidates(connection, item.device_id) for item in short}
+        listed = {item.device_id: candidates(connection, item.device_id, now) for item in short}
     asked = _ask_short(context, steps, short, listed)
     # ADR-1452: then the balancing moves of idle work, after every move for room (`agent_hub.capacity.balance`)
     from agent_hub.capacity import balance  # noqa: PLC0415 - balance builds on this module's locks and checks
@@ -313,8 +335,11 @@ def prepare(connection: Connection, config: Any, task_id: UUID, now: datetime) -
 
 
 def _movable(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
-    """Neither bound to its device nor busy (`marks.bound_to_device`, `marks.busy`)."""
-    return marks.bound_to_device(connection, task_id, session_id) is None and marks.busy(connection, task_id) is None
+    """Neither busy nor bound to its device (`marks.busy`, `marks.bound_to_device`), read in this order: the judgement
+    of a work start asks without the audit lock, so an operation may end between the two statements. A `mac.request`
+    in progress is busy and a succeeded one binds, so the later read finds what ended after the first one; the other
+    way round both would miss it."""
+    return marks.busy(connection, task_id) is None and marks.bound_to_device(connection, task_id, session_id) is None
 
 
 def on_prompt(connection: Connection, early: Early | None, task: TaskRow, session: Any, *, effects: Effects) -> bool:

@@ -23,6 +23,9 @@ from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows
 
 PER_VM_ONE = {**CAPACITY, "sessions_per_vm": 1}
+NO_FREE_RAM = {**CAPACITY, "memory_measured_free_mib": 0, "memory_free_mib": 0}
+"""A device that is full by the rule of ADR-2928 (point 2): its measured free RAM holds no new session VM (8192 MiB on
+the M6 of the scene, `full(memory …)`). No count of free slots or pool VMs makes a device full (point 5)."""
 DERIVED = Path(__file__).parents[4] / "contracts/fixtures/api/workgroup-get.response/valid/derived.json"
 
 
@@ -109,8 +112,7 @@ def test_only_a_platform_operator_chooses_a_device(desk: Desk, fleet: Fleet) -> 
     for device in (desk.scene.device, desk.scene.other_device):
         desk.online(device, {**CAPACITY, "vm_slots_free": 16, "pool_ready": 4})
     response = create(desk, {"device_id": other})
-    assert response.status_code == 200, response.text
-    body = response.json()
+    body = desk.placed(response)
     assert body["task"]["placement"] == {"device_id": other, "vm_id": None}
     assert body["session"]["device_id"] == other
     # rule E-66: the placement (sessions/lifecycle.place) replaced the session's unplaced state; kept in row_history
@@ -167,7 +169,7 @@ def test_a_start_of_a_task_prefers_the_device_that_keeps_its_parked_orchestrator
 def test_a_chosen_vm_is_checked_and_named(operator: Desk) -> None:
     desk = operator
     vm = desk.vm(desk.scene.other_device, "running")
-    body = create(desk, {"device_id": desk.scene.other_device.id, "vm_id": vm}).json()
+    body = desk.placed(create(desk, {"device_id": desk.scene.other_device.id, "vm_id": vm}))
     assert body["task"]["placement"]["vm_id"] == vm
     assert body["session"]["device_id"] == desk.scene.other_device.id
 
@@ -224,7 +226,7 @@ def test_a_workgroup_has_no_default_device(operator: Desk) -> None:
     # never applied: the new task is placed automatically, on the device with the lowest score
     desk.online(desk.scene.device, load=(1, 1))
     desk.online(desk.scene.other_device, load=(90, 90))
-    body = create(desk, None).json()
+    body = desk.placed(create(desk, None))
     assert "placement" not in body["task"]
     assert body["session"]["device_id"] == desk.scene.device.id
     assert put_default(desk, None, None).json() == {**AUTOMATIC, "vm_per_task": False, "session_vm_cpus": 4}
@@ -351,14 +353,14 @@ def test_a_chosen_device_that_cannot_take_the_task_is_left(operator: Desk) -> No
     desk = operator
     other = desk.scene.other_device
     desk.offline(other)
-    body = create(desk, {"device_id": other.id}).json()
+    body = desk.placed(create(desk, {"device_id": other.id}))
     task = body["task"]["task_id"]
     assert body["task"]["state"] == "starting"
     assert body["task"]["placement"] == {"device_id": other.id, "vm_id": None}
     assert "waiting_action" not in body["task"]
     assert body["session"]["device_id"] == desk.scene.device.id
-    desk.online(other, {**CAPACITY, "vm_slots_free": 0, "pool_ready": 0})
-    full = create(desk, {"device_id": other.id}).json()
+    desk.online(other, NO_FREE_RAM)
+    full = desk.placed(create(desk, {"device_id": other.id}))
     assert full["session"]["device_id"] == desk.scene.device.id
     response = desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": other.id, "vm_id": None})
     assert response.status_code == 200
@@ -394,9 +396,9 @@ def test_a_full_vm_of_the_workgroup_gets_a_second_vm_and_no_number_of_vms_bounds
     assert desk.session(second)["device_id"] == device.id
     desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", desk.vm(device, "running"), second)
     # no fixed number of VMs per workgroup (ADR-075 addendum 2): a third VM while the device has a free slot
-    body = create(desk, None).json()
+    body = desk.placed(create(desk, None))
     assert body["task"]["state"] == "starting"
-    assert desk.session(body["session"]["session_id"])["device_id"] == device.id
+    assert body["session"]["device_id"] == device.id
     assert {task, second_task}
 
 
@@ -438,9 +440,9 @@ def org_assigned(desk: Desk, world: World) -> Actor:
 def test_a_device_of_the_organization_needs_the_workgroup_key(desk: Desk, world: World) -> None:
     device = org_assigned(desk, world)
     desk.offline(desk.scene.device)
-    desk.online(desk.scene.other_device, {**CAPACITY, "vm_slots_free": 0, "pool_ready": 0})
+    desk.online(desk.scene.other_device, NO_FREE_RAM)
     desk.online(device)
-    body = create(desk, None).json()
+    body = desk.placed(create(desk, None))
     assert body["task"]["state_reason"] == "keys_pending"
 
     def wrap(scope: str, scope_id: str, epoch: int) -> None:
@@ -552,7 +554,7 @@ def test_a_central_executor_is_never_chosen(operator: Desk) -> None:
 def test_a_chosen_device_that_is_no_longer_assigned_counts_as_automatic(operator: Desk) -> None:
     desk = operator
     other = desk.scene.other_device
-    body = create(desk, {"device_id": other.id}).json()
+    body = desk.placed(create(desk, {"device_id": other.id}))
     assert body["session"]["device_id"] == other.id
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = 99 WHERE device_id = %s", other.id)
     with desk.hub.pool.connection() as connection:

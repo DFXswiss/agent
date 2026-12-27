@@ -52,6 +52,7 @@ Each stage is a separate signed commit per repository.
   A single `kinds` value is queried by equality so that `event_session_kind` yields
   the order; migration 0030 adds `event_session_seq (session_id, scope_seq) WHERE session_id IS NOT NULL` for a
   session's events without a kind filter (otherwise the primary key walks the whole scope).
+  [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) dropped `event_session_seq` again: every read of a session's events names its kinds and takes `event_session_kind`.
   A test reads every
   direction and filter with sequential scans, bitmap scans and sorts disabled and finds an index scan and no sort.
 - **Monitoring overview.**
@@ -191,6 +192,8 @@ Each stage is a separate signed commit per repository.
    kinds and the outbox item kinds and requires an entry for each (`agent_guest.limits.KIND_BOUNDS` for the guest).
 
 ## 6. Web views: the shared windowed list (stage b)
+
+Amended 2026-12-26 by [ADR-1516](../adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 12: "Load more" and the buttons with a count named in this file no longer exist; a list page moves its window and loads while scrolling.
 
 1. **Follow grows, then slides.**
    In follow mode the window keeps its oldest row while it grows up to `maxRows` and

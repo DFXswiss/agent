@@ -12,7 +12,7 @@
   ],
   "primary_key": ["repo_id", "list", "entry"],
   "indexes": [
-    "(asking_task_id)"
+    "(asking_task_id, assigned_at DESC)"
   ],
   "plaintext_allowed": [
     "repo_id"

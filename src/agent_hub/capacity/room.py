@@ -1,7 +1,7 @@
 """Short and room (ADR-631 section 1) in the terms ADR-819 gave them, from the current inputs of the hub only: every
 hub process judges alike.
 
-- A device is **short** (`is_short`) while its capacity warning is on (`Capacity.low`) and its VM start queue
+- A device is **short** (`is_short`) while its really free RAM is short (`Capacity.ram_short`) and its VM start queue
   (VM-QUEUE, `hub.device_vm_queue`; fresh: sampled within the monitoring's stale bound of the hub's clock, behind or
   ahead, judged by the database, `fresh_queues`) holds a work start (kind `work`) that
   had waited longer than `SLOW_QUEUE_SECONDS` (the runner's alarm bound) when the device sampled it, judged per entry
@@ -11,24 +11,26 @@ hub process judges alike.
   task's device (`agent_hub.scheduler.load.elsewhere`, the candidates `failover.sweep.target` judges; each one is
   tested, in scheduler order: the smallest occupancy first, ADR-1452), it is eligible for the task as the scheduler
   judges it
-  (`eligible`, `agent_hub.scheduler.core.judge`: a fresh load score among the points), its capacity warning is off,
-  and its free RAM (`has_room`) covers the task's work VMs at their sizes
-  (`need_mib`: the newest `mem_limit_bytes` sample of each live work VM of the task that its session's own device took
-  within `FRESH_SAMPLE`, plus the task's starts waiting in a fresh VM start queue - or, while a move books it, at
-  least the need stored at the release request, `release_need_mib`) plus everything already **booked** on it
-  (`booked_mib`): the task of every open release mark whose target it is and of every main session a move created
-  there that has no VM yet (`agent_hub.capacity.marks`), and every child placed there that is in no capacity sample of
-  it yet (`unstarted_mib`). The child placement reads the same bookings for all its candidates at once
-  (`agent_hub.operations.placement.with_room` through `booked_many`, the same sum as `booked_mib`), so a move and a
-  child never count the same room twice.
+  (`eligible`, `agent_hub.scheduler.core.judge`: a fresh load score among the points), and its free RAM (`has_room`)
+  covers the task's work VMs at their sizes (`need_mib`: the newest `mem_limit_bytes` sample of each live work VM of the
+  task that its session's own device took within `FRESH_SAMPLE`, plus the task's starts waiting in a fresh VM start
+  queue - or, while a move books it, at least the need stored at the release request, `release_need_mib`) plus
+  everything already **booked** on it (`booked_mib`): the task of every open release mark whose target it is and of
+  every main session a move created there that has no VM yet (`agent_hub.capacity.marks`), and every child placed there
+  that is in no capacity sample of it yet (`unstarted_mib`). The child placement reads the same bookings for all its
+  candidates at once (`agent_hub.operations.placement.with_room` through `booked_many`, the same sum as `booked_mib`),
+  so a move and a child never count the same room twice.
 
-"Free RAM" is `Capacity.host_free_mib` (`memory_free_mib` less the work VMs waiting in the device's queue). A device
-without a fresh load score is not eligible and so never has room, whatever its RAM (ADR-819 section 6); the terms of
-the former order of the devices (the CPU over its bound with the starts in flight, the headroom step) are gone.
+"Free RAM" is `Capacity.host_free_mib` (the measured free RAM less the work VMs waiting in the device's queue) less the
+session VMs the hub promised there since the measurement (`diskroom.Reserved.unbooked_memory_mib`): no count, no promise
+bound and no tenth kept free beside the host's reserve (KONZEPT E-84 point 1, ADR-2928). A device without a fresh load
+score is not eligible and so never has room, whatever its RAM (ADR-819 section 6); the terms of the former order of the
+devices (the CPU over its bound with the starts in flight, the headroom step) are gone.
 
-Both writers of a mark compute the candidates and their room first (`plan`, no lock), and only then, under the global
-audit lock, refresh the occupancy and bookings and take the first candidate that still has room (`pick`): no round and
-no hub process counts the same room twice.
+Both writers of a mark compute the candidates and their room first (`plan`, takes no lock), and only then, under the
+placement lock (`agent_hub.scheduler.occupancy`; the global audit lock before it, except in the judgement of a work
+start), refresh the occupancy and bookings and take the first candidate that still has room (`pick`): no round and no
+hub process counts the same room twice.
 """
 
 from __future__ import annotations
@@ -48,7 +50,7 @@ from agent_hub.device.features import CAPACITY_MOVE, announced, outdated_devices
 from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS
 from agent_hub.monitoring.vm_queue import queues
 from agent_hub.scheduler import diskroom, load, occupancy
-from agent_hub.scheduler.core import Candidate, Capacity, Fit, Placement, judge
+from agent_hub.scheduler.core import Candidate, Capacity, Fit, Placement, delayed, judge
 
 Connection = psycopg.Connection[Any]
 MIB = 1024 * 1024
@@ -128,8 +130,8 @@ def waiting_work(queue: Queue | None) -> set[str]:
 
 
 def is_short(device: Device, kinds: frozenset[str] = WORK_KINDS) -> bool:
-    """The device is short (module docstring): its capacity warning is on and a start of `kinds` waits long."""
-    return device.capacity.low and bool(slow_work(device.queue, kinds))
+    """The device is short (module docstring): its really free RAM is short and a start of `kinds` waits long."""
+    return device.capacity.ram_short and bool(slow_work(device.queue, kinds))
 
 
 def eligible(candidates: Iterable[Candidate], now: datetime) -> list[tuple[Candidate, Fit]]:
@@ -141,7 +143,7 @@ def eligible(candidates: Iterable[Candidate], now: datetime) -> list[tuple[Candi
 
 def has_room(item: Candidate, need_mib: int, booked: int) -> bool:
     """An eligible candidate (`eligible`) has room for a task that needs `need_mib` while `booked` MiB are booked on
-    it (module docstring): its capacity warning is off and its free RAM covers the need and the bookings - with the
+    it (module docstring): its free RAM covers the need, the bookings and the session VMs promised there - with the
     switch `central_images` on also the RAM of the live image builds placed there that its report does not show yet
     (`diskroom.Reserved.image_memory_mib`, read with the candidate's reservations after the placement lock, or again
     under it by `with_image_memory` where the candidates were judged before it; 0 with the switch off, so the judgement
@@ -152,24 +154,29 @@ def has_room(item: Candidate, need_mib: int, booked: int) -> bool:
 def covers(capacity: Capacity, reserved: diskroom.Reserved, need_mib: int, booked: int) -> bool:
     """The RAM test of `has_room` on a device's `capacity` and its `reserved` (read after the placement lock), for an
     admission that judges a device without its candidate - a work start beside the grants open on its caller
-    (`agent_hub.capacity.starts._beside`): the capacity warning off and the free RAM covering the need, the bookings and
-    the RAM of the live image builds placed there that the report does not show yet (`Reserved.image_memory_mib`, 0
-    with the switch `central_images` off). The one formula of both, so they never judge the same device apart."""
-    return not capacity.low and capacity.host_free_mib >= need_mib + booked + reserved.image_memory_mib
+    (`agent_hub.capacity.starts._beside`): the free RAM covering the need and every promise the measurement does not
+    hold - the session VMs and the live image builds (`Reserved.unbooked_memory_mib`) and the work: the bookings, which
+    hold the open grants, or the RAM of everything granted since the measurement (`Reserved.work_memory_mib`) where
+    that is more, so a start whose ticket closed a moment ago still counts and none counts twice. The one formula of
+    both, so they never judge the same device apart."""
+    promised = max(booked, reserved.work_memory_mib) + reserved.unbooked_memory_mib
+    return capacity.host_free_mib >= need_mib + promised
 
 
 def with_image_memory(connection: Connection, items: list[Candidate]) -> list[Candidate]:
-    """`items` with the RAM of their devices' live image builds read now (`diskroom.image_memory`), for an admission
-    under the placement lock whose candidates were judged before it - a move's `plan`, which `pick` and
-    `agent_hub.capacity.balance.consider` take: an image build the job placed between the plan and the lock counts like
-    every booking read under it (`booked_mib`). One statement for all of them, and none with the switch
-    `central_images` off, where the items are returned as they are."""
+    """`items` with the RAM and the cores of their devices' live image builds read now
+    (`diskroom.image_memory`), for an admission under the placement lock whose candidates were judged before it - a
+    move's `plan`, which `pick` and `agent_hub.capacity.balance.consider` take: an image build the job placed between
+    the plan and the lock counts like every booking read under it (`booked_mib`). One statement for all of them, and
+    none with the switch `central_images` off, where the items are returned as they are."""
     found = diskroom.image_memory(connection, [item.device_id for item in items])
     if found is None:
         return items
-    return [
-        replace(item, reserved=replace(item.reserved, image_memory_mib=found.get(item.device_id, 0))) for item in items
-    ]
+    fresh = []
+    for item in items:
+        memory, cpus = found.get(item.device_id, (0, 0))
+        fresh.append(replace(item, reserved=replace(item.reserved, image_memory_mib=memory, image_cpus=cpus)))
+    return fresh
 
 
 def _devices(connection: Connection, rows: list[tuple[Any, ...]], now: datetime) -> dict[str, Device]:
@@ -384,23 +391,26 @@ def booked_many(
     found = dict.fromkeys(wanted, 0)
     if not wanted:
         return found
-    rows = connection.execute(
+    # both go out before the first answer is read: in a pipeline (`agent_hub.operations.register`) one wait for the two
+    moves = connection.execute(
         "SELECT s.release_target::text, s.task_id FROM hub.session s WHERE s.release_target = ANY(%s::uuid[])"
         " AND s.release_requested_at IS NOT NULL AND s.release_closed_at IS NULL"
         " UNION ALL SELECT s.device_id::text, s.task_id FROM hub.session s WHERE s.device_id = ANY(%s::uuid[])"
         " AND s.moved_from IS NOT NULL AND s.vm_id IS NULL AND s.state NOT IN ('stopped', 'failed')",
         (wanted, wanted),
-    ).fetchall()
-    moving = [(str(device), str(task)) for device, task in rows if without is None or str(task) != str(without)]
-    needs = need_many(connection, (task for _device, task in moving), now)
-    for device, task in moving:
-        found[device] += needs[task]
+    )
     granted = connection.execute(
         "SELECT target::text, COALESCE(sum(memory_mib), 0) FROM hub.work_start WHERE target = ANY(%s::uuid[])"
         " AND closed_at IS NULL AND expires_at > %s GROUP BY target",
         (wanted, now),
-    ).fetchall()
-    for device, mib in granted:
+    )
+    moving = [
+        (str(device), str(task)) for device, task in moves.fetchall() if without is None or str(task) != str(without)
+    ]
+    needs = need_many(connection, (task for _device, task in moving), now)
+    for device, task in moving:
+        found[device] += needs[task]
+    for device, mib in granted.fetchall():
         found[str(device)] += int(mib)
     for device, mib in unstarted_many(connection, wanted, now).items():
         found[device] += mib
@@ -409,8 +419,9 @@ def booked_many(
 
 def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
     """The starts the hub hands to a device that are in no capacity sample of it yet (ADR-631 section 1): every child
-    placed there (section 7, `agent_hub.operations.placement.booked_mib`); `booked_mib` adds them under the audit lock
-    like every booking. No test run or CI check is handed to a device any more (ADR-631, addendum of 2026-12-12)."""
+    placed there (section 7, `agent_hub.operations.placement.booked_mib`); `booked_mib` adds them under the placement
+    lock (`agent_hub.scheduler.occupancy`) like every booking. No test run or CI check is handed to a
+    device any more (ADR-631, addendum of 2026-12-12)."""
     # the children placed there are counted by `placement.booked_mib`, and `placement` imports this module:
     # imported here, not at the top
     from agent_hub.operations import placement  # noqa: PLC0415
@@ -430,7 +441,8 @@ def unstarted_many(connection: Connection, device_ids: list[str], now: datetime)
 @dataclass(frozen=True)
 class Plan:
     """The candidates of a task that may leave `source`, in scheduler order with the scheduler's `Candidate` of each
-    (its capacity), and the task's need; computed without a lock (`plan`), taken under the audit lock (`pick`)."""
+    (its capacity), and the task's need; computing it takes no lock (`plan`), a candidate is taken under the placement
+    lock (`pick`)."""
 
     task_id: str
     source: str
@@ -506,11 +518,13 @@ def for_moves(connection: Connection, chosen: Plan) -> Plan:
 
 def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | None = None) -> Placement | None:
     """The first candidate of the plan that still has room with the bookings read now (the caller holds the audit
-    lock), the RAM of the live image builds among them (`with_image_memory`, with the switch `central_images` on); the
-    device `prefer` (a stored target) is tested first. None for a plan judged before the task's model was
-    chosen or cleared (`Plan.model`, read again now; a caller that places a session holds the task lock, so the model
-    cannot change after this read): its candidates may not run the model, so `moved_to` falls back to the scheduler
-    with the model and the release jobs (`agent_hub.capacity.rebalance`, `agent_hub.capacity.stuck`) ask no release."""
+    lock, the judgement of a work start the placement lock alone), the RAM and the cores of the live image builds among
+    them (`with_image_memory`, with the switch `central_images` on); the device `prefer` (a stored target) is tested
+    first, after the others only while its runner is delayed and another one's is not (`core.delayed`).
+    None for a plan judged before the task's model was chosen or cleared (`Plan.model`, read again now; a caller that
+    places a session holds the task lock, so the model cannot change after this read): its candidates may not run the
+    model, so `moved_to` falls back to the scheduler with the model and the release jobs
+    (`agent_hub.capacity.rebalance`, `agent_hub.capacity.stuck`) ask no release."""
     if load.task_model(connection, chosen.task_id) != chosen.model:
         return None
     # Recheck the order under the placement lock. A concurrent release can reserve
@@ -519,7 +533,8 @@ def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | N
     units = occupancy.counts(connection, list(targets))
     current = with_image_memory(connection, [replace(item, occupancy=units[item.device_id]) for item in chosen.judged])
     ranked = eligible(current, now)
-    ranked.sort(key=lambda pair: pair[0].device_id != prefer)
+    # a delayed runner stays last, also when its device is the stored target (`core.order`)
+    ranked.sort(key=lambda pair: (delayed(pair[0]), pair[0].device_id != prefer))
     # the bookings of every ranked candidate in one batch (ADR-1191: a fixed number of statements, where one read per
     # candidate read each moving task's need on its own); the first with room wins, as before
     booked = booked_many(connection, [item.device_id for item, _fit in ranked], now, without=chosen.task_id)

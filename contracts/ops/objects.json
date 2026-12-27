@@ -444,7 +444,7 @@
     },
     "release_record": {
       "type": "object",
-      "description": "github.comment (docs/platform/pull-request-records.md, kind release): the facts of the release review or security review the comment gives for the head of a release pull request; its runner names them in clear in the registration (release_record) and, while the hub's switches pull_records and pull_records_release are on, the hub stores the release record or refuses the comment with its reason (release_record=<reason>); while records_decide is on as well, the record alone counts and the comment is not posted. The text stays sealed in the parameters. type release_review or security_review; outcome pass or fail; findings: how many findings it reports against the head, 0 to 1000, and 0 for a pass",
+      "description": "github.comment (docs/platform/pull-request-records.md, kind release): the result of the release review or security review a person started with this session's task on the page of a release pull request; its runner names the facts in clear in the registration (release_record) and, while the hub's switches pull_records and pull_records_release are on, the hub stores them as the release record of the head the review was started for, or refuses the comment with its reason (release_record=<reason>). Only the main session of that task gives it, once, and the comment is never posted; every other task is refused. The text stays sealed in the parameters. type release_review or security_review; outcome pass or fail; findings: how many findings it reports against the head, 0 to 1000, and 0 for a pass",
       "properties": {
         "head_sha": {
           "$ref": "#/$defs/sha"
@@ -2144,6 +2144,9 @@
             "$ref": "#/$defs/test_run_id"
           },
           "description": "ADR-2488: earlier runs of the same task whose result files the run finds in /workspace/.test-runs/<run_id>/<path>; /workspace/.test-runs/runs.json names every one of them, also one whose files are not there (present false), and every missing file"
+        },
+        "model": {
+          "$ref": "../common.json#/$defs/run_model"
         }
       },
       "required": [
@@ -2463,6 +2466,12 @@
         },
         {
           "$ref": "#/$defs/result_task_capture"
+        },
+        {
+          "$ref": "#/$defs/result_pull_note"
+        },
+        {
+          "$ref": "#/$defs/result_pull_note_list"
         },
         {
           "$ref": "#/$defs/result_github_list_identities"
@@ -3440,7 +3449,7 @@
     },
     "params_human_question": {
       "type": "object",
-      "description": "human.question (KOR-39, ADR-076 section 3): a main session asks a person; the task waits in needs_decision/question until the next prompt answers it",
+      "description": "human.question (KOR-39, ADR-076 section 3): refused with question_needs_reason, since a session asks no question (ADR-2911, contracts/changes/OPEN-STEPS.md); the type stays for older runners and guests and for the questions asked before",
       "properties": {
         "question": {
           "type": "string",
@@ -3459,12 +3468,12 @@
     },
     "question_reason": {
       "type": "string",
-      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): why only a person can answer - sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of its decided core); while the hub names a question rule (question_rule of the device state, the switch work_through) a human.question, human.approval or person.request of a main session whose reason is none of the rule's is refused with question_needs_reason; without a rule it is not checked, but it still travels with the operation and is shown to the person (pull request #2310); the same form as guest/objects.json#/$defs/question_reason",
+      "description": "ADR-2194 as amended by ADR-2911 (contracts/changes/QUESTION-RULE.md, contracts/changes/OPEN-STEPS.md): why only a person can do it - sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, spending money or an irreversible step), order_conflict (a contradiction to an explicit order of the person or a change of its decided core) or security (a security message); while the hub names a question rule (question_rule of the device state, the switch work_through) a person.request of a main session whose reason is none of the rule's is refused with question_needs_reason; without a rule it is not checked, but it still travels with the operation and is shown to the person (pull request #2310); the same form as guest/objects.json#/$defs/question_reason",
       "pattern": "^[a-z][a-z_]{0,31}$"
     },
     "params_human_approval": {
       "type": "object",
-      "description": "human.approval (KOR-39, ADR-076 section 3): as human.question, the person approves or declines (needs_decision/approval)",
+      "description": "human.approval (KOR-39, ADR-076 section 3): refused as human.question (ADR-2911); an approval only a person gives is an open step, person.request with the reason reserved_approval",
       "properties": {
         "question": {
           "type": "string",
@@ -4125,11 +4134,11 @@
     },
     "params_person_request": {
       "type": "object",
-      "description": "person.request (ADR-351): a main session reaches another person of the organization through the platform; the hub captures a task for that person (no agent), the person is notified, answers on the task's whiteboard or completes it, and the session is pinged",
+      "description": "person.request (ADR-351, ADR-2911): a main session records an open step only a person can do, for the task's own user or another person of the organization; the hub captures a task for that person (no agent), the person is notified, answers on the task's whiteboard or completes it, and the session is pinged; an idle session goes on once the person completed it",
       "properties": {
         "person": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "the user ID of the person (an active member of the task's organization who reads the task's workgroup); not the task's own user (human.question asks that one)"
+          "description": "the user ID of the person (an active member of the task's organization who reads the task's workgroup); the task's own user included (ADR-2911; task.owner.id of get_context)"
         },
         "title": {
           "type": "string",
@@ -4138,7 +4147,7 @@
         },
         "text": {
           "type": "string",
-          "description": "the request: question, context and what is needed back, 1-4000 characters (line breaks allowed); sealed in operation.params and in the task.meta of the captured task",
+          "description": "the open step: what to do, why only a person can do it, the link or command, and what is needed back, 1-4000 characters (line breaks allowed); sealed in operation.params and in the task.meta of the captured task",
           "minLength": 1,
           "maxLength": 4000
         },
@@ -4177,7 +4186,7 @@
     },
     "params_task_capture": {
       "type": "object",
-      "description": "task.capture (ADR-2778): a session assigns who repairs one ignored entry of the list of test results or of response times of a listed and coordinated core repository of its organization: a new task by title and text (captured in the workgroup of its own task, on behalf of that task's owner), or an existing open task (task_id) or open pull request of the same repository (number) of its own workgroup - exactly one of the three, the runner checks it; an entry has at most one open target: while one is open, the answer names it and nothing is written",
+      "description": "task.capture (ADR-2778): a session assigns who repairs one ignored entry of the list of test results or of response times of a listed and coordinated core repository of its organization: a new task by title and text (captured in the workgroup of its own task, on behalf of that task's owner), or an existing open task (task_id) or open pull request of the same repository (number) of its own workgroup - exactly one of the three, the runner checks it; an entry has at most one open target: while one is open, the answer names it, no task is captured and nothing is assigned",
       "properties": {
         "repo": {
           "$ref": "#/$defs/repo",
@@ -4198,7 +4207,7 @@
         },
         "text": {
           "type": "string",
-          "description": "of a new task: what is to be repaired, with the evidence, 1-4000 characters (line breaks allowed); sealed in operation.params and, followed by a line that names the entry, in the task.meta of the captured task",
+          "description": "of a new task: what is to be repaired, with the evidence, 1-4000 characters (line breaks allowed), less for an entry with a long name: with the line that names the entry the runner takes at most 4096; sealed in operation.params and, followed by that line, in the task.meta of the captured task",
           "minLength": 1,
           "maxLength": 4000
         },
@@ -4280,9 +4289,213 @@
         }
       ]
     },
+    "note_class": {
+      "type": "string",
+      "description": "what a note says of a pull request (ADR-2925): the target branch would be worse after the merge (merge_blocker), work of the task is missing (task_todo), neither (hint), or a measured value (measurement); a note holds no merge, whatever its class",
+      "enum": [
+        "merge_blocker",
+        "task_todo",
+        "hint",
+        "measurement"
+      ]
+    },
+    "params_pull_note": {
+      "type": "object",
+      "description": "pull.note (ADR-2925): a session writes a note about a pull request the hub keeps - its own task's or another one's - to the hub instead of a comment on GitHub; the task responsible for the pull request gets a notice, and the pull request's page shows the note",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "class": {
+          "$ref": "#/$defs/note_class"
+        },
+        "text": {
+          "type": "string",
+          "description": "the finding with its evidence, 1-4000 characters (line breaks allowed); sealed in operation.params, the hub never reads it",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha",
+          "description": "the commit the note refers to; absent: the pull request's head the hub keeps"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "class",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "result_pull_note": {
+      "type": "object",
+      "description": "the stored note; told is true when another task that is not closed is responsible for the pull request and gets a notice, false when it is the author's own, has none or its task is closed",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "class": {
+          "$ref": "#/$defs/note_class"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "told": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "class",
+        "head_sha",
+        "told"
+      ],
+      "additionalProperties": false
+    },
+    "params_pull_note_list": {
+      "type": "object",
+      "description": "pull.note_list (ADR-2925): the notes of tasks about a pull request the hub keeps, newest first, at most 10 a page",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "before": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "next of the page before: the older notes"
+        }
+      },
+      "required": [
+        "repo",
+        "number"
+      ],
+      "additionalProperties": false
+    },
+    "note_facts": {
+      "type": "object",
+      "description": "the clear facts of a note about a pull request (ADR-2925): its ID is the ID of the operation pull.note that wrote it, whose operation.params event of the workgroup wg_id (ref = id) holds the text sealed",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "class": {
+          "$ref": "#/$defs/note_class"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "id",
+        "wg_id",
+        "class",
+        "head_sha",
+        "session_id",
+        "task_id",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "result_pull_note_list": {
+      "type": "object",
+      "description": "a page of the notes, newest first; head_sha is the pull request's head the hub keeps, next the before of the older page, null on the last one",
+      "properties": {
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "notes": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "class": {
+                "$ref": "#/$defs/note_class"
+              },
+              "head_sha": {
+                "$ref": "#/$defs/sha"
+              },
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "text": {
+                "description": "the note's text as the device opened it; null for a note the session does not read (of another workgroup, or of another task when its profile reads only its own task), or one that does not verify",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "wg_id",
+              "class",
+              "head_sha",
+              "session_id",
+              "task_id",
+              "at",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "head_sha",
+        "notes",
+        "next"
+      ],
+      "additionalProperties": false
+    },
     "result_task_capture": {
       "type": "object",
-      "description": "the open target of the entry: the one this operation assigned, or with existing the one that was open already (nothing was written)",
+      "description": "the open target of the entry: the one this operation assigned, or with existing the one that was open already (no task was captured and nothing assigned)",
       "properties": {
         "target": {
           "$ref": "#/$defs/repair_target"
@@ -8180,6 +8393,9 @@
             "$ref": "#/$defs/test_run_id"
           },
           "description": "ADR-2488: earlier runs of the same task whose result files the run finds in /workspace/.test-runs/<run_id>/<path>; /workspace/.test-runs/runs.json names every one of them, also one whose files are not there (present false), and every missing file"
+        },
+        "model": {
+          "$ref": "../common.json#/$defs/run_model"
         },
         "command": {
           "$ref": "#/$defs/stored_command"

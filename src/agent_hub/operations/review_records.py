@@ -97,6 +97,13 @@ no visual review comment is posted where the record decides. Otherwise, or for a
 without the field and answers none. Every answer of H3f is the field `review_record`, whichever form the registration
 named.
 
+**A comment without a record** (ADR-2925). What a task finds about a pull request is a note the hub keeps
+(`agent_hub.records.notes`), no comment on GitHub. A `github.comment` whose text is no record, review or command has its
+runner name `plain_comment` (`PlainComment`: repository and number, only toward a hub of `limits.api` 15 or later); on a
+pull request of a listed coordinated core repository (`decide_plain`) it is `rejected` with `CODE` and the reason
+`note_instead`, and nothing is posted. A comment on an issue, or in a repository whose own workflows read comments, is
+decided as without the field.
+
 Outside the core repositories (switch `pull_records_all_repositories`, acting only with `pull_records`,
 `agent_hub.records.outside`): a repository the organization does not coordinate is decided against the row of
 `hub.pull_record_pull` the registrations of `github.create_pull_request`, `github.push` and `github.rebase` wrote, in
@@ -148,7 +155,8 @@ from agent_hub.errors import HubError, busy
 from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.pulls import frames
 from agent_hub.pulls import signals as pull_signals
-from agent_hub.records import hub_records, kinds, lists, outside, outside_light, review, store
+from agent_hub.records import hub_records, kinds, lists, notes, outside, outside_light, review, store
+from agent_hub.release import review_runs
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -177,10 +185,12 @@ REASONS = (
     "review_recorded",
     "open_todos_limit",
     "visual_recorded",
+    "note_instead",
 )
 """Every reason H3f names (module docstring); the facts first, `finding` of a to-do to open again and
 `open_todos_limit` after `review_recorded` (module docstring, "To-dos from findings", only while findings open to-dos,
-`review.classes`); `visual_facts` only of a visual review record, `visual_recorded` only of a visual review comment."""
+`review.classes`); `visual_facts` only of a visual review record, `visual_recorded` only of a visual review comment,
+`note_instead` only of a plain comment (`decide_plain`)."""
 ACCEPTING = ("not_core", "not_kept")
 """The reasons that store no record and refuse nothing: the verdict is accepted (module docstring)."""
 REFUSING = tuple(reason for reason in REASONS if reason not in ACCEPTING)
@@ -300,6 +310,9 @@ VISUAL_FIELD = "visual_record"
 VISUAL_COMMENT_FIELD = "visual_comment"
 """The fields of a visual review record and of a visual review comment (H3f); both are answered and kept under
 `review_record` (`FIELD`), as #2353 defined."""
+PLAIN_COMMENT_FIELD = "plain_comment"
+"""The field of a comment that is no record of any kind (ADR-2925, `decide_plain`), answered and kept under
+`review_record` as well."""
 RECORD_TYPES: Mapping[str, frozenset[str]] = {
     FIELD: frozenset({TYPE}),
     LOCAL_CI_FIELD: frozenset({COMMENT_TYPE}),
@@ -307,6 +320,7 @@ RECORD_TYPES: Mapping[str, frozenset[str]] = {
     RELEASE_FIELD: frozenset({COMMENT_TYPE}),
     VISUAL_FIELD: frozenset({TYPE}),
     VISUAL_COMMENT_FIELD: frozenset({COMMENT_TYPE}),
+    PLAIN_COMMENT_FIELD: frozenset({COMMENT_TYPE}),
 }
 """The fields of a registration that name a record, each with the types that take it (`misplaced`); a registration
 names at most one of them."""
@@ -353,6 +367,14 @@ class VisualComment(Strict):
     number: _NUMBER
 
 
+class PlainComment(Strict):
+    """`plain_comment` of a registration of `github.comment` whose text is no record, no review and no command
+    (module docstring, "A comment without a record"): the issue or pull request it is posted on."""
+
+    repo: _REPO_NAME
+    number: _NUMBER
+
+
 @dataclass(frozen=True)
 class Decision:
     """The hub's decision on the one record of a registration (module docstring, "One path for every kind"): the reason
@@ -369,6 +391,11 @@ class Decision:
     todo_task: UUID | None = None
     """The task whose list the `task_todo` findings of an accepted review record open (`review.todo_task_of`), held
     since the decision; None when none opens a to-do (module docstring, "To-dos from findings")."""
+    run: review_runs.Run | None = None
+    """The review a person started whose result the release record is (`agent_hub.release.review_runs`), held."""
+    slotless: bool = False
+    """The dedupe slot does not decide the registration (`agent_hub.operations.dedupe`): the comment of a started
+    review's task, which the review itself keeps to one result (`agent_hub.operations.release_records`)."""
 
 
 def misplaced(operation_type: str, local_check: str, named: Mapping[str, object | None]) -> str | None:
@@ -486,6 +513,17 @@ def _comment(connection: Connection, facts: VisualComment, *, decides: bool, org
     if connection.execute(REPO, {"org": org, "repo": facts.repo}).fetchone() is None:
         return None
     return Decision(reason="visual_recorded")
+
+
+def decide_plain(
+    connection: Connection, operation_type: str, facts: PlainComment | None, *, org: UUID
+) -> Decision | None:
+    """The decision on a comment without a record (module docstring), None for every other type, for a registration
+    without `plain_comment` and for a number that is no pull request of a listed coordinated core repository
+    (`agent_hub.records.notes.kept`, one statement by key)."""
+    if operation_type != COMMENT_TYPE or facts is None or notes.kept(connection, org, facts.repo, facts.number) is None:
+        return None
+    return Decision(reason="note_instead")
 
 
 def _decide_visual(
@@ -697,7 +735,9 @@ def record(
     the frame `pulls` of the organization goes out after the commit (`effects`) when the review columns changed, and the
     signal `pulls.recorded` puts the pull request into the reader's queue when its review row was written; nothing
     compares it with a review comment. A record of another kind writes its row alone (`store.insert_record`)
-    and decides nothing; a session's notice record (H3h) is one statement (`hub_records.SessionNotice.store`)."""
+    and decides nothing, but the release record of a review a person started (`Decision.run`) is that review's result
+    and sends the frame `pulls` as well; a session's notice record (H3h) is one statement
+    (`hub_records.SessionNotice.store`)."""
     if decision is None:
         return
     if decision.notice is not None:
@@ -706,7 +746,18 @@ def record(
     if decision.record is None:
         return
     if decision.record.kind != "review":
-        store.insert_record(connection, decision.record)
+        kept = store.insert_record(connection, decision.record).record
+        if decision.run is not None and kept.release is not None and kept.session is not None:
+            review_runs.finish(
+                connection,
+                decision.run,
+                passed=kept.release.outcome == "pass",
+                findings=kept.release.findings,
+                record=kept.id,
+                session=kept.session,
+                now=now,
+            )
+            effects.org_frame(kept.org, frames.FRAME, {"org_id": str(kept.org)})
         return
     # the review record with the to-dos of its findings (`records.review.store_review`): while findings open to-dos
     # (`review.classes`) the task the registration held (`todo_task`, None when no finding opens a to-do) and the

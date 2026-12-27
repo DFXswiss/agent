@@ -4,6 +4,7 @@ Status: Accepted (2026-12-15; order of the task owner).
 Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14): "A work VM still starts on its session's device" below is today's state, an open deviation, never a rule; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it.
 Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-12-16): after the strain the order is the occupancy, then the score, then a turn of the devices (decision 2), and a child stays with its parent only while the parent's device is also as little occupied as the best other candidate (decision 3).
 Amends [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md), [ADR-819](819-one-load-score-per-device.md) section 4, [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md) and [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) (its gate is removed).
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26): the order of strained devices reads the free RAM, the disk and the RAM the queue waits for, never a slot or a number of VMs.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71)
 - Deviates from DESIGN.md: no

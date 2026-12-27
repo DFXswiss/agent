@@ -2,34 +2,35 @@
 placement pass of the job `images.loop` holds the global audit lock answers within 100 ms, each single call, at the
 production volume of `tests/platform/hub/images/test_images_timing.py` (`_seed`).
 
-The holder is the real `store.place_pass`, in a thread of its own, placing `store.PLACE_LIMIT` waiting builds of the
-estate's workgroup, older than every other waiting build, on the estate's 300 devices. The order is fixed for every
-call: right after the pass took the placement's lock (`store._try_lock` with `occupancy.LOCK`, the audit lock) it
-stops; the call is sent only then, and the pass goes on only once the call's backend waits behind the pass's backend
-(`pg_blocking_pids`, as `tests/platform/hub/merging/test_merge_requests.py` and `tests/platform/hub/loki/test_claims.py`
-wait for it). So each call waits for the whole rest of the pass under the lock: its ranking of the plans, its claims,
-its writes and its commit.
+The holder is the job's real placement (`jobs.place`), in a thread of its own, with `store.PLACE_LIMIT` waiting builds
+of the estate's workgroup, older than every other waiting build, on the estate's 300 devices, each placed in a
+transaction of its own. The order is fixed for every call: right after the pass took the placement's lock for its first
+build (`occupancy.try_lock`, after the audit lock) it stops; the call is sent only then, and the pass goes
+on only once the call's backend waits behind the pass's backend (`pg_blocking_pids`, as
+`tests/platform/hub/merging/test_merge_requests.py` and `tests/platform/hub/loki/test_claims.py` wait for it). So each
+call waits for the whole rest of that build under the lock - the ranking of its plan, its claim, its write and its
+commit - and for no further build.
 
 The call is `PUT /v1/platform/devices/{device}/pause` of a platform operator on the bench's build device (no device of
 the estate's workgroup, so the pass never ranks it), closing and opening the device by turns: each appends its audit
 row (`device.pause`, `device.resume`) in the request's transaction under the audit lock (`append_audit`). It is timed
 at the hub (`Timer`, around the app's whole ASGI stack, ADR-1191 section 2), `CALLS` times, after `WARM` calls without
-a pass. Asserted: every call below `BOUND`, every pass placed `store.PLACE_LIMIT` builds, and every statement below 100
-ms (the statement budget, `tests/platform/hub/statement_budget.py`, which fails the test on any slower one, also the
-call's wait for the lock). Printed: every call's time and, per pass, its span under the lock from the moment the call
-waits to its commit and the statements it ran in that span (its owner's count, `agent_hub.http.timing.attributed`).
+a pass. Asserted: every call below `BOUND`, every pass placed its first build (the second waits for a later pass when
+the call holds the lock just then), and every statement below 100 ms (the statement budget,
+`tests/platform/hub/statement_budget.py`, which fails the test on any slower one, also the call's wait for the lock).
+Printed: every call's time and, per pass, its span under the lock from the moment the call waits to the commit of the
+first build and the statements it ran in that span (its owner's count, `agent_hub.http.timing.attributed`).
 
-`AGENT_HUB_E87_BEFORE=1` only labels the output as the figure before the change: this file run on the merge base's
-source, whose pass took the lock before its reads of the live builds and of the candidates. CI never sets it. Marked
-`timing`, the file runs only in the job `timing` of the heavy suite platform-runner, on a manual start or in the release
-suites; its figures of a test VM with 1 core are no measurement at the hub.
+Marked `timing`, the file runs only in the heavy test run `hub/deploy and release`; its figures of a test VM with few
+cores are no measurement at the hub.
 """
 
 from __future__ import annotations
 
-import os
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -37,8 +38,9 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.db.pool import transaction
 from agent_hub.http import limits, timing
-from agent_hub.images import store
+from agent_hub.images import jobs, store
 from agent_hub.scheduler import occupancy
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.images.support import Bench, verify
@@ -48,7 +50,6 @@ from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import Desk as TaskDesk
 
-BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 CALLS, WARM = 20, 4
@@ -78,18 +79,21 @@ class Held:
 
 
 class Holding:
-    """The hook of the pass's lock (`store._try_lock`): once the pass took the placement's lock, it notes the backend
-    and the pass's statements so far, signals the scene and waits until the scene saw the call wait behind it."""
+    """The hooks of the pass: once it took the placement's lock for its first build (`occupancy.try_lock`), the first
+    notes the backend and the pass's statements so far, signals the scene and waits until the scene saw the call wait
+    behind it; the second notes the end of that build's transaction right after its commit, before the pass borrows a
+    connection for the next build (`jobs.transaction`)."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.current: Held | None = None
-        self.real = store._try_lock
-        monkeypatch.setattr(store, "_try_lock", self.hooked)
+        self.real = occupancy.try_lock
+        monkeypatch.setattr(occupancy, "try_lock", self.hooked)
+        monkeypatch.setattr(jobs, "transaction", self.transaction)
 
-    def hooked(self, connection: Any, key: int) -> bool:
-        taken = self.real(connection, key)
+    def hooked(self, connection: Any) -> bool:
+        taken = self.real(connection)
         held = self.current
-        if key != occupancy.LOCK or not taken or held is None:
+        if not taken or held is None or held.pid:
             return taken
         owner = timing.CURRENT.get()
         assert owner is not None
@@ -100,19 +104,25 @@ class Holding:
         held.resumed = time.perf_counter()
         return taken
 
-
-def _pass(bench: Bench, held: Held) -> None:
-    """The real placement pass in a transaction of its own, as the job runs it, with its own owner of statements."""
-    hub = bench.hub
-    try:
-        with timing.attributed("images.loop place_pass", "job") as owner:
-            with hub.pool.connection() as connection, connection.transaction():
-                held.placed = store.place_pass(
-                    connection, now=hub.clock(), online_seconds=hub.config.device_online_seconds
-                )
+    @contextmanager
+    def transaction(self, pool: Any) -> Iterator[Any]:
+        with transaction(pool) as connection:
+            yield connection
+        held = self.current
+        if held is not None and held.pid and not held.committed:
+            owner = timing.CURRENT.get()
+            assert owner is not None
             held.committed = time.perf_counter()
             held.statements = owner.statements - held.statements_at
             held.seconds = owner.statement_seconds - held.seconds_at
+
+
+def _pass(bench: Bench, held: Held) -> None:
+    """The real placement of a pass, as the job runs it, with its own owner of statements."""
+    hub = bench.hub
+    try:
+        with timing.attributed("images.loop place", "job"):
+            held.placed = jobs.place(hub.pool, hub.clock, hub.config.device_online_seconds)
     except BaseException as error:
         held.failure = error
         raise
@@ -159,13 +169,14 @@ def _beside_a_pass(scene: Scene, holding: Holding, operator: Actor, index: int) 
                 time.sleep(0.001)
     finally:
         held.go.set()
-        holding.current = None
     passing.join(WAIT_S)
     calling.join(WAIT_S)
+    holding.current = None
     assert not passing.is_alive()
     assert not calling.is_alive()
     assert held.failure is None, held.failure
-    assert held.placed == store.PLACE_LIMIT, (index, held.placed)
+    assert held.placed, (index, held.placed)
+    assert held.committed > held.resumed > 0, index
     [answer] = answers
     assert answer.status_code == 200, answer.text
     assert answer.json()["changed"] is True
@@ -204,13 +215,13 @@ def test_a_call_that_appends_an_audit_row_while_a_pass_holds_the_lock_answers_wi
         calls.append(seconds_at_hub)
         passes.append(held)
         scene.insert(END_PLACED, now=bench.hub.clock(), kept=scene.seeded)
-    label = "before" if BEFORE else "after"
     print(
-        f"\nE-87 {label}: PUT /v1/platform/devices/{{device}}/pause beside a place_pass under the audit lock,"
+        f"\nE-87: PUT /v1/platform/devices/{{device}}/pause beside a placement under the audit lock,"
         f" slowest {max(calls) * 1000:.1f} ms at the hub; every call ms {[round(value * 1000, 1) for value in calls]}"
-        f"\nE-87 {label}: place_pass under the lock from the call's wait to its commit, ms"
+        f"\nE-87: the first build under the lock from the call's wait to its commit, ms"
         f" {[round((held.committed - held.resumed) * 1000, 1) for held in passes]}"
-        f"\nE-87 {label}: place_pass statements under the lock {[held.statements for held in passes]},"
-        f" their ms {[round(held.seconds * 1000, 1) for held in passes]}"
+        f"\nE-87: its statements there {[held.statements for held in passes]},"
+        f" their ms {[round(held.seconds * 1000, 1) for held in passes]};"
+        f" builds placed {[held.placed for held in passes]}"
     )
     assert max(calls) < BOUND, calls

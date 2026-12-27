@@ -957,16 +957,18 @@ def write_row(
     )
 
 
+@pytest.mark.parametrize("route", [readwait.ROUTE[1], readwait.MERGE_RULE_ROUTE[1]])
 @pytest.mark.parametrize("action", ["request.write", "request.refused"])
 def test_the_write_log_rows_of_the_overview_save_wait_durably_and_are_counted_and_chained(
-    hub_pool: Pool, action: str
+    hub_pool: Pool, action: str, route: str
 ) -> None:
-    """ADR-1191 V51, for `PUT /v1/orgs/{org}/pull-overview` only: while the lock is held the write log's first row of a
-    key of that route is stored to wait and committed before `admit` returns (the answer waits for `admit`); a repeat
-    in its window only counts. A sweep of another process (recovery after a stop) appends the row and then the repeat
-    row with its place; every count exact, the chain verifies."""
+    """ADR-1191 V51, for `PUT /v1/orgs/{org}/pull-overview` and the save of a merge rule (ADR-1153, amendment of
+    2026-12-26): while the lock is held the write log's first row of a key of that route is stored to wait and
+    committed before `admit` returns (the answer waits for `admit`); a repeat in its window only counts. A sweep of
+    another process (recovery after a stop) appends the row and then the repeat row with its place; every count exact,
+    the chain verifies."""
     log = ReadLog(hub_pool)
-    row = write_row(action=action)
+    row = write_row(route=route, action=action)
     with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
         worker.submit(log.admit, row).result(timeout=10)  # a regression waits for the lock here
         worker.submit(log.admit, row).result(timeout=10)
@@ -1012,10 +1014,12 @@ def test_the_table_admits_the_write_log_rows_of_the_overview_save_only(hub_pool:
     with hub_pool.connection() as connection:
         readwait.store(connection, write_row())
         readwait.store(connection, write_row(action="request.refused"))
+        # the route of an organization's unique name takes the same way (migration `20261226234000_org_unique_name`)
+        readwait.store(connection, write_row(route=readwait.UNIQUE_NAME_ROUTE[1]))
         for row in (write_row(method="POST"), write_row(route="/v1/orgs/{org}/handling")):
             with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
                 readwait.store(connection, row)
-    assert [row[1] for row in waiting_rows(hub_pool)] == ["request.write", "request.refused"]
+    assert [row[1] for row in waiting_rows(hub_pool)] == ["request.write", "request.refused", "request.write"]
 
 
 def test_a_pass_leaves_out_a_write_log_row_of_another_route(hub_pool: Pool, monkeypatch: pytest.MonkeyPatch) -> None:

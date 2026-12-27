@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 
 import agent_guest
-from agent_guest import apisock, registry, scanner
+from agent_guest import apisock, registry, routing, scanner
 from agent_guest import config as config_module
 from agent_guest import server as server_module
 from agent_guest.api_routes import health
@@ -174,6 +174,21 @@ def blocked_closable(context: Any, request: Request) -> Response:
     return Response(body=LATE_BODY, content_type="text/plain")
 
 
+TOLD: list[str] = []
+
+
+def told(context: ApiContext, request: Request) -> Response:
+    return Response(body=b"text", sent=lambda: TOLD.append(request.path))
+
+
+def blocked_told(context: ApiContext, request: Request) -> Response:
+    RELEASE.wait(10)
+    try:
+        return told(context, request)
+    finally:
+        FINISHED.set()
+
+
 TEST_ROUTES = [
     Route("GET", "/slow", slow, body="none"),
     Route("GET", "/slow-allowed", slow, body="none", timeout=3),
@@ -188,6 +203,8 @@ TEST_ROUTES = [
     Route("POST", "/chunked", chunked_close, body="raw"),
     Route("GET", "/closable", closable, body="none"),
     Route("GET", "/blocked-closable", blocked_closable, body="none"),
+    Route("GET", "/told", told, body="none"),
+    Route("GET", "/blocked-told", blocked_told, body="none"),
 ]
 
 
@@ -239,6 +256,30 @@ def test_a_late_body_of_a_timed_out_handler_is_closed_in_the_handler(lab_port: i
     assert (status, json.loads(body)) == (503, {"error": "unavailable"})
     assert LATE_BODY.done.wait(10)
     assert LATE_BODY.closed_by == ["agent-guest-handler"]
+
+
+def test_only_an_answer_that_was_written_is_confirmed(lab_port: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Response.sent`: not for the answer of a handler that came too late, and not for one whose write failed."""
+    TOLD.clear()
+    RELEASE.clear()
+    FINISHED.clear()
+    assert get(lab_port, "GET", "/blocked-told")[0] == 503
+    RELEASE.set()
+    assert FINISHED.wait(10)
+    assert get(lab_port, "GET", "/told")[2] == b"text"
+    deadline = time.monotonic() + 10
+    while not TOLD and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert TOLD == ["/told"]
+
+    def broken(self: routing.Handler, response: Response) -> None:
+        raise BrokenPipeError
+
+    monkeypatch.setattr(routing.Handler, "_write", broken)
+    handler = object.__new__(routing.Handler)
+    with pytest.raises(BrokenPipeError):
+        handler._send(Response(sent=lambda: TOLD.append("broken")))
+    assert TOLD == ["/told"]
 
 
 def test_route_timeout_overrides_the_default(lab_port: int) -> None:

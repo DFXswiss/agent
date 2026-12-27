@@ -249,6 +249,29 @@ CASES: list[tuple[str, object, bool]] = [
     ("sprint_day", "3000-01-01", False),
     ("sprint_day", "2026-13-01", False),
     ("sprint_day", "14.12.2026", False),
+    # ADR-2813: the unique name of an organization: 2 to 40 characters, never the form of a UUID (of any version)
+    ("org_unique_name", "dfx", True),
+    ("org_unique_name", "a1", True),
+    ("org_unique_name", "7-eleven", True),
+    ("org_unique_name", "a--b", True),
+    ("org_unique_name", "a" * 40, True),
+    ("org_unique_name", "0123456789abcdef0123456789abcdef", True),
+    ("org_unique_name", "01234567-89ab-cdef-0123-456789abcdef0", True),
+    ("org_unique_name", "g1234567-89ab-cdef-0123-456789abcdef", True),
+    ("org_unique_name", "01234567-89ab-cdef-0123-456789abcdef", False),
+    ("org_unique_name", "01936f0e-8a2b-7c3d-9e4f-0a1b2c3d4e5f", False),
+    ("org_unique_name", "00000000-0000-0000-0000-000000000000", False),
+    ("org_unique_name", "", False),
+    ("org_unique_name", "a", False),
+    ("org_unique_name", "a" * 41, False),
+    ("org_unique_name", "-dfx", False),
+    ("org_unique_name", "dfx-", False),
+    ("org_unique_name", "DFX", False),
+    ("org_unique_name", "d_x", False),
+    ("org_unique_name", "zürich", False),
+    ("org_unique_name", "dfx\n", False),
+    ("org_unique_name", 5, False),
+    ("org_unique_name", None, False),
     # ADR-706: a counter of a Telegram bot (refused updates, blocked messages), the bound of its tables
     ("telegram_counter", 0, True),
     ("telegram_counter", 2147483647, True),
@@ -315,6 +338,16 @@ CASES: list[tuple[str, object, bool]] = [
     ("device_name_hint", "B\u00fcro " + "x" * 95, True),
     ("device_name_hint", "", False),
     ("device_name_hint", "x" * 101, False),
+    # the host name of a platform device (ADR-3033): one label of 1-100 code points, no white space, dot or control
+    ("device_host_name", "runner-07", True),
+    ("device_host_name", "b\u00fcro-07", True),
+    ("device_host_name", "x" * 100, True),
+    ("device_host_name", "", False),
+    ("device_host_name", "x" * 101, False),
+    ("device_host_name", "runner-07.example.org", False),
+    ("device_host_name", "runner 07", False),
+    ("device_host_name", "runner\u00a007", False),
+    ("device_host_name", "runner\u000707", False),
     # the reason of a device closed for new sessions (ADR-075 addendum 11): one line, not only spaces, 1-200
     ("placement_pause_reason", "Hardware maintenance", True),
     ("placement_pause_reason", "ä" * 200, True),
@@ -399,6 +432,44 @@ def test_the_refusals_of_the_todo_and_subscription_routes(
     subscriptions per agent program (`contracts/changes/org-program-subscriptions-limits.md`) refuse with are reasons
     of the error contract; another one is not."""
     assert check(contracts, "error", {"error": code, "detail": {"reason": reason}}) is valid
+
+
+@pytest.mark.parametrize(
+    ("code", "detail", "valid"),
+    [
+        *(("forbidden", {"reason": reason}, True) for reason in ("org_admin", "wg_write")),
+        *(
+            ("conflict", {"reason": reason}, True)
+            for reason in (
+                "not_permitted",
+                "branch_unknown",
+                "no_open_pull",
+                "several_pulls",
+                "fork_head",
+                "head_unknown",
+                "review1_missing",
+                "run_unknown",
+                "run_held",
+                "nothing_failed",
+                "inputs_unknown",
+                "not_the_head",
+                "runs_unknown",
+                "idempotency_mismatch",
+            )
+        ),
+        ("conflict", {"reason": "run_active", "run_id": 5}, True),
+        ("conflict", {"reason": "run_active", "request": "0193002d-0000-7000-8000-000000000042"}, True),
+        ("conflict", {"reason": "run_active", "run_id": 0}, False),
+        ("conflict", {"reason": "run_active", "request": "5"}, False),
+        ("conflict", {"reason": "workflow_unknown"}, False),
+    ],
+)
+def test_the_refusals_of_a_workflow_request(
+    contracts: Contracts, code: str, detail: dict[str, object], valid: bool
+) -> None:
+    """The reasons `POST /v1/orgs/{org}/workflow-run-requests` refuses with (`contracts/changes/WORKFLOW-RUNS.md`), and
+    the run or request `run_active` names, are of the error contract; others are not."""
+    assert check(contracts, "error", {"error": code, "detail": detail}) is valid
 
 
 def test_every_named_format_is_exercised(contracts: Contracts) -> None:

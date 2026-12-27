@@ -16,7 +16,7 @@ import pytest
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import Switches
-from agent_hub.pulls import read
+from agent_hub.pulls import read, review_carry
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding, NewRecord
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -119,6 +119,7 @@ def test_the_pull_request_names_its_counts_and_the_records_at_its_head(desk: Des
     # no field of agreement between a comment and a record (contract change PULL-RECORDS-NO-COMPARISON)
     assert empty["counts"] == {"open_blockers": 0, "todos_left": 0, "contained_open_todos": 0}
     assert empty["head_records"] == []
+    assert empty["review_carry"] == []
     first = world.review(1, Finding("merge_blocker", "security"), Finding("hint"), seconds=1)
     world.review(1, Finding("task_todo"), head=SHA_B, seconds=2)  # another head: not at the head
     second = world.review(2, seconds=3)
@@ -130,13 +131,37 @@ def test_the_pull_request_names_its_counts_and_the_records_at_its_head(desk: Des
     assert answer["head_records"][0] == first.api()
     assert answer["head_records"][0]["review"]["counts"] == {"merge_blocker": 1, "task_todo": 0, "hint": 1}
     # the fields of before are all still there: the new ones only add to the answer
-    assert set(empty) - {"counts", "head_records"} <= set(answer)
+    assert set(empty) - {"counts", "head_records", "review_carry"} <= set(answer)
     # the head moved: the merge blockers are those of the new head's review records, never the kept count of the old
     moving = "UPDATE hub.core_pull SET head_sha = %(head)s WHERE repo_id = %(repo)s"
     seed.run(moving, {"head": SHA_B, "repo": world.repo})
     moved = get(desk, pull_path(desk))
     assert moved["counts"]["open_blockers"] == 0
     assert [(item["kind"], item["head_sha"]) for item in moved["head_records"]] == [("review", SHA_B)]
+
+
+def test_the_pull_request_names_a_review_carried_over_and_one_that_lapsed(desk: Desk, seed: Seed) -> None:
+    """ADR-2930: the hub compared the head with the two heads its reviews name and kept what it found."""
+    world = World(desk, seed)
+    seed.branch(str(world.repo), "develop")  # the working branch, from which a stored review reads `counted` again
+    seed.pull(str(world.repo), 2, head_sha=SHA_A)
+    first, second = world.review(1, head=SHA_B), world.review(2, head=SHA_B, seconds=1)
+    found = (review_carry.Judged("lists", None, "1" * 40, "2" * 40), review_carry.Judged(reason="own_change"))
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        for record, judged in zip((first, second), found, strict=True):
+            assert record.run is not None
+            due = review_carry.Due(world.org, world.repo, REPO, 1, "develop", SHA_A, record.run, record.id, SHA_B)
+            carried_over = review_carry.keep(connection, due, judged, switches=desk.hub.config.features, now=seed.now)
+            assert carried_over is (judged.proof is not None)
+    answer = get(desk, pull_path(desk))
+    (carried,) = answer["head_records"]
+    assert (carried["kind"], carried["head_sha"], carried["review"]["run"]) == ("review", SHA_A, 1)
+    assert carried["review"]["carried"] == {"record_id": str(first.id), "head_sha": SHA_B, "proof": "lists"}
+    assert [(item["run"], item["proof"], item["reason"], item["record_id"]) for item in answer["review_carry"]] == [
+        (1, "lists", None, str(first.id)),
+        (2, None, "own_change", str(second.id)),
+    ]
+    assert get(desk, pull_path(desk, 2))["review_carry"] == []  # another pull request at the same head
 
 
 def test_the_records_of_a_pull_request_newest_first_in_pages(
@@ -154,6 +179,7 @@ def test_the_records_of_a_pull_request_newest_first_in_pages(
     assert pages(desk, path) == [[str(item.id) for item in reversed(written)][i : i + 2] for i in (0, 2, 4)]
     refusals = (
         "17",
+        "",
         "2026-12-23T10:00:00.000000Z",
         f"2026-13-40T10:00:00.000000Z,{written[0].id}",
         f"2026-12-23T10:00:00.000Z,{written[0].id}",  # milliseconds only: the cursor keeps the exact time
@@ -176,6 +202,64 @@ def test_a_page_boundary_inside_one_millisecond_skips_no_record(
     first = get(desk, path)
     assert first["next"] == f"{base.astimezone(UTC):%Y-%m-%dT%H:%M:%S}.000300Z,{written[-1].id}"
     assert pages(desk, path) == [[str(item.id)] for item in reversed(written)]
+
+
+def test_a_page_of_the_records_holds_the_named_limit_and_the_total_of_every_page(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`limit` bounds the page and `total` counts the records of every page, the same on each, up to the bound of the
+    count, which then says more than `RECORDS_TOTAL_MAX`; without `limit` the page is the one of before."""
+    world = World(desk, seed)
+    path = pull_path(desk) + "/records"
+    assert get(desk, path) == {"records": [], "next": None, "total": 0}
+    written = [str(world.notice(seconds).id) for seconds in range(5)][::-1]
+    first = get(desk, path, limit="2")
+    assert ([item["id"] for item in first["records"]], first["total"]) == (written[:2], 5)
+    second = get(desk, path, limit="2", before=first["next"])
+    assert ([item["id"] for item in second["records"]], second["total"]) == (written[2:4], 5)
+    last = get(desk, path, limit="2", before=second["next"])
+    assert ([item["id"] for item in last["records"]], last["next"], last["total"]) == (written[4:], None, 5)
+    whole = get(desk, path)
+    assert ([item["id"] for item in whole["records"]], whole["next"], whole["total"]) == (written, None, 5)
+    assert get(desk, path, limit="5")["next"] is None  # exactly the last record: no page follows
+    monkeypatch.setattr(lists, "RECORDS_TOTAL_MAX", 3)
+    assert get(desk, path, limit="1")["total"] == 4
+    for value in ("0", "51", "-1", "01", "x", "", "9" * 5000):
+        refused = get(desk, path, status=400, limit=value)
+        assert refused == {"error": "request_invalid", "detail": {"pointers": ["/limit"]}}, value[:9]
+
+
+def test_the_records_of_the_earlier_heads_leave_the_current_head_out(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`heads=earlier` answers the records of every other head, on both sides of the current one in the order of the
+    index, and its total counts only those; the current head is the one the hub holds when it answers."""
+    world = World(desk, seed)
+    low, high = "0" * 40, "f" * 40
+    earlier = [world.notice(1, low), world.notice(2, high), world.notice(4, SHA_B)]
+    current = [world.notice(3), world.notice(5)]
+    path = pull_path(desk) + "/records"
+    wanted = [str(item.id) for item in reversed(earlier)]
+    whole = get(desk, path, heads="earlier")
+    assert ([item["id"] for item in whole["records"]], whole["next"], whole["total"]) == (wanted, None, 3)
+    first = get(desk, path, heads="earlier", limit="2")
+    assert ([item["id"] for item in first["records"]], first["total"]) == (wanted[:2], 3)
+    second = get(desk, path, heads="earlier", limit="2", before=first["next"])
+    assert ([item["id"] for item in second["records"]], second["next"], second["total"]) == (wanted[2:], None, 3)
+    assert get(desk, path)["total"] == 5
+    monkeypatch.setattr(lists, "RECORDS_TOTAL_MAX", 1)
+    assert get(desk, path, heads="earlier")["total"] == 2
+    monkeypatch.undo()
+    moving = "UPDATE hub.core_pull SET head_sha = %(head)s WHERE repo_id = %(repo)s"
+    seed.run(moving, {"head": high, "repo": world.repo})
+    moved = get(desk, path, heads="earlier")
+    assert [item["id"] for item in moved["records"]] == [
+        str(item.id) for item in (current[1], earlier[2], current[0], earlier[0])
+    ]
+    assert moved["total"] == 4
+    for value in ("current", "", "EARLIER"):
+        refused = get(desk, path, status=400, heads=value)
+        assert refused == {"error": "request_invalid", "detail": {"pointers": ["/heads"]}}, value
 
 
 REVIEW_ROW = (
@@ -244,6 +328,42 @@ def test_the_findings_of_a_record(desk: Desk, seed: Seed) -> None:
     assert get(desk, findings_path(desk, str(world.notice(2).id)))["findings"] == []
     get(desk, findings_path(desk, str(uuid7())), status=404)
     get(desk, findings_path(desk, "not-an-id"), status=404)
+
+
+def test_the_findings_of_a_record_in_pages(desk: Desk, seed: Seed) -> None:
+    """`limit` and `after` page the findings, by position or by class with the merge blockers first; `total` is the
+    record's findings on every page, and without a parameter the answer holds every finding by position."""
+    world = World(desk, seed)
+    classes = [Finding("hint"), Finding("task_todo"), Finding("merge_blocker", "data"), Finding("hint")]
+    record = world.review(1, *classes, Finding("merge_blocker", "build"), seconds=1)
+    path = findings_path(desk, str(record.id))
+
+    def walk(**params: str) -> list[list[int]]:
+        found: list[list[int]] = []
+        while True:
+            page = get(desk, path, 200, **params)
+            assert (page["record"], page["total"]) == (record.api(), 5)
+            found.append([item["position"] for item in page["findings"]])
+            if page["next"] is None:
+                return found
+            params["after"] = str(page["next"])
+
+    assert walk() == [[1, 2, 3, 4, 5]]
+    assert walk(order="position", limit="2") == [[1, 2], [3, 4], [5]]
+    assert walk(order="class") == [[3, 5, 2, 1, 4]]
+    assert walk(order="class", limit="2") == [[3, 5], [2, 1], [4]]
+    assert walk(limit="5") == [[1, 2, 3, 4, 5]]  # exactly the last finding: no page follows
+    refusals = {
+        "limit": ("0", "51", "x", "", "9" * 5000),
+        "order": ("harm", ""),
+        "after": ("6", "0", "01", "x", "", "9" * 5000),
+    }
+    for name, values in refusals.items():
+        for value in values:
+            refused = get(desk, path, status=400, **{name: value})
+            assert refused == {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}}, (name, value[:9])
+    empty = get(desk, findings_path(desk, str(world.notice(2).id)), limit="10")
+    assert (empty["findings"], empty["next"], empty["total"]) == ([], None, 0)
 
 
 OUT_OF_SCOPE = {

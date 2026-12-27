@@ -90,7 +90,31 @@ UNTOLD = (
     "(state = 'open' AND (told_at IS NULL OR told_at < changed_at))"
     " OR (state = 'cleared' AND told_at IS NOT NULL AND told_at < cleared_at)"
 )
-"""SQL over `hub.monitor_hit`: a hit the session has not heard of in its current state (module docstring)."""
+"""SQL over `hub.monitor_hit`: a hit the session has not heard of in its current state (module docstring); the predicate
+of the index `monitor_hit_untold`, so the hits a task told before are not read."""
+_OPEN = (
+    "INSERT INTO hub.monitor_hit (id, task_id, digest, fingerprint, severity, state, opened_run, opened_at,"
+    " muted_until, told_at) SELECT t.id, %(task)s, t.digest, t.fingerprint, t.severity, 'open', %(run)s, %(now)s,"
+    " t.muted_until, CASE WHEN t.quiet THEN %(now)s::timestamptz END FROM unnest(%(ids)s::uuid[], %(digests)s::text[],"
+    " %(fingerprints)s::text[], %(severities)s::text[], %(mutes)s::timestamptz[], %(quiet)s::boolean[])"
+    " AS t(id, digest, fingerprint, severity, muted_until, quiet)"
+)
+_CHANGE = (
+    "UPDATE hub.monitor_hit h SET fingerprint = t.fingerprint, severity = t.severity, changed_run = %(run)s,"
+    " changed_at = %(now)s, told_at = CASE WHEN t.quiet THEN %(now)s::timestamptz ELSE h.told_at END,"
+    " told_wake = CASE WHEN t.quiet THEN NULL ELSE h.told_wake END"
+    " FROM unnest(%(ids)s::uuid[], %(fingerprints)s::text[], %(severities)s::text[], %(quiet)s::boolean[])"
+    " AS t(id, fingerprint, severity, quiet) WHERE h.id = t.id AND h.task_id = %(task)s"
+)
+_CLEAR = (
+    "UPDATE hub.monitor_hit h SET state = 'cleared', cleared_run = %(run)s, cleared_at = %(now)s,"
+    " told_at = CASE WHEN t.quiet THEN %(now)s::timestamptz ELSE h.told_at END,"
+    " told_wake = CASE WHEN t.quiet THEN NULL ELSE h.told_wake END,"
+    " muted_until = CASE WHEN h.muted_until = %(until_cleared)s THEN NULL ELSE h.muted_until END"
+    " FROM unnest(%(ids)s::uuid[], %(quiet)s::boolean[]) AS t(id, quiet)"
+    " WHERE h.id = t.id AND h.task_id = %(task)s"
+)
+"""The writes of a report's opened, changed and cleared hits (`_write_hits`)."""
 _COLUMNS = (
     "task_id, org_id, wg_id, state, reason, interval_s, wakes_per_hour, daily_cost_cap_micro_usd, check_version,"
     " last_started_at, last_ok_at, last_reported_at, last_hit_at, last_error_code, paused_by, cap_since, cost_day,"
@@ -207,12 +231,8 @@ def wakes_in_window(connection: Connection, monitor: Monitor, now: datetime) -> 
     since = now - rules.CAP_WINDOW
     if monitor.cap_since is not None and monitor.cap_since > since:
         since = monitor.cap_since
-    return _wakes_since(connection, monitor.task_id, since)
-
-
-def _wakes_since(connection: Connection, task_id: UUID, since: datetime) -> int:
     found = connection.execute(
-        "SELECT count(*) FROM hub.monitor_wake WHERE task_id = %s AND ordered_at > %s", (task_id, since)
+        "SELECT count(*) FROM hub.monitor_wake WHERE task_id = %s AND ordered_at > %s", (monitor.task_id, since)
     ).fetchone()
     return int(cast(tuple[int], found)[0])
 
@@ -226,18 +246,80 @@ def open_hits(connection: Connection, task_id: UUID) -> list[rules.Open]:
     return [rules.Open(str(row[0]), row[1], row[2], row[3], row[4], row[5]) for row in rows]
 
 
+def load_all(connection: Connection, task_ids: list[UUID]) -> dict[UUID, Monitor]:
+    """The records of the tasks that have one, by task, in one statement."""
+    rows = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.monitor WHERE task_id = ANY(%s::uuid[])", (task_ids,)
+    ).fetchall()
+    return {row[0]: Monitor(*row) for row in rows}
+
+
+@dataclass(frozen=True)
+class _Figures:
+    """What the API form of a monitor names besides its record: the open hits, the last run, the wakes of the last
+    hour and the cost of all sessions of the task."""
+
+    hits: list[tuple[Any, ...]]
+    last: tuple[Any, ...] | None
+    wakes: int
+    cost: int
+
+
+def _figures(connection: Connection, monitors: Sequence[Monitor], now: datetime) -> dict[UUID, _Figures]:
+    """The figures of every monitor of `monitors`, each kind in one statement for all of them, so a list costs four
+    statements whatever its length (ADR-1191). The cost is read only for a monitor whose base was taken today: for
+    every other one `cost_today` is 0 whatever the sessions cost."""
+    tasks = [monitor.task_id for monitor in monitors]
+    hits: dict[UUID, list[tuple[Any, ...]]] = {task: [] for task in tasks}
+    for row in connection.execute(
+        "SELECT h.* FROM unnest(%s::uuid[]) AS x(id) CROSS JOIN LATERAL (SELECT task_id, digest, severity, opened_at,"
+        " acked, muted_until, id FROM hub.monitor_hit WHERE task_id = x.id AND state = 'open'"
+        " ORDER BY opened_at DESC, id DESC LIMIT %s) AS h ORDER BY h.opened_at DESC, h.id DESC",
+        (tasks, rules.MAX_HITS),
+    ).fetchall():
+        hits[row[0]].append(row[1:6])
+    runs = connection.execute(
+        "SELECT r.* FROM unnest(%s::uuid[]) AS x(id) CROSS JOIN LATERAL (SELECT task_id, id, state, error_code,"
+        " ordered_at, ended_at, hits FROM hub.monitor_run WHERE task_id = x.id"
+        " ORDER BY ordered_at DESC, id DESC LIMIT 1) AS r",
+        (tasks,),
+    ).fetchall()
+    last = {row[0]: row[1:] for row in runs}
+    wakes = dict(
+        connection.execute(
+            "SELECT task_id, count(*) FROM hub.monitor_wake WHERE task_id = ANY(%s::uuid[]) AND ordered_at > %s"
+            " GROUP BY task_id",
+            (tasks, now - rules.CAP_WINDOW),
+        ).fetchall()
+    )
+    today = now.astimezone(UTC).date()
+    costs = dict(
+        connection.execute(
+            "SELECT s.task_id, sum(u.cost_micro_usd) FROM hub.session s JOIN hub.usage_counter u ON u.session_id = s.id"
+            " WHERE s.task_id = ANY(%s::uuid[]) GROUP BY s.task_id",
+            ([monitor.task_id for monitor in monitors if monitor.cost_day == today],),
+        ).fetchall()
+    )
+    return {
+        task: _Figures(hits[task], last.get(task), int(wakes.get(task, 0)), int(costs.get(task) or 0)) for task in tasks
+    }
+
+
 def as_json(connection: Connection, monitor: Monitor, *, on: bool, now: datetime) -> dict[str, Any]:
     """The API form of a monitor (`common.json#/$defs/monitor`)."""
-    hits = connection.execute(
-        "SELECT digest, severity, opened_at, acked, muted_until FROM hub.monitor_hit WHERE task_id = %s"
-        " AND state = 'open' ORDER BY opened_at DESC, id DESC LIMIT %s",
-        (monitor.task_id, rules.MAX_HITS),
-    ).fetchall()
-    last = connection.execute(
-        "SELECT id, state, error_code, ordered_at, ended_at, hits FROM hub.monitor_run WHERE task_id = %s"
-        " ORDER BY ordered_at DESC, id DESC LIMIT 1",
-        (monitor.task_id,),
-    ).fetchone()
+    return as_jsons(connection, [(monitor, on)], now=now)[0]
+
+
+def as_jsons(
+    connection: Connection, monitors: Sequence[tuple[Monitor, bool]], *, now: datetime
+) -> list[dict[str, Any]]:
+    """The API form of every monitor, each with whether it may run (`active`), in their order."""
+    figures = _figures(connection, [monitor for monitor, _on in monitors], now)
+    return [_json(monitor, figures[monitor.task_id], on=on, now=now) for monitor, on in monitors]
+
+
+def _json(monitor: Monitor, figures: _Figures, *, on: bool, now: datetime) -> dict[str, Any]:
+    last = figures.last
     return {
         "task_id": str(monitor.task_id),
         "org_id": str(monitor.org_id),
@@ -271,10 +353,10 @@ def as_json(connection: Connection, monitor: Monitor, *, on: bool, now: datetime
                 "acked": row[3],
                 "muted_until": _time(row[4]),
             }
-            for row in hits
+            for row in figures.hits
         ],
-        "wakes_last_hour": _wakes_since(connection, monitor.task_id, now - rules.CAP_WINDOW),
-        "cost_today_micro_usd": cost_today(monitor, task_cost(connection, monitor.task_id), now),
+        "wakes_last_hour": figures.wakes,
+        "cost_today_micro_usd": cost_today(monitor, figures.cost, now),
     }
 
 
@@ -674,46 +756,7 @@ def _succeeded(
         monitor, notices = set_state(connection, task, monitor, RUNNING, None, actor=actor, now=now)
     mutes = _mutes(connection, task.id, [item.digest for item in body.hits])
     result = rules.classify(open_hits(connection, task.id), body.hits, now=now, mutes=mutes)
-    for opened in result.opened:
-        item = opened.item
-        connection.execute(
-            "INSERT INTO hub.monitor_hit (id, task_id, digest, fingerprint, severity, state, opened_run, opened_at,"
-            " muted_until, told_at) VALUES (%s, %s, %s, %s, %s, 'open', %s, %s, %s, %s)",
-            (
-                uuid7(),
-                task.id,
-                item.digest,
-                item.fingerprint,
-                item.severity,
-                run_id,
-                now,
-                opened.muted_until,
-                now if opened.quiet else None,
-            ),
-        )
-    for changed in result.changed:
-        connection.execute(
-            "UPDATE hub.monitor_hit SET fingerprint = %s, severity = %s, changed_run = %s, changed_at = %s,"
-            " told_at = CASE WHEN %s THEN %s ELSE told_at END, told_wake = CASE WHEN %s THEN NULL ELSE told_wake END"
-            " WHERE id = %s",
-            (
-                changed.item.fingerprint,
-                changed.item.severity,
-                run_id,
-                now,
-                changed.quiet,
-                now,
-                changed.quiet,
-                changed.hit.id,
-            ),
-        )
-    for cleared in result.cleared:
-        connection.execute(
-            "UPDATE hub.monitor_hit SET state = 'cleared', cleared_run = %s, cleared_at = %s,"
-            " told_at = CASE WHEN %s THEN %s ELSE told_at END, told_wake = CASE WHEN %s THEN NULL ELSE told_wake END,"
-            " muted_until = CASE WHEN muted_until = %s THEN NULL ELSE muted_until END WHERE id = %s",
-            (run_id, now, cleared.quiet, now, cleared.quiet, UNTIL_CLEARED, cleared.hit.id),
-        )
+    _write_hits(connection, task.id, result, run_id=run_id, now=now)
     if result.opened or result.changed:
         connection.execute("UPDATE hub.monitor SET last_hit_at = %s WHERE task_id = %s", (now, task.id))
     if monitor.state == PAUSED:
@@ -722,14 +765,61 @@ def _succeeded(
     return wake, notices + more
 
 
+def _write_hits(
+    connection: Connection, task_id: UUID, result: rules.Classified, *, run_id: UUID, now: datetime
+) -> None:
+    """Write what a report changes, one statement each for the opened, the changed and the cleared hits, whatever their
+    number (a report of `rules.MAX_HITS` hits that replaces as many made 100 statements)."""
+    values = {"task": task_id, "run": run_id, "now": now}
+    if result.opened:
+        opened = result.opened
+        connection.execute(
+            _OPEN,
+            {
+                **values,
+                "ids": [uuid7() for _ in opened],
+                "digests": [new.item.digest for new in opened],
+                "fingerprints": [new.item.fingerprint for new in opened],
+                "severities": [new.item.severity for new in opened],
+                "mutes": [new.muted_until for new in opened],
+                "quiet": [new.quiet for new in opened],
+            },
+        )
+    if result.changed:
+        changed = result.changed
+        connection.execute(
+            _CHANGE,
+            {
+                **values,
+                "ids": [known.hit.id for known in changed],
+                "fingerprints": [known.item.fingerprint for known in changed],
+                "severities": [known.item.severity for known in changed],
+                "quiet": [known.quiet for known in changed],
+            },
+        )
+    if result.cleared:
+        gone = result.cleared
+        connection.execute(
+            _CLEAR,
+            {
+                **values,
+                "ids": [hit.hit.id for hit in gone],
+                "quiet": [hit.quiet for hit in gone],
+                "until_cleared": UNTIL_CLEARED,
+            },
+        )
+
+
 def _mutes(connection: Connection, task_id: UUID, digests: list[str]) -> dict[str, datetime | None]:
-    """The `muted_until` of the newest row of each digest (a mute is carried into a new opening, module docstring)."""
+    """The `muted_until` of the newest row of each digest (a mute is carried into a new opening, module docstring): one
+    probe of the index `monitor_hit_newest` per digest, whatever the number of hits the task had."""
     if not digests:
         return {}
     rows = connection.execute(
-        "SELECT DISTINCT ON (digest) digest, muted_until FROM hub.monitor_hit WHERE task_id = %s AND digest = ANY(%s)"
-        " ORDER BY digest, opened_at DESC, id DESC",
-        (task_id, digests),
+        "SELECT d.digest, h.muted_until FROM unnest(%s::text[]) AS d(digest) CROSS JOIN LATERAL (SELECT x.muted_until"
+        " FROM hub.monitor_hit x WHERE x.task_id = %s AND x.digest = d.digest ORDER BY x.opened_at DESC, x.id DESC"
+        " LIMIT 1) h",
+        (sorted(set(digests)), task_id),
     ).fetchall()
     return {row[0]: row[1] for row in rows}
 

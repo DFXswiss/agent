@@ -85,9 +85,15 @@ Their only readers are the organization's devices; an admin wraps each epoch but
   A runner takes `ignored` for done, so a wrap the hub dropped while the switch was off would never be sent again once it is on; the owner's decision (all admins have the owner's access, option A on the company records) needs no switch for the key.
   The switch gates every route, request and new record of an organization's subscriptions; the elected device's renewal of a stored one is written whatever the switch, because the provider rotates the refresh token with the renewal and a refused write would leave a dead login.
 - **Admin added**: catch-up (04-crypto.md section 5.11) wraps every epoch of `OCK` for the new admin, from any holder; no step of a person.
+  *Fixed 2026-12-26:* only a device that held `OCK` did so; the hub's `GET /v1/orgs/{org}/catch-up` did not list these slots, and the agent tool and the web client dropped them.
+  So in an organization without such a device the new admin got `org_key_missing` until another admin ran `org-rotate`.
+  The hub now lists them for every admin and admin's agent that holds the epoch through a wrap of a current reader, and both clients deliver them: the tool with the command that promotes the member and after every later writing command, the web client after every log change and every 10 minutes.
+  Neither the hub's list nor the clients name a device for this key: among the devices only a central executor may read it (section 6 "Amended 2026-12-21").
+  Both send at most 20 wraps per request, so the hub answers each within 100 ms (ADR-1191).
 - **Admin removed or demoted, member left**: the organization's `cred` scope is never in R of the membership batch (like a user's `CK`, KM-20).
   The hub marks it due: `GET /v1/orgs/{org}/subscriptions` answers `rotation_due` while a holder of the current epoch is no reader any more.
   An admin then runs `agent-platform subscriptions org-rotate --org <org>`: the tool draws `OCK_{e+1}`, wraps it for every remaining reader and seals every record of the organization again under it in one request (`POST /v1/orgs/{org}/credentials/rotate`, all or nothing).
+  *Amended 2026-12-27:* with more than 222 records or 900 KiB of ciphertext the tool uploads them in parts first and the last request switches the key and every record at once, still all or nothing ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: a limit per program" point 5).
   The rotation is a step of an admin, not automatic: no client runs it by itself yet, which is the gap this decision leaves; until then the hub refuses every route of a removed admin at once (section 3), and what the former admin read before stays with it, as for every rotation.
 
 ### 3. Rights
@@ -156,7 +162,8 @@ After the device choice (section 3) an admitted admin still could not take a wai
 
 - The web lists it: "My subscriptions" shows an active admin, per organization, exactly the subscriptions `owner_requests` of `GET /v1/orgs/{org}/subscriptions` names (the rule of the tile "Needs a decision", `summary.org_owner_keys`), with name and address opened with the organization's key (`web/src/core/subscriptions/orgs.ts`).
 - The web logs it in: "Log in now" sends `claude.login` naming the organization (`owner`, `org_id`) to a device the hub names for the organization's key and its verified log confirms, and every follow-up - the code, the click into the check for humans, the relay - names it as well (`web/src/core/requests/client.ts`).
-- The device takes the admin's click: a login of an organization's subscription acts for the organization, so its requester is never its owner; the device now takes the click, the consents and the screen of an active admin's own identity (`Incoming.person`, runner version 9), never those of an agent.
+- The device takes the admin's click: a login of an organization's subscription acts for the organization, so its requester is never its owner; the device now takes the click, the consents and the screen of an active admin's own identity (`Incoming.person`, runner version 9), never those of an agent;
+  since 2026-12-27 the admin's agent gets the screen too ([ADR-106](106-vnc-when-a-human-is-needed.md) section 3b).
 - The screen: an admin's `vnc.open` of such a login names the organization, the hub admits, keeps and tunnels it by the device rule of the organization's key (`store.ORG_SCREEN_KINDS`, `store.serves`), and the tool sends it so (`vnc --login`); the web has no VNC client.
 - The relay and every later step of the tool: `GET /v1/device-requests/{id}` names the request's organization (`org_id`), so `claude login --request --code`, `subscriptions check` and `vnc --login` reach the device of its key without `--org`.
 - Write-back, measurement and the counts worked already: the device writes the new login under the organization's key while answering the admin's request, the measuring central executor's next reading clears the need, and the list, the tile and `GET /v1/health/subscriptions` go down (`test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_measured`).
@@ -279,6 +286,7 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   Such a row's step is a support request naming the ID, so that the owning operator becomes a member, because only that operator opens the record.
   A row never names both an address and a reason: `subscription_address` holds exactly one of `sealed` and `missing`.
   The summary rows of the agent tool and of its history carry the reason as `address_missing` beside `title`.
+  Where the token of a second-program login cannot be decoded and the agent tool takes the `email` the record keeps, its answers name that as `address_fallback` with the reason `token_unreadable` (`subaddresses.address_fallback`); a logged-out login has no token and names none.
 - Visible ID, a justified deviation from C9 of [ADR-796](796-calm-pages.md) (also on its sub-pages of C4): a row without an address shows its subscription's ID in the sentence, because the ID is the one fact that tells two such rows apart and the repair (an admin's or the owner's command, a support request) names it; the copy control stays beside the title.
   `web/tests/core/names-class.test.ts` lists each of these sentences in `ID_MESSAGES`.
 - Removed: the event kind `subscription.address` and everything around it - the hub's writer check and bound (`agent_hub.events.addresses`), the paged reads and the address book of the web (`web/src/ui/subscriptions/addressBook.ts`) and of the agent tool (`Account.subscription_addresses`).

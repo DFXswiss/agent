@@ -429,6 +429,61 @@ def test_the_tool_prints_the_hubs_values_of_the_shared_fixture(world: World, hub
         assert {key: printed[expected["task_id"]][key] for key in SERVED} == {key: expected[key] for key in SERVED}
 
 
+def _step(world: World, hub: HubFake, title: str, urgency: str, since: str, *, person: str = "") -> str:
+    """A task that waits for a person (`needs_decision/assigned`, ADR-2911)."""
+    task = world.task(title)
+    hub.tasks[task]["task"]["urgency"] = urgency
+    person = person or world.account.id
+    hub.attention[task] = record(task, "needs_decision", "assigned", since, ref_kind="user", ref_id=person)
+    return task
+
+
+def test_status_steps_lists_what_waits_for_the_user_most_urgent_first(world: World, hub: HubFake, tool: Tool) -> None:
+    late = _step(world, hub, "Merge the release", "normal", "2026-11-24T11:00:00.000Z")
+    early = _step(world, hub, "Grant the write access", "normal", "2026-11-24T10:00:00.000Z")
+    urgent = _step(world, hub, "Revoke the leaked key", "urgent", "2026-11-24T12:00:00.000Z")
+    _step(world, hub, "A step of a colleague", "urgent", "2026-11-24T09:00:00.000Z", person=uuid7())
+    code, document = tool.run("status", "--steps")
+    assert code == 0, document
+    assert [step["task_id"] for step in document["steps"]] == [urgent, early, late]
+    first = document["steps"][0]
+    assert (first["org_id"], first["urgency"], first["title"]) == (world.org, "urgent", "Revoke the leaked key")
+    assert (first["waits_for"], first["since"]) == (world.account.id, "2026-11-24T12:00:00.000Z")
+    assert first["url"].endswith(urgent)
+    assert (document["complete"], document["unverified"]) == (True, 0)
+    # the same through the MCP server, and page by page
+    assert connector.tool_run({"args": ["status", "--steps"]}, tool.env) == {"ok": True, **document}
+    original = hub.r_me_open_steps
+
+    def small_pages(request: Any, body: Any) -> tuple[int, Any]:
+        request.query["limit"] = "1"
+        return original(request, body)
+
+    hub.override("r_me_open_steps", small_pages)
+    assert tool.run("status", "--steps")[1] == document
+    hub.restore("r_me_open_steps")
+
+
+def test_status_steps_counts_what_it_cannot_read_and_says_when_more_wait(
+    world: World, hub: HubFake, tool: Tool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = _step(world, hub, "Sign in", "high", "2026-11-24T10:00:00.000Z")
+    row = hub.tasks[task]["task"]
+    good = {"task": row, "attention": hub.served(row, hub.attention[task])}
+    bad = ["x", {"task": "x"}, {**good, "task": {**row, "org_id": uuid7()}}, {**good, "attention": {}}]
+    route = ("GET", "/v1/me/open-steps")
+    hub.hooks[route] = lambda body, request: (200, {"items": [*bad, good], "next_before": "c1"})
+    document = tool.run("status", "--steps")[1]  # the same cursor again ends the paging
+    assert [step["task_id"] for step in document["steps"]] == [task, task]
+    assert (document["complete"], document["unverified"]) == (True, 2 * len(bad))
+    monkeypatch.setattr(attention, "STATUS_MAX", 1)
+    assert tool.run("status", "--steps")[1]["complete"] is False
+    hub.hooks[route] = lambda body, request: (200, {"items": None})
+    assert tool.run("status", "--steps")[1]["reason"] == "response_invalid"
+    for argv in (("--steps", "--overview"), ("--steps", "--attention"), ("--steps", "--org", world.org)):
+        assert tool.run("status", *argv)[1]["error"] == "invalid_argument", argv
+
+
 def test_bad_attention_arguments(world: World, tool: Tool) -> None:
     # without an attention category, `--org` lists the task dashboard of that organization (ADR-108)
     assert tool.run("task", "list", "--org", world.org)[0] == 0

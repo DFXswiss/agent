@@ -5,6 +5,8 @@ Amends the A38 review rules of `docs/a38.md` ("Review completion", "Reduced revi
 Section 4 amended 2026-12-19 by the owner's correction (ADR-497, amendment of that day): the merge restriction it put into the harness is deleted.
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): `agent_runner.github.review_rule` is no longer the review rule of `github.merge`; the hub's merge executor judges the reviews of exactly the pinned head and refuses a head without its own Review 2 with its own reason (`review2`).
 The device code `review_rule=review_head_mismatch` of the addendum of 2026-12-15 remains only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
+Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): where the reviews are records, a head that only takes the base branch in keeps both of them without a reduced review once the hub proved the own change the same.
+Since 2026-12-27 that holds too when the merge conflicted in nothing but CSV files.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -101,3 +103,8 @@ Section 3's diff for `merge` is therefore now only what each merge resolved itse
 The start text names each file the base changed in the files of section 3 with its added and removed lines and the command to read it, so the reviewer still reads it where the pull request's code or the resolution depends on it.
 A git without `--remerge-diff` (before 2.36) keeps the earlier, complete diff.
 The class, the guard and what counts as a review do not change.
+
+## Amendment (2026-12-26): the reduced review while the review records decide
+
+While the review records decide, a head whose line holds nothing but merges of the base gets Review 1 and Review 2 each as a reduced review of the conflict resolutions, given as a record of that run ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+A Markdown commit on that line makes the review the full one there; for review comments this ADR stays as it is.

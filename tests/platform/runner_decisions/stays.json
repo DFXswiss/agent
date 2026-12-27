@@ -176,13 +176,20 @@
     },
     "agent_runner.prompts.release": {
       "JOBS_S": "SE-33",
+      "Releaser._decide": "SE-33",
+      "Releaser._decide_saved": "SE-33",
+      "SAVE_S": "SE-33",
       "WITHDRAW_S": "SE-33"
+    },
+    "agent_runner.prompts.resume": {
+      "REST_S": "SE-29"
     },
     "agent_runner.prompts.retention": {
       "RETAIN_S": "MI-19"
     },
     "agent_runner.reconcile.engine": {
-      "PERIOD_S": "SE-63"
+      "PERIOD_S": "SE-63",
+      "REST_S": "SE-63"
     },
     "agent_runner.requests.service": {
       "EXPIRY_S": "SE-62",
@@ -247,8 +254,13 @@
       "IDLE_POLL_S": "CT-25",
       "MIN_INTERVAL_S": "CT-25"
     },
+    "agent_runner.vm.diskfit": {
+      "RESERVE_DIVISOR": "VM-59"
+    },
     "agent_runner.vm.lifecycle": {
       "AGENT_PROBE_TIMEOUT_S": "VM-35",
+      "JOIN_WAIT_S": "VM-60",
+      "LOCK_WAIT_S": "VM-60",
       "RECONCILE_WAIT_S": "VM-28"
     },
     "agent_runner.vm.lima": {
@@ -268,6 +280,10 @@
       "WATCH_SECONDS": "WV-21"
     },
     "agent_runner.workvm.manager": {
+      "FLUSH_SECONDS": "WV-20",
+      "HELD_SECONDS": "WV-20",
+      "LOCK_SECONDS": "WV-20",
+      "STORE_SECONDS": "WV-20",
       "VOLUME_POLL": "WV-19",
       "WorkVms._free_slot": "WV-11"
     },
@@ -280,7 +296,15 @@
     "agent_runner.workvm.tasks": {
       "DISK_INTERVAL": "WV-45",
       "HEALTH_INTERVAL": "WV-45",
-      "INTERVAL": "WV-45"
+      "INTERVAL": "WV-45",
+      "PROOF_INTERVAL": "WV-45"
+    },
+    "agent_runner.workvm.proof": {
+      "GONE_S": "WV-52",
+      "POLL_S": "WV-52",
+      "RETRY_S": "WV-52",
+      "SETTLE_S": "WV-52",
+      "WAIT_S": "WV-52"
     },
     "agent_runner.login.container": {
       "CONNECT_TIMEOUT_S": "MI-43",
@@ -295,6 +319,10 @@
       "PASS_S": "MQ-54",
       "WINDOW_S": "MQ-54",
       "quota_body": "MQ-54"
+    },
+    "agent_runner.runplace.modelaccess": {
+      "POLL_SECONDS": "WV-51",
+      "WAIT_SECONDS": "WV-51"
     },
     "agent_runner.runplace.source": {
       "FOLLOW_POLL": "WV-51",

@@ -120,7 +120,7 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
         row["milestone_id"] = _milestone(connection)
     if table in ("core_pull_change", "core_pull_task", "core_pull_revert", "pull_record"):
         row["repo_id"] = _core_repo(connection)
-    if table == "pull_finding":
+    if table in ("pull_finding", "pull_record_comparison"):
         record = _row("pull_record")
         record["repo_id"] = _core_repo(connection)
         connection.execute(
@@ -131,6 +131,8 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
             list(record.values()),
         )
         row["record_id"] = record["id"]
+        if table == "pull_record_comparison":
+            row["repo_id"] = record["repo_id"]
     if table in ("release_approval", "release_approval_again", "release_exception"):
         row["release_id"] = _release_request(connection)
     if table == "core_pull_open_person":
@@ -155,7 +157,8 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
 
 TRUNCATED_WITH = {
     "core_pull_open_snapshot": ("core_pull_open_person",),
-    "pull_record": ("pull_finding", "task_todo_item", "core_review"),
+    "org_unique_name": ("org_current_name",),
+    "pull_record": ("pull_finding", "task_todo_item", "core_review", "pull_record_comparison", "release_review_run"),
 }
 """An append-only table others reference: PostgreSQL refuses its TRUNCATE for the foreign key before any trigger runs,
 so the TRUNCATE names the referencing tables too, after it - the table's own truncate guard fires first."""
@@ -245,6 +248,51 @@ def test_triggers_fire_in_replica_mode(migrated_db: HubDatabase, table: str) -> 
         for statement in _changes(table):
             with pytest.raises(psycopg.errors.RaiseException):
                 admin.execute(statement)
+
+
+PIECES = (
+    "INSERT INTO hub.audit_piece_window (route, object_id, actor_id, actor_kind, org_id, wg_id, opened_at, last_at,"
+    " positions, requests, repeated) VALUES ('r', gen_random_uuid(), gen_random_uuid(), 'device', gen_random_uuid(),"
+    " gen_random_uuid(), now(), now(), '{[0,3)}', 4, '{\"1\": 1}') RETURNING id"
+)
+"""A window of accepted pieces whose audit row is not written yet (migration 20261225101500_audit_piece_window)."""
+
+
+@pytest.mark.parametrize("replica", [False, True])
+def test_a_window_of_pieces_only_gains_pieces_until_its_row_is_written(
+    migrated_db: HubDatabase, *, replica: bool
+) -> None:
+    """The guard of `hub.audit_piece_window` (`hub.audit_piece_window_kept`, enabled always), for the owner as well and
+    under `session_replication_role = replica`: no delete, no truncate, no other object or actor, no position less, no
+    later first and no earlier last request, no piece in an ended window and no change of a written one."""
+    change = "UPDATE hub.audit_piece_window SET {} WHERE id = %s"
+
+    def refused(admin: psycopg.Connection[Any], *changes: str) -> None:
+        for text in changes:
+            with pytest.raises(psycopg.errors.RaiseException):
+                admin.execute(change.format(text), (row,))
+        with pytest.raises(psycopg.errors.RaiseException):
+            admin.execute("DELETE FROM hub.audit_piece_window WHERE id = %s", (row,))
+        with pytest.raises(psycopg.errors.RaiseException):
+            admin.execute("TRUNCATE hub.audit_piece_window")
+
+    with migrated_db.admin() as admin:
+        if replica:
+            admin.execute("SET session_replication_role = replica")
+        found = admin.execute(PIECES).fetchone()
+        assert found is not None
+        row = found[0]
+        refused(admin, "positions = '{[0,2)}'", "requests = 3", "object_id = gen_random_uuid()", "actor_kind = 'user'")
+        refused(admin, "opened_at = opened_at + interval '1 s'", "last_at = last_at - interval '1 s'")
+        admin.execute(change.format("positions = '{[0,3),[5,6)}', requests = 5"), (row,))
+        earlier, later = "opened_at = opened_at - interval '1 s'", "last_at = last_at + interval '1 s'"
+        admin.execute(change.format(f"{earlier}, {later}"), (row,))
+        with pytest.raises(psycopg.errors.CheckViolation):
+            admin.execute(change.format("written_at = now()"), (row,))
+        admin.execute(change.format("ended_at = now()"), (row,))
+        refused(admin, "positions = '{[0,9)}'", "requests = 6", "repeated = '{}'", "ended_at = NULL", earlier, later)
+        admin.execute(change.format("written_at = now()"), (row,))
+        refused(admin, "written_at = NULL", "last_at = now()")
 
 
 WAITING_ROW = (

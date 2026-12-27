@@ -13,17 +13,18 @@ from collections.abc import Callable
 from typing import Annotated, Any
 from uuid import UUID
 
+from fastapi import Request
 from pydantic import StringConstraints
 
 from agent_hub.agents.identity import actor
 from agent_hub.auth.fields import Strict, decode
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, tally
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import orgs
-from agent_hub.orgs.routes import parse_id, publish_append_async, user_id
+from agent_hub.orgs.routes import admin_gate, parse_id, publish_append_async, user_id
 
 router = HubRouter()
 
@@ -64,10 +65,16 @@ async def _answer(context: HubContext, stored: orgs.Stored) -> None:
         await publish_append_async(context, stored.result)
 
 
-@router.post("/v1/orgs/{org}/invites", auth="browser", right="org:admin")
-async def create_invite(org: str, body: CreateInvite, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+INVITES_ROUTE = "/v1/orgs/{org}/invites"
+
+
+@router.post(INVITES_ROUTE, auth="browser", right="org:admin")
+async def create_invite(
+    org: str, body: CreateInvite, context: Context, principal: CurrentPrincipal, request: Request
+) -> dict[str, Any]:
     org_id = _org(org)
     package = decode(body.package_ct)
+    await admin_gate(context, principal, request, INVITES_ROUTE, [body.entry])
     now = context.clock()
     root = context.config.platform_root_key
     stored = await _in_transaction(
@@ -89,13 +96,23 @@ async def create_invite(org: str, body: CreateInvite, context: Context, principa
 
 @router.get("/v1/orgs/{org}/invites", auth="browser", right="org:admin", read_resource="org.invites")
 async def list_invites(
-    org: str, context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+    org: str,
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    kind: str | None = None,
+    state: str | None = None,
 ) -> dict[str, Any]:
     org_id = _org(org)
-    window = paging.window(before, limit, orgs.MAX_LISTED)
+    window = paging.window(before, tally.bounded_limit(limit), orgs.MAX_LISTED)
+    only = orgs.Filter(kind, state)
     now = context.clock()
     user = user_id(principal)
-    return await _in_transaction(context, lambda c: orgs.listing(c, org_id=org_id, user=user, now=now, window=window))
+    return await _in_transaction(
+        context, lambda c: orgs.listing(c, org_id=org_id, user=user, now=now, window=window, only=only)
+    )
 
 
 @router.post("/v1/orgs/{org}/invites/{id}/revoke", auth="browser", right="org:admin")

@@ -170,8 +170,10 @@ class Writer:
         permits: bool = True,
         outcome: str = machine.DONE_WRITE,
         known: bool = True,
+        decides: bool = True,
         read_outcome: str | None = None,
     ) -> None:
+        self.decided = decides
         self.acting, self._permits, self.outcome, self.scope_known = acting, permits, outcome, known
         self.read_outcome = read_outcome
         self.current: dict[int, str] = {}
@@ -187,8 +189,8 @@ class Writer:
     def organizations(self) -> frozenset[str]:
         return frozenset({ORG}) if self.acting else frozenset()
 
-    def permits(self, org: str, name: str) -> bool:
-        return self._permits
+    def permission(self, org: str, name: str) -> bool | None:
+        return self._permits if self.decided else None
 
     def read(self, target: Target) -> tuple[str | None, str]:
         self.reads.append(target)
@@ -336,6 +338,19 @@ def test_nothing_is_read_or_written_outside_the_coordinated_repositories_or_with
 
 
 # ------------------------------------------------------------------------------------------------- retries
+
+
+def test_a_note_of_an_account_github_did_not_answer_for_stays(writer: Connection, pool: Pool) -> None:
+    """ADR-2842: the scope is known but does not decide on the repository yet; before, the note was dropped as
+    `refused:not_found` and the pull request never got its line."""
+    repo(writer)
+    pending = fresh()
+    pending.note("pull_request", payload(), 5, NOW)
+    double = Writer(permits=False, decides=False)
+    assert run(pool, pending, double) == {"held:scope_unknown": 1}
+    assert (len(pending), double.reads) == (1, [])
+    later = LATER + timedelta(seconds=page_link.SETTLE_SECONDS)
+    assert run(pool, pending, Writer(), later) == {page_link.WRITTEN: 1}
 
 
 @pytest.mark.parametrize("at", ["read", "write"])
@@ -664,7 +679,8 @@ def test_the_first_pass_sweeps_before_any_relay_pass_switched_the_notes_on(
             features=Switches("local", frozenset({PULL_PAGE_LINK})), public=SimpleNamespace(origin=ORIGIN)
         ),
     )
-    assert page_link.run_job(context) == {"swept": 1}
+    # the job's writer has no provider here, so the noted delivery waits for it
+    assert page_link.run_job(context) == {"swept": 1, page_link.WAITING: 1}
     assert len(fresh_pending) == 1
     assert fresh_pending.sweep_from is None  # the window was read to its end, with its delivery noted
 
@@ -894,8 +910,11 @@ def test_a_note_left_out_after_the_sweeps_end_while_a_page_is_read_extends_the_s
 
 def scans(writer: Connection, sql: str, params: Any) -> list[tuple[str, int]]:
     """The scans of `hub.github_delivery_raw` in the executed plan of `sql` (`EXPLAIN ANALYZE`): the index each reads
-    and the rows it read - the rows it returned and the rows a filter removed, times its loops."""
-    writer.execute("SET enable_seqscan = off")
+    and the rows it read - the rows it returned and the rows a filter removed, times its loops. The few rows of a test
+    are never analyzed, so the planner may take a scan of the whole table or a bitmap with a sort for as cheap as the
+    index read in its order: both are off here."""
+    for setting in ("enable_seqscan", "enable_bitmapscan"):
+        writer.execute(f"SET {setting} = off")
     row = writer.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, params).fetchone()
     assert row is not None
     plan = json.loads(row[0]) if isinstance(row[0], str) else row[0]
@@ -1171,7 +1190,7 @@ class Reading(page_link.TextWriter):
     def organizations(self) -> frozenset[str]:
         return frozenset({ORG})
 
-    def permits(self, org: str, repo: str) -> bool:
+    def permission(self, org: str, repo: str) -> bool | None:
         return True
 
 

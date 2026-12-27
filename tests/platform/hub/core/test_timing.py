@@ -37,6 +37,8 @@ from starlette.websockets import WebSocketDisconnect
 from agent_core.record.connection import parse_connection_string
 from agent_hub import cli
 from agent_hub.audit import recorder
+from agent_hub.capacity import later as work_starts
+from agent_hub.capacity import starts
 from agent_hub.config import HubConfig, LokiLogin
 from agent_hub.db import pool as pool_module
 from agent_hub.db.pool import POOL_OWNER, SESSION, configure, open_pool
@@ -61,12 +63,16 @@ from agent_hub.stream import bus as bus_module
 from agent_hub.stream.bus import Bus, encode
 from agent_hub.stream.publish import Audience, Published
 from agent_hub.stream.service import StreamService
+from agent_hub.subscriptions import checks as subscription_checks
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, start_hub
 
 SECRET = "sk-live-7f3a9c2e5b1d4a8f"
 """A value that looks like a secret: it must never reach a line or a figure."""
 PATH_ID = "0192f3a0-0000-7000-8000-0000000000aa"
+QUERY_NAME = "querynameofthistest"
+"""The name of a query parameter; no table, column or route of the hub holds it, so a line that does took it from the
+request."""
 TEMPLATE = "/v1/test/timing/item/{item}"
 
 router = HubRouter()
@@ -1486,6 +1492,8 @@ SIGNAL_SHAPE = "SELECT %s::text AS signal"
         ("modes", "signal modes"),
         ("invites", "signal invites"),
         ("push", "signal push"),
+        ("work-start", "signal work-start"),
+        ("subscriptions", "signal subscriptions"),
     ],
 )
 def test_the_work_of_each_signal_worker_has_its_owner(
@@ -1521,6 +1529,16 @@ def test_the_work_of_each_signal_worker_has_its_owner(
             monkeypatch.setattr(invite_signals, "announce", work)
             invite_signals.on_log_appended("log.appended", ids)
             invite_signals.wait()
+        elif area == "work-start":
+            # `work` answers None, a judgement made: the worker is done with the entry
+            monkeypatch.setattr(work_starts, "_judged", work)
+            asked = starts.Request(session_id=uuid.uuid4(), ticket="0" * 16, cpus=1, kind="work", action="poll")
+            work_starts.queue(cast(Any, context), uuid.uuid4(), asked)
+            work_starts.wait()
+        elif area == "subscriptions":
+            monkeypatch.setattr(subscription_checks, "make", work)
+            subscription_checks.later(context, uuid.uuid4(), [uuid.uuid4()])
+            subscription_checks.wait()
         else:
             monkeypatch.setitem(push_sender._context, "hub", context)
             monkeypatch.setattr(push_sender, "_run", work)
@@ -2094,13 +2112,18 @@ def test_the_figures_in_the_textfile(tmp_path: Path, figures: timing.Timings, wr
 
 def test_no_value_path_id_or_secret_reaches_a_line_or_a_figure(
     timed: HubHarness,
-    figures: timing.Timings,
     lines: pytest.LogCaptureFixture,
     hub_pool: ConnectionPool[Any],
     slow_statements: statement_budget.SlowStatements,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """What the requests and the statement below write, lines and figures alike. The figures begin after the start of
+    the hub, as the captured lines do: a job of the start names the table `hub.token_usage` in its statements
+    (ADR-2880)."""
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
     timed.anon.get(f"/v1/test/timing/item/{PATH_ID}", headers={"Authorization": f"Bearer {SECRET}"})
-    timed.anon.post(f"/v1/nothing/{PATH_ID}?token={SECRET}", content=SECRET.encode())
+    timed.anon.post(f"/v1/nothing/{PATH_ID}?{QUERY_NAME}={SECRET}", content=SECRET.encode())
     with timing.attributed("test.privacy"), hub_pool.connection() as connection:
         connection.execute(f"SELECT pg_sleep(0.11), '{SECRET}'")
     written = lines.text + "\n".join(timing.prom_lines(figures.snapshot()))
@@ -2108,7 +2131,7 @@ def test_no_value_path_id_or_secret_reaches_a_line_or_a_figure(
     assert "hub.statement" in written
     assert SECRET not in written
     assert PATH_ID not in written
-    assert "token" not in written
+    assert QUERY_NAME not in written
     assert "testclient" not in written  # no client address
     _take(slow_statements, "job test.privacy", "SELECT pg_sleep(?), ?")
 

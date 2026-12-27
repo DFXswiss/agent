@@ -1,16 +1,21 @@
 """U-HUB-device-api (rehearsal): what the hub does ahead at its start for the first requests of a process
 (`agent_hub.device.rehearsal`, `agent_hub.app`, V1 of the hub call inventory, ADR-1191). The connections of the device
 calls have the statements of the device state prepared before the hub listens; the limit of the preparation and a
-failure leave connections unprepared, counted, and the hub starts; a connection opened later is not prepared; and the
-backend of the asynchronous library is loaded."""
+failure leave connections unprepared, counted, and the hub starts; a connection opened later in place of one that
+reached its age is prepared before it is lent, one in place of a broken one or one that rolled back by the first read
+of the state on it (`agent_hub.device.routes`); and the backend of the asynchronous library is loaded."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 import subprocess
 import sys
 import textwrap
 from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -22,7 +27,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import cli
 from agent_hub.app import create_app
 from agent_hub.db.pool import DEVICE_POOL_MAX, HubPool, open_served_pool
-from agent_hub.device import rehearsal, state
+from agent_hub.device import rehearsal, routes, state
 from agent_hub.device.rehearsal import DEVICES, prepare
 from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
@@ -284,34 +289,176 @@ def test_every_statement_is_bounded_and_reads_only(
     assert set(found) == {("20ms", rehearsal.LOCK_TIMEOUT, "off", "on", "repeatable read", "force_generic_plan")}
 
 
-def test_a_rollback_drops_what_was_prepared(fleet: Fleet, lane: HubPool) -> None:
-    """What the preparation does not hold (module docstring of `agent_hub.device.rehearsal`): psycopg drops the prepared
-    statements of a connection whose transaction rolls back; the other connections keep theirs."""
-    connected(fleet)
+# --- a connection that is not prepared while the hub serves ----------------------------------------------------------
+
+
+class Lends:
+    """A pool that lends one connection, so a test knows which one a read of the route runs on."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.lent = connection
+
+    @contextmanager
+    def connection(self) -> Iterator[psycopg.Connection[Any]]:
+        yield self.lent
+
+
+def state_read(fleet: Fleet, device: Actor, connection: psycopg.Connection[Any]) -> dict[str, Any]:
+    """One read of the device's state on `connection`, through the function of the route `GET /v1/device/state`."""
+    context: Any = SimpleNamespace(pool=Lends(connection), config=fleet.hub.config, clock=fleet.hub.clock)
+    return asyncio.run(routes._coalesced_state(context, UUID(device.id), "platform"))
+
+
+COUNTING = "SELECT (SELECT count(*) FROM ("
+"""The start of the statement that counts the rows of the lists (`agent_hub.db.kept.foresee`)."""
+
+
+def only_counted(prepared: dict[str, Any], expected: set[str]) -> None:
+    """A request's read prepared the statements of the preparation, but for lists the counting statement holds."""
+    assert set(prepared) < expected
+    [counting] = [re.sub(r"\$\d+", "?", text) for text in prepared if text.startswith(COUNTING)]
+    for text in expected - set(prepared):
+        assert f"({re.sub(r'\$\d+', '?', text)})" in counting, text
+
+
+def test_one_read_prepares_every_statement_after_a_rollback(fleet: Fleet, lane: HubPool) -> None:
+    """psycopg drops the prepared statements of a connection whose transaction rolls back, or whose savepoint does while
+    the transaction goes on and commits; the other connections keep theirs. One read of the state afterwards leaves all
+    of its statements prepared, the same as on a connection that never rolled back but for the lists without rows, which
+    it only counts, and the next read uses those plans."""
+    device = connected(fleet)
     prepare(lane, fleet.hub.config, fleet.hub.clock)
     with lane.lane(10) as connections:
-        first = connections[0]
-        rolled = first.info.backend_pid
-        with first.transaction(force_rollback=True):
-            first.execute("SELECT 1")
-    after = lane_plans(lane)
-    assert after.pop(rolled) == {}
-    assert all(len(found) > STATEMENTS for found in after.values())
+        whole, savepoint, *others, untouched = connections
+        expected = set(planned(untouched))
+        assert len(expected) > STATEMENTS
+        with whole.transaction(force_rollback=True):
+            whole.execute("SELECT 1")
+        with savepoint.transaction(), savepoint.transaction(force_rollback=True):  # the outer one commits
+            savepoint.execute("SELECT 1")
+        for rolled in (whole, savepoint):
+            assert planned(rolled) == {}
+            assert state_read(fleet, device, rolled)["state"] == "active"
+            first = planned(rolled)
+            only_counted(first, expected)
+            assert all(own == 0 for _one, own in first.values()), first
+            state_read(fleet, device, rolled)
+            assert {text: one for text, (one, _own) in planned(rolled).items()} == {
+                text: 2 * one for text, (one, _own) in first.items()
+            }
+            lent_as_before(rolled)
+        assert all(set(planned(other)) == expected for other in others)
 
 
-# --- replacements ----------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_connection_prepares_as_before_after_a_read(
+    fleet: Fleet, lane: HubPool, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """Only the read of the state prepares at the first use: its connection goes back with psycopg's own setting, also
+    when the read raises, and a statement that ran once on it afterwards is not prepared."""
+    device = connected(fleet)
+    read = state.active_state
+    during: list[int | None] = []
+    ends: Any = pytest.raises(RuntimeError, match="the read fails") if fails else nullcontext()
+
+    def noted(connection: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> Any:
+        during.append(connection.prepare_threshold)
+        found = read(connection, *args, **kwargs)
+        if fails:
+            raise RuntimeError("the read fails")
+        return found
+
+    monkeypatch.setattr(state, "active_state", noted)
+    with lane.lane(10) as connections:
+        connection = connections[0]
+        with ends:
+            state_read(fleet, device, connection)
+        assert during == [0]
+        lent_as_before(connection)
+        connection.execute("SELECT 'once'")
+        connection.commit()
+        left = planned(connection)
+        assert "SELECT 'once'" not in left
+        assert any(text.startswith(COUNTING) for text in left) is not fails
 
 
-def test_a_replacement_connection_is_not_prepared(fleet: Fleet, lane: HubPool, lines: pytest.LogCaptureFixture) -> None:
-    """The pool opens a connection in place of a broken one while the hub serves: it lends it unprepared, nothing is
-    read for it, and the other nine stay prepared."""
+def aged(pool: HubPool) -> int:
+    """The backend of the connection the pool opens in place of one it closed as one that reached its age."""
+    with pool.lane(10) as connections:
+        before = {connection.info.backend_pid for connection in connections}
+        connections[0].close()
+    pool.wait(timeout=30)
+    with pool.lane(10) as connections:
+        [new] = {connection.info.backend_pid for connection in connections} - before
+    return new
+
+
+def test_a_connection_in_place_of_an_aged_one_is_prepared_before_it_is_lent(
+    fleet: Fleet, lane: HubPool, lines: pytest.LogCaptureFixture
+) -> None:
+    """The opener's thread prepares it as those of the start, and writes no line for it: the first request on it plans
+    nothing. The general lane gets none of that."""
+    device = connected(fleet)
+    prepare(lane, fleet.hub.config, fleet.hub.clock)
+    new = aged(lane)
+    with lane.lane(10) as connections:
+        by_backend = {connection.info.backend_pid: connection for connection in connections}
+        found = planned(by_backend[new])
+        assert set(found) == set(planned(next(item for pid, item in by_backend.items() if pid != new)))
+        assert len(found) > STATEMENTS
+        assert by_backend[new].prepared_max == 500
+        state_read(fleet, device, by_backend[new])
+        assert set(planned(by_backend[new])) == set(found)
+        lent_as_before(by_backend[new])
+    assert written(lines)[1]["prepared"] == str(DEVICE_POOL_MAX)  # one line, from the start
+    assert lane.general is not None
+    new = aged(lane.general)
+    assert lane_plans(lane.general)[new] == {}
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+def test_a_later_preparation_that_fails_is_written_and_a_working_connection_is_lent(
+    fleet: Fleet, lane: HubPool, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, breaks: bool
+) -> None:
+    """A failed read leaves the connection unprepared; one that broke is replaced by another, which is prepared."""
     connected(fleet)
+    prepare(lane, fleet.hub.config, fleet.hub.clock)
+    lines.clear()
+    read, failed = state.active_state, [0]
+
+    def fails(connection: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> Any:
+        if failed[0]:
+            return read(connection, *args, **kwargs)
+        failed[0] += 1
+        if breaks:
+            connection.close()
+        raise psycopg.OperationalError("the read fails")
+
+    monkeypatch.setattr(state, "active_state", fails)
+    new = aged(lane)
+    found = lane_plans(lane)[new]
+    assert (len(found) > STATEMENTS) is breaks
+    level, fields = written(lines)
+    assert (level, fields["prepared"], fields["unprepared"], fields["failed"]) == ("WARNING", "0", "1", "1")
+    assert fields["error"] == "OperationalError:-"
+
+
+def test_one_read_prepares_a_replacement_connection(
+    fleet: Fleet, lane: HubPool, lines: pytest.LogCaptureFixture, migrated_db: HubDatabase
+) -> None:
+    """The pool opens a connection in place of a broken one while the hub serves: it lends it unprepared, nothing is
+    read for it, and the other nine stay prepared. The first read of the state on it leaves all of its statements
+    prepared, and it keeps as many of them as the others."""
+    device = connected(fleet)
     prepare(lane, fleet.hub.config, fleet.hub.clock)
     before = lane_plans(lane)
     assert all(len(found) > STATEMENTS for found in before.values())
     with lane.lane(10) as connections:
         gone = connections[0].info.backend_pid
-        connections[0].close()  # broken while it was lent: the pool opens another one
+        with migrated_db.admin() as admin:  # the server ends it while it is lent: the pool opens another one
+            admin.execute("SELECT pg_terminate_backend(%s, 10000)", (gone,))
+        with pytest.raises(psycopg.OperationalError):
+            connections[0].execute("SELECT 1")
     lane.wait(timeout=30)
     after = lane_plans(lane)
     assert len(after) == DEVICE_POOL_MAX
@@ -320,6 +467,13 @@ def test_a_replacement_connection_is_not_prepared(fleet: Fleet, lane: HubPool, l
     assert after[new] == {}
     assert all(len(after[pid]) > STATEMENTS for pid in after if pid != new)
     assert written(lines)[1]["prepared"] == str(DEVICE_POOL_MAX)  # one line, from the start
+    with lane.lane(10) as connections:
+        by_backend = {connection.info.backend_pid: connection for connection in connections}
+        state_read(fleet, device, by_backend[new])
+        expected = set(planned(next(connection for pid, connection in by_backend.items() if pid != new)))
+        only_counted(planned(by_backend[new]), expected)
+        assert {connection.prepared_max for connection in connections} == {500}
+        lent_as_before(by_backend[new])
 
 
 # --- failures --------------------------------------------------------------------------------------------------------

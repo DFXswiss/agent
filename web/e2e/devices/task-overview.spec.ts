@@ -6,11 +6,13 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
+import { scrollToListEnd } from '../helpers/lists.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { navigateInApp, onboard } from '../helpers/onboard.ts';
 import { closeMoreFilters, freshUser, openMoreFilters, sendPrompt } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
+import { explained } from '../helpers/explained';
 
 /**
  * Opens "Tasks" the way a user does: the bottom bar on a phone, else the main navigation. Since the DFX Work design
@@ -89,7 +91,8 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
   const nav = page.getByTestId('shell.bottom.tasks').or(page.getByTestId('shell.nav.work'));
   await expect(nav.filter({ visible: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('tasks.empty')).toContainText('To create a task, open Home');
+  await expect(page.getByTestId('tasks.empty')).toContainText('There are no tasks yet.');
+  expect(await explained(page, 'tasks.overview.info')).toContain('To create a task, open Home');
   await page.getByTestId('tasks.overview.create').click();
   await sendPrompt(page, 'Summarize the open invoices');
   await openTasks(page);
@@ -353,10 +356,11 @@ test('the overview loads the next page across workgroups when the end of the lis
   await expect(rows).toHaveCount(50);
   await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('#56 Research 55');
   await expect(rows.first().getByTestId('tasks.row.wg')).toHaveText('Research');
-  // no infinite scroll (ADR-086 section 1): the next page loads on "Load more"
-  await page.getByTestId('tasks.more').click();
+  // the next page comes by itself at the end of the list, without a control for it
+  await expect(page.getByTestId('tasks.more')).toHaveCount(0);
+  await scrollToListEnd(page.locator('body'), 'tasks.list', 'older');
   await expect(rows).toHaveCount(56);
   await expect(rows.last().getByTestId('tasks.row.title')).toHaveText('#1 Task 0');
   await expect(rows.last().getByTestId('tasks.row.wg')).toHaveText('Privat Ada Lovelace');
-  await expect(page.getByTestId('tasks.more')).toHaveCount(0);
+  await expect(page.getByTestId('tasks.list.older')).toHaveCount(0);
 });

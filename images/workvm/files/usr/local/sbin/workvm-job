@@ -4,7 +4,8 @@
 The runner runs every command of a session through this helper as root over Lima's SSH:
 
   workvm-job start ID CWD TIMEOUT     stdin: {"command": str, "env": {name: value}, "vault"?: [{name, value, as}],
-                                      "ssh_agent"?: bool}; TIMEOUT 0 = no limit
+                                      "ssh_agent"?: bool, "relay"?: {sealed, placement_id, grant_id}};
+                                      TIMEOUT 0 = no limit
   workvm-job wait ID OFFSET LIMIT WAIT  one JSON header line, then the output bytes (OFFSET -1 = the tail)
   workvm-job kill ID SIGNAL           TERM, INT, HUP or KILL to the job's process group
   workvm-job list                     the last 50 jobs as one JSON line
@@ -14,8 +15,10 @@ The runner runs every command of a session through this helper as root over Lima
   workvm-job pack ROOT                stdout: a pack tar of /workspace/ROOT (`workvm_sync from_vm`)
   workvm-job collect FILES BYTES      stdin: JSON list of paths below /workspace; stdout: a pack tar of exactly those
   workvm-job memory ID                the job's memory timeline as one JSON line (JOB-TIMELINE, below)
+  workvm-job disk ID                  what the VM's disks did during the job as one JSON line (JOB-DISK, below)
   workvm-job crypt SIZE_GIB           stdin: the task's volume key; opens the task volume (`cmd_crypt`), idempotent
   workvm-job agent ID                 the relay of the job's SSH agent socket to the runner (stdin/stdout frames)
+  workvm-job relaykey                 a fresh key of this VM for the model access of a run; prints the public half
   workvm-job _run ID                  internal: the job's supervisor, started by systemd-run
 
 A job runs `/bin/bash -lc COMMAND` as root in its own process group inside the transient unit `workvm-job-ID`
@@ -87,6 +90,23 @@ peak_bytes, oom_kills, samples}` with `samples` = `[t, job_bytes, available_byte
 whose offset it keeps and is missed only when both halves were); a job without a timeline (started by an older helper) is
 `{"error": "not_found"}`.
 
+Disk record (JOB-DISK, helper version 11; `workvm-job disk ID`). Beside the timeline the supervisor reads
+`/proc/diskstats` every `DISK_INTERVAL` seconds, from right before the command starts to its end, for the virtual disks
+of the VM (`vda`, `vdb`: what the host serves, never a partition, loop device or encrypted volume above them). `disk ID`
+answers one JSON line `{flushes, writes, slow_seconds, stall_ms, stall_at_ms}`:
+- `flushes` and `writes` = `{count, total_ms, slowest_ms, slowest_at_ms}`: how many ended during the job, how long they
+  took together, and the reading with the largest mean time on one disk (whole milliseconds, rounded down, so the
+  slowest single one took at least that long); both null when none ended;
+- `slow_seconds` = the seconds of the job with a reading whose mean reached `DISK_SLOW_MS`;
+- `stall_ms` = the longest time, seen by the readings, in which requests waited at one disk and none ended; both null
+  when no two readings in a row saw that.
+Moments are milliseconds since the job started. The disks of a work VM take no flush requests (ADR-059 addendum 6), so
+`flushes` stays near 0 there and `writes` counts. The kernel's time of a request includes its wait in the VM's own
+queue. The record stays in memory until the job ends, so it writes nothing itself. It is whole or absent: a reading that
+failed, a thread that could not start, a disk that came or went and a counter that fell leave none. A job still running
+or lost, a job of an older helper and a VM without such a disk have none either (`{"error": "not_found"}`). The answer of
+`memory ID` does not name it, so a runner of any version reads that one.
+
 Vault items (ADR-904 decision 3, stage S1c; helper version 6). `start` may name items of the agent vault the runner
 placed for this job: `vault` = `[{name, value, as}]`, `as` `env` (the value in the environment variable `name`) or
 `file` (the value in a file whose path is in `name`). Nothing of a value reaches the job's directory on disk:
@@ -123,6 +143,14 @@ the runner goes) or sends a frame outside the protocol. A relay killed before it
 a dead socket - no secret; a reboot empties the tmpfs. Nothing of a key passes the relay: only the messages of the
 protocol, and the job's root can always use the agent while the job runs (ADR-904 decision 9 accepts that for the items
 the owner released).
+
+Model access (ADR-2970; helper version 10). A placed test run may get a grant of the central model relay. `relaykey`
+makes a fresh X25519 key of this VM, keeps the private half in `RELAY_KEY` (a tmpfs, 0600) and prints the public half,
+to which the relay seals the grant; so neither the hub nor the runner that carries it can read the token. `start` with
+`relay` = `{sealed, placement_id, grant_id}` opens it, removes the key, and gives the job `ANTHROPIC_BASE_URL` and
+`ANTHROPIC_AUTH_TOKEN`; the token takes the way of a vault item, so it is on no disk and masked in the output. A grant
+that does not open stops `start` before anything of the job exists. The job runs as root and can read its token until
+the relay ends the grant with the run.
 """
 
 from __future__ import annotations
@@ -130,6 +158,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import fcntl
+import hmac
 import io
 import json
 import os
@@ -163,12 +192,27 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
-HELPER_VERSION = 9
+HELPER_VERSION = 11
 """Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`); 3: the
 exit code `TOO_LARGE_EXIT` of `pack` (ADR-524); 4: `crypt` (ADR-776 section 4); 5: the command `memory`, the job's
 memory and CPU timeline (JOB-TIMELINE); 6: vault items of a job, placed in a tmpfs and masked in its output (ADR-904
 stage S1c); 7: `agent`, the relay of a job's SSH agent socket to the runner (ADR-904 stage S1d); 8: `collect`, the
-result files of a run (ADR-2488); 9: `collect` names and counts every entry it leaves out."""
+result files of a run (ADR-2488); 9: `collect` names and counts every entry it leaves out; 10: `relaykey` and the
+model access of a run (ADR-2970); 11: the disk record of a job (JOB-DISK)."""
+RELAY_KEY = "/run/workvm-relay/key"
+"""The private key of this VM's `relaykey` until `start` opened the grant with it (a tmpfs, 0600)."""
+RELAY_INFO = b"agent.dfx.swiss/v1/run-grant\x00"
+RELAY_FIELDS = {"sealed", "placement_id", "grant_id"}
+RELAY_DOCUMENT = {"executor", "grant_id", "issued_at", "placement_id", "relay", "token", "v", "wire"}
+"""The grant's document (`agent_runner.relay.runs.issue`)."""
+RELAY_WIRE = "anthropic-messages"
+RELAY_URL_RE = re.compile(r"https://[!-~]{1,1990}|http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?(/[!-~]{0,1900})?")
+RELAY_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+RELAY_URL_NAME = "ANTHROPIC_BASE_URL"
+RELAY_TOKEN_NAME = "ANTHROPIC_AUTH_TOKEN"
+KEM_SUITE = b"KEM\x00\x20"
+HPKE_SUITE = b"HPKE\x00\x20\x00\x01\x00\x02"
+"""DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM."""
 VAULT_ROOT = "/run/workvm-vault"
 """Where `start` places the vault items of a job (module docstring "Vault items"): a tmpfs."""
 SSH_ROOT = "/run/workvm-ssh"
@@ -240,6 +284,13 @@ MEMORY_MAX_POINTS = 4320
 """Points one `memory` answer holds at most: 6 hours at `MEMORY_INTERVAL`. A longer job is folded (`fold`): two
 neighbouring points become one with the larger job bytes, the smaller available bytes and the larger pressure, and the
 step doubles, so the timeline still covers the whole runtime and keeps every high-water mark."""
+DISK_INTERVAL = 0.1
+"""Seconds between two readings of `/proc/diskstats` (JOB-DISK): one stalled write shows as time without any end, and few
+others share its mean. A reading is one small file."""
+DISK_SLOW_MS = 100
+"""The mean time of a reading's flushes or writes from which its second counts as slow: the bound of one database
+statement."""
+DISK_RE = re.compile(r"^vd[a-z]+$")
 PROC_ROOT = "/proc"
 CGROUP_ROOT = "/sys/fs/cgroup"
 
@@ -452,6 +503,96 @@ def write_secret(path: str, data: bytes) -> None:
     descriptor = os.open(path, CREATE_FLAGS, 0o600)
     with os.fdopen(descriptor, "wb") as handle:
         handle.write(data)
+
+
+# -- model access (ADR-2970) --------------------------------------------------------------------------------------
+
+
+def b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def b64u_bytes(text: str) -> bytes:
+    """The bytes of an unpadded URL-safe Base64 text (`ValueError` for any other)."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", text):
+        raise ValueError("no base64url")
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def labeled_extract(suite: bytes, salt: bytes, label: bytes, ikm: bytes) -> bytes:
+    return hmac.digest(salt or bytes(32), b"HPKE-v1" + suite + label + ikm, "sha256")
+
+
+def labeled_expand(suite: bytes, prk: bytes, label: bytes, info: bytes, length: int) -> bytes:
+    """One block: every length here is at most 32 bytes."""
+    labeled = length.to_bytes(2, "big") + b"HPKE-v1" + suite + label + info
+    return hmac.digest(prk, labeled + b"\x01", "sha256")[:length]
+
+
+def hpke_open(private: bytes, info: bytes, sealed: bytes) -> bytes:
+    """The plaintext of `enc || ct` (RFC 9180 base mode, single shot, the suite of `agent_runner.crypto.hpke`; the
+    distribution's library has no HPKE of its own). `ValueError` when the key does not open it."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    enc, ciphertext = sealed[:32], sealed[32:]
+    if len(ciphertext) < 16:
+        raise ValueError("short")
+    key = X25519PrivateKey.from_private_bytes(private)
+    public = key.public_key().public_bytes_raw()
+    dh = key.exchange(X25519PublicKey.from_public_bytes(enc))
+    prk = labeled_extract(KEM_SUITE, b"", b"eae_prk", dh)
+    shared = labeled_expand(KEM_SUITE, prk, b"shared_secret", enc + public, 32)
+    context = (
+        b"\x00"
+        + labeled_extract(HPKE_SUITE, b"", b"psk_id_hash", b"")
+        + labeled_extract(HPKE_SUITE, b"", b"info_hash", info)
+    )
+    secret = labeled_extract(HPKE_SUITE, shared, b"secret", b"")
+    aead = AESGCM(labeled_expand(HPKE_SUITE, secret, b"key", context, 32))
+    try:
+        return aead.decrypt(labeled_expand(HPKE_SUITE, secret, b"base_nonce", context, 12), ciphertext, b"")
+    except InvalidTag:
+        raise ValueError("not opened") from None
+
+
+def cmd_relaykey() -> None:
+    """A fresh key of this VM (module docstring "Model access"); prints its public half, b64u."""
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    key = X25519PrivateKey.generate()
+    os.makedirs(os.path.dirname(RELAY_KEY), mode=0o700, exist_ok=True)
+    os.chmod(os.path.dirname(RELAY_KEY), 0o700)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(RELAY_KEY)
+    write_secret(RELAY_KEY, key.private_bytes_raw())
+    print(b64u(key.public_key().public_bytes_raw()))
+
+
+def relay_grant(value: object) -> tuple[str, str]:
+    """The base URL and the token of the run's grant, opened with the VM's key, which goes with it (`die` for a grant
+    out of form, of another run or sealed to another key; nothing of it is named)."""
+    if not isinstance(value, dict) or set(value) != RELAY_FIELDS or not all(isinstance(v, str) for v in value.values()):
+        die("invalid model access")
+    try:
+        with open(RELAY_KEY, "rb") as handle:
+            private = handle.read()
+        os.unlink(RELAY_KEY)
+        info = RELAY_INFO + value["placement_id"].encode("ascii")
+        document = json.loads(hpke_open(private, info, b64u_bytes(value["sealed"])))
+    except (OSError, ValueError):
+        die("the model access could not be opened")
+    if not isinstance(document, dict) or set(document) != RELAY_DOCUMENT or document["v"] != 1:
+        die("invalid model access")
+    if any(document[name] != value[name] for name in ("grant_id", "placement_id")):
+        die("invalid model access")
+    relay, wire, token = document["relay"], document["wire"], document["token"]
+    if not isinstance(relay, str) or not RELAY_URL_RE.fullmatch(relay) or wire != RELAY_WIRE:
+        die("invalid model access")
+    if not isinstance(token, str) or not RELAY_TOKEN_RE.fullmatch(token):
+        die("invalid model access")
+    return f"{relay.rstrip('/')}/{wire}", token
 
 
 def place_vault(job_id: str, items: list[dict]) -> None:
@@ -753,13 +894,18 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
         die("invalid job spec")
     spec_stdin = spec.get("stdin")
     spec_ssh = spec.get("ssh_agent", False)
-    vault = vault_items(spec.get("vault"))
+    env = {str(k): str(v) for k, v in (spec.get("env") or {}).items()}
+    vault = spec.get("vault")
+    if spec.get("relay") is not None:  # the token takes the way of a vault item: a tmpfs, masked in the output
+        env[RELAY_URL_NAME], token = relay_grant(spec["relay"])
+        vault = [*(vault or []), {"name": RELAY_TOKEN_NAME, "value": token, "as": "env"}]
+    vault = vault_items(vault)
     os.makedirs(ROOT, mode=0o700, exist_ok=True)
     sweep_vault()
     os.mkdir(directory, 0o700)
     spec = {
         "command": spec["command"],
-        "env": {str(k): str(v) for k, v in (spec.get("env") or {}).items()},
+        "env": env,
         "cwd": cwd,
         "timeout": int(timeout),
         "created_at": now_ms(),
@@ -874,6 +1020,7 @@ def cmd_run(job_id: str) -> None:
         if masker is not None:  # vault items: the output passes the masking pipe (module docstring "Vault items")
             reader, writer = os.pipe()
             target = writer
+        disk = DiskSampler()  # its first reading comes before the command can write anything
         try:
             child = subprocess.Popen(
                 ["/bin/bash", "-lc", spec["command"]],
@@ -923,7 +1070,7 @@ def cmd_run(job_id: str) -> None:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(child.pid, requested)
     oom_before = oom_kills()
-    sampler = MemorySampler(directory)
+    sampler = MemorySampler(directory, disk=disk)
     sampler.start()
     timeout = spec.get("timeout") or 0
     timed_out = False
@@ -1151,6 +1298,129 @@ def memory_point(cgroup: str | None, offset_ms: int) -> dict:
     return {"t": offset_ms, "job": job, "avail": available_bytes(), "some": some, "full": full, "cpu": cpu}
 
 
+def disk_counters() -> dict[str, dict[str, tuple]]:
+    """Per virtual disk the flushes and writes that ended since the boot and the milliseconds they took together, and
+    under `queue` the requests in flight now and the four numbers of requests that ended, each kind on its own
+    (`/proc/diskstats`: reads in field 4, writes in 8 and 11, in flight in 12, discards in 15, flushes in 19 and 20 of a
+    line)."""
+    found = {}
+    for line in read_text(f"{PROC_ROOT}/diskstats").splitlines():
+        parts = line.split()
+        if len(parts) < 20 or not DISK_RE.match(parts[2]) or not all(item.isdigit() for item in parts[3:20]):
+            continue
+        reads, writes, discards, flushes = (int(parts[index]) for index in (3, 7, 14, 18))
+        found[parts[2]] = {
+            "flushes": (flushes, int(parts[19])),
+            "writes": (writes, int(parts[10])),
+            "queue": (int(parts[11]), (reads, writes, discards, flushes)),
+        }
+    return found
+
+
+class DiskSampler:
+    """The disk record of one job (module docstring, "Disk record"): a thread that compares neighbouring readings.
+    Whatever fails in it costs the job its record only: no call of it raises, so the supervisor always goes on to the
+    job's limit, the cleanup of its vault items and its final state."""
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self.clock = clock
+        self.begin = clock()
+        self.at = 0
+        """The offset of the last reading."""
+        self.last: dict[str, dict[str, tuple]] = {}
+        with contextlib.suppress(Exception):
+            self.last = disk_counters()
+        self.whole = bool(self.last)
+        """False once a reading was missing or did not follow from the one before: the job has no record then."""
+        self.totals = {kind: [0, 0] for kind in ("flushes", "writes")}
+        self.slowest: dict[str, tuple[int, int, int]] = {}
+        """Per kind the time and number of what ended in the slowest reading and its offset."""
+        self.slow: set[int] = set()
+        self.waiting: dict[str, int] = {}
+        """Per disk the offset since which requests wait and none ended."""
+        self.stall: tuple[int, int] | None = None
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.run, name="disk", daemon=True)
+
+    def take(self) -> None:
+        """Compare a reading with the one before it; one that fails ends the record."""
+        try:
+            self._compare()
+        except Exception:
+            self.whole = False
+
+    def _compare(self) -> None:
+        now, before = disk_counters(), self.last
+        since, self.at = self.at, max(0, round((self.clock() - self.begin) * 1000))
+        self.last = now
+        if set(now) != set(before):
+            self.whole = False
+        if not self.whole:
+            return
+        for name, counters in now.items():
+            for kind in self.totals:
+                self._add(kind, counters[kind], before[name][kind])
+            self._wait(name, counters["queue"], before[name]["queue"], since)
+
+    def _add(self, kind: str, now: tuple[int, int], before: tuple[int, int]) -> None:
+        ended, took = now[0] - before[0], now[1] - before[1]
+        if ended < 0 or took < 0:
+            self.whole = False
+            return
+        self.totals[kind][0] += ended
+        self.totals[kind][1] += took
+        if ended == 0:
+            return
+        found = self.slowest.get(kind)
+        if found is None or took * found[1] > found[0] * ended:  # the means, compared without rounding
+            self.slowest[kind] = (took, ended, self.at)
+        if took >= DISK_SLOW_MS * ended:
+            self.slow.add(self.at // 1000)
+
+    def _wait(self, name: str, now: tuple, before: tuple, since: int) -> None:
+        if any(count < earlier for count, earlier in zip(now[1], before[1], strict=True)):
+            self.whole = False  # a sum would hide a fall behind the rise of another kind
+            return
+        if now[1] != before[1] or now[0] == 0 or before[0] == 0:
+            self.waiting.pop(name, None)
+            return
+        start = self.waiting.setdefault(name, since)
+        if self.stall is None or self.at - start > self.stall[0]:
+            self.stall = (self.at - start, start)
+
+    def run(self) -> None:
+        while self.whole and not self.done.wait(DISK_INTERVAL):
+            self.take()
+
+    def start(self) -> None:
+        try:
+            self.thread.start()
+        except Exception:  # no thread left in the VM: the command already runs and must keep its supervisor
+            self.whole = False
+
+    def finish(self) -> dict | None:
+        """The record of the job, None when it is not whole."""
+        self.done.set()
+        if self.thread.ident is not None:  # it began
+            self.thread.join()
+        if self.whole:
+            self.take()
+        return self.record() if self.whole else None
+
+    def record(self) -> dict:
+        found: dict = {}
+        for kind, (count, total) in self.totals.items():
+            took, ended, at = self.slowest.get(kind, (None, 1, None))
+            found[kind] = {
+                "count": count,
+                "total_ms": total,
+                "slowest_ms": None if took is None else took // ended,
+                "slowest_at_ms": at,
+            }
+        stall, at = self.stall or (None, None)
+        return {**found, "slow_seconds": len(self.slow), "stall_ms": stall, "stall_at_ms": at}
+
+
 def append_line(path: str, value: dict) -> None:
     """One line of the timeline; a write that fails (a full disk) loses that point, never the job."""
     with contextlib.suppress(OSError), open(path, "a", encoding="utf-8") as handle:
@@ -1162,11 +1432,13 @@ class MemorySampler:
     the start, a `missing` point for every slot it could not take in time, a last point and the cgroup's peak and OOM
     kills at the end."""
 
-    def __init__(self, directory: str, clock=time.monotonic) -> None:
+    def __init__(self, directory: str, clock=time.monotonic, disk=None) -> None:
         self.path = os.path.join(directory, MEMORY_FILE)
         self.cgroup = own_cgroup()
         self.clock = clock
         self.begin = clock()
+        self.disk = disk or DiskSampler(clock)
+        self.disk.begin = self.begin  # one origin of all offsets of the job
         self.taken = 0
         """The last slot that has a point (taken or written as missing)."""
         self.done = threading.Event()
@@ -1189,9 +1461,11 @@ class MemorySampler:
     def start(self) -> None:
         append_line(self.path, memory_point(self.cgroup, 0))
         self.thread.start()
+        self.disk.start()
 
     def finish(self) -> None:
         """The last point at the end, after `missing` points for the slots the thread could not take before it."""
+        disk = self.disk.finish()  # first: what ends after the command is not the job's
         self.done.set()
         self.thread.join()
         now = self.clock()
@@ -1203,6 +1477,7 @@ class MemorySampler:
                 "end": int((now - self.begin) * 1000),
                 "peak": read_count(f"{cgroup}/memory.peak") if cgroup else None,
                 "oom_kills": read_count(f"{cgroup}/memory.events", "oom_kill") if cgroup else None,
+                **({} if disk is None else {"disk": disk}),
             },
         )
 
@@ -1288,8 +1563,23 @@ def memory_timeline(directory: str) -> dict | None:
     }
 
 
+def disk_record(directory: str) -> dict | None:
+    """The `disk` answer of a job's directory (module docstring); None when the job has no record."""
+    for line in reversed(read_text(os.path.join(directory, MEMORY_FILE)).splitlines()):
+        with contextlib.suppress(ValueError):
+            point = json.loads(line)
+            if isinstance(point, dict) and "end" in point:
+                return point.get("disk")
+    return None
+
+
 def cmd_memory(job_id: str) -> None:
     found = memory_timeline(job_dir(job_id))
+    print(json.dumps(found if found is not None else {"error": "not_found"}, separators=(",", ":")))
+
+
+def cmd_disk(job_id: str) -> None:
+    found = disk_record(job_dir(job_id))
     print(json.dumps(found if found is not None else {"error": "not_found"}, separators=(",", ":")))
 
 
@@ -1867,6 +2157,25 @@ def _open_device(path: str, key: bytes) -> None:
         crypt_fail("open")
 
 
+def _loop_of(path: str) -> str:
+    """The loop device `cryptsetup` put under the file `path`; empty when there is not exactly one."""
+    found = subprocess.run(
+        ("losetup", "--noheadings", "--output", "NAME", "--associated", path),
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    names = found.stdout.split()
+    return names[0] if found.returncode == 0 and len(names) == 1 else ""
+
+
+def _write_directly() -> None:
+    """Direct I/O for the loop device under the volume (`cryptsetup` sets none). Without it the volume's writes collect
+    in the page cache of the VM's disk and share its write-back, so a commit (`fsync`) of a database on the volume waits
+    for what every other process wrote: more than 100 ms under load, measured on 2026-12-26."""
+    loop = _loop_of(VOLUME)
+    if not loop or not _run_quiet("losetup", "--direct-io=on", loop):
+        crypt_fail("direct_io")
+
+
 def _make_volume(size_gib: int, key: bytes) -> None:
     """The first opening: the volume made under `VOLUME_NEW` - a device left open by an interrupted one is closed
     first -, its file system made, then renamed to `VOLUME`. An opening cut off before the rename starts again from
@@ -1942,8 +2251,10 @@ def _open_volume(size_gib: int, key: bytes) -> str:
             _run_quiet("cryptsetup", "close", MAPPER)
             crypt_fail("key_mismatch")
     os.makedirs(MOUNT, mode=0o700, exist_ok=True)
-    if not _mounted(MOUNT) and not _run_quiet("mount", DEVICE, MOUNT):
-        crypt_fail("mount")
+    if not _mounted(MOUNT):
+        _write_directly()  # here, so a device an interrupted opening left open gets it as well
+        if not _run_quiet("mount", DEVICE, MOUNT):
+            crypt_fail("mount")
     _bind_all()
     _overlay_all()
     return "created" if fresh else "reopened"
@@ -1952,7 +2263,8 @@ def _open_volume(size_gib: int, key: bytes) -> str:
 def cmd_crypt(size_gib: str) -> None:
     """Open the task's volume (ADR-776 section 4): a file `VOLUME` of at most `SIZE_GIB` (`volume_bytes`), its blocks
     reserved, as a plain dm-crypt device (aes-xts-plain64, a 512-bit key from stdin, no header: no key material on any
-    disk), ext4 made on its first opening (`_make_volume`), mounted at `MOUNT`, and every directory of `BOUND`
+    disk), ext4 made on its first opening (`_make_volume`), its loop device set to direct I/O (`_write_directly`),
+    mounted at `MOUNT`, and every directory of `BOUND`
     bind-mounted onto it - with the content the image had there, copied once (`_move_in`) -, and every tree of `SYSTEM`
     overlaid with its upper layer on it (`_overlay_all`). The key is only in the
     kernel's memory; the runner derives it from the task's key, which the task's wipe destroys, so the volume's blocks
@@ -1986,11 +2298,16 @@ def main(argv: list[str]) -> None:
         "packfile": (cmd_packfile, 2),
         "collect": (cmd_collect, 2),
         "memory": (cmd_memory, 1),
+        "disk": (cmd_disk, 1),
         "crypt": (cmd_crypt, 1),
         "agent": (cmd_agent, 1),
+        "relaykey": (cmd_relaykey, 0),
     }
     if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
-        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile|collect|memory|crypt|agent ...")
+        die(
+            "usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile|collect|memory|disk|crypt|agent|"
+            "relaykey ..."
+        )
     function, _count = commands[argv[0]]
     function(*argv[1:])
 

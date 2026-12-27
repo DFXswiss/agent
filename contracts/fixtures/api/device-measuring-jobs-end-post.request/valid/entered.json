@@ -1,0 +1,12 @@
+{
+  "placement": 1,
+  "outcome": "done",
+  "changes": [
+    {
+      "list": "response-times",
+      "entry": "GET /v1/me",
+      "was": "GET /v1/me,12.0,2026-12-20T01:00:00Z,",
+      "becomes": "GET /v1/me,11.0,2026-12-27T01:00:00Z,"
+    }
+  ]
+}

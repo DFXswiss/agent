@@ -154,6 +154,8 @@ The calls of these kinds:
   - Reason: the hub sends the query to the log store inside the request and waits up to 20 s for its answer (`agent_hub.loki.client.TIMEOUT_SECONDS`, applied in `agent_hub.loki.client.fetch`, which `agent_hub.loki.routes` calls); it reads up to 16 MiB of it (`agent_hub.loki.client.MAX_BODY_BYTES`).
     It is the only call to another system inside a request of the hub (the outbound clients found by a search for `httpx` in `src/agent_hub`: the other ones, web push and the GitHub App, run in a worker or a job).
   - Proposal: accept and return or a job (section 4) - the request records the query and answers at once, a job of the hub runs it, and the device fetches the result with calls that each answer within 100 ms.
+  - Repair: #2868 builds the proposal on the owner's order of 2026-12-26 to repair the row of this call; the hub answers `pending` once the query is admitted and runs it after the request, for every device that announced `loki.pending`.
+    The request of an older runner still waits for the log store, so the call stays open for it until no such runner is left.
 
 This section lists the calls of these kinds that exist at the snapshot of section 6.
 A call of one of these kinds that is found later or enters `develop` after the snapshot is reported for the owner's decision: the pull request that finds it adds a row of its own under rule E-87 to [part D of the concept file](../KONZEPT.md#d-offen), in the form of that list and closed by the owner's decision, and does not list the call here.
@@ -253,7 +255,6 @@ Tests that hold a hub route, or the work behind it, to a bound that does not fit
 - `tests/platform/hub/tasks/test_query_cost.py`: a request of the worst task-query trees within 5 s (`BUDGET`).
 - `tests/platform/hub/contexts/test_pr_links_timing.py`: `GET /v1/workgroups/{wg}/pr-links` within 100 ms at the 95th percentile (`BUDGET_MS`), not for every request.
 - `tests/platform/hub/contexts/test_pr_who_timing.py` and `tests/platform/hub/contexts/test_pr_who.py`: `GET /v1/me/pr-involvement` within 100 ms at the 95th percentile and at the median (`BOUND_S`), not for every request.
-- `tests/platform/hub/attention/test_volume.py`: every page of `GET /v1/orgs/{org}/attention` within 5 s (`PAGE_SECONDS`).
 - `tests/platform/hub/mainagents/test_volume.py`: `GET /v1/orgs/{org}/people/agents` and `GET /v1/orgs/{org}/main-agents` within 5 s (`PAGE_SECONDS`).
 - `tests/platform/hub/starts/test_volume.py`: `GET /v1/orgs/{org}/session-starts` within 5 s (`SECONDS`).
 - `tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: the four read routes of the core pull requests within 100 ms at the 95th percentile of 200 signed requests each (`P95_SECONDS`), not for every request.

@@ -12,11 +12,17 @@
 //   (the keys it counted against its own list, or its reason).
 // - "Signatures on the platform": the distinct keys whose signatures verify over exactly this text, of the two the
 //   device needs.
-// - Signing is offered only when nothing refuses it; otherwise each reason is named. Each approval passkey of the
-//   person that has not signed gets its own button; one that signed is shown as such and never offered again. After a
-//   signature the page offers the next key at once. A person without an approval passkey sets one up right here. A
-//   signature whose send did not finish is kept and sent again with the same bytes, never signed anew.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+// - Signing is offered only when nothing refuses it; otherwise each reason is named. Each key of the person that can
+//   approve (their sign-in passkeys first, then their dedicated keys) and has not signed gets its own button; one that
+//   signed is shown as such and never offered again. The page reads the first ten keys, before them the one the person
+//   chose in a full list; the sub-page `.../keys` reads every key and signs with any of them, which chooses it once the
+//   mailbox holds the signature, and says how many keys it has read so far while further pages follow. A key is named by
+//   its fingerprint. It stands on the page once: "Approval keys" leads to the sub-page for the operator's lines instead
+//   of listing the keys again. One key is enough to sign here: the second signature comes from another person or from
+//   another key, and the page asks nobody to create one. A person without a usable key reads why, on the sub-page as
+//   well; a dedicated key can be created right here. A signature whose send did not finish is kept and sent again with
+//   the same bytes, never signed anew.
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import {
@@ -37,11 +43,18 @@ import { readEntries } from '../../../core/deploy/mailbox';
 import { commitUrl, compareUrl, imageOf } from '../../../core/deploy/request';
 import { formatNumber } from '../../../core/i18n';
 import { HubError } from '../../../core/net/signedFetch';
-import { type ApprovalKey, loadApprovalKeys } from '../../../core/release/approvalKeys';
+import {
+  type ApprovalKey,
+  type ApprovalKeys as Keys,
+  loadApprovalKeys,
+  loadEveryKey,
+} from '../../../core/release/approvalKeys';
 import { requestErrorCode } from '../../../core/requests/client';
+import { chooseApprovalKey } from '../../../core/store/slices/approvalKey';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
-import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { FullListPage } from '../../calm/FullListPage';
+import { Info, InfoRow } from '../../calm/Info';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState } from '../../calm/ReadState';
@@ -49,7 +62,7 @@ import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
-import { ApprovalKeys } from '../../release/ApprovalKeys';
+import { ApprovalKeys, keySorts, noKeyReason } from '../../release/ApprovalKeys';
 import { useAppEnv } from '../../shell/context';
 import { ERROR_LINK, ErrorLayout } from '../errors/ErrorLayout';
 import { APP_START } from '../login/StartRedirect';
@@ -65,13 +78,19 @@ const VALUE = 'min-w-0 font-mono text-xs [overflow-wrap:anywhere]';
 const LATER = ['issued', 'not-after', 'nonce'];
 
 type Load =
-  | { readonly kind: 'loading' }
+  /** `count`: how many keys the sub-page has read so far, once a further page follows. */
+  | { readonly kind: 'loading'; readonly count?: number }
   | { readonly kind: 'failed'; readonly code: string }
   | {
       readonly kind: 'ready';
       readonly place: Place;
       readonly view: ApprovalView;
+      /** The first ten keys, or every key on the sub-page. */
       readonly keys: readonly ApprovalKey[];
+      /** Whether the hub has further keys behind these. */
+      readonly more: boolean;
+      /** How many of the person's sign-in passkeys the read left out because they cannot approve. */
+      readonly signInUnusable: number;
       readonly rpId: string;
     };
 
@@ -135,17 +154,35 @@ function Approval({
     setLoad({ kind: 'loading' });
     setAttempt((value) => value + 1);
   }, []);
-  useEffect(() => {
-    let live = true;
-    const read = async (): Promise<Load> => {
+  // the key block reports the keys after every read of its own: they are offered without reading the page again
+  const takeKeys = useCallback(
+    ({ keys, more, signInUnusable }: Keys) => setLoad((now) => ({ ...(now as ReadyLoad), keys, more, signInUnusable })),
+    [],
+  );
+  /** The keys the page shows: every key on the sub-page (`onRead`: how many are read so far), else the first ten with
+   *  the chosen one in front. The choice is taken at the read: a key chosen by signing on this page reads nothing
+   *  again. */
+  const loadKeys = useCallback(
+    (onRead?: (read: number) => void): Promise<Keys> => {
       const request = (method: string, path: string, options?: { body: unknown }) =>
         app.tasks.client.request(method, path, options);
+      if (full) return loadEveryKey(request, onRead);
+      return loadApprovalKeys(request, app.store.getState().approvalKey.chosen);
+    },
+    [app, full],
+  );
+  useEffect(() => {
+    let live = true;
+    // only while the page still loads: the request read beside it may have failed already
+    const progress = (count: number) =>
+      live && setLoad((now) => (now.kind === 'loading' ? { kind: 'loading', count } : now));
+    const read = async (): Promise<Load> => {
       // side by side: the key read needs nothing of the request's (06-web.md section 12.2a)
-      const [found, keys] = await Promise.all([
+      const [found, { rpId, keys, more, signInUnusable }] = await Promise.all([
         loadApproval(app.tasks, targetId, requestId, origin),
-        loadApprovalKeys(request),
+        loadKeys(progress),
       ]);
-      return { kind: 'ready', place: found.place, view: found.view, keys: keys.keys, rpId: keys.rpId };
+      return { kind: 'ready', place: found.place, view: found.view, keys, more, signInUnusable, rpId };
     };
     read().then(
       (next) => live && setLoad(next),
@@ -154,7 +191,7 @@ function Approval({
     return () => {
       live = false;
     };
-  }, [app, targetId, requestId, origin, attempt]);
+  }, [app, targetId, requestId, origin, attempt, loadKeys]);
 
   /** Reads the mailbox again and recounts, keeping the page (after a signature). */
   const recount = async (ready: Extract<Load, { kind: 'ready' }>) => {
@@ -164,22 +201,33 @@ function Approval({
     return view;
   };
 
-  /** Reads the person's active approval keys again: a key retired meanwhile is offered no more (ADR-849 section 5). */
-  const rekey = async (ready: Extract<Load, { kind: 'ready' }>) => {
+  /** Asks the hub for exactly `key` again (`first`, one key): while it is active the page keeps its list, and a key
+   *  removed or retired meanwhile is offered no more, wherever in the list it stood (ADR-849 section 5). */
+  const rekey = async (ready: Extract<Load, { kind: 'ready' }>, key: ApprovalKey) => {
     const request = (method: string, path: string, options?: { body: unknown }) =>
       app.tasks.client.request(method, path, options);
-    const next = { ...ready, keys: (await loadApprovalKeys(request)).keys };
+    const held = await loadApprovalKeys(request, key.credentialId, 1);
+    if (held.keys[0]?.credentialId === key.credentialId) return ready;
+    const { keys, more, signInUnusable } = await loadKeys();
+    const next = { ...ready, keys, more, signInUnusable };
     setLoad(next);
     return next;
   };
   const listed = (ready: Extract<Load, { kind: 'ready' }>, key: ApprovalKey) =>
     ready.keys.some((item) => item.credentialId === key.credentialId);
 
+  /** The mailbox holds the signature. A key that signed on the sub-page is the chosen one from now on, so the landing
+   *  page, which reads ten keys, has it among them; a step that ended before this leaves the person's choice as it is. */
+  const taken = ({ key }: Kept) => {
+    setKept(null);
+    setNotice({ kind: 'signed' });
+    if (full) chooseApprovalKey(app.store, key.credentialId);
+  };
+
   const deliver = async (ready: Extract<Load, { kind: 'ready' }>, signature: Kept) => {
     try {
       await store(app.tasks, signature);
-      setKept(null);
-      setNotice({ kind: 'signed' });
+      taken(signature);
       await recount(ready);
     } catch (caught) {
       if (!unclear(caught)) {
@@ -192,10 +240,7 @@ function Approval({
       try {
         // the mailbox may hold it already: then nothing is sent again
         const view = await recount(ready);
-        if (view.fingerprints.includes(signature.key.fingerprint)) {
-          setKept(null);
-          setNotice({ kind: 'signed' });
-        }
+        if (view.fingerprints.includes(signature.key.fingerprint)) taken(signature);
       } catch {
         // the mailbox is unreadable as well: the kept signature waits for "Send again"
       }
@@ -207,12 +252,12 @@ function Approval({
     setNotice(null);
     try {
       // the page may be old: the keys and the mailbox are read again and signing goes on only while it is still offered
-      const fresh = await rekey(ready);
+      const fresh = await rekey(ready, key);
       const view = await recount(fresh);
       if (!listed(fresh, key) || !offered(view) || view.fingerprints.includes(key.fingerprint)) return;
       const signature = await sign(app.tasks, credentials, view, key, ready.rpId, origin);
       // the ceremony may take minutes: read again and store only while signing is still offered and the key unsigned
-      const later = await rekey(fresh);
+      const later = await rekey(fresh, key);
       const after = await recount(later);
       if (!listed(later, key) || !offered(after) || after.fingerprints.includes(key.fingerprint)) return;
       await deliver({ ...later, view: after }, signature);
@@ -229,11 +274,10 @@ function Approval({
     setNotice(null);
     try {
       // sent again only on the condition of `give`; a request no longer offered drops the kept signature
-      const fresh = await rekey(ready);
+      const fresh = await rekey(ready, signature.key);
       const view = await recount(fresh);
       if (view.fingerprints.includes(signature.key.fingerprint)) {
-        setKept(null);
-        setNotice({ kind: 'signed' });
+        taken(signature);
       } else if (!listed(fresh, signature.key) || !offered(view)) {
         setKept(null);
       } else {
@@ -280,7 +324,7 @@ function Approval({
             allTo={`${landing}/keys`}
             onSign={(key) => void give(load, key)}
             onResend={(signature) => void resend(load, signature)}
-            onKeys={reread}
+            onKeys={takeKeys}
           />
         )}
         {notice !== null && <NoticeLine notice={notice} />}
@@ -296,10 +340,21 @@ function Approval({
 
 type ReadyLoad = Extract<Load, { kind: 'ready' }>;
 
-/** The read while it is not ready: "Loading", or the failure with its reason and "Reload" (the calm `ReadState`). */
+/** The read while it is not ready: "Loading", on the sub-page with the number of keys read so far, or the failure with
+ *  its reason and "Reload" (the calm `ReadState`). */
 function Reading({ load, onRetry }: { readonly load: Exclude<Load, ReadyLoad>; readonly onRetry: () => void }) {
+  const { locale } = useI18n();
   const read = { answer: null, error: load.kind === 'failed' ? load.code : null, reload: onRetry };
-  return <ReadState read={read} failed="deploy.load-failed" loading="deploy.loading" testId="deploy.read" />;
+  const count = load.kind === 'loading' ? (load.count ?? 0) : 0;
+  return (
+    <ReadState
+      read={read}
+      failed="deploy.load-failed"
+      loading={count > 0 ? 'release.keys.loading.read' : 'deploy.loading'}
+      loadingParams={{ count: formatNumber(count, locale) }}
+      testId="deploy.read"
+    />
+  );
 }
 
 /** "Send again" for the kept signature (module comment). */
@@ -332,14 +387,22 @@ function SigningHead({ view }: { readonly view: ApprovalView }) {
   const { t } = useI18n();
   return (
     <>
-      <p
-        className="m-0 text-sm font-medium text-gray-900"
-        data-testid="deploy.count"
-        data-count={view.fingerprints.length}
+      <InfoRow
+        info={
+          <Info topic={t('deploy.sign')} testId="deploy.count.info">
+            {t('deploy.count.note')}
+            {t('deploy.count.both')}
+          </Info>
+        }
       >
-        {t('deploy.count', { count: view.fingerprints.length, required: REQUIRED })}
-      </p>
-      <p className="m-0 text-xs text-gray-600">{t('deploy.count.note')}</p>
+        <p
+          className="m-0 text-sm font-medium text-gray-900"
+          data-testid="deploy.count"
+          data-count={view.fingerprints.length}
+        >
+          {t('deploy.count', { count: view.fingerprints.length, required: REQUIRED })}
+        </p>
+      </InfoRow>
       {view.refusals.length > 0 && (
         <div role="alert" className="flex flex-col gap-1 text-sm text-red-800" data-testid="deploy.refused">
           <p className="m-0">{t('deploy.refused')}</p>
@@ -359,15 +422,15 @@ function keyItems(load: ReadyLoad, busy: boolean, kept: Kept | null, onSign: (ke
   const { view, keys } = load;
   const open = offered(view);
   const unsigned = unsignedKeys(keys, view);
-  return keys.map((key, index) => {
+  return keys.map((key) => {
     const signed = view.fingerprints.includes(key.fingerprint);
     const usable = open && !signed && kept === null && unsigned.includes(key);
-    return { key, n: index + 1, signed, usable, busy, onSign };
+    return { key, only: keys.length === 1, signed, usable, busy, onSign };
   });
 }
 
-/** The sub-page of every approval key (C4): the shared shell with a search and the order the keys were added in, the
- *  count of signatures and the refusals above them; a key that has not signed signs this request from here as well. */
+/** The sub-page of every approval key (C4): the shared shell with a search and the orders of the keys, the count of
+ *  signatures and the refusals above the keys; a key that has not signed signs this request from here as well. */
 function AllKeys({
   load,
   busy,
@@ -387,11 +450,8 @@ function AllKeys({
   readonly onResend: (ready: ReadyLoad, signature: Kept) => void;
   readonly onRetry: () => void;
 }) {
-  const { t } = useI18n();
-  const sorts = useMemo<readonly SortDef<KeyItem>[]>(
-    () => [{ id: 'added', label: t('deploy.keys.all.sort'), compare: (a, b) => a.n - b.n }],
-    [t],
-  );
+  const { t, locale } = useI18n();
+  const sorts = useMemo(() => keySorts(t, locale, keyText), [t, locale]);
   const ready = load.kind === 'ready' ? load : null;
   const items = ready === null ? NO_KEYS : keyItems(ready, busy, kept, (key) => onSign(ready, key));
   return (
@@ -401,11 +461,11 @@ function AllKeys({
       listId="deploy.keys"
       items={items}
       getKey={keyOf}
-      Row={KeyRow}
+      Row={AllKeysRow}
       text={keyText}
+      sorts={sorts}
       searchLabel={t('deploy.keys.all.search')}
       searchPlaceholder={t('deploy.keys.all.search')}
-      sorts={sorts}
       ready={ready !== null}
       testId="deploy.all"
       intro={
@@ -428,7 +488,7 @@ function AllKeys({
           <Reading load={load} onRetry={onRetry} />
         ) : (
           <p className="m-0 text-sm text-gray-700" data-testid="deploy.all.empty">
-            {t('deploy.keys.all.empty')}
+            {t(noKeyReason(load.signInUnusable))}
           </p>
         )
       }
@@ -438,8 +498,8 @@ function AllKeys({
 
 const NO_KEYS: readonly KeyItem[] = [];
 
-/** What the search of the sub-page matches: the key's number and fingerprint. */
-const keyText = (item: KeyItem): string => `${item.n} ${item.key.fingerprint}`;
+/** What the search of the sub-page matches and its second order sorts by: the key's fingerprint. */
+const keyText = (item: KeyItem): string => item.key.fingerprint;
 
 function NoticeLine({ notice }: { readonly notice: Notice }) {
   const { t, error } = useI18n();
@@ -487,8 +547,8 @@ function RefusalLine({ refusal }: { readonly refusal: Refusal }) {
 /** One approval key of the person in the list of the signing card, with what the page offers for it. */
 interface KeyItem {
   readonly key: ApprovalKey;
-  /** Its number in the person's list. */
-  readonly n: number;
+  /** Whether it is the person's one key: its button then names no key. */
+  readonly only: boolean;
   readonly signed: boolean;
   readonly usable: boolean;
   readonly busy: boolean;
@@ -498,7 +558,8 @@ interface KeyItem {
 /** One row of the key list: the key, "signed" or its own sign button. */
 function KeyRow({ item }: RowProps<KeyItem>) {
   const { t } = useI18n();
-  const { key, n, signed, usable, busy, onSign } = item;
+  const { key, only, signed, usable, busy, onSign } = item;
+  const nameId = useId();
   return (
     <div
       className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-3"
@@ -506,7 +567,9 @@ function KeyRow({ item }: RowProps<KeyItem>) {
       data-credential={key.credentialId}
       data-state={signed ? 'signed' : 'unsigned'}
     >
-      <span className={`${VALUE} md:flex-1`}>{t('deploy.key', { n, fingerprint: key.fingerprint })}</span>
+      <span id={nameId} className={`${VALUE} md:flex-1`}>
+        {t(`deploy.key.${key.kind}`, { fingerprint: key.fingerprint })}
+      </span>
       {signed && (
         <StateLabel label={t('deploy.key.signed')} tone="good" code="signed" testId="deploy.key.signed" wrap />
       )}
@@ -516,27 +579,51 @@ function KeyRow({ item }: RowProps<KeyItem>) {
           className={PRIMARY}
           onClick={() => onSign(key)}
           disabled={busy}
+          aria-describedby={nameId}
           data-testid="deploy.sign.key"
           data-credential={key.credentialId}
         >
-          {t('deploy.sign.key', { n })}
+          {t(only ? 'deploy.sign.only' : 'deploy.sign.key')}
         </button>
       )}
     </div>
   );
 }
 
+/** One row of the sub-page of every key: the row of the key list with the key's allowed-signers line, for an operator. */
+function AllKeysRow({ item }: RowProps<KeyItem>) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <KeyRow item={item} />
+      <code
+        className="select-all font-mono text-xs text-gray-600 [overflow-wrap:anywhere]"
+        data-testid="deploy.all.line"
+      >
+        {item.key.line}
+      </code>
+    </div>
+  );
+}
+
 const keyOf = (item: KeyItem): string => item.key.credentialId;
 
-/** The keys shown at rest: a deploy needs two signatures, so two keys cover it while the page stays within the height
+/** The keys shown at rest: a deploy takes two signatures, so two keys cover it while the page stays within the height
  *  of a landing page also for an image request (06-web.md section 12.3c, C2; C3 allows up to ten). */
 const KEYS_SHOWN = 2;
 
-/** The person's approval keys (at most the hub's 20) in their loaded order, the first ten as a list of a landing page
- *  may hold (06-web.md section 12.3c, C3): `KEYS_SHOWN` at rest in the shared list, the rest of the ten in place behind
- *  "{n} more approval keys – show", and with more than ten the link "Show all {n}" to the sub-page of every key. */
-function KeyList({ items, allTo }: { readonly items: readonly KeyItem[]; readonly allTo: string }) {
-  const { t, locale } = useI18n();
+/** The person's first ten keys in their loaded order, as many as a list of a landing page may hold (06-web.md section
+ *  12.3c, C3): `KEYS_SHOWN` at rest in the shared list, the rest of the ten in place behind "{n} more approval keys –
+ *  show", and while the hub has more than these (`more`) the link "Show all" to the sub-page of every key. */
+function KeyList({
+  items,
+  more,
+  allTo,
+}: {
+  readonly items: readonly KeyItem[];
+  readonly more: boolean;
+  readonly allTo: string;
+}) {
+  const { t } = useI18n();
   const rest = items.slice(KEYS_SHOWN, OVERVIEW_LIMIT);
   return (
     <>
@@ -552,11 +639,11 @@ function KeyList({ items, allTo }: { readonly items: readonly KeyItem[]; readonl
         <Disclosure
           summary={t('deploy.keys.rest', { n: rest.length })}
           testId="deploy.keys.rest"
-          // "Show all {n}" beside the toggle: visible at rest, whether the rest is open or closed (C3)
-          {...(items.length > OVERVIEW_LIMIT && {
+          // "Show all" beside the toggle: visible at rest, whether the rest is open or closed (C3)
+          {...(more && {
             aside: (
-              <Link className={LINK} to={allTo} data-testid="deploy.keys.all" data-total={items.length}>
-                {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
+              <Link className={LINK} to={allTo} data-testid="deploy.keys.all">
+                {t('calm.overview.show-all.more')}
               </Link>
             ),
           })}
@@ -687,21 +774,13 @@ function Ready({
   readonly allTo: string;
   readonly onSign: (key: ApprovalKey) => void;
   readonly onResend: (signature: Kept) => void;
-  readonly onKeys: () => void;
+  readonly onKeys: (found: Keys) => void;
 }) {
   const { t } = useI18n();
   const { view, keys } = load;
   const open = offered(view);
-  const unsigned = unsignedKeys(keys, view);
-  // one of the person's keys signed already: the page offers the next one at once
+  // one of the person's keys signed already: the page says where the second signature may come from
   const mine = keys.some((key) => view.fingerprints.includes(key.fingerprint));
-  // the inline key steps report their count after every read: a new key reads the page again
-  const keyCount = useCallback(
-    (count: number) => {
-      if (count !== keys.length) onKeys();
-    },
-    [keys.length, onKeys],
-  );
   return (
     <>
       <RequestCard view={view} />
@@ -710,21 +789,23 @@ function Ready({
       <section className={CARD_SECTION} aria-label={t('deploy.sign')} data-testid="deploy.signing">
         <h2 className={CARD_TITLE}>{t('deploy.sign')}</h2>
         <SigningHead view={view} />
-        {keys.length < REQUIRED && open && kept === null && (
+        {keys.length === 0 && open && kept === null && (
           <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.keys.setup">
-            <p className="m-0 text-sm text-gray-800">
-              {t(keys.length === 0 ? 'deploy.keys.none' : 'deploy.keys.more')}
-            </p>
-            <ApprovalKeys needed={REQUIRED} onCount={keyCount} />
+            <ApprovalKeys allTo={allTo} onKeys={onKeys} />
           </div>
         )}
-        {keys.length > 0 && <KeyList items={keyItems(load, busy, kept, onSign)} allTo={allTo} />}
-        {open && mine && unsigned.length > 0 && (
+        {keys.length > 0 && <KeyList items={keyItems(load, busy, kept, onSign)} more={load.more} allTo={allTo} />}
+        {open && mine && view.fingerprints.length < REQUIRED && (
           <p className="m-0 text-sm text-gray-800" data-testid="deploy.sign.second">
             {t('deploy.sign.second')}
           </p>
         )}
         {kept !== null && open && <ResendButton kept={kept} busy={busy} onResend={onResend} />}
+        {keys.length > 0 && open && kept === null && (
+          <Disclosure summary={t('release.keys.title')} testId="deploy.keys.details">
+            <ApprovalKeys allTo={allTo} listed onKeys={onKeys} />
+          </Disclosure>
+        )}
       </section>
     </>
   );

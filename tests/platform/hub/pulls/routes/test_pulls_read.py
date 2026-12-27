@@ -878,6 +878,11 @@ def test_the_change_feed_keeps_the_changes_of_an_unlisted_repository(desk: Desk,
         ("", {"repo": "no repo"}),
         ("", {"after": "not-an-id"}),
         ("", {"unknown": "1"}),
+        ("", {"repo": "dfxswiss/agent", "counted_as": "merge_ready"}),
+        ("", {"counted_as": "open"}),  # a count is one of a repository
+        ("", {"repo": "dfxswiss/agent", "counted_as": "open", "state": "open"}),
+        ("", {"repo": "dfxswiss/agent", "counted_as": "open", "release": "0"}),
+        ("", {"repo": "dfxswiss/agent", "counted_as": "open", "ignored": "0"}),
         ("/changes", {"since": "yesterday"}),
         ("/changes", {"after": "x"}),
         ("/summary", {"repo": "api"}),
@@ -937,6 +942,8 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
         "records": 0,
         "findings": 0,
         "repairs": 0,
+        "github": 0,
+        "github_entries": 0,
     }
     found = desk.fleet.rows("SELECT action FROM hub.audit WHERE action LIKE %s", "read.org.pull%")
     actions = {row[0] for row in found}

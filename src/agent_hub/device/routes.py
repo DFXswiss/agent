@@ -29,14 +29,16 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 from uuid import UUID
 
+import psycopg
 from fastapi import Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.auth.gate import verify_enrollment
 from agent_hub.auth.keys import Principal, ed25519_verifier
-from agent_hub.capacity import starts
+from agent_hub.capacity import later, starts
+from agent_hub.db.pool import left_unchanged, prepared_at_first_use
 from agent_hub.device import ci, enroll, logs, pull, state, tasks, wraps
-from agent_hub.device.access import device_view
+from agent_hub.device.access import device_view, device_view_read
 from agent_hub.device.keys import ACTIVE, PENDING, ActiveDevice, AnyDevice, device_id, key_id_of
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
@@ -103,11 +105,37 @@ async def _read[T](context: HubContext, work: Callable[[Any], T], begin: str = S
     """`work(connection)` in a worker thread inside one repeatable-read transaction (`begin`)."""
 
     def run() -> T:
-        with context.pool.connection() as connection, connection.transaction():
-            connection.execute(begin, prepare=False)  # `STATE_SNAPSHOT` holds two commands, which nothing prepares
-            return work(connection)
+        with context.pool.connection() as connection:
+            if begin != SNAPSHOT:
+                with connection.transaction():
+                    connection.execute(begin, prepare=False)  # two commands, which nothing prepares
+                    return work(connection)
+            # the `BEGIN` itself names the level (ADR-1191): no round trip of its own for it
+            connection.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+            try:
+                with connection.transaction():
+                    found = work(connection)
+                left_unchanged(connection)
+            finally:
+                if not connection.closed:
+                    connection.isolation_level = None
+            return found
 
     return await asyncio.to_thread(run)
+
+
+async def _read_state(context: HubContext, device: UUID, kind: str | None) -> dict[str, Any]:
+    """The state of an active device at the hub clock of now, in one transaction (`STATE_SNAPSHOT`). Its statements are
+    prepared at their first use (`agent_hub.db.pool.prepared_at_first_use`): a connection without them - the pool opened
+    it in place of a broken one, or a transaction or savepoint on it rolled back - plans them in the first request that
+    reads the state on it, not in each of the first six (V1 of the hub call inventory, ADR-1191)."""
+    now = context.clock()
+
+    def work(connection: Any) -> dict[str, Any]:
+        with prepared_at_first_use(connection):
+            return state.active_state(connection, device, context.config, now, device_kind=kind)
+
+    return await _read(context, work, STATE_SNAPSHOT)
 
 
 async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -209,12 +237,7 @@ def _start(
 
     async def read() -> None:
         try:
-            now = context.clock()
-            found = await _read(
-                context,
-                lambda connection: state.active_state(connection, device, context.config, now, device_kind=kind),
-                STATE_SNAPSHOT,
-            )
+            found = await _read_state(context, device, kind)
         except Exception as error:  # every failure reaches the requests of the batch alike
             batch.answer.set_exception(error)
         except BaseException:  # the read was cancelled (the hub stops): its requests end cancelled too
@@ -334,7 +357,7 @@ def _cursors(values: list[str]) -> list[pull.Cursor]:
     auth="device",
     right=("device:wg", "device:org"),
     read_resource="device.pull",
-    read_cursor=("cursor",),
+    read_cursor=("cursor", "kinds", "limit", "ref", "heads"),
 )
 async def get_pull(
     context: Context,
@@ -357,7 +380,7 @@ async def get_pull(
     names = None if selected is None else selected.split(",")
 
     def work(connection: Any) -> pull.PullPage:
-        view = device_view(connection, device, root)
+        view = device_view_read(connection, device, root)
         return pull.pull_page(
             connection,
             view,
@@ -371,7 +394,7 @@ async def get_pull(
 
     page = await _read(context, work)
     narrowed = task_id is not None or ref_id is not None
-    if cursors and names is None and not narrowed:  # the runner's form: its drained scopes count for the scheduler
+    if cursors and names is None and not narrowed:  # an older runner's form; the record is kept, nothing decides by it
         await _write(context, lambda connection: pull.record_drained(connection, device, page.drained))
     return page.answer
 
@@ -434,13 +457,15 @@ async def get_task_ci(
 
 @router.post("/v1/device/work-start", auth="device", right="device")
 async def work_start(context: Context, principal: ActiveDevice, body: starts.Request) -> dict[str, Any]:
-    """Collect, relinquish or cancel a work VM start reservation."""
+    """Collect, relinquish or cancel a work VM start reservation. A start that met a held placement lock waits, and its
+    judgement follows right after this answer (`agent_hub.capacity.later`)."""
     effects = Effects()
+    device = device_id(principal)
     result = await _write(
         context,
         lambda db: starts.dispatch(
             db,
-            device_id(principal),
+            device,
             body,
             context.clock(),
             context.config.device_online_seconds,
@@ -449,4 +474,5 @@ async def work_start(context: Context, principal: ActiveDevice, body: starts.Req
         ),
     )
     effects.flush()
+    later.after(context, device, body, result)
     return result

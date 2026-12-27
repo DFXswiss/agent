@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import io
 import json
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -17,9 +18,11 @@ import pytest
 from websockets.exceptions import ConnectionClosedOK
 from websockets.frames import Close
 
+from agent_runner import registry
 from agent_runner.sync import outbox
 from agent_runner.sync import ws as ws_module
 from agent_runner.sync.extensions import HeartbeatSection
+from agent_runner.sync.hints import runs_at_once
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import SyncFatal
 from agent_runner.sync.ws import (
@@ -28,11 +31,13 @@ from agent_runner.sync.ws import (
     EARLY_BEAT_S,
     FEATURES,
     HEARTBEAT_S,
+    HOST_HEADER,
     NAME_HEADER,
     RUNNER_VERSION,
     VERSION_HEADER,
     WsClient,
     connection_features,
+    host_headers,
     name_headers,
 )
 from agent_runner.vm import golden, records
@@ -206,7 +211,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,"
                 "model.program_records,ready.hub,review.ended,github.release_review,wait.self_pull,"
-                "mac.refusal,"
+                "mac.refusal,loki.pending,"
                 "central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
@@ -260,6 +265,78 @@ def test_a_slow_hint_handler_never_holds_the_reading(
             assert ("slow done", 2) not in context.order
 
     run(body)
+
+
+WAKING_HINTS = (
+    PROBE_HINTS
+    + """
+from agent_runner.sync.hints import at_once
+
+@at_once
+async def start(context, hint):
+    context.order.append(("start", hint["session_id"]))
+
+HANDLERS["session.start"] = start
+"""
+)
+
+
+def test_a_start_hint_overtakes_a_flood_of_hints_that_wait(
+    harness: Harness, area_package: Callable[[dict[str, str]], str]
+) -> None:
+    """intern#800: `hints_overflow buffer=256` on every device, and a dropped or waiting `session.start` left its
+    session without a VM. A handler that only wakes a task runs as its hint arrives, whatever waits before it, and an
+    overflow never drops it."""
+    package = area_package({"probe/connect.py": PROBE_CONNECT, "probe/hints.py": WAKING_HINTS})
+
+    async def body() -> None:
+        async with harness.env(package=package) as env:
+            context: Any = env.context
+            context.order, context.hub, context.gate = [], env.hub, asyncio.Event()
+            task = asyncio.ensure_future(env.sync.ws.run(context.stopping))
+            await until(lambda: len(context.order) == 2)
+            env.hub.to_send.put_nowait('{"type":"log","org_id":"' + SCOPE + '","seq":1}')
+            await until(lambda: ("slow", 1) in context.order)
+            last = ws_module.HINT_BUFFER + 1
+            early, late = (f"0190f000-0000-7000-8000-00000000000{digit}" for digit in (1, 2))
+            for seq in range(1, last + 1):
+                env.hub.to_send.put_nowait('{"type":"events","scope_id":"' + SCOPE + f'","scope_seq":{seq}}}')
+                if seq in (1, last):
+                    started = early if seq == 1 else late
+                    env.hub.to_send.put_nowait('{"type":"session.start","session_id":"' + started + '"}')
+            await until(lambda: ("start", late) in context.order)
+            assert "runner.sync hints_overflow buffer=256" in env.log()
+            assert context.order[2:] == [("slow", 1), ("start", early), ("start", late)]  # the slow one still waits
+            context.stopping.set()
+            await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
+def test_every_hint_that_only_wakes_a_task_is_run_as_it_arrives() -> None:
+    """Such a handler never waits: its coroutine ends at the first step. The others may ask the store, the hub or a
+    guest."""
+    handlers = registry.hint_handlers()
+    waking = {name for name, handler in handlers.items() if runs_at_once(handlers, json.dumps({"type": name}))}
+    assert waking == {
+        "session.start",
+        "reconcile",
+        "log",
+        "wraps",
+        "decertified",
+        "events",
+        "session.orchestrator",
+        "github_events",
+        "notice_now",
+        "fix_order_now",
+        "request",
+    }
+    context = SimpleNamespace(identity=None, sync_runtime=None, log=io.StringIO(), config=None)
+    for name in sorted(waking):
+        with pytest.raises(StopIteration):
+            handlers[name](context, {"type": name, "request_id": SCOPE}).send(None)
+    assert not runs_at_once(handlers, "no json")
+    assert not runs_at_once(handlers, '{"type":"unknown"}')
 
 
 SLOW_PULL = """
@@ -551,6 +628,64 @@ def test_name_headers() -> None:
     assert name_headers(None) == {}
     assert name_headers(" \n ") == {}
     assert name_headers("MacBook Pro M4 Max") == {NAME_HEADER: "MacBook%20Pro%20M4%20Max"}
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("runner-07.example.org", "runner-07"),
+        ("runner-07", "runner-07"),
+        ("r\u00e9seau-07.example.net", "r%C3%A9seau-07"),
+        ("localhost", None),
+        ("localhost.lan", None),
+        ("", None),
+        (" ", None),
+        (None, None),
+    ],
+)
+def test_host_headers(host: str | None, expected: str | None) -> None:
+    """ADR-3033: the first label of the host name, percent-encoded; none for an empty one or `localhost`."""
+    assert HOST_HEADER == "Agent-Host-Name"
+    assert host_headers(host) == ({} if expected is None else {HOST_HEADER: expected})
+
+
+def test_every_upgrade_names_the_host_name_read_again(harness: Harness) -> None:
+    """ADR-3033: every upgrade request carries `Agent-Host-Name` beside the hardware name, read again for each
+    connection, so a renamed computer reports its new name with its next connection."""
+
+    async def body() -> None:
+        hosts = iter(["runner-07.example.org", "runner-08"])
+
+        async with harness.env(options={"device_name": lambda: "Mac mini M4", "host_name": lambda: next(hosts)}) as env:
+            env.hub.refuse_ws = 1
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            assert env.hub.ws_hosts == ["runner-07", "runner-08"]
+            assert env.hub.ws_names == ["Mac%20mini%20M4", "Mac%20mini%20M4"]
+
+    run(body)
+
+
+@pytest.mark.parametrize("outcome", ["none", "localhost", "error"])
+def test_the_upgrade_without_a_host_name(harness: Harness, outcome: str) -> None:
+    """No host name, `localhost` or a failure to read it: no header, and the connection goes on; the log names the
+    class of a failure, never its text."""
+
+    async def body() -> None:
+        def host_name() -> str | None:
+            if outcome == "error":
+                raise RuntimeError("secret detail")
+            return None if outcome == "none" else "localhost"
+
+        async with harness.env(options={"host_name": host_name}) as env:
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            assert env.hub.ws_hosts == [None]
+            log = env.log()
+            assert ("runner.sync host_name_failed error=RuntimeError\n" in log) is (outcome == "error")
+            assert "secret detail" not in log
+
+    run(body)
 
 
 def test_beat_soon_sends_the_next_heartbeat_at_once(harness: Harness) -> None:

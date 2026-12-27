@@ -16,9 +16,12 @@
   repeated `delivered` of a job whose `delivered_at` the read already finds set is answered from that read,
   unchanged, without locking the mode's row: the lock made the repetition a write transaction with a durable commit of
   its own that changed nothing (ADR-1191 section 4; `delivered_at` is only ever set once, so a set one stays set).
-  Otherwise the mode's row is waited for at most `LOCK_WAIT_MS` (ADR-1191); a held row answers `503` with
-  `Retry-After` and the device reports again, and `store.delivered` decides under the lock, also for a report that
-  raced another one past the read.
+  Otherwise the global audit lock and then the mode's row are waited for at most `LOCK_WAIT_MS` each (ADR-1191); a
+  held one answers `503` with `Retry-After` and the device reports again, and `store.delivered` decides under the
+  locks, also for a report that raced another one past the read. The audit lock comes first, the one order of
+  `agent_hub.sessions.taskstate`: a writer of the mode's row under the audit lock (a switch of the mode,
+  `agent_hub.modes.store`, after `lock_task`) waits for that row, so a report that held the row and then waited for the
+  audit lock of its audit row crossed it, and one of the two waited out its lock timeout.
 """
 
 from __future__ import annotations
@@ -29,10 +32,11 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
-from agent_hub.coordinator.machine import State
+from agent_hub.coordinator.machine import State, outdated
 from agent_hub.earlystop import store as earlystop
 from agent_hub.errors import HubError, busy
 
@@ -76,6 +80,7 @@ def listed(
     classes: bool = False,
     outside: bool = False,
     hub: bool = False,
+    records: bool = False,
     continued: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """At most `limit` jobs the device is to hand now (module docstring), the oldest first: the room the route's answer
@@ -84,16 +89,17 @@ def listed(
     `finding_classes` of the hub, which the review prompts follow (`texts.text`, ADR-2294); `outside` is
     `agent_hub.records.outside.on`, which the hand-back follows (`texts.HAND_BACK_OUTSIDE`), and `hub`
     `agent_hub.records.outside_read.acting`, with which it names the hub's own Ready and merge there
-    (`texts.HAND_BACK_OUTSIDE_HUB`). `continued` is the time of the request while the switch `work_through` is on: the
-    jobs of a session whose early stop may still be continued then are left out (`earlystop.pending`); None while it
-    is off."""
+    (`texts.HAND_BACK_OUTSIDE_HUB`). `records` is the switch `records_decide`: a review job ordered before it was on is
+    left out then, and the next pass of the coordinator orders anew (`machine.outdated`). `continued` is the time of the
+    request while the switch `work_through` is on: the jobs of a session whose early stop may still be continued then
+    are left out (`earlystop.pending`); None while it is off."""
     rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), max(limit, 0))).fetchall()
     waiting = set() if continued is None else earlystop.pending(connection, [row[2] for row in rows], continued)
     found: list[tuple[datetime, dict[str, Any]]] = []
     for _task, value, session in rows:
         for state in () if session in waiting else _states(value):
             order = state.order
-            if order is None or order.delivered_at is not None:
+            if order is None or order.delivered_at is not None or (records and outdated(order)):
                 continue
             item = {
                 "id": str(order.id),
@@ -135,7 +141,8 @@ def outcome(
         unchanged()  # a repeated report, answered from the read without a row lock (module docstring)
         return {"state": "delivered"}
     connection.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT_MS}ms'")
-    try:
+    try:  # the global audit lock before the mode's row, which the audit row of `store.delivered` needs after it
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
         changed = store.delivered(connection, row[0], key, session, now, device=device)
     except psycopg.errors.LockNotAvailable as held:
         raise busy() from held

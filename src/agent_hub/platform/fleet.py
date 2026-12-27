@@ -7,7 +7,8 @@ Anyone else is `403 forbidden`. Every read is recorded by the pipeline (`read.pl
 
 **Operational data only.** IDs, kinds, states, sizes, presence, versions, samples and counts. Names of orgs,
 workgroups, members and device labels are sealed and stay with the clients (the web shows a name only where the admin
-decrypts it itself); `name_hint` is the hardware name the runner proposed. No title and no text of any org; a work VM
+decrypts it itself); `name_hint` is the hardware name the runner proposed and `host_name` the host name of a platform
+device (operational metadata, ADR-3033). No title and no text of any org; a work VM
 names the ID of its session's task and a CI VM the name of its check; the head commit, repository and pull request of
 that check go only to a reader who is an active member of the VM's org (`ci_pulls`, `ci_pulls_for`), never in the
 shared answer; the only text is the reason a platform operator wrote for the `pause` of a device.
@@ -30,11 +31,15 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   that gets no work, `agent_hub.device.runner_version.state_json`), `runner_commit` (the release commit its runner
   named on its last connection, null while it named none), `start_failures` (rule E-78 point 6, task
   01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
-  `agent_hub.scheduler.health.state_json`), the capacity
+  `agent_hub.scheduler.health.state_json`), `feature_difference` (rule E-78: the features by which a platform device
+  differs from the common ones of the listed platform devices, `agent_hub.device.parity`; null for a device that does
+  not differ or is not compared), the capacity
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
-  `capacity` is the number of CPUs), `name_hint` (absent while none is known), the newest device sample (`latest`) and
+  `capacity` is the number of CPUs), `name_hint` (absent while none is known), `host_name` (the host name of a platform
+  device, its own name for display, `agent_hub.device.host_name`, ADR-3033; absent while none is known and always for
+  an org device), the newest device sample (`latest`) and
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
   the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
   listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
@@ -134,8 +139,8 @@ import psycopg
 from agent_hub import vm_size
 from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device import runner_version
-from agent_hub.device.features import CENTRAL_HOST
+from agent_hub.device import parity, runner_version
+from agent_hub.device.features import CENTRAL_HOST, central_host_sql
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import (
@@ -216,12 +221,12 @@ KIND_SQL = (
 
 CENTRAL_HOSTS_MAX = paging.CAP_LARGE
 CENTRAL_HOSTS_SQL = (
-    "SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND (%s = ANY(d.features)"
-    " OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)) ORDER BY d.id LIMIT %s"
+    f"SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND {central_host_sql('d')} ORDER BY d.id LIMIT %s"
 )
-"""The central executors' hosts (module docstring, "Runner devices only"): a device that announced
-`host.central_executor`, or that a central certificate names (a probe of the certificate's primary key, whose first
-column is the device). One small read per answer; the reads of the list then leave these IDs out by `NOT (d.id =
+"""The central executors' hosts (module docstring, "Runner devices only") that are not removed, by the shared rule
+`agent_hub.device.features.central_host_sql`: a device that announced `host.central_executor`, or that a central
+certificate names (a probe of the certificate's primary key, whose first column is the device). One small read per
+answer; the reads of the list then leave these IDs out by `NOT (d.id =
 ANY(...))` - an empty array while there is none - so their plans stay those of the reads without the rule (measured for
 #1945: the rule as a predicate per VM row took the summary's read over 100 ms)."""
 
@@ -385,16 +390,45 @@ _READ = {
 _MEM_STATE = 1 + FLEET_COLUMNS.index("mem_state")
 
 
-def newest_sample(kind: str, entity: str) -> str:
-    """`LEFT JOIN LATERAL` of the newest raw sample `s` of the entity `entity` (an SQL expression) of the kind `kind`
-    (a literal of `agent_hub.monitoring.read.ENTITY_KINDS`) and of the sample before it (`prev`): one row each through
-    the primary key of `hub.metric_sample`, none for an entity without a sample."""
+SAMPLES_BATCH = 50
+"""The devices or VMs whose rows one statement of `_devices`, `newest_samples`, `agent_details` and `work_details`
+reads, so that every statement of a build stays within 100 ms (ADR-1191 section 1): each row reads its sample and the
+one before it by key, often each on a page of its own, and the database writes the sample's JSON (`fragment_sql`). In
+one statement the 302 devices took 120 to 160 ms, the 1,500 work VMs in parts of 500 102.6 to 152.1 ms in the fleet's
+timing estate (task 01a2a672). In parts of 100 the database ran a part of the samples in 1.7 ms warm and 28.7 ms with
+its pages read from disk, the 304 devices' read in 3.4 ms, yet the hub measured them at 101 to 106 and 100.5 ms in a
+heavy run (`tr-a1c83ecad25a`): the hub's figure grows with the rows a statement returns while other threads of its
+process hold the interpreter lock (`agent_details`), so each part returns half as many. The figures of parts of 50 are
+in the pull request of this change (#3020)."""
+NO_SAMPLE: tuple[Any, ...] = (None,)
+"""The columns `sample_of` reads as no sample (an entity without a newest sample)."""
+
+
+def latest_samples_sql(kind: str) -> str:
+    """The newest sample of each entity of the IDs `%s` of the kind `kind` (a literal of
+    `agent_hub.monitoring.read.ENTITY_KINDS`) and the sample before it (`prev`): the entity's ID, then the columns of
+    `sample_select`. By the key `hub.metric_latest` holds for the entity (kept by the outbox handler in the transaction
+    of the samples, migration `20261219175412_metric_latest`), then that sample by the primary key of
+    `hub.metric_sample`: never a search for the newest among the entity's raw samples (a backward scan of
+    `metric_sample_pkey` per device took the device read over 100 ms). No row for an entity without a sample."""
     return (
-        " LEFT JOIN LATERAL (SELECT * FROM hub.metric_sample m"
-        f" WHERE m.entity_kind = '{kind}' AND m.entity_id = {entity} ORDER BY m.ts DESC LIMIT 1) s ON true"
-        + PREVIOUS.format(kind="s.entity_kind", id="s.entity_id", ts="s.ts")
-        + written("s")
+        f"SELECT k.id, {sample_select('m')} FROM unnest(%s::text[]) AS k(id)"
+        f" JOIN hub.metric_latest l ON l.entity_kind = '{kind}' AND l.entity_id = k.id"
+        " JOIN hub.metric_sample m ON m.entity_kind = l.entity_kind AND m.entity_id = l.entity_id AND m.ts = l.ts"
+        + PREVIOUS.format(kind="m.entity_kind", id="m.entity_id", ts="m.ts")
+        + written("m")
     )
+
+
+def newest_samples(connection: Connection, kind: str, ids: list[str]) -> dict[str, tuple[Any, ...]]:
+    """The columns of `sample_select` of the newest sample of each entity of `ids` of the kind `kind` that has one, by
+    its ID (`latest_samples_sql`), in statements of at most `SAMPLES_BATCH` entities each."""
+    found: dict[str, tuple[Any, ...]] = {}
+    sql = latest_samples_sql(kind)
+    for start in range(0, len(ids), SAMPLES_BATCH):
+        rows = connection.execute(sql, (ids[start : start + SAMPLES_BATCH],)).fetchall()
+        found.update((row[0], tuple(row[1:])) for row in rows)
+    return found
 
 
 def sample_of(columns: tuple[Any, ...] | list[Any]) -> Latest | dict[str, Any] | None:
@@ -420,28 +454,55 @@ def sample_of(columns: tuple[Any, ...] | list[Any]) -> Latest | dict[str, Any] |
     return Latest(text, values)
 
 
-def encode(body: dict[str, Any]) -> bytes:
-    """The answer as JSON (as FastAPI writes it: compact, UTF-8, no NaN), each `Latest` replaced by the sample's JSON
-    text, in the order the encoder meets them: the devices' samples, then the VMs' samples."""
-    found = [
-        item["latest"].text for key in ("devices", "vms") for item in body[key] if isinstance(item["latest"], Latest)
-    ]
-    written = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+_ENCODER = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+"""`json.dumps` with the arguments of the answer (as FastAPI writes it: compact, UTF-8, no NaN)."""
+LISTS = ("devices", "vms")
+"""The members of the answer that hold the devices and VMs with their samples (`encode`)."""
+
+
+def _item_json(item: dict[str, Any]) -> str:
+    """One device or VM of the answer as JSON, its `Latest` replaced by the sample's JSON text."""
+    written = _ENCODER.encode(item)
+    latest = item.get("latest")
     parts = written.split(_MARK_JSON)
-    if len(parts) != len(found) + 1:  # only a text holding this process's random mark could do it
+    if len(parts) != (2 if isinstance(latest, Latest) else 1):  # only a text holding this process's mark could do it
         raise RuntimeError("fleet: the samples of the answer do not match their places")
-    out = [parts[0]]
-    for text, part in zip(found, parts[1:], strict=True):
-        out.append(text)
-        out.append(part)
+    return parts[0] + latest.text + parts[1] if isinstance(latest, Latest) else written
+
+
+def encode(body: dict[str, Any]) -> bytes:
+    """The answer as JSON, byte for byte `json.dumps` of it with `_ENCODER`'s arguments, each `Latest` replaced by the
+    sample's JSON text. Written member by member and each device and VM on its own: one `json.dumps` of the whole answer
+    of a large fleet (2.7 MB) held the interpreter lock in one stretch of about 11 ms, which every request of the hub's
+    process waited for while the builder wrote it (task 01a2a672); between two items another thread takes it."""
+    out = ["{"]
+    for index, (key, value) in enumerate(body.items()):
+        out.append(("," if index else "") + _ENCODER.encode(key) + ":")
+        if key in LISTS:
+            out.append("[" + ",".join([_item_json(item) for item in value]) + "]")
+            continue
+        written = _ENCODER.encode(value)
+        if _MARK_JSON in written:
+            raise RuntimeError("fleet: the samples of the answer do not match their places")
+        out.append(written)
+    out.append("}")
     return "".join(out).encode()
+
+
+ADMIN_WHERE = "user_id = %s AND role = ANY(%s) AND revoked_seq IS NULL"
+"""The rows of `hub.platform_role` that make the user `%s` hold a role of `%s` (`is_admin`; the fleet's read of its
+stored answer checks the right with it in the same statement, `agent_hub.platform.fleet_store.READ_SQL`)."""
+READER_ORGS_SQL = (
+    "SELECT org_id::text FROM hub.org_member WHERE principal_id = %s AND kind = 'user' AND removed_seq IS NULL"
+)
+"""The orgs the reader `%s` is an active member of (`hub.org_member`), for `ci_pulls_for`."""
 
 
 def is_admin(connection: Connection, user: UUID, roles: tuple[str, ...] = ADMIN_ROLES) -> bool:
     """The user holds a platform role of `roles` (granted and not revoked in the platform log; by default
     `ADMIN_ROLES`, `platform:admin`)."""
     row = connection.execute(
-        "SELECT 1 FROM hub.platform_role WHERE user_id = %s AND role = ANY(%s) AND revoked_seq IS NULL LIMIT 1",
+        f"SELECT 1 FROM hub.platform_role WHERE {ADMIN_WHERE} LIMIT 1",
         (user, list(roles)),
     ).fetchone()
     return row is not None
@@ -453,44 +514,59 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
-_DEVICE_SAMPLE = 17 + LOAD_WIDTH
-"""The first column of the sample in the device read (`_devices`): 17 device columns, the `LOAD_WIDTH` of
-`LOAD_COLUMNS`."""
+_DEVICE_LOAD = 19
+"""The first column of `LOAD_COLUMNS` in the device read (`_devices`), after 19 device columns."""
+DEVICE_KEYS_SQL = (
+    "SELECT d.id::text FROM hub.device d WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
+    " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s"
+)
+"""The keys of the listed devices (`_devices`) in the answer's order, newest enrolment first, without the central
+executors' hosts `%s`."""
+DEVICE_DETAILS_SQL = (
+    "SELECT d.id::text, d.kind, d.state, d.owner_org::text, p.last_heartbeat_at, d.agent_version, d.capacity,"
+    " d.name_hint, ARRAY(SELECT o.org_id::text FROM hub.org_member o WHERE o.principal_id = d.id"
+    " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
+    " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
+    f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
+    f" d.runner_commit, d.host_name, d.features, {LOAD_COLUMNS}"
+    " FROM unnest(%s::uuid[]) WITH ORDINALITY AS k(id, n) JOIN hub.device d ON d.id = k.id"
+    " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+    " WHERE d.state <> 'removed' ORDER BY k.n"
+)
+"""The columns of the devices of the keys `%s` (the second parameter), in their order, each device by its primary key:
+one part of `_devices`."""
 
 
 def _devices(
     connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
     """The listed devices; `hidden` the central executors' hosts (`central_hosts`, read here when the caller has not),
-    which the list leaves out."""
+    which the list leaves out. Their keys in one statement, then their columns by those keys in parts of
+    `SAMPLES_BATCH` devices (`DEVICE_DETAILS_SQL`), as `agent_vms` reads the VMs: all 304 devices of the fleet's timing
+    estate in one statement took 100.5 ms at the hub in a heavy run (`tr-a1c83ecad25a`, task 01a2a672), although the
+    database ran it in 3.4 ms (`SAMPLES_BATCH`)."""
     hidden = central_hosts(connection) if hidden is None else hidden
-    # the IDs as text from the database (no UUID object per value); each device with its newest sample and the one
-    # before it (`newest_sample`) in the same statement
-    rows, more = paging.cut(
-        connection.execute(
-            "SELECT d.id::text, d.kind, d.state, d.owner_org::text, p.last_heartbeat_at, d.agent_version, d.capacity,"
-            " d.name_hint, ARRAY(SELECT o.org_id::text FROM hub.org_member o WHERE o.principal_id = d.id"
-            " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
-            " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
-            f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
-            f" d.runner_commit, {LOAD_COLUMNS},"
-            f" {sample_select('s')}"
-            " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-            f"{newest_sample('device', 'd.id::text')}"
-            " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
-            " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
-            (ORG_IDS_MAX + 1, hidden, DEVICES_MAX + 1),
-        ).fetchall(),
-        DEVICES_MAX,
+    keys, more = paging.cut(
+        [row[0] for row in connection.execute(DEVICE_KEYS_SQL, (hidden, DEVICES_MAX + 1)).fetchall()], DEVICES_MAX
     )
+    # the IDs as text from the database (no UUID object per value); their newest samples by their keys in parts
+    # (`newest_samples`)
+    rows: list[tuple[Any, ...]] = []
+    for start in range(0, len(keys), SAMPLES_BATCH):
+        part = keys[start : start + SAMPLES_BATCH]
+        rows.extend(connection.execute(DEVICE_DETAILS_SQL, (ORG_IDS_MAX + 1, part)).fetchall())
+    ids = [row[0] for row in rows]
     # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
-    failed = health.failures(connection, now, [row[0] for row in rows])
+    failed = health.failures(connection, now, ids)
+    samples = newest_samples(connection, "device", ids)
+    # rule E-78: the platform's runner devices announce the same features; no statement of its own
+    apart = parity.differences({row[0]: row[18] for row in rows if parity.compared(row[1], row[2], row[18])})
     online = online_after(now, online_seconds)
     devices = []
     for row in rows:
         capacity = Capacity.of(row[6])
         seen = row[4]
-        sample = sample_of(row[_DEVICE_SAMPLE:])
+        sample = sample_of(samples.get(row[0], NO_SAMPLE))
         devices.append(
             {
                 "device_id": row[0],
@@ -512,8 +588,12 @@ def _devices(
                 "runner_commit": row[16],
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(row[0], 0)),
-                **capacity.fields(load_json(stored_load(*row[_DEVICE_SAMPLE - LOAD_WIDTH : _DEVICE_SAMPLE]), now)),
+                # the features by which the device differs from the other platform devices; None: it does not
+                "feature_difference": apart.get(row[0]),
+                **capacity.fields(load_json(stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
+                # ADR-3033: the host name of a platform device, its own name (absent while none is known)
+                **({} if row[17] is None else {"host_name": row[17]}),
                 "latest": sample,
                 "stale": is_stale(view(sample), now),
                 "cpu_share": cpu_share(view(sample), capacity),
@@ -775,25 +855,51 @@ def of_devices(column: str, devices: list[str] | None, hidden: list[str] | None 
     )
 
 
+AGENT_DETAILS_SQL = (
+    "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
+    f" {SESSIONS_SQL.format(vm='v.id')}"
+    " FROM unnest(%s::text[]) WITH ORDINALITY AS k(id, n) JOIN hub.vm v ON v.id = k.id"
+    " LEFT JOIN hub.wg w ON w.id = v.wg_id"
+    " WHERE v.state <> 'deleted' ORDER BY k.n"
+)
+"""The columns and the count of occupying sessions of the workgroup and pool VMs of the keys `%s`, in their order, each
+VM by its primary key: one part of `agent_details`."""
+
+
+def agent_details(connection: Connection, keys: list[str]) -> list[tuple[Any, ...]]:
+    """The rows of `AGENT_DETAILS_SQL` of the VMs `keys`, in their order, in statements of at most `SAMPLES_BATCH` VMs
+    each. All 750 VMs of the fleet's timing estate in one statement took up to 107.0 ms at the hub (run
+    `tr-163051f84d93`, task 01a2a672) although the database ran it in about 1.3 ms: the hub's figure of a statement
+    grows with the rows it waits for while other threads of its process run, so each part returns few of them, as the
+    samples' parts do."""
+    found: list[tuple[Any, ...]] = []
+    for start in range(0, len(keys), SAMPLES_BATCH):
+        found.extend(connection.execute(AGENT_DETAILS_SQL, (keys[start : start + SAMPLES_BATCH],)).fetchall())
+    return found
+
+
 def agent_vms(
     connection: Connection, devices: list[str] | None, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
     """The workgroup and pool VMs of `devices` (`of_devices`, with the hosts `hidden` left out) with their newest
-    samples (`_vms`), and whether the read was cut. One statement of its own, so the route can run it beside
-    `devices_of` and `work_vms`."""
+    samples (`_vms`), and whether the read was cut: the keys of the VMs in one statement, then each VM's columns and
+    occupying sessions by those keys in parts (`agent_details`) and their newest samples by the same keys in parts
+    (`newest_samples`), as `work_vms` reads the work VMs."""
     found: list[dict[str, Any]] = []
     listed, params = of_devices("v.device_id", devices, hidden)
-    rows = connection.execute(
-        "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
-        f" {SESSIONS_SQL.format(vm='v.id')}, {sample_select('s')}"
-        " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id LEFT JOIN hub.wg w ON w.id = v.wg_id"
-        f"{newest_sample('vm', 'v.id')}"
-        f" WHERE v.state <> 'deleted' AND {listed}"
-        " ORDER BY d.enrolled_at DESC, d.id DESC, (v.wg_id IS NULL), v.id LIMIT %s",
-        (*params, VMS_MAX + 1),
-    ).fetchall()
-    cut = len(rows) > VMS_MAX
-    for row in rows[:VMS_MAX]:
+    keys = [
+        str(row[0])
+        for row in connection.execute(
+            "SELECT v.id FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
+            f" WHERE v.state <> 'deleted' AND {listed}"
+            " ORDER BY d.enrolled_at DESC, d.id DESC, (v.wg_id IS NULL), v.id LIMIT %s",
+            (*params, VMS_MAX + 1),
+        ).fetchall()
+    ]
+    cut = len(keys) > VMS_MAX
+    rows = agent_details(connection, keys[:VMS_MAX])
+    samples = newest_samples(connection, "vm", [row[0] for row in rows])
+    for row in rows:
         vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions = row[:9]
         pool = wg is None
         found.append(
@@ -809,46 +915,71 @@ def agent_vms(
                 "session_id": None,
                 "task_id": None,
                 "assignment": None,
-                "latest": sample_of(row[9:]),
+                "latest": sample_of(samples.get(vm_id, NO_SAMPLE)),
             }
         )
     return found, cut
+
+
+def work_details_sql() -> str:
+    """The session's org, workgroup and task, the kind (`kind_sql`), the size and, with the sample before it (`prev`),
+    the newest sample of each work VM of the keys `%s` (its ID, its session and the time of its newest sample as
+    `hub.metric_latest` names them): the session and the sample each by its primary key, no row for a work VM whose
+    session or newest sample is gone."""
+    return (
+        f"SELECT k.id, s.org_id::text, s.wg_id::text, s.task_id::text, {kind_sql('k.id', 'k.session')},"
+        f" m.cpus, m.mem_limit_bytes, m.disk_limit_bytes, {sample_select('m')}"
+        " FROM unnest(%s::text[], %s::uuid[], %s::timestamptz[]) AS k(id, session, ts)"
+        " JOIN hub.session s ON s.id = k.session"
+        " JOIN hub.metric_sample m ON m.entity_kind = 'workvm' AND m.entity_id = k.id AND m.ts = k.ts"
+        + PREVIOUS.format(kind="m.entity_kind", id="m.entity_id", ts="m.ts")
+        + written("m")
+    )
+
+
+def work_details(connection: Connection, keys: list[tuple[str, str, datetime]]) -> dict[str, tuple[Any, ...]]:
+    """The columns of `work_details_sql` after the ID of each work VM of `keys` (ID, session, time of its newest
+    sample), by its ID, in statements of at most `SAMPLES_BATCH` work VMs each."""
+    found: dict[str, tuple[Any, ...]] = {}
+    sql = work_details_sql()
+    for start in range(0, len(keys), SAMPLES_BATCH):
+        part = keys[start : start + SAMPLES_BATCH]
+        rows = connection.execute(sql, [[key[index] for key in part] for index in range(3)]).fetchall()
+        found.update((row[0], tuple(row[1:])) for row in rows)
+    return found
 
 
 def work_vms(
     connection: Connection, devices: list[str] | None, now: datetime, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
     """The work, CI and test VMs of `devices` (`of_devices`, with the hosts `hidden` left out) with their newest
-    samples (`_vms`), their sessions' tasks and their assignments, and whether the read was cut. One statement of its
-    own, so the route can run it beside `devices_of` and `agent_vms`; on its connection then the listed VMs'
-    assignments (`assignments`, by their keys) and the pull requests of their CI checks (`pull_names`, once per
-    distinct org and head), never a probe per VM."""
+    samples (`_vms`), their sessions' tasks and their assignments, and whether the read was cut. The keys of the work
+    VMs in one statement, from the newest samples `hub.metric_latest` keeps, then each VM's session, kind and newest
+    sample by those keys in parts (`work_details`); a work VM whose session or newest sample is gone is not listed. Then
+    the listed VMs' assignments (`assignments`, by their keys) and the pull requests of their CI checks (`pull_names`,
+    once per distinct org and head), never a probe per VM."""
     found: list[dict[str, Any]] = []
     listed, params = of_devices("w.device_id", devices, hidden)
-    # the kind of a work VM (`kind_sql`): `ci` for a CI VM, `ci` or `test_run` when `hub.test_vm` names it with its
-    # session (ADR-1836, by its key: a later work VM of another session that drew the same random ID stays `work`),
-    # else `work`; a VM whose newest sample says it ended is listed no more
-    # `m` is the newest sample of the work VM (the key `hub.metric_latest` holds): its size, and with the sample
-    # before it (`prev`) the VM's `latest`, read once in this statement
-    work = connection.execute(
-        "SELECT w.entity_id, w.device_id::text, w.session_id::text, s.org_id::text, s.wg_id::text, w.state, m.cpus,"
-        f" m.mem_limit_bytes, m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}, s.task_id::text, w.ts,"
-        f" {sample_select('m')}"
-        f" FROM {RECENT_WORKVMS} w"
-        " JOIN hub.metric_sample m ON m.entity_kind = w.entity_kind AND m.entity_id = w.entity_id AND m.ts = w.ts"
-        + PREVIOUS.format(kind="m.entity_kind", id="m.entity_id", ts="m.ts")
-        + written("m")
-        # the session of each listed work VM by its key (`OFFSET 0`: a probe per VM, never a scan of the whole session
-        # history the planner may otherwise merge with them)
-        + " CROSS JOIN LATERAL (SELECT s.org_id, s.wg_id, s.task_id FROM hub.session s WHERE s.id = w.session_id"
-        " OFFSET 0) s"
-        " JOIN hub.device d ON d.id = w.device_id"
-        f" WHERE {listed} AND w.state <> %s"
+    # a VM whose newest sample says it ended is listed no more
+    keys = connection.execute(
+        "SELECT w.entity_id, w.device_id::text, w.session_id::text, w.state, w.ts"
+        f" FROM {RECENT_WORKVMS} w JOIN hub.device d ON d.id = w.device_id"
+        f" WHERE {listed} AND w.state <> %s AND w.session_id IS NOT NULL"
         " ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
         (now - SESSION_GRACE, *params, ENDED, VMS_MAX + 1),
     ).fetchall()
-    cut = len(work) > VMS_MAX
-    work = work[:VMS_MAX]
+    cut = len(keys) > VMS_MAX
+    keys = keys[:VMS_MAX]
+    # the kind of a work VM (`kind_sql`): `ci` for a CI VM, `ci` or `test_run` when `hub.test_vm` names it with its
+    # session (ADR-1836, by its key: a later work VM of another session that drew the same random ID stays `work`),
+    # else `work`
+    details = work_details(connection, [(row[0], row[2], row[4]) for row in keys])
+    # the columns in the order below: key, device, session, org, workgroup, state, the size, kind, task, time, sample
+    work = [
+        (*row[:3], *detail[:2], row[3], *detail[4:7], detail[3], detail[2], row[4], *detail[7:])
+        for row in keys
+        if (detail := details.get(row[0])) is not None
+    ]
     reported = assignments(connection, [(row[0], row[2]) for row in work])
     for row in work:
         vm_id, device, session, org, wg, state, cpus, memory, disk, kind, task, sampled = row[:12]
@@ -926,17 +1057,111 @@ def ci_pulls_for(pulls: Iterable[dict[str, Any]], orgs: Iterable[str]) -> list[d
     each listed CI VM's fresh check, only for a VM of an org the reader is an active member of. The shared answer
     names the check alone; what the org keeps of its repositories reaches no platform admin outside it."""
     mine = set(orgs)
-    keys = ("vm_id", "session_id", "sha", "repo", "number")
-    return [{key: pull[key] for key in keys} for pull in pulls if pull["org_id"] in mine]
+    return [{key: pull[key] for key in CI_PULL_KEYS} for pull in pulls if pull["org_id"] in mine]
 
 
-def reader_orgs(connection: Connection, user: UUID) -> list[str]:
-    """The orgs the reader is an active member of (`hub.org_member`), for `ci_pulls_for`."""
-    rows = connection.execute(
-        "SELECT org_id FROM hub.org_member WHERE principal_id = %s AND kind = 'user' AND removed_seq IS NULL",
-        (user,),
-    ).fetchall()
-    return [str(row[0]) for row in rows]
+CI_PULL_KEYS = ("vm_id", "session_id", "sha", "repo", "number")
+"""The fields of a `ci_pulls` entry (`ci_pulls_for`)."""
+
+
+def ci_pull_parts(pulls: Iterable[dict[str, Any]]) -> list[tuple[str, bytes]]:
+    """The entries of `ci_pulls` of every org, each encoded once as the answer writes it, with its org: a reader's
+    `ci_pulls` is `ci_pulls_json` of them, the same as `ci_pulls_for` encoded, without encoding an entry per request."""
+    return [
+        (
+            str(pull["org_id"]),
+            json.dumps(
+                {key: pull[key] for key in CI_PULL_KEYS}, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            ).encode(),
+        )
+        for pull in pulls
+    ]
+
+
+def ci_pulls_json(parts: Iterable[tuple[str, bytes]], orgs: Iterable[str]) -> bytes:
+    """`ci_pulls_for` of the reader of `orgs` as JSON, from the entries `ci_pull_parts` encoded."""
+    mine = set(orgs)
+    return b"[" + b",".join(part for org, part in parts if org in mine) + b"]"
+
+
+Marks = dict[str, tuple[str, dict[str, Any] | None, str | None]]
+"""Per device ID what the database holds of the fields an operator's change through the hub sets: its `state`
+(`removed` after a retirement, `agent_hub.platform.retire`), its `pause` (`pause_json`: `agent_hub.platform.pause`, also
+a release's) and its `vm_class` (`agent_hub.platform.vm_class`). The decisions of the devices (ADR-820) are no field of
+the answer."""
+MARK_COLUMNS = (
+    "d.id::text, d.state, d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
+    f" d.placement_paused_release, {vm_size.class_sql('d')}"
+)
+"""The columns of a device row `d` its `Marks` come from (`marks_of`)."""
+MARK_SQL = (
+    "jsonb_build_array(d.state, d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
+    f" d.placement_paused_release, {vm_size.class_sql('d')})"
+)
+"""The columns of `MARK_COLUMNS` of a device row `d` as the database writes them, one JSON array: the database compares
+what a device holds now with what it held in the build of an answer (`RAW_MARKS_SQL`) in the read of the answer
+(`agent_hub.platform.fleet_store.READ_SQL`), so a request decodes no device's `Marks` while none changed."""
+RAW_MARKS_SQL = (
+    f"SELECT coalesce(jsonb_object_agg(d.id::text, {MARK_SQL}), '{{}}')::text FROM hub.device d"
+    " WHERE d.id = ANY(%s::uuid[])"
+)
+"""`MARK_SQL` of each listed device by its ID (by the primary key, in the build's snapshot); a device without a row is
+not named, so its absence counts as a change."""
+
+
+def raw_marks(connection: Connection, devices: Iterable[dict[str, Any]]) -> str:
+    """`RAW_MARKS_SQL` of the listed `devices` of an answer, as JSON text, read in the snapshot the answer was built
+    in (stored with the answer, `agent_hub.platform.fleet_store`)."""
+    row = connection.execute(RAW_MARKS_SQL, ([device["device_id"] for device in devices],)).fetchone()
+    return "{}" if row is None else str(row[0])
+
+
+def marks_of(rows: Iterable[tuple[Any, ...]]) -> Marks:
+    """The `Marks` of the device rows of `MARK_COLUMNS`."""
+    return {row[0]: (row[1], pause_json(row[2], row[3], row[4], row[5]), row[6]) for row in rows}
+
+
+def _less(total: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
+    """`total` less `part`, figure by figure (`summary_of`'s figures and their nested counts)."""
+    return {
+        key: _less(value, part[key]) if isinstance(value, dict) else value - part[key] for key, value in total.items()
+    }
+
+
+def marked(body: dict[str, Any], marks: Marks) -> dict[str, Any] | None:
+    """The answer `body` (`assemble`, without `CI_PULLS`) with what the database holds now of the `Marks` of its
+    devices; None when every listed device shows it already. A retired device (`removed`, or no row) leaves `devices`
+    with its VMs; a changed `state`, `pause` or `vm_class` takes the device's place. `summary`, `hardware_total` and
+    `work_state` follow: counted from the lists of an answer that cut none (`summary_of`), else the database's count
+    of the build less what the lists drop and with each changed device's own figures (a device or VM it does not list
+    is counted as the build counted it)."""
+    changed: dict[str, dict[str, Any]] = {}
+    dropped: dict[str, dict[str, Any]] = {}
+    for device in body["devices"]:
+        mark = marks.get(device["device_id"])
+        if mark is None or mark[0] == "removed":
+            dropped[device["device_id"]] = device
+        elif mark != (device["state"], device["pause"], device["vm_class"]):
+            changed[device["device_id"]] = {**device, "state": mark[0], "pause": mark[1], "vm_class": mark[2]}
+    if not changed and not dropped:
+        return None
+    devices = [changed.get(key, device) for device in body["devices"] if (key := device["device_id"]) not in dropped]
+    vms = [vm for vm in body["vms"] if vm["device_id"] not in dropped]
+    if body.get("devices_truncated") or body.get("vms_truncated"):
+        before = [device for device in body["devices"] if (key := device["device_id"]) in changed or key in dropped]
+        after = [changed[device["device_id"]] for device in before if device["device_id"] in changed]
+        left = [vm for vm in body["vms"] if vm["device_id"] in dropped]
+        summary = _less(body["summary"], _less(summary_of(before, left), summary_of(after, [])))
+    else:
+        summary = summary_of(devices, vms)
+    return {
+        **body,
+        "devices": devices,
+        "vms": vms,
+        "summary": summary,
+        "hardware_total": hardware_total(devices),
+        "work_state": work_state_of(devices, vms),
+    }
 
 
 ASSIGNMENT_COLUMNS = "a.ts, a.role, a.image, a.executing, a.check_id, a.check_name, a.head_sha"
@@ -1153,12 +1378,10 @@ CI_PULLS = "ci_pulls"
 
 
 def overview(connection: Connection, now: datetime, online_seconds: int, work_cap: int | None = None) -> dict[str, Any]:
-    """The answer of `GET /v1/platform/fleet` (module docstring), the same for every platform admin; the caller has
-    checked the right (`require_admin`). The route shares one computation between the requests that arrive while it
-    runs (`agent_hub.platform.routes.get_fleet`), which reads the same parts side by side (`devices_of`, `agent_vms`
-    and `work_vms` at once, with the work starts, the VM queues and the orgs they name) and joins them with
-    `assemble`. `work_cap`: the hub's cap of the ordinary work VMs now (`agent_hub.sessions.work_cap.work_max_cpus`),
-    null while it is off."""
+    """The answer of `GET /v1/platform/fleet` (module docstring), the same for every platform admin, with the orgs'
+    own parts of the CI checks under `CI_PULLS` (`ci_pulls_for`). The hub builds it outside the request and stores it
+    (`agent_hub.platform.fleet_store`); the route reads the stored answer and checks the right there. `work_cap`: the
+    hub's cap of the ordinary work VMs now (`agent_hub.sessions.work_cap.work_max_cpus`), null while it is off."""
     hidden = central_hosts(connection)  # never in the list or a total (module docstring, "Runner devices only")
     devices, devices_cut = _devices(connection, now, online_seconds, hidden)
     ids = [device["device_id"] for device in devices]

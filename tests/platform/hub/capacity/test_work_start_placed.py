@@ -37,7 +37,7 @@ from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, UNBASED, child, image_race, measured_free, sized
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
-from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL
+from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL, started_run
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import Desk
@@ -260,7 +260,8 @@ def test_switching_off_settles_the_live_placements(scene: Moves) -> None:
       ticket is judged anew in `A`'s class (no target, `A`'s RAM) and waits as today, and `B`'s report of it answers
       `cancelled`;
     - the running VM is served on: `B` keeps it in `work_placements` and reports it alive, the source's poll of the
-      closed ticket answers the placement, and the source's release cancels it;
+      closed ticket answers the placement, and the source's release cancels it (the job that ends it otherwise:
+      `test_work_start_placed_switched_off.py`);
     - nothing new is placed while it is off."""
     task, session = scene.task(state="working")
     sub = child(scene, task, session)
@@ -580,10 +581,9 @@ def test_a_placed_ticket_neither_waits_nor_holds_a_turn(scene: Moves) -> None:
         assert connection.execute(without, later).fetchone() == (1,)
 
 
-def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene: Moves) -> None:
-    """Review 2, 6: a work VM of 16 cores placed on an `M5` device while the switch was on (its ticket and placement
-    as `place` writes them); the caller `A` is an `M6`, which offers no 16 cores. With the switch off its next poll is
-    not refused: the placement is withdrawn, its grant goes back and the ticket ends `impossible` (reason `disk`)."""
+def placed_unoffered(scene: Moves) -> str:
+    """A session of `A`, an `M6`, with ticket 7 of 16 cores, a size only another class offers, placed on `B` while the
+    switch was on (its ticket and placement as `place` writes them for an `M5` target)."""
     _task, session = scene.task(state="working")
     now = scene.now()
     need = memory_mib(16, "M5")
@@ -614,12 +614,45 @@ def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene
         now,
         now + work.ATTEMPT_LEASE,
     )
+    return session
+
+
+def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene: Moves) -> None:
+    """Review 2, 6: a placed work VM of 16 cores, which the caller's class does not offer (`placed_unoffered`). With the
+    switch off its next poll is not refused: the placement is withdrawn, its grant goes back and the ticket ends
+    `impossible` (reason `disk`)."""
+    session = placed_unoffered(scene)
     with switched_off(scene):
         answer = scene.fleet.client(scene.short).post(PATH, json=sized(session, 7, 16)).json()
     assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
     assert placements(scene, session) == [(scene.room.id, "cancelled", work.WITHDRAWN)]
     target, _granted, closed, reason, _retry = ticket_of(scene, session)
     assert (target, closed, reason) == (None, True, starts.DISK)
+
+
+@pytest.mark.parametrize("switches", [True], indirect=True)
+def test_an_open_ticket_of_an_unoffered_size_that_was_never_placed_is_refused(scene: Moves) -> None:
+    """The switch off: an open ticket of 16 cores of the `M6` caller without any placement gives no evidence that the
+    hub placed it (`starts.PLACED_SQL`), so its poll stays `request_invalid` and the ticket is unchanged."""
+    _task, session = scene.task(state="working")
+    now = scene.now()
+    scene.desk.execute(
+        "INSERT INTO hub.work_start (session_id, caller, ticket, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at) VALUES (%s, %s, %s, 'work', 16, %s, 61440, %s, %s, %s)",
+        session,
+        scene.short.id,
+        f"{7:016x}",
+        memory_mib(16, "M5"),
+        now,
+        now + starts.LEASE,
+        now,
+    )
+    ticket = "SELECT * FROM hub.work_start WHERE session_id = %s"
+    before = scene.desk.rows(ticket, session)
+    refused = scene.fleet.client(scene.short).post(PATH, json=sized(session, 7, 16))
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert placements(scene, session) == []
+    assert scene.desk.rows(ticket, session) == before
 
 
 def test_report_ended_before_the_start_gives_the_grant_back(scene: Moves) -> None:
@@ -790,3 +823,40 @@ def test_the_poll_of_a_placed_ticket_of_an_ended_session_closes_it(scene: Moves)
     assert placements(scene, session) == [(scene.room.id, "cancelled", "released")]
     assert ticket_of(scene, session)[:3] == (None, None, True)
     assert placement
+
+
+@pytest.mark.parametrize("state", ["suspended", "vm_assigning"])
+def test_a_suspended_session_keeps_the_waiting_ticket_of_its_test_run(scene: Moves, state: str) -> None:
+    """`unjudged` keeps what `starts.dispatch` keeps: both devices are full, the session's `test.run` waits, and the
+    session is suspended (or gets a VM again). A poll before the retry time leaves the ticket open, the judged one
+    after it as well, and the start is placed once `B` has room."""
+    _task, session = scene.task(state="working")
+    started_run(scene, session)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, FULL)
+    assert poll(scene, session) == {"state": "waiting"}
+    scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+    assert poll(scene, session) == {"state": "waiting"}  # before its retry time: `unjudged`
+    assert ticket_of(scene, session)[2] is False
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, ROOMY)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    again = poll(scene, session)  # a live placement: `unjudged` as well
+    assert (again["state"], again["placement_id"]) == ("placed", answer["placement_id"])
+
+
+@pytest.mark.parametrize("running", [None, "succeeded"], ids=["no-test-run", "test-run-ended"])
+def test_a_suspended_session_without_a_running_test_run_loses_its_waiting_ticket(
+    scene: Moves, running: str | None
+) -> None:
+    _task, session = scene.task(state="working")
+    if running is not None:
+        started_run(scene, session, state=running)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, FULL)
+    assert poll(scene, session) == {"state": "waiting"}
+    scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
+    assert poll(scene, session) == {"state": "closed"}
+    assert ticket_of(scene, session)[2] is True

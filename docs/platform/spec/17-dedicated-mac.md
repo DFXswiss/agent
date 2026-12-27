@@ -74,6 +74,8 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
   `mac.release`, the end of the holder's session and the close of its task only end the hold.
   The tool calls reach the Mac only from its holder.
 - **End:** the runner ends the booked Mac at its `until`: the booking's `ends_at` as the device state's `mac_bookings` names it (earlier after a member's end, later after the hub moved it to the start), never before `minimum_until`; a booking the section no longer lists ends once its minimum period passed.
+  A booking a member cancelled while it waited for its box is no longer listed, so the runner books no box for it and nothing is charged.
+  A box the runner had already booked and handed to the holder before the cancel reached it is an actual allocation: it stays until its minimum period passed, like every booked Mac the section no longer lists, and its runtime is charged at the Mac hour as a Mac of no booking (`agent_hub.billing.mac`).
   Idleness does not end a booking; used-up credit ends it only after the minimum period; a lost box ends it (`failed`), and the next request of the workgroup, or the next desired state, books a box for the same booking, which takes over the booking's `minimum_until` and never lasts past its `ends_at`.
   The box is erased (section 6) only then.
   A box that could not be prepared is released with the reason `prepare_failed` (its `mac.state` says `failed`; runner migration `20261214200312_mac_prepare_failed`), and the next box of the booking takes over no minimum period from it.
@@ -106,12 +108,13 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
 - Every command is a `workvm.run` record (13-work-vm.md §8) with the `mac_id` as `workvm_id`; the final record of a long
   output names its log `{bytes, kept: "machine"}`: the complete output stays on the Mac until it is released and
   erased, the hub stores no full log (ADR-080, addendum of 2026-12-12).
+  Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no command is recorded.
 - `workvm_status` with `target: "mac"` answers `{mac, jobs}`: `mac` null or `{mac_id, state: "assigned"|"releasing",
   scope, box, model, chip, cpus, memory_gib, disk_gib, account, purpose, until, created_at, last_used_at}`.
 - `workvm_sync` mirrors into and out of `/workspace` on the Mac with the rules of 13-work-vm.md §3.
 - **Screen for the owner** (ADR-106, ADR-325 §4): `vnc.open {kind: "mac", id: <session>}` (`agent-platform vnc --mac
   <session>`, the session's device) – the Mac that session works on (`Macs.mac_of`), only while `assigned` and only
-  when the requester is the task's owner (else `no_screen`; an agent's request `forbidden` as for every `vnc.open`).
+  when the requester is the task's owner or the owner's agent (else `no_screen`; ADR-106 §3b).
   `agent_runner.mac.screen.mac_offer`: `MacScreen` starts Screen Sharing with the one-time password
   (`agent-mac screen-start`), joins `127.0.0.1:5900` of the box over SSH (`nc`), stops it at the end; the connection
   ends (`ended`) when the Mac is released.
@@ -278,6 +281,7 @@ Runtime of a dedicated Mac
   started_at, ended_at, runtime_ms}`; `box`, `model`, `chip` null while waiting and after a wait that ended without a
   box.
 - `workvm.run` of a command on the Mac (`workvm_id` = `mac_id`).
+  Not written any more since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md).
 
 ## 9. Capacity, device overview, billing
 - The heartbeat's `capacity` gains `macs_total` (boxes not retired), `macs_free`, `macs_assigned`, `macs_erasing`

@@ -31,6 +31,9 @@ from agent_cli.a38_review import (
 from agent_cli.local_ci import parse_comment
 from agent_runner.github import a38_local_ci, approval_gate, approval_policy, attribution
 from agent_runner.github.client import GitHubError
+from agent_runner.github.quota import ResponseCache
+
+from .run10_kit import NoGit
 
 REPO = "DFXswiss/agent"
 NUMBER = 5
@@ -106,7 +109,7 @@ class Answer:
 
 
 @dataclass
-class World:
+class World(NoGit):
     """GitHub as the gate and the guard read it. `changes` holds each commit's parent and the files it writes
     (`None` deletes one); every request the code sends is answered from these facts or refused with GitHub's 404."""
 
@@ -131,6 +134,9 @@ class World:
     api_url: str = "https://api.github.com"
     bot_id: int | None = 77
     company_app: str | None = "dfx-agent"
+    cache_key: str = "gate"
+    cache: ResponseCache = field(default_factory=ResponseCache)
+    """What the device keeps of missing files (`agent_runner.github.absent`), new with every world."""
 
     # -- the commit graph ---------------------------------------------------------------------------------------------
 
@@ -289,11 +295,12 @@ class World:
             if self.org_answer is None:
                 raise GitHubError("not_found", status=404)
             return Answer({"name": approval_gate.PATTERNS_VARIABLE, "value": self.org_answer})
-        found = self._get(parts.path, parse_qs(parts.query)) if method == "GET" else None
+        asked = {**parse_qs(parts.query), **{name: [str(value)] for name, value in (params or {}).items()}}
+        found = self._get(parts.path, asked) if method == "GET" else None
         if found is None:
             found = self._list(parts.path) if method == "GET" else None
         if found is None:
-            if "/contents/" not in parts.path:  # a file a commit does not hold is GitHub's own 404
+            if "/contents" not in parts.path:  # a file a commit does not hold is GitHub's own 404
                 self.unanswered.append(f"{method} {path}")
             raise GitHubError("not_found", status=404)
         return Answer(found)
@@ -488,9 +495,9 @@ def test_a_pull_request_that_meets_every_a38_rule_is_approved_on_the_current_bas
     assert (conclusion, summary.splitlines()[0]) == ("success", APPROVED)
     assert world.unanswered == []  # every read of the gate and the guard was answered from the facts
     # the guard's policy was read at the tip of develop, not at the base GitHub recorded for the head
-    policies = [path for _method, path, _ in world.calls if "/contents/.github/a38.json" in path]
+    policies = [params for _method, path, params in world.calls if path.endswith("/contents/.github/a38.json")]
     assert policies
-    assert all(path.endswith(f"ref={TIP}") for path in policies)
+    assert all(params == {"ref": TIP} for params in policies)
 
 
 def test_a_report_on_the_tip_of_the_base_counts_as_well() -> None:

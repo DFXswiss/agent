@@ -546,7 +546,8 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(chosen).toHaveText('Applied view: Mine');
   // the column dragged 40 pixels wider by its edge, the change saved into the applied view
   const handle = pointsColumn.getByTestId('table.resize');
-  await handle.scrollIntoViewIfNeeded();
+  // in the middle of the screen: at its lower end a phone's bottom bar covers the edge, and the mouse does not scroll on
+  await handle.evaluate((node) => node.scrollIntoView({ block: 'center', inline: 'nearest' }));
   const edge = (await handle.boundingBox())!;
   await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
   await page.mouse.down();

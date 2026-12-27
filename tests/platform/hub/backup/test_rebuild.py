@@ -132,6 +132,7 @@ def test_the_rebuild_neither_locks_nor_digests_the_waiting_read_rows(estate: Est
     difference of the rebuild."""
     tables = rebuild_tables(estate)
     assert "audit_read_wait" not in tables
+    assert "audit_piece_window" not in tables  # each accepted piece of an upload writes it
     assert set(schema_tables_of(estate)) >= rebuild.NOT_PROJECTED
     assert run(estate, check=True).differences == ()
 

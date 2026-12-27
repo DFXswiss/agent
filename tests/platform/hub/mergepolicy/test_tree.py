@@ -54,7 +54,7 @@ holds their cases)."""
 
 
 def rules_of(stage: str, **outcomes: tuple[str, str | None]) -> dict[str, Any]:
-    codes = [*tree.STAGE_RULES[stage], *(("not_eligible",) if stage == tree.FEATURE else ())]
+    codes = [*tree.STAGE_RULES[stage], *(("not_eligible", "not_admin") if stage == tree.FEATURE else ())]
     rules = [[code, *outcomes.get(code, ("pass", WORDS.get(code)))] for code in codes]
     return {"head": HEAD, "stage": stage, "authorization": "person_order", "rules": rules}
 
@@ -164,7 +164,7 @@ def test_without_rules_of_exactly_this_commit_nothing_that_rests_on_them_is_met(
     found = answer(source(**changes))
     assert_shape(found)
     assert found["judged"] is False
-    assert found["done"] == 1, "only the workgroup's own settings are read beside the decision"
+    assert found["done"] == 0, "whose pull request it is rests on the decision as well (`Tree.author`)"
     for code in tree.STAGE_RULES[tree.FEATURE]:
         if code not in ("merge_criteria", *OF_THE_LINK):
             assert path_of(found, tree.PLACES[code])[-1]["state"] == tree.UNKNOWN, code
@@ -266,6 +266,7 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
     assert set(tree.DRIVER_JOBS) == set(machine.KINDS) - {machine.HAND_BACK}
     # the coordinator leads only a pull request that is linked in a core repository, so two read reasons never come
     assert set(tree.DRIVER_WAITS) == {*machine.WAITS, *READ_REASONS} - {"not_tied", "not_core"}
+    assert tree.DRIVER_LATE == machine.LATE_CAUSES
 
 
 @pytest.mark.parametrize(
@@ -279,6 +280,8 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
         (tree.Driver(None, "person_wait"), tree.OPEN, "driver_waits_person_wait"),
         (tree.Driver(None, "a_reason_of_a_newer_hub"), tree.RUNNING, "driver_waits"),
         (tree.Driver(), tree.NOT_NEEDED, "driver_idle"),
+        (tree.Driver(None, "merge_unknown", "merge_unknown"), tree.OPEN, "driver_late_merge_unknown"),
+        (tree.Driver("review_2", None, "light_missing"), tree.OPEN, "driver_late_light_missing"),
     ],
 )
 def test_the_point_of_the_hub_says_what_the_hub_does_or_waits_for(
@@ -307,6 +310,17 @@ def test_a_merge_order_of_a_person_lifts_the_kind_of_the_change() -> None:
     assert (lifted["state"], lifted["found"]["code"]) == (tree.MET, "class_ordered")
 
 
+def test_whose_pull_request_it_is_is_an_entry_an_admins_merge_order_lifts() -> None:
+    """The owner's decision of 2026-12-26: the hub merges by itself only an admin's pull request."""
+    own = path_of(answer(source()), "by_admin")[-1]
+    assert (own["state"], own["found"]["code"]) == (tree.MET, "from_admin")
+    rules = rules_of(tree.FEATURE, not_admin=("fail", None))
+    held = path_of(answer(source(rules=rules)), "by_admin")[-1]
+    assert (held["state"], held["found"]["code"]) == (tree.OPEN, "from_member")
+    lifted = path_of(answer(source(rules=rules, ordered=True)), "by_admin")[-1]
+    assert (lifted["state"], lifted["found"]["code"]) == (tree.MET, "ordered_by_admin")
+
+
 def test_a_blocker_is_an_entry_of_the_review_that_names_it_and_never_of_the_other() -> None:
     harms = tuple((place, "regression") for place in range(1, 13))
     found = answer(
@@ -332,12 +346,23 @@ def test_a_review_that_follows_the_merge_needs_nothing_before_it_and_says_so(
 ) -> None:
     second = () if blockers is None else (tree.Review(2, blockers, NOW),)
     rules = rules_of(tree.FEATURE, review2=("not_applicable", word))
-    found = answer(source(rules=rules, reviews=(tree.Review(1, 0, NOW), *second)))
+    state = "open" if blockers is None else "merged"  # a blocker recorded after the merge is repaired in a follow-up
+    found = answer(source(rules=rules, reviews=(tree.Review(1, 0, NOW), *second), state=state))
     assert_shape(found)
     for kind, code in (("review2_given", given), ("review2_blockers", named)):
         node = path_of(found, kind)[-1]
         assert (node["state"], node["found"]["code"]) == (tree.NOT_NEEDED, code)
     assert found["done"] == len(found["points"])
+
+
+def test_a_blocker_of_a_review_that_follows_is_open_while_the_pull_request_is() -> None:
+    """Red before: "2 blockers, repaired after the merge", although a recorded blocker holds the merge (ADR-1153,
+    amendment of 2026-12-27) - also while the decision is older than the record."""
+    rules = rules_of(tree.FEATURE, review2=("not_applicable", "missing"))
+    found = answer(source(rules=rules, reviews=(tree.Review(1, 0, NOW), tree.Review(2, 2, NOW))))
+    assert_shape(found)
+    node = path_of(found, "review2_blockers")[-1]
+    assert (node["state"], node["found"]) == (tree.OPEN, {"code": "blockers", "values": {"count": 2}})
 
 
 def test_a_class_that_holds_nothing_any_more_is_still_told() -> None:
@@ -399,10 +424,11 @@ def test_a_review_links_to_its_record_only_when_there_is_one() -> None:
 
 def test_a_check_of_both_commits_is_one_entry_with_the_worse_state_and_the_hubs_status_is_none() -> None:
     own = tree.Check("status", "agent/hub", "", "completed", "success", 3, NOW)
+    light = tree.Check("status", "agent/light-checks", "", "pending", None, 4, NOW)
     found = answer(
         source(
             rules=rules_of(tree.FEATURE, checks=("fail", "failure")),
-            checks=(check("tests"), check("tests", "timed_out", ident=8), own),
+            checks=(check("tests"), check("tests", "timed_out", ident=8), own, light),
         )
     )
     entries = path_of(found, "checks")[-1]["children"]

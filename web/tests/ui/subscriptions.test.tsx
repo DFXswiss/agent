@@ -53,9 +53,11 @@ import {
 } from '../core/subscriptions/answer';
 import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
+import { infoTexts } from './explained';
 import { names } from './org-world';
 import { addresses, memberKey, missingAddress, sealedAddress } from './addresses-world';
 import { epochKey, ORG as LOG_ORG } from '../../src/core/log/state';
+import { readOn } from './reach';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 
@@ -980,10 +982,12 @@ describe('the page', () => {
     expect(within(view).getByTestId('subscriptions.section.total')).toHaveTextContent('2 subscriptions');
     expect(within(view).queryByTestId('subscriptions.section.usable')).toBeNull();
     expect(within(view).getByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
-    expect(screen.getAllByTestId('subscriptions.section.hint').map((hint) => hint.textContent)).toEqual([
+    // what each category holds stands behind the (i) of its line
+    expect(screen.queryByText(/Subscriptions sessions may use|Measured only/)).toBeNull();
+    expect(infoTexts('subscriptions.section.info', workspace)).toEqual([
       expect.stringContaining('Subscriptions sessions may use'),
-      expect.stringContaining('Measured only'),
     ]);
+    expect(infoTexts('subscriptions.section.info', view)).toEqual([expect.stringContaining('Measured only')]);
     toggle(workspace, true);
     toggle(view, true);
     expect(
@@ -1553,6 +1557,9 @@ describe('the page', () => {
     toggle(workspace, true);
     // the own one first, then apart the shared ones, grouped by organization and the operator's pool last
     const apart = screen.getByTestId('subscriptions.shared');
+    expect(infoTexts('subscriptions.shared.info', apart)).toEqual([
+      expect.stringMatching(/^Your sessions may use these subscriptions/),
+    ]);
     expect(within(apart).getByTestId('subscriptions.shared.title')).toHaveTextContent(
       'Used by your tasks, owned by others',
     );
@@ -1719,18 +1726,17 @@ describe('the page', () => {
     expect(within(workspace).getByTestId('subscriptions.section.total')).toHaveTextContent('150 subscriptions');
     toggle(workspace, true);
     const list = screen.getByTestId('subscriptions.shared.list');
-    // windowed (ADR-086 section 1): 100 rows rendered at first, the rest behind a button that names how many
+    // windowed (ADR-086 section 1): 100 rows rendered at first, the rest as the reader comes near the end
     expect(list).toHaveAttribute('data-total', '150');
     expect(list).toHaveAttribute('data-shown', '100');
     expect(within(list).getAllByTestId('subscriptions.account')).toHaveLength(100);
-    // a row of the windowed list is a calm row as well: no ID on the page, the copy control beside the name
-    expect(list).not.toHaveTextContent(keys[0]!);
+    // a row of the windowed list is a calm row as well: no ID on the page, the copy control beside the name, which
+    // stands there once the browser opened the row's sealed address
     expect(
-      within(account(keys[0]!)).getByRole('button', { name: 'Copy the ID of shared-0@example.com' }),
+      await within(account(keys[0]!)).findByRole('button', { name: 'Copy the ID of shared-0@example.com' }),
     ).toBeInTheDocument();
-    const more = screen.getByTestId('subscriptions.shared.list.older');
-    expect(more).toHaveTextContent('50');
-    fireEvent.click(more);
+    expect(list).not.toHaveTextContent(keys[0]!);
+    readOn('subscriptions.shared.list');
     expect(list).toHaveAttribute('data-shown', '150');
     expect(
       within(list)

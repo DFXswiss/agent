@@ -25,6 +25,7 @@ AGENT = CoreRepo("DFXswiss/Agent", None, ("develop", "staging", "main"), ("test"
 DOCS = CoreRepo("DFXswiss/docs", None, ("develop", "main"), ())
 API = CoreRepo(None, "api", ("develop", "staging", "main"), ())
 INTERNAL = CoreRepo(None, "internal", ("main",), ())
+SECOND = CoreRepo("Example-Two/App", None, ("develop", "main"), (), when_reached=True)
 NO_ALIASES: Mapping[str, str] = MappingProxyType({})
 
 
@@ -273,6 +274,53 @@ def test_the_reader_state_is_one_of_section_2_with_its_details(writer: psycopg.C
             )
 
 
+def reach(connection: psycopg.Connection[Any], *names: str, org: str = ORG) -> None:
+    """What the App of `org` reaches as GitHub last answered, as the job `pulls.linked` keeps it."""
+    connection.execute(
+        "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)"
+        " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos",
+        (org, list(names), FIXED_NOW),
+    )
+
+
+def test_an_entry_that_waits_for_the_app_is_listed_while_the_app_reaches_it(
+    writer: psycopg.Connection[Any],
+) -> None:
+    """ADR-2869: before the App is installed there, nothing of a core repository holds for it."""
+    assert write(writer, (AGENT, SECOND)).listed == ("dfxswiss/agent",)
+    reach(writer, "example-two/app", org=OTHER_ORG)  # the App of another organization is no reach of this one
+    assert write(writer, (AGENT, SECOND), at=1) == sync.SyncResult()
+    reach(writer, "dfxswiss/agent", "example-two/app")
+    assert write(writer, (AGENT, SECOND), at=2).listed == ("example-two/app",)
+    assert branches(writer, "example-two/app") == [("develop", True), ("main", True)]
+    row = repo_id_listed(writer, "example-two/app")
+    reach(writer, "dfxswiss/agent")
+    assert write(writer, (AGENT, SECOND), at=3).unlisted == ("example-two/app",)
+    reach(writer, "example-two/app")  # an entry without the key stays listed, whatever the App reaches
+    assert write(writer, (AGENT, SECOND), at=4) == sync.SyncResult(relisted=("example-two/app",))
+    assert repo_id_listed(writer, "example-two/app") == row
+
+
+def test_a_failed_ask_unlists_no_entry_that_the_app_reached(writer: psycopg.Connection[Any]) -> None:
+    reach(writer, "example-two/app")
+    write(writer, (SECOND,))
+    writer.execute("UPDATE hub.installation_reach SET failed_at = %s", (FIXED_NOW + timedelta(hours=9),))
+    assert write(writer, (SECOND,), at=36000) == sync.SyncResult()
+
+
+def test_the_overview_setting_may_name_an_entry_until_the_app_reaches_it(
+    writer: psycopg.Connection[Any],
+) -> None:
+    def coordinated() -> list[tuple[Any, ...]]:
+        with writer.transaction():
+            sync.write_list(writer, ORG, (SECOND,), NO_ALIASES, FIXED_NOW, overview_names=["Example-Two/App"])
+        return writer.execute("SELECT full_name, coordinated FROM hub.core_repo WHERE unlisted_at IS NULL").fetchall()
+
+    assert coordinated() == [("example-two/app", False)]
+    reach(writer, "example-two/app")
+    assert coordinated() == [("example-two/app", True)]
+
+
 def test_each_organization_has_its_own_rows(writer: psycopg.Connection[Any]) -> None:
     write(writer, (AGENT,))
     write(writer, (DOCS,), org=OTHER_ORG)
@@ -314,6 +362,7 @@ def test_the_job_writes_the_shipped_file_and_logs_what_changed(
     pool: Any, writer: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     shipped = core_repos.load()
+    reach(writer, *(entry.key for entry in shipped if entry.when_reached))
     with caplog.at_level(logging.INFO, logger="agent_hub.pulls"):
         result = sync.sync_repos(context(pool, ORG, {"api": "dfxswiss/invented"}))
     assert result is not None

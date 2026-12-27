@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/request.refused.json",
   "title": "audit detail request.refused",
-  "description": "detail of audit rows with action request.refused: a write request was refused and its route left no refusal row of its own; written by the request pipeline in a transaction of its own after the route's transaction was rolled back (ADR-063 section 1): the method, the path template of the route (never the path), the answered status and error code; the target is the last path parameter. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action request.refused: a write request was refused and its route left no refusal row of its own; written by the request pipeline in a transaction of its own after the route's transaction was rolled back (ADR-063 section 1): the method, the path template of the route (never the path), the answered status and error code; the target is the last path parameter, for a piece of an object (.../chunks/{index}) the object, with the piece's position in piece. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "method": {
@@ -25,6 +25,12 @@
     },
     "code": {
       "$ref": "../common.json#/$defs/error_code"
+    },
+    "piece": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "the position of the refused piece as the request named it (also a text that is no position); absent for every other route"
     }
   },
   "required": [

@@ -255,6 +255,11 @@ TABLES = {
         "delete_reason",
         # 0026 (KOR-46, ADR-083): the person whose turn requested the work VM
         "triggered_by",
+        # 20261226224858_workvm_placed (ML-18): the hub's placement of a work VM on another device, with its call key
+        "remote_placement",
+        "remote_target",
+        "remote_ticket",
+        "remote_key",
     ],
     "workvm_mirror": ["workvm_id", "session_id", "root", "manifest", "updated_at"],
     "workvm_image": ["name", "state", "built_at"],
@@ -475,6 +480,7 @@ TABLES = {
     "orchestrator": [
         *("session_id", "pairing_id", "state", "registered_at", "handed_over_at"),
         *("claim", "claim_outcome"),  # 20261212103501_orchestrator_claim: the measured claim in the VM
+        *("confirmed_vm_id", "held_vm_id", "held_since"),  # 20261226101959_orchestrator_gate: the VM that serves it
     ],
     # 0034 (KOR-70, ADR-093): the switch of workgroup VMs to the newest golden
     "golden_switch": ["old_vm_id", "new_vm_id", "golden_version", "switched_at"],
@@ -809,6 +815,10 @@ TABLES = {
     ],
     # 20261212130515_relay_grant (ADR-538 section 3a): the session grants a central executor issued for the relay
     "relay_grant": ["grant_id", "session_id", "boot_key", "token_digest", "issued_at", "ended_at"],
+    # 20261226141211_run_grant (ADR-2970): the grants a central executor issued for placed test runs
+    "run_grant": [
+        *("grant_id", "placement_id", "run_key", "token_digest", "used_tokens", "issued_at", "ended_at"),
+    ],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [

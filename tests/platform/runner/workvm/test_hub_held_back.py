@@ -9,6 +9,7 @@ judges nothing (rule E-76); an answer without the field behaves as before.
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -68,6 +69,56 @@ def test_the_link_hands_the_hubs_held_back_on_and_an_old_answer_as_its_state() -
     assert answered == {"state": "waiting", "held_back": HELD}
     assert asyncio.run(link({"state": "waiting"}).start_request({})) == "waiting"
     assert asyncio.run(link({"state": "grant"}).start_request({})) == "grant"
+
+
+def test_the_link_hands_on_how_soon_the_hub_is_to_be_asked_again() -> None:
+    """ML-19 (contracts/changes/ML-19-WORK-START-POLL-AFTER.md): the hub judges the ticket right after its answer."""
+    soon = {"state": "waiting", "poll_after_ms": 250}
+    assert asyncio.run(link(soon).start_request({})) == soon
+    both = {**soon, "held_back": HELD}
+    assert asyncio.run(link(both).start_request({})) == both
+
+
+@pytest.mark.parametrize(
+    ("answer", "seconds"),
+    [
+        ({"state": "waiting", "poll_after_ms": 250}, 0.25),
+        ({"state": "waiting", "poll_after_ms": 1}, manager_module.POLL_AFTER_MIN),
+        ({"state": "waiting", "poll_after_ms": 60_000}, manager_module.QUEUE_POLL),
+        ({"state": "waiting", "poll_after_ms": True}, manager_module.QUEUE_POLL),
+        ({"state": "waiting", "poll_after_ms": "250"}, manager_module.QUEUE_POLL),
+        ({"state": "waiting", "held_back": HELD}, manager_module.QUEUE_POLL),
+        ("waiting", manager_module.QUEUE_POLL),
+        (manager_module.NO_ANSWER, manager_module.QUEUE_POLL),
+    ],
+)
+def test_the_next_poll_comes_when_the_hub_names_it_and_never_later_than_usual(answer: Any, seconds: float) -> None:
+    assert manager_module.poll_after(answer) == seconds
+
+
+def test_a_start_left_to_the_hubs_worker_is_asked_again_at_once(world: World) -> None:
+    """The start whose request met the held placement lock learns its grant after the time the hub named, not after the
+    usual interval; the next wait without that field keeps the usual one."""
+    slept: list[float] = []
+
+    async def body(vms: WorkVms) -> None:
+        answers: list[Any] = [{"state": "waiting", "poll_after_ms": 250}, "waiting"]
+        before = vms.deps.sleep
+
+        async def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            await before(seconds)
+
+        async def send(data: Any) -> Any:
+            if data["action"] == "close":
+                return "closed"
+            return answers.pop(0) if answers else "grant"
+
+        vms.deps.start_request, vms.deps.sleep = send, sleep
+        assert (await vms.request(session(), {"cpus": 4}))["created"]
+
+    world.run(body)
+    assert slept[:2] == [0.25, manager_module.QUEUE_POLL]
 
 
 def test_the_waiter_keeps_what_the_hub_said_last() -> None:
@@ -146,6 +197,35 @@ def test_the_start_logs_the_hubs_reason_as_held_back(world: World) -> None:
     actions = _central(world, [{"state": "waiting", "held_back": HELD}, "waiting"])
     assert actions == ["poll", "poll", "poll", "close"]
     assert phases(world)[-1].endswith(" held_back=disk")
+
+
+def test_a_wait_during_a_rollout_does_not_count_against_the_queue_time(world: World) -> None:
+    """PR 3021: red before - a start that waited while a rollout held its device closed ended `timeout` ("Central VM
+    admission timed out.") after `decisions.queue.workvm_s`, however long the hub kept its ticket."""
+
+    answers: list[Any] = [{"state": "waiting", "rollout": True}] * 4 + ["grant"]
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        async def send(data: Any) -> Any:
+            if data["action"] == "close":
+                return "closed"
+            world.now += timedelta(seconds=vms.deps.settings.queue_seconds * 0.6)
+            return answers.pop(0)
+
+        vms.deps.start_request = send
+        return await vms.request(session(), {"cpus": 4})
+
+    assert world.run(body)["created"]
+    assert answers == []
+
+
+def test_the_link_hands_on_that_a_rollout_holds_the_device_closed() -> None:
+    answered = asyncio.run(link({"state": "waiting", "held_back": HELD, "rollout": True}).start_request({}))
+    assert answered == {"state": "waiting", "held_back": HELD, "rollout": True}
+    assert asyncio.run(link({"state": "waiting", "rollout": True}).start_request({})) == {
+        "state": "waiting",
+        "rollout": True,
+    }
 
 
 def test_a_start_without_the_hubs_reason_logs_as_before(world: World) -> None:

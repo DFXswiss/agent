@@ -1,25 +1,53 @@
 # Notes on the response times
 
-[response-times.csv](response-times.csv) holds one row per endpoint with the duration and the time of its newest measurement, and until when the row is ignored.
-#2716 entered rows from runs that already existed, and for some of them the run's output did not keep everything.
-This page says what such a row means; it holds until the endpoint's next measurement replaces the row.
+[response-times.csv](response-times.csv) holds one row per endpoint with the duration of the slowest request of its last fed log, the time of the newest request of that log, and until when the row is ignored.
+A measurement in a test VM is a log of one request.
+This page says what a row means where the row alone does not tell it; a note holds until the endpoint's next measurement replaces the row.
 
-## The time is the start of the test run
+## A fed log of the hub
 
-The output of seven test runs kept the duration of the request but not its time, so the row holds the start of the run.
-The request itself came later, so the measurement is newer than its row says.
-The rows of six of these runs are recognised by their `measured_at` on 2026-12-24:
+- `scripts/response_times.py` judges an endpoint by the slowest request of the fed log, because the bound of 100 ms holds for every single request.
+- `request-counts.csv` beside the list keeps how many requests the endpoint had in its last fed log of more than one request and how many were over 100 ms; the first feed creates it.
+  A log with a single request of the endpoint, from a test VM or from production, writes no count: its row says everything, a slow one is named when it is fed, and the older count stays with its own time.
+- A feed says something only about the requests in its window, so the window covers 24 hours, a whole day with its peak.
+  The hub's container log holds only a few minutes, so the operator follows it for that time: `timeout 24h docker logs --timestamps --follow <hub container> 2>&1 | python3 scripts/response_times.py`.
+  The command only reads the log, and the script writes once, at the end.
+- A release replaces the container and ends its log, so the window starts after the release and ends before the next one.
+- A short feed after a long one replaces its rows and its counts: a window of a few minutes is no proof that a violation is gone.
+- The rows entered before #3182 (2026-12-27) hold the newest request alone, until the next feed or measurement replaces them.
 
-- `17:56:02.871Z`
-- `18:25:47.691Z`
-- `18:37:54.447Z`
-- `19:10:49.635Z`
-- `19:16:06.431Z`
-- `19:45:39.984Z`
+## A slow value of production stays
 
-The seventh run, tr-892907fc339f, gave one row, which #2716 did not name.
-It is very probably `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` with `18:48:37.193Z` of the same day.
-That is derived, not read from the run: the time lies 10 seconds after a test run of the same task was requested, and it is the only row of the list between 18:40 and 18:50.
+[production-values.csv](production-values.csv) holds the values over 100 ms that were measured in production.
+A run that measures endpoints no change touches enters its values with `--keep-production` (`scripts/response_times.py`): a faster value of a test VM leaves such a row and its ignore as they are.
+While the row is ignored it holds no release back, however old it is; when the ignore ends, it counts again.
+
+## A single fast request of 2026-12-27 proves nothing
+
+#3174 read the hub's log of production of 2026-12-27, 04:20:45 to 04:27:05 UTC, for the ignored device rows.
+In that window 11,794 of about 25,650 device requests took more than 100 ms, so one fast request does not show that its endpoint keeps the bound.
+Until #3182 `scripts/response_times.py` recorded the newest request alone and took the ignore back when that one was within the bound, however many others of the same log were over it.
+So #3174 entered the newest request only where it is over 100 ms; the six other endpoints keep their slow row of 2026-12-24 and its ignore.
+All requests of these endpoints in the window:
+
+| Endpoint | Newest (ms) | Requests | Over 100 ms | Slowest (ms) |
+| --- | --- | --- | --- | --- |
+| `GET /v1/device/contexts/{object}` | 90.9 | 3 | 1 | 167.3 |
+| `GET /v1/device/contexts/{object}/chunks/{index}` | 14.6 | 79 | 30 | 390.4 |
+| `GET /v1/device/core-repos` | 159.9 | 142 | 43 | 736.0 |
+| `GET /v1/device/credentials/{owner}/{kind}` | 29.5 | 49 | 9 | 153.5 |
+| `GET /v1/device/fix-orders` | 33.4 | 45 | 12 | 263.6 |
+| `POST /v1/device/github-budgets` | 402.6 | 488 | 236 | 873.2 |
+| `POST /v1/device/notices/{id}` | 41.3 | 14 | 8 | 778.0 |
+| `POST /v1/device/pr-involvement` | 362.3 | 86 | 53 | 837.2 |
+| `POST /v1/device/pr-links` | 110.4 | 3 | 2 | 159.5 |
+| `GET /v1/device/tasks/{task}/monitor/check/{version}` | 111.8 | 1 | 1 | 111.8 |
+| `GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed` | 36.4 | 1 | 0 | 36.4 |
+| `PUT /v1/device/telegram/{owner}` | 177.1 | 141 | 48 | 766.6 |
+
+The newest request of `GET /v1/device/credentials/{owner}/{kind}` was answered with 404 and that of `PUT /v1/device/telegram/{owner}`, which its row holds, with 403.
+`GET /v1/device/pr-links/{wg}/{epoch}/{tag}` had no request in the window and keeps its row of 2026-12-24.
+`GET /v1/device/github-events` had 859 of 2,223 requests over 100 ms, the slowest 779.1 ms; its row is still the 3.1 ms of a test VM.
 
 ## The call is refused in production
 

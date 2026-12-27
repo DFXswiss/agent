@@ -370,7 +370,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: `event`
 - Metric: `agent_hub_github_hook_unhealthy` (1 while a GitHub webhook whose list of deliveries the hub compares is not healthy for the reason, else 0; from the hooks' rows, `hub.gh_hook_health`; hub textfile, ADR-2032 S1; Grafana rule `agent-hub-github-hook-unhealthy`) / `agent_hub_github_hook_compared_age_seconds` (since its list was compared) / `agent_hub_github_hook_open_gaps` (its open gaps)
   - Reason: `not_compared` (not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong),
-    `unstored` (open `unstored` gaps: GitHub lists an answer `2XX` for a delivery the hub does not hold), `import` (a walk asked for an import within the last 600 seconds; it clears by itself), `budget_unknown` (the pass's last reading of the App's budget was missing)
+    `unstored` (open `unstored` gaps: GitHub lists an answer `2XX` for a delivery the hub does not hold), `import` (a walk asked for an import within the last 600 seconds; it clears by itself)
+    Amended on 2026-12-26 (#2887): `budget_unknown` (the pass's last reading of the App's budget was missing) is no reason any more, since a missing reading no longer slows the comparison or the redelivery (ADR-2032)
   - Hooks: those the job compares now (the switch on, a current source), and as `not_compared` alone an expected hook - an App the hub is configured for while the switch is on, whose provider is refused or unverified or whose installation's setting is incomplete - and a compared one without a row yet;
     a row of a former source or of a switch turned off shows no line, so no alarm stays raised for it
   - Type: gauge
@@ -458,6 +459,11 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   (a start without a model access because of the device, task 01a29cae); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
   hub textfile, `agent_hub.scheduler.health`, rule E-78 point 6, `03-api.md` §4.6.2 point 8)
   - Type: gauge
+  - Labels: `device`
+- Metric: `agent_hub_device_prompts_waiting` (prompts that wait longer than 10 seconds for their delivery to a session on the device that could take them now) / `agent_hub_device_prompt_wait_seconds` (how long the oldest of them waits);
+  the hub measures both from its own rows every 15 seconds and the device reports nothing for them; the series name the worst of the last 4 minutes, so a delay between two writes of the textfile is not lost; a device without such a prompt has no line;
+  with three or more at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
+  - Type: gauge / gauge
   - Labels: `device`
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
   - Type: gauge / counter
@@ -648,11 +654,13 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
     Kept as parsed JSON, they take about two to four times `etag_mib` of the resident memory (the more, the smaller the answers).
   - `read_windows` and `read_ended` are the read log's open windows (at most `MAX_KEYS`, 50,000) and its ended windows whose repeat rows wait to be written (no bound while the writes fail; a sweep that writes them empties it); one window takes about 2 KiB.
   - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
-- **The connections prepared at the start** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
+- **The connections prepared for the device state** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
   - `hub.device_connections prepared= unprepared= failed= devices= ms= error=`
   - `prepared` and `unprepared` count the connections of the device lane (10 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
   - WARNING when `error` is set, the limit of 5 s was reached, or a connection stayed unprepared although there was a device to read; else INFO.
-  - A connection the pool opens later is not prepared and not counted.
+  - A connection that replaces one that reached its age while the hub serves is prepared before it is lent, within a limit of its own (`RENEW_SECONDS`).
+    It writes the same line for this one connection only when that is a WARNING (`prepared=0 unprepared=1`), so such a line names no start of the hub.
+  - A connection that replaces a broken one, or that a request already waits for, is lent unprepared and not counted.
 - **The hub's own starts** (`agent_hub.health.restarts`, the job `health.restarts`, first pass right after the start): one line per start on the logger `agent_hub.restarts`, not passed on to the root logger.
   - `hub.start oom_kill= starts_1h= starts_24h= unclean_24h= clean=yes|no|first`
   - WARNING when `oom_kill` is above 0, `clean` is `no` or `starts_1h` is 3 or more; else INFO.
@@ -770,6 +778,26 @@ points stay right up to the exit point; a pair is missed only when both points w
 point keeps the measured values; the step doubles), so it still covers the whole runtime and keeps the high-water marks
 of a busy VM.
 
+Beside the timeline the helper reads `/proc/diskstats` ten times a second (JOB-DISK, helper version 11), from right before the command starts to its end, and keeps what the virtual disks of the VM did during the job (`disk`):
+
+- `flushes` and `writes`: how many ended, the time they took together, and the slowest reading with its moment.
+  A reading's value is the mean of what ended in it on one disk, rounded down, so the slowest single one took at least that long.
+- `slow_seconds`: the seconds with a reading whose mean reached 100 ms, the bound of one database statement.
+- `stall_ms` and `stall_at_ms`: the longest time in which requests waited at one disk and none ended, and when it began.
+  It is seen between readings, so a stall may be up to two readings (200 ms) longer, and one shorter than that may not show.
+
+The disks of a work VM take no flush requests (ADR-059 addendum 6): `flushes` stays near 0 there, and `writes` and the stall are the figures to read.
+The figures are of the disk the host serves, not of a volume above it.
+The kernel counts a request from the moment the VM queues it, so many writes of the job itself also make the mean longer.
+A stall is the stronger sign: the disk had work and finished nothing.
+Neither proves the cause.
+The record is whole or absent: a missing reading, a thread that could not start, a disk that came or went and a counter that fell leave none.
+A failure of the record never ends or changes the job.
+Nothing is written during the job, and nothing runs on the host for it.
+
+The runner asks for the record on its own (`workvm-job disk <id>`), only while the device state carries `report_job_disk`; a job without one keeps its timeline.
+A test run asks for it while its result files are collected, and only as long as the time before its VM goes allows (`no_time` else).
+
 The runner reads the timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
 `agent_runner/workvm/jobmemory.py`) - or, for a job still running when its VM is torn down (`lost`), at that teardown,
 up to that moment - and sends it as the outbox item `job_memory`; the hub keeps it in `job_memory` and deletes no
@@ -789,6 +817,7 @@ The hub orders the points by offset and computes what both show of them (E-58, `
 known, never 0) and the `summary` (points, missed points, the largest job bytes, the smallest available bytes, the
 largest pressure, the most cores, the peak - the cgroup's, else the largest measured bytes - and the OOM kill); the web
 and the agent tool only show them.
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) a work VM job has no card of its own (no `workvm.run` is written); its timeline is read by its ID as before.
 A CI check's job (`j-…`) is named by its `ci.check` event (`job_id`), whose row in the
 task tab "CI" opens the same timeline (06-web.md §5.6a), and by its audit row `ci.job` (stage `ended`, detail
 `job_id`); `agent-platform test show <j-…> --task <task>` gives it with `job` null (a CI job has no `workvm.run`
@@ -870,7 +899,7 @@ Alert rules (all `severity` + `component="agent-platform"`).
 Where each rule counts under §1.2:
 - Device alerts (the host and its runner's link to the hub): `agent-runner-textfile-absent`, `agent-runner-textfile-stale`, `agent-runner-capacity-low`, `agent-runner-sync-fatal`, `agent-runner-hub-disconnected`, `agent-runner-hub-unreachable`.
 - Runner alerts at the device (the runner process, its store, queues, volumes and accounts; no host value and no device state of a device view):
-  - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`;
+  - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`, and by the hub's own measurement `agent-hub-device-prompts-late`;
   - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-task-wipe-failed`;
   - its work VM boundary and volume: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`;
   - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
@@ -956,6 +985,9 @@ The rules:
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
+- Rule: `agent-hub-device-prompts-late` (warning)
+  - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready got its prompt late or not yet; the operator looks at the runner process of the device, not at the load of the machine
+  - For: 2m
 - Rule: `agent-hub-restarts-unclean` (warning, task 01a29f27)
   - Expression (sketch): `max by (server) (agent_hub_unclean_starts{window="24h"}) > 1` - more than one start of the hub within 24 hours followed a process that ended without its orderly stop, a kill for memory among them (§3.1, log line `hub.start`); one unclean end such as a host reboot does not fire
   - For: 0m
@@ -1142,6 +1174,7 @@ session's newest request used (`context_share`, `agent_hub.consumption.totals.co
 (`summary`: devices with low capacity, VMs and work VMs with a fresh memory alarm, entries assigned to no listed device
 or VM, counted before the session cap), and the CPU state of a VM and the cores and summary of a job's timeline
 (below, §4.1).
+The entries assigned to no listed device or VM are also answered page by page (`part=unassigned` of the overview, `agent_hub.monitoring.read.unassigned`), with the same number as `total`, so their list can be read without the whole overview.
 The web client and the agent tool show them; neither computes them.
 The count of VMs and work VMs with a memory alarm is a figure of VM monitoring, the count of devices with low capacity one of device monitoring, and neither stands for the other (§1.2).
 Only presentation stays in the
@@ -1258,6 +1291,9 @@ Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6).
 The screen reads the
 overview again every 15 s while it is visible (the sampling interval); ages count every second as in §6.
+The hub builds the answer outside the request and stores it (`03-api.md` §4.11, `agent_hub.platform.fleet_store`): once when it starts, and for 20 s after each read again whenever the newest build is 3 s old.
+So at a read every 15 s the answer is at most 3 s and one build old and never `outdated`.
+The first read after a pause in reading gets the answer stored last, `outdated` with its `built_at`, and asks for a build at once.
 
 ### 6.3 Device capacity charts (feature `device_capacity_charts`)
 
@@ -1296,6 +1332,11 @@ There is no forecast part.
 **Free device capacity (chart 1).**
 The devices are those that were devices of the organization at that time (`agent_hub.monitoring.capacity.members`): every device member of the organization with a membership that meets the window and that was not retired before it, in the order of the device list, at most its cap (`devices_truncated`).
 They are its own devices and the platform devices assigned to its workgroups, which the log makes members at their first assignment.
+The central executor's host is no device of this chart, by the rule of the platform overview (§6.2, `agent_hub.device.features.central_host_sql`): a device whose runner announced `host.central_executor` or that any stored central certificate names.
+Such a host is not in `devices`, not counted in `available` and not weighed in the total, in no step, past or present, and it takes no place under the cap of the device list.
+Unlike the overview the rule takes no state here: a removed or retired host stays out of the past steps of a window too.
+Such a host is a VM on the hub host that sends device samples but reports no cores, so it would make every step null.
+Nothing stored needs a repair: `device_capacity_step`, `metric_rollup` and `metric_rollup_2h` hold one row per device and step or bucket, and the total is computed per request from the listed devices, so the past steps show the figure of the runner devices.
 Each membership of a device runs from the receipt of the log entry that made it a member to the receipt of the entry that removed it: `hub.membership_entry.received_at` of `joined_seq` and `removed_seq` of its row in `hub.org_member_span`, one row per membership (02-data-model.md), so a device that left and joined again has a row for each.
 A device counts only in the steps that lie wholly within one of its memberships and that start before it was retired (`device.retired_at`, ADR-1006; a retired device is refused and sends nothing after); a membership whose removal entry is not stored is left out, never taken as still running.
 So a step already past never changes when a device leaves later, and the organization never sees what a device measured while it was not its device - also not in the step of its removal or of its joining, nor in the gap between two memberships (`Member.steps`).
@@ -1309,16 +1350,21 @@ The owner's formula (2026-12-14, the total changed by the order of 2026-12-16 be
 The order of 2026-12-16 replaced the product over the devices by this average: the product fell towards 0 % with every device added, also while every device had much headroom (eight devices of the owner's snapshot, each 38.9 % to 82.3 % free, gave 2.56 % as a product and give 62.93 % as the average).
 So identical devices keep their own share however many there are, a saturated device lowers the total by its share of the cores only, all devices busy is 0 and all free is 100.
 The sum runs in `math.fsum`, so the figure does not depend on the order of the devices.
-The figure is measured headroom - the CPU and memory the devices did not use in the step -, not schedulable capacity: how many more VMs the scheduler can place also depends on their sizes and on what is already reserved, which this chart does not read; the web says so beside the chart.
+The figure is measured headroom - the CPU and memory the devices did not use in the step -, not schedulable capacity: how many more VMs the scheduler can place also depends on their sizes and on what is already reserved, which this chart does not read; the web says so behind the i symbol of the chart.
 A device is available in a step when it sent a device sample in that step: its runner was up and measuring then.
 The hub keeps no history of the presence itself (`hub.device_presence` holds only the newest heartbeat), and a runner samples its device every 15 s while it runs, so the samples are the stored record of when a device was there.
 A device without a sample in a step is not available in it and is left out of that step's average, with its cores.
 Gaps: a step in which no device is available is null; a step in which an available device has no figure (its sample measured no CPU or no memory, its capacity names no `cpus`, or a share is null by the rule above) is null as a whole, never 0 and never 100, because the average without that device would claim the others for the whole.
 A device without a positive number of cores has no figure (the share of its CPU is null), so no weight is ever missing or 0: the total never leaves a device out silently.
+The answer says why a total is missing (`total_missing`, `agent_hub.monitoring.capacity.total_missing`): null when every step with an available device has a total.
+Else it names the number of steps that have an available device but no total (`steps`), whether no step of the window has a total (`all`), and at most 10 devices without a figure in those steps, most steps first, then in the order of the device list (`devices_total` counts them before the cut).
+Each such device names its reason, `no_cores` when its reported capacity names no positive number of cores and `no_measurement` when it has cores but its samples of the step gave no CPU or memory share, and the number of those steps in which it had no figure.
+Both paths below give it alike: the database path hands over per step only the order numbers of the devices without a figure, never a row per device and step.
 The weights are the cores of each device's reported capacity at the time of the read, as for its CPU share; the stored samples and rollups are not rewritten, so the whole history of every range reads by the new rule from the release on.
 The path of at most 3 devices (`device_steps`, the loop in Python) and the path of more (`device_frees`, the device-free values computed in the database and handed over per step with the cores of each device, in the order of the devices) give the same pairs, and `total_free` takes the average of both in Python, so both give the same figure, bit for bit.
 The answer also names, per device, its own device-free value per step (null where it was not available or had no figure), and per step how many devices were available.
 The chart draws a line per device only for at most 3 devices (`DEVICE_LINES` of the web and of `agent_hub.monitoring.capacity`); with more devices listed the hub leaves every device's points out and says so (`device_points` false, each `points` empty), so the answer holds at most 3 devices times the window's steps of device points beside the total.
+On the monitoring page and on the start page ([ADR-1291](../adr/1291-device-capacity-on-the-start-page.md)) alike, the chart's i symbol stands beside its heading (criterion C15 of [06-web.md §12.3c](06-web.md#123c-calm-pages)).
 
 **Runner capacity per person (chart 2).**
 The measured CPU of the sessions and work VMs (test runs included) of the organization in the window, per person: CPU core-seconds, the CPU in cores (`cpu_ratio`) integrated over the time its samples cover.
@@ -1348,7 +1394,7 @@ The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, i
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
 A runner with slot accounts cannot read the host process of a work VM or CI VM (`agent_runner.metrics.workvm`), so such samples carry only the guest's busy share.
 The 5-minute rollup keeps these cores as `cpu_ratio_avg` and `cpu_ratio_max`, so the runner usage per person (§6.3), these hours and a task's measured CPU count a work VM as they count a session; a sample with neither value has none, never 0.
-Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`), below the intro that says what a core hour is.
+Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`), and its i symbol says what a core hour is (criterion C15 of [06-web.md §12.3c](06-web.md#123c-calm-pages)).
 A key an hour no longer holds keeps its row with 0, in the pass and in the back-fill alike; no row is deleted (E-66), and nothing is counted twice.
 An hour before the back-fill's bound has no figures (null, never 0), nor has an hour the hub clock has not reached (the window of `30d` and `90d` ends with a step of 2 or 6 hours that holds the clock); the hour holding the clock counts what the pass has written of it, up to one pass (5 minutes) behind.
 

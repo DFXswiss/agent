@@ -88,6 +88,10 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_ignores",
         "pull_ignore.add",
         "pull_ignore.remove",
+        "read.org.measuring_runs",  # ADR-2852
+        "measuring_run.start",
+        "measuring_run.stop",
+        "measuring_setting.set",
         "read.org.pull_open_counts",  # ADR-1516
         "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
         "read.org.pull_open_list",  # ADR-1516 section 5
@@ -96,6 +100,9 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_records",  # pull request records (`agent_hub.records.routes`)
         "read.org.pull_record_findings",  # pull request records (`agent_hub.records.routes`)
         "org.pull_overview",  # ADR-1516
+        "org.unique_name",  # ADR-2813
+        "read.org.merge_rules",  # when the hub merges, per repository and base (`agent_hub.automerge.mergerules`)
+        "org.merge_rule",  # ADR-1153, amendment of 2026-12-26
         "read.platform.github_hooks",
         "read.platform.github_budgets",
         "read.platform.github_mirror",  # ADR-2032 S1
@@ -148,6 +155,12 @@ AUDIT_ACTIONS = frozenset(
         "org.merge_manager_end",  # ADR-1660, owner decision of 2026-12-18
         "auth.step_confirmation",  # ADR-1750 gap G1, decision of 2026-12-19
         "read.me.step_confirmations",  # ADR-1750 gap G1, decision of 2026-12-19
+        "orchestration.claim",
+        "orchestration.lead",
+        "orchestration.pass",
+        "orchestration.watch",
+        "read.me.orchestration",
+        "read.me.orchestration_passes",
         "mac_booking.book",
         "mac_booking.assign",
         "mac_booking.end",
@@ -156,8 +169,10 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
         "pr.ci_start",  # pull-request-records.md "The comments end"
+        "pr.workflow_run",  # contracts/changes/WORKFLOW-RUNS.md
         "pr.release_approval",  # ADR-1821
         "pr.release_exception",  # ADR-1821 section 12
+        "pr.release_review_run",  # a review of a release a person started (`agent_hub.release.review_runs`)
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
         "task.github_identity",
@@ -176,6 +191,9 @@ AUDIT_ACTIONS = frozenset(
         "milestone.state",
         "read.milestones",
         "read.milestone",
+        "read.milestone.prs",
+        "read.milestone.tasks",
+        "read.milestone.items",
         "task.link",
         "task.unlink",
         "read.task.links",
@@ -250,6 +268,7 @@ AUDIT_ACTIONS = frozenset(
         "task.worklog",
         "task.worklog_void",
         "read.task.worklogs",
+        "read.task.sessions",  # every session of a task, page by page (#2892)
         # the to-do list of a task (pull-request-records.md, switch `task_todos`)
         "task.todo_add",
         "task.todo_done",
@@ -258,6 +277,10 @@ AUDIT_ACTIONS = frozenset(
         "read.task.todos",
         "read.org.pull_todos",
         "read.org.repairs",  # ADR-2778
+        "read.org.github",  # ADR-2895
+        "read.org.github_entries",  # ADR-2895
+        "read.org.pull_notes",  # ADR-2925
+        "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
@@ -427,6 +450,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.assignee",
         "pr.conflict",
         "pr.unattended",
+        "pr.note",  # ADR-2925
         "pr.linked",
         "pr.outcome",
         "pr.involved",
@@ -443,6 +467,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.fix_orders",  # ADR-1088 section 6
         "read.device.ci_starts",  # pull-request-records.md "The comments end"
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
+        "read.device.release_update",  # ADR-1821 section 14
         "read.device.guest_links",  # ADR-2020 D-2020-7, ML-06
         "read.device.images",  # ADR-2020 D-2020-8, ML-05
         "read.device.notices",  # ADR-1316 P4
@@ -452,6 +477,12 @@ AUDIT_ACTIONS = frozenset(
         "read.device.core_local_ci",  # pull request records, `agent_hub.records.device_local_ci`
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
+        "read.device.github_mirror_pull",  # ADR-2032 S9b and S9c, `agent_hub.ghmirror.sessionread`
+        "read.device.github_mirror_comments",
+        "read.device.github_mirror_reviews",
+        "read.device.github_mirror_checks",  # ADR-2032 S9d and S9e, `agent_hub.ghmirror.sessionchecks`
+        "read.device.github_mirror_runs",
+        "read.device.github_mirror_pulls",
         "read.device.core_reviews",  # pull request records, `agent_hub.pulls.device_reviews`
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
@@ -482,6 +513,7 @@ AUDIT_ACTIONS = frozenset(
         "read.me.credentials",
         "read.me.devices",
         "read.me.invitees",
+        "read.me.open_steps",
         "read.me.pr_involvement",
         "read.me.quotas",
         "read.me.tasks.counts",
@@ -499,6 +531,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.main_agents",
         "read.org.session_starts",
         "read.org.people.agents",
+        "read.org.tasks",
         "read.org.tasks.counts",
         "read.org.tasks.counts.status",
         "read.org.audit",
@@ -539,6 +572,7 @@ AUDIT_ACTIONS = frozenset(
         "read.session.list_audit",
         "read.session.list_workgroup_operations",
         "read.session.get_notifications",
+        "read.session.read_skill",
         "read.session.get_operation",
         "read.session.get_subagent_result",
         "read.session.get_task",
@@ -579,6 +613,8 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660
         "read.workgroup.ci_starts",  # pull-request-records.md "The comments end"
+        "read.org.workflow_runs",  # contracts/changes/WORKFLOW-RUNS.md
+        "read.org.workflow_run_request",  # contracts/changes/WORKFLOW-RUNS.md
         "read.workgroup.release_approvals",  # ADR-1821
         "read.workgroup.release_overview",  # ADR-1821 section 12
         "read.org.merge_freeze",  # ADR-1660

@@ -111,6 +111,18 @@ VALUES = [
         ["2026-12-23T11:45:00.123456Z", "2026-12-23T11:46:00.000000Z"],
     ),
     ("timestamptz[]", [], []),
+    # the sample times of a packed row of steps, null where a step has none (20261226203500_subscription_course)
+    (
+        "timestamptz[]",
+        [datetime(2026, 12, 26, 20, 35, tzinfo=UTC), None],
+        ["2026-12-26T20:35:00.000000Z", None],
+    ),
+    # whether those samples read their token file (the same)
+    ("bool[]", [True, None, False], [True, None, False]),
+    ("bool[]", [], []),
+    # the figures of a subscription's newest sample, null where it gives none (20261224221700_subscription_newest)
+    ("float8[]", [42.5, None, 100.0], [42.5, None, 100.0]),
+    ("float8[]", [], []),
 ]
 
 
@@ -151,6 +163,9 @@ def test_values_are_written_by_column_type_and_read_back(kind: str, stored: obje
         ("int4[]", "not-a-list"),
         ("timestamptz[]", ["2026-12-23T11:45:00.000000Z"]),
         ("timestamptz[]", "not-a-list"),
+        ("float8[]", [float("nan")]),
+        ("float8[]", [True]),
+        ("float8[]", "not-a-list"),
         ("int2[]", [1]),
         ("money", 1),
     ],
@@ -202,6 +217,9 @@ def test_a_value_outside_its_form_is_unwritable(kind: str, stored: object) -> No
         ("timestamptz[]", "2026-12-23T11:45:00.000000Z"),
         ("timestamptz[]", ["2026-12-23T11:45:00.123Z"]),
         ("timestamptz[]", [1]),
+        ("float8[]", 42.5),
+        ("float8[]", ["42.5"]),
+        ("float8[]", [True]),
     ],
 )
 def test_a_written_value_outside_its_form_is_invalid(kind: str, written: object) -> None:

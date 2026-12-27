@@ -56,6 +56,7 @@ import {
   type Totals,
 } from '../../core/subscriptions/summary';
 import { searchMatches } from '../../core/calm/query';
+import { Info, InfoRow } from '../calm/Info';
 import { NameWithId } from '../calm/NameWithId';
 import { useI18n } from '../i18n';
 import { type RowProps, WindowedList } from '../lists/WindowedList';
@@ -72,8 +73,9 @@ const LEVEL_CLASS = { ok: 'bg-blue-700', warn: 'bg-amber-500', low: 'bg-red-600'
 // left carries its (i).
 const GRID =
   'grid grid-cols-[minmax(0,1fr)_8.5rem] items-center gap-x-2 gap-y-1 sm:grid-cols-[minmax(10rem,1fr)_minmax(4rem,14rem)_9.5rem] sm:gap-x-4';
-/** The button that opens and closes a line: a full touch target. */
-const TOGGLE = 'flex min-h-11 min-w-11 items-center gap-x-2 text-left';
+/** The button that opens and closes a line: a full touch target, never wider than its place, so a long address wraps
+ *  there instead of running under the copy control beside it. */
+const TOGGLE = 'flex min-h-11 min-w-11 max-w-full items-center gap-x-2 text-left';
 /** The text that stands in place of bar and share. */
 const NONE = 'text-sm text-gray-700 sm:col-span-2';
 const FREE = 'flex items-center justify-end gap-x-1 text-right text-sm whitespace-nowrap tabular-nums';
@@ -448,7 +450,9 @@ function Account({
           </span>
           {none !== null ? (
             <span className={NONE} data-testid="subscriptions.account.none">
-              {none === 'status' ? statusText(row) : t(`subscriptions.${none}`)}
+              {none === 'status'
+                ? statusText(row)
+                : t(none === 'no-data' ? 'subscriptions.no-data' : 'subscriptions.not-measured')}
             </span>
           ) : (
             <>
@@ -601,10 +605,17 @@ function Accounts({
     <div id={id} className="flex flex-col pb-2" data-testid={testId}>
       {own.length > 0 && <ul className="flex flex-col divide-y divide-gray-100">{items(own)}</ul>}
       <div className="border-t border-gray-200 pt-1" data-testid="subscriptions.shared">
-        <span id={label} className="block text-sm font-semibold" data-testid="subscriptions.shared.title">
-          {t('subscriptions.shared.title')}
-        </span>
-        <span className="block text-xs text-gray-600">{t('subscriptions.shared.hint')}</span>
+        <InfoRow
+          info={
+            <Info topic={t('subscriptions.shared.title')} testId="subscriptions.shared.info">
+              {t('subscriptions.shared.hint')}
+            </Info>
+          }
+        >
+          <span id={label} className="text-sm font-semibold" data-testid="subscriptions.shared.title">
+            {t('subscriptions.shared.title')}
+          </span>
+        </InfoRow>
         {/* every one the user's sessions may use, never cut (ADR-788 section 2 l), by the organization they are usable
             through, the operator's pool last; each once (ADR-754) */}
         {sharedGroups(shared.map((entry) => entry.row)).map((group) => {
@@ -688,6 +699,7 @@ function SharedGroup({
         newest="start"
         page={SHARED_PAGE}
         maxRows={SHARED_MAX_ROWS}
+        byHand
         testId="subscriptions.shared.list"
         className="flex flex-col divide-y divide-gray-100"
       />
@@ -712,6 +724,7 @@ function TotalLine({
   title,
   label,
   heading,
+  info,
   totals,
   shown,
   view,
@@ -726,6 +739,8 @@ function TotalLine({
   /** The name of the total as text (its bar, its (i)). */
   readonly label: string;
   readonly heading: boolean;
+  /** The (i) beside the name: what the total counts. */
+  readonly info?: ReactNode;
   readonly totals: Totals;
   readonly shown: Shown;
   readonly view: boolean;
@@ -762,7 +777,10 @@ function TotalLine({
     >
       <div className={`${GRID} py-2`} data-testid={`${prefix}.summary`}>
         <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-          {heading ? <h2 className="text-base">{toggle}</h2> : toggle}
+          <span className="flex min-w-0 items-center">
+            {heading ? <h2 className="text-base">{toggle}</h2> : toggle}
+            {info}
+          </span>
           <span className="shrink-0 text-sm text-gray-700" data-testid={`${prefix}.total`}>
             {total}
           </span>
@@ -910,6 +928,11 @@ function SectionBlock({
         }
         label={name}
         heading
+        info={
+          <Info topic={name} testId="subscriptions.section.info">
+            {t(view ? 'subscriptions.section.view.hint' : 'subscriptions.section.workspace.hint')}
+          </Info>
+        }
         totals={section}
         shown={shown}
         view={view}
@@ -945,9 +968,6 @@ function SectionBlock({
           )
         }
       </TotalLine>
-      <p className="pb-2 text-xs text-gray-600" data-testid="subscriptions.section.hint">
-        {t(`subscriptions.section.${section.category}.hint`)}
-      </p>
     </section>
   );
 }

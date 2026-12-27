@@ -55,20 +55,40 @@ def test_review_1_waits_for_the_test_runs_of_the_quick_checks() -> None:
         "quick_checks",
     )
     # the run ended and the session has not taken its result yet
-    ended = led(operated_at=NOW + 6 * MINUTE, helper_quiet_since=NOW)
+    ended = led(operated_at=NOW + 6 * MINUTE, moved_at=NOW)
     assert step(ended, running, 7 * MINUTE).wait_reason == "quick_running"
-    taken = replace(ended, helper_quiet_since=NOW + 8 * MINUTE)
+    taken = replace(ended, moved_at=NOW + 8 * MINUTE)
     assert order_of(step(taken, running, 9 * MINUTE)).kind == "review_1"
     # bounded: an operation that never ends holds Review 1 at most `FIX_WAIT`
     assert order_of(step(led(operating=True), running, machine.FIX_WAIT + MINUTE)).kind == "review_1"
 
 
 def test_the_first_job_of_a_head_waits_for_the_task_s_own_work() -> None:
-    for busy in ({"operating": True}, {"helpers_read": True, "helper_busy_since": NOW - MINUTE}):
+    for busy in ({"operating": True}, {"helping": True}):
         waiting = step(led(**busy), State())
         assert (waiting.step, waiting.wait_reason, waiting.order) == ("observe", "work_running", None)
         assert order_of(step(led(**busy), waiting, machine.FIX_WAIT + MINUTE)).kind == "quick_checks"
         assert order_of(step(led(), waiting, MINUTE)).kind == "quick_checks"
+
+
+def test_a_subagent_of_another_pull_request_holds_no_job() -> None:
+    """The owner's order of 2026-12-26 (`store.work_on` names no such subagent): neither the first job nor the first
+    review waits, and a review run that ended without a result is ordered again."""
+    elsewhere = led(helpers_read=True, helper_busy_since=None)
+    quick = step(elsewhere, State())
+    assert order_of(quick).kind == "quick_checks"
+    review = step(elsewhere, delivered(quick), 2 * MINUTE)
+    assert order_of(review).kind == "review_1"
+    again = step(elsewhere, delivered(review), 2 * MINUTE + machine.REVIEW_IDLE + MINUTE)
+    assert (order_of(again).kind, again.tries) == ("review_1", 2)
+
+
+def test_a_helper_that_writes_the_head_is_no_running_review() -> None:
+    """Review 2 of #2867: a development subagent on this pull request holds the quick checks, but no review."""
+    writes = led(helpers_read=True, helping=True)
+    assert step(writes, State()).wait_reason == "work_running"
+    second = step(replace(writes, review1=clean(1)), State())
+    assert (order_of(second).kind, second.wait_reason) == ("review_2", None)
 
 
 def test_a_conflict_is_ordered_at_once() -> None:
@@ -156,6 +176,68 @@ def test_a_wait_without_a_reason_is_an_error_after_two_minutes(monkeypatch: pyte
     assert (silent.wait_reason, silent.silent_since) == ("silent", NOW + MINUTE)
 
 
+def test_a_finished_head_gets_every_review_while_the_reader_is_throttled() -> None:
+    """DFXswiss/app#2458: the quick checks were delivered, then the base moved and the hub's reads were throttled."""
+    quick = delivered(step(led(), State()))
+    throttled = led(mergeable="unknown", merge_last="clean", unreadable=True)
+    review = delivered(step(throttled, quick, 8 * MINUTE))
+    assert order_of(review).kind == "review_1"
+    # Review 2 comes at once, also while the session's turn runs
+    second = replace(throttled, review1=clean(1, NOW + 20 * MINUTE), turn_ended=False)
+    assert order_of(step(second, review, 21 * MINUTE)).kind == "review_2"
+
+
+def test_a_review_that_does_not_start_is_an_error_after_the_bound() -> None:
+    """The waits for the hub's own knowledge count together; the bound is `LATE_AFTER`."""
+    unread = led(change_read=False)
+    waiting = step(unread, State())
+    assert (waiting.wait_reason, waiting.late_since, waiting.late) == ("change_unread", NOW, None)
+    unknown = step(led(mergeable="unknown"), waiting, 11 * MINUTE)
+    assert (unknown.wait_reason, unknown.late_since, unknown.late) == ("merge_unknown", NOW, None)
+    assert step(led(mergeable="unknown"), unknown, machine.LATE_AFTER).late is None
+    late = step(led(mergeable="unknown"), unknown, machine.LATE_AFTER + MINUTE)
+    assert (late.order, late.late) == (None, "merge_unknown")
+    assert State.of(late.json(NOW)) == late
+    # a job, a turn, a person, a new head and the end of the pull request end it
+    for ended in (
+        led(),
+        led(mergeable="unknown", turn_ended=False),
+        led(mergeable="unknown", held=True),
+        led(head=OTHER, mergeable="unknown"),
+        led(open=False),
+    ):
+        assert step(ended, late, 17 * MINUTE).late is None
+    # Review 2 whose model is not read has no bound of its own
+    second = led(review1=clean(1), review2_unread=True)
+    held = step(second, State())
+    assert step(second, held, machine.LATE_AFTER + MINUTE).late == "review2_unread"
+    # an order auto-fix works on is work
+    fixing = led(mergeable="unknown", fix_open=True)
+    assert step(fixing, step(fixing, State()), machine.LATE_AFTER + MINUTE).late is None
+
+
+def test_light_checks_that_do_not_start_after_review_1_are_an_error_after_the_bound() -> None:
+    absent = led(review1=clean(1, NOW), light_absent=True)
+    review = delivered(step(absent, State()))
+    assert step(absent, review, machine.LATE_AFTER).late is None
+    late = step(absent, review, machine.LATE_AFTER + MINUTE)
+    assert (late.late, late.wait_reason) == ("light_missing", "review_running")
+    assert step(replace(absent, light_absent=False), late, 17 * MINUTE).late is None
+    assert step(led(light_absent=True), State(), 17 * MINUTE).late is None  # before a clean Review 1 none starts
+    assert set(machine.LATE_CAUSES) == {*machine.LATE_WAITS, "light_missing"}
+
+
+@pytest.mark.parametrize("waits", [{"review2_unread": True}, {"light_absent": True}], ids=["review", "light"])
+def test_a_late_start_ends_when_the_hub_no_longer_leads(waits: dict[str, object]) -> None:
+    """The switch goes off while the head is late: the pull request page and the task show the error no longer."""
+    waiting = led(review1=clean(1, NOW), **waits)
+    began = step(waiting, State())
+    late = step(waiting, began if began.order is None else delivered(began), machine.LATE_AFTER + MINUTE)
+    assert late.late is not None
+    after = step(replace(waiting, leads=False), late, machine.LATE_AFTER + 2 * MINUTE)
+    assert (after.late_since, after.late) == (None, None)
+
+
 def test_the_text_of_the_quick_checks_names_the_repository_s_own_test() -> None:
     order = order_of(step(led(), State()))
     own = texts.text(order, "DFXswiss/agent", 7)
@@ -232,6 +314,11 @@ def test_one_conflict_is_ordered_once() -> None:
     unknown = step(led(mergeable="unknown"), given, MINUTE)
     assert (unknown.order, unknown.step, unknown.wait_reason) == (given.order, "conflict", "fix_running")
     assert step(conflict, unknown, 2 * MINUTE).order == given.order
+    # GitHub answered `clean` for the same head in between: the conflict is over, so its job holds no review back
+    cleared = step(led(mergeable="unknown", merge_last="clean"), given, 2 * MINUTE)
+    assert order_of(cleared).kind == "quick_checks"
+    repairing = step(led(mergeable="unknown", merge_last="clean", fix_open=True), given, 2 * MINUTE)
+    assert (repairing.order, repairing.wait_reason) == (given.order, "fix_running")
     # no new head: the person is asked, and the conflict stays ordered
     asked = delivered(step(conflict, given, machine.FIX_WAIT + MINUTE))
     assert (order_of(asked).reason, asked.conflict_given) == ("no_push", True)
@@ -250,6 +337,8 @@ def test_an_order_auto_fix_gave_before_is_waited_for() -> None:
     waiting = step(conflict, State())
     assert (waiting.step, waiting.order, waiting.wait_reason) == ("conflict", None, "auto_fix")
     assert step(conflict, waiting, machine.FIX_WAIT).order is None
+    working = step(replace(conflict, operating=True), waiting, machine.FIX_WAIT + MINUTE)
+    assert (working.order, working.wait_reason, working.conflict_given) == (None, "work_running", False)
     asked = step(conflict, waiting, machine.FIX_WAIT + MINUTE)
     assert (order_of(asked).kind, order_of(asked).reason, asked.conflict_given) == ("ask", "no_push", True)
     # the order ended without a new head: the conflict has no job, so the machine gives it
@@ -258,7 +347,8 @@ def test_an_order_auto_fix_gave_before_is_waited_for() -> None:
     unknown = step(led(mergeable="unknown", fix_open=True), State())
     held = step(led(mergeable="unknown", fix_open=True), unknown, machine.MERGE_WAIT + MINUTE)
     assert (held.order, held.wait_reason) == (None, "merge_unknown")
-    assert order_of(step(led(mergeable="unknown"), unknown, machine.MERGE_WAIT + MINUTE)).kind == "conflict"
+    ended = led(mergeable="unknown", merge_last="conflict")
+    assert order_of(step(ended, unknown, machine.MERGE_WAIT + MINUTE)).kind == "conflict"
 
 
 @pytest.mark.parametrize(

@@ -103,6 +103,12 @@ sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/con
 sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 ```
 
+`<org id>` in `--task-url` may stay the ID where the organization has a unique name (ADR-2813): the links of the statuses carry the current name by themselves.
+The hub names it to the runner in `org_names` of the device state, the runner hands it to the controller on every tick, and the controller puts it in place of the ID, the name or the former name the configuration holds.
+A name that is set, changed or removed needs no `install` and no restart: the next statuses carry the new address, after a removal the ID, and the links posted before lead to the page for ever.
+The address stays as it is configured while the hub names no such organization: the device is assigned to none of its workgroups, it never had a name, or the hub or the runner is older than the field.
+`org=<org id>` in `--repository` is always the ID.
+
 `--source` builds the controller's own program environment `<env>` = `/usr/local/agent-ci/<id>` (root's; the
 controller's group may read it) with the package of that commit and its extra `platform` (`pip install
 'dfx-agent[platform] @ git+…@<commit>'`; the controller needs `psycopg-pool` from it), checks that the controller's account can run
@@ -509,7 +515,7 @@ Who may read the task reads the page; nobody else.
   the commit the controller runs ("Check the running commit", step 6).
 - For a pull request a platform session opened on another pool device, the first polls may show
   `ci.head_unattributed number=<n> wait_s=1800` until that device registered the pull request at the hub.
-- A draft without the label `ci` shows nothing in the log and gets no status (§11).
+- A draft without the label `ci` shows nothing in the log and gets no status (§11), except where the review records decide and its head has a clean Review 1 record.
   For a pull request a platform
   session opened (on any pool device) that is no draft or carries the label `ci`, `/var/agent-ci/log/agent-ci.log`
   shows, in this order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>` (`k` its light
@@ -693,9 +699,11 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   decide (docs/platform/pull-request-records.md) "waiting for a clean Review 1 record of this head", and only that
   record starts it - and the head's page shows `held`; no VM is asked for.
   The label `ci` does not lift that hold, and a new head needs its own Review 1
-  comment.
+  comment, or a Review 1 record of its own or carried over by the hub ([docs/a38.md](../../a38.md#review-records)).
   Only a release rule's pull request is not held (`rule=release_rule`).
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
+  The exception (2026-12-26): where the review records decide, a clean Review 1 record of the current head starts its light checks on the next poll, on a draft without the label as well, and nobody sets `ci` there.
+  A release rule's pull request keeps the label as its condition.
 - A pull request that is no draft, or a draft with the label `ci` (any case), queues the light checks of the current
   head on the next poll; they start once the head's Review 1 comment exists (a release rule's pull request: at once).
   They run once per head: leaving draft never restarts a light check the head already ran.

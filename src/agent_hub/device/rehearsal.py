@@ -1,11 +1,12 @@
 """The device state read ahead on the connections of the device lane, once, at the start of the hub (V1 of the hub call
 inventory, ADR-1191).
 
-`GET /v1/device/state` runs about sixty statements. On a new connection each of them is planned again at every use until
-psycopg prepares it (`prepare_threshold`, the sixth use), so the first requests of each connection cost several times
-the CPU time of the later ones, and eight devices that asked at once after a start of the hub went over 100 ms on one
-core. The database is not slow there and no single statement is: it is work every connection does once, and it was done
-inside the requests.
+`GET /v1/device/state` runs about sixty statements. On a new connection each of them has to be planned once: the route
+prepares them at their first use (`agent_hub.db.pool.prepared_at_first_use`), so the first request of each connection
+costs several times the CPU time of the later ones. Before, each of them was planned at every use until psycopg prepared
+it (the sixth use), and eight devices that asked at once after a start of the hub went over 100 ms on one core. The
+database is not slow there and no single statement is: it is work every connection does, and it was done inside the
+requests.
 
 `prepare` does it before the hub listens: the start of the app calls it (`agent_hub.app`), and the timing test of a
 device with hundreds of sessions calls the same function (`tests/platform/hub/sessions/test_device_state_timing.py`). It
@@ -22,12 +23,17 @@ answered from it.
   times.
 - As a safety stop it has `LIMIT_SECONDS` for all connections together: after that no statement starts, and one that
   runs ends within `STATEMENT_TIMEOUT`. The connection it stopped at and those it did not reach are lent unprepared (the
-  rollback drops what was prepared in the transaction): their first requests plan for themselves, as without it.
+  rollback drops what was prepared in the transaction): the first request on each plans for itself, as without it.
+- It reads every list, also one without rows (`agent_hub.db.kept.every_list`): a request leaves those out, but the
+  first one whose list has rows must find its statement prepared.
 - It never stops the start of the hub: a failure on a connection is counted, and that connection is lent as well.
-- It runs once. A connection the pool opens later, in place of an expired or broken one, is not prepared: the work would
-  run in the pool's threads beside the requests, and by hand that slowed them more than it helped.
-- A request that rolls its transaction back undoes it for its connection: psycopg then drops every prepared statement of
-  the connection (`psycopg.transaction`), and its next requests plan for themselves, as without the preparation.
+- A connection the pool opens later in place of one that reached its age is prepared the same way (`renew`), by the
+  thread that opens the hub's connections and before it is lent, within `RENEW_SECONDS`: with eight devices asking
+  without a pause, the slowest request was the first one on such a connection. One that replaces a broken connection, or
+  that a borrower waits for, is lent as it is, and the first request that reads the state on it prepares the statements.
+- A request that rolls its transaction or a savepoint back undoes it for its connection: psycopg then drops every
+  prepared statement of the connection (`psycopg.transaction`), and the next request that reads the state on it prepares
+  them again.
 - A hub without an active device that ever connected has nothing to read, so its connections stay unprepared.
 
 At its end it writes one line on the logger `agent_hub.device_connections`:
@@ -36,11 +42,13 @@ At its end it writes one line on the logger `agent_hub.device_connections`:
 
 `failed` are those of the `unprepared` that met an error, `error` names the first one by its class and SQLSTATE alone,
 because a message can hold a value. It is a WARNING on an error, when the limit was reached, or when a connection stayed
-unprepared although there was a device to read, else INFO.
+unprepared although there was a device to read, else INFO. For a connection prepared later it is written only as such a
+WARNING.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
 import time
 from collections.abc import Callable
@@ -53,7 +61,8 @@ import psycopg
 from psycopg.abc import Params
 
 from agent_hub.config import HubConfig
-from agent_hub.db.pool import POOL_OWNER, HubPool
+from agent_hub.db import kept
+from agent_hub.db.pool import POOL_OWNER, HubPool, keep_prepared, prepared_at_first_use
 from agent_hub.device import state
 from agent_hub.http.timing import TimedCursor, attributed
 
@@ -64,6 +73,8 @@ LOG = logging.getLogger(LOGGER)
 LIMIT_SECONDS = 5.0
 """How long the preparation of all connections together may hold the start of the hub up: a safety stop, not the measure
 of the work, which takes a fraction of it (module docstring)."""
+RENEW_SECONDS = 1.0
+"""The same safety stop for one connection prepared while the hub serves (`renew`)."""
 LANE_SECONDS = 1.0
 """How long it waits for the connections of the lane. All of them are open and free at the start; one that is not (it
 broke, and the pool opens another) is not waited for longer and counts as unprepared."""
@@ -73,11 +84,6 @@ ADR-1191) by itself, and the one that runs when the limit is reached ends soon a
 longer is lent unprepared."""
 LOCK_TIMEOUT: LiteralString = "10ms"
 """The longest a statement of the preparation waits for a lock (`agent_hub.db.pool.WARM_LOCK_TIMEOUT`)."""
-PREPARED_MAX = 500
-"""The prepared statements a prepared connection keeps. psycopg keeps 100 per connection and drops the one unused for
-longest; the device state alone runs about sixty and the other device calls share the connection, so with 100 they could
-drop the state's between two of its requests, and the next one would plan them again."""
-
 BEGIN: LiteralString = (
     "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY; SET LOCAL jit = off;"
     " SET LOCAL plan_cache_mode = force_generic_plan;"
@@ -171,7 +177,9 @@ class Prepared:
 
 def prepare(pool: HubPool, config: HubConfig, clock: Callable[[], datetime]) -> Prepared:
     """Prepare the connections of the device lane of the served hub's `pool` (module docstring) and write the line of
-    what was done; blocking, and never raises an error of the database."""
+    what was done; blocking, and never raises an error of the database. Those the pool opens later in place of one that
+    reached its age are prepared by `renew`."""
+    pool.prepare_later(functools.partial(renew, config=config, clock=clock))
     begun = monotonic()
     limit = Limit(LIMIT_SECONDS)
     done = Prepared(connections=pool.max_size)
@@ -189,15 +197,31 @@ def prepare(pool: HubPool, config: HubConfig, clock: Callable[[], datetime]) -> 
     return done
 
 
+def renew(connection: psycopg.Connection[Any], config: HubConfig, clock: Callable[[], datetime]) -> None:
+    """Prepare one connection the pool opens while the hub serves, before it is lent (module docstring). One that broke
+    meanwhile raises, so another one is opened; every other failure is only written."""
+    begun = monotonic()
+    limit = Limit(RENEW_SECONDS)
+    done = Prepared(connections=1)
+    keep_prepared(connection)
+    with attributed(POOL_OWNER, "thread"):
+        _prepare(connection, config, clock, limit, done)
+    done.limit_reached = limit.reached
+    done.seconds = monotonic() - begun
+    if done.warns:
+        done.write()
+    if connection.closed:
+        raise psycopg.OperationalError("the connection broke while it was prepared")
+
+
 def _prepare(
     connection: psycopg.Connection[Any], config: HubConfig, clock: Callable[[], datetime], limit: Limit, done: Prepared
 ) -> None:
     """Prepare one connection and count it; leaves it idle and with its own settings, also after a failure."""
-    threshold, cursor = connection.prepare_threshold, connection.cursor_factory
-    connection.prepare_threshold, connection.prepared_max = 0, PREPARED_MAX
+    cursor = connection.cursor_factory
     connection.cursor_factory = bounded(limit)
     try:
-        with connection.transaction():
+        with prepared_at_first_use(connection), kept.every_list(), connection.transaction():
             connection.execute(BEGIN, prepare=False)
             devices = connection.execute(DEVICES, prepare=False).fetchall()
             done.devices = len(devices)
@@ -210,6 +234,6 @@ def _prepare(
         done.fail(error)
         return
     finally:
-        connection.prepare_threshold, connection.cursor_factory = threshold, cursor
+        connection.cursor_factory = cursor
     if devices and not limit.reached:
         done.prepared += 1

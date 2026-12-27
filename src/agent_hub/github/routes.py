@@ -2,13 +2,13 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/me/github-identities` | `user`: own and company identities, defaults (`agent_hub.github.identities`) |
+| `GET /v1/me/github-identities` | `user`: own and company identities, defaults (`identities`, paged `listing`) |
 | `GET /v1/github-identities/{id}` | `user`: a visible identity record |
 | `PUT /v1/github-identities/{id}` | `user`: an own record, or a company record by an active admin of the org |
 | `DELETE /v1/github-identities/{id}` | `user`: an own record, or a company record by an active admin of the org |
 | `PUT /v1/github-identities/{id}/primary` | `user`: an own record becomes the primary one |
 | `PUT /v1/github-identities/{id}/workgroups` | `user`: org admins enable a company record for workgroups (ADR-113) |
-| `PUT /v1/github-identities/{id}/installation` | `user`: org admins choose the installation of the App (ADR-1759) |
+| `PUT /v1/github-identities/{id}/installation` | `user`: org admins choose the App's installations (ADR-2842) |
 | `PUT /v1/github-identities/{id}/head-read-installation` | `user`: org admins, behind its switch (ADR-1778) |
 | `PUT /v1/github-defaults/{scope}/{scope_id}` | `user`: org admins; for a workgroup also its writers |
 | `PUT /v1/tasks/{task}/github-identity` | `wg:write` on the task's workgroup |
@@ -57,8 +57,9 @@ from agent_hub.credentials.eligibility import holds, is_eligible, org_device_ids
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import paging, totals
 from agent_hub.features import HEAD_READ_INSTALLATION
-from agent_hub.github import identities
+from agent_hub.github import identities, listing
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import Notification, publish_rows_async
@@ -136,13 +137,32 @@ class EnablementBody(BaseModel):
     wg_ids: list[Uuid] = Field(max_length=identities.MAX_ENABLED)
 
 
+GithubNumber = Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)]
+
+
 class InstallationBody(BaseModel):
-    """Body of `PUT /v1/github-identities/{id}/installation`: the installation of the record's App the organization
-    chose and the ID of the GitHub account it is on, both null to clear the choice (ADR-1759 section 1)."""
+    """Body of `PUT /v1/github-identities/{id}/head-read-installation` and the choice of `.../installation`: an
+    installation of the record's App and the ID of the GitHub account it is on, both null to clear it."""
 
     model_config = ConfigDict(extra="forbid")
-    installation_id: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)] | None
-    account_id: Annotated[int, Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)] | None
+    installation_id: GithubNumber | None
+    account_id: GithubNumber | None
+
+
+class FurtherInstallation(BaseModel):
+    """A further installation of the record's App and the ID of the GitHub account it is on (ADR-2842)."""
+
+    model_config = ConfigDict(extra="forbid")
+    installation_id: GithubNumber
+    account_id: GithubNumber
+
+
+class ChosenInstallationBody(InstallationBody):
+    """Body of `PUT /v1/github-identities/{id}/installation`: the installation of the record's App the organization
+    chose (ADR-1759 section 1) and, with `further`, the whole list of its further installations (ADR-2842); without
+    `further` the kept list stays."""
+
+    further: Annotated[list[FurtherInstallation], Field(max_length=identities.MAX_FURTHER)] | None = None
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -177,9 +197,20 @@ async def _after_change(context: HubContext, change: records.Change, owner: UUID
 
 
 @router.get("/v1/me/github-identities", auth="browser", right="user", read_resource="me.github_identities")
-async def get_identities(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+async def get_identities(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    owner: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
+    """Without a parameter the whole list; with any of them one page and the total (`listing.page_for`)."""
     user = user_id(principal)
-    return await _in_transaction(context, lambda c: identities.list_for(c, user))
+    if owner is None and before is None and limit is None:
+        return await _in_transaction(context, lambda c: identities.list_for(c, user))
+    owner_id, window = None if owner is None else _path(owner), paging.page(before, limit, totals.ranked_key)
+    return await _in_transaction(context, lambda c: listing.page_for(c, user, owner=owner_id, window=window))
 
 
 @router.get("/v1/github-identities/{id}", auth="browser", right="user", read_resource="github_identity")
@@ -314,13 +345,16 @@ async def put_enablement(
 
 @router.put("/v1/github-identities/{id}/installation", auth="browser", right="user")
 async def put_installation(
-    context: Context, principal: CurrentPrincipal, id: str, body: InstallationBody
+    context: Context, principal: CurrentPrincipal, id: str, body: ChosenInstallationBody
 ) -> dict[str, Any]:
-    """The organization's choice of the installation of its record's App (`identities.set_installation`): one row
+    """The organization's choice of the installations of its record's App (`identities.set_installation`): one row
     locked and written, no GitHub call (ADR-1191)."""
     user, record_id, now = user_id(principal), _path(id), context.clock()
     if (body.installation_id is None) != (body.account_id is None):
         raise HubError("request_invalid", detail={"pointers": ["/installation_id", "/account_id"]})
+    if "further" in body.model_fields_set and body.further is None:
+        raise HubError("request_invalid", detail={"pointers": ["/further"]})
+    further = None if body.further is None else [item.model_dump() for item in body.further]
 
     def work(connection: Any) -> dict[str, Any]:
         return identities.set_installation(
@@ -328,6 +362,7 @@ async def put_installation(
             identity_id=record_id,
             installation_id=body.installation_id,
             account_id=body.account_id,
+            further=further,
             user=user,
             now=now,
         )

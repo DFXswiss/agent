@@ -101,7 +101,8 @@
       "/o/:org/pulls/people",
       "/o/:org/w/:wg/pulls/people",
       "/o/:org/pulls/obligations",
-      "/o/:org/w/:wg/pulls/obligations"
+      "/o/:org/w/:wg/pulls/obligations",
+      "/o/:org/w/:wg/pulls/release-keys"
     ],
     "starts": ["/o/:org/starts"],
     "wg-settings": ["/o/:org/w/:wg/settings"],
@@ -140,7 +141,9 @@
       "/o/:org/billing",
       "/o/:org/skills",
       "/o/:org/settings/task-handling",
-      "/o/:org/settings/pull-overview"
+      "/o/:org/settings/pull-overview",
+      "/o/:org/settings/merge-rules",
+      "/o/:org/settings/merge-rules/all"
     ],
     "platform-invites": ["/platform/invites"],
     "platform-fleet": [
@@ -210,6 +213,11 @@
       "/github/:owner/:repo/pull/:number",
       "/github/:owner/:repo/pull/:number/all",
       "/github/:owner/:repo/pull/:number/ci-starts/:wg",
+      "/github/:owner/:repo/pull/:number/notes/:org",
+      "/github/:owner",
+      "/github/:owner/tests",
+      "/github/:owner/endpoints",
+      "/github/:owner/ignored",
       "/deploy/:target/:request",
       "/deploy/:target/:request/keys"
     ]

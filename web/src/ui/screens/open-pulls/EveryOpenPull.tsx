@@ -15,11 +15,11 @@
 // - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
 //   reads only the Agent API), the title, the author, the responsible task and person or "No task", when it was opened
 //   and changed last, its state in words with its tone, what blocks it in plain words and who acts next.
-// - Each list loads pages of 50: "Load more" reads one more, "Load all" every page up to `MAX_PAGES`; every read of the
-//   page (a live frame `pulls`, "Reload", the fallback every 20 s) reads the pages asked for again, one after the
+// - Each list loads pages of 50: the control at its end reads one more, "Load all" every page up to `MAX_PAGES`; every
+//   read of the page (a live frame `pulls`, "Reload", the fallback every 20 s) reads the pages asked for again, one after the
 //   other, and keeps nothing of an earlier answer (`useOrgRead`, `readOpenAll`). A new filter starts again at one page.
-// - Each list renders at most `ONE_PAGE_MAX_ROWS` of the rows it loaded at once and moves that window with its
-//   controls (`WindowedList`), so the one page stays within its element budget however many pages a list loaded
+// - Each list renders at most `ONE_PAGE_MAX_ROWS` of the rows it loaded at once and moves that window with the
+//   reader (`WindowedList`), so the one page stays within its element budget however many pages a list loaded
 //   (KOR-35).
 //
 // The client computes no figure, state or order (CONTRIBUTING "The frontend shows what the database holds").
@@ -42,7 +42,7 @@ import {
 } from '../../../core/repos/openAll';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
-import { Info } from '../../calm/Info';
+import { Info, InfoRow } from '../../calm/Info';
 import { ReadState } from '../../calm/ReadState';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -53,11 +53,11 @@ import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { BUTTON } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { ONE_PAGE_MAX_ROWS } from './onePage';
+import { ONE_PAGE_MAX_ROWS, TASK_KEY } from './onePage';
 import { useOrgRead } from './OpenPullsScreen';
 
 /** The keys of the address of the list's filters and order (module comment). */
-export const EVERY_KEYS = { repo: 'orepo', state: 'ostate', age: 'oage', task: 'otask', sort: 'osort' } as const;
+export const EVERY_KEYS = { repo: 'orepo', state: 'ostate', age: 'oage', task: TASK_KEY, sort: 'osort' } as const;
 const FILTER_KEYS = [EVERY_KEYS.repo, EVERY_KEYS.state, EVERY_KEYS.age, EVERY_KEYS.task];
 /** The most pages one list loads (2,000 pull requests): beyond them the list says that it shows a part. */
 export const MAX_PAGES = 40;
@@ -105,17 +105,20 @@ export function queryOf(
 /** The section `#open` (module comment). `repos` are the entries of the setting (the repository filter's choices),
  *  `person` the user ID of the filter at the top of the page (null: everyone). `top` is the age filter at the top while
  *  the feature `pulls_age_filter` is on (`queryOf`): the lists read its age, and the bar shows no age control of its
- *  own, so the page has one age filter (ADR-1516 section 11); without it the list is the one of section 10. */
+ *  own, so the page has one age filter (ADR-1516 section 11); without it the list is the one of section 10. With
+ *  `ready` false (the chosen person is not known yet) nothing is read. */
 export function EveryOpenPull({
   org,
   person,
   repos,
   top,
+  ready,
 }: {
   readonly org: string;
   readonly person: string | null;
   readonly repos: readonly string[];
   readonly top?: { readonly age: string | null };
+  readonly ready: boolean;
 }) {
   const { t } = useI18n();
   const { values, set, write } = useUrlFilters(FILTER_KEYS);
@@ -174,8 +177,8 @@ export function EveryOpenPull({
         testId="pulls.every.filter"
       />
       <SortSelect value={sort} onChange={(value) => setSort(value === SORTS[0] ? null : value)} />
-      <OpenList org={org} query={queryOf(values, sort, person, 'feature', top)} />
-      <OpenList org={org} query={queryOf(values, sort, person, 'release', top)} />
+      <OpenList org={org} query={queryOf(values, sort, person, 'feature', top)} ready={ready} />
+      <OpenList org={org} query={queryOf(values, sort, person, 'release', top)} ready={ready} />
     </section>
   );
 }
@@ -208,7 +211,15 @@ function SortSelect({ value, onChange }: { readonly value: string; readonly onCh
 
 /** One list, the feature or the release pull requests (module comment): the hub's total, the rows, "Load more" and
  *  "Load all". */
-function OpenList({ org, query }: { readonly org: string; readonly query: OpenAllQuery }) {
+function OpenList({
+  org,
+  query,
+  ready,
+}: {
+  readonly org: string;
+  readonly query: OpenAllQuery;
+  readonly ready: boolean;
+}) {
   const { t, locale } = useI18n();
   const search = openAllQuery(query, null).toString();
   const [paging, setPaging] = useState({ search, pages: 1 });
@@ -216,7 +227,9 @@ function OpenList({ org, query }: { readonly org: string; readonly query: OpenAl
   const pages = paging.search === search ? paging.pages : 1;
   const load = useCallback((tasks: TasksContext) => readOpenAll(tasks, org, query, pages), [org, query, pages]);
   // the read is the list's: a further page keeps the rows on screen and reads the pages again with one more
-  const read = useOrgRead<OpenPages>(org, `open-all\n${search}`, load);
+  const read = useOrgRead<OpenPages>(org, `open-all\n${search}`, ready ? load : null, (held) => {
+    return held.next !== null && held.pages < pages;
+  });
   const { reload } = read;
   // more pages of the same list read again; a new list reads by its new key already
   const asked = useRef({ search, pages });
@@ -227,19 +240,33 @@ function OpenList({ org, query }: { readonly org: string; readonly query: OpenAl
   }, [search, pages, reload]);
   const answer = read.answer;
   const release = query.kind === 'release';
-  // "Load more" is busy while the newest answer covers fewer pages than asked for and the hub has more
-  const loading = answer !== null && answer.next !== null && answer.pages < pages;
-  const more = answer !== null && answer.next !== null && pages < MAX_PAGES;
-  const capped = answer !== null && answer.next !== null && pages >= MAX_PAGES && !loading;
+  // a further page is on its way, or failed, while the answer covers fewer pages than asked for and the hub has more
+  const next = answer !== null && answer.next !== null;
+  const short = next && answer.pages < pages;
+  const failed = short && read.error !== null;
+  const loading = short && !failed;
+  const all = next && pages < MAX_PAGES;
+  const more = all || short;
+  const capped = next && !more;
   // more pages asked for while a read runs are read by its one follow-up (`useOrgRead`)
   const ask = (next: number) => setPaging({ search, pages: next });
   const testId = release ? 'pulls.every.release' : 'pulls.every.feature';
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid={testId}>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className={H3} data-testid={`${testId}.title`}>
-          {t(release ? 'pulls.every.release.title' : 'pulls.every.feature.title')}
-        </h3>
+        <InfoRow
+          info={
+            release && (
+              <Info topic={t('pulls.every.release.title')} testId="pulls.every.release.info">
+                {t('pulls.every.release.intro')}
+              </Info>
+            )
+          }
+        >
+          <h3 className={H3} data-testid={`${testId}.title`}>
+            {t(release ? 'pulls.every.release.title' : 'pulls.every.feature.title')}
+          </h3>
+        </InfoRow>
         {answer !== null && (
           <p className="text-sm text-gray-700" role="status" data-testid={`${testId}.total`} data-total={answer.total}>
             {t(answer.total === 1 ? 'pulls.every.total.one' : 'pulls.every.total', {
@@ -248,7 +275,6 @@ function OpenList({ org, query }: { readonly org: string; readonly query: OpenAl
           </p>
         )}
       </div>
-      {release && <p className="text-sm text-gray-600">{t('pulls.every.release.intro')}</p>}
       {answer !== null && answer.uncounted > 0 && (
         <p className="text-sm text-yellow-800" data-testid={`${testId}.uncounted`}>
           {t('pulls.every.uncounted', { count: formatNumber(answer.uncounted, locale) })}
@@ -273,12 +299,15 @@ function OpenList({ org, query }: { readonly org: string; readonly query: OpenAl
               newest="start"
               page={25}
               maxRows={ONE_PAGE_MAX_ROWS}
+              byHand
               testId={`${testId}.rows`}
               className="flex flex-col divide-y divide-gray-200"
               rowClassName="min-w-0 px-4 py-3"
-              hasMore={more}
+              // also at the most pages, where nothing reads on: the rows are never announced as the whole list
+              hasMore={next}
               loading={loading}
-              onLoadMore={() => ask(pages + 1)}
+              failed={failed}
+              {...(more && { onLoadMore: () => (failed ? reload() : ask(pages + 1)) })}
               empty={
                 <p className="px-4 py-3 text-sm text-gray-600" data-testid={`${testId}.empty`}>
                   {t(release ? 'pulls.every.release.empty' : 'pulls.every.empty')}
@@ -286,7 +315,7 @@ function OpenList({ org, query }: { readonly org: string; readonly query: OpenAl
               }
             />
           </div>
-          {more && (
+          {all && (
             <div className="flex min-w-0 justify-end">
               <button type="button" className={BUTTON} onClick={() => ask(MAX_PAGES)} data-testid={`${testId}.all`}>
                 {t('pulls.one.list.all')}

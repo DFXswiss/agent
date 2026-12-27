@@ -62,7 +62,8 @@ import '../../../core/i18n/lazy/mainagent';
 import '../../../core/i18n/lazy/starts';
 import type { RingKind } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
-import { INSTALL_COMMAND, NO_PANE, useTmux } from './TmuxButton';
+import { INSTALL_COMMAND } from '../../window-link';
+import { NO_PANE, useTmux } from './TmuxButton';
 import { Card } from '../../calm/Card';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
@@ -494,11 +495,14 @@ export function TaskSessionTree({
   orgId,
   taskId,
   current = null,
+  byHand = false,
 }: {
   readonly orgId: string;
   readonly taskId: string;
   /** The session of the page that shows the tree (`aria-current`), null on the task tab. */
   readonly current?: string | null;
+  /** The page shows something below the tree: rows come on request only (`WindowedList`, an open place). */
+  readonly byHand?: boolean;
 }) {
   const { t } = useI18n();
   const items = useTreeItems(orgId, taskId, current);
@@ -517,6 +521,7 @@ export function TaskSessionTree({
         size={WINDOW}
         page={PAGE}
         maxRows={MAX_ROWS}
+        byHand={byHand}
         testId="sessions.tree"
         empty={
           <p className="px-4 py-4 text-sm text-gray-500" data-testid="sessions.empty">

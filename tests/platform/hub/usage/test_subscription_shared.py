@@ -16,7 +16,7 @@ import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import history, store, usage
+from agent_hub.subscriptions import history, stepcourse, store, usage
 from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
@@ -517,10 +517,12 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     assert reader.id not in response.text
     assert "device_id" not in response.text
     # the newest sample before a span counts as well
-    later = history.checked(meter.time(600), meter.time(1200), "300", meter.hub.clock())
+    now = meter.hub.clock()
+    later = history.checked(meter.time(600), meter.time(1200), "300", now)
     with meter.hub.pool.connection() as connection:
-        assert len(history.shared_rows(connection, [UUID(shared)], later)) == 1
-        assert history.shared_rows(connection, [UUID(hidden)], later)[0][0] == UUID(hidden)
+        ids = [UUID(shared), UUID(hidden)]
+        parts = stepcourse.record_parts(connection, later, stepcourse.grid(later, now), ids, [None, None])
+    assert [(part.run, len(part.newest)) for part in parts] == [(None, 1), (None, 1)]
     # the owner reads the same record among the own ones
     owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
     assert [row["source"] for row in owned if row["key"] == shared] == ["record"]

@@ -5,7 +5,7 @@
 // status; the provider's own text is not stored), the model, the record version and the reason where there is one,
 // until when, what ended it and when, and the session with its task (a link where the user reads its workgroup) and
 // the device. Everything is the hub's answer (`core/subscriptions/limits.ts`), read when the page opens, 50 limits at a
-// time with "Load more"; the page computes no state. Search and the filters kind and state live in the address.
+// time as the list is scrolled; the page computes no state. Search and the filters kind and state live in the address.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import '../../../core/i18n/lazy/sublimits';
@@ -13,6 +13,7 @@ import { requestErrorCode } from '../../../core/requests/client';
 import { type Limit, LIMIT_KINDS, type LimitKind, loadLimits } from '../../../core/subscriptions/limits';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
+import { Info } from '../../calm/Info';
 import { NameWithId } from '../../calm/NameWithId';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -171,10 +172,10 @@ interface LimitsState {
   readonly reload: () => void;
 }
 
-/** The limits of the subscription `id`: the first page when the page opens (and again on "Reload"), the next ones on
- *  "Load more". The page mounts this anew for every subscription it shows (`key` of `Limits`), so one mount reads one
- *  subscription; within it every read has a number that only grows ("Reload" starts the next one), and every answer -
- *  a page or a failure - of a read that is no longer current is dropped and changes nothing. */
+/** The limits of the subscription `id`: the first page when the page opens (and again on "Reload"), the next ones as
+ *  the list is scrolled. The page mounts this anew for every subscription it shows (`key` of `Limits`), so one mount
+ *  reads one subscription; within it every read has a number that only grows ("Reload" starts the next one), and every
+ *  answer - a page or a failure - of a read that is no longer current is dropped and changes nothing. */
 function useLimits(id: string): LimitsState {
   const { app } = useAppEnv();
   // the number of the current read: it only grows, so a read's number never comes back within one mount
@@ -203,15 +204,15 @@ function useLimits(id: string): LimitsState {
   }, [app, id, read]);
   const current = found !== null && found.read === read ? found : null;
   const next = current?.next ?? null;
-  // called by "Load more" only, which the list shows while the hub has a further page and disables while one loads; a
-  // page that arrives clears the failure of an earlier "Load more"; an answer of a read that is no longer current is
+  // called by the end of the list only, while the hub has a further page and none loads; a
+  // page that arrives clears the failure of an earlier one; an answer of a read that is no longer current is
   // dropped, a failure as much as a page
   const loadMore = useCallback(() => {
     setLoadingRead(read);
     loadLimits(app.tasks, id, next).then(
       (page) => {
         if (currentRead.current !== read) return;
-        // "Load more" is shown only once a page of this read is there
+        // a further page is asked for only once a page of this read is there
         setFound((before) => ({ read, limits: [...before!.limits, ...page.limits], next: page.nextCursor }));
         setError(null);
         setLoadingRead(null);
@@ -289,6 +290,11 @@ function Limits({ id }: { readonly id: string }) {
   return (
     <FullListPage<LimitItem>
       title={row === null ? t('sublimits.title') : `${t('sublimits.title')}: ${fullName(row)}`}
+      info={
+        <Info topic={t('sublimits.title')} testId="sublimits.info">
+          {t('sublimits.intro')}
+        </Info>
+      }
       back={{ to: '/subscriptions/all', label: t('sublimits.back') }}
       listId="subscriptions.limits"
       items={items}
@@ -304,16 +310,19 @@ function Limits({ id }: { readonly id: string }) {
       maxRows={LIMITS_MAX_ROWS}
       hasMore={state.hasMore}
       loading={state.loading}
+      failed={state.error !== null}
       onLoadMore={state.loadMore}
-      intro={
-        <>
-          <p className="text-sm text-gray-700" data-testid="sublimits.intro">
-            {t('sublimits.intro')}
-          </p>
-          {/* a further page that could not be read: the loaded limits stay, "Reload" reads them all again */}
-          {state.limits !== null && state.error !== null && <LimitsStatus state={state} />}
-        </>
-      }
+      {...(state.limits !== null && {
+        intro: (
+          <>
+            <p className="text-sm text-gray-700" data-testid="sublimits.left-out">
+              {t('sublimits.left-out')}
+            </p>
+            {/* a further page that could not be read: the loaded limits stay, "Reload" reads them all again */}
+            {state.error !== null && <LimitsStatus state={state} />}
+          </>
+        ),
+      })}
       empty={
         state.limits === null ? (
           <LimitsStatus state={state} />

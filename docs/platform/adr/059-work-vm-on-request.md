@@ -106,10 +106,12 @@ change.
    are readable in the web client with the session.
    Lifecycle (`created`, `deleted` with reason) and the runtime are
    the encrypted event `workvm.state`.
+   Since [ADR-3022](3022-what-the-hub-stops-keeping.md) a work VM is not logged: neither event is written any more, and the events stored before stay readable.
 10. **Runtime is measured to the second (idea 46).**
     Every work VM's runtime (start to teardown) is recorded per VM
     with task, session, workgroup and organization in the runner (`runner.workvm`, seconds) and in the `deleted`
     `workvm.state` event, shown in the web client.
+    Since [ADR-3022](3022-what-the-hub-stops-keeping.md) the web client shows the runtime the hub measured (ADR-477), and the event is gone.
     Billing and credit (ideas 46/47) are not part of this package; the
     measurement is complete and attributable for them (a later package moves the per-day sums to the hub as metadata,
     like the token usage of ADR-037).
@@ -155,6 +157,7 @@ resources, not by a fixed number (points 7-9):
    everything it had (decision 8's "temporary" now means: a stopped VM is deleted after
    `WORKVM_KEEP_STOPPED_SECONDS`, default 86400, settable 600–2592000, when its session ends, when its task is closed,
    or when the disk quota needs its space - each visible as `workvm.state` `deleted` with its reason).
+   Since 2026-12-26 (#2959) the stopped VM of a suspended session is deleted earlier, with reason `session_paused`, when it held nothing unsaved and the session's checkpoint is complete (13-work-vm.md section 7).
    Nothing is lost
    silently: a VM that cannot start again is deleted with reason `failed` and the call gets a new one; the session's
    workspace and checkpoints (ADR-072, HOT-24) are untouched by all of this.
@@ -202,6 +205,8 @@ resources, not by a fixed number (points 7-9):
    Amended 2026-12-03 (DFXswiss/agent#523): the number follows what the admission admits - the RAM above the reserve
    times the overcommit (ADR-364), at most 250 - and an idle VM gives its account back when every account is held; with
    the former rule a 512 GiB device had 61 accounts for 123 admissible VMs, and work VM starts waited for minutes.
+   Amended 2026-12-26 (DFXswiss/agent#3013, [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)): the number is counted in work VMs of one core, the size every work VM has since [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md), no longer in VMs of four.
+   A device of 32 GiB has 25 accounts instead of 6; the bound of 250 stays, because the pinned SSH ports and the packet filter end there.
    The
    CPU bound holds a work VM waiting in the queue back only while another start boots (the starts go one after the
    other at the host's pace, 05-runner.md §3.7).
@@ -556,6 +561,7 @@ is one `workvm.run` record (command, exit code, start, end, duration, output tai
 when it starts and when it ends, also at teardown and after a failure (`lost`), stored encrypted in the task's log and
 attributed to task and session (decision 9); the request and the release of the VM are operations with their own row
 and audit entry (decision 2).
+Since [ADR-3022](3022-what-the-hub-stops-keeping.md) no record of a command in a work VM is kept; the request and the release of the VM stay operations with their own row and audit entry.
 Not kept in the record: the output - since the owner decision of 2026-12-12 none of it
 (before: beyond the last 64 KiB); an output above 8 KiB (`RUN_OUTPUT_LIMIT`) goes whole into the run's log object,
 and the output stays readable with `workvm_output` while the VM lives.

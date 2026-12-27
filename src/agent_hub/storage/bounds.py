@@ -14,7 +14,8 @@ of four kinds:
 
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
 the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
-that no reader loads, removed only by hand with `agent-hub storage-cleanup` (#1127) where a class names the table,
+that no reader loads. The chunks of `context_chunk_removed` go after 72 hours (`agent_hub.storage.archive`, ADR-3022);
+every other one is removed only by hand with `agent-hub storage-cleanup` (#1127) where a class names the table,
 and for the six archives `20261215011719_empty_six_archives` names (not `context_object_removed`,
 `attachment_object_removed`) once by it, so the bounds above are bounds on what the readers load. Decision B
 of 2026-12-14 (`history.NARROWED_BY`): the chunks of a checkpoint a newer complete checkpoint of its session
@@ -40,8 +41,9 @@ _EMPTIED = "once by 20261215011719_empty_six_archives"
 _ARCHIVE_REMOVAL = {
     "context_object": "never removed",
     "context_chunk": (
-        "removed only by hand by the class checkpoint-superseded (#1127) and the classes checkpoint-oversized-archive"
-        f" and log-archive (owner decision of 2026-12-15), and {_EMPTIED}"
+        "removed 72 hours after they came (storage.context_archive, ADR-3022); earlier only by hand by the classes"
+        " checkpoint-superseded (#1127), checkpoint-oversized-archive and log-archive (owner decision of 2026-12-15),"
+        f" and {_EMPTIED}"
     ),
     "attachment_object": "never removed",
     "attachment_chunk": f"removed only {_EMPTIED}; no class removes them",
@@ -66,6 +68,8 @@ GROWING = frozenset(
         "operator_sample",
         "subscription_step",
         "operator_step",
+        "subscription_course",
+        "operator_course",
     }
 )
 """The tables that grow with time, not with use: each needs a `retention` rule."""
@@ -78,9 +82,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --apply"
             " --class terminal (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
             " production by the former --phase browser on 2026-12-12, now --apply --class browser-pictures);"
-            " tool, file and run bodies capped at the source; the rest is the task's conversation",
+            " session.hook and platform.read: 14 days (storage.event_retention, ADR-3022); workvm.run and workvm.state:"
+            " no new ones (ADR-3022); tool, file and run bodies capped at the source; the rest is the task's"
+            " conversation",
         ),
-        "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
+        "event_pruned": ("latest", "one row per scope: what the cleanup and the retention removed from it"),
         "event_removed": (
             "record",
             "one placeholder per event the class event-contents-2026-12 removed (owner's decision of 2026-12-15), only"
@@ -220,14 +226,48 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step": (
             "retention",
-            "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step; each length keeps its range"
-            " and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next sample and the"
-            " sweep subscriptions.prune_steps (20261224091001_subscription_step)",
+            "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step, as the previous hub code"
+            " keeps it; empty since 20261226203500_subscription_course moved its rows to subscription_course, and"
+            " written only by that code after a rollback, which removes them as before"
+            " (20261224091001_subscription_step)",
         ),
         "operator_step": (
             "retention",
             "one row per device, token file, step length and step, kept as subscription_step"
             " (20261224091001_subscription_step)",
+        ),
+        "subscription_course": (
+            "retention",
+            "one row per record, step length (300, 1800, 7200, 21600 s) and owner, one element per step; each length"
+            " keeps its range and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next"
+            " sample and the sweep subscriptions.prune_steps, a row without a kept step as a whole"
+            " (20261226203500_subscription_course)",
+        ),
+        "operator_course": (
+            "retention",
+            "one row per device, token file and step length, kept as subscription_course"
+            " (20261226203500_subscription_course)",
+        ),
+        "subscription_step_gap": (
+            "retention",
+            "one row per record's sample whose steps a request wrote only near the sample; the job"
+            " subscriptions.fill_gaps writes the rest and deletes the row within seconds, and a pruned sample's row"
+            " goes with its next pass (20261226092037_subscription_step_gap)",
+        ),
+        "operator_step_gap": (
+            "retention",
+            "the same per device's sample of a token file (20261226092037_subscription_step_gap)",
+        ),
+        "subscription_newest": (
+            "entity",
+            "one row per record and owner of its samples: the figures of the owner's newest sample; goes with the"
+            " record, a former owner's 90 days after its sample (subscriptions.prune_history,"
+            " 20261224221700_subscription_newest)",
+        ),
+        "operator_newest": (
+            "entity",
+            "at most two rows per device and token file: the figures of its newest sample read and never read; they go"
+            " with those samples (subscriptions.prune_history, 20261224221700_subscription_newest)",
         ),
         "ceremony": (
             "retention",
@@ -289,13 +329,35 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step_fill": (
             "latest",
-            "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
+            "one row: how far the one-time backfill of the step tables and the newest figures reached"
+            " (20261224093006_subscription_step_fill, 20261224221700_subscription_newest)",
+        ),
+        "fleet_answer": (
+            "latest",
+            "one row: the newest answer of the platform overview the hub built (20261226085904_fleet_answer)",
         ),
         "subscription_usage_hour_fill": (
             "latest",
             "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",
         ),
+        "usage_day_fill": (
+            "latest",
+            "one row per source (two): which hours of the token use are in the day sums (20261226115432_usage_day)",
+        ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
+        "audit_count_cursor": ("latest", "one row: the last audit row the job audit.counts counted"),
+        "audit_count": (
+            "latest",
+            "one row per workgroup, organization, action and result in ten minutes, a UTC day and seven days"
+            " with audit rows: their number and seq range, written by the job audit.counts and the restore, and lowered"
+            " by hub.prune_audit_reads (V54, 20261226113000_audit_counts, 20261227042009_count_weeks)",
+        ),
+        "audit_prefix_count": (
+            "latest",
+            "one row per workgroup, organization, prefix of an action, ten minutes and UTC day with audit rows: their"
+            " number and seq range, written by the job audit.counts and the restore, and lowered by"
+            " hub.prune_audit_reads (V54, 20261226113000_audit_counts)",
+        ),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
@@ -357,11 +419,41 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " monitoring.session_counts, the row of a number that reaches 0 removed (V57,"
             " 20261222182519_session_active_order)",
         ),
+        "token_usage_late": (
+            "retention",
+            "what was added to an hour of token_usage after its day sums took it; the job subscriptions.sum_usage_days"
+            " adds the rows to the day sums and deletes them every second (20261226115432_usage_day)",
+        ),
+        "subscription_usage_late": (
+            "retention",
+            "the same of subscription_usage (20261226115432_usage_day)",
+        ),
+        "session_figure": (
+            "latest",
+            "one row per session: the usage counters, charge, runtime and operation counts"
+            " (V54, 20261226123000_session_figures)",
+        ),
+        "session_figure_delta": (
+            "retention",
+            "the changes of the sessions' figures since the last fold; the job analysis.session_figures folds and"
+            " deletes them every 10 s (V54, 20261226123000_session_figures)",
+        ),
         "session_open_delta": (
             "retention",
             "the changes of the open sessions' numbers since the last fold, one row per workgroup and VM a statement"
             " changes; the job monitoring.session_counts folds and deletes them every 10 s (V57,"
             " 20261222182519_session_active_order)",
+        ),
+        "operation_count": (
+            "latest",
+            "one row per workgroup, UTC hour, day and seven days, type, state and error code with operations: their"
+            " folded number, written by the job analysis.operation_counts and the restore, the row of a number that"
+            " reaches 0 removed (V54, 20261226160742_operation_counts, 20261227042009_count_weeks)",
+        ),
+        "operation_count_delta": (
+            "retention",
+            "the changes of the operations' numbers since the last fold, one row per number a statement changes; the"
+            " job analysis.operation_counts folds and deletes them every 10 s (V54, 20261226160742_operation_counts)",
         ),
         "task_attention": ("latest", "one row per task: its attention state"),
         "deploy_attention": (
@@ -433,6 +525,42 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " adds, kept by decision (E-66); grows with the hours sessions work, and every read is bounded by"
             " (org_id, hour) and a span of at most 92 days",
         ),
+        "cost_day_delta": (
+            "retention",
+            "the differences the statements on cost_hour made since the last fold, one row per hour row a statement"
+            " changes; the job costs.days folds and deletes them every 10 s (ADR-1010 section 4a,"
+            " 20261226115850_cost_day)",
+        ),
+        "cost_day": (
+            "latest",
+            "one row per organization, UTC day and type (at most 14 a day): the kept sums of cost_hour (ADR-1010"
+            " section 4a); every read is bounded by (org_id, day) and a span of at most 92 days",
+        ),
+        "cost_day_task": (
+            "latest",
+            "one row per organization, UTC day and task with a computed cost: the kept sums of cost_hour (ADR-1010"
+            " section 4a), read as cost_day",
+        ),
+        "cost_day_task_hours": (
+            "latest",
+            "one row per row of cost_day_task: its running sums per hour (ADR-1010 section 4a), read as cost_day",
+        ),
+        "cost_day_session": (
+            "latest",
+            "one row per organization, UTC day and session with tokens: the kept sums of cost_hour (ADR-1010 section"
+            " 4a), read as cost_day",
+        ),
+        "cost_day_model": (
+            "latest",
+            "one row per organization, UTC day and model with tokens: the kept sums of cost_hour (ADR-1010 section 4a),"
+            " read as cost_day",
+        ),
+        "cost_day_task_model": (
+            "latest",
+            "one row per organization, UTC day, task and model with tokens: the kept sums of cost_hour (ADR-1010"
+            " section 4a), read as cost_day",
+        ),
+        "cost_day_org": ("latest", "one row per organization: the state of its kept sums (ADR-1010 section 4a)"),
         "unheld_cost_hour": (
             "record",
             "the computed consumption per UTC hour, device, bearer, VM, resource and price of the VMs no session held"
@@ -498,6 +626,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "request_binding": ("entity", "at most one per login request whose write was stored: the record it named"),
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
+        "org_current_name": ("entity", "at most one per org: its current unique name (ADR-2813)"),
+        "org_unique_name": (
+            "record",
+            "every name an organization ever had, at most 20 per organization, append-only (ADR-2813)",
+        ),
         "org_member": ("entity", "one per member of an org"),
         "org_member_span": ("entity", "one per membership of a member of an org (a rejoin adds one)"),
         "org_device": ("entity", "one per device given to an org"),
@@ -510,6 +643,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "support_person": ("entity", "one per support person"),
         "support_release": ("entity", "one per support release of an org"),
         "support_access": ("entity", "one per support access of a workgroup"),
+        "support_access_due": (
+            "retention",
+            "the first accesses still to be told: the job support.tell_access removes a row with its last notification,"
+            " within seconds (ADR-096 section 5, 20261227101518_support_access_due)",
+        ),
         "scope_epoch": ("entity", "one per key epoch of a scope"),
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
@@ -545,6 +683,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_list": ("entity", "at most four per core repository: two lists on two branches (ADR-2784)"),
+        "core_list_row": ("entity", "one per row of such a list, a vanished one kept (E-66, ADR-2784)"),
         "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
         "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
         "core_pull_facts": (
@@ -555,6 +695,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per pull request of a core repository, its stored decision (E-93, ADR-1869 part 1)",
         ),
+        "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
@@ -562,7 +703,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pull_record": (
             "record",
             "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
-            " record per session and run at a head and one release record per type and head, append-only",
+            " record per session and run at a head and one release record per type, head and task, append-only",
+        ),
+        "pull_record_comparison": (
+            "record",
+            "at most one per run of a review and head of a pull request that moved on after it, append-only (ADR-2930)",
         ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
@@ -572,6 +717,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
+        "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "release_todos_due": (
@@ -603,6 +749,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per pull request linked to a milestone, an ended link kept (E-66); at most 100 live per milestone",
         ),
+        "milestone_pr_check": (
+            "retention",
+            "one per new link, per row a trigger found held and per write of a link in over 100 milestones; the job"
+            " milestones.evaluate removes them after 10 minutes, the last ones once it corrected their rows"
+            " (20261226105659_milestone_pr_state, 20261227075200_milestone_link_bound)",
+        ),
         "milestone_task": (
             "entity",
             "one per task linked to a milestone, an ended link kept (E-66); at most 100 live per milestone",
@@ -629,6 +781,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per change of a merge obligation: new review facts, the instruction, the fix, the close; a few per"
             " obligation, kept by decision (E-66, ADR-1153), append-only",
+        ),
+        "merge_obligation_open": (
+            "latest",
+            "one per link of an open merge obligation, removed when it is met; kept by the insert triggers of"
+            " merge_obligation and merge_obligation_step (ADR-1191, 20261226171500_merge_obligation_open)",
         ),
         "merge_review": (
             "record",
@@ -759,6 +916,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per start of heavy checks a member asked for, at most one open per pull request head",
         ),
+        "workflow_run_request": (
+            "entity",
+            "one per start or re-run of a workflow a user asked for, at most one open heavy one per branch",
+        ),
         "merge_operation": (
             "record",
             "the pinned answer of a session's github.merge, one per accepted operation, kept by decision (E-66,"
@@ -802,6 +963,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per refused request of an agent on a step of the person, kept by decision (ADR-1750 gap G1, E-66)",
         ),
+        "orchestrator_claim": ("latest", "one per user: the claim on the passes of the user's orchestrators"),
+        "orchestrator_lead": (
+            "entity",
+            "one per user and task or pull request an orchestrator of the user led, its last lead (E-66)",
+        ),
+        "orchestrator_passes": ("latest", "one per user: the schedule and the open pass of the hosted orchestrator"),
+        "orchestrator_watch": ("entity", "one per user and task the user's orchestrators watch or watched (E-66)"),
         "release_request": (
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
@@ -815,9 +983,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "entry_repair": (
             "entity",
-            "one per ignored entry of a core repository's lists, at most 50 open ones per asking task (ADR-2778)",
+            "one per ignored entry of a core repository's lists, 50 open ones among a task's newest 200 (ADR-2778)",
         ),
+        "measuring_run": ("record", "one per core repository and night, and one per start by hand (ADR-2852)"),
+        "measuring_job": ("record", "one per VM of a measuring run: per test run or batch of endpoints (ADR-2852)"),
+        "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
+        "measuring_source": ("record", "one per VM of a measuring run that asked for its source (ADR-2852)"),
+        "measuring_setting": ("record", "one per organization that measures (ADR-2852)"),
+        "pull_note": ("entity", "one per note a session wrote about a pull request (ADR-2925)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
+        "release_review_run": ("entity", "at most one per task: the review of a release a person started"),
+        "release_update": ("entity", "at most one per release request and platform device (ADR-1821 section 14)"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
         "release_exception": (
             "record",
@@ -862,6 +1038,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per session grant a central executor issued, never deleted (ADR-538 section 3a)",
         ),
+        "run_relay_ask": ("record", "one per test run that asked for model access, never deleted (ADR-2970)"),
+        "run_relay_key": ("record", "at most one per attempt of such a run, never deleted (ADR-2970)"),
+        "run_relay_grant": ("record", "at most one per attempt of such a run, never deleted (ADR-2970)"),
         "renewal_handover": (
             "record",
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"
@@ -907,6 +1086,25 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261225031248_subscription_usage_hour)",
         ),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
+        "token_usage_person_day": (
+            "record",
+            "the sums of token_usage per organization and person, twelve rows per day with use, one per minute an hour"
+            " can begin at (20261226115432_usage_day)",
+        ),
+        "token_usage_access_day": (
+            "record",
+            "the sums of token_usage per organization and access kind, twelve rows per day (20261226115432_usage_day)",
+        ),
+        "subscription_usage_org_day": (
+            "record",
+            "the sums of subscription_usage per subscription and organization, twelve rows per day"
+            " (20261226115432_usage_day)",
+        ),
+        "subscription_usage_person_day": (
+            "record",
+            "the sums of subscription_usage per person, subscription and organization, twelve rows per day"
+            " (20261226115432_usage_day)",
+        ),
         # --- records kept by decision ---
         "audit": (
             "record",
@@ -919,6 +1117,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " of the read log it could not append at once, appended to the chain later; never deleted, chained_seq set"
             " once (ADR-063 section 3 amendments of 2026-12-18 and 2026-12-19, 20261218173012_audit_read_wait,"
             " 20261219160000_audit_read_wait_repeat)",
+        ),
+        "audit_piece_window": (
+            "record",
+            "one per object, actor and window of 300 s in which pieces of an upload were accepted, with every position,"
+            " until and after its one audit row is written; never deleted (ADR-063 section 1, amendment of 2026-12-25,"
+            " 20261225101500_audit_piece_window)",
         ),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
         "audit_anchor": ("record", "the signed anchor of the audit chain (ADR-063 addendum 2026-12-15; one row)"),
@@ -1152,8 +1356,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per placement of a work VM start on a device (ML-18, 20261222222426_work_placement), ended once"
             " (ended, refused, lost or cancelled) and never deleted (E-66); grows with the placed work VMs, at most one"
-            " live per ticket; readers load one ticket's placements or the live ones of one target (indexes"
-            " work_placement_live, work_placement_target)",
+            " live per ticket; readers load one ticket's placements, the live ones of one target or probe a session's"
+            " on one device (indexes work_placement_live, work_placement_target, work_placement_session)",
         ),
         "vm_image_build": (
             "record",

@@ -147,7 +147,7 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_tail_and_the_vm_goes(world: Wor
     # owner decision of 2026-12-12: the stored events carry no output; the session's answer keeps the tail
     assert all("tail" not in event for event in (running, final))
     assert "3 failed, 12 passed" not in json.dumps([running, final])
-    assert not [kind for _i, kind, _b in world.events if kind == "workvm.state"]  # a run VM is no work VM
+    assert not [kind for _i, kind, _b in world.events if kind == "workvm.state"]  # no VM writes one (ADR-3022)
     assert any(line.startswith("runner.testrun ready run_id=") for line in world.logs)
 
 
@@ -200,6 +200,23 @@ def test_the_memory_timeline_of_a_run_goes_to_the_hub_under_its_run_id(world: Wo
     missed = [5000, None, None, None, None, None]
     assert (item["peak_bytes"], item["oom_kills"], item["samples"][1]) == (4096, 1, missed)
     assert ("memory" in {command for _vm, command in world.shell_calls}) is True
+
+
+def test_the_disk_record_of_a_run_goes_along_while_the_hub_takes_it(world: World) -> None:
+    """JOB-DISK: the record is asked for with the run's timeline, before its VM goes."""
+    world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 1)
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+    quiet = {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None}
+    world.disk_record = {"flushes": quiet, "writes": quiet, "slow_seconds": 0, "stall_ms": 90, "stall_at_ms": 14_000}
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        vms.deps.reports_job_disk = lambda: True
+        return await runs_for(vms).execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest -q"}))
+
+    world.run(body)
+    (item,) = world.reported
+    assert item["disk"] == world.disk_record
 
 
 def test_the_timeline_window_is_the_job_s_own_start_and_end(world: World) -> None:
@@ -775,7 +792,7 @@ def test_a_cancelled_executor_still_tears_the_vm_down(world: World) -> None:
 
     world.run(body)
     (row,) = run_rows(world)
-    assert (row["state"], row["result"]["reason"]) == ("error", "vm_lost")
+    assert (row["state"], row["result"]["reason"]) == ("error", "restart")  # nothing was kept for the next runner
     assert vm_rows(world)[0]["state"] == "deleted"
 
 
@@ -834,7 +851,7 @@ def test_a_change_of_the_execute_bit_alone_is_another_state(world: World) -> Non
             for path, data in world.workspace.items()
         }
         digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
-        return (SESSION, "unit", "b", WORKSPACE, "4", str(testrun.DEFAULT_TIMEOUT), digest, "[]")
+        return testrun._key(SESSION, "unit", "b", WORKSPACE, "4", str(testrun.DEFAULT_TIMEOUT), digest, "[]")
 
     async def body(vms: WorkVms) -> tuple[str, str]:
         runs = runs_for(vms)
@@ -1030,6 +1047,38 @@ def test_a_session_end_and_a_closed_task_cancel_their_runs(world: World) -> None
     assert (first["state"], first["reason"]) == ("cancelled", "cancelled")
     assert (second["state"], second["reason"]) == ("cancelled", "cancelled")
     assert sorted(row["delete_reason"] for row in vm_rows(world)) == ["session_ended", "task_closed"]
+
+
+def test_the_run_of_a_session_the_runner_failed_is_cancelled_by_the_pass(world: World) -> None:
+    """A session the runner itself fails writes no guest record, so the observer cancels nothing: the pass does, and
+    the run VM is released. The run of a session that has not ended goes on."""
+    world.scripts["forever"] = (b"", "running", None)
+
+    def state(value: str) -> None:
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, 0, %s) ON CONFLICT (id) DO UPDATE SET state = excluded.state",
+                (SESSION, TASK, ORG, WG, value, START),
+            )
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], int, list[str], dict[str, Any]]:
+        runs = runs_for(vms)
+        none = await runs.ended_pass()  # no run: nothing asked
+        task = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "forever"})))
+        while not runs.active:
+            await asyncio.sleep(0)
+        state("suspended")
+        kept = await runs.ended_pass()
+        state("failed")
+        cancelled = await runs.ended_pass()
+        again = await runs.ended_pass()  # asked once
+        return none, kept, len(cancelled), again, await task
+
+    none, kept, cancelled, again, result = world.run(body)
+    assert (none, kept, cancelled, again) == ([], [], 1, [])
+    assert result["state"] == "cancelled"
+    assert [(row["state"], row["delete_reason"]) for row in vm_rows(world)] == [("deleted", "session_ended")]
 
 
 def test_after_a_restart_a_running_run_ends_error(world: World) -> None:

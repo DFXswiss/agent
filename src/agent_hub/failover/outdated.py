@@ -109,7 +109,8 @@ def devices(
     connection: Connection, now: datetime, online_seconds: int, *, lock: bool = False, moving: bool = False
 ) -> dict[str, failed.Failed]:
     """The online active devices whose runner is below the minimum runner version, by ID (as a failed device of the
-    device-failure sweep, `offline_since` the hub's time); `lock` holds their rows `FOR UPDATE SKIP LOCKED`, so a
+    device-failure sweep, `offline_since` the hub's time); `lock` holds their rows `FOR NO KEY UPDATE SKIP LOCKED`
+    (`failed.failed_devices`: never `FOR UPDATE`, which a foreign key's share blocks), so a
     device that is connecting - its runner may just have been updated - is not taken in this transaction. Only a
     connection whose version the live channel of this release judged counts (`device_presence.runner_reported`): a
     presence row from before the migration names a version nobody reported yet, so its sessions are not ended for it.
@@ -121,7 +122,7 @@ def devices(
         "SELECT d.id, d.kind, d.owner_org FROM hub.device d JOIN hub.device_presence p ON p.device_id = d.id"
         " WHERE d.state = 'active' AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s AND p.runner_reported"
         f" AND NOT {runner_version.meets_sql('d')}{grace}"
-        + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
+        + (" ORDER BY d.id FOR NO KEY UPDATE OF d SKIP LOCKED" if lock else ""),
         (load.online_after(now, online_seconds), *((now - GRACE,) if moving else ())),
     ).fetchall()
     return {
@@ -133,10 +134,12 @@ NOTICES = (
     f"SELECT DISTINCT h.task_id FROM {HOSTED_ROWS} h WHERE h.task_id = ANY(%s::uuid[]) AND (EXISTS"
     " (SELECT 1 FROM hub.monitor_notice n WHERE n.owner_id = h.user_id AND n.delivered_at IS NULL)"
     " OR EXISTS (SELECT 1 FROM hub.monitor_message m WHERE m.owner_id = h.user_id AND m.channel = 'orchestrator'"
-    " AND m.outcome IS NULL))"
+    " AND m.outcome IS NULL)"
+    " OR EXISTS (SELECT 1 FROM hub.orchestrator_passes p WHERE p.user_id = h.user_id AND p.pass_id IS NOT NULL))"
 )
-"""The tasks of hosted orchestrators whose owner has a notice not yet delivered or an open orchestrator message of
-ADR-1495 (`monitor_work`; the indexes `monitor_notice_open` and `monitor_message_orchestrator_open`)."""
+"""The tasks of hosted orchestrators whose owner has a notice not yet delivered, an open orchestrator message of
+ADR-1495 or an open pass (`monitor_work`; the indexes `monitor_notice_open` and `monitor_message_orchestrator_open`,
+the primary key of `hub.orchestrator_passes`)."""
 
 
 def monitor_work(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> set[UUID]:

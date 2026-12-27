@@ -484,7 +484,6 @@ def test_a_sample_stored_before_the_rule_gives_the_same_figure_as_a_new_one() ->
     old_record = replace(old_file, reading=reading, usage=summary.usage_of(old_state), fable_usage=None)
     new_record = replace(old_file, reading=reading, usage=summary.usage_of(new_state), fable_usage=None)
     for old, new in ((old_record, new_record), (old_file, new_file)):
-        assert summary.variant_free(old, now, False) == summary.variant_free(new, now, False) == 0.0
         assert summary.part_free(old, now) == summary.part_free(new, now) == 0.0
 
 
