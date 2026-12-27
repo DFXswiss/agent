@@ -1194,6 +1194,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the state of an organization's kept sums and the times and number of their checks, written by the job"
             " costs.days and a restore; a difference is also in the hub's log (ADR-1010 section 4a)",
         ),
+        "operation_count": (
+            "3c",
+            "the folded number of operations per workgroup, UTC hour and day, type, state and error code, summed from"
+            " operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
+            " hub.operation (20261226160742_operation_counts)",
+        ),
+        "operation_count_delta": (
+            "3c",
+            "the changes of the operations' numbers the triggers of hub.operation insert, deleted when the job"
+            " analysis.operation_counts folds them into operation_count; every operation is in hub.operation",
+        ),
         "fleet_answer": (
             "3c",
             "one row, the newest answer of GET /v1/platform/fleet the hub built, replaced by the next build"

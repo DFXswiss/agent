@@ -1102,6 +1102,15 @@ EXCLUDED: Mapping[str, str] = {
         "the state of the kept sums of each organization (ADR-1010 section 4a): a restore of its hour rows enters it as"
         " building"
     ),
+    "operation_count": (
+        "the folded number of operations per workgroup, hour and day, type, state and error code (migration"
+        " 20261226160742_operation_counts), derived from hub.operation: a restore inserts the operations, and the"
+        " triggers count them again"
+    ),
+    "operation_count_delta": (
+        "the operations' changes not folded yet (migration 20261226160742_operation_counts), derived from"
+        " hub.operation: a restore inserts the operations, and the triggers count them again as delta rows"
+    ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
         " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"
