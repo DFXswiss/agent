@@ -108,7 +108,7 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
      The gaps from before the ledger kept the repository name none, and nothing stored at their time shows their owner; which hooks the hub held then shows who signed, not whose repository it was.
      They therefore count for every repository, and a pull request opened before the last of them is asked at GitHub, as before.
      This ends by itself: a gap counts only for a pull request opened before it, for workflow runs and checks at most three days after it;
-   - left out is a push refused for its size (`413`, `size`) once the reader made it good: it counts only until a reconciliation of the reader that began at least 65 seconds after it is complete.
+   - left out is a push refused for its size (`413`, `size`) once the reader made it good: it counts only until a reconciliation of the reader that began more than 65 seconds after it is complete.
      No fact of this list comes from a push: a new head of a pull request has a delivery of its own.
      The reconciliation reads the listed branches at GitHub, and a tip the newest delivered push does not name is not proven (point 4).
      Every other event refused for its size counts for good;

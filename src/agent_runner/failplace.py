@@ -14,7 +14,7 @@ from __future__ import annotations
 import errno
 import sysconfig
 import traceback
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextvars import ContextVar
 from pathlib import PurePath
 
@@ -114,6 +114,25 @@ def note(error: BaseException) -> str:
     if caught is not None:
         caught.append(cause)
     return cause
+
+
+async def noted(work: Awaitable[object]) -> list[str]:
+    """Await work a pass started in a task of its own and does not wait for; the failures it caught itself (`note`),
+    which the pass that started it can no longer hear of: a later one reports them (`again`)."""
+    caught: list[str] = []
+    token = _CAUGHT.set(caught)
+    try:
+        await work
+    finally:
+        _CAUGHT.reset(token)
+    return caught
+
+
+def again(causes: Iterable[str]) -> None:
+    """Count failures of work beside the passes (`noted`) for the alarm of the running pass."""
+    caught = _CAUGHT.get()
+    if caught is not None:
+        caught.extend(causes)
 
 
 async def guarded(
