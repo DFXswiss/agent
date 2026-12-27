@@ -1,9 +1,9 @@
 // The start page of net free (06-web.md section 4.0, ADR-1189) against the real hub, on the desktop and both phones:
 // with the switch `start_net_free` on (set by the spec, `startNetFree` of the fixtures), a new user finds Home in the
 // form of the DFX Work prototype without the composer - the organization card with its five task states (the page's
-// one summary), "Model availability" with the empty text of "My subscriptions", "Waiting for you", "My tasks" and the
+// one summary), "Model availability" with the empty text of "My subscriptions" and the token use per hour alone, "Waiting for you", "My tasks" and the
 // quiet link "Situations" to the sub-page of the situations - and nothing of the situation view, without an
-// accessibility finding. With the switch off the start page is Home with its composer. The figure and the trend of a
+// accessibility finding. With the switch off the start page is Home with its composer. The figure and the charts of a
 // measured subscription are in `e2e/devices/start-net-free.spec.ts` (the device double logs it in and measures it).
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
@@ -26,6 +26,10 @@ test.describe('with the switch on', () => {
     // the page's one summary: the five task states of the organization card
     await expect(page.getByTestId('home.org-card.tiles').getByRole('button')).toHaveCount(5);
     await expect(page.getByTestId('home.availability.empty')).toContainText('No subscription yet.');
+    // no course of net free without a subscription; the token use per hour with a range switch of its own
+    await expect(page.getByTestId('subscriptions.history')).toHaveCount(0);
+    await expect(page.getByTestId('home.availability.charts').getByTestId('subscriptions.hours')).toBeVisible();
+    await expect(page.getByTestId('subscriptions.hours.range.24h')).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('home.card.waiting')).toBeVisible();
     await expect(page.getByTestId('home.card.mine')).toBeVisible();
     // nothing of the situation view: no situation tiles, no composer, no list of a situation
