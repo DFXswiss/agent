@@ -34,7 +34,7 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 ## Clients
 
 - The web and the agent tool ask again after 0.1 s, then with longer pauses of at most 0.5 s.
-  They stop a minute after their first request, however long the answers take: the web shows the error it shows for an unreadable answer, the tool ends with `hub_refused` (`hours_waiting`).
+  They send no request later than a minute after their first one, however long the answers take, and then stop: the web shows the error it shows for an unreadable answer, the tool ends with `hub_refused` (`hours_waiting`).
 
 ## Fixtures
 

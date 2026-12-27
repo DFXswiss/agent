@@ -323,8 +323,8 @@ def left_unchanged(connection: psycopg.Connection[Any]) -> None:
 
 @contextmanager
 def single(pool: ConnectionPool[psycopg.Connection[Any]]) -> Iterator[psycopg.Connection[Any]]:
-    """A pooled connection in autocommit, for statements that are each a transaction of their own, need no common
-    snapshot and change no setting of the session (`left_unchanged`); handed back as it was lent."""
+    """A pooled connection in autocommit, for one statement that is its own transaction and changes no setting of the
+    session (`left_unchanged`); handed back as it was lent."""
     with pool.connection() as connection:
         connection.autocommit = True
         try:
