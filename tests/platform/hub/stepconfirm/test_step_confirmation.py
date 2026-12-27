@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -28,7 +29,7 @@ from agent_hub.agents import scope
 from agent_hub.agents.routes import AgentConfirm
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
-from agent_hub.orgs import appoint
+from agent_hub.orgs import appoint, logs
 from agent_hub.orgs import routes as org_routes
 from agent_hub.stepconfirm import gate
 from agent_hub.vault.routes import VmBody
@@ -375,6 +376,60 @@ def test_with_the_switch_off_the_gate_is_as_before(checkpoints: Checkpoints) -> 
     gone = owner.browser.get("/v1/me/step-confirmations", extensions=NO_CONTRACT)
     assert gone.status_code == 404
     assert rows(hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+
+
+def test_no_confirmation_is_spent_while_a_log_of_the_person_is_left_to_verify(checkpoints: Checkpoints) -> None:
+    """The start of the hub left the membership logs out: the step is refused for now before its confirmation is
+    consumed, and the same request passes once they are verified."""
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = local_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    ident = required(agent.delete(path))
+    assert owner.confirm(ident).status_code == 200
+    logs.ORG_LOGS.clear()
+    logs.LATER.begin(hub.pool, hub.config.platform_root_key)
+    try:
+        refused = agent.delete(path)
+        assert (refused.status_code, refused.headers["retry-after"]) == (503, "1")
+        assert rows(hub, "SELECT used_at FROM hub.step_confirmation WHERE id = %s", UUID(ident)) == [(None,)]
+        deadline = time.monotonic() + 10
+        while (admitted := agent.delete(path)).status_code == 503:
+            assert time.monotonic() < deadline
+            time.sleep(0.005)
+        assert admitted.status_code == 200, admitted.text
+    finally:
+        logs.LATER.stop()
+
+
+def test_a_log_that_cannot_be_read_does_not_hold_a_step_up_for_good(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step that needs no log passes although the platform log does not verify: it is refused for now only until
+    `LATER_TRIES` attempts failed."""
+
+    def damaged(*_args: object) -> None:
+        raise logs.StoredLogInvalid("the stored platform log does not verify")
+
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = local_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    logs.ORG_LOGS.clear()
+    monkeypatch.setattr(logs, "platform_state", damaged)
+    logs.LATER.begin(hub.pool, hub.config.platform_root_key)
+    try:
+        deadline = time.monotonic() + 10
+        refused = 0
+        while (answer := agent.delete(path)).status_code == 503:
+            refused += 1
+            assert time.monotonic() < deadline
+            time.sleep(0.005)
+        assert refused >= logs.LATER_TRIES
+        assert owner.confirm(required(answer)).status_code == 200
+        assert agent.delete(path).status_code == 200
+    finally:
+        logs.LATER.stop()
 
 
 TRUST = {"expected_seq": 0, "entries": [{"body": {"type": "trust"}}], "wraps": [], "events": []}

@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.db.kept import Read
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.features import PLACED_TEST_RUNS
 from agent_hub.runplace import store
@@ -34,4 +35,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {"run_placements": OMIT if orders is None else orders}
 
 
-SECTION = Section(fields=("run_placements",), provide=provide)
+def lists(request: StateRequest) -> tuple[Read, ...]:
+    """The read of the field, while the hub gives it."""
+    return (store.orders_read(request.device_id),) if request.config.features.enabled(PLACED_TEST_RUNS) else ()
+
+
+SECTION = Section(fields=("run_placements",), provide=provide, lists=lists)

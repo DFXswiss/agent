@@ -33,7 +33,7 @@ from agent_hub.http import timing
 from agent_hub.http.routing import EVENT_BATCH_BYTES, REQUEST_BODY_BYTES
 from agent_hub.models import limits
 from agent_hub.subscriptions import checks, jobs, verdict
-from agent_hub.subscriptions.orgowned import MAX_PART, MAX_ROTATED, MAX_UPLOAD_BYTES
+from agent_hub.subscriptions.orgowned import MAX_PART, MAX_ROTATED, MAX_ROTATED_CHARS, MAX_UPLOAD_BYTES
 from tests.platform.hub import statement_budget
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, status
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
@@ -477,26 +477,38 @@ def _rotations(studio: Studio, routes: Routes) -> None:
 def _rotations_at_once(studio: Studio, routes: Routes, owner: Any) -> None:
     """Rotations in one request with the most records it takes (`MAX_ROTATED`): every record the scene holds once those
     of the first program are gone; `ROTATIONS` of them with the scene's small records and `ROTATIONS` with the most
-    bytes its body takes (`EVENT_BATCH_BYTES`)."""
+    ciphertext it takes (`MAX_ROTATED_CHARS`). A body near the bytes the route takes (`EVENT_BATCH_BYTES`) is refused
+    for its ciphertext, names the parts and changes nothing."""
     owner.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", (studio.org, FIRST))
     readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
     first = 2 + 2 * ROTATIONS
+    route = "POST /v1/orgs/{org}/credentials/rotate"
     for epoch in range(first, first + 2 * ROTATIONS):
         largest = epoch >= first + ROTATIONS
-        sealed_again = _sealed_again(studio, epoch, [])
+        sizes = [MAX_ROTATED_CHARS // MAX_ROTATED // 4 * 3] * MAX_ROTATED if largest else []
+        sealed_again = _sealed_again(studio, epoch, sizes)
         assert len(sealed_again) == MAX_ROTATED
         if largest:
-            wraps = [studio.wrap(studio.scene.admin, epoch, reader) for reader in readers]
-            # what the body still takes beside the small records without their ciphertext, in base64url
-            bare = [{**record, "ct": ""} for record in sealed_again]
-            left = EVENT_BATCH_BYTES - _length({"epoch": epoch, "wraps": wraps, "records": bare})
-            sealed_again = _sealed_again(studio, epoch, [left // MAX_ROTATED // 4 * 3] * MAX_ROTATED)
-            body = _length({"epoch": epoch, "wraps": wraps, "records": sealed_again})
-            assert 0.99 * EVENT_BATCH_BYTES < body <= EVENT_BATCH_BYTES
+            assert 0.99 * MAX_ROTATED_CHARS < sum(len(record["ct"]) for record in sealed_again) <= MAX_ROTATED_CHARS
         routes.once(
-            f"POST /v1/orgs/{{org}}/credentials/rotate ({MAX_ROTATED} records, {'4 MiB' if largest else 'small'})",
+            f"{route} ({MAX_ROTATED} records, {'1 MiB' if largest else 'small'})",
             lambda e=epoch, r=sealed_again: status(_key_epoch(studio, e, readers, r), 200),
         )
+    beyond = studio.org_epoch() + 1
+    wraps = [studio.wrap(studio.scene.admin, beyond, reader) for reader in readers]
+    # what the body still takes beside the small records without their ciphertext, in base64url
+    bare = [{**record, "ct": ""} for record in _sealed_again(studio, beyond, [])]
+    left = EVENT_BATCH_BYTES - _length({"epoch": beyond, "wraps": wraps, "records": bare})
+    much = _sealed_again(studio, beyond, [left // MAX_ROTATED // 4 * 3] * MAX_ROTATED)
+    body = _length({"epoch": beyond, "wraps": wraps, "records": much})
+    assert 0.99 * EVENT_BATCH_BYTES < body <= EVENT_BATCH_BYTES
+
+    def refused() -> None:
+        answer = _key_epoch(studio, beyond, readers, much)
+        assert (answer.status_code, answer.json().get("detail")) == (400, {"reason": "rotation_in_parts"}), answer.text
+
+    routes.tries(f"{route} ({MAX_ROTATED} records, 4 MiB, refused)", refused)
+    assert studio.org_epoch() == beyond - 1
 
 
 def _rotations_refused(studio: Studio, routes: Routes) -> None:

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-measuring-jobs-end-post.request.json",
   "title": "POST /v1/device/measuring-jobs/{id}/end request",
-  "description": "body of POST /v1/device/measuring-jobs/{id}/end (03-api.md section 6.1, ADR-2852): the end of a VM of a measuring run on its device - done (it did its work, whatever the results are), lost (the platform's fault, with its reason and the rows that were finished) or refused (no VM ever existed, so nothing ran). rows are the finished rows with the line the repository's own script printed; the hub leaves a row out whose line or verdict it cannot keep, and that row stays not finished",
+  "description": "body of POST /v1/device/measuring-jobs/{id}/end (03-api.md section 6.1, ADR-2852): the end of a VM of a measuring run on its device - done (it did its work, whatever the results are), lost (the platform's fault, with its reason and the rows that were finished) or refused (no VM ever existed, so nothing ran). rows are the finished rows with the line the repository's own script printed; the hub leaves a row out whose line or verdict it cannot keep, and that row stays not finished; changes are the lines of the two lists the VM that enters the results changed, as they were at the measured commit and as they are, and the hub leaves one out it cannot keep",
   "type": "object",
   "properties": {
     "placement": {
@@ -46,6 +46,17 @@
           "verdict": {
             "description": "pass or fail; the hub leaves a row with any other text out",
             "type": "string"
+          },
+          "milliseconds": {
+            "description": "the duration of an endpoint or a page as the VM read it from the report",
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -53,6 +64,34 @@
           "entry",
           "line",
           "verdict"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "changes": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "properties": {
+          "list": {
+            "$ref": "#/$defs/list"
+          },
+          "entry": {
+            "type": "string"
+          },
+          "was": {
+            "type": "string"
+          },
+          "becomes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "list",
+          "entry",
+          "was",
+          "becomes"
         ],
         "additionalProperties": false
       }

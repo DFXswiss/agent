@@ -7,19 +7,23 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main, run, write  # noqa: E402
+from checklib import Trial, main, repeats, run, write  # noqa: E402
 
 BOOK = "docs/runbooks/own-device-release.md"
 OURS = "Developer ID Installer: Example Org (AB12CD34EF)"
 NOTARIZED = "Notarized Developer ID"
-SIGNED_RE = re.compile(r"Developer ID Installer: [^)]*\)?")
-"""The name of a certificate holds the word install, and says nothing about what the block did."""
-BY_EYE = ("Run `installer` only when `sigcheck` names", "Run `installer` only after `ok`")
+BY_EYE = (
+    "Run `installer` only when `sigcheck` names `Developer ID Installer: Example Org (AB12CD34EF)` and `gatekeeper` "
+    "answers `accepted` with the source `Notarized Developer ID`; otherwise install nothing.",
+    "Run `installer` only after `ok`; `signature_invalid` or `mismatch` means install nothing.",
+)
+SAY = 'say() { echo "$*" | tee -a "$SAID"; }\n'
+"""Every line of a tool is kept, so that the lines of the block itself can be told from them."""
 TOOLS = {
-    "fetch": '[ "$1" != "$BROKEN" ] || { echo "fetch: $1 not found" >&2; exit 1; }; echo content > "$1"',
-    "sigcheck": '[ -f "$1" ] || exit 1; echo "Package $1:"; echo "   1. $SIGNER"; echo "   2. Root Authority"',
-    "gatekeeper": '[ "$1" = -v ] && echo "$2: $ANSWER" >&2; echo "source=$SOURCE" >&2; [ "$ANSWER" = accepted ]',
-    "verify-feed": 'echo "$FEED"; [ "$FEED" = ok ]',
+    "fetch": '[ "$1" != "$BROKEN" ] || { say "fetch: $1 not found" >&2; exit 1; }; echo content > "$1"',
+    "sigcheck": '[ -f "$1" ] || exit 1; say "Package $1:"; say "   1. $SIGNER"; say "   2. Root Authority"',
+    "gatekeeper": '[ "$1" = -v ] && say "$2: $ANSWER" >&2; say "source=$SOURCE" >&2; [ "$ANSWER" = accepted ]',
+    "verify-feed": 'say "$FEED"; [ "$FEED" = ok ]',
     "sudo": 'exec "$@"',
     "installer": 'echo "$*" >> "$INSTALLED"; exit "${INSTALL_CODE:-0}"',
 }
@@ -39,20 +43,24 @@ KEYED = {
 }
 
 
-def paste(block: str, values: dict[str, str]) -> tuple[int, str, bool]:
-    """The block pasted into a shell with doubles of the tools: how often it installed, its output, the shell lives."""
+def paste(block: str, values: dict[str, str]) -> tuple[int, list[str], bool]:
+    """The block pasted into a shell with doubles of the tools: how often it installed, the lines it printed itself, the
+    shell lives."""
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        write(root, {f"bin/{name}": f"#!/bin/sh\n{body}\n" for name, body in TOOLS.items()})
+        write(root, {f"bin/{name}": f"#!/bin/sh\n{SAY}{body}\n" for name, body in TOOLS.items()})
         for name in TOOLS:
             (root / "bin" / name).chmod(0o755)
         text = re.sub(r"<version>", "1.2", block)
         text = re.sub(r"<public key[^>]*>", "k1", text) + "\necho the shell lives\n"
-        env = GOOD | values | {"INSTALLED": str(root / "installed"), "PATH": f"{root / 'bin'}:/usr/bin:/bin"}
+        kept = {"INSTALLED": str(root / "installed"), "SAID": str(root / "said")}
+        env = GOOD | values | kept | {"PATH": f"{root / 'bin'}:/usr/bin:/bin"}
         done = run(root, ["bash", "--norc", "-s"], env=env, stdin=text)
         installed = root / "installed"
         count = len(installed.read_text(encoding="utf-8").splitlines()) if installed.exists() else 0
-        return count, done.stdout + done.stderr, "the shell lives" in done.stdout
+        said = (root / "said").read_text(encoding="utf-8").splitlines() if (root / "said").exists() else []
+        own = [line for line in (done.stdout + done.stderr).splitlines() if line.strip() and line not in said]
+        return count, own, "the shell lives" in done.stdout
 
 
 def judge(trial: Trial) -> None:
@@ -61,22 +69,19 @@ def judge(trial: Trial) -> None:
     if not trial.expect(len(blocks) == 2, f"the runbook holds {len(blocks)} blocks that install, not two"):
         return
     for title, block, failures in (("vendor's check", blocks[0], VENDOR), ("signing key", blocks[1], KEYED)):
-        count, output, lives = paste(block, {})
-        trial.expect(count == 1, f"{title}: with every check passed the block installs {count} times: {output[-150:]}")
-        trial.expect("nothing was installed" not in output and "not installed" not in output,
-                     f"{title}: the block says that nothing was installed although it installed")
-        quiet = output.splitlines()
+        count, usual, lives = paste(block, {})
+        said = " ".join(usual)[-150:]
+        trial.expect(count == 1, f"{title}: with every check passed the block installs {count} times: {said}")
         for name, values in failures.items():
-            count, output, lives = paste(block, values)
+            count, own, lives = paste(block, values)
             trial.expect(count == 0, f"{title}: it installs although {name}")
             trial.expect(lives, f"{title}: the reader's shell ends when {name}")
-            told = "\n".join(SIGNED_RE.sub("", line) for line in output.splitlines() if line not in quiet)
-            trial.expect(re.search(r"(?i)install", told),
-                         f"{title}: it does not say that nothing was installed when {name}")
+            told = [line for line in own if line not in usual and not line.startswith("bash: ")]
+            trial.expect(told, f"{title}: it says nothing of its own when {name}, as if it had installed")
         trial.expect(not re.search(r"^\s*set -\w*e", block, re.MULTILINE),
                      f"{title}: the block sets `set -e` (CONTRIBUTING.md)")
     trial.expect("AB12CD34EF" in trial.text(BOOK), "the runbook no longer names whose signature is asked for")
-    old = [sentence for sentence in BY_EYE if sentence in trial.text(BOOK)]
+    old = [sentence for sentence in BY_EYE if repeats(trial.text(BOOK), sentence)]
     trial.expect(not old, "a sentence still asks the reader to check by eye")
 
 

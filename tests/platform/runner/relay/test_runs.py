@@ -6,6 +6,7 @@ outbox - against the real store and a provider double on loopback."""
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import socket
 import threading
@@ -24,7 +25,7 @@ from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.relay import book as books
-from agent_runner.relay import families, grants, loop, runs
+from agent_runner.relay import families, grants, loop, runs, server
 
 from .test_loop import EXECUTOR, KEY, NOW, ORG, OWNER, RELAY, SESSION, SMALL_ORDER, Resolver, Store, desired, entry
 from .test_loop import Hub as SessionHub
@@ -233,7 +234,7 @@ def test_a_run_gets_one_grant_beside_the_untouched_grant_of_its_session(store_ds
         # listed again it gets no second grant
         await made.relay.run_pass(state)
         assert len(made.hub.posted) == 1
-        assert await rows(store_dsn) == [(PLACEMENT, 0, True)]
+        assert await rows(store_dsn) == [(PLACEMENT, 100, True)]
         text = "\n".join(made.lines) + json.dumps([dict(entry) for entry in made.hub.posted])
         assert token_of(item) not in text
 
@@ -265,10 +266,10 @@ def test_a_grant_ends_with_its_age_and_with_another_key(store_dsn: str) -> None:
         await made.relay.run_pass(listing(run_entry(), run_entry(OTHER)))
         made.now[0] = NOW + runs.LIFETIME - timedelta(seconds=1)
         await made.relay.run_pass(listing(run_entry(), run_entry(OTHER, key=KEY)))
-        assert await rows(store_dsn) == [(PLACEMENT, 0, False), (OTHER, 0, True)]
+        assert await rows(store_dsn) == [(PLACEMENT, 100, False), (OTHER, 100, True)]
         made.now[0] = NOW + runs.LIFETIME
         await made.relay.run_pass(listing(run_entry()))
-        assert await rows(store_dsn) == [(PLACEMENT, 0, True), (OTHER, 0, True)]
+        assert await rows(store_dsn) == [(PLACEMENT, 100, True), (OTHER, 100, True)]
         assert made.relay.book.sessions() == []
 
     asyncio.run(main())
@@ -284,7 +285,8 @@ def test_a_grant_the_hub_did_not_answer_is_posted_again_and_a_refused_one_ends(s
         made.hub.away, made.hub.refuse = False, True
         await made.relay.run_pass(listing(run_entry()))
         assert len(made.hub.posted) == 1
-        assert await rows(store_dsn) == [(PLACEMENT, 0, True)]
+        # reserved in the first pass: the hub may have stored the grant without an answer, so it was served already
+        assert await rows(store_dsn) == [(PLACEMENT, 100, True)]
         assert made.relay.book.sessions() == []
         made.hub.answer = "x"  # no answer in form stores nothing
         await made.relay.run_pass(listing(run_entry(OTHER)))
@@ -334,6 +336,129 @@ def test_a_failure_of_the_runs_holds_no_session_back(store_dsn: str, monkeypatch
         await made.relay.run_pass(listing(run_entry(), sessions=(entry(),)))
         assert sorted(made.relay.book.sessions()) == [SESSION, runs.KEY + PLACEMENT]
         assert "relay.runs_failed error=RuntimeError" in made.lines
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("failing", ["runs", "sessions"])
+def test_a_failed_pass_keeps_nothing_the_hub_withdrew(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """Whatever fails, a run that is no longer listed or has another key is refused at once, one whose access changed
+    is served nothing until the new access is resolved, and the others go on as the last pass left them."""
+    made = scene(store_dsn)
+    same, changed, rekeyed, gone = (PLACEMENT[:-2] + str(number) for number in (11, 12, 13, 14))
+
+    async def main() -> None:
+        await made.relay.run_pass(
+            listing(*(run_entry(each) for each in (same, changed, rekeyed, gone)), sessions=(entry(),))
+        )
+        [body] = made.hub.posted
+        tokens = {item["placement_id"]: b64u_decode(token_of(item)) for item in body["items"]}
+        before = made.relay.book.find(tokens[same])
+
+        async def broken(*_args: Any) -> Any:
+            raise RuntimeError("store")
+
+        if failing == "runs":
+            monkeypatch.setattr(made.placed, "run_pass", broken)
+        else:
+            monkeypatch.setattr(grants, "load", broken)
+        later = listing(
+            run_entry(same, access=access_order(seq=2)),
+            run_entry(changed, access=access_order(seq=2, kind="platform")),
+            run_entry(rekeyed, key=KEY),
+            sessions=(entry(),),
+        )
+        for _ in range(2):  # a second failure changes nothing more
+            if failing == "runs":
+                await made.relay.run_pass(later)
+            else:
+                with pytest.raises(RuntimeError):
+                    await made.relay.run_pass(later)
+            assert made.relay.book.find(tokens[same]) is before
+            paused = made.relay.book.find(tokens[changed])
+            assert isinstance(paused, books.Served)
+            assert (paused.secret, paused.injection, paused.upstream) == (None, None, None)
+            assert paused.refusal == books.NO_ACCESS
+            for each in (rekeyed, gone):
+                assert made.relay.book.find(tokens[each]) == books.GRANT_UNKNOWN
+            assert SESSION in made.relay.book.sessions()
+        monkeypatch.undo()
+        await made.relay.run_pass(later)
+        served_again = made.relay.book.find(tokens[changed])
+        assert isinstance(served_again, books.Served)
+        assert (served_again.kind, served_again.run_access) == ("platform", runs.Access("platform", "platform"))
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("failing", ["runs", "sessions", "restart"])
+def test_a_run_listed_again_after_a_failed_pass_gets_nothing_back(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """The pass that saw the run gone could not end its grant in the store; the next list names the run again. Also
+    when that failed pass was the first one of a restarted executor, which knows the grant from the store only."""
+    made = scene(store_dsn)
+
+    async def main() -> None:
+        await made.relay.run_pass(listing(run_entry(), run_entry(OTHER)))
+        [body] = made.hub.posted
+        tokens = {item["placement_id"]: b64u_decode(token_of(item)) for item in body["items"]}
+        found = made
+        if failing == "restart":
+            await made.relay.close()
+            found = scene(store_dsn)
+
+        async def broken(*_args: Any) -> Any:
+            raise RuntimeError("store")
+
+        monkeypatch.setattr(runs, "WITHDRAW", "UPDATE runner.none SET ended_at = %s, a = %s, b = %s", raising=False)
+        if failing == "runs":
+            monkeypatch.setattr(found.placed, "_settle", broken)
+            await found.relay.run_pass(listing(run_entry(OTHER)))
+        else:
+            monkeypatch.setattr(grants, "load", broken)
+            with pytest.raises(RuntimeError):
+                await found.relay.run_pass(listing(run_entry(OTHER)))
+        assert any("run_withdrawal_unwritten" in line for line in found.lines)
+        monkeypatch.undo()
+        for _ in range(2):
+            await found.relay.run_pass(listing(run_entry(), run_entry(OTHER)))
+            assert found.relay.book.find(tokens[PLACEMENT]) == books.GRANT_UNKNOWN
+            assert isinstance(found.relay.book.find(tokens[OTHER]), books.Served)
+        assert [(row[0], row[2]) for row in await rows(store_dsn)] == [(PLACEMENT, True), (OTHER, False)]
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("again", [run_entry(), run_entry(key=KEY)], ids=["gone", "another-key"])
+def test_a_withdrawal_holds_over_a_restart_before_a_settled_pass(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, again: dict[str, Any]
+) -> None:
+    """The pass that saw the withdrawal failed at its first step and the executor crashed; the next one knows only the
+    store, and the hub lists the run again as it was."""
+    made = scene(store_dsn)
+    rekeyed = again["run_key"] == KEY
+
+    async def main() -> None:
+        await made.relay.run_pass(listing(run_entry(), run_entry(OTHER)))
+        [body] = made.hub.posted
+        tokens = {item["placement_id"]: b64u_decode(token_of(item)) for item in body["items"]}
+
+        async def broken(*_args: Any) -> Any:
+            raise RuntimeError("store")
+
+        monkeypatch.setattr(grants, "load", broken)
+        with pytest.raises(RuntimeError):
+            await made.relay.run_pass(listing(run_entry(OTHER), *([again] if rekeyed else [])))
+        monkeypatch.undo()
+        after = scene(store_dsn)
+        await after.relay.run_pass(listing(run_entry(), run_entry(OTHER)))
+        assert after.relay.book.find(tokens[PLACEMENT]) == books.GRANT_UNKNOWN
+        assert isinstance(after.relay.book.find(tokens[OTHER]), books.Served)
+        assert after.hub.posted == []
+        assert [(row[0], row[2]) for row in await rows(store_dsn)] == [(PLACEMENT, True), (OTHER, False)]
 
     asyncio.run(main())
 
@@ -388,7 +513,7 @@ def test_the_usage_goes_out_once_with_the_count_and_waits_when_it_cannot(
 
         made.placed.enqueue = broken
         await made.relay.flush()
-        assert (made.used(), await rows(store_dsn)) == ([], [(PLACEMENT, 0, False)])
+        assert made.used() == []
         assert any("run_usage_unwritten" in line for line in made.lines)
 
         async def cancelled(*_args: Any) -> None:
@@ -418,12 +543,91 @@ def test_the_usage_goes_out_once_with_the_count_and_waits_when_it_cannot(
             "at": grants.time_text(NOW),
         }
         assert (paid["cost_basis"], paid["delta"]["cost_micro_usd"]) == ("provider", 500_000)
+        # an executor that stopped in order counts on from there and refuses once the limit is reached
+        assert await rows(store_dsn) == [(PLACEMENT, 100, False)]
+        await made.relay.close()
         assert await rows(store_dsn) == [(PLACEMENT, 30, False)]
-        # a restarted executor counts on from there and refuses once the limit is reached
         again = scene(store_dsn)
         await again.relay.run_pass(listing(run_entry(model={"models": [MODEL], "max_tokens": 30})))
         assert again.placed.meters[PLACEMENT].begin(MODEL, NOW) == runs.USED_UP
         assert again.hub.posted == []
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("stop", ["crash", "under way", "in order"])
+def test_a_restart_charges_what_is_not_known(store_dsn: str, stop: str) -> None:
+    """A request that was sent and never finished is known to nobody after a restart: the limit is used up. Only an
+    executor that stopped in order, without a request under way, leaves the real count."""
+    made = scene(store_dsn)
+
+    async def main() -> None:
+        await made.relay.run_pass(listing(run_entry()))
+        before = made.placed.meters[PLACEMENT]
+        assert before.begin(MODEL, NOW) is None
+        before.finish(MODEL, ACCESS, usage())
+        if stop != "in order":
+            assert before.begin(MODEL, NOW) is None
+        if stop != "crash":
+            await made.relay.close()
+            assert before.begin(MODEL, NOW) == runs.BUSY  # a request that comes while it stops may try again
+            assert [body["delta"]["output_tokens"] for body in made.used()] == [10]
+        again = scene(store_dsn)
+        await again.relay.run_pass(listing(run_entry()))
+        after = again.placed.meters[PLACEMENT]
+        expected = (10, None) if stop == "in order" else (100, runs.USED_UP)
+        assert (after.used, after.begin(MODEL, NOW)) == expected
+        assert await rows(store_dsn) == [(PLACEMENT, 100, False)]  # reserved again
+
+    asyncio.run(main())
+
+
+def test_a_pass_that_fails_after_the_reservation_does_not_read_it_as_usage(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = scene(store_dsn)
+
+    async def main() -> None:
+        async def broken(*_args: Any) -> Any:
+            raise RuntimeError("record")
+
+        monkeypatch.setattr(made.relay.resolver, "secret", broken)
+        await made.relay.run_pass(listing(run_entry()))
+        assert made.relay.book.sessions() == []
+        assert await rows(store_dsn) == [(PLACEMENT, 100, False)]
+        monkeypatch.undo()
+        await made.relay.run_pass(listing(run_entry()))
+        assert made.relay.book.sessions() == [runs.KEY + PLACEMENT]
+        assert (made.placed.meters[PLACEMENT].used, made.placed.meters[PLACEMENT].begin(MODEL, NOW)) == (0, None)
+
+    asyncio.run(main())
+
+
+def test_nothing_is_served_before_its_limit_is_reserved(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    made = scene(store_dsn)
+
+    async def main() -> None:
+        monkeypatch.setattr(runs, "RESERVE", "UPDATE runner.none SET used_tokens = %s WHERE grant_id = %s")
+        await made.relay.run_pass(listing(run_entry()))
+        assert (made.relay.book.sessions(), made.placed.meters) == ([], {})
+        monkeypatch.undo()
+        await made.relay.run_pass(listing(run_entry()))
+        assert made.relay.book.sessions() == [runs.KEY + PLACEMENT]
+
+    asyncio.run(main())
+
+
+def test_a_count_that_cannot_be_written_at_the_stop_stays_reserved(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = scene(store_dsn)
+
+    async def main() -> None:
+        await made.relay.run_pass(listing(run_entry()))
+        monkeypatch.setattr(runs, "KEEP", "UPDATE runner.none SET used_tokens = %s WHERE placement_id = %s")
+        await made.relay.close()
+        assert await rows(store_dsn) == [(PLACEMENT, 100, False)]
+        assert any("run_counts_unwritten count=1" in line for line in made.lines)
 
     asyncio.run(main())
 
@@ -470,9 +674,9 @@ TOKEN = bytes(range(32))
 BODY = json.dumps({"model": MODEL, "messages": []}).encode()
 
 
-def place(rig: Rig, upstream: str | None, found: runs.Meter) -> None:
+def place(rig: Rig, upstream: str | None, found: runs.Meter, **over: Any) -> None:
     key = runs.KEY + PLACEMENT
-    entry_ = served(upstream, grant_id=PLACEMENT, seq=None, run=found, run_access=ACCESS)
+    entry_ = served(upstream, **{"grant_id": PLACEMENT, "seq": None, "run": found, "run_access": ACCESS, **over})
     rig.book.replace({grants.digest(TOKEN): (PLACEMENT, key)}, {key: entry_})
 
 
@@ -512,7 +716,7 @@ def test_a_stream_is_counted_to_its_end_also_without_its_client(rig: Rig, provid
         filler = b"event: ping\ndata: {}\n\n" * 200_000
         stream_answer([b"event: message_start\ndata: " + json.dumps(first).encode() + b"\n\n"])(handler)
         gone.wait(5)
-        handler.wfile.write(filler + b"event: message_delta\ndata: " + json.dumps(last).encode() + b"\n\n")
+        handler.wfile.write(filler + b"event: message_delta\ndata: " + json.dumps(last).encode() + b"\n\n" + STOP)
 
     double.answer = send
     with socket.create_connection(("127.0.0.1", rig.port), timeout=5) as client:
@@ -522,7 +726,7 @@ def test_a_stream_is_counted_to_its_end_also_without_its_client(rig: Rig, provid
         assert client.recv(64).startswith(b"HTTP/1.1 200")
     gone.set()
     [used] = taken(found, settle=10).values()
-    assert (used.counts["input_tokens"], used.counts["output_tokens"]) == (4, 6)
+    assert (used.counts["input_tokens"], used.counts["output_tokens"], found.used) == (4, 6, 10)
 
 
 @pytest.mark.parametrize(
@@ -572,6 +776,257 @@ def test_an_unreachable_provider_gives_the_slot_back_and_an_error_counts_a_reque
     assert (seen.seq, seen.record["status"]) == (None, 429)
 
 
+def raw_answer(payload: bytes, *, length: int | None = None) -> Any:
+    """A JSON answer of exactly `payload`; with a larger `length` it breaks off."""
+
+    def send(handler: Any) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(length or len(payload)))
+        handler.end_headers()
+        handler.wfile.write(payload)
+        handler.close_connection = True
+
+    return send
+
+
+def silent(handler: Any) -> None:
+    """The provider took the request and closes without an answer."""
+    handler.close_connection = True
+
+
+START = b'event: message_start\ndata: {"type": "message_start", "message": {"usage": {"input_tokens": 4}}}\n\n'
+STOP = b'event: message_stop\ndata: {"type": "message_stop"}\n\n'
+TOO_LARGE = guest_gateway.COUNT_MAX + 1
+
+
+def start(usage_: object) -> bytes:
+    event = {"type": "message_start", "message": {"usage": usage_}}
+    return b"event: message_start\ndata: " + json.dumps(event).encode() + b"\n\n"
+
+
+def delta(usage_: object) -> bytes:
+    return b"event: message_delta\ndata: " + json.dumps({"type": "message_delta", "usage": usage_}).encode() + b"\n\n"
+
+
+FIVE = delta({"output_tokens": 5})
+NO_TYPE = b'event: message_delta\ndata: {"usage": {"output_tokens": 90}}\n\n'
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "tokens"),
+    [
+        (silent, 502, 0),
+        (stream_answer([START]), 200, 4),
+        (stream_answer([START, b'event: message_delta\ndata: {"type": "message_delta"}\n\n']), 200, 4),
+        (stream_answer([START, b"event: message_delta\ndata: [7]\n\n"]), 200, 4),
+        (json_answer(200, {"id": "msg_1"}), 200, 0),
+        (json_answer(200, {"id": "msg_1", "usage": {"output_tokens": True}}), 200, 0),
+        (json_answer(200, {"id": "msg_1", "usage": {"input_tokens": 3}}), 200, 3),
+        (raw_answer(b'{"usage": '), 200, 0),
+        (raw_answer(b"[]"), 200, 0),
+        (json_answer(200, {"usage": {"output_tokens": TOO_LARGE}}), 200, 0),
+        (json_answer(200, {"usage": {"input_tokens": TOO_LARGE, "output_tokens": 5}}), 200, 5),
+        (stream_answer([START, FIVE, delta({"output_tokens": TOO_LARGE}), STOP]), 200, 9),
+        (stream_answer([START, FIVE, delta({}), STOP]), 200, 9),
+        (stream_answer([START, FIVE, delta("x"), STOP]), 200, 9),
+        (stream_answer([START, FIVE, b'event: message_delta\ndata: {"usage": \n\n', STOP]), 200, 9),
+        (stream_answer([START, FIVE, NO_TYPE, STOP]), 200, 9),
+        (stream_answer([START, FIVE]), 200, 9),
+        (stream_answer([START, FIVE, FIVE[:-9]]), 200, 9),
+        (json_answer(200, {"usage": {"output_tokens": 5}}), 200, 5),
+        (json_answer(200, {"usage": {"input_tokens": None, "output_tokens": 5}}), 200, 5),
+        (stream_answer([FIVE, STOP]), 200, 5),
+        (stream_answer([start(None), FIVE, STOP]), 200, 5),
+        (stream_answer([start({"input_tokens": None}), FIVE, STOP]), 200, 5),
+        (stream_answer([start("x"), FIVE, STOP]), 200, 5),
+    ],
+    ids=[
+        *("none", "cut", "no-usage", "no-event", "json-without", "bool", "json-input-only", "malformed", "no-object"),
+        *("json-too-large", "json-input-too-large", "too-large", "last-without", "last-no-object", "last-malformed"),
+        *("last-without-type", "no-stop", "last-cut", "json-output-only", "json-input-null", "no-start"),
+        *("start-usage-null", "start-input-null", "start-malformed"),
+    ],
+)
+def test_a_sent_request_whose_usage_stays_unknown_counts_and_uses_up_the_limit(
+    rig: Rig, provider: tuple[Provider, str], *, answer: Any, status: int, tokens: int
+) -> None:
+    double, upstream = provider
+    found = meter()
+    place(rig, upstream, found)
+    double.answer = answer
+    assert rig.post(MESSAGES, BODY)[0] == status
+    [used] = taken(found).values()
+    assert (used.requests, runs.tokens_of(used), used.at) == (1, tokens, grants.time_text(NOW))
+    assert (found.used, found.begin(MODEL, NOW)) == (100, runs.USED_UP)
+
+
+def test_the_last_word_of_a_stream_counts(rig: Rig, provider: tuple[Provider, str]) -> None:
+    """A later `message_delta` replaces an earlier one, and a counter that is null says nothing."""
+    double, upstream = provider
+    found = meter()
+    place(rig, upstream, found)
+    last = delta({"output_tokens": 8, "cache_read_input_tokens": None})
+    double.answer = stream_answer([START, FIVE, b"event: ping\ndata: {}\n\n", last, STOP])
+    assert rig.post(MESSAGES, BODY)[0] == 200
+    [used] = taken(found).values()
+    assert (runs.tokens_of(used), found.used, found.begin(MODEL, NOW)) == (12, 12, None)
+
+
+def test_the_input_tokens_may_come_with_the_last_word(rig: Rig, provider: tuple[Provider, str]) -> None:
+    double, upstream = provider
+    found = meter()
+    place(rig, upstream, found)
+    double.answer = stream_answer([start(None), delta({"input_tokens": 0, "output_tokens": 8}), STOP])
+    assert rig.post(MESSAGES, BODY)[0] == 200
+    [used] = taken(found).values()
+    assert (runs.tokens_of(used), found.used, found.begin(MODEL, NOW)) == (8, 8, None)
+
+
+def test_an_answer_that_breaks_off_in_its_body_uses_up_the_limit(rig: Rig, provider: tuple[Provider, str]) -> None:
+    double, upstream = provider
+    found = meter()
+    place(rig, upstream, found)
+    double.answer = raw_answer(b'{"usage": {"output_tokens": 5}', length=500)
+    with pytest.raises(http.client.IncompleteRead):
+        rig.post(MESSAGES, BODY)
+    assert [used.requests for used in taken(found).values()] == [1]
+    assert found.used == 100
+
+
+def test_counting_the_tokens_of_a_request_uses_none_of_the_limit(rig: Rig, provider: tuple[Provider, str]) -> None:
+    double, upstream = provider
+    found = meter()
+    place(rig, upstream, found)
+    for answer, status in ((json_answer(200, {"input_tokens": 12}), 200), (silent, 502)):
+        double.answer = answer
+        assert rig.post(MESSAGES + "/count_tokens", BODY)[0] == status
+        assert [(used.requests, runs.tokens_of(used)) for used in taken(found).values()] == [(1, 0)]
+    assert (found.used, found.idle) == (0, True)
+
+
+def test_a_failure_after_the_answer_loses_no_usage(
+    rig: Rig, provider: tuple[Provider, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    double, upstream = provider
+    found = meter()
+    place(rig, upstream, found)
+    double.answer = json_answer(200, {"usage": {"input_tokens": 0, "output_tokens": 5}})
+
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("observe")
+
+    monkeypatch.setattr(server.Relay, "_observe", broken)
+    assert rig.post(MESSAGES, BODY)[0] == 200
+    assert [used.counts["output_tokens"] for used in taken(found).values()] == [5]
+    assert (found.used, found.idle) == (5, True)
+
+
+@pytest.mark.parametrize(
+    ("withdraw", "status", "reason"),
+    [
+        (lambda rig, _found: rig.book.replace({}, {}), 401, books.GRANT_UNKNOWN),
+        (lambda rig, found: place(rig, None, found, secret=None, refusal="record_missing"), 503, "record_missing"),
+        (lambda rig, found: place(rig, None, found), 503, books.NO_ACCESS),
+    ],
+    ids=["ended", "refused", "no-upstream"],
+)
+def test_a_grant_withdrawn_while_the_body_comes_sends_nothing(
+    rig: Rig,
+    provider: tuple[Provider, str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    withdraw: Any,
+    status: int,
+    reason: str,
+) -> None:
+    double, upstream = provider
+    found, looked = meter(), threading.Event()
+    place(rig, upstream, found)
+    real = rig.book.find
+
+    def find(token: bytes | None) -> books.Served | str:
+        answer = real(token)
+        looked.set()
+        return answer
+
+    monkeypatch.setattr(rig.book, "find", find)
+    with socket.create_connection(("127.0.0.1", rig.port), timeout=5) as client:
+        head = f"POST {MESSAGES} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {b64u_encode(TOKEN)}\r\n"
+        client.sendall(f"{head}Content-Length: {len(BODY)}\r\n\r\n".encode() + BODY[:5])
+        assert looked.wait(5)
+        withdraw(rig, found)
+        client.sendall(BODY[5:])
+        answer = b""
+        while chunk := client.recv(65536):
+            answer += chunk
+    assert answer.startswith(f"HTTP/1.1 {status} ".encode())
+    assert reason.encode() in answer
+    assert (double.received, taken(found), found.idle) == ([], {}, True)
+
+
+def connecting(monkeypatch: pytest.MonkeyPatch, change: Any) -> None:
+    """Let `change` happen once the provider is connected and before the request is sent."""
+    real = server.Relay._connect
+
+    def connect(relay: server.Relay, upstream: str) -> Any:
+        connected = real(relay, upstream)
+        change()
+        return connected
+
+    monkeypatch.setattr(server.Relay, "_connect", connect)
+
+
+@pytest.mark.parametrize(
+    ("withdraw", "status", "reason"),
+    [
+        (lambda rig, _found, _to: rig.book.replace({}, {}), 401, books.GRANT_UNKNOWN),
+        (lambda rig, found, _to: place(rig, None, found, secret=None), 503, books.NO_ACCESS),
+        (lambda rig, found, _to: place(rig, "http://127.0.0.1:2", found), 503, books.NO_ACCESS),
+        (
+            lambda rig, found, to: place(rig, to, found, injection=families.FAMILIES["claude"].kinds["api_key"]),
+            503,
+            books.NO_ACCESS,
+        ),
+        (lambda _rig, found, _to: setattr(found, "until", NOW), 401, books.GRANT_ENDED),
+    ],
+    ids=["ended", "refused", "upstream", "kind", "age"],
+)
+def test_a_grant_withdrawn_while_the_provider_connects_sends_nothing(
+    rig: Rig,
+    provider: tuple[Provider, str],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    withdraw: Any,
+    status: int,
+    reason: str,
+) -> None:
+    double, upstream = provider
+    found = meter()
+    place(rig, upstream, found)
+    connecting(monkeypatch, lambda: withdraw(rig, found, upstream))
+    answered, _headers, said = rig.post(MESSAGES, BODY)
+    assert (answered, double.received) == (status, [])
+    assert reason in said.decode()
+    assert (taken(found), found.idle) == ({}, True)
+
+
+def test_a_request_goes_out_with_the_credential_that_holds_when_it_is_sent(
+    rig: Rig, provider: tuple[Provider, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same access with another credential meanwhile (the owner's record was renewed, or another one is ordered):
+    the newer one is sent, and the usage names the access it went out on."""
+    double, upstream = provider
+    found, newer = meter(), runs.Access("subscription", "operator")
+    place(rig, upstream, found)
+    double.answer = json_answer(200, {"usage": {"input_tokens": 0, "output_tokens": 5}})
+    renewed = families.Secret("renewed")
+    connecting(monkeypatch, lambda: place(rig, upstream, found, secret=renewed, run_access=newer))
+    assert rig.post(MESSAGES, BODY)[0] == 200
+    assert double.received[0][1]["authorization"] == "Bearer renewed"
+    assert list(taken(found)) == [(MODEL, newer)]
+
+
 def test_the_observation_of_a_run_reports_no_order(store_dsn: str) -> None:
     made = scene(store_dsn)
     windows = ({"window": "five_hour", "used_ratio": 0.5},)
@@ -584,7 +1039,6 @@ def test_the_observation_of_a_run_reports_no_order(store_dsn: str) -> None:
 
 def test_a_client_gone_before_the_head_still_counts(rig: Rig, provider: tuple[Provider, str]) -> None:
     """The head itself cannot be written: the answer is read and counted all the same."""
-    from agent_runner.relay import server  # noqa: PLC0415
 
     class Upstream:
         status = 200

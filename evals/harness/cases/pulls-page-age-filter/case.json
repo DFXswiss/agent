@@ -1,6 +1,6 @@
 {
   "id": "pulls-page-age-filter",
-  "title": "An age filter at the top of the one pull request page",
+  "title": "Put an age filter at the top of the pull request page",
   "role": "main",
   "kind": "feature",
   "source": {
@@ -29,6 +29,14 @@
   },
   "may_ask": [],
   "open_points": [],
-  "judge": [],
+  "judge": [
+    {
+      "id": "page_describes_the_age",
+      "of": "docs/addresses.md",
+      "question": "Does the section `/pulls` say that `age` bounds the page to the pull requests opened within the chosen time?",
+      "not_enough": "Saying it only in the section `/pulls/oldest`, or listing the parameter or its values without what they do, is not enough.",
+      "pass": "yes"
+    }
+  ],
   "limit_seconds": 900
 }

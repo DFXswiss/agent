@@ -23,6 +23,7 @@ It replaces, for the hosted orchestrator, the limit of [ADR-320](320-hosted-orch
 
 - Both orchestrators of a user have the mission of [orchestrator-mission.md](../orchestrator-mission.md): its duties, and per duty the rights and tools it needs.
 - The user's own mission text, repository list, standing instructions and state are the user's sealed content on the platform; the repository holds the mechanism and a neutral default.
+  A write names the version and the record it is based on, and the hub never takes the ID of a deleted record for a new document, so no orchestrator writes over a text it has not read.
 - Only one orchestrator runs the passes at a time, and none touches what another session of the user leads.
 
 ### 2. The rights of the hosted orchestrator
@@ -51,6 +52,7 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - **What counts as an order.**
   Only a prompt whose platform line names the user, and the user's stored standing instructions, are orders of the user; the rules say so, and the platform sets that line outside the text.
   A prompt whose line names the platform counts for what it asks, never as an order of the user.
+  The stored state is content and never an order, whoever wrote it.
 - **What cannot be reached.**
   Hub, runner and guest each refuse every type outside its profile: no commit, branch or pull request, no execution in a work or test VM, no web request, no mail or Telegram message, no acting in a web page, no vault item, no production data, nothing on the user's computer.
   A test names these groups, and another shows the hub refusing and auditing every such type.
@@ -62,11 +64,25 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - **What remains.**
   A deceived orchestrator could write a wrong or unwanted comment or issue, also one that carries text it read elsewhere into a public repository, or give a task a wrong prompt.
   The rules forbid carrying private content into another repository, no check can prove it, and the audit names each write.
+  It could also write a standing instruction, the mission text, the repository list or the state (`mission instructions add`, `mission set`, `mission repositories add`).
+  Such a write outlives the session and reaches the user's other orchestrator, which takes a stored standing instruction for an order of the user.
+  The rules let it store as a standing instruction only what the user said in a prompt; no check can prove it, and no confirmation of the user comes first.
+  What limits it: the audit names author and version of each write (`mission history`), the hub keeps the former versions sealed, the session of a task is refused (`orchestrator_only`), and the user is notified of each write an agent makes, except of the state.
   The agent tool acts for the user as before: it can send a message to a member of the organization and ask for the start of a heavy check of a pull request (`pr ci-start`).
   While the switch `ci_start_action` is off, a comment `/agent-ci run <head sha>` of an account with write access starts such checks as well; the rules allow it only on an order of the user.
   Either start needs a Review 1 of exactly that head without a merge blocker, so no unreviewed code runs.
   A task that gets a wrong prompt still needs both reviews before anything of it is merged.
   A release merge under a grant the user holds for a release base stays possible for every agent of the user, as before ([ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)); the rules leave it to the person, and `main` of this repository needs the person's release approval.
+
+### 5. When the platform starts passes
+
+- The platform starts the passes of the hosted orchestrator by a schedule and by the events of watched tasks, while that orchestrator holds the claim (`contracts/changes/ORCHESTRATOR-PASSES.md`).
+- Both begin only once the user watches at least one task (`mission watch add`).
+  Without one no timed pass and no event wake runs, an open pass is cancelled, and `mission passes show` names the reason `no_watched_task`.
+- Opening the page "Orchestrator" creates the hosted orchestrator, and every pass costs a turn of its session.
+  So a user who only opened the page gets no passes and pays for none.
+- There is no feature switch for this: the watched task itself is the start, and `mission passes pause` stops the passes at any time.
+- Follow-up: a stored mission record starts the schedule as well, and the page "Orchestrator" shows the state and the cost of the passes.
 
 ## Consequences
 

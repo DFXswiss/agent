@@ -54,6 +54,17 @@ def test_identical_reads_in_one_push_are_counted_too(outbox: Outbox) -> None:
     assert rows[1][3]["repeats"] == 2
 
 
+def test_identical_reads_in_two_parts_of_a_push_are_counted_too(outbox: Outbox) -> None:
+    """An event between them ends the part of the first read (`agent_hub.outbox.process`, rule 2)."""
+    _task, session = outbox.session()
+    items = [_read(outbox, 1, session), outbox.output(2, session), _read(outbox, 3, session)]
+    assert outbox.statuses(*items) == [(1, "ok", None), (2, "ok", None), (3, "ok", None)]
+    outbox.hub.flush_read_log()
+    rows = _rows(outbox)
+    assert [row[1] for row in rows] == [GET_OPERATION, "audit.repeat"]
+    assert rows[1][3]["repeats"] == 1
+
+
 def test_a_rolled_back_push_counts_nothing(outbox: Outbox, monkeypatch: pytest.MonkeyPatch) -> None:
     _task, session = outbox.session()
     assert outbox.statuses(_read(outbox, 1, session)) == [(1, "ok", None)]
