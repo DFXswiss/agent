@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import dataclasses
 
+import pytest
+
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.events.support import stored_batch, stored_org
@@ -27,9 +29,11 @@ def with_workgroup(draft: OrgDraft, admin: Actor) -> list[dict[str, object]]:
     return draft.wraps(admin, "wg", wg, 1, [admin])
 
 
+@pytest.mark.timing
 def test_a_scene_stores_its_organization_without_a_wait_for_the_disk(world: World, migrated_db: HubDatabase) -> None:
     """While a commit that waits for the disk takes over 100 ms, none of the scene's does; what it stored is what the
-    same two requests store."""
+    same two requests store. It runs alone (`timing`): the slow flush holds the write-ahead log of the whole server, so
+    commits of a neighbour would wait for it too."""
     founder = world.user()
     owner = "preparation of a scene"
     assert waiting_commit(migrated_db) > timing.BUDGET_SECONDS

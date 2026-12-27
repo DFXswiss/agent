@@ -331,6 +331,20 @@ def test_a_header_names_a_kind_of_its_direction_within_its_bound() -> None:
             handover.check_header(bad)
 
 
+def test_an_image_of_a_build_or_of_the_vms_goes_up_within_the_image_bound() -> None:
+    """`ci_image` and `vm_image` (ML-05 part 2 step 2) are bounded by `IMAGE_BYTES`, never downwards."""
+    sha = handover.digest(b"x")
+    parts = handover.IMAGE_BYTES // handover.PART_BYTES
+    base: Json = {"operation_id": OPERATION, "session_id": SESSION, "sha256": sha}
+    for kind in sorted(handover.IMAGE_KINDS):
+        found = handover.transfer_header(direction="up", kind=kind, size=handover.IMAGE_BYTES, parts=parts, **base)
+        assert found["kind"] == kind
+        with refused("header_invalid"):
+            handover.transfer_header(direction="up", kind=kind, size=handover.IMAGE_BYTES + 1, parts=parts + 1, **base)
+        with refused("header_invalid"):
+            handover.transfer_header(direction="down", kind=kind, size=64, parts=1, **base)
+
+
 # -- the header travels only inside a seal ---------------------------------------------------------------------------
 
 
