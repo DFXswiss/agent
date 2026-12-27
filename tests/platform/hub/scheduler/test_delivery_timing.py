@@ -34,27 +34,20 @@ CROWD = 200
 STEPS = 40
 LONG = 5
 LONG_STEPS = 933
-CREDITS = 1000
-"""The credit entries of every organization of the crowd, every second one with credit left before it."""
 
 
 def _credited(owner: psycopg.Connection[Any], sessions: list[UUID], now: datetime) -> None:
-    """Billing is active, and every organization of `sessions` has credit and `CREDITS` bookings a minute ago."""
+    """Billing is active, and every organization of `sessions` has credit that was filled up again a minute ago."""
     owner.execute(
         "INSERT INTO hub.price_list (version, valid_from, document, created_at) VALUES (1, %s, %s, %s)",
         (now - timedelta(days=1), Jsonb(price_list()), now - timedelta(days=1)),
     )
     owner.execute(
-        "INSERT INTO hub.credit_account (org_id, balance_micro_usd, booked_micro_usd, updated_at)"
-        " SELECT DISTINCT org_id, 1, 1, %s::timestamptz FROM hub.session WHERE id = ANY(%s)"
-        " ON CONFLICT (org_id) DO UPDATE SET balance_micro_usd = 1, booked_micro_usd = 1",
-        (now, sessions),
-    )
-    owner.execute(
-        "INSERT INTO hub.credit_entry (org_id, n, at, kind, amount_micro_usd, balance_micro_usd, reason, actor)"
-        " SELECT o.org_id, 1000000 + n, %s, 'manual', 1, 1 + 10 * (n %% 2), NULL, 'operator'"
-        " FROM (SELECT DISTINCT org_id FROM hub.session WHERE id = ANY(%s)) o, generate_series(1, %s::int) n",
-        (now - timedelta(minutes=1), sessions, CREDITS),
+        "INSERT INTO hub.credit_account (org_id, balance_micro_usd, booked_micro_usd, updated_at, refilled_at)"
+        " SELECT DISTINCT org_id, 1, 1, %(at)s::timestamptz, %(at)s::timestamptz FROM hub.session"
+        " WHERE id = ANY(%(ids)s)"
+        " ON CONFLICT (org_id) DO UPDATE SET balance_micro_usd = 1, booked_micro_usd = 1, refilled_at = %(at)s",
+        {"at": now - timedelta(minutes=1), "ids": sessions},
     )
 
 
@@ -120,7 +113,7 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
     desk.online(desk.scene.device)
     now = desk.hub.clock()
     _credited(owner, [*crowd, UUID(session)], now)
-    quiet(migrated_db, *SEEDED, "hub.session_transition", "hub.credit_entry")
+    quiet(migrated_db, *SEEDED, "hub.session_transition")
     with desk.hub.pool.connection() as connection:
         after = load.online_after(now, 30)
         assert delivery.measure(connection, now, after) == {str(device): delivery.Waits(1, 60.0)}

@@ -93,12 +93,13 @@ field says USD.
   - Columns: `version` int PK ≥ 1, `valid_from` timestamptz, `document` jsonb, `created_at`
   - Notes: append-only
 - Table: `hub.credit_account`
-  - Columns: `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now()
+  - Columns: `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now(), `refilled_at` timestamptz NULL
   - Notes: balance may be negative
+  - `refilled_at` (migration `20261227164500_credit_account_refilled`): when the balance, less the pending charges, last rose from zero or less to more while a price list was in force (`03-api.md` §4.6.2 point 9).
+    The hub writes it with its bookings, a trigger at the change of a balance by hand.
 - Table: `hub.credit_entry` [AO]
   - Columns: PK (`org_id` uuid, `n` integer ≥ 1, numbered per org), `at`, `kind` (`start`,`grant`,`set`,`manual`,`purchase`,`referral`), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
   - Notes: history of credits
-  - The partial index `credit_entry_refilled` (`org_id`, `at`) holds the entries, but the start credit, that filled a used up balance again (`agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9; built concurrently)
   - Kinds `purchase` and `referral`: section 11
 - Table: `hub.charge` [AO]
   - Columns: `id` uuid PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `origin_seq`, `kind` (`tokens`,`runtime`), `at`, `amount_micro_usd` ≥ 0, `price_version`, `quantity` jsonb (token counts + model + access, or runtime_ms + vm_kind + vm_id with size under a list of the size form, packages under one of the package form)
