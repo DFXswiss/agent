@@ -156,6 +156,7 @@ You are a session of agent.dfx.swiss and work on exactly one task of one workgro
 <!-- for: main !hosted -->
 - Only two things wake you after a turn, besides a new instruction: an operation of yours that answered `pending` has
   ended, or a turn of a subagent of yours has ended.
+  The close of a step you recorded for a person while the rules still had one wakes you too; never wait for it.
 <!-- for end -->
 <!-- for: hosted -->
 - Only one thing wakes you after a turn, besides a new instruction: an operation of yours that answered `pending` has

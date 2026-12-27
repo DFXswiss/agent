@@ -21,6 +21,7 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
 - At the end of a turn of a main session (`Stop`, never `StopFailure`) whose scope is `work` and whose final text the moved-target rule did not match, the guest reads the closing sentences of the final text (as many as the rule's `closing_sentences`, a question only in its `question_sentences`; the guest holds only physical bounds), without the lines that hand a point to a person
   (until version 4: `Open for a person: <what> | <why only a person can do it> | <link or command>`) or name other work worth doing that the task does not ask for (`Other work worth doing: <what>`), and journals `session.state idle` with `early_stop {rule, cause}` (`question`, `announced`, `open`); never the text.
   Since version 5 (`contracts/changes/NO-HANDOVER.md`) no line that hands a point to a person is taken out.
+  Since version 6 (#3561) a report of what is impossible for the session excuses nothing that follows its protection.
 - The rule's pattern `negated` also takes out a negation of a step (also "ich werde nicht"), open work named as finished, a status line whose value is none and the closing courtesies it knows, so none of them is an early stop; a real question stays one.
   A finished statement is taken out in the listed forms.
   A verb-first form is not taken out after a negation directly before its verb (not, n't, never, yet) or with but, except or besides between its verb and the open work.

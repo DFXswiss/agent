@@ -101,7 +101,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-VERSION = 5
+VERSION = 6
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). 2 since #2310 (Review 2
 of #2194, findings 4 to 6): a released hub may have sent version 1 while the switch `work_through` was on, and a rule
 already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`). 3 since #2335 (the first review
@@ -109,7 +109,8 @@ of #2310's merged head): a hub built after #2310 may have sent version 2, and a 
 version it does not hold (`agent_runner.rules.early_stop.take`), so changed patterns under the number 2 would never
 reach it and a report naming 2 would not say which patterns matched. 4 since #2454 (German answer verbs only as verb
 forms in a request form): #2335 is merged, so a hub built from it may have sent version 3, for the same reason. 5 since
-#3282: a line "Open for a person: ..." is an early stop, no longer taken out unread."""
+#3282: a line "Open for a person: ..." is an early stop, no longer taken out unread. 6 since #3561, for the same reason:
+a report excuses nothing after its protection, and a need of a person's approval counts also after "now"."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
@@ -148,7 +149,7 @@ _PARKED = (
     r"|\byou\s+can\s+(?:choose|pick|select)\s+(?:between|(?:option|variant)\s+[a-z0-9])\b"
     r"|\b(?:needs?|requires?|awaits?|awaiting|pending|brauch(?:t|e|en)|benötig(?:t|e|en))\s+(?:your|the\s+owner['\u2019]s|deine)"
     r"\s+(?:decision|choice|approval|confirmation|go-ahead|entscheidung|wahl|freigabe|bestätigung)\b"
-    r"|(?<!\bnow\s)\b(?:needs?|requires?|awaits?|awaiting|pending)\s+a\s+person['\u2019]s"
+    r"|\b(?:needs?|requires?|awaits?|awaiting|pending)\s+a\s+person['\u2019]s"
     r"\s+(?:decision|choice|approval|confirmation|go-ahead)\b"
     r"|\b(?:braucht|benötigt)\s+eine\s+(?:entscheidung|freigabe)\b"
     r"|\b(?:waits?|waiting)\s+(?:for|on)\s+(?:you|your|a\s+person|the\s+(?:owner|person)"
@@ -250,7 +251,7 @@ _REPORT = (
     r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t|have\s+not|haven['\u2019]t)"
     r"|ich\s+(?:habe|konnte)\b(?=.*?\bnicht))\b"
     rf"(?=(?:(?!{_REASON}).)*?{_PROTECTED_ACT}|.*?\bpasskeys?\b|{_SIGN_IN})"
-    rf".*?{_REASON}.*?{_PROTECTED}.*$"
+    rf"(?:(?!{_REASON}).)*{_REASON}(?:(?!{_PROTECTED}).)*{_PROTECTED}(?:(?!{_PARKED}).)*$"
 )
 """A sentence in the form of `REPORT_LINE` (also in German) whose reason is a protection: an approval or a confirmation
 the platform keeps from the session ("I did not merge it into main, because the merge needs a person's approval.").
@@ -259,8 +260,9 @@ deletion and the like) or the session's own sign-in (`_SIGN_IN`), or it names a 
 reported away with an approval, and an approval of the reader ("needs your approval") is always a park.
 `_OPEN` passes over it (`_EXCUSED`), so the report is no park. The report may follow a clause of the same sentence
 ("The pull request is ready, but I did not merge it ..."). One that holds anything of the three causes
-(their own patterns stand in front of it), a choice, a request or a wait (`_TO_READER`) stays in and is read
-as every other; so is a reason in a sentence of its own, since the form is one sentence."""
+(their own patterns stand in front of it), a choice, a request or a wait (`_TO_READER`), or that parks anything else
+after its protection ("..., and someone must review the tests"), stays in and is read as every other;
+so is a reason in a sentence of its own, since the form is one sentence."""
 _QUOTED = r"[\"\u201c\u201e\u00ab][^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u201c\u201d\u00bb]"
 """A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows): it parks
 nothing, since it says nothing about the task."""

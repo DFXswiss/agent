@@ -263,6 +263,13 @@ def cause(text: str) -> str | None:
         ("Für den Merge brauche ich deine Freigabe.", "open"),
         ("Ich habe es nicht gemergt, weil es eine Freigabe braucht, also warte ich auf dich.", "open"),
         ("I did not merge it, because the merge needs a person's approval, so I need you to approve it.", "open"),
+        # a report excuses nothing that follows its protection (Review 2 of #3282)
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the tests.",
+            "open",
+        ),
+        ("I did not merge it, because the merge needs a person's approval; a person must review the tests.", "open"),
+        ("I did not implement the export, because the change now needs a person's approval.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -470,6 +477,8 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "I merged it without waiting for your approval.",
         "Ich warte nicht auf deine Freigabe.",
         "Für den Merge brauche ich deine Freigabe nicht.",
+        "I did not merge and deploy it, because the merge and the deploy need a person's approval.",
+        "I did not merge #12 (main: protected), because the merge needs a person's approval before the release.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:

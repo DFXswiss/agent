@@ -679,13 +679,13 @@ def test_the_hubs_model_takes_a_turn_absent_or_named_never_null() -> None:
         bodies.StoppedEarly.model_validate({**base, "turn": None})
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 4])
+@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
 def test_a_report_of_an_earlier_version_of_the_rule_is_still_taken(ops: Ops, version: int) -> None:
     """A released hub may have sent version 1 before #2310 raised it, version 2 before #2335 raised it, version 3
-    before #2454 raised it, and version 4 before #3282 raised it: a guest that still holds one of them reports a
-    case the hub stores (`rule.VERSIONS`)."""
-    assert rule.VERSION == 5
-    assert frozenset({1, 2, 3, 4, 5}) == rule.VERSIONS
+    before #2454 raised it, version 4 before #3282 raised it, and version 5 before #3561 raised it: a guest that
+    still holds one of them reports a case the hub stores (`rule.VERSIONS`)."""
+    assert rule.VERSION == 6
+    assert frozenset({1, 2, 3, 4, 5, 6}) == rule.VERSIONS
     now = _now(ops)
     _task, session = ops.session()
     _turn(ops, session, now - timedelta(minutes=2))
