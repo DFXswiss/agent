@@ -270,6 +270,22 @@ describe('a change of the sprint and the points', () => {
     expect(t.client.of(FIELDS)).toHaveLength(1);
   });
 
+  it('takes the task out of its sprint and says that it is in the backlog now', async () => {
+    const { t, row } = await world('scrum', ['planned'], { sprint_id: S1, points: 5 });
+    t.client.on(FIELDS, () => ({ task: { ...row, sprint_id: null } }));
+    opened(t, row);
+    await waitFor(() => expect(screen.getByTestId('task.sprint.input')).not.toBeDisabled());
+    expect(screen.getByTestId('task.sprint.input')).toHaveValue(S1);
+    fireEvent.change(screen.getByTestId('task.sprint.input'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('task.sprint.save'));
+    expect(t.client.of(FIELDS)[0]!.body).toEqual({ sprint_id: null });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.sprint.live')).toHaveTextContent(
+        'now has Backlog and Story points: 5 story points.',
+      ),
+    );
+  });
+
   it('takes points away while the sprints are still read', async () => {
     const { t, row } = await world('scrum', [], { points: 3 });
     t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => held<unknown>().promise);
