@@ -759,16 +759,22 @@ def _dispatch_run(  # noqa: PLR0911, PLR0912 - closed, duplicate, placed, waitin
     device or on the caller's own alike), a closed ticket answers the attempt that started, and an open ticket without
     a live attempt is judged by `_admit_run`. Nothing of this grants the caller a VM outside a placement.
 
-    A run that asks for model access (ADR-2970) is judged against the access of its session with its first ticket
-    (`_model_refused`) and bound to the operation; from then on every poll must name the same models and limit
-    (`409 id_conflict`), so neither a later ticket nor a changed poll widens it."""
+    A run that asks for model access (ADR-2970) is judged against the access of its session with the operation's first
+    ticket (`_model_refused`) and bound to the operation; from then on every poll must name the same models and limit
+    (`409 id_conflict`), so neither a later ticket nor a changed poll widens it. A first ticket without model access
+    binds as well: no later one adds it."""
     assert req.operation_id is not None
     runplace.served(now)  # a request of placed runs reached the hub: no lease lapses within one lease of a gap
     asked = runplace.check_operation(
-        db, req.operation_id, session_id=req.session_id, task_id=task.id, device=device, cpus=req.cpus, key=key
+        db,
+        req.operation_id,
+        session_id=req.session_id,
+        task_id=task.id,
+        device=device,
+        cpus=req.cpus,
+        key=key,
+        ask=req.ask(),
     )
-    if asked is not None and asked != req.ask():
-        raise HubError("id_conflict")
     need, disk_need = _run_sizes(req.cpus, run_classes(req.cpus, req.declared))
     row = db.execute(
         "SELECT seq,cpus,operation_id,closed_at,retry_at,created_at,reason FROM hub.work_start"

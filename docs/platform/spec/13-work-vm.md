@@ -1781,11 +1781,13 @@ Example, two parts and their combination:
   The command finds the address of the central model relay in `ANTHROPIC_BASE_URL` and the token of the run's own grant in `ANTHROPIC_AUTH_TOKEN`.
 - Only for a run the hub places (§12.2a), and only on platform devices; without the hub's placement the run is refused `params_invalid` before any VM.
   An ask the hub refuses - a model the session's access does not cover, no access, a device of an organization, another provider - fails `params_invalid` with the hub's sentence.
-- After the workspace arrived the target asks the VM for its key (`workvm-job relaykey`), names it to the hub with its report `alive` every 3 seconds and gets the sealed grant in the answer, for at most 90 seconds.
+- After the workspace arrived the target asks the VM for its key (`workvm-job relaykey`), names it to the hub with its report `alive` every 3 seconds and gets the sealed grant in the answer, for at most 90 seconds; a report still being retried then is cut off, and a later grant is not used.
   Then it reports `started` and starts the job with the ciphertext, which only the helper in the VM opens.
 - Without a grant the run ends `error` with the reason `start_failed`, its command never starts, and `tail` says what was missing:
   no executor that serves the relay is online, no grant came in time, or the work image is too old (helper version below 10).
-- The relay refuses a model the run did not name, every request after the limit was reached, a fifth one at once and every request after the run ended (05-runner.md §10.2a).
+- A target that restarted after it named a key gives the attempt back before `started` (`refused`, reason `run_key_taken`), because its new VM cannot open a grant for the old key; the hub places the run again.
+- The relay refuses a model the run did not name, every request after the limit was reached, a fifth one at once and every request after the run ended or the hub stopped listing it (05-runner.md §10.2a).
+  A request whose usage stays unknown uses up the rest of the limit.
 - The token is masked in the output like a vault value.
   The root of the VM, so also the command, can read it until the run ends and use it from elsewhere; the limits bound that and do not prevent it.
 - What the run used is booked to its session (03-api.md, outbox item `run_usage`).

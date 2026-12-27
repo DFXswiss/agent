@@ -108,6 +108,9 @@
   `orchestrator_kept: true` on the main session of a hosted orchestrator's task (`hosted.keeps_on_suspend`, ADR-320
   section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM; the runner
   starts such a session without a lifetime (`agent_runner.sessions.lifetime`, change of 2026-12-19).
+  `orchestrator_gate {hold_s, since}` on that session while its orchestrator is active, or was revoked because its claim
+  was lost (`hosted.prompt_gate`): how long the runner holds every prompt of the session while its present VM serves no
+  confirmed claim (`agent_runner.orchestrator.gate`); an older runner reads past the field.
   `rest_at_limit: true` on every other main session: the hub's order that the session rests `suspended`, as after the
   idle suspend, when its unit's `RuntimeMaxSec` (8 h, 05-runner.md section 4.3) ends it between turns, instead of
   failing `agent_exited` with its subagents and its task's work VM (task 01a29fc0, four cases on 2026-12-22); the runner
@@ -247,8 +250,9 @@ class _Mains:
     """What the entries of the main sessions name, read for all of them at once (ADR-1191: one read per session and
     field took about 40 ms for a device with 30 tasks)."""
 
-    kept: set[str]
-    """`orchestrator_kept`: the main sessions of a hosted orchestrator (`hosted.kept_on_suspend`)."""
+    kept: dict[str, dict[str, Any] | None]
+    """`orchestrator_kept`: the main sessions of a hosted orchestrator, each with its `orchestrator_gate` or None
+    (`hosted.kept_on_suspend`)."""
     resumed: dict[str, str]
     """`resume_from` by session (`RESUME_FROM_SQL`)."""
     overflowed: dict[str, list[str]]
@@ -263,7 +267,7 @@ class _Mains:
 def _mains(request: StateRequest, rows: list[tuple[Any, ...]]) -> _Mains:
     mains = [(str(row[0]), str(row[1])) for row in rows if row[6] == 0]
     if not mains:  # no main session: every read below is of an empty list (ADR-1191, V1)
-        return _Mains(kept=set(), resumed={}, overflowed={}, offers={}, pinned=set())
+        return _Mains(kept={}, resumed={}, overflowed={}, offers={}, pinned=set())
     resumed = request.connection.execute(
         RESUME_FROM_SQL,
         (uuid_array(session for session, _task in mains), uuid_array(task for _session, task in mains)),
@@ -415,6 +419,9 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
         # a suspend keeps the orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM; every
         # other main session has a lifetime and rests at it between turns instead of failing (task 01a29fc0)
         item.update({"orchestrator_kept": True} if item["session_id"] in mains.kept else {"rest_at_limit": True})
+        gate = mains.kept.get(item["session_id"])
+        if gate is not None:
+            item["orchestrator_gate"] = gate  # no prompt before its tools are back in its VM (ADR-320 section 4)
         previous = mains.resumed.get(item["session_id"])
         if previous is not None:
             item["resume_from"] = previous
