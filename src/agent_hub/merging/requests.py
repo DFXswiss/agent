@@ -97,7 +97,7 @@ REASON_TEXTS: dict[str, str] = {
     "opt_out": "A link of the pull request is set off for auto-merge.",
     "task_closed": "Every task of the workgroup linked to the pull request is closed.",
     "no_merge_account": "The workgroup has no merge account.",
-    "link_conditions": "A link of the pull request has conditions of its own; auto-merge merges it once they hold.",
+    "link_conditions": "A link of the pull request has conditions of its own, which auto-merge judges.",
     "pull_unknown": "The hub no longer keeps the pull request linked to the workgroup.",
     "not_open": "The pull request is not open.",
     "base_mismatch": "The base of the pull request changed.",
@@ -558,8 +558,7 @@ def coordinator_hold(connection: Connection, *, org: UUID, wg: UUID, repo: str, 
     """Why the merge the orchestration handed over (`COORDINATOR`) may not be written, None when nothing holds it:
     `task_closed`, `no_merge_account` or `link_conditions`. Its assessor takes all three as given (ADR-1661 step 3), as
     auto-merge never does for a link. Conditions of a link are not judged here, only their presence: a refused handoff
-    is not tried again for its head, while auto-merge decides such a link at every report and merges it once they
-    hold."""
+    is not tried again for its head, while auto-merge decides such a link of an open task at every report."""
     row = connection.execute(COORDINATOR_HOLD, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
     if row is None:
         return "pull_unknown"

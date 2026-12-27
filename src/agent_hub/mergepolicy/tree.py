@@ -188,8 +188,9 @@ ATTEMPT_REASONS = frozenset(
         "review_unanswered",
     }
 )
-"""The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: the
-entries of the extra conditions say which one does not hold, and auto-merge still merges the pull request)."""
+"""The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: it
+holds no merge of auto-merge, and the entries of the extra conditions say which one of the workgroup's own links does
+not hold)."""
 RULE_REASON = "rule_"
 """The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
 WAIT_REASONS = frozenset({"github_approval_pending"})

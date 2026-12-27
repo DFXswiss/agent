@@ -140,6 +140,17 @@ def test_a_task_closed_after_the_handoff_merges_nothing(checkpoints: Checkpoints
     assert executed(checkpoints) == ("refused", "task_closed", 0)
 
 
+def test_a_repository_renamed_after_the_handoff_merges_nothing(checkpoints: Checkpoints) -> None:
+    """Without the request's repository nothing can be judged, so the hold fails closed."""
+    account(checkpoints)
+    pull(checkpoints, NUMBER)
+    handed(checkpoints)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_repo SET full_name = 'dfxswiss/renamed' WHERE id = %s", repo_id(checkpoints)
+    )
+    assert executed(checkpoints) == ("refused", "pull_unknown", 0)
+
+
 def test_a_pull_request_with_only_closed_tasks_is_not_handed_over(checkpoints: Checkpoints) -> None:
     account(checkpoints)
     task = pull(checkpoints, NUMBER)
