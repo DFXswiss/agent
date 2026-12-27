@@ -84,7 +84,7 @@ This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md
 That holds for a task in the working mode `coordinator` as well ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 The start on push ADR-1478 built for that mode is no exception any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
 Only the light checks start automatically.
-A heavy test run of a pull request starts only when every light check of its current head is green ([ADR-3476](platform/adr/3476-review-1-then-the-light-checks-then-the-heavy-runs.md)); [the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md#the-order) is the whole rule.
+A heavy test run of a pull request starts only when every light check of its current head is green ([ADR-3478](platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); [the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md) is the whole rule.
 The gate `ci after review 1` requires the label `ci` on a draft, reuses matching dispatches for the exact branch and current head, and dispatches only the missing light checks.
 A new feature branch commit cancels older runs subject to the exceptions in ADR-902.
 On `develop` a new push keeps the running light check and replaces only the pending run in each group.
@@ -93,7 +93,7 @@ The one exception is the platform CI controller on the head of the release pull 
 While that pull request is no draft or carries the label `ci`, the controller starts every heavy check of `.agent/ci.json` there by itself, once per head.
 The newest head of `staging` is no exception: no push and no release gate starts a heavy suite there, and the entry of this repository never names `release=staging>main` ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 What the releases need instead says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures); how this repository starts and checks it stands in [CONTRIBUTING.md](../CONTRIBUTING.md).
-The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md#the-order)).
+The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
 If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
 The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).

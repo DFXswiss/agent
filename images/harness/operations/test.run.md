@@ -1,7 +1,6 @@
 <!-- when: to run tests, lint or formatting checks in a fresh VM -->
 - `test.run` – run tests, lint or formatting checks of a repository, private or public, in a fresh VM with a copy of
   your workspace.
-  A heavy run waits for Review 1 and green light checks of the head (topic `tests`).
   `cwd` is where the command starts, and `timeout_seconds` ends it (at most 5280).
   Its VM lives 90 minutes, start, transfer and setup included, so name fewer tests per run when one ends `timed_out`.
   Only the last part of the output comes back (`tail`); the complete output goes with the VM.

@@ -20,9 +20,10 @@ pass. A central file touches no run; it is named as a hint. A row whose `ignored
 holds nothing back: it is counted in the first line and named with its state and that time. One further ahead or
 unreadable is refused, in any row (`scripts/last_test_results.py` sets and takes it back).
 
-`check` is the same comparison with `origin/develop` (`--base` names another commit) as the light check of every pull
-request (`scripts/light_consistency.py platform`): it fails while a touched run is not renewed or did not pass. It
-starts nothing and does not see whether the branch changed its files again after the run.
+`check` is the same comparison with `origin/develop` (`--base` names another commit): it fails while a touched run is
+not renewed or did not pass. It starts nothing and does not see whether the branch changed its files again after the
+run. On a pull request the check `heavy test rows` says the same (`scripts/list_checks.py --rows`, ADR-3478), which is
+no light check; the light checks run `check` on develop, staging and main alone (`scripts/light_consistency.py`).
 
 `run` starts one run with its own commands, in a directory of its own that is removed at the end, and needs no other
 run. It lists the cases of the run first, so a case that did not run is noticed. What the suite's workflow installs has

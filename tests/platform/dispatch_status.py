@@ -332,6 +332,10 @@ commit statuses of their own, on a push to develop as well: a verdict, not the r
 LISTS_CONTEXTS = ("heavy results check", "response times check")
 """The contexts it posts (`HEAVY` and `TIMES` of scripts/list_checks.py)."""
 
+ROWS_CONTEXT = "heavy test rows"
+"""The context the same step posts on the head of a pull request (`ROWS` of scripts/list_checks.py, ADR-3478): the check
+of the rows of the heavy runs, which holds Ready and the merge and is no light check."""
+
 RESULTS_CHECK = ("platform-heavy-results-check.yml", "check")
 """The heavy results check of develop -> staging (ADR-2559): it posts its verdict on the head of that pull request, not
 the result of its own run, so its step is none of `STEPS`; tests/platform/test_release_gate.py runs its script."""

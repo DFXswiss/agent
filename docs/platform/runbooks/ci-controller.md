@@ -746,7 +746,7 @@ explicit order - comments on the pull request, on a line of its own:
 /agent-ci run <40-hex head sha> platform legacy
 ```
 
-Give the command only when every light check of the head is green ([ADR-3476](../adr/3476-review-1-then-the-light-checks-then-the-heavy-runs.md)); the controller does not check that.
+Give the command only when every light check of the head is green ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); the controller does not check that.
 The first form starts every heavy check of the base's `.agent/ci.json` on that head, the second the named checks
 (light ones too).
 The SHA should be the pull request's current head (`gh pr view <n> --json headRefOid`); a command for

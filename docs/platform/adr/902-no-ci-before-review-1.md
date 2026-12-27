@@ -27,7 +27,7 @@ Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the ow
 That amendment is withdrawn by the amendment "the light checks start only after Review 1" of ADR-1478: the light checks of such a task start only after a Review 1 without a defect as well, and the code of the start on push runs only while that switch is on.
 Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate posts a commit status `pending` right before each dispatch, and each light job posts one after its first step and its result in a last step pinned whole, the one later step that runs after a failure.
 Amended by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a Review 1 record the hub carried over to a new head names that head, so its light checks start without a new Review 1.
-Amended by [ADR-3476](3476-review-1-then-the-light-checks-then-the-heavy-runs.md): a heavy run of a pull request starts only once every light check of its current head is green, and no start by hand goes around that order.
+Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a heavy run of a pull request starts only once every light check of its current head is green, and no start by hand goes around that order.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -179,7 +179,7 @@ and the pull request through the API, check out no code of it and build or test 
    Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once; the new head needs its own dispatch".
    There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
    **Order on a draft (binding):** a draft without `ci` gets nothing, and the label alone starts nothing later - no `labeled` trigger (it would take a runner when the label comes before Review 1) and no schedule sweep (it would run all day).
-   The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md#the-order)).
+   The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
    On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
    If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
    The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -534,7 +534,7 @@ The decision text, one sentence per line:
 - The hub admits such a dispatch only for a task in the mode and only on the head branch of an open pull request of the task in the repository itself (check H4c), so no pull request from a fork gets one, and every other session's light dispatch is refused.
 - The light workflows' fail-closed first step stays: a dispatch runs only for the head that is the branch's tip.
 - After the Review 1 comment the pinned gate script reuses matching dispatches, including running or finished coordinator checks, and dispatches only missing light workflows as described in section 1.
-- Heavy suites start only by hand, after Review 1 and once every light check of the head is green (ADR-655, ADR-863, [ADR-3476](3476-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+- Heavy suites start only by hand, after Review 1 and once every light check of the head is green (ADR-655, ADR-863, [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 - A task outside coordinator mode still waits for Review 1 before its light checks start.
 
 ## Addendum: the CI controller dispatches the light checks of repositories without the gate

@@ -1210,7 +1210,7 @@ async def _check_facts(
     except GitHubAppError as error:
         _swallow(error)
         migrations = None
-    checks_fact, light_missing, unread = "failure", False, both is None
+    checks_fact, light_missing, unread, alone = "failure", False, both is None, dict[str, Any]()
     ignored: frozenset[int] | None = frozenset()
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
@@ -1246,6 +1246,7 @@ async def _check_facts(
             )
         if ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
+        alone = checks.light_alone(*both, verdicts, ignored, required, leave_out=verdicts | {MIGRATIONS})
         details = {
             "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
             "helpers": check_details.helpers(both[0], ignored or frozenset()),
@@ -1261,6 +1262,7 @@ async def _check_facts(
         **({MIGRATIONS_UNREAD: True} if migrations is None else {}),
         # named for the release page (ADR-1821 section 12)
         **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
+        **alone,
         **(
             checks.ignored_checks(ignored, runs=both[0], statuses=both[1], verdicts=verdicts)
             if both is not None and _github_merge(repo, base_ref, pull)
@@ -1272,7 +1274,10 @@ async def _check_facts(
     if triage and head_lists is not None and merge_lists is not None:
         facts["triage"] = await coordinator_checks.triage(
             read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
-            statuses=[*head_lists[1], *merge_lists[1]], verdicts=verdicts, ran=verdicts | {MIGRATIONS},
+            statuses=[
+                item for item in (*head_lists[1], *merge_lists[1]) if not alone or item["context"] != checks.HEAVY_ROWS
+            ],
+            verdicts=verdicts, ran=verdicts | {MIGRATIONS},
             ignored=ignored, lifecycle=required_workflows, names=names,
         )  # fmt: skip
     merged = None if other == head or merge_lists is None else (other.lower(), merge_lists[0], merge_lists[1])
@@ -1449,8 +1454,8 @@ async def _gate_holds(
     rules: Mapping[str, Any], read: Any, repo: str, number: int, head: str, *, facts: dict[str, Any]
 ) -> None:
     """`checks` - and `checks` of the fact `triage` where the build wrote it - are `failure` where auto-merge's gate
-    rules hold the head (`build`)."""
-    held = False
+    rules hold the head (`build`). While the rows of the heavy runs are missing (`checks.LIGHT_ALONE`), the gate is red
+    for them already, so that fact and `triage`, which both leave them out, follow the light-check rule alone."""
     login = MERGE_GATE.get(repo.lower())
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
@@ -1458,14 +1463,15 @@ async def _gate_holds(
     else:
         # a gated repository: the merge executor assesses these facts, so a head the gate holds is never merged (WP-29a)
         passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
-    if not passes:
-        held = True
-    if not await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT):
-        held = True  # the light-check rule holds the merge as `github.merge` would
-    if held:
+    # the light-check rule holds the merge as `github.merge` would
+    light = await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT)
+    alone = facts.get(checks.LIGHT_ALONE)
+    if not (passes and light):
         facts["checks"] = "failure"
-        if "triage" in facts:
+        if "triage" in facts and not (light and alone is not None):
             facts["triage"]["checks"] = "failure"
+    if alone is not None and not light:
+        alone["checks"] = "failure"
 
 
 REVIEW2_MODEL_READ = "review2_model_read"
@@ -2987,7 +2993,14 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
     alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
-    kept_apart = (checks.LIFECYCLE_OPEN, checks.IGNORED, GITHUB_MERGE, holds.AFTER_PULLS, mergerules.KEY)
+    kept_apart = (
+        checks.LIFECYCLE_OPEN,
+        checks.IGNORED,
+        checks.LIGHT_ALONE,
+        GITHUB_MERGE,
+        holds.AFTER_PULLS,
+        mergerules.KEY,
+    )
     for name in (*alone, MIGRATIONS_UNREAD, *kept_apart):
         # the Ready rule's, the light start's, a resting task's, the release executor's, the tree's or the release
         # page's alone: never part of auto-merge's key or decision; of the named earlier pull requests only

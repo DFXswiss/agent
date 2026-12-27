@@ -1043,7 +1043,7 @@ agent-platform task overview --order equivalent                 # most expensive
 agent-platform market-prices --org <org_id>                     # the market prices of the USD equivalent and their sources (admins)
 agent-platform task queue --task <task_id>                      # instructions waiting for the session, withdrawals
 agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your user's own waiting instruction
-agent-platform session show --session <session_id>             # also which Claude subscriptions served it (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
+agent-platform session show --session <session_id>             # also which subscriptions served it, each with its provider (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory (runtime.partial: at least)
@@ -1397,7 +1397,8 @@ The hub checks write rights, that the head is the current head of the open pull 
 The CI controller takes the start on its next poll, at most once.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
 `--before` with the page's `next` shows older ones.
-Start heavy checks only on your user's explicit order and once every light check of the head is green: an agent acting as a session is refused (`mode_needs_instruction`).
+Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
+Start them only once every light check of the head is green (ADR-3478); the hub does not check it.
 
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
@@ -2945,8 +2946,8 @@ VM - requests and tokens (`tokens` = input + output + cache read + cache write; 
 (`model_id` null: not reported), `charged_micro_usd` (real charges, 0 on a subscription) beside `value_micro_usd` (a
 comparison value with its `value_bases`, never money spent), `runtime_ms` of the sessions, `cpu` (core seconds, mean
 and peak cores) and `memory` (mean and peak bytes, GiB-hours), null when never measured - and the breakdown in
-`sessions` and `workvms`; every session names in `subscriptions` the Claude subscriptions that served it (`served`:
-each with `name` where you may read it, `own`, ID, first and last use, requests, tokens and `token_share`; `now` the
+`sessions` and `workvms`; every session names in `subscriptions` the subscriptions that served it (`served`:
+each with `name` where you may read it, `provider`, `own`, ID, first and last use, requests, tokens and `token_share`; `now` the
 one in use or `none` beside `access`; `unattributed_tokens`), as `session show` does (ADR-103 section 5).
 `subscriptions
 usage --subscription <subscription_id>` lists per person every session of that subscription (`by_session`: session, task,
@@ -3050,13 +3051,13 @@ The answer has `totals` (`tokens`, `spread_tokens`, `tasks`, `people`), `api` an
 `tiers` lists per tier its subscriptions, active days, the monthly price in force at the end of the period and its cost; `unassigned` counts the subscriptions without a tier, left out of the cost.
 A subscription whose tier had no price at any time it was active is left out of the cost too (`tiers_without_price`); a price cleared within the period still counts for the days before.
 Then come `series`, `tasks`, `people` (each with the `name` of the member list), `models`, `limits` (the caps the lists were cut at) and `assumptions` (codes of what the figures assume or leave out).
-`subscriptions` (each counted subscription with its `label`, tier, cost, `owner_id` with the member's `owner_name`, null when the owner is no active member, and `pool`) is in the answer of an admin only.
+`subscriptions` (each counted subscription with its `label`, `provider`, tier, cost, `owner_id` with the member's `owner_name`, null when the owner is no active member, and `pool`) is in the answer of an admin only.
 A subscription counts when the rule of the shared subscriptions releases it for the organization (a further record whose use names the organization while its owner is an active member of it, or one the operator's pool reaches the organization through), or when it served one of the organization's sessions in the period (`counted_by` `use`, `served` or `both`).
 A use that names the organization while its owner is no active member of it adds nothing: such a record counts only for a period in which it served one of the organization's sessions, and only then can an admin give it a tier.
 A subscription a member may only look at (not released for the organization, never serving one of its sessions) is not counted (`view_only_not_counted`).
 The period options are those of `costs overview`; `--tasks-sort`, `--people-sort` and `--models-sort` take `api`, `subscription` or `tokens` (tasks also `number`, people also `tasks`), each `_desc` or `_asc`, default `api_desc`.
 The sums over all tasks of an organization come from `costs value` and `costs overview`, not from `task list`, which reads per workgroup and stays bound to the workgroups you read; a task you cannot read is listed with `readable: false` and its figures only.
-`costs value-settings` (admins) without options shows the stored settings: the newest price of every tier that has one and the newest tier of every subscription that has one (with `owner_name`).
+`costs value-settings` (admins) without options shows the stored settings: the newest price of every tier that has one and the newest tier of every subscription that has one (with `provider`, null when its record is gone, and `owner_name`).
 With options it sets the monthly price of a tier (`--price TIER=USD`, at most six decimals, `none` for no price from now on) and the tier of a subscription (`--tier SUBSCRIPTION=TIER` or `none`), each repeatable; the tiers are `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium` and `enterprise`.
 Every change is kept with its time and applies from then on; only a tier's first price also values the days before it, so it counts for the whole period.
 An entry out of form is `invalid_argument`, `reason` `ai_value_setting_invalid`; one the hub refuses is `hub_refused`, `reason` `ai_value_setting_refused`, with the `options` it names; a member who is no admin gets `not_admin` (a write also anyone else of a known organization); reading the settings of an organization you are no member of gets `not_found`.

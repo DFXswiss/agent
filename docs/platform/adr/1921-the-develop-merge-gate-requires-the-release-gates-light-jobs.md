@@ -9,7 +9,7 @@ Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-op
 The device codes `checks_rule=<code>` of decision 1 remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 (owner order)"): no ruleset or branch rule of `develop` requires a status check, and the rule files of `develop` are withdrawn.
 Amended on 2026-12-27 by the owner's order (section "Amendment of 2026-12-27: GitHub holds every merge on the light checks"), which replaces that correction for the light checks: `runbooks/ci-rules/develop.json` exists again and requires the commit statuses of the dispatched light runs.
-Point 5 of that amendment is amended by [ADR-3476](3476-review-1-then-the-light-checks-then-the-heavy-runs.md): a start by hand needs a Review 1 of the head without a defect, except on a pull request no task leads.
+Point 5 of that amendment is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a start by hand needs a Review 1 of the head without a defect, except on a pull request no task leads.
 The merge queue stays withdrawn.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the heavy suites are no longer judged on `staging`; the release into `main` needs fresh results of the heavy tests, and `release suites` is removed.
 
@@ -72,7 +72,7 @@ Decision:
 4. `staging.json` stays as it is and is applied as well.
    Its head is the head of `develop`, whose push run brings `check` and `static` as counted check runs.
    Once it is applied, the hub withholds the release exception for `staging` (`github_requires_checks`).
-5. Neither rule leaves a dead end: when they did not start by themselves, anyone with write access starts the light checks of a head by hand, once its Review 1 has no defect or when no task leads the pull request ([ADR-3476](3476-review-1-then-the-light-checks-then-the-heavy-runs.md)):
+5. Neither rule leaves a dead end: when they did not start by themselves, anyone with write access starts the light checks of a head by hand, once its Review 1 has no defect or when no task leads the pull request ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)):
    `gh workflow run platform-pr-check.yml --ref <branch> -f head=<head sha> -f pr=<number>`, and the same with `platform-static.yml`.
    For the head of `develop` a re-run of its push run renews the result.
 6. A pull request from a fork gets no dispatch, so it cannot be merged into `develop` directly; a person takes its change into a branch of this repository, as [ADR-902](902-no-ci-before-review-1.md) says already.
@@ -83,7 +83,7 @@ Decision:
    - It never does so for a fork, for a held pull request, for one with a merge conflict, and in a repository whose light checks the platform runs itself, which starts them on the review record.
    - It orders no review for it and neither marks it ready nor merges it on this ground.
    - It holds in every coordinated repository, not in this one alone.
-8. The rule belongs to the standard and holds for every repository that adopts A38 ([docs/a38.md](../../a38.md#start-and-budget-of-the-checks)).
+8. The rule belongs to the standard and holds for every repository that adopts A38 ([docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#start-and-budget-of-the-checks)).
 
 An administrator of the repository applies each file once as a repository ruleset of its own, `staging.json` at any time and `develop.json` after this change is on `develop`:
 

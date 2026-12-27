@@ -1588,7 +1588,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-59](../KONZEPT.md#e-59)
   - Rule (short): What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
     A full suite counts and the checks of a head start only after the defect-free Review 1 of the same head; a new head needs a new Review 1 unless the hub carried the record over to it ([ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); markdown-only pull requests need no report; fork holds stay.
-    A heavy run of a pull request starts only when every light check of the head is green ([ADR-3476](../adr/3476-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+    A heavy run of a pull request starts only when every light check of the head is green ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   - Status: gebaut
   - Where: [ADR-655](../adr/655-full-suite-after-review-1.md): the A38 guard refuses a local CI report whose run started before that comment, the runner holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run`, the CI controller holds the checks of a head (except the release pull request of a release rule, spec 16 §18.2, since 2026-12-06);
     [ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md): this repository's own pull request suites on GitHub Actions wait for that comment as well.

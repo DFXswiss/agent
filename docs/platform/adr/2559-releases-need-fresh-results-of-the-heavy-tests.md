@@ -12,7 +12,7 @@ Its points 1 and 2 are amended by [ADR-2852](2852-the-hub-measures-develop-every
 Its point 2 is amended by [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md): a person may also order exactly the heavy test runs a branch touches, on one GitHub runner.
 Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone, and the sentences of this decision that restated or contradicted it are replaced.
 Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check and on no schedule; points 10, 13, 14, 16, 19 and 20 state that.
-Its points 1 and 2 and point 3 of the amendment of 2026-12-24 are amended by [ADR-3476](3476-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a heavy run starts only after a Review 1 without a defect and green light checks of the head.
+Its points 1 and 2 and point 3 of the amendment of 2026-12-24 are amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a heavy run starts only after a Review 1 without a defect and green light checks of the head.
 Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are-judged-early): the light checks judge both lists on every pull request into `develop` and on `develop`, and a red row holds `develop` -> `staging`.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
@@ -111,7 +111,7 @@ Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are
 ### What has no heavy results check
 
 21. The heavy results check does not judge a pull request into `develop`, and no ruleset of `develop` requires it.
-    There the light check `platform-pr-check` reads only the rows of the runs the pull request touches (`scripts/due_tests.py check`).
+    There the check `heavy test rows`, which is no light check, reads the rows of the runs the pull request touches ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
     The light checks also test the logic of the heavy results check on small repositories of their own, and the form of the real result file.
     Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are-judged-early): the light check also judges every row and names it, and only what the change brings holds the pull request.
     What such a pull request owes says the rule the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place) names.
@@ -168,7 +168,7 @@ This decision keeps what was decided for this repository and why:
 1. A pull request answers for what it touches, and the release `staging` -> `main` for every row of both lists.
    That ends a run of all suites as the only way to results (points 2 and 7) and the sentence that the author of a feature pull request has nothing to do (point 8).
 2. What a pull request touches is cut to one level, because tracing every import made most pull requests of another repository touch nearly every endpoint, a whole suite through the back door.
-3. The touched runs come after Review 1 and after green light checks of the head, wherever they run ([ADR-3476](3476-review-1-then-the-light-checks-then-the-heavy-runs.md)), so "no CI before Review 1" ([ADR-902](902-no-ci-before-review-1.md)) stays unbroken.
+3. The touched runs come after Review 1 and after green light checks of the head, wherever they run ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)), so "no CI before Review 1" ([ADR-902](902-no-ci-before-review-1.md)) stays unbroken.
 4. The release pull request `develop` -> `staging` waits for no result; points 18 to 20 state the check as a voluntary one.
    `docs/platform/runbooks/ci-rules/staging.json` no longer names `heavy results check`.
    Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are-judged-early): this merge waits for both lists through `check`, and that file stays as it is.
@@ -177,7 +177,7 @@ This decision keeps what was decided for this repository and why:
 
 What serves the rule here:
 
-- `platform-pr-check` compares the rows with what a pull request touches: `scripts/due_tests.py check` those of the heavy test runs, `scripts/response_times_touched.py` those of the endpoints.
+- Two scripts compare the rows with what a pull request touches: `scripts/list_checks.py --rows` those of the heavy test runs, as the check `heavy test rows` ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)), and `scripts/response_times_touched.py` those of the endpoints, as part of the light checks.
 - `scripts/due_tests.py list` names what is due, and `scripts/due_tests.py run` starts one run by itself and enters its row; `heavy-results.yml` still runs all suites in one run, their jobs one after the other.
 - The rows of the three runs that are a job of `platform-web` come from their own commands or from the list of jobs of a run of `heavy-results` ([ADR-2663](2663-one-row-per-heavy-test-run.md) point 7).
 - The release gate judges the rows of both lists: `scripts/heavy_results_check.py` and `scripts/response_times_check.py`.
@@ -207,12 +207,15 @@ Judging the two lists only reads files and takes about ten seconds, so it is a l
 6. One exception to point 5: a pull request that changes nothing but the two lists is not held by a red run it enters.
    The measuring run of [ADR-2852](2852-the-hub-measures-develop-every-night.md) reports what `develop` gives and did not cause it; holding it back would keep the good rows of that night away from `develop` too.
    Once it is merged, the red row holds `develop` -> `staging` by point 4.
-   `scripts/due_tests.py check` judges the runs a change touches as before.
+   The runs a change touches are judged as before.
 7. The report and a warning of the run name the rows that pass today and are too old within the next 24 hours, so that they are renewed before they hold a release.
    They fail nothing.
 8. On `staging` and `main` the step ends at once, because the release gate judges there.
    The release gate, its events and the 72 hours stay exactly as they are.
 9. `platform-heavy-results-check.yml` stays as the start by hand that judges the heavy test runs of the same head again.
+
+Point 5 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a missing, red or old row of a heavy run no longer fails `check`, because that run may start only once `check` is green.
+The status `heavy test rows` holds Ready and the merge for it instead.
    It changes the status `heavy results check` alone and never the check `check`; for that a person re-runs the run of `develop`.
 
 The gap of point 14 exists here as well: a green head of `develop` without a new push can outlive the 72 hours, which point 7 names a day ahead and the release gate catches before `main`.

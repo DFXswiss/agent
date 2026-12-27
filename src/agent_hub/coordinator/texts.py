@@ -16,6 +16,8 @@ import json
 from dataclasses import replace
 from typing import cast
 
+from agent_hub.automerge.rules.checks import HEAVY_ROWS
+
 from . import light, machine
 from .machine import Order
 
@@ -351,9 +353,16 @@ BASE_STEP = (
 )
 """Step 1b of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
+ROWS_STEP = (
+    f"1c. When {HEAVY_ROWS} is the only red check, no job failed and nothing is to be fixed: every light check of this"
+    " head is green, so its heavy test runs may start now. The status names the runs; start each once with test.run,"
+    " enter its row and commit all rows in one push. The new head starts with Review 1 again."
+)
+"""Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs, not for a fix."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request.",
     BASE_STEP,
+    ROWS_STEP,
     "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",
     "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"
     f" local CI report of a private repository: {NO_SUITE}",

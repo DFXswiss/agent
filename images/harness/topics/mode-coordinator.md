@@ -10,7 +10,7 @@
 - Never close or replace the pull request, open no second one for the same change, and request `github.merge` only when
   a job names it.
 - The light checks start by themselves after a Review 1 without a defect; never start them yourself or earlier.
-  The heavy runs follow once they are green (topic `tests`).
+  The heavy runs follow once they are green (topic `run-order`).
 - A job lifts no other rule: say in your answer what you left out and why.
 - A job for a stacked pull request may come too early: the topic `reviews` says what it may not get yet and what you
   answer.

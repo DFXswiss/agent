@@ -13,6 +13,8 @@ The mapping:
   While the switch `records_decide` is on (`FactsAssessor.records`), both come from the review columns of the pull
   request's row instead (`from_records`), which only review records set then (docs/platform/pull-request-records.md,
   "The record decides"); the rest of the facts stays as built.
+- `heavy_rows_open`: the check of the rows of the heavy runs is not green (`checks.LIGHT_ALONE`, ADR-3478). It is no
+  light check, so `light` is judged without it.
 - `light`: the facts the CI gate of ADR-902 decides by - a check that failed but the verdicts on A38 (`red_checks`
   exactly true) failed, a required workflow without any run of the head (`light_missing` exactly true) missing, every
   check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
@@ -125,14 +127,16 @@ _RED = (
 def time_limited(connection: Any, repo_id: UUID, head: str, base: str, kept: Mapping[str, Any]) -> tuple[int, ...]:
     """GitHub's IDs of the red check runs of the head, sorted, when only the time limit of their job ended every one of
     them (the kept fact `DETAILS`); empty when another check run or status of the head is red as well, or when the build
-    names none. The verdicts on A38, the hub's own statuses and the helper jobs are no checks here either."""
+    names none. The verdicts on A38, the hub's own statuses, the rows of the heavy runs (`checks.HEAVY_ROWS`) and
+    the helper jobs are no checks here either."""
     details = kept.get(DETAILS)
     if not isinstance(details, Mapping):
         return ()
     limited = {item for item in details.get(TIME_LIMIT) or () if type(item) is int}
     if not limited:
         return ()
-    ignored = policy.own_verdicts(base) | checks.HUB_STATUSES | {str(name) for name in details.get(HELPERS) or ()}
+    ignored = policy.own_verdicts(base) | checks.HUB_STATUSES | {checks.HEAVY_ROWS}
+    ignored |= {str(name) for name in details.get(HELPERS) or ()}
     rows = connection.execute(_RED, (repo_id, head, list(checks.GOOD_CONCLUSIONS), list(checks.BAD_STATUSES)))
     red = [(str(row[0]), int(row[2])) for row in rows.fetchall() if row[1] not in ignored]
     if not red or any(kind != "check_run" or ident not in limited for kind, ident in red):
@@ -144,12 +148,21 @@ def _review(value: object) -> ReviewState:
     return "clean" if value == "clean" else "defects" if value == "defects" else "missing"
 
 
-def _light(facts: conditions.Facts) -> LightState:
-    if facts.red_checks is True:
+def _rows_open(kept: Mapping[str, Any]) -> bool:
+    """`Assessment.heavy_rows_open` from the kept facts."""
+    return isinstance(kept.get(checks.LIGHT_ALONE), Mapping)
+
+
+def _light(facts: conditions.Facts, kept: Mapping[str, Any]) -> LightState:
+    """The state of the light checks; the check of the rows of the heavy runs is none (`checks.LIGHT_ALONE`)."""
+    red, state = facts.red_checks, facts.checks
+    if _rows_open(kept):
+        red, state = kept[checks.LIGHT_ALONE].get("red"), kept[checks.LIGHT_ALONE].get("checks")
+    if red is True:
         return "failed"
     if facts.light_missing is True:
         return "missing"
-    return "passed" if facts.checks == "success" else "pending"
+    return "passed" if state == "success" else "pending"
 
 
 def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
@@ -257,7 +270,8 @@ def assessment_of(
         review1=_review(facts.review1),
         review2=_review(facts.review2),
         review2_after=review2_after,
-        light=_light(facts),
+        light=_light(facts, kept or {}),
+        heavy_rows_open=_rows_open(kept or {}),
         light_read=(kept or {}).get(hubfacts.LIGHT_UNREAD) is not True,
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,

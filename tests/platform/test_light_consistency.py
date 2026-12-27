@@ -1061,18 +1061,25 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     monkeypatch.setattr(TOOL.subprocess, "run", run)
     monkeypatch.setattr(TOOL, "unfit", lambda root: [])
     monkeypatch.setenv("GITHUB_ACTIONS", "")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/feature")
     assert TOOL.main([suite]) == 3
     expected = TOOL.command(suite, LISTED[suite])
     guard = (
         [
             ([sys.executable, "-I", *TOOL.RAISE_GUARD], ROOT, False),
-            *(([sys.executable, *check], ROOT, False) for check in TOOL.TOUCHED_GUARDS.values()),
+            *(
+                ([sys.executable, *check], ROOT, False)
+                for what, check in TOOL.TOUCHED_GUARDS.items()
+                if what != "heavy test runs"
+            ),
         ]
         if suite == "platform"
         else []
     )
     assert runs == [*guard, (expected, ROOT if suite == "platform" else ROOT / "web", False)]
-    assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
+    apart = "touched heavy test runs: no light check; the check `heavy test rows` of the pull request judges their rows"
+    said = [apart] if suite == "platform" else []
+    assert capsys.readouterr().out.splitlines() == [*said, "+ " + " ".join(expected)]
 
 
 @pytest.mark.parametrize(
@@ -1131,6 +1138,8 @@ def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
             return subprocess.CompletedProcess(command, tests)
         return subprocess.CompletedProcess(command, guard if TOOL.TOUCHED_GUARDS[what][0] in command else 0)
 
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/develop")
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     monkeypatch.setattr(TOOL.subprocess, "run", run)
     monkeypatch.setattr(TOOL, "unfit", lambda root: [])
@@ -1142,8 +1151,32 @@ def test_the_merge_queue_leaves_the_rows_of_the_branch_to_its_head(monkeypatch: 
     """A squashed commit does not show which rows the branch entered nor where it began; the endpoints are judged there
     as well."""
     monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/gh-readonly-queue/develop/pr-1-a")
     monkeypatch.setattr(TOOL.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1))
     assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0, 0]
+
+
+@pytest.mark.parametrize(
+    ("ref", "code"),
+    [
+        ("refs/heads/develop", 1),
+        ("refs/heads/staging", 1),
+        ("refs/heads/main", 1),
+        ("refs/heads/Develop", 0),
+        ("refs/heads/feature", 0),
+        (None, 0),  # a laptop or a work VM
+    ],
+)
+def test_no_light_check_of_a_pull_request_asks_for_the_row_of_a_heavy_run(
+    monkeypatch: pytest.MonkeyPatch, ref: str | None, code: int
+) -> None:
+    """A heavy run starts only after fully green light checks (ADR-3478)."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.delenv("GITHUB_REF", raising=False)
+    if ref:
+        monkeypatch.setenv("GITHUB_REF", ref)
+    monkeypatch.setattr(TOOL.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1))
+    assert TOOL.touched_guard("heavy test runs") == code
 
 
 @pytest.mark.parametrize(

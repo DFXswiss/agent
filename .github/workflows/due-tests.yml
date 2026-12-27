@@ -2,7 +2,8 @@
 # other (ADR-2968). A person starts it, or an agent on a person's order: `gh workflow run due-tests.yml --ref <branch>`,
 # or Actions -> due-tests -> Run workflow; `-f runs="<run>; <run>"` names the runs. No pull request event, label,
 # comment, push or schedule starts it. On a pull request it starts only after a Review 1 of the head without a defect
-# and once every light check of that head is green (ADR-3476). It never runs a whole suite: the runs come from `scripts/due_tests.py select`.
+# and once every light check of that head is green (ADR-3478). It never runs a whole suite: the runs come from
+# `scripts/due_tests.py select`.
 # What a pull request runs says "What a pull request tests and measures":
 # https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 #
@@ -12,7 +13,7 @@
 #
 # It writes nothing to the repository and posts no commit status. The lines of the runs are in the job summary, in the
 # log and in the artifact `due-tests`; the author enters them with `python3 scripts/due_tests.py enter` and commits the
-# rows, which `platform-pr-check` judges.
+# rows, which the check `heavy test rows` judges.
 name: due-tests
 
 on:

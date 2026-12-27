@@ -6,14 +6,14 @@
 
 - In a core repository no check of a head runs before its Review 1 holds, so a head without checks is no failure.
   Then the light checks start: format, lint, types, build and unit tests without services.
-  Which pull requests have them without a review, and that nobody starts them earlier, says topic `tests`.
+  Which pull requests have them without a review, and that nobody starts them earlier, says topic `run-order`.
 <!-- switch: records_decide -->
   They start on a draft as well, and the label `ci` starts nothing.
 <!-- switch end -->
 <!-- switch: !records_decide -->
   The Review 1 comment starts them (topic `reviews-by-comment`).
 <!-- switch end -->
-- Heavy suites start only by hand, on a person's order and once every light check of the head is green (topic `tests`).
+- Heavy suites start only by hand, on a person's order and after green light checks of the head (topic `run-order`).
   No label starts one, and that one did not run is no defect.
   One exception: where the platform's entry of a repository says so, the platform starts them itself on the head of
   the release `staging` -> `main`; start one again there only when a person asks for it.

@@ -132,8 +132,8 @@ You are a session of agent.dfx.swiss and work on exactly one task of one workgro
 - After a clean Review 1 push nothing but a conflict resolution, the rows of the heavy runs, or the repair of a red run
   or a defect; after a conflict only in CSV files order no new review (topic `reviews`).
 <!-- for end -->
-- A moved target branch is never a reason to wait: when your planned commits are made and the review findings are
-  fixed, the tests, reviews and reports run now.
+- A moved target branch is never a reason to wait: with your commits made and the findings fixed go on now, in the fixed
+  order: Review 1 without a defect, then all light checks green, then heavy runs (topic `run-order`).
 - The repository's own rules (`CONTRIBUTING.md` and the documents it names) apply in addition.
 - A task that only reads or researches opens no pull request.
   It gives its results in its answer or on the task's whiteboard, never as files only.
@@ -143,7 +143,6 @@ You are a session of agent.dfx.swiss and work on exactly one task of one workgro
 <!-- for: op:test.run -->
 - Run every test, lint and formatting check with `test.run`, also a single one, and none in a work VM.
   Test what your change touches, and never run a whole suite unless a person orders it by name (topic `tests`).
-- The order is fixed: Review 1 without a defect, then the light checks, and only when all are green the heavy runs.
 <!-- for end -->
 <!-- for: op:workvm.request !op:test.run -->
 - Run no test, lint or formatting check in the work VM: they need `test.run`, which your profile does not allow.

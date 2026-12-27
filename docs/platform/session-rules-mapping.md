@@ -1114,13 +1114,14 @@ What left the entries of a pull request, a review and a merge before stands in s
 
 ## The order of the runs
 
-[ADR-3476](adr/3476-review-1-then-the-light-checks-then-the-heavy-runs.md) replaced these statements; the order stands in the topic `tests`.
+[ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) replaced these statements; the order stands in the topic `run-order`.
 
 | Entry | Statement | Now | Note |
 |---|---|---|---|
-| topic `tests` | test the finished state before Review 1 | topic `tests` | own files before Review 1, heavy runs after the light checks |
-| topic `tests` | push the rows before Review 1 | topic `tests` | only the measured rows of endpoints; those of heavy runs come later |
+| topic `tests` | test the finished state before Review 1 | topics `tests`, `run-order` | own files before Review 1, heavy runs after the light checks |
+| topic `tests` | push the rows before Review 1 | topics `tests`, `run-order` | only the measured rows of endpoints; those of heavy runs come later |
+| core | the tests, reviews and reports run now, once the commits are made | core | with the order of the runs |
 | topic `ci` | a platform job may start named light checks earlier | deleted | replaced: no light check before a Review 1 without a defect |
-| topic `ci` | a release pull request has its light checks without a review | topic `tests` | |
+| topic `ci` | a release pull request has its light checks without a review | topic `run-order` | |
 | topic `mode-coordinator` | start light checks a Review 1 job names | deleted | replaced: never start them yourself |
 | `github.workflow_dispatch` | for the light checks a Review 1 job names | deleted | the hub refuses it, `light_not_coordinated` |

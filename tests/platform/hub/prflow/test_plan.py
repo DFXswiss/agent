@@ -213,6 +213,21 @@ def test_review_2_waits_for_the_light_checks() -> None:
     assert kinds(view(), assessment(review2="defects")) == ["fix_review", "status"]
 
 
+def test_the_heavy_runs_come_after_green_light_checks_and_before_review_2() -> None:
+    """ADR-3478: the rows make a new head, so this one gets no Review 2, no Ready and no merge; nothing is re-run."""
+    rows = assessment(heavy_rows_open=True, review2="missing")
+    assert kinds(view(), rows) == ["fix_checks", "status"]
+    [fix, status] = plan(view(), rows, FULL, Done(), now=NOW, budget=10).intents
+    assert status.detail["description"] == planner.HEAVY_ROWS
+    assert fix.key != _key("fix_checks")
+    assert kinds(view(), assessment(heavy_rows_open=True)) == ["fix_checks", "status"]
+    assert kinds(view(draft=False), assessment(heavy_rows_open=True)) == ["fix_checks", "status"]
+    assert kinds(view(fork=True), rows) == ["status"]
+    # before the light checks are green nothing asks for a heavy run
+    assert kinds(view(), assessment(heavy_rows_open=True, light="pending")) == ["status"]
+    assert kinds(view(), assessment(heavy_rows_open=True, light="failed")) == ["ci_rerun", "status"]
+
+
 def test_a_red_light_check_is_rerun_once_then_fixed() -> None:
     """ADR-1467 section 2: the fix comes only for a newer red attempt or after the wait, never on the old red run."""
     verdict = assessment(light="failed", review2="missing")
@@ -322,9 +337,14 @@ def test_a_kind_whose_last_write_never_left_the_hub_waits(kind: str, verdict: As
     assert kind in kinds(current, verdict, done=Done(live=True, waits={(OLD, kind): until}))
 
 
-def test_the_marked_start_of_the_light_checks_never_waits() -> None:
-    done = Done(live=True, records=True, waits={(HEAD, "ci_dispatch"): NOW + timedelta(minutes=2)})
-    assert "ci_dispatch" in kinds(view(), assessment(light="missing", review2="missing"), done=done)
+def test_the_marked_start_of_the_light_checks_waits_only_for_its_own_attempts() -> None:
+    """The wait of the same kind of `prflow.live` does not hold it."""
+    missing, until = assessment(light="missing", review2="missing"), NOW + timedelta(minutes=2)
+    of_live = Done(live=True, records=True, waits={(HEAD, planner.wait_name("ci_dispatch", marked=False)): until})
+    assert "ci_dispatch" in kinds(view(), missing, done=of_live)
+    own = replace(of_live, waits={(HEAD, planner.wait_name("ci_dispatch", marked=True)): until})
+    assert "ci_dispatch" not in kinds(view(), missing, done=own)
+    assert "ci_dispatch" in kinds(view(), missing, done=own, now=until)
 
 
 def test_a_status_that_never_left_the_hub_does_not_count_toward_the_limit_of_a_head() -> None:
@@ -762,6 +782,16 @@ def test_a_light_run_only_its_time_limit_ended_is_started_once_more_while_the_hu
         (limited, leading, "DFXswiss/backend"),
     ):
         assert kinds(view(repo=repo), verdict, done=done) == ["fix_checks", "status"]
+
+
+def test_a_second_start_whose_attempts_were_all_lost_leaves_the_head_to_the_fix() -> None:
+    current, limited = view(repo="DFXswiss/agent"), assessment(light="failed", light_timed_out=True)
+    done = Done(leads=True, records=True)
+    for _ in range(planner.TRIES):
+        [key] = [i.key for i in plan(current, limited, FULL, done, now=NOW, budget=9).intents if i.kind == "ci_recover"]
+        assert key not in done.lost
+        done = replace(done, keys=done.keys | {key}, lost=done.lost | {key})
+    assert kinds(current, limited, done=done) == ["fix_checks", "status"]
 
 
 @pytest.mark.parametrize(

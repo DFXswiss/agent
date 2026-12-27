@@ -2308,6 +2308,28 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     assert store.triage_of({"checks": "success"}, True) == ((), 0)
 
 
+@pytest.mark.parametrize("triage", [False, True])
+def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(triage: bool) -> None:
+    """ADR-3478: the job for them comes once every other check passed, never while a light check runs."""
+
+    def found(red: bool, state: str) -> dict[str, Any]:
+        alone = {"red": red, "checks": state}
+        return {
+            "checks": "failure",
+            "red_checks": True,
+            "light_missing": False,
+            "light_alone": alone,
+            "triage": {**alone, "stale": 0, "rerun": [], "going": False},
+        }
+
+    assert store.checks_of(found(False, "success"), triage) == "failure"
+    assert store.checks_of(found(False, "pending"), triage) == "pending"
+    assert store.checks_of(found(True, "failure"), triage) == "failure"
+    assert store.checks_of({**found(False, "success"), "light_missing": True}, triage) == "pending"
+    nothing = cast(Any, None)
+    assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == (machine.CHECKS_PENDING, None, ())
+
+
 def test_the_light_checks_are_those_of_the_repository_for_an_own_branch_with_the_switch() -> None:
     """ADR-1478 (`store.light_of`) as amended on 2026-12-23: the repository's light workflows while the switch is on,
     unless the last build of the facts, of any head, says a fork; also without a build or one that does not tell (the

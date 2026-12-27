@@ -79,6 +79,8 @@ TOUCHED_GUARDS = {
     "inventory entries": ("scripts/inventory_additions.py",),
 }
 """The checks of what the change touches that `platform` runs after it (`touched_guard`)."""
+PUSHED = frozenset({"refs/heads/develop", "refs/heads/staging", "refs/heads/main"})
+"""The branches whose light checks also run the guard of the heavy test runs."""
 LAUNCHER_GUARD = (
     "tests/platform/launcher/test_no_directory_lookup.py::test_the_built_binary_imports_no_directory_function"
 )
@@ -314,9 +316,14 @@ def raise_guard() -> int:
 def touched_guard(what: str) -> int:
     """What this change touches, each measured or run again (`TOUCHED_GUARDS`). It reads the history `raise_guard`
     fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there. A merge queue tests one
-    squashed commit, which no longer shows the rows the branch entered nor where the branch began, so the heavy test
-    runs and the inventory entries are judged on the head of the pull request only."""
-    if what != "endpoints" and os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
+    squashed commit, which no longer shows the rows the branch entered nor where the branch began, so the inventory
+    entries are judged on the head of the pull request only. The rows of the heavy test runs are judged here on develop,
+    staging and main alone (`PUSHED`): a heavy run starts only after fully green light checks, so no light check of a
+    pull request asks for its row; the check `heavy test rows` does (`scripts/list_checks.py --rows`, ADR-3478)."""
+    if what == "heavy test runs" and os.environ.get("GITHUB_REF") not in PUSHED:
+        print(f"touched {what}: no light check; the check `heavy test rows` of the pull request judges their rows")
+        return 0
+    if what == "inventory entries" and os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
         print(f"touched {what}: judged on the head of the pull request")
         return 0
     done = subprocess.run([sys.executable, *TOUCHED_GUARDS[what]], cwd=ROOT, check=False)

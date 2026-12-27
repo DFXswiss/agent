@@ -75,7 +75,7 @@ def test_only_the_part_platform_has_the_step_of_the_two_lists() -> None:
     assert found == [("platform-pr-check.yml", "platform")]
     # neither context is a check run's name, a required check or one of a dispatched run
     names = _check_run_names() | _required_contexts() | ds.all_contexts()
-    assert not set(ds.LISTS_CONTEXTS) & names
+    assert not {*ds.LISTS_CONTEXTS, ds.ROWS_CONTEXT} & names
 
 
 def test_the_jobs_of_each_workflow_are_exactly_these() -> None:
