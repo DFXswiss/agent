@@ -120,11 +120,11 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 
 ## 5. Brief
 
-- `images/harness/RULES.md` has the section "Working modes", which maps every mode of the catalogue to its rules: the topics `mode-coordinator`, `mode-monitor` and, for `test`, `working-modes` of the reference (`05-runner.md` §8), and the section "Working mode: auto_merge"; a test checks every entry.
+- `images/harness/RULES.md` has the section "Working modes", which maps every mode of the catalogue to its topic of the reference (`05-runner.md` §8): `mode-coordinator`, `mode-monitor`, `merge` for `auto_merge` and `working-modes` for `test`; a test checks every entry.
   How a mode is chosen, quoted, refused and switched off says the topic `working-modes`.
-  The section of `auto_merge` names the topic `merge` (`images/harness/topics/merge.md`), which holds its rules.
 - The runner adds to the context block of a session start the line "Working modes of this task: …" naming the
   sections (request amender `modes.brief`).
+  A guest with the change `HARNESS-CORE` gets the names of the modes alone, and only in a main session.
   Without a mode nothing is added.
 
 ## 6. Drivers

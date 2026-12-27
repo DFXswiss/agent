@@ -155,7 +155,8 @@ def split(taken: float, noted: Sequence[tuple[float, str]]) -> str:
         f"over the bound: {taken * 1000:.1f} ms, {len(noted)} statements {whole * 1000:.1f} ms, of them"
         f" {len(commits)} COMMIT {sum(commits) * 1000:.1f} ms, the rest {(taken - whole) * 1000:.1f} ms"
     )
-    return "\n".join([head, *(f"  {seconds * 1000:.1f} ms {text[:120]}" for seconds, text in sorted(noted, reverse=True))])
+    each = (f"  {seconds * 1000:.1f} ms {text[:120]}" for seconds, text in sorted(noted, reverse=True))
+    return "\n".join([head, *each])
 
 
 def status(response: Any, expected: int) -> None:

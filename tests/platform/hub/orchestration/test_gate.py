@@ -17,6 +17,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.http import pipeline
 from agent_hub.http.routing import route_spec
 from agent_hub.http.writelog import WRITE_METHODS
+from agent_hub.orchestration import gate
 from agent_hub.orchestration.gate import EXEMPT, GUARDED
 from agent_hub.orchestration.holder import HOSTED, Holder
 from agent_hub.orchestration.store import Target, hand_lead, take_claim
@@ -212,10 +213,9 @@ def test_the_next_orchestrator_works_on_after_a_handover_an_end_or_the_expiry(cr
 
 def meanwhile(monkeypatch: pytest.MonkeyPatch, act: Callable[[Any], object]) -> None:
     """`act` commits a transaction of its own between the pipeline's check of a write and the write's transaction."""
-    first = pipeline.check_lead
 
     def checked(context: Any, *request: Any) -> Any:
-        found = first(context, *request)
+        found = gate.check(context, *request)
         with transaction(context.pool) as connection:
             act(connection)
         return found

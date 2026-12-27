@@ -69,8 +69,12 @@ class Writer:
         self.org = org
         self.scoped: bool | None = True
         """In the organization's scope (True), outside a known scope (False), scope not known yet (None)."""
+        self.decided = True
+        """Whether the known scope decides on the repository (`Coordination.decides`)."""
 
-    def permits(self, org: str, repo: str) -> bool:
+    def permission(self, org: str, repo: str) -> bool | None:
+        if not (self.known() and self.decided):
+            return None
         return self.scoped is True and org.lower() == self.org.lower() and repo == REPO
 
     def known(self) -> bool:
@@ -225,6 +229,32 @@ def test_a_write_outside_the_organization_s_scope_waits_or_is_refused(ops: Ops, 
     assert _pass(ops, now, writer) == {writes.UNAVAILABLE: 1}
     unscoped, _session_id, _repo = _labelled(ops, now)
     assert _state(ops, unscoped).writes == ()  # the machine recorded no write: the session sets the label
+
+
+def test_a_write_to_an_account_github_did_not_answer_for_goes_back_to_the_session(ops: Ops, writer: Writer) -> None:
+    """ADR-2842: the scope is known but does not decide on the repository yet, so the write is not refused for good."""
+    now = _now(ops)
+    task, _session_id, _repo = _labelled(ops, now)
+    writer.scoped, writer.decided = False, False
+    assert writes.writes_for(UUID(str(ops.desk.org))) is True
+    assert _pass(ops, now, writer) == {writes.UNAVAILABLE: 1}
+    assert writer.calls == []
+    assert _state(ops, task).writes[0].outcome == writes.UNAVAILABLE
+
+
+def test_the_executor_asks_the_scope_whether_it_decides() -> None:
+    answers = [(frozenset({"dfxswiss/agent"}), True)]
+    scope = github_access.Scope(TENANT, reach=lambda: answers[0])
+    executor = writes.Coordination(lambda: None, lambda: scope)
+    assert executor.decides("gift-org/shop") is False  # no answer yet
+    assert executor.permission(TENANT, "DFXswiss/app") is None
+    scope.refresh_installed()
+    assert executor.known()
+    repos = ("DFXswiss/app", "gift-org/shop")
+    assert [executor.decides(repo) for repo in repos] == [True, False]
+    assert [executor.permission(TENANT, repo) for repo in repos] == [False, None]
+    unscoped = writes.Coordination(lambda: None, lambda: None)
+    assert (unscoped.decides("DFXswiss/app"), unscoped.permission(TENANT, "DFXswiss/app")) == (False, None)
 
 
 def test_a_write_the_hub_cannot_make_ends_visibly_and_goes_back_to_the_session(ops: Ops, writer: Writer) -> None:

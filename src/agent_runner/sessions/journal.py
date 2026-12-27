@@ -410,6 +410,11 @@ def _resumed_ready(session: LocalSession, fields: dict[str, object]) -> str:
     return "prompt_delivering"
 
 
+def _taken(env: Any, kind: str | None, prompt_id: object) -> dict[str, object] | None:
+    """What the `working` transition of a platform prompt also says to a hub that reads it: which prompt it was."""
+    return {"platform_prompt_id": prompt_id} if kind == PLATFORM_TURN and reports_prompts(env) else None
+
+
 async def _apply_state(
     journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord, at: str
 ) -> None:
@@ -431,8 +436,7 @@ async def _apply_state(
             # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt
             kind = await turn_reason(conn, session, record.body.get("prompt_id"))
             reason = kind or reason
-            if kind == PLATFORM_TURN and reports_prompts(journal.env):
-                extra = {"platform_prompt_id": record.body.get("prompt_id")}
+            extra = _taken(journal.env, kind, record.body.get("prompt_id"))
             if session.depth == 0:
                 await _turn_began(journal, conn, session, record.body.get("prompt_id"), kind)
                 # every accepted prompt is a new turn, also typed text and a platform prompt (#2310)
