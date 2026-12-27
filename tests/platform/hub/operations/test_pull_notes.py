@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub import features
@@ -174,7 +175,9 @@ def test_a_repetition_answers_the_note_and_writes_nothing(ops: Ops, repo: str) -
         assert (changed.status_code, changed.json()["error"]) == (409, "id_conflict"), other
 
 
-def test_a_repetition_with_another_head_or_without_its_note_is_other_content(ops: Ops, repo: str) -> None:
+def test_a_repetition_with_another_head_or_without_its_note_is_other_content(
+    ops: Ops, repo: str, owner: psycopg.Connection[Any]
+) -> None:
     _task, session = ops.session()
     body, answer = _note(ops, session, "hint")
     named = {"class": "hint", "head_sha": HEAD}  # the head the first registration left out and the hub kept
@@ -182,7 +185,7 @@ def test_a_repetition_with_another_head_or_without_its_note_is_other_content(ops
     assert (again.status_code, again.json()) == (200, answer | {"replayed": True})
     other = ops.register(body | {"pull_note": PULL | named | {"head_sha": OTHER_HEAD}})
     assert (other.status_code, other.json()["error"]) == (409, "id_conflict")
-    ops.desk.execute("DELETE FROM hub.pull_note WHERE id = %s", body["operation_id"])
+    owner.execute("DELETE FROM hub.pull_note WHERE id = %s", (body["operation_id"],))  # the hub itself never may
     gone = ops.register(body)
     assert (gone.status_code, gone.json()["error"]) == (409, "id_conflict")
     assert _rows(ops) == []

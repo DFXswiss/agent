@@ -47,8 +47,8 @@ COMMAND = re.compile(r"^/agent-ci run [0-9a-f]{40}\b", re.MULTILINE)
 RELEASE = "a38-release-record"
 """The token of a release record in any case, as `.github/workflows/platform-release-gate.yml` finds it."""
 CLOSING = "- Written by the coordinator of agent.dfx.swiss from the hub's records."
-"""The line every closing comment of the coordinator carries (`agent_hub.coordinator.texts.closing_comment`, a test holds
-both together)."""
+"""The line every closing comment of the coordinator carries (`agent_hub.coordinator.texts.closing_comment`, a test
+holds both together)."""
 CLEAR = {
     WRITE: ("repo", "number", "class", "head_sha"),
     LIST: ("repo", "number", "before"),
