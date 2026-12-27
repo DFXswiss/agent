@@ -662,9 +662,12 @@ def test_a_runner_that_stops_never_writes_the_end_of_the_output_twice_at_once(
         monkeypatch.setattr(testrun.Spool, "add", noted)
 
         def more() -> bool:
-            if writing:  # the runner that stops has more to write than the write that still goes
-                add(spools[-1], spools[-1].end, b"more\n")
-            return bool(writing)
+            """The runner stops with more output than the write that still goes holds."""
+            if not beside:
+                return False
+            (job,) = world.helper.jobs.values()
+            job.output = PYTEST_FAIL + b"more\n"
+            return spools[-1].end == len(job.output)
 
         await stopped(old, more)
         (survivor,) = old.survivors.values()
