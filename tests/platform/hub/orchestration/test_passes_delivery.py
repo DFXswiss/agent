@@ -18,7 +18,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from agent_platform import cli
 from agent_runner.telegram import mirror
 from tests.platform.hub.orchestration.hosted_support import Hosted
-from tests.platform.hub.orchestration.support import Crew
+from tests.platform.hub.orchestration.support import Crew, refusal
 
 OWN, LED, GONE = UUID(int=1), UUID(int=2), UUID(int=3)
 
@@ -44,17 +44,17 @@ def test_the_prompt_names_only_commands_of_the_agent_tool() -> None:
     assert named == [
         ["mission", "lead", "list"],
         ["mission", "watch", "list"],
-        ["mission", "claim", "show"],
+        ["mission", "claim", "take"],
         ["mission", "watch", "remove", "--task", "<task_id>"],
     ]
     for command in named:
         parser.parse_args(command)
 
 
-def test_the_prompt_ends_a_pass_that_goes_on_after_a_pause_when_the_claim_is_gone() -> None:
-    """The hub does not enforce it (ADR-2807 section 6), so the session has to read it."""
-    assert "When this pass goes on after a pause, first read who holds the claim" in delivery.DUTIES
-    assert "end it without a further write when another orchestrator does." in delivery.DUTIES
+def test_the_prompt_takes_the_claim_or_ends_a_pass_that_goes_on_after_a_pause() -> None:
+    """The hub does not enforce it (ADR-2807 section 6), so the session has to do it."""
+    assert "When this pass goes on after a pause, first take the claim" in delivery.DUTIES
+    assert "end it without a further write when another orchestrator holds it." in delivery.DUTIES
 
 
 def test_a_pass_handed_over_late_starts_with_the_whole_claim(hosted: Hosted) -> None:
@@ -175,6 +175,39 @@ def test_a_turn_with_the_prompt_of_a_cancelled_pass_loses_no_event(hosted: Hoste
     hosted.steer("pause")
     begin(hosted, found["prompt_id"])
     assert (hosted.row().last_pass, hosted.kept(task)) == (None, "idle")
+
+
+def test_a_turn_that_arrives_after_the_claim_was_handed_over_loses_no_event(hosted: Hosted) -> None:
+    """The next sweep cancels the open pass long before the claim's end, so the late transition delivers nothing: its
+    events are open again and named once more after the claim came back."""
+    task = hosted.watched()
+    hosted.turn(task, "idle")
+    hosted.sweep()
+    [found] = hosted.listed()
+    crew = hosted.crew
+    assert crew.hosted.claim("handover", to=crew.away.holder)[0] == 200
+    hosted.sweep()
+    begin(hosted, found["prompt_id"])
+    assert (hosted.row().last_pass, hosted.kept(task), hosted.steps()) == (None, "idle", ["ordered", "cancelled"])
+    hosted.rest()
+    assert crew.away.claim("handover", to={"name": "hosted"})[0] == 200
+    hosted.sweep()
+    [again] = hosted.listed()
+    assert again["id"] != found["id"]
+    assert f"- task {task}: idle" in again["text"]
+
+
+def test_a_working_session_gets_an_expired_claim_back_only_by_taking_it(hosted: Hosted) -> None:
+    """The hub renews no claim that ended, so the resumed pass takes it first (`delivery.DUTIES`)."""
+    hosted.watched()
+    hosted.sweep()
+    [found] = hosted.listed()
+    begin(hosted, found["prompt_id"])
+    hosted.sweep(minutes=46)
+    crew = hosted.crew
+    assert crew.main.read()["claim"] is None
+    assert crew.hosted.claim("take")[0] == 200
+    assert refusal(crew.main.claim("take")) == (409, "claim_held", crew.hosted.holder)
 
 
 def test_a_pass_waits_for_a_session_that_serves_its_tools(crew: Crew) -> None:

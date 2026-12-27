@@ -277,6 +277,45 @@ def test_a_lead_handed_over_after_the_first_check_refuses_the_old_holders_write(
     assert desk.rows(stored) == [(before[0][0] + 1,)]
 
 
+@pytest.mark.parametrize("write", ["workflow", "checks"])
+def test_a_refusal_for_another_reason_keeps_it_when_the_lead_is_handed_over_before_its_row(
+    crew: Crew, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    """Both routes record a refusal in a transaction of its own, after the one of the write was rolled back: its row is
+    no write on the target, so the new lead neither replaces the reason nor loses the row."""
+    desk = crew.checkpoints.outbox.desk
+    if write == "workflow":
+        estate = Estate(crew.checkpoints)
+        estate.pull(NUMBER, name=AGENT)
+        estate.run(file="platform-static.yml", branch="feature", head=HEAD, status="in_progress")
+        path, action, reason = estate.requests, "pr.workflow_run", "run_active"
+        body = {
+            "action": "start",
+            "workflow": "platform-static.yml",
+            "branch": "feature",
+            "idempotency_key": "a-key-of-it",
+        }
+    else:
+        pull(crew.checkpoints, NUMBER)
+        path, action, reason = f"/v1/workgroups/{desk.wg}/ci-starts", "pr.ci_start", "review1_missing"
+        body = {"number": NUMBER, "head_sha": HEAD, "checks": []}
+    target = Target.pull("dfxswiss/agent", NUMBER)
+    led = {"repo": "DFXswiss/agent", "number": NUMBER}
+    assert crew.main.lead("set", led, until=crew.later(hours=1))[0] == 200
+
+    def hand(connection: Any) -> None:
+        hand_lead(connection, UUID(crew.user), target, None, HOSTED, None, crew.hub.clock(), force=True)
+
+    with monkeypatch.context() as patched:
+        meanwhile(patched, hand)
+        answer = crew.main.send("POST", path, {"repo": "DFXswiss/agent", **body})
+    assert refusal(answer) == (409, reason, None)
+    rows = desk.rows("SELECT result, actor_id, agent_id, detail FROM hub.audit WHERE action = %s", action)
+    assert [(row[0], str(row[1]), str(row[2]), row[3]["event"], row[3]["reason"]) for row in rows] == [
+        ("denied", crew.user, crew.main.holder["agent_id"], "refused", reason)
+    ]
+
+
 def test_a_write_whose_request_was_cancelled_still_judges_the_lead_again(
     crew: Crew, monkeypatch: pytest.MonkeyPatch
 ) -> None:

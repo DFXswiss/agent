@@ -77,6 +77,8 @@ _WITHOUT: ContextVar[psycopg.Connection[Any] | None] = ContextVar("audit_without
 """The connection of the open `without_audit_lock` block."""
 MAX_DETAIL_KEYS = 32
 MAX_DETAIL_TEXT = 256
+REFUSED = "denied"
+"""The result of a row that records a refusal."""
 Check = Callable[[psycopg.Connection[Any]], None]
 _RECHECK: ContextVar[Check | None] = ContextVar("audit_recheck", default=None)
 """The check of the open `rechecked` block. A copied context keeps it after the block's end (`rechecked`)."""
@@ -305,6 +307,10 @@ def rechecked(check: Check | None) -> Iterator[None]:
     checked state also does under the lock cannot change between the check and the commit. The request pipeline sets it
     for the route of an orchestrator's write (`agent_hub.orchestration.gate`); None: no check inside the block.
 
+    Rows that all record a refusal (`REFUSED`) are appended without the check: the write they name did not happen,
+    and its own refusal stands. So a route that records one in a second transaction, after the write's was rolled
+    back, needs nothing for it, and a transaction that changes something appends a row of another result.
+
     A worker thread started inside the block (`asyncio.to_thread`) runs in a copy of the context, and that copy keeps
     the check for as long as the worker runs: a cancelled request leaves its worker running, whose transaction may
     still commit. Work that is no part of the write drops the check with `detached`."""
@@ -524,7 +530,8 @@ def _append(
         head = reading.fetchone()
         if not wait and locked[1] is not True:
             return None
-        check = _RECHECK.get() if wait else None
+        writes = any(row.result != REFUSED for row in stored_rows)
+        check = _RECHECK.get() if wait and writes else None
         if check is not None:
             check(connection)
         seq, prev_hash = (0, None) if head is None else (int(head[0]), str(head[1]))

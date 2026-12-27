@@ -9,11 +9,17 @@ order, and an event of a task the user reads no more is left out of the prompt. 
 last pass and renews the claim, so a pass handed over late still starts with the whole of it; `held` and `refused`
 leave it open.
 
-A lost report leaves nothing open: the transition with which the session begins the turn names its prompt
-(`PROMPT_REPORTS`), and the one of an open pass delivers it in that same transaction (`began`); the device keeps the
-transition until the hub took it. So a pass the session works on is cancelled only when that transition comes after the
-claim expired or the user paused, or from a device whose runner names no prompt; its events are open again then and may
-be named twice. None is ever lost.
+When the report is lost, the transition with which the session begins the turn delivers the pass: it names the prompt
+(`PROMPT_REPORTS`), and `began` delivers the pass in the same transaction, while it is still open. It does not when
+
+- the pass was cancelled before it arrived (`passes._lost`): the claim expired, was released or went to another
+  orchestrator, the user paused or watches no task any more, or the task was closed or its session stopped;
+- the hub refused the transition and the session worked no more when the device reported its state again, or a later
+  transition of the session was refused in the same push: the device keeps the prompt of the last one only, and only
+  while the session is still in that state (`agent_runner.sync.resync`);
+- the device's runner names no prompt.
+
+The events of such a pass are open again once it is cancelled and may be named twice. None is ever lost.
 
 The text names the cause, the IDs of the tasks and the kinds of their events (`text`). It carries no title and no text
 of a task, of GitHub or of a log.
@@ -58,8 +64,8 @@ DUTIES = "\n".join(
         "Do one pass as the topic `hosted-orchestrator` of the rules says, with the tool `run` of the server"
         " `orchestrator`:",
         '1. Read who leads what (`["mission", "lead", "list"]`) and the watched tasks'
-        ' (`["mission", "watch", "list"]`). When this pass goes on after a pause, first read who holds the claim'
-        ' (`["mission", "claim", "show"]`) and end it without a further write when another orchestrator does.',
+        ' (`["mission", "watch", "list"]`). When this pass goes on after a pause, first take the claim'
+        ' (`["mission", "claim", "take"]`) and end it without a further write when another orchestrator holds it.',
         "2. Look after the work of the mission in this order: red checks on `develop` or `staging`, missing heavy"
         " suites where the user's standing instructions allow them, questions of tasks, pull requests with red checks,"
         " a conflict or open findings, merge blockers, stuck tasks, finished tasks to close, finished pull requests to"
@@ -176,8 +182,9 @@ _OPEN_OF = (
 
 def began(connection: Connection, device: UUID, session: UUID, now: datetime, prompt: UUID) -> None:
     """The session began a turn with the platform prompt `prompt`: the open pass it belongs to is delivered (module
-    docstring). Any other prompt locks and writes nothing. The caller applied the transition, so it holds the session's
-    row, as every transition does before it takes the audit lock."""
+    docstring). Any other prompt locks and writes nothing. The caller applied the transition, so the transaction holds
+    the audit lock already, then the task's and the session's row (`taskstate.lock_task` comes before the session);
+    the lock is taken again here only for the one order of every writer of a pass."""
     found = connection.execute(_OPEN_OF, (session,)).fetchone()
     if found is None or messages.stable_id(PROMPT_KIND, found[1]) != prompt:
         return

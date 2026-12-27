@@ -548,6 +548,28 @@ def test_a_recheck_runs_under_the_lock_and_rolls_the_write_back(
     assert verify_chain(writer).ok
 
 
+def test_the_row_of_a_refusal_is_appended_without_the_check(writer: psycopg.Connection[Any]) -> None:
+    """A refusal is no write; beside a row of a write, in one append or held for it, it is checked with that row."""
+
+    def refuse(_connection: psycopg.Connection[Any]) -> None:
+        raise RuntimeError("the state changed")
+
+    denied = replace(ROW_1, result=chain.REFUSED)
+
+    def held() -> None:
+        with writer.transaction(), chain.held(writer):
+            chain.hold(writer, denied)
+            chain.hold(writer, ROW_2)
+
+    with chain.rechecked(refuse):
+        assert chain.append_audit(writer, denied).seq == 1
+        with pytest.raises(RuntimeError, match="the state changed"):
+            chain.append_audits(writer, [denied, ROW_2])
+        with pytest.raises(RuntimeError, match="the state changed"):
+            held()
+    assert [stored.row.result for stored in read_audit(writer)] == ["denied"]
+
+
 def test_a_worker_keeps_the_check_when_its_request_is_cancelled(writer: psycopg.Connection[Any]) -> None:
     """The worker thread outlives the block of `rechecked`, and its transaction may still commit."""
     begun, go = threading.Event(), threading.Event()

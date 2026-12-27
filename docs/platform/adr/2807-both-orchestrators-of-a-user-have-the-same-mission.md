@@ -96,8 +96,10 @@ With write rights such a text could do harm, so the bound does not rest on the m
 ### 6. A pass that goes on after a pause for the model quota (2026-12-27)
 
 - The model quota can suspend the hosted orchestrator in the middle of a pass; the claim expires after 45 minutes, and another orchestrator may take it before the session goes on.
-- The session then reads `mission claim show` first and ends the pass without a further write when another orchestrator holds the claim.
+- The session then runs `mission claim take` first and ends the pass without a further write when another orchestrator holds the claim (`409 claim_held`).
+  While nobody holds it, the command takes it, and while the session still holds it, the command renews it; so no other orchestrator starts passes next to the resumed one.
   The prompt of the pass (`agent_hub.orchestration.delivery`) and the topic `hosted-orchestrator` say so.
+- The hub does not take the claim for a working session: the sweep only renews one that has not expired (`agent_hub.orchestration.passes`), and it takes the claim only with a new pass, which it never orders while the session works.
 - This is a rule for the session, and the hub does not enforce it: a session that ignores it can write on a task or a pull request nobody leads.
 - The hub does enforce the lead of a task and of a pull request, before the write and again in its transaction, so a write on what another orchestrator leads is refused in this case too.
 - Why the hub does not refuse by the claim: it cannot tell a person's turn from the turn of a pass reliably.

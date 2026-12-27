@@ -13,7 +13,8 @@ The check runs twice: before the route, and once more inside each transaction of
 took the global audit lock (`agent_hub.audit.chain.rechecked`), which every guarded write appends before its commit.
 Every change of a lead commits under the same lock, so one that changed hands since the first check refuses the write
 and rolls it back, and one that changes hands later comes after the write's commit. The targets are those the first
-check found: the write itself may remove the link they were found by.
+check found: the write itself may remove the link they were found by. The row of a refusal is appended without it
+(`chain.REFUSED`): what a route refuses for a reason of its own keeps that reason, whoever leads the target by then.
 
 The claim on the passes holds back no write here: the hub cannot tell reliably whether a turn of the hosted orchestrator
 belongs to a pass or to a person (ADR-2807 section 6).

@@ -57,7 +57,7 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 
 - The platform starts your passes itself; its prompt and the guide say how a pass works.
   Begin each one with `mission show`; while your user has stored no mission, the neutral default it answers holds.
-- After a pause a pass first reads `mission claim show` and ends without a further write if another holds the claim.
+- After a pause a pass first runs `mission claim take` and ends without a further write if another holds the claim.
 - Watch every task you create or instruct for the mission (`mission watch add`) until it is finished.
 - Keep this order: red checks on `develop` or `staging`; missing heavy suites on `develop`, `staging` and `main`, where
   your user's standing instructions allow them, one heavy run at a time; questions of tasks; pull requests with red
