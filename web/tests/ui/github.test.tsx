@@ -169,6 +169,11 @@ describe('GitHub section', () => {
     });
     page(t);
     const own = await screen.findByTestId(`github.release.wg.${t.wg}`);
+    // how far the release reaches stays on the page; who acts elsewhere stands behind the (i)
+    expect(screen.getByTestId('github.release')).toHaveTextContent('This applies to all your GitHub accounts');
+    fireEvent.click(screen.getByTestId('github.release.info'));
+    expect(screen.getByTestId('github.release.info.text')).toHaveTextContent('In the other workgroups only company');
+    fireEvent.click(screen.getByTestId('github.release.info.close'));
     // a workgroup outside the person's organizations stays switchable, named by the start of its ID
     expect(screen.getByTestId(`github.release.wg.${gone}`)).toBeChecked();
     expect(screen.getByTestId('github.release')).toHaveTextContent(gone.slice(0, 8));
@@ -554,6 +559,11 @@ describe('composer GitHub offer', () => {
     fireEvent.click(screen.getByTestId('composer.chip.github'));
     fireEvent.click(await screen.findByTestId('github.token'));
     expect(screen.getByTestId('github.token.recommend')).toHaveTextContent('fine-grained personal access token');
+    // how the token is checked and stored is said in the open, where it comes from behind the (i) of the heading
+    expect(screen.getByTestId('github.token.stored')).toHaveTextContent('the browser never stores it');
+    fireEvent.click(screen.getByTestId('github.token.info'));
+    expect(screen.getByTestId('github.token.info.text')).toHaveTextContent('the token of the GitHub CLI');
+    fireEvent.click(screen.getByTestId('github.token.info.close'));
     await screen.findByTestId('github.devices.select');
     const input = screen.getByTestId('github.token.input') as HTMLInputElement;
     expect(input).toHaveAttribute('type', 'password');

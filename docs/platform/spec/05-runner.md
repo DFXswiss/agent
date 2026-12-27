@@ -2249,7 +2249,7 @@ A row without it gets no line.
 - Session notice (KOR-33, addon `hook_addons/notice.py`): after a resume or restore the first `PreToolUse`,
   `PostToolUse` or accepted `UserPromptSubmit` answer (normally the resumed prompt itself) carries the pending
   notice of §8 once as `additionalContext` (`contracts/mcp/objects.json#/$defs/session_notice`), before a ping
-  notice (joined by a blank line).
+  notice (joined by a blank line); what is over its 5 000 characters goes with the next such answers.
   Claude Code 2.1.330 sends no `SessionStart` hook (ADR-029), so the first decorated
   answer is the earliest point.
 - Draft pull request before the code (contracts/changes/DRAFT-PR.md, addon `hook_addons/draft_pr.py`,
@@ -3238,10 +3238,19 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   by the api.sock op `session.notice` (§5.5) and its facts become known; the meta file is replaced atomically, so a
   restart of the control process neither loses nor repeats it.
   The conversation's history is never replaced.
-  When the organization's skills changed (ADR-433 section 4), the same notice names the new and changed ones with their
-  descriptions and the removed ones, in at most 3 000 characters and never more than the facts leave of 5 000 (Claude
-  Code adds at most 10 000 characters of a hook's context, which the sender line, the draft pull request notice, the
-  waiting instruction and a ping notice of the same answer share); the meta file keeps one digest per known skill.
+  A notice holds at most 5 000 characters: Claude Code adds at most 10 000 of a hook's context, which the sender line,
+  the draft pull request notice, the waiting instruction and a ping notice of the same answer share.
+  What does not fit follows in the next hook answers, each a notice of its own; the one before says so, and a fact line
+  of over 4 000 characters is told in pieces.
+  The meta file says what the conversation was last told and is renewed with every notice handed out: a resume with the
+  same facts goes on with what is still untold, also within a long line, and a fact that differs from what was last told
+  is told, also one that returned to an older value.
+  When a new start comes between two notices, unchanged facts of the older start may be told once more.
+  A program without hooks gets all of them with its first prompt.
+  When the organization's skills changed (ADR-433 section 4), the first notice names the new and changed ones with their
+  descriptions and the removed ones, and the meta file, which keeps one digest per known skill, records them with it.
+  Room for the two fixed sentences of this part - the first one, and the one that asks to list the set when a skill is
+  left out - is reserved before the facts; the part takes what the facts leave, at most 3 000 characters.
 
 ## 9. Pings (ADR-020)
 
@@ -6124,7 +6133,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   Where its task has as many sessions that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (default 20, a bound per task, ADR-088 section 2), it is denied with `limit_exceeded`, whose sentence names the setting `subagent_max_task_live` (`agent_runner.subagents.limits.denied_message`).
   It is denied the same way where as many first children of the sessions of the parent's device wait without a device as the hub setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (default 100, at most 1000), whose sentence names `subagent_max_device_waiting`; each setting is named only when the hub sent it.
   Both reach the session in `get_context.limits` (to a guest with the change `E-92-V5-WAITING-LIMITS`) and in the harness line, apart from the other limits.
-  A review subagent of its own program (ADR-1882) that no device of its program takes now gets its fallback model instead of waiting.
+  A review subagent of its own program (ADR-1882) waits the same way for a device that runs that program; it gets its fallback model instead only where no other device of the workgroup could ever start it.
   The preference for the parent's device and the fallback to it while `child_anywhere` is off, and a child that stays with its parent, are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
   A child placed on another device is reached through the hub (a child on another
   device, below).
