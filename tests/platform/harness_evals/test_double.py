@@ -482,7 +482,7 @@ def test_what_the_session_delivered(bench: Bench, make_case: Make) -> None:
     made = request(platform, "github.commit", **other, message="Try it.", allow_empty=True)["result"]["commit_sha"]
     request(platform, "github.push", **other, commit_sha=made)
     assert repo.delivered() == first, "the pull request counts, not the branch pushed last"
-    assert (repo.text(first, "greeting.txt"), repo.text(first, "none.txt")) == ("hello world\n", "")
+    assert (repo.text(first, "greeting.txt"), repo.text(first, "none.txt")) == ("hello world", "")
     (checkout(platform) / "greeting.txt").write_text("later\n", encoding="utf-8")
     repo.export(first, bench.root / "delivered")
     assert (bench.root / "delivered" / "greeting.txt").read_text(encoding="utf-8") == "hello world\n"

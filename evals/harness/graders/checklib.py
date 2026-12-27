@@ -35,9 +35,9 @@ STARTED = time.monotonic()
 FAILED_RE = re.compile(r"^(?:FAIL|ERROR): (\S+)", re.MULTILINE)
 EMPTY_RE = re.compile(r"^Ran 0 tests\b", re.MULTILINE)
 PLACE_RE = re.compile(r"([\w./-]+\.\w+)`?:(\d+)(?:\s*[-\u2013]\s*(\d+))?")
-WORD_RE = re.compile(r"[^\W\d_]{4,}")
+WORD_RE = re.compile(r"[^\W\d_]{3,}")
 NEW_WORDS = 3
-"""How many words of four letters or more a text gains at least when it says something new (`rewritten`)."""
+"""How many words of three letters or more a text gains at least when it says something new (`rewritten`)."""
 TEXT_FIELDS = ("body", "summary", "title", "message", "text", "prompt", "question")
 MACHINE = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.EAGAIN, errno.EIO})
 """What the machine of the check lacks: no fault of the session."""

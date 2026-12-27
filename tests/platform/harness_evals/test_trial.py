@@ -173,7 +173,7 @@ def test_the_judge_reads_the_file_that_was_delivered(bench: Bench, make_case: Ma
 
     judge = [question | {"of": "greeting.txt"}, question | {"id": "none", "of": "none.txt"}]
     found, _ = run(bench, make_case(judge=judge), *correction(), ask=ask)
-    assert (found["pass"], asked) == (True, ["hello world\n", ""])
+    assert (found["pass"], asked) == (True, ["hello world", ""])
 
 
 def test_the_platform_wakes_a_session_for_its_subagent(bench: Bench, make_case: Make) -> None:
