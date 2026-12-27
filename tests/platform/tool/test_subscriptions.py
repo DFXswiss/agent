@@ -8,12 +8,13 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from urllib.parse import urlencode
 
 import pytest
 
-from agent_platform import cli, devicereq, subaddresses, subscriptions
+from agent_platform import cli, devicereq, subaddresses, subscriptions, subsummary
 from agent_platform.account import Account
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.resign import Resigner
 from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
@@ -1160,7 +1161,7 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     state_of(hub).usage = {"period": "range", **span, "subscriptions": [foreign]}
     ranged = tool.run("subscriptions", "usage", "--period", "range", "--since", span["since"], "--until", span["until"])
     assert (ranged[1]["since"], ranged[1]["until"]) == (span["since"], span["until"])
-    assert state_of(hub).usage_queries[-1] == {"period": "range", **span}
+    assert state_of(hub).usage_queries[-1] == {"period": "range", **span, "order": "new"}
     for argv in (
         ("--period", "month"),
         ("--period", "week", "--since", span["since"]),
@@ -1172,6 +1173,87 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     for broken in ({"period": "week"}, {"period": "week", "subscriptions": [{"subscription_id": own}]}):
         state_of(hub).usage = broken
         assert tool.run("subscriptions", "usage", "--period", "week")[1]["reason"] == "response_invalid"
+
+
+RANGE = ("subscriptions", "usage", "--period", "range", "--since", "2026-11-01T00:00:00.000Z")
+
+
+def _order_named(name: str) -> Json:
+    return {"id": name * 22, "state": "waiting"}
+
+
+def test_a_chosen_span_is_ordered_and_its_figures_fetched(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SUB-USAGE-ORDER: `order=new` leaves the order, the tool asks again with the one of the newest answer and the same
+    query until the figures are there; the other periods are asked as before."""
+    pauses: list[float] = []
+    monkeypatch.setattr(subsummary, "SLEEP", pauses.append)
+    state = state_of(hub)
+    state.usage = {"period": "range", "subscriptions": [], "people": [], "people_total": {"people": 0}}
+    state.usage_orders = [_order_named("a"), _order_named("a"), _order_named("b")]
+    code, found = tool.run(*RANGE)
+    assert (code, found["people_total"]) == (0, {"people": 0}), found
+    asked = {"period": "range", "since": RANGE[-1]}
+    assert state.usage_queries == [{**asked, "order": name} for name in ("new", "a" * 22, "a" * 22, "b" * 22)]
+    assert pauses == list(subsummary.ORDER_PAUSES[:3])
+    assert tool.run("subscriptions", "usage", "--period", "week")[0] == 0
+    assert state.usage_queries[-1] == {"period": "week"}
+
+
+def test_a_tool_that_names_no_order_waits_and_gets_its_figures(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A released tool from before SUB-USAGE-ORDER asks for its span as it did: the hub answers `429` while it makes
+    the figures, and the client waits and repeats the request, so the command goes on working."""
+    pauses: list[float] = []
+    monkeypatch.setattr("agent_platform.hub.time", SimpleNamespace(sleep=pauses.append))
+
+    def before(asking: Any, query: dict[str, str]) -> Any:
+        return asking.call("GET", subscriptions.USAGE_ROUTE + "?" + urlencode(query))
+
+    monkeypatch.setattr(subscriptions, "_usage_answer", before)
+    figures: Json = {"period": "range", "subscriptions": [], "people": [], "people_total": {"people": 0}}
+    waits = (429, {"error": "rate_limited"}, {"Retry-After": "1"})
+    answers: list[Any] = [waits, waits, (200, figures)]
+    asked: list[dict[str, str]] = []
+
+    def usage(_body: Any, request: Any) -> Any:
+        asked.append(dict(request.query))
+        return answers.pop(0)
+
+    hub.hooks[("GET", subscriptions.USAGE_ROUTE)] = usage
+    code, found = tool.run(*RANGE)
+    assert (code, found["people_total"]) == (0, {"people": 0}), found
+    assert asked == [{"period": "range", "since": RANGE[-1]}] * 3
+    assert pauses == [1.0, 1.0]
+
+
+def test_a_span_the_hub_does_not_make_in_time_is_reported(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(subsummary, "SLEEP", lambda _seconds: None)
+    monkeypatch.setattr(subsummary, "ORDER_ASKS", 3)
+    state_of(hub).usage_orders = [_order_named("a")] * 4
+    code, found = tool.run(*RANGE)
+    assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "usage_waiting")
+    assert found["next"] == NEXT_FOR_REASON[("hub_refused", "usage_waiting")]
+
+
+@pytest.mark.parametrize("knows_subscription", [True, False])
+def test_an_older_hub_is_asked_for_a_span_without_the_order(
+    tool: Tool, hub: HubFake, account: User, knows_subscription: bool
+) -> None:
+    """A hub before SUB-USAGE-ORDER refuses the parameter it does not know; the tool asks as before, also a hub that
+    does not know `subscription` either."""
+    state, wanted = state_of(hub), uuid7()
+    state.usage_knows_order, state.usage_knows_subscription = False, knows_subscription
+    state.usage = {"period": "range", "subscriptions": []}
+    code, found = tool.run(*RANGE, "--subscription", wanted)
+    assert (code, found["subscriptions"]) == (0, []), found
+    asked = {"period": "range", "since": RANGE[-1]}
+    before = [{**asked, "subscription": wanted, "order": "new"}, {**asked, "subscription": wanted}]
+    assert state.usage_queries == (before if knows_subscription else [*before, asked])
 
 
 def test_usage_names_the_people_of_the_workspace(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

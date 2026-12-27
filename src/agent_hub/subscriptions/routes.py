@@ -4,7 +4,7 @@
 |---|---|
 | `GET /v1/me/subscriptions` | `user`: own subscriptions with reading and state (`store.rows_for`), `shared` (ADR-703) |
 | `GET /v1/me/subscriptions?list=one` | `user`: those of both providers in one shape (`onelist`, PR-3381) |
-| `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103, ADR-896) |
+| `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103), a span ordered |
 | `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
 | `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
 | `GET /v1/orgs/{org}/usage/hours` | `org:member`: a workspace's tokens per hour (`tokens.answer`, ADR-896 §8) |
@@ -127,6 +127,10 @@ Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 KIND = records.SUBSCRIPTION
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of the second program's subscriptions an organization holds, served here beside `KIND`."""
+ORDER_NEW = "new"
+"""`order` of the first request of who used how much (SUB-USAGE-ORDER): the client fetches the figures later."""
+REPEAT_AFTER_S = 1
+"""How soon a client that names no order repeats its request for a chosen span."""
 
 
 class UseBody(BaseModel):
@@ -267,16 +271,48 @@ async def get_subscriptions_usage(
     session: str | None = None,
     task: str | None = None,
     subscription: str | None = None,
+    order: str | None = None,
 ) -> Response:
-    user, now = user_id(principal), context.clock()
-    name, fixed = usage.checked(period, since, until, now)
-    narrow = usage.narrowed(session, task, subscription)
+    """The running windows without `order` are answered with the figures. A chosen span and every request with `order` -
+    `new` or the ID of the answer before - read no figure: the request leaves an order or fetches the answer of one
+    (`agent_hub.subscriptions.orders`). A client from before SUB-USAGE-ORDER names no order for its span: it gets
+    `429 rate_limited` with `Retry-After` until the figures are made, and its unchanged repetition fetches them. The
+    agent tool repeats such a request by itself."""
+    user, narrow = user_id(principal), usage.narrowed(session, task, subscription)
+    asked = (period, since, until, session, task, subscription)
 
-    def work(connection: Any) -> dict[str, Any]:
-        platform = platform_state(connection, context.config.platform_root_key)
-        return usage.answer(connection, user, name, fixed, now, narrow=narrow, platform=platform)
+    def leave() -> Callable[[], bytes]:
+        """The period checked against the clock, and the work that makes its figures. A request for an order that is
+        kept is not checked again: the same one was when it left the order, and a span without an end grows since."""
+        name, fixed = usage.checked(period, since, until, context.clock())
 
-    return await _encoded(await _in_transaction(context, work))
+        def work() -> bytes:
+            at = context.clock()
+            span = usage.open_span(fixed, at) if fixed is not None and until is None else fixed
+            with context.pool.connection() as connection, connection.transaction():
+                platform = platform_state(connection, context.config.platform_root_key)
+                body = usage.answer(connection, user, name, span, at, narrow=narrow, platform=platform)
+            return _json(body)
+
+        return work
+
+    if order is None and period != "range":
+        return Response(await asyncio.to_thread(leave()), media_type="application/json")
+    if order is None:
+        made = orders.repeated(context, user, asked, leave, scope=orders.USAGE)
+        if made is None:
+            raise HubError("rate_limited", headers={"Retry-After": str(REPEAT_AFTER_S)})
+        return Response(made.result(), media_type="application/json")
+    found = orders.find(context, user, None if order == ORDER_NEW else order, scope=orders.USAGE)
+    if found is None or found.asked != asked:  # an order answers the parameters it was left for, and no others
+        found = orders.place(context, user, asked, leave(), scope=orders.USAGE)
+    elif found.answer.done():
+        return Response(found.answer.result(), media_type="application/json")
+    placed = {"id": found.id, "state": found.state}
+    return Response(
+        _json({"period": period, "subscriptions": None, "people": None, "people_total": None, "order": placed}),
+        media_type="application/json",
+    )
 
 
 @router.get(

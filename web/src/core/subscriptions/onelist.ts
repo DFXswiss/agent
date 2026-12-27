@@ -1,6 +1,6 @@
 // The one list of subscriptions as the browser reads it (PR-3381; the twin of `agent_platform/sublist.py`): both
 // providers in one array and one shape, for the user (`ownList`), for an organization (`orgList`) and in the figures
-// (`asked` with `ownSources`).
+// (`ownFigures`).
 //
 // The hub is asked with `list=one`. A hub before that form refuses the unknown parameter with `400 request_invalid`
 // that names no pointer (03-api.md section 1); it is asked once more without it, and its answer of before is mapped
@@ -15,6 +15,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { PROGRAM_KIND } from './addresses';
+import { ordered } from './orders';
 
 /** The list without the user's own use and tasks of the subscriptions of other owners (`shared=brief`,
  *  SUB-SHARED-BRIEF): no page of the browser reads them (they are on "Who used how much"), and the hub answers faster
@@ -32,18 +33,17 @@ const older = (error: unknown): boolean =>
   error.code === 'request_invalid' &&
   !(isRecord(error.detail) && Array.isArray(error.detail.pointers));
 
-/** The hub's answer to `path` and the path it answered: the one asking for the one list (`one`), or from an older hub
- *  `path` itself. */
+/** The hub's answer to `path` in the form of the one list (`one`), or from an older hub to `path` itself. */
 export async function asked(
   context: Pick<RequestsContext, 'client'>,
   path: string,
-): Promise<{ readonly body: unknown; readonly path: string; readonly one: boolean }> {
+): Promise<{ readonly body: unknown; readonly one: boolean }> {
   try {
-    return { body: await context.client.request('GET', asOne(path)), path: asOne(path), one: true };
+    return { body: await context.client.request('GET', asOne(path)), one: true };
   } catch (error) {
     if (!older(error)) throw error;
   }
-  return { body: await context.client.request('GET', path), path, one: false };
+  return { body: await context.client.request('GET', path), one: false };
 }
 
 /** The header of a sealed record as the hub sent it, `{}` for a malformed one. */
@@ -114,6 +114,17 @@ export function ownSources(body: unknown): unknown {
     return { ...value, subscriptions };
   };
   return { ...body, general: variant(body.general), fable: variant(body.fable) };
+}
+
+/** The figures of `target` (`ordered`) in the form of the one list; an older hub is asked without it and its answer is
+ *  mapped (`ownSources`). */
+export async function ownFigures(context: RequestsContext, target: string, live: () => boolean): Promise<unknown> {
+  try {
+    return await ordered(context, asOne(target), live);
+  } catch (error) {
+    if (!older(error)) throw error;
+  }
+  return ownSources(await ordered(context, target, live));
 }
 
 /** The user's own login of the second provider by its kind when it is the record `id`, null otherwise. */

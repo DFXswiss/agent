@@ -240,7 +240,7 @@ describe('the one name of every subscription', () => {
       row(ORG_OWNED, { source: 'shared' }),
       row('operator:seat-file', { source: 'operator' }),
       // its record is still being opened
-      { ...second(null), opening: true },
+      { ...second(null), opening: true } as SubscriptionRow,
       row(OWN, { status: 'unverifiable' }),
     ];
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');

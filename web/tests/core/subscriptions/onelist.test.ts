@@ -46,10 +46,10 @@ describe('the question for the one list', () => {
 
   it('is asked once at a hub that knows it, and a second time only after the refusal of an older one', async () => {
     const now = hub({ 'GET /v1/x': 1 }, false);
-    expect(await asked(now.context, '/v1/x')).toEqual({ body: 1, path: '/v1/x?list=one', one: true });
+    expect(await asked(now.context, '/v1/x')).toEqual({ body: 1, one: true });
     expect(now.targets()).toEqual(['/v1/x?list=one']);
     const older = hub({ 'GET /v1/x': 1 });
-    expect(await asked(older.context, '/v1/x')).toEqual({ body: 1, path: '/v1/x', one: false });
+    expect(await asked(older.context, '/v1/x')).toEqual({ body: 1, one: false });
     expect(older.targets()).toEqual(['/v1/x?list=one', '/v1/x']);
   });
 

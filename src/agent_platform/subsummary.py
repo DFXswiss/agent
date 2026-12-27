@@ -66,6 +66,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from agent_platform import subaddresses, sublist, urgencyhold
 from agent_platform.account import Account, unverified
@@ -150,34 +151,49 @@ def token_files(account: Account) -> bool:
 
 ORDER_PAUSES = (0.1, 0.15, 0.25, 0.4, 0.5)
 """The pauses before the figures are asked for again in seconds, the last one for every later time
-(SUB-SUMMARY-ORDER)."""
+(SUB-SUMMARY-ORDER, SUB-USAGE-ORDER)."""
 ORDER_ASKS = 120
 """How often the figures are asked for again: for about a minute."""
 SLEEP: Callable[[float], None] = time.sleep
 
 
-def _ordered(account: Account, params: dict[str, str]) -> dict[str, Any]:
-    """The answer with the figures (SUB-SUMMARY-ORDER): the hub makes them after the request and names an `order` until
-    they are there, by which they are asked for again - with every answer's own one, as the hub starts a new order for
-    one it no longer keeps. `hub_refused` (`summary_waiting`) after `ORDER_ASKS` times."""
+def _plain(account: Account, route: str, params: dict[str, str]) -> dict[str, Any]:
+    """The answer of `route`; no `?` without a query: the hub signs and checks the target as received, where an empty
+    query has no `?`."""
+    answer: dict[str, Any] = account.call("GET", route + (f"?{urlencode(params)}" if params else ""))
+    return answer
+
+
+def ordered(
+    account: Account,
+    route: str,
+    params: dict[str, str],
+    *,
+    waiting: str,
+    ask: Callable[[Account, str, dict[str, str]], dict[str, Any]] = _plain,
+) -> dict[str, Any]:
+    """The answer of `route` with the figures (SUB-SUMMARY-ORDER, SUB-USAGE-ORDER): the hub makes them after the request
+    and names an `order` until they are there, by which they are asked for again - with every answer's own one, as the
+    hub starts a new order for one it no longer keeps. `hub_refused` (`waiting`) after `ORDER_ASKS` times.
+    `ask`: how each of these requests is sent, for the figures in the form of the one list (`sublist.summary`)."""
     order: dict[str, str] = {}
     for turn in range(ORDER_ASKS + 1):
         if turn:
             SLEEP(ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1])
-        answer = sublist.summary(account, ROUTE, {**params, **order})
+        answer = ask(account, route, {**params, **order})
         if "order" not in answer:
             return answer
         placed = answer["order"]
         if not isinstance(placed, dict) or not isinstance(placed.get("id"), str):
             raise unverified("response_invalid")
         order = {"order": placed["id"]}
-    raise PlatformError("hub_refused", reason="summary_waiting")
+    raise PlatformError("hub_refused", reason=waiting)
 
 
 def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` for the listed records (and the span of the course)."""
     found = query(entries, names=bool(entries) and token_files(account))
-    answer = _ordered(account, {**found, **(span or {})})
+    answer = ordered(account, ROUTE, {**found, **(span or {})}, waiting="summary_waiting", ask=sublist.summary)
     if not all(isinstance(answer.get(name), dict) for name in ("general", "fable")):
         raise unverified("response_invalid")
     return answer
