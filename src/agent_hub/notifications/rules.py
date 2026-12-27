@@ -16,7 +16,8 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5),
   and no `task.failed` while it is `needs_decision` for another reason than an open question or approval
   (`ASKED_REASONS`): the question was notified when it opened, and the owner must still learn of the failure (ADR-076
-  addendum 2026-12-14).
+  addendum 2026-12-14). A record that waits for a person by name (`assigned`) holds back neither: it was notified
+  when the step was recorded and stays while an agent works on the step (ADR-2911 decision 5).
 - `task.attention` (`attention_rule`, KOR-39): to the task owner (while the owner reads the workgroup) when the task's
   attention record entered an occasion of `needs_decision` or `blocked` and still is in it - for `needs_decision/
   assigned` (a task captured for another person, ADR-351) to that person instead -, once per occasion
@@ -337,8 +338,9 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     task = connection.execute("SELECT org_id, wg_id, owner_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     if task is None or not _wg_reader(connection, task[1], task[2]):
         return []
-    # a failure with an open question is no decision the record notifies: the question was notified when it opened
-    passed = frozenset[str]() if state == "idle" else ASKED_REASONS
+    # a failure with an open question is no decision the record notifies: the question was notified when it opened,
+    # and so was an open step, whose record says nothing about the agent that worked on it
+    passed = {ASSIGNED[1]} if state == "idle" else {ASSIGNED[1], *ASKED_REASONS}
     if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []
     kind, query = (TASK_IDLE, _IDLE_AT) if state == "idle" else (TASK_FAILED, _FAILED_AT)
