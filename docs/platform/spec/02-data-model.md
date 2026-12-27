@@ -177,6 +177,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     The device capacity chart counts a device in the steps of each of its memberships (`08-monitoring.md` §6.3).
     Written with `org_member` by the projection and rebuilt with it from the log; the migration copied the newest membership of every member from `org_member`.
     The earlier ones of a member that rejoined before it are written by the one-time job `orgs.fill_member_spans` at the hub's start, before the first request: per org, under its row lock, from its verified log (`agent_hub.orgs.jobs`).
+    A step's `COMMIT` does not wait for the disk (`synchronous_commit` off for its transaction only); the pass ends, and the hub serves, only once every step is on the disk.
     An org whose stored log does not verify is logged, recorded in `org_member_span_fill.pending` and skipped, so the start goes on; it keeps the newest membership per member until a later pass (hourly) fills it.
     Stored entries that do not verify already stop `agent-hub rebuild-projections` and a restore, which verify every log; a damaged head in the `org` row alone is rewritten by the rebuild, after which the next pass fills the org
 - Table: `org_member_span_fill`

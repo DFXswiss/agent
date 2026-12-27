@@ -59,13 +59,13 @@ hub/boards: room and unseen,2026-12-27T00:14:23Z,110.984,2,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-27T01:31:04Z,311.359,2,pass,
+hub/capacity,2026-12-27T05:59:59Z,353.030,4,fail,2027-01-10T00:00:00Z
 
 hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,2027-01-10T00:00:00Z
 
 hub/capacity: work start,2026-12-27T04:30:20Z,515.300,4,fail,2027-01-24T00:00:00Z
 
-hub/central,2026-12-27T04:52:43Z,199.260,4,pass,
+hub/central,2026-12-27T05:40:58Z,326.032,4,pass,
 
 hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
 
@@ -173,7 +173,7 @@ hub/operations: register and dispatch,2026-12-27T00:38:49Z,596.943,4,fail,2027-0
 
 hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
 
-hub/organizations,2026-12-27T05:28:38Z,243.095,4,pass,
+hub/organizations,2026-12-27T06:21:54Z,188.290,2,pass,
 
 hub/outbox,2026-12-26T20:41:16Z,163.663,2,pass,
 
@@ -325,7 +325,7 @@ runner/github: quota and budgets,2026-12-26T21:30:17Z,115.875,4,pass,
 
 runner/github: watch,2026-12-27T03:28:32Z,64.970,2,pass,
 
-runner/guest link and inbox,2026-12-26T22:08:04Z,88.206,2,pass,
+runner/guest link and inbox,2026-12-27T05:20:43Z,335.255,4,pass,
 
 runner/install and metrics,2026-12-26T22:25:49Z,73.987,2,pass,
 
@@ -349,7 +349,7 @@ runner/queries,2026-12-26T22:25:30Z,64.803,4,pass,
 
 runner/quota,2026-12-26T22:14:39Z,48.461,2,pass,
 
-runner/requests and reviews,2026-12-27T04:51:17Z,108.304,4,pass,
+runner/requests and reviews,2026-12-27T05:23:38Z,73.122,4,pass,
 
 runner/sessions,2026-12-27T01:36:16Z,66.843,2,pass,
 
@@ -377,7 +377,7 @@ runner/workvm: browser,2026-12-26T21:03:29Z,50.772,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-27T04:55:11Z,74.758,2,pass,
 
-"runner/workvm: slots, sizing and start",2026-12-27T04:57:16Z,80.703,2,pass,
+"runner/workvm: slots, sizing and start",2026-12-27T05:58:45Z,132.922,4,pass,
 
 runner/workvm: test runs and results,2026-12-27T00:22:06Z,51.075,2,pass,
 
