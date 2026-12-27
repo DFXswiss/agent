@@ -27,6 +27,7 @@ from agent_platform import cli
 from agent_runner import vm_size as runner_vm_size
 from agent_runner.workvm import resources, work_cap
 from agent_runner.workvm.session_request import harness_line
+from tests.platform import harness_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = REPO_ROOT / "contracts"
@@ -105,7 +106,7 @@ def test_the_tool_call_takes_the_narrowed_input(schemas: SchemaSet) -> None:
 
 
 def test_the_harness_rules_and_the_agent_tool_offer_no_larger_work_vm() -> None:
-    rules = (REPO_ROOT / "images" / "harness" / "RULES.md").read_text(encoding="utf-8")
+    rules = harness_text.whole()
     guide = (REPO_ROOT / "src" / "agent_platform" / "guide.md").read_text(encoding="utf-8")
     assert offers(rules) == []
     assert offers(guide) == []
