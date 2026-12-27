@@ -399,9 +399,9 @@ GET /v1/device/ci-starts,2.3,2026-12-26T09:25:24.975Z,
 
 POST /v1/device/ci-starts/{start},1.4,2026-12-26T09:25:26.228Z,
 
-GET /v1/device/contexts/{object},2.8,2026-12-26T22:19:47.528Z,
+GET /v1/device/contexts/{object},185.5,2026-12-24T08:58:08.098Z,2027-01-24T00:00:00Z
 
-GET /v1/device/contexts/{object}/chunks/{index},5.0,2026-12-26T22:19:53.277Z,
+GET /v1/device/contexts/{object}/chunks/{index},163.1,2026-12-24T08:58:08.308Z,2027-01-24T00:00:00Z
 
 PUT /v1/device/contexts/{object}/chunks/{index},20.7,2026-12-26T10:32:48.439Z,
 
@@ -411,7 +411,7 @@ GET /v1/device/core-local-ci/{owner}/{name}/{number},5.2,2026-12-26T10:15:24.188
 
 GET /v1/device/core-pulls/{owner}/{name}/{number},6.7,2026-12-26T22:19:57.285Z,
 
-GET /v1/device/core-repos,2.3,2026-12-26T22:20:05.541Z,
+GET /v1/device/core-repos,148.9,2026-12-24T08:58:09.199Z,2027-01-24T00:00:00Z
 
 GET /v1/device/core-reviews/{owner}/{name}/{head},5.8,2026-12-25T01:25:02.999Z,
 
@@ -423,7 +423,7 @@ GET /v1/device/early-stop-rule,0.9,2026-12-26T09:26:48.259Z,
 
 POST /v1/device/enroll,2.8,2026-12-26T11:11:46.428Z,
 
-GET /v1/device/fix-orders,5.3,2026-12-26T22:20:28.858Z,
+GET /v1/device/fix-orders,155.9,2026-12-24T08:58:08.089Z,2027-01-24T00:00:00Z
 
 POST /v1/device/fix-orders/{id},4.1,2026-12-26T11:12:03.850Z,
 
@@ -519,7 +519,7 @@ POST /v1/device/pr-involvement,133.9,2026-12-24T08:58:02.483Z,2027-01-24T00:00:0
 
 POST /v1/device/pr-links,243.9,2026-12-24T08:52:20.837Z,2027-01-24T00:00:00Z
 
-GET /v1/device/pr-links/{wg}/{epoch}/{tag},3.2,2026-12-26T22:21:04.161Z,
+GET /v1/device/pr-links/{wg}/{epoch}/{tag},299.5,2026-12-24T08:55:31.953Z,2027-01-24T00:00:00Z
 
 POST /v1/device/pr-outcomes,5.3,2026-12-25T20:02:02.298Z,
 
@@ -571,19 +571,19 @@ PUT /v1/device/tasks/{task}/modes/{mode},3.5,2026-12-26T09:29:16.344Z,
 
 PUT /v1/device/tasks/{task}/modes/{mode}/driver,2.7,2026-12-26T10:55:59.026Z,
 
-PUT /v1/device/tasks/{task}/monitor/check,9.5,2026-12-26T22:21:14.964Z,
+PUT /v1/device/tasks/{task}/monitor/check,5.8,2026-12-26T10:21:14.566Z,
 
-GET /v1/device/tasks/{task}/monitor/check/{version},6.7,2026-12-26T22:21:20.963Z,
+GET /v1/device/tasks/{task}/monitor/check/{version},105.6,2026-12-24T08:53:17.282Z,2027-01-24T00:00:00Z
 
-PUT /v1/device/tasks/{task}/monitor/interval,10.8,2026-12-26T22:21:26.618Z,
+PUT /v1/device/tasks/{task}/monitor/interval,3.8,2026-12-26T10:15:39.585Z,
 
-PUT /v1/device/tasks/{task}/monitor/mutes/{digest},7.9,2026-12-26T22:21:32.558Z,
+PUT /v1/device/tasks/{task}/monitor/mutes/{digest},2.6,2026-12-26T09:29:24.756Z,
 
 PUT /v1/device/tasks/{task}/monitor/runs/{run},171.5,2026-12-24T08:53:37.144Z,2027-01-24T00:00:00Z
 
-GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed,5.8,2026-12-26T22:21:38.723Z,
+GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed,192.9,2026-12-24T08:53:17.521Z,2027-01-24T00:00:00Z
 
-PUT /v1/device/tasks/{task}/monitor/turns/{ref},9.5,2026-12-26T22:21:43.896Z,
+PUT /v1/device/tasks/{task}/monitor/turns/{ref},5.5,2026-12-26T10:56:00.150Z,
 
 PUT /v1/device/tasks/{task}/monitor/wakes/{wake},3.1,2026-12-26T09:29:24.270Z,
 
