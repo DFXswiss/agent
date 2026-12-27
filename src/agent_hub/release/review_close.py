@@ -1,23 +1,23 @@
-"""Closing the task of a replaced review right after the answer (`agent_hub.release.review_page`, ADR-1191 section 4,
-"accept and return").
+"""Closing the task of a replaced review apart from the request that replaced it (`agent_hub.release.review_page`,
+ADR-1191 section 4, "accept and return").
 
-A person's start that replaces an unfinished review ends that review and marks its row `closing` in its own transaction
-(`mark`). From that commit on the ended review takes no result (`agent_hub.operations.release_records`) and no words
-from outside (`review_runs.require_none`). What is left - the task's state, the stop of its sessions, their audit rows
-and frames, which grow with the sessions of the task - is no part of the request: the signal `SIGNAL` goes out after
-the commit, and its subscriber queues `after_answer` on the notification worker (`agent_hub.notifications.signals`),
-like `agent_hub.models.pending`.
+A person's start that replaces an unfinished review ends that review and marks its row `closing` in its own transaction.
+From that commit on the ended review takes no result (`agent_hub.operations.release_records`) and no words from outside
+(`review_runs.require_none`). What is left - the task's state, the stop of its sessions, their audit rows and frames,
+which grow with the sessions of the task - is no part of the request: the job `release.review_close`
+(`agent_hub.release.jobs`) runs `drain`, within its interval of 30 seconds and at once after a restart of the hub.
+
+Not right after the answer: the closing holds the global audit lock, which the next request of the same person needs as
+well, so it made exactly that request slower.
 
 `drain` closes every marked review, each in a transaction of its own that also takes the mark away, so a task is closed
-once, whoever comes first. A failure is logged with the task's ID, keeps the mark and stops no other closing. The job
-`release.review_close` (`agent_hub.release.jobs`) drains what a hub that stopped after the commit, or a failure, left.
+once. A failure is logged with the task's ID, keeps the mark for the next pass and stops no other closing.
 
 Lock order as everywhere: the global audit lock, the task's row (`lock_task`), the review's row."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -25,24 +25,16 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.db.pool import transaction
-from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.release")
-SIGNAL = "release.review_closing"
-"""The signal (no IDs) of a committed start that replaced a review (`mark`)."""
 BATCH = 100
 """The most tasks one drain closes; the job's next pass takes the rest."""
 
 _CLOSING = "SELECT task_id FROM hub.release_review_run WHERE closing ORDER BY updated_at, task_id LIMIT %s"
 """The ended reviews whose task is still to be closed (`release_review_run_closing`)."""
 _CLOSED = "UPDATE hub.release_review_run SET closing = false WHERE task_id = %s AND closing"
-
-
-def mark(effects: Effects) -> None:
-    """The caller's transaction set `closing` on a review: close its task after the commit."""
-    effects.signal(SIGNAL)
 
 
 def close(connection: Connection, review: UUID, now: datetime, effects: Effects) -> bool:
@@ -79,14 +71,3 @@ def drain(context: Any) -> int:
             continue
         effects.flush()
     return done
-
-
-def after_answer(context: Any) -> None:
-    """The work the notification worker runs for `SIGNAL`."""
-    drain(context)
-
-
-def on_closing(_name: str, _ids: Mapping[str, Any]) -> None:
-    """`release.review_closing` (`agent_hub.release.signals`): drain on the notification worker, right after the
-    answer."""
-    worker.queue(after_answer)
