@@ -286,7 +286,8 @@ def test_the_device_reads_exactly_the_answers_the_contract_admits(monkeypatch: p
     """The contract's fixtures: a valid answer is read as a decision (the pull request it names asked), an invalid one
     is `BROKEN`. An answer with `review2_follows` is the one to a device that asked for it."""
     answer = json.loads(path.read_text(encoding="utf-8"))
-    use(monkeypatch, {HEAD: answer}, switch=True, api=15 if "review2_follows" in answer else 14)
+    api = review_records.FOLLOWS_API if "review2_follows" in answer else 14
+    use(monkeypatch, {HEAD: answer}, switch=True, api=api)
     pull = answer.get("pull")
     found = read(number=pull["number"] if isinstance(pull, dict) else None)
     assert (found.unread is None) is (path.parent.name == "valid")
