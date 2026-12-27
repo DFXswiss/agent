@@ -1941,13 +1941,16 @@ def test_the_host_tells_what_the_vm_of_a_slot_account_holds() -> None:
         text = listed[argv[-1]]
         return subprocess.CompletedProcess(list(argv), 0 if text else 1, text, "")
 
-    look = service.footprints_of(list(listed), Tools(run=run))
+    async def look(slots: Sequence[int], accounts: Sequence[str] = tuple(listed)) -> dict[int, int]:
+        return await service.footprints_of(accounts, Tools(run=run))(slots)
+
     assert asyncio.run(look([0, 1, 2, 3, 4, 5])) == {0: 8192, 1: 512}
     assert calls[0] == ["/usr/bin/pgrep", "-l", "-u", "a0"]
     assert calls[-1] == list(top_argv([52, 70, 4243]))
     assert asyncio.run(look([3])) == {}
     assert calls[-1][0] == "/usr/bin/pgrep"  # `top` without a process would list every one
-    assert asyncio.run(service.footprints_of(())([0])) == {}  # self mode
+    asked = len(calls)
+    assert (asyncio.run(look([0], ())), len(calls)) == ({}, asked)  # self mode
 
 
 def test_a_pool_entry_is_measured_with_the_disk_its_clone_really_got(store_dsn: str) -> None:
