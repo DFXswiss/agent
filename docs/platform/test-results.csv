@@ -23,7 +23,7 @@ hub volume/tasks and topics,2026-12-27T00:28:03Z,1169.683,4,fail,2027-01-24T00:0
 
 hub/agents,2026-12-26T22:18:15Z,199.887,4,pass,
 
-hub/analysis and attachments,2026-12-26T19:14:29Z,255.275,2,pass,
+hub/analysis and attachments,2026-12-26T20:43:18Z,173.928,2,fail,2027-01-10T00:00:00Z
 
 hub/attention,2026-12-27T01:23:59Z,103.525,2,pass,
 
@@ -43,9 +43,9 @@ hub/automerge: decisions of the hub,2026-12-26T22:36:53Z,214.303,2,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-26T19:33:56Z,170.113,4,pass,
+hub/backup,2026-12-26T20:45:35Z,86.365,2,pass,
 
-hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
+hub/backup: restore,2026-12-26T20:46:48Z,521.635,2,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
@@ -209,7 +209,7 @@ hub/sessions: routing,2026-12-26T19:35:27Z,201.767,2,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
-hub/storage,2026-12-27T00:11:48Z,121.819,2,pass,
+hub/storage,2026-12-27T02:34:13Z,444.949,2,fail,2027-01-10T00:00:00Z
 
 hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
