@@ -378,10 +378,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'VMs: at most three)',
   },
   'src/ui/browser/BrowserTab.tsx': {
-    count: 2,
-    reason:
-      'its own window of the action record (RECORD_ROWS = 20 rows, older pages on request) and the three ' +
-      'bandwidth choices (closed list)',
+    count: 1,
+    reason: 'the three bandwidth choices (closed list)',
   },
   'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the supported locales (closed list)' },
   'src/ui/chat-items/operation/Card.tsx': {

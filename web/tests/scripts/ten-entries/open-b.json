@@ -1,6 +1,4 @@
 [
-  { "file": "src/ui/browser/BrowserTab.tsx", "kind": "control", "what": "browser.record.newer", "count": 2 },
-  { "file": "src/ui/browser/BrowserTab.tsx", "kind": "control", "what": "browser.record.older", "count": 2 },
   { "file": "src/ui/chat-items/file-group.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/chat-items/file-group.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/chat-items/operation/Card.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },

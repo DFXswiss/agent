@@ -41,6 +41,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the operations of a task, below its task page: "Show all {n}" of its tab "Operations"',
   '/o/:org/t/:task/sessions':
     'the full list of the sessions of a task, below its task page: "Show all {n}" of its tab "Sessions"',
+  '/o/:org/t/:task/sessions/:session/record':
+    'the full action record of the browser of a session, below its page: "Show all" of its tab "Browser"',
   '/o/:org/t/:task/charges':
     'the full list of the charges of a task per session, below its task page: "Show all" of its tab "Costs"',
   '/o/:org/t/:task/charges/people':
@@ -907,6 +909,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/pulls': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
+  },
+  // the action record of a session's browser: the tab "Browser" of the session shows the newest ten
+  '/o/:org/t/:task/sessions/:session/record': {
+    landing: '/o/:org/s/:session',
+    module: 'src/ui/screens/task/BrowserRecordScreen.tsx',
   },
   // every link of a task to another one (ADR-455): the tab "Details" shows the newest ten
   '/o/:org/t/:task/links': {

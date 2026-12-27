@@ -234,6 +234,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/charges/people`
   - Screen: the full list of the charges of the task per person (§5.2c, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/sessions/:session/record`
+  - Screen: the full action record of the session's platform browser (§5.4b, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/t/:task/history`
   - Screen: the full list of the history of the task (§5.2d, ADR-796)
   - Right: task:read
@@ -3478,7 +3481,7 @@ The Browser tab of the session detail (§5.5) shows:
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first
   (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`), the newest ten beside the live view; "Show all" leads to the list page of
-  the record, which loads page by page while scrolling and shows a window (§12.3c C3): time, tool and action, target, typed text (masked for passwords and for a typing that did not succeed), URL, title, result or error and notice, as
+  the record, `/o/:org/t/:task/sessions/:session/record`, which reads 100 at a time while scrolling (§12.3c C3): time, tool and action, target, typed text (masked for passwords and for a typing that did not succeed), URL, title, result or error and notice, as
   text - no picture per action (ADR-085 amendment of 2026-12-12; an entry stored before carries `image` and
   `image_omitted`, which the client drops unread, `LEGACY_FIELDS`, and shows the entry like any other); live entries arrive as `browser_action` frames (not replayed on
   reconnect: the tab pulls the newest page again);

@@ -968,7 +968,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `test list --session|--task`, `test show --session|--task`, `test log --session|--task --offset --limit --output`
   - State: done
 - Action: platform-browser
-  - Screen: screens/session (tab Browser: action record as text, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44; no pictures in the record since the amendment of 2026-12-12)
+  - Screen: screens/session (tab Browser: the ten newest entries of the action record as text, `/o/:org/t/:task/sessions/:session/record`: every one, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44; no pictures in the record since the amendment of 2026-12-12)
   - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live)
   - State: done
 - Action: screen-take-over

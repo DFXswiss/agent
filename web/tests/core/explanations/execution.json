@@ -80,7 +80,6 @@
     "browser.note.workvm": "consent",
     "browser.picture.none": "empty",
     "browser.record.failed": "error",
-    "browser.record.range.more": "state",
     "browser.record.unreadable": "error",
     "browser.tab.none": "empty",
     "browser.tab.refused": "error",

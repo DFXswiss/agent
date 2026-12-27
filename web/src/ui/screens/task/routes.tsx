@@ -21,6 +21,7 @@ const OperationsScreen = lazyScreen(() => import('./OperationsScreen'), 'Operati
 const SessionsScreen = lazyScreen(() => import('./SessionsScreen'), 'SessionsScreen');
 const ChargesScreen = lazyScreen(() => import('./ChargesScreen'), 'ChargesScreen');
 const ChargesPeopleScreen = lazyScreen(() => import('./ChargesScreen'), 'ChargesPeopleScreen');
+const BrowserRecordScreen = lazyScreen(() => import('./BrowserRecordScreen'), 'BrowserRecordScreen');
 const HistoryScreen = lazyScreen(() => import('./HistoryScreen'), 'HistoryScreen');
 const BoardScreen = lazyScreen(() => import('./BoardScreen'), 'BoardScreen');
 const BoardVersionsScreen = lazyScreen(() => import('./BoardScreen'), 'BoardVersionsScreen');
@@ -39,6 +40,7 @@ export const routes: RouteObject[] = [
   { path: '/o/:org/t/:task/sessions', element: <SessionsScreen /> },
   { path: '/o/:org/t/:task/charges', element: <ChargesScreen /> },
   { path: '/o/:org/t/:task/charges/people', element: <ChargesPeopleScreen /> },
+  { path: '/o/:org/t/:task/sessions/:session/record', element: <BrowserRecordScreen /> },
   { path: '/o/:org/t/:task/history', element: <HistoryScreen /> },
   { path: '/o/:org/t/:task/whiteboard', element: <BoardScreen /> },
   { path: '/o/:org/t/:task/whiteboard/:entry/history', element: <BoardVersionsScreen /> },

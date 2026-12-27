@@ -3,17 +3,18 @@
 // everything is read by request and refreshed by polling.
 //
 // - `loadReleases`: the active releases page by page (`GET /v1/support/releases`; `404` = the hub does not know the
-// user as support). - `openOrg`: the organization's membership log (`GET /v1/orgs/{org}/log`, allowed for a person with
-// a release in that org) verified from `seq` 0 against the verified platform log – the founder from `genesis`, as on a
-// first visit of a member (the person holds no pin); later calls extend it – and the workgroup wraps addressed to the
-// person (`GET /v1/wraps?scope=wg`) checked by W2 with the roster of the platform log (`checkWrap`) and opened. -
-// `pullSupport`: the newest page of a query of a released workgroup (`GET /v1/scopes/{wg}/events`), each event checked
-// like the member's reader does (`checkEvent` with the support authors of the platform log, decertified platform
-// devices excluded) and opened with the person's keys; an `lh` beyond the verified head re-reads the log first. The
-// entries go to the `events` slice, so the chat timeline and the titles of the task screens read them. - `selectInfo`:
-// the names of the newest verified `support.info` of a workgroup (org, workgroup, members). - `sendSupportPrompt`: a
-// `prompt` into an existing task, signed by the person's identity (`author` = its own ID), with a `write` release
-// (`OrgState.supportWrites` with the roster, the hub checks again).
+//   user as support).
+// - `openOrg`: the organization's membership log (`GET /v1/orgs/{org}/log`, allowed for a person with a release in that
+//   org) verified from `seq` 0 against the verified platform log – the founder from `genesis`, as on a first visit of a
+//   member (the person holds no pin); later calls extend it – and the workgroup wraps addressed to the person (`GET
+//   /v1/wraps?scope=wg`) checked by W2 with the roster of the platform log (`checkWrap`) and opened.
+// - `pullSupport`: the newest page of a query of a released workgroup (`GET /v1/scopes/{wg}/events`), each event
+//   checked like the member's reader does (`checkEvent` with the support authors of the platform log, decertified
+//   platform devices excluded) and opened with the person's keys; an `lh` beyond the verified head re-reads the log
+//   first. The entries go to the `events` slice, so the chat timeline and the titles of the task screens read them.
+// - `selectInfo`: the names of the newest verified `support.info` of a workgroup (org, workgroup, members).
+// - `sendSupportPrompt`: a `prompt` into an existing task, signed by the person's identity (`author` = its own ID),
+//   with a `write` release (`OrgState.supportWrites` with the roster, the hub checks again).
 import { b64uDecode } from '../encoding/b64u';
 import { fromUtf8 } from '../encoding/bytes';
 import { uuid7 } from '../encoding/ids';

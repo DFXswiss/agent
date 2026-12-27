@@ -84,6 +84,7 @@ export const LIST_IDS = [
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',
+  'browser.record',
   'community.messages',
   'community.mutes',
   'pulls',

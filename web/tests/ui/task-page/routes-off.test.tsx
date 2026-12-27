@@ -23,6 +23,7 @@ const BEFORE = [
   '/o/:org/t/:task/sessions',
   '/o/:org/t/:task/charges',
   '/o/:org/t/:task/charges/people',
+  '/o/:org/t/:task/sessions/:session/record',
   '/o/:org/t/:task/history',
   '/o/:org/t/:task/whiteboard',
   '/o/:org/t/:task/whiteboard/:entry/history',
