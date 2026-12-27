@@ -148,6 +148,38 @@ def test_another_merge_commit_without_a_check_of_its_own_changes_nothing(draft: 
     assert draft.stored.desk.rows("SELECT merge_sha FROM hub.core_pull_facts") == [(OWN,)]
 
 
+@pytest.fixture
+def unmerged(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> Readied:
+    """A draft GitHub named no merge commit of."""
+    draft = Readied(stored, monkeypatch, State(pull={**DRAFT, "merge_commit_sha": None}))
+    remembered = readied.DRAFTS.of(draft.key)
+    assert remembered is not None
+    assert remembered.merge is None
+    return draft
+
+
+def test_the_first_merge_commit_without_a_check_of_its_own_keeps_the_facts(unmerged: Readied) -> None:
+    built = unmerged.kept()[1]
+    unmerged.out_of_draft()
+    another_merge_commit(unmerged)
+    unmerged.build()
+    facts, now, *_rest = unmerged.kept()
+    assert (facts["draft"], facts["mergeable"], now) == (False, True, built)
+    assert unmerged.stored.desk.rows("SELECT merge_sha FROM hub.core_pull_facts") == [(OWN,)]
+
+
+def test_the_first_merge_commit_with_a_failed_check_builds_everything_again(unmerged: Readied) -> None:
+    built = unmerged.kept()[1]
+    unmerged.out_of_draft()
+    failed = checks.run(9, "completed", 6, conclusion="failure", name="test", sha=OWN)
+    unmerged.stored.deliver(("check_run", failed))
+    another_merge_commit(unmerged, failed)
+    unmerged.build()
+    facts, now, *_rest = unmerged.kept()
+    assert built < now == unmerged.scene.clock()
+    assert (facts["draft"], facts["red_checks"]) == (False, True)
+
+
 def kept_fact(path: str, value: str) -> Callable[[Readied], object]:
     return lambda draft: draft.scene.execute(
         "UPDATE hub.core_pull_facts SET facts = jsonb_set(facts, %s::text[], %s::jsonb)", path, value
@@ -185,12 +217,16 @@ ANSWERS: dict[str, dict[str, Any]] = {
 """What GitHub answers although no delivery of it arrived yet."""
 
 
+def nothing(_draft: Readied) -> None:
+    """No change."""
+
+
 @pytest.mark.parametrize("name", [*BEFORE, *AFTER, *ANSWERS])
 def test_every_other_change_and_every_doubt_builds_again(draft: Readied, name: str) -> None:
     built = draft.kept()[1]
-    BEFORE.get(name, lambda _draft: None)(draft)
+    BEFORE.get(name, nothing)(draft)
     draft.out_of_draft(**ANSWERS.get(name, {}))
-    AFTER.get(name, lambda _draft: None)(draft)
+    AFTER.get(name, nothing)(draft)
     assert draft.build() > 1
     assert built < draft.kept()[1] == draft.scene.clock()
 
@@ -242,6 +278,7 @@ def review(draft: Readied, action: str, reviews: list[dict[str, Any]]) -> None:
 def test_a_delivered_review_is_never_missed_by_a_ready(
     stored: Desk,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     when: str,
     action: str,
     reviews: list[Any],
@@ -538,7 +575,8 @@ def test_a_build_that_succeeds_only_on_its_repeat_is_a_step(
     if told:  # the job asks for the missing facts again by itself, within the same call
         TOLD.tell([key])
         app: Any = lane.github
-        assert asyncio.run(hubfacts.build_told(lane.stored.context, app, {key[0]: lane.stored.desk.org})) == 3
+        org: Any = lane.stored.desk.org
+        assert asyncio.run(hubfacts.build_told(lane.stored.context, app, {key[0]: org})) == 3
     else:
         for _ in range(2):
             lane.build()

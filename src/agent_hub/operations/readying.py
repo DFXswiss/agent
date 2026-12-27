@@ -99,6 +99,12 @@ from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.records import outside_ready
 
 LOG = logging.getLogger("agent_hub.operations.readying")
+LOGGED_MAX = 4096
+"""The memory bound of `_LOGGED` (`tests/platform/fixed_limits.json`): at the bound it is emptied, which costs only a
+line again."""
+_LOGGED: dict[tuple[UUID, int], tuple[str, str]] = {}
+"""Per pull request the head and the reason of its last line `ready not recorded` (`ordered`). Memory of this process
+only."""
 Connection = psycopg.Connection[Any]
 TYPE = "github.update_pull_request"
 CODE = "rights_denied"
@@ -821,10 +827,15 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     of exactly it refuse Ready otherwise by the same rule as H3e (`refusal_of`: the reviews, an unread hold) or are not
     fresh: nothing recorded, and auto-merge wants it again on its next report. `EXHAUSTED` when `MAX_ATTEMPTS` hub
     Ready intents of the head exist already: nothing recorded, the task was told once (`failed`). Each but `RECORDED`
-    names its reason in the hub's log, since the hub's own pass keeps no audit row of it (ADR-3487)."""
+    names its reason in the hub's log, since the hub's own pass keeps no audit row of it (ADR-3487), and again only when
+    the head or the reason changed (`_LOGGED`)."""
 
     def dropped(outcome: str, reason: str) -> str:
-        LOG.info("ready not recorded pull=%s#%d head=%s reason=%s", repo_id, number, head_sha, reason)
+        if _LOGGED.get((repo_id, number)) != (head_sha, reason):
+            if len(_LOGGED) >= LOGGED_MAX:
+                _LOGGED.clear()
+            _LOGGED[(repo_id, number)] = (head_sha, reason)
+            LOG.info("ready not recorded pull=%s#%d head=%s reason=%s", repo_id, number, head_sha, reason)
         return outcome
 
     pull = pull_store.read_pull(connection, repo_id, number)

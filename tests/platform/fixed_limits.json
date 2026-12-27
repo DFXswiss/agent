@@ -2809,6 +2809,7 @@
    "POSTED_MAX": "answer"
   },
   "src/agent_hub/operations/readying.py": {
+   "LOGGED_MAX": "size",
    "MAX_ATTEMPTS": "retry"
   },
   "src/agent_hub/operations/review_records.py": {

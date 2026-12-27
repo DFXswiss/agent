@@ -1670,6 +1670,13 @@ def _github_merge(repo: str, base_ref: str, pull: Mapping[str, Any]) -> dict[str
     }
 
 
+async def _pull_of(read: Any, path: str) -> dict[str, Any]:
+    """GitHub's answer of the pull request a build begins with; the merge state of one that is no draft is waited for
+    (`computed`), in the reader's builds and the event lane's alike (ADR-3487)."""
+    pull = _obj(await read.get(path))
+    return pull if pull.get("draft") is True else await computed(read, path, pull)
+
+
 async def build(
     read: Any,
     repo: str,
@@ -1690,9 +1697,7 @@ async def build(
     the merge executor, auto-merge and the Ready rule alike. `classes`: the switch `finding_classes` is on, so the
     review facts read a v2 block's `merge_blockers` in place of `blocks_merge` (ADR-2294)."""
     rules = _rules()
-    pull = _obj(await read.get(f"/repos/{repo}/pulls/{number}"))
-    if pull.get("draft") is not True:  # in the reader's builds and the event lane's alike (ADR-3487)
-        pull = await computed(read, f"/repos/{repo}/pulls/{number}", pull)
+    pull = await _pull_of(read, f"/repos/{repo}/pulls/{number}")
     head = _obj(pull.get("head")).get("sha")
     base = _obj(pull.get("base"))
     base_ref, default = base.get("ref"), _obj(base.get("repo")).get("default_branch")

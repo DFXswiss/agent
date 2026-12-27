@@ -61,6 +61,7 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    The sweep stays as the net.
 6. **A dropped Ready names its reason in the log**: `ready not recorded … reason=…` and `automerge.hub_decide ready dropped … reason=…`.
    The log is the place, because the decision is rolled back together with its audit rows.
+   A hub process writes `ready not recorded` again for a pull request only when its head or the reason changed.
 
 ## Consequences
 

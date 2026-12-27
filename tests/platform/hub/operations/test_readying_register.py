@@ -524,6 +524,7 @@ def test_auto_merges_ready_is_recorded_only_where_the_hubs_rule_allows_it(
     ops: Ops,
     facts: Any,
     caplog: pytest.LogCaptureFixture,
+    *,
     change: dict[str, Any],
     outcome: str,
     reason: str | None,
@@ -547,6 +548,32 @@ def test_auto_merges_ready_is_recorded_only_where_the_hubs_rule_allows_it(
     logged = [record.getMessage() for record in caplog.records if record.name == readying.LOG.name]
     wanted = f"ready not recorded pull={repo}#7 head={HEAD} reason={reason}"
     assert logged == ([] if reason is None else [wanted])
+
+
+def test_a_ready_that_is_not_recorded_is_logged_again_only_for_another_reason(
+    ops: Ops, facts: Any, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every report asks for the Ready again; at the bound the memory is emptied, which costs only a line again."""
+    monkeypatch.setattr(readying, "_LOGGED", {})
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    unread = dataclasses.replace(CLEAN, review2_model_read=False)
+    with ops.hub.pool.connection() as connection, caplog.at_level(logging.INFO, logger=readying.LOG.name):
+
+        def reasons(*asked: tuple[int, Assessment | None]) -> list[str]:
+            caplog.clear()
+            for number, found in asked:
+                Fixed.found = found
+                readying.ordered(connection, repo, number, HEAD, head_key="k" * 43, now=ops.hub.clock())
+            lines = [record.getMessage() for record in caplog.records if record.name == readying.LOG.name]
+            return [line.rpartition("reason=")[2] for line in lines]
+
+        changed = ["facts_unavailable", "review_unreadable", "facts_unavailable"]
+        assert reasons((7, None), (7, None), (7, unread), (7, None)) == changed
+        assert reasons((8, None), (7, None), (8, None)) == ["not_open"]  # the hub keeps no pull request #8
+        monkeypatch.setattr(readying, "LOGGED_MAX", 1)
+        monkeypatch.setattr(readying, "_LOGGED", {})
+        assert reasons((7, None), (8, None), (7, None)) == ["facts_unavailable", "not_open", "facts_unavailable"]
 
 
 @pytest.mark.parametrize(
