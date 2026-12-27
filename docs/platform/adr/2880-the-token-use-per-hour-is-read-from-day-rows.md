@@ -282,3 +282,35 @@ Slowest single request / slowest single statement in ms over both routes and 24 
 - **Once over the bound, not explained**: in an earlier run three requests of one moment (the summary and both routes) waited 117.6, 102.0 and 108.7 ms, each at its `COMMIT`, behind a job that stood still for 30 hours.
   A repeat of 5,400 requests, half of them at rest and half in that state, had none over 15.8 ms and no statement over 15.7 ms; a stall of the VM's disk is likely, not proven.
 - **Same figures**: 6 of 6 answers over 90 days equal the sums of the five-minute rows.
+
+A seventh measurement holds for the whole read together with the check of an answer at its fetch (points 5 and 9): on 2026-12-27 with the hub code of commit 81fdb1cc, on a work VM of the same size, 1,270,080 rows per source, one core for the database, the hub and the client, and 200 subscriptions of another member that the caller's answer shows.
+The disk of that VM stood still again and again, for up to 2.9 s, so all of it ran twice: as it is, and with `fsync = off`, where the database never waits for the disk.
+The sixth measurement ran the same code on another VM and had no request over the bound.
+Slowest single request / slowest single statement in ms over both routes and every measured span up to 90 days, and how many requests took over 100 ms.
+
+| State | With the disk, 1 reader | 6 readers | 10 readers | Without its waits, 1 reader | 6 readers | 10 readers |
+|---|---|---|---|---|---|---|
+| no hour summed | 2,938.3 / 2,931.7, 10 of 481 | 736.5 / 724.8, 6 of 963 | 2,096.2 / 1,776.2, 67 of 1,648 | 6.1 / 21.2 | 39.3 / 16.7 | 102.1 / 34.2, 1 of 1,622 |
+| first pass cut after 2 s | 178.8 / 175.4, 1 of 480 | 48.2 / 13.4 | 55.7 / 37.2 | 7.5 / 7.6 | 17.2 / 5.9 | 48.6 / 18.8 |
+| all summed | 145.7 / 142.4, 2 of 480 | 230.7 / 225.8, 6 of 960 | 583.2 / 580.3, 2 of 1,632 | 18.9 / 14.6 | 21.1 / 20.1 | 51.4 / 26.7 |
+| a job that is late on both ends | 104.5 / 100.0, 1 of 481 | 197.6 / 193.2, 6 of 1,038 | 663.1 / 657.5, 10 of 2,086 | 6.9 / 7.8 | 44.1 / 38.9 | 54.9 / 39.6 |
+| use of 30 days reported after its time was summed | 15.1 / 8.0 | 24.2 / 18.8 | 56.4 / 28.0 | 4.9 / 5.8 | 42.1 / 30.1 | 53.7 / 34.2 |
+| a job that stood still for 30 hours | 23.6 / 50.0 | 33.4 / 23.1 | 49.6 / 44.7 | 7.6 / 5.7 | 54.1 / 40.9 | 35.6 / 18.6 |
+| a job that stood still for 7 days | 9.2 / 25.8 | 32.5 / 16.3 | 280.9 / 274.5, 1 of 1,019 | 10.1 / 11.0 | 21.8 / 16.1 | 49.0 / 29.8 |
+| 422,184 late rows per source of another organization | 14.6 / 75.5 | 229.9 / 223.7, 6 of 635 | 70.9 / 39.7 | 8.5 / 63.1 | 25.4 / 22.3 | 73.5 / 41.5 |
+| late rows | 154.6 / 152.1, 1 of 480 | 91.9 / 87.4 | 38.9 / 20.4 | 28.7 / 24.3 | 40.7 / 17.7 | 44.0 / 25.9 |
+| beside the job and a writer of late rows | 649.9 / 645.3, 3 of 480 | 28.0 / 20.8 | 96.1 / 56.1 | 9.5 / 5.3 | 24.3 / 15.3 | 38.1 / 28.2 |
+
+- **Over the bound**: 122 of 27,289 requests with the disk and 1 of 27,000 without its waits.
+  That one took 102.1 ms with ten readers at once, its slowest statement 34.2 ms; its cause was not found.
+- **What waited**: the first row of a read in the read log, which its request commits before the answer leaves ([ADR-063](063-audit-completeness-and-volume.md) §3), and once the row of the request's signature.
+  Outside the requests one statement that makes the figures took 119.5 ms, with no hour summed.
+  No statement of the check at the fetch was over the bound.
+- **The check at the fetch alone**, 24 rounds each with it and without it in turns, without the disk's waits, the caller's route over 24 hours and 90 days with ten readers at once: the slowest request of a round took 41.0 ms at the median with it and 29.5 ms without, at most 171 and 69 ms.
+  The check takes 1.35 ms, of which 0.59 ms are processor time of the hub.
+- **Not repaired here**: every read of the hub has that commit.
+  The name of an order is part of the read's key, so the fetches of one order are one read more: a chart now has two such commits where it had one.
+- **Beside the job that sums the rest**, 90 days with one reader: with the disk 10 of 11,890 requests over 100 ms (799.3 / 796.6 ms) and 14 of 11,070 at rest (624.0 / 621.0 ms).
+  Without its waits 1 of 11,079 (158.7 ms, of which the row of the read log 154.6 ms) and none of 9,895 at rest (33.5 / 29.5 ms).
+- **Ten readers of the hours and one of the summary at once**, 90 days: with the disk 11 of 2,099 requests over 100 ms (470.4 / 464.5 ms), without its waits none of 2,131 (58.6 / 35.6 ms).
+- **Same figures**: 240 questions were answered alike in every state in which the answer is whole, and 6 of 6 equal the sums of the five-minute rows.
