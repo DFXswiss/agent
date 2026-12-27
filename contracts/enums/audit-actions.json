@@ -1222,6 +1222,30 @@
       "group": "read"
     },
     {
+      "action": "read.device.github_mirror_pull",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_comments",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_reviews",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_checks",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_runs",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_pulls",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_reviews",
       "group": "read"
     },
@@ -1487,6 +1511,10 @@
     },
     {
       "action": "pr.release_exception",
+      "group": "pr"
+    },
+    {
+      "action": "pr.release_review_run",
       "group": "pr"
     },
     {
@@ -2114,6 +2142,10 @@
       "group": "measuring_run"
     },
     {
+      "action": "measuring_setting.set",
+      "group": "measuring_setting"
+    },
+    {
       "action": "read.org.pull_open_counts",
       "group": "read"
     },
@@ -2523,6 +2555,10 @@
     },
     {
       "action": "read.org.github_entries",
+      "group": "read"
+    },
+    {
+      "action": "read.org.release_reviews",
       "group": "read"
     },
     {

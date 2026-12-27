@@ -46,6 +46,7 @@ import { putSealed, sealed, setSwitch } from '../../core/work/fixtures';
 import { taskRow, taskWorld, type TaskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
 import { WEB_DIR } from '../../helpers';
+import { explained } from '../explained';
 
 // a reader of two workgroups: the choice of the runs' workgroup is shown (`readableWorkgroups` of the log otherwise)
 const readable = vi.hoisted(() => ({ extra: null as string | null, none: false }));
@@ -407,6 +408,8 @@ describe('the organization page of the rules', () => {
     await ready('automation.org');
     expect(screen.getByTestId('automation.org.empty')).toHaveTextContent('There is no rule yet.');
     expect(screen.getByTestId('automation.org.overview.remainder')).toHaveTextContent('the archived ones too');
+    // what a rule is and whose rights it has stands behind the (i) of the heading
+    expect(explained('automation.org.info')).toContain('the rights of the person who saved it last');
     cleanup();
     // `full` is the hub's, counted over the whole organization: a long list need not be full
     const w = await world();
@@ -471,6 +474,7 @@ describe('the organization page of the rules', () => {
     expect(screen.queryByTestId('automation.new.open')).toBeNull();
     expect(screen.getByTestId('automation.topic.empty')).toHaveTextContent('There is no rule yet.');
     expect(screen.getByTestId('automation.topic.empty')).not.toHaveTextContent('New rule');
+    expect(explained('automation.topic.info')).toContain('The rules of this topic and of the whole organization');
     expect(screen.getByTestId('automation.topic.full')).toHaveTextContent('The organization has 200 rules');
   });
 
@@ -1255,6 +1259,10 @@ describe('the page of a rule', () => {
     mount(t, rulePage(t));
     await ready('automation.rule.page');
     expect(screen.getByTestId('automation.rule.head')).toHaveTextContent('Busy work');
+    // what only an admin does is not said to a member
+    expect(screen.queryByTestId('automation.rule.edit-later')).toBeNull();
+    expect(screen.getByTestId('automation.runs.scope')).toHaveTextContent('a workgroup you read');
+    expect(explained('automation.runs.info')).toContain('Every run is recorded');
     expect(screen.getByTestId('automation.rule.description')).toHaveTextContent('Line one');
     expect(screen.getByTestId('automation.rule.scope')).toHaveTextContent('The topic Payments');
     expect(screen.getByTestId('automation.rule.trigger')).toHaveTextContent(
@@ -1573,6 +1581,8 @@ describe('the page of a rule', () => {
       expect(within(menu).getByTestId('automation.rule.rename')).toBeInTheDocument();
       expect(within(menu).getByTestId('automation.rule.archive')).toBeInTheDocument();
       expect(screen.getByTestId('automation.rule.state')).toHaveAttribute('data-state', state);
+      // what the page does not offer is said with the tool that does it
+      expect(screen.getByTestId('automation.rule.edit-later')).toHaveTextContent('with the agent tool');
       expect(t.client.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
       cleanup();
     }

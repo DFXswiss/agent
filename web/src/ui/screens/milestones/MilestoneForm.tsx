@@ -22,6 +22,7 @@ import { LoadError } from '../errors/pages';
 import { PRIMARY } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { BackLink, Failure, Loading, milestonePath, useMilestoneDetail, useMilestoneName } from './parts';
+import { Info, InfoField } from '../../calm/Info';
 import { PAGE } from '../../calm/Page';
 
 const MAIN = PAGE;
@@ -160,18 +161,26 @@ function Form(props: FormProps) {
             data-testid={`${testId}.day`}
           />
         </label>
-        <label htmlFor={ids.time} className={label}>
-          {t('milestone.form.time')}
-          <input
-            id={ids.time}
-            type="time"
-            className={FIELD}
-            value={values.time}
-            aria-invalid={!valid.time}
-            onChange={(event) => set('time')(event.target.value)}
-            data-testid={`${testId}.time`}
-          />
-        </label>
+        <InfoField
+          info={
+            <Info topic={t('milestone.form.time')} testId="milestone.form.time.info">
+              {t('milestone.form.time.info')}
+            </Info>
+          }
+        >
+          <label htmlFor={ids.time} className={label}>
+            {t('milestone.form.time')}
+            <input
+              id={ids.time}
+              type="time"
+              className={FIELD}
+              value={values.time}
+              aria-invalid={!valid.time}
+              onChange={(event) => set('time')(event.target.value)}
+              data-testid={`${testId}.time`}
+            />
+          </label>
+        </InfoField>
         <label htmlFor={ids.zone} className={label}>
           {t('milestone.form.zone')}
           <select

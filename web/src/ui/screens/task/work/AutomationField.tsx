@@ -55,6 +55,7 @@ import { useFocusAfter } from '../../../a11y/focusAfter';
 import { TimeLabel } from '../../../calm/TimeLabel';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
+import { Info, InfoRow } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { personName } from '../../../names/names';
 import { useAppEnv } from '../../../shell/context';
@@ -617,10 +618,17 @@ function OfferPart({
           }}
           data-testid="task.automation.offer.form"
         >
-          <p className="text-sm text-theme-text-body">{t('automation.task.offer.intro')}</p>
-          <label htmlFor={id} className="text-sm font-medium text-theme-text">
-            {t('automation.task.offer.prompt')}
-          </label>
+          <InfoRow
+            info={
+              <Info topic={t('automation.task.offer.prompt')} testId="task.automation.offer.info">
+                {t('automation.task.offer.prompt.info')}
+              </Info>
+            }
+          >
+            <label htmlFor={id} className="text-sm font-medium text-theme-text">
+              {t('automation.task.offer.prompt')}
+            </label>
+          </InfoRow>
           <textarea
             id={id}
             className="min-h-28 w-full rounded-[10px] border border-theme-border bg-theme-surface p-4 text-sm text-theme-text"
