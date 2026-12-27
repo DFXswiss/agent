@@ -512,7 +512,7 @@ Size limits from `04-crypto.md` E8.
     The placement leaves out every device whose refusal lies within the hold of a refusal (ADR-1774 section 1 point 4), as the central builds leave out every device that refused within it.
   - Partial index `vm_image_build_waiting` (`checked_at` NULLS FIRST,`created_at`,`id`) WHERE the state is `waiting`, partial index `vm_image_build_kind_waiting` (`kind`,`id`) WHERE the state is `waiting` (the order's claim of a kind's waiting builds without a wait), partial index `vm_image_build_live` (`checked_at` NULLS FIRST,`id`) WHERE the state is live.
   - Partial indexes `vm_image_build_device` (also the placement's admission and, while `central_images` is on, the occupancy's count, ADR-1452) and `vm_image_build_executor` WHERE the state is live.
-  - A device holds as many live builds as its CPU, RAM and disk take ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)); an executor keeps at most 256, as many as its read names.
+  - A device holds as many live builds as its CPU, RAM and disk take ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)); at most 256 live in the whole hub, as many as one read names.
   - Partial UNIQUE index `vm_image_build_commit` (`kind`,`source_commit`) WHERE the state is neither `failed` nor `superseded`, index `vm_image_build_newest` (`created_at` DESC,`id` DESC).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE (E-66).
   - History trigger `vm_image_build_history`: a change of `state`, `reason`, `device_id`, `executor_id` or `sha256` keeps the old values in `row_history` (hub-wide).
