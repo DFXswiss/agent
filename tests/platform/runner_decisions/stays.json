@@ -181,6 +181,9 @@
       "SAVE_S": "SE-33",
       "WITHDRAW_S": "SE-33"
     },
+    "agent_runner.prompts.resume": {
+      "REST_S": "SE-29"
+    },
     "agent_runner.prompts.retention": {
       "RETAIN_S": "MI-19"
     },
