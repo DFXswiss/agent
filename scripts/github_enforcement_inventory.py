@@ -508,7 +508,8 @@ def plan(
         body = json.dumps(update_ruleset(shape.branches(_repo_name(repo)), hub_app_id, outage_team_id), sort_keys=True)
         lines.append(f"# {ORG}/{repo}: create disabled, enable after the probes, roll back by disabling")
         if repo == "agent":
-            lines.append("# agent: no merge queue and no required check on develop (ADR-1921 correction of 2026-12-21)")
+            lines.append("# agent: no merge queue and no required check on develop or staging: GitHub never holds the")
+            lines.append("# owner's merge by hand (ADR-1921, correction of 2026-12-21 and amendment of 2026-12-27)")
         lines.append(f"gh api --method POST repos/{ORG}/{repo}/rulesets --input - <<'JSON'\n{body}\nJSON")
         lines.append(f"gh api --method PUT repos/{ORG}/{repo}/rulesets/<id> -f enforcement=active")
         lines.append(f"gh api --method PUT repos/{ORG}/{repo}/rulesets/<id> -f enforcement=disabled  # rollback")

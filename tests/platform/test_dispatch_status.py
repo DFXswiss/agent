@@ -267,8 +267,8 @@ def test_the_dispatched_release_source_check_posts_its_result_as_the_required_st
     # YAML 1.1 reads the key `on` as True
     on: dict[str, Any] = data[True] if True in data else data["on"]
     assert "workflow_dispatch" in on
-    staging = json.loads((ROOT / "docs" / "platform" / "runbooks" / "ci-rules" / "staging.json").read_text("utf-8"))
-    required = staging["rules"][0]["parameters"]["required_status_checks"]
+    main = json.loads((ROOT / "docs" / "platform" / "runbooks" / "ci-rules" / "main.json").read_text("utf-8"))
+    required = main["rules"][0]["parameters"]["required_status_checks"]
     assert {"context": ds.RELEASE_SOURCE_CONTEXT, "integration_id": 15368} in required
     assert ds.RELEASE_SOURCE_CONTEXT not in ds.all_contexts()
 
@@ -314,14 +314,11 @@ def _check_run_names() -> set[str]:
 
 
 def _required_contexts() -> set[str]:
-    """The required checks: the light jobs of `.github/pr-guard.json`, the contexts of the rulesets of staging and main
-    and the release gate's status. The ruleset of develop is left out: it requires these very statuses, since GitHub
-    counts no check run of a dispatched run (tests/platform/test_develop_merge_gate.py)."""
+    """The required checks: the light jobs of `.github/pr-guard.json`, the contexts of the rule file of main and
+    the release gate's status. Those of develop and staging hold no rule (tests/platform/test_develop_merge_gate.py)."""
     guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     required = {name for names in guard["lifecycle"]["required_checks"].values() for name in names}
     for path in sorted((ROOT / "docs" / "platform" / "runbooks" / "ci-rules").glob("*.json")):
-        if path.name == "develop.json":
-            continue
         for rule in json.loads(path.read_text(encoding="utf-8"))["rules"]:
             for check in (rule.get("parameters") or {}).get("required_status_checks") or []:
                 required.add(check["context"])
