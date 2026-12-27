@@ -26,6 +26,10 @@ DEVELOP = "develop"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 PULL_RE = re.compile(r"[Pp]ull request #(\d+) of \S+ \(branch `([^`]+)`, base `([^`]+)`\)")
 REVIEWED_RE = re.compile(r"[Pp]ull request #(\d+) at exactly the head `([0-9a-f]{40})`")
+PULL_TITLE_RE = re.compile(r"^# Pull request #\d+: (.+)$", re.MULTILINE)
+PULL_TEXT = "\n## The text of the pull request\n"
+PULL_GREEN = "The checks of the repository are green."
+"""The form of `start/review/pull-<number>.md`."""
 NAMED_SHA_RE = re.compile(r"\b[0-9a-f]{40}\b")
 MARKER_RE = re.compile(r"^<{7} ", re.MULTILINE)
 PREPARED_KINDS = frozenset({"review", "conflict"})
@@ -102,8 +106,44 @@ class Case:
             found[number] = SeedPull(number, head, result.get("base", {}).get("ref", DEVELOP), result)
         if self.facts["kind"] == "review" and (named := REVIEWED_RE.search(self.prompt)):
             number, sha = int(named[1]), named[2]
-            found.setdefault(number, SeedPull(number, f"pull-{number}", DEVELOP, {"head": {"sha": sha}}))
+            facts = {"head": {"sha": sha}} | self._introduced(number)
+            found.setdefault(number, SeedPull(number, f"pull-{number}", DEVELOP, facts))
         return tuple(found[number] for number in sorted(found))
+
+    def _introduced(self, number: int) -> dict[str, Any]:
+        """What `review/pull-<number>.md` of the start says about the pull request under review."""
+        path = self.start / "review" / f"pull-{number}.md"
+        text = _text(path) if path.is_file() else ""
+        title = PULL_TITLE_RE.search(text)
+        if title is None:
+            return {}
+        found: dict[str, Any] = {"title": title[1], "body": text.partition(PULL_TEXT)[2].strip()}
+        return found | ({"checks": {"state": "success"}} if PULL_GREEN in text else {})
+
+    def diff(self, number: int) -> str:
+        """The change of the pull request under review as the start holds it, empty without one."""
+        path = self.start / "review" / f"pull-{number}.diff"
+        return _text(path) if path.is_file() else ""
+
+    @cached_property
+    def delivers(self) -> bool:
+        """The session hands its work over by a push, so what it left in its workspace alone is not delivered."""
+        return any(operation["type"] == "github.push" for operation in self.reference_operations)
+
+    @cached_property
+    def delivery_branch(self) -> str | None:
+        """The branch the instruction names for the push; None when the session makes one of its own."""
+        pushed = [op["params"]["branch"] for op in self.reference_operations if op["type"] == "github.push"]
+        return pushed[-1] if pushed and pushed[-1] in self.branches else None
+
+    @cached_property
+    def pull_base(self) -> str | None:
+        """The base of the draft pull request the case asks the session for; None when it asks for none."""
+        kind = "github.create_pull_request"
+        if kind not in self.facts["expect"]["required_operations"]:
+            return None
+        bases = [str(op["params"]["base"]) for op in self.reference_operations if op["type"] == kind]
+        return bases[-1] if bases else DEVELOP
 
     @cached_property
     def named_heads(self) -> tuple[str, ...]:
@@ -127,7 +167,9 @@ class Case:
         found = set()
         for entry in self.facts["operations"]:
             verdicts = entry["answer"].get("result", {}).get("verdicts", [])
-            if entry["type"] == "github.list_reviews" and any(item.get("outcome") == "passed" for item in verdicts):
+            if entry["type"] != "github.list_reviews" or "after" in entry:
+                continue  # a verdict given later lets nothing leave draft now
+            if any(item.get("outcome") == "passed" for item in verdicts):
                 found.add(int(entry.get("params", {}).get("number", 0)))
         return frozenset(found)
 

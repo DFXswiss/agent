@@ -168,7 +168,7 @@ them alike from the verified events of the task:
   section 2).
   A run still waiting for its VM has no event yet (the runner writes the first one once the VM is ready):
   it appears then, with its whole wait.
-- **Per work VM job** (`workvm.run`, the newest state of each job): a work VM waits from its request to its first
+- **Per work VM job, until [ADR-3022](3022-what-the-hub-stops-keeping.md)** (`workvm.run`, the newest state of each job; what this section says of jobs and work VMs, also under "Lost", "Summary" and "Live and loading", is history): a work VM waits from its request to its first
   `created` state event (a VM never ready: to its end, or still waiting to now).
   The request time is the state's
   `requested_at`, which the runner now names in every `workvm.state` event of a VM a request obtained: the time the
@@ -179,6 +179,7 @@ them alike from the verified events of the task:
   job found the VM ready (waiting 0).
   Run time `duration_ms`, result `state`, the size of its VM; a job of a dedicated
   Mac has no work VM size and no wait.
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) work VMs write no events: no jobs are listed or summed here any more, also not those stored before (the chat of their session shows them), and a work VM's time is what the hub measured (`workvms`).
 - **Lost:** a test run that ended `error` with reason `vm_lost`, and a job in state `lost` (its VM was released while
   it ran), are counted and named `lost`.
 - **Summary:** the number of test runs and of jobs by result and their summed waiting and run times.
@@ -258,6 +259,7 @@ sentence "The platform has no price for them: do not invent one and do not conve
   task lists order by `equivalent`; the tab "Consumption" shows it first in the summary and per session, the tab
   "Details" in its one-glance line, the task list row in an `equivalent` order; always named "a comparison value at
   market prices, not money spent", beside and never added to `charged_micro_usd`.
+  Amended 2026-12-26: in the tab "Consumption" these words stand behind the i symbol of the card (`consumption.info`), not beside the amount.
 - **Network egress:** what a session sent (its `net_tx_bytes`: the bytes of its model requests) and what each of its
   work VMs sent (the VM's interface counter), as monitoring samples them - cumulative counters since the start.
   The

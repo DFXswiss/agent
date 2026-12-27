@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-guest-links.response.json",
   "title": "GET /v1/device/guest-links response",
-  "description": "ML-06, first part: the calling device's links made or heard in the last 10 minutes, newest first, one per work VM (its newest enrolled link, else its newest link), at most 128; state live: the guest was heard within 75 seconds and its job helper answered, which the device takes as the VM's answer; pending: no report yet, shortly after the link or its enrollment; silent: anything else, where the device asks the VM itself as before; report_s: how often a guest reports; own_ask_max_s: how long after a VM's own answer the device may take live as its answer",
+  "description": "ML-06: the calling device's links of the kind it asked for (work unless the query names kind session) made or heard in the last 10 minutes, newest first, one per VM (its newest enrolled link, else its newest link), at most 128; vm_id is a work VM's ID for kind work and a session VM's for kind session; state live: the guest was heard within 75 seconds and its job helper (for a session VM: its control process) answered, which the device takes as the VM's answer; pending: no report yet, shortly after the link or its enrollment; silent: anything else, where the device asks the VM itself as before; report_s: how often a guest reports; own_ask_max_s: how long after a VM's own answer the device may take live as its answer",
   "type": "object",
   "properties": {
     "links": {
@@ -12,7 +12,14 @@
         "type": "object",
         "properties": {
           "vm_id": {
-            "$ref": "../common.json#/$defs/workvm_id"
+            "oneOf": [
+              {
+                "$ref": "../common.json#/$defs/workvm_id"
+              },
+              {
+                "$ref": "../common.json#/$defs/vm_id"
+              }
+            ]
           },
           "link": {
             "$ref": "../common.json#/$defs/uuid"

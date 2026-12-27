@@ -38,11 +38,20 @@ of no route goes, named on standard error. The routes are those of the hub call 
 
 set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most
 `IGNORE_DAYS` days ahead at every moment a check reads it (`ignored`). When it may be used says
-`images/harness/RULES.md`, "What a pull request tests and measures". A measurement of at most `BOUND_MS` that is entered
+`images/harness/topics/tests.md`. A measurement of at most `BOUND_MS` that is entered
 takes the time back by itself, a slower one leaves it. Nothing here changes a duration or its time.
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
 of one row changes no other line. `--column` gives the header and every row the column.
+
+    python3 scripts/response_times.py --keep-production
+
+merges lines of a test VM for endpoints no change touches, as the measuring run of develop does (ADR-2852). A test's
+database is smaller than production's, so a value of a test VM says nothing against a slow one of production:
+`production-values.csv` beside the file holds the values over `BOUND_MS` measured in production, and a row of one of
+them stays as it is, also its `ignored_until`, unless the test VM was slower than production. The row stays kept after
+such a slower value too, ignored or not, until a value no slower than production's is entered without this option.
+Standard output names each kept row with both values.
 
     python3 scripts/response_times.py --resolve
 
@@ -74,6 +83,8 @@ from typing import Any, NamedTuple, TextIO
 ROOT = Path(__file__).resolve().parents[1]
 FILE = ROOT / "docs" / "platform" / "measurements" / "response-times.csv"
 """The response-time file of the repository."""
+PRODUCTION = "production-values.csv"
+"""The file beside it with production's values over the bound, in the same form without the last column."""
 ROUTES = Path("docs", "platform", "hub-call-inventory", "routes")
 """The route files of the hub call inventory, below the root of a checkout: one per route and method of the hub."""
 NEVER = "0"
@@ -329,6 +340,18 @@ def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
     return sorted(rows.values(), key=order)
 
 
+def production_kept(held: Mapping[str, Row], found: Mapping[str, Row], production: Mapping[str, Row]) -> list[str]:
+    """The endpoints of `found` whose row holds a value of production over the bound that a test VM cannot replace: the
+    row is still that value, or a slower one entered since, and the new one is no slower than production was."""
+    kept = []
+    for endpoint in sorted(found.keys() & held.keys() & production.keys()):
+        row, real = held[endpoint], production[endpoint]
+        same = row.measured_at == real.measured_at or float(row.duration_ms) > float(real.duration_ms)
+        if same and float(found[endpoint].duration_ms) <= float(real.duration_ms):
+            kept.append(endpoint)
+    return kept
+
+
 def within(row: Row) -> bool:
     """Whether the row holds a measurement within the bound."""
     return row.measured_at is not None and float(row.duration_ms) <= BOUND_MS
@@ -428,14 +451,22 @@ def store(path: Path, rows: Sequence[Row], every: bool = False) -> None:
         os.replace(temporary, path)
 
 
-def update(path: Path, lines: Iterable[str], routes: Iterable[str]) -> tuple[int, int, int, list[str]]:
+def update(
+    path: Path, lines: Iterable[str], routes: Iterable[str], *, keep: bool = False
+) -> tuple[int, int, int, list[str]]:
     """Merge the measurements of `routes` in `lines` into the file at `path` (created when missing) and write it in one
     replace; the counts of the rows replaced, the rows added and the `hub.request` lines skipped, and the measured
-    endpoints that are none of `routes`."""
+    endpoints that are none of `routes`. With `keep` the values of production stay and are named (`production_kept`);
+    a missing `PRODUCTION` is an error then, never no value."""
     found, skipped = newest(lines)
     wanted = set(routes)
     with alone(path):
         held = held_in(path)
+        if keep:
+            production = read(path.with_name(PRODUCTION).read_text(encoding="utf-8"))
+            for name in production_kept(held, found, production):
+                tested = found.pop(name).duration_ms
+                print(f"production value kept: {name}: {held[name].duration_ms} ms, test VM {tested} ms")
         rows = merged(held, {name: row for name, row in found.items() if name in wanted})
         store(path, rows)
     added = sum(1 for row in rows if row.endpoint not in held)
@@ -475,6 +506,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
     parts.add_argument("--ignore", nargs=2, metavar=("ENDPOINT", "TIME"), help="ignore this row until TIME (UTC)")
     parts.add_argument("--unignore", metavar="ENDPOINT", help="count the row of this endpoint again")
     parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
+    parts.add_argument("--keep-production", action="store_true", help="merge lines of a test VM, keep production's")
     parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
     args = parser.parse_args(argv)
     try:
@@ -502,7 +534,8 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
             for name in gone:
                 print(f"removed, no route of the hub: {name}", file=sys.stderr)
             return 0
-        replaced, added, skipped, foreign = update(args.file, stdin if stdin is not None else sys.stdin, endpoints())
+        lines = stdin if stdin is not None else sys.stdin
+        replaced, added, skipped, foreign = update(args.file, lines, endpoints(), keep=args.keep_production)
     except (OSError, ValueError) as error:
         print(f"{args.file}: {error}; nothing was written", file=sys.stderr)
         return 2

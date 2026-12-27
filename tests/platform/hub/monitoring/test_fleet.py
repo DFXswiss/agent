@@ -26,7 +26,7 @@ from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet, fleet_store, routes
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
-from tests.platform.hub.conftest import start_hub
+from tests.platform.hub.conftest import HubDatabase, start_hub
 from tests.platform.hub.fleet_beat import builds, built, idle
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -1041,6 +1041,38 @@ def test_the_first_read_after_a_pause_says_outdated_and_the_next_read_is_current
         time.sleep(0.01)
     fresh = reader.browser.get(ROUTE).json()
     assert (fresh["outdated"], fresh["built_at"]) == (False, format_time(watch.hub.clock()))
+
+
+def test_a_row_written_anew_with_the_copys_number_is_served_anew(watch: Watch, migrated_db: HubDatabase) -> None:
+    """`fleet_store.Copies`: a process's copy names its answer by `seq` and `built_at` together. When the row of
+    `hub.fleet_answer` is deleted and written anew, `seq` starts again; once it reaches the number of the copy with
+    another answer, the next read gets that answer, never the copy (matched by the number alone, it was served)."""
+    reader = admin(watch)
+    before = read(reader)
+    settled(reader)
+    app: Any = reader.browser.base.app
+    held = fleet_store.copies_of(app.state).copy
+    assert held is not None
+    assert before["devices"]
+    built_at = held.built_at + timedelta(seconds=1)
+    with migrated_db.admin() as connection, connection.transaction():
+        found = connection.execute("SELECT overview, checks::text, marks::text FROM hub.fleet_answer").fetchone()
+        assert found is not None
+        other = json.loads(bytes(found[0]))
+        other["devices"] = []
+        connection.execute("DELETE FROM hub.fleet_answer")
+        # the row as the builders write it anew, once its number has counted up again to the one of the copy
+        connection.execute(
+            "INSERT INTO hub.fleet_answer (id, seq, began_at, wanted, built_at, overview, checks, marks)"
+            " VALUES (1, %s, now(), false, %s, %s, %s::jsonb, %s::jsonb)",
+            (held.seq, built_at, fleet.encode(other), found[1], found[2]),
+        )
+    response = reader.browser.get(ROUTE)
+    assert response.status_code == 200, response.text
+    assert (response.json()["devices"], response.json()["built_at"]) == ([], format_time(built_at))
+    copy = fleet_store.copies_of(app.state).copy
+    assert copy is not None
+    assert (copy.seq, copy.built_at) == (held.seq, built_at)
 
 
 async def kept(builder: fleet_store.Builds, seconds: float) -> None:

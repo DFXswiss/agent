@@ -6,7 +6,11 @@ judgements that name a record counted (`carry.RECORD_DUE`, through `carry.due`) 
 `CALLS` calls on a real PostgreSQL, measured with the wait for the pool's connection, beside `RECORDS` review records
 of other pull requests of the same repository with their review rows. The first two read the records of one pull
 request by `pull_record_by_pull` and each review row by `core_review_record`; `RECORD_DUE` is the plan of `_DUE`
-with one more filter on each task's own driver state, and `carry.due` reads the candidates of a due task as above."""
+with one more filter on each task's own driver state, and `carry.due` reads the candidates of a due task as above.
+The sweep's whole read of a pull request (`store.facts`), which names the last clean record of each run by a second read
+of the candidates (`store.reviewed_of`, ADR-3099) and proves its base unchanged from GitHub's deliveries
+(`basehold.HELD`), stays below 100 ms with all of its statements together, beside `EVENTS` events of other pull requests
+and with a pull request text of GitHub's greatest length in every delivery."""
 
 from __future__ import annotations
 
@@ -17,10 +21,22 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.agents import review2_fallback
 from agent_hub.coordinator import carry, machine, scope, store
 from agent_hub.db.pool import transaction
+from agent_hub.features import RECORDS_DECIDE, Switches
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, _now, _on, _pull, _session, _sweep
+from tests.platform.hub.coordinator.test_carry import GITHUB_PULL, GITHUB_REPO, _delivered
+from tests.platform.hub.coordinator.test_coordinator import (
+    HEAD,
+    NUMBER,
+    _checks,
+    _now,
+    _on,
+    _pull,
+    _session,
+    _sweep,
+)
 from tests.platform.hub.coordinator.test_coordinator_timing import _timed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
@@ -30,6 +46,15 @@ RECORDS = 200_000
 HEADS = 40
 """Earlier heads of the measured pull request, each with a clean Review 1 record and a Review 2 record with merge
 blockers: more than a scope names (`scope.FINDINGS_MAX`)."""
+EVENTS = 200_000
+"""Events of other pull requests of the same repository in the mirror."""
+TEXT = "x" * 65_536
+"""The longest text GitHub takes for a pull request: each delivery holds it."""
+_EVENTS = (
+    "INSERT INTO hub.gh_pull_event (id, pull_id, owner, repository_id, number, action, at, detail, written_at, source)"
+    " SELECT gen_random_uuid(), %s + 1 + n / 50, 'invented-org', %s, 5000 + n / 50, 'synchronize',"
+    " %s - make_interval(secs => n), lpad(to_hex(n), 40, '0'), now(), 'import' FROM generate_series(1, %s::int) n"
+)
 _RECORDS = (
     "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
     " passes, models, blockers, todos, hints) SELECT gen_random_uuid(), t.org_id, t.wg_id, %s, %s + (n / 2) * %s,"
@@ -50,7 +75,7 @@ _REVIEWS = (
 
 @pytest.mark.timing
 def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task, session = _on(ops)
     repo = _pull(ops, task)
@@ -94,3 +119,42 @@ def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
             ("RECORD_DUE", tasks, kept),
         )
     )
+
+    # the measured pull request's Review 2 records are clean too: the sweep names the newest record of each run
+    owner.execute(
+        "UPDATE hub.core_review SET result = 'no_defect', defects = 0 WHERE repo_id = %s AND number = %s",
+        (repo, NUMBER),
+    )
+    # the longest way: the Review 2 record names the fallback's model, so the pull request's fallback is read as well
+    owner.execute(
+        "UPDATE hub.core_review SET model = 'model-a', model_read = true WHERE repo_id = %s AND number = %s"
+        " AND run = 2",
+        (repo, NUMBER),
+    )
+    monkeypatch.setattr(carry, "_model", lambda _repo, _base: "model-b")
+    monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: "model-a")
+    read = review2_fallback.for_pull
+
+    def for_pull(*args: Any) -> bool:
+        read(*args)
+        return True
+
+    monkeypatch.setattr(review2_fallback, "for_pull", for_pull)
+    # the deliveries of every earlier head and of the present one, and the facts of the present head
+    start = now - timedelta(days=2)
+    for n in range(1, HEADS + 1):
+        action = "opened" if n == 1 else "synchronize"
+        _delivered(ops, repo, action, start + timedelta(minutes=n), head=f"{n:040x}", text=TEXT)
+    _delivered(ops, repo, "synchronize", start + timedelta(minutes=HEADS + 1), head=HEAD, text=TEXT)
+    owner.execute(_EVENTS, (GITHUB_PULL, GITHUB_REPO, now, EVENTS))
+    quiet(migrated_db, "hub.gh_pull", "hub.gh_pull_event", "hub.github_delivery_raw", "hub.gh_sync_reason")
+    _checks(ops, repo, "pending", built=now, more={"changes_requested": False})
+    records = Switches("local", frozenset({RECORDS_DECIDE}))
+
+    def facts() -> None:
+        with transaction(pool) as connection:
+            found = store.facts(connection, UUID(task), records, now)
+        assert found is not None
+        assert [reviewed and reviewed[0] for reviewed in found[0].reviewed] == [f"{HEADS:040x}"] * 2
+
+    _timed((("facts (reviewed_of)", facts, kept),))

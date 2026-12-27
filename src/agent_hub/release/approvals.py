@@ -4,8 +4,9 @@ release pull request `staging` -> `main` is the single merge order (`gate.REQUIR
 `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, a person in the browser, never a session:
 `403 mode_needs_instruction`) takes `{target, seq, text, proposal_sig, credential_id, signature}`: the release text the
 device of deploy target `target` proposed as entry `seq` of its sealed mailbox (ADR-849), the device's signature over it
-that the browser read from the reader's box, and one approval - a WebAuthn assertion of one of the caller's approval
-passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this order, and stores nothing on a refusal:
+that the browser read from the reader's box, and one approval - a WebAuthn assertion of one of the caller's active
+approval keys (`auth.approval_keys`: the passkey they sign in with, or a dedicated approval passkey) over exactly that
+text, wrapped as an SSHSIG. The hub checks, in this order, and stores nothing on a refusal:
 
 1. the text parses strictly (`text.parse`, `400 request_invalid`);
 2. the caller holds a live release grant of `dfxswiss/agent` into `main` in this workgroup (`403 forbidden`,
@@ -29,9 +30,10 @@ passkeys over exactly that text, wrapped as an SSHSIG. The hub checks, in this o
    also when it is reverted now;
 7. the request is still open, not ordered (`request_ordered`), or its merge request was refused for a reason after
    which the same text may be approved again (`review.RENEWABLE`);
-8. `credential_id` is an active approval passkey of the caller (`400 credential_invalid`), and `signature` verifies
-   over exactly the text with its point, the platform's RP ID and exact origin, UP, UV, no AT/ED, no crossOrigin
-   (`401 signature_invalid`, `gate.verify_approval`);
+8. `credential_id` is an active approval key of the caller whose stored public key is a point of P-256
+   (`400 credential_invalid`, `auth.approval_keys`), and `signature` verifies over exactly the text with its point,
+   the platform's RP ID and exact origin, UP, UV, no AT/ED, no crossOrigin (`401 signature_invalid`,
+   `gate.verify_approval`);
 9. the key's fingerprint is one of the device's allowlisted keys (`403 forbidden`, `key_not_allowlisted`), and no
    approval of the request has it yet (`key_used`);
 10. the device's mailbox of `target` holds the sealed signature entry of this key over this request, stored by the
@@ -49,11 +51,11 @@ audit row `request.write` (ADR-063 section 1).
 A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `void` in the background as soon as the
 hub observes it (`stale.sweep`, the job `release.facts`), and here, as defence in depth, in its own commit before
 the refusal; it keeps its approvals (E-66) and never counts again; the next proposal is a new text with a new nonce.
-A stored approval counts only while its key is still allowlisted and its approval passkey still active (`_counts`, at
-every count); the approval that makes `gate.REQUIRED` distinct counting fingerprints creates, in the same
-transaction, the one merge request of ADR-1660 for exactly the text's pull request, base `main` and head
-(`merging.requests`, origin `release`, the approving person and grant, linked as `merge_request_id`), and the request
-is `ordered`; with fewer it stays `open` and another allowlisted key may approve.
+A stored approval counts only while its key is still allowlisted and still active - the sign-in passkey not removed, the
+dedicated one not retired - (`_counts`, at every count); the approval that makes `gate.REQUIRED` distinct counting
+fingerprints creates, in the same transaction, the one merge request of ADR-1660 for exactly the text's pull request,
+base `main` and head (`merging.requests`, origin `release`, the approving person and grant, linked as
+`merge_request_id`), and the request is `ordered`; with fewer it stays `open` and another allowlisted key may approve.
 
 The approval that orders the merge also releases the sealed device request `review` of its body, in the same
 transaction, to the central executor: the approving person's GitHub approval of exactly this commit through their own
@@ -88,6 +90,7 @@ import psycopg
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.auth.approval_keys import OF_APPROVAL, active_key, usable
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
@@ -112,11 +115,10 @@ _READ_BY_TEXT = f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AN
 _BY_TEXT = f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND request_id = %s FOR UPDATE"
 """The request of a text in a workgroup, locked (a module constant, so the row-lock scan sees the table it locks)."""
 _APPROVALS = (
-    "SELECT a.release_id, a.fingerprint, a.person_id, a.at, a.signature, p.credential_id IS NOT NULL"
-    " FROM hub.release_approval a LEFT JOIN hub.approval_passkey p ON p.credential_id = a.credential_id"
-    " AND p.user_id = a.person_id AND p.retired_at IS NULL WHERE a.release_id = ANY(%s) ORDER BY a.at, a.id"
+    f"SELECT a.release_id, a.fingerprint, a.person_id, a.at, a.signature, EXISTS ({OF_APPROVAL})"
+    " FROM hub.release_approval a WHERE a.release_id = ANY(%s) ORDER BY a.at, a.id"
 )
-"""The stored approvals of requests, each with whether its approval passkey is still active."""
+"""The stored approvals of requests, each with whether its key is still an active approval key of its person."""
 _LIST = (
     f"SELECT {_COLUMNS} FROM hub.release_request WHERE wg_id = %s AND number = %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
@@ -134,9 +136,8 @@ _AGAIN = (
     " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 """The gesture of an approval given again with a key that approved before: recognized in a retry, never counted."""
-_PASSKEY = (
-    "SELECT public_key FROM hub.approval_passkey WHERE credential_id = %s AND user_id = %s AND retired_at IS NULL"
-)
+_KEY = active_key("%(credential)s", "%(user)s")
+"""The public key of the caller's active approval key (step 8)."""
 
 
 @dataclass(frozen=True)
@@ -195,7 +196,8 @@ def _merge_views(connection: Connection, ids: list[UUID]) -> dict[UUID, dict[str
 
 def _counts(fingerprint: str, active: bool) -> bool:
     """A stored approval counts only while its key is still allowlisted (`gate.allowlisted`, the trust in memory) and
-    its approval passkey is still active (ADR-1821 section 4): a key withdrawn or retired since never counts again."""
+    is still an active approval key (ADR-1821 section 4): a key withdrawn, removed or retired since never counts
+    again."""
     return bool(active) and gate.allowlisted(fingerprint)
 
 
@@ -396,12 +398,12 @@ def _repeat(
 
 
 def _point(connection: Connection, user: UUID, credential: str) -> bytes:
-    """Step 8: the point of the caller's active approval passkey `credential` (unpadded base64url)."""
+    """Step 8: the point of the caller's active approval key `credential` (unpadded base64url)."""
     raw = b64url_decode(credential)
     if raw is None or b64url_encode(raw) != credential:
         raise HubError("credential_invalid")
-    row = connection.execute(_PASSKEY, (raw, user)).fetchone()
-    if row is None:
+    row = connection.execute(_KEY, {"credential": raw, "user": user}).fetchone()
+    if row is None or not usable(bytes(row[0])):
         raise HubError("credential_invalid")
     return bytes(row[0])
 

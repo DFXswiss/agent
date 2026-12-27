@@ -100,6 +100,8 @@ CONTENT: dict[str, frozenset[str]] = {
     # lists of times and of numbers (`timestamptz[]`, `float8[]`: the figures of `subscription_newest`): no text either
     "times": frozenset({"ARRAY"}),
     "numbers": frozenset({"ARRAY"}),
+    # a list of flags (`boolean[]`: whether the samples of a packed row of steps read their token file)
+    "flags": frozenset({"ARRAY"}),
     "json": frozenset({"jsonb", "text"}),  # a JSON document whose strings are tokens (signed entries, headers)
     "lines": frozenset({"text"}),  # lines of tokens (a signed statement)
     # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062); the
@@ -321,6 +323,10 @@ subscription_step_fill: metrics | id:number record_id:uuid record_bucket:time re
 subscription_newest: metrics | credential_id:uuid owner_id:uuid at:time starts:times general:numbers fable:numbers
 operator_newest: metrics | device_id:uuid label:operator read:flag at:time starts:times general:numbers
   fable:numbers
+subscription_course: metrics | credential_id:uuid step:number owner_id:uuid since:time at:times general:numbers
+  fable:numbers
+operator_course: metrics | device_id:uuid label:operator step:number since:time at:times read:flags general:numbers
+  fable:numbers
 dfx_issuer: billing | device_id:uuid announced_at:time
 dfx_key: billing | request_id:uuid org_id:uuid device_id:uuid requested_at:time issuer_device_id:uuid key_ref:code
   envelope:code@ciphertext issued_at:time booked_micro_usd:number booked_at:time revoked_at:time closed_at:time
@@ -383,7 +389,7 @@ task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uu
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
-  wait_until:time asked_since:time
+  wait_until:time asked_since:time need:code
 task_counter: mainagents | org_id:uuid last:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
 token_usage: metrics | slot:time session_id:uuid org_id:uuid user_id:uuid access:code model_id:code requests:number

@@ -2774,6 +2774,9 @@
       "tests/platform/guest/hooks/test_answer_by.py",
       "tests/platform/guest/sessions/test_draft_pr.py"
     ],
+    "src/agent_guest/hublink.py": [
+      "tests/platform/guest/test_hublink.py"
+    ],
     "src/agent_guest/journalseal.py": [
       "tests/platform/guest/test_journalseal.py",
       "tests/platform/guest/sessions/test_folders.py",
@@ -2848,6 +2851,9 @@
     "src/agent_platform/follow.py": [
       "tests/platform/tool/test_follow.py"
     ],
+    "src/agent_platform/mission.py": [
+      "tests/platform/tool/test_mission.py"
+    ],
     "src/agent_platform/missionclaim.py": [
       "tests/platform/tool/test_missionclaim.py",
       "tests/platform/tool/test_ci_start.py",
@@ -2867,7 +2873,8 @@
     ],
     "src/agent_platform/weblinks.py": [
       "tests/platform/tool/test_weblinks.py",
-      "tests/platform/tool/realhub/test_task_url_realhub.py"
+      "tests/platform/tool/realhub/test_task_url_realhub.py",
+      "tests/platform/tool/test_org_unique_name.py"
     ],
     "src/agent_platform/wsclient.py": [
       "tests/platform/tool/test_wsclient.py",
@@ -2947,6 +2954,9 @@
     "web/src/core/attention/situation.ts": [
       "web/tests/core/attention/situation.test.ts"
     ],
+    "web/src/core/attention/steps.ts": [
+      "web/tests/core/attention/steps.test.ts"
+    ],
     "web/src/core/attention/tiles.ts": [
       "web/tests/core/attention/tiles.test.ts",
       "web/tests/ui/attention.test.tsx"
@@ -2974,6 +2984,9 @@
     ],
     "web/src/core/browser/shape.ts": [
       "web/tests/core/browser/shape.test.ts"
+    ],
+    "web/src/core/browser/takeover.ts": [
+      "web/tests/core/browser/takeover.test.ts"
     ],
     "web/src/core/browser/watchlist.ts": [
       "web/tests/core/browser/watchlist.test.ts",
@@ -3036,10 +3049,12 @@
     ],
     "web/src/core/push/open.ts": [
       "web/tests/core/push/open.test.ts",
-      "web/tests/ui/push.test.tsx"
+      "web/tests/ui/push.test.tsx",
+      "web/tests/ui/org-address.test.tsx"
     ],
     "web/src/core/requests/bodies.ts": [
       "web/tests/core/requests/bodies.test.ts",
+      "web/tests/core/browser/takeover.test.ts",
       "web/tests/core/credentials/central.test.ts",
       "web/tests/core/release/releaseReview.test.ts"
     ],
@@ -3066,7 +3081,11 @@
     ],
     "web/src/core/vmsize.ts": [
       "web/tests/core/vmsize.test.ts",
-      "web/tests/core/chat/resources.test.ts"
+      "web/tests/core/chat/resources.test.ts",
+      "web/tests/ui/org-address.test.tsx"
+    ],
+    "web/src/ui/history.ts": [
+      "web/tests/ui/history.test.ts"
     ]
   },
   "discovery": {

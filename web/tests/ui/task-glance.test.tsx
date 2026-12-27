@@ -26,6 +26,7 @@ import { consumptionBody } from '../core/consumption/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { mount, TASK, verified } from './chat-world';
+import { explained } from './explained';
 import { names } from './org-world';
 
 const PAGE = '/o/:org/t/:task';
@@ -731,7 +732,8 @@ describe('the full list of the pull requests (/o/:org/t/:task/pulls)', () => {
     await waitFor(() => expect(screen.getAllByTestId('glance.pull')).toHaveLength(12));
     expect(screen.getByTestId('glance.pulls.page.count')).toHaveTextContent('12');
     expect(screen.getByTestId('glance.pulls.cut')).toHaveTextContent('The newest 12 of 130 are shown.');
-    expect(page).toHaveTextContent('A branch that contains the change is not necessarily deployed.');
+    expect(page).not.toHaveTextContent('is not necessarily deployed');
+    expect(explained('glance.pulls.page.info')).toBe('A branch that contains the change is not necessarily deployed.');
     // the hub's order, newest first: the merged one (created earlier) comes last
     expect(screen.getAllByTestId('glance.pull').map((node) => node.dataset.number)).toEqual([
       ...Array.from({ length: 11 }, (_, index) => String(111 - index)),

@@ -17,7 +17,6 @@ import { CardBody, OperationCard, useOperationView } from '../../src/ui/chat-ite
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { saveBlob } from '../../src/ui/logs/LogView';
-import { WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
 import { ascii, buildLog, logPath, logWorld, OBJECT, REF, type LogWorld } from '../core/logs/world';
 import { jobBody, jobSummary } from '../core/monitoring/fixtures';
 import { MAIN, mount, TASK, verified } from './chat-world';
@@ -682,40 +681,5 @@ describe('memory timeline of a test run', () => {
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     // the monitoring charts' text with the timeline's title and the code
     expect(failed).toHaveTextContent('Memory of the run: the series could not be loaded (unavailable).');
-  });
-});
-
-describe('work VM panel of a session with test runs (its state; the runs are the chat items, ADR-642)', () => {
-  async function panel(w: LogWorld) {
-    w.t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
-    mount(w.t, [{ path: '/s', element: <WorkvmPanel wg={w.t.wg} task={TASK} session={MAIN} /> }], '/s');
-    await waitFor(() => expect(w.t.client.of(`GET /v1/tasks/${TASK}/operations`)).toHaveLength(1));
-  }
-
-  it('shows a stopped VM and counts down from an implicit start', async () => {
-    const w = await logWorld();
-    await panel(w);
-    act(() =>
-      putEvents(w.t.store, w.t.wg, [
-        verified(w.t, 'workvm.state', vm(), { session: MAIN }),
-        verified(w.t, 'workvm.state', vm({ state: 'stopped', reason: 'session_paused', runtime_ms: 125_000 }), {
-          session: MAIN,
-        }),
-      ]),
-    );
-    expect(screen.getByTestId('workvm.panel')).toHaveAttribute('data-phase', 'stopped');
-    expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('stopped – starts again on next use');
-    expect(screen.getByTestId('workvm.panel.runtime')).toHaveTextContent('Runtime 2 min 5 s');
-    vi.useFakeTimers({ now: START + 600_000 + 2_000 });
-    act(() =>
-      putEvents(w.t.store, w.t.wg, [
-        verified(w.t, 'workvm.state', vm({ state: 'starting', started_at: '2026-11-21T12:10:00.000Z' }), {
-          session: MAIN,
-        }),
-      ]),
-    );
-    expect(screen.getByTestId('workvm.panel')).toHaveAttribute('data-phase', 'starting');
-    act(() => vi.advanceTimersByTime(100));
-    expect(screen.getByTestId('workvm.panel.countdown.text')).toHaveTextContent('Starting for 2.1 s');
   });
 });

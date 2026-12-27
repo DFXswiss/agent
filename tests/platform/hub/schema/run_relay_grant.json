@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["placement_id", "uuid"],
+    ["grant_id", "uuid"],
+    ["session_id", "uuid"],
+    ["executor_id", "uuid"],
+    ["sealed", "bytea"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the grant of an attempt, ciphertext only its VM opens, one per attempt",
+      "(ADR-2970, rule E-66, migration 20261226141210_run_relay)"
+    ]
+  }
+}

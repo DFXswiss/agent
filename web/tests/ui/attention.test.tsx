@@ -65,6 +65,7 @@ import { sealedRow } from '../core/pulls/rows';
 import { WEB_DIR } from '../helpers';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { infoTexts } from './explained';
 
 const OP = '0190f000-0000-7000-8000-0000000000b1';
 const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
@@ -927,6 +928,16 @@ describe('situation view', () => {
     expect(within(question).getByTestId('attention.question.reason')).toHaveTextContent(
       'Why a person: a missing right, connection or secret.',
     );
+    // only a sign-in leads to the session's browser, whose page has the button that takes the screen over
+    expect(within(question).queryByTestId('attention.question.browser')).toBeNull();
+    act(() => {
+      putTasks(t.store, [taskRow(t, { task_id: Q, main_session_id: 'm9' })]);
+      putEvents(t.store, t.wg, [asked({ question: 'Sign in?', reason: 'sign_in' })]);
+    });
+    expect(await screen.findByTestId('attention.question.browser')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/s/m9?tab=browser`,
+    );
   });
 
   it('shows a question that is not read yet or cannot be verified', async () => {
@@ -1521,14 +1532,15 @@ describe('the one overview of all tasks', () => {
       'overview.count.done',
     ]);
     expect(screen.queryByTestId('overview.count.no_agent')).toBeNull();
-    // a line is the situation's number, its name and what it means
+    // a line is the situation's number and its name; what each means stands behind the one (i) of "More situations"
     expect(line('answer')).toHaveTextContent(/^1Waiting for an answer/);
     expect(line('merge')).toHaveTextContent(/^1Waiting for the merge/);
     expect(line('stuck')).toHaveTextContent(/^3Stuck/);
     expect(line('result')).toHaveTextContent(/^2Result ready/);
-    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^A question or an approval of the agent$/);
-    expect(line('working')).toHaveTextContent(/^1RunningAn agent is starting or working$/);
-    expect(line('done')).toHaveTextContent(/^2Finished todaySince midnight – not among the open ones$/);
+    expect(infoTexts('home.situation.info')).toEqual(['A question or an approval of the agent']);
+    expect(line('working')).toHaveTextContent(/^1Running$/);
+    expect(line('done')).toHaveTextContent(/^2Finished today$/);
+    expect(infoTexts('overview.more.info')).toContain('Running: An agent is starting or working');
     // the number is the switch: it carries the value and names the situation for assistive technology
     expect(within(count('answer')).getByTestId('overview.count.value')).toHaveTextContent(/^1$/);
     expect(count('answer')).toHaveAccessibleName('Waiting for an answer: 1');
@@ -1549,9 +1561,9 @@ describe('the one overview of all tasks', () => {
     expect(router.state.location.search).toBe('?show=merge');
     const merge = await screen.findByTestId('attention.group.situation:merge');
     await waitFor(() => expect(within(merge).getAllByTestId('attention.item')).toHaveLength(1));
-    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(
-      /^The pull request is finished, only a person's merge is missing$/,
-    );
+    expect(infoTexts('home.situation.info')).toEqual([
+      "The pull request is finished, only a person's merge is missing",
+    ]);
     // the card says what the tile says (#376: one state per card)
     expect(within(entry('m')).getByTestId('attention.item.state')).toHaveTextContent(/^Waiting for the merge$/);
     expect(t.client.calls.map((call) => call.target)).toContain(`/v1/orgs/${t.org}/attention?situation=merge&limit=50`);
@@ -1629,7 +1641,7 @@ describe('the one overview of all tasks', () => {
     expect(count('done')).toHaveAttribute('data-count', '1');
     // "Stuck" counts this organization's task only: tile and list count the same, nothing to explain
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
-    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^Failed – somebody has to give it a push$/);
+    expect(infoTexts('home.situation.info')).toEqual(['Failed – somebody has to give it a push']);
     // "Waiting for an answer" counts the other organization's two
     fireEvent.click(count('answer'));
     // the other organizations are a detail of the summary (C6): behind a control that says how many they are
@@ -1648,7 +1660,7 @@ describe('the one overview of all tasks', () => {
     expect(elsewhere).toHaveTextContent('2 in another organization: Organization');
     // the tile counts 2, the list below shows this organization's none: the split stands right at the list, after
     // what the situation means
-    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^A question or an approval of the agent$/);
+    expect(infoTexts('home.situation.info')).toEqual(['A question or an approval of the agent']);
     expect(screen.getByTestId('home.situation.scope')).toHaveTextContent(/0 here, 2 in other organizations/);
   });
 
@@ -1684,7 +1696,7 @@ describe('the one overview of all tasks', () => {
     expect(count('working')).toHaveAttribute('data-count', '');
     // without the hub's counters no organization is named: the list says what its situation means and no split
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
-    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^A question or an approval of the agent$/);
+    expect(infoTexts('home.situation.info')).toEqual(['A question or an approval of the agent']);
     // an unknown tile: the first one
     expect(screen.getByTestId('attention.group.situation:answer')).toBeInTheDocument();
     expect(shownTile('merge')).toBe('merge');

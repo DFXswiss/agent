@@ -78,6 +78,8 @@ DESCRIPTOR_KEYS = frozenset({"bytes", "parts", "sha256"})
 ORDER_KEYS = frozenset(
     {"command", "cpus", "cwd", "digest", "key", "kind", "task_id", "timeout_seconds", "vault", "workspace"}
 )
+OPTIONAL_KEYS = frozenset({"files", "model"})
+"""`files` below; `model` true for a run that gets model access (ADR-2970): its models and limit are the hub's."""
 FILES_KEYS = frozenset({"paths", "max_files", "max_bytes"})
 """The optional `files` of an order: the result files the run hands over (ADR-2488)."""
 TRANSFER_KEYS = frozenset({"key", "archive"})
@@ -145,8 +147,12 @@ def _order_info(placement: Mapping[str, object]) -> bytes:
 
 def check_order(value: object) -> dict[str, object]:
     """The order's body as `seal_order` writes it (`header_invalid` for any other form)."""
-    files = value.get("files") if isinstance(value, dict) else None  # absent for a run without result files
-    found = require_keys(value, ORDER_KEYS if files is None else ORDER_KEYS | {"files"})
+    # absent for a run without result files or without model access
+    named = {name for name in OPTIONAL_KEYS if isinstance(value, dict) and value.get(name) is not None}
+    found = require_keys(value, ORDER_KEYS | named)
+    if "model" in named and found["model"] is not True:
+        fail("header_invalid")
+    files = found.get("files")
     if files is not None:
         asked = require_keys(files, FILES_KEYS)
         if not isinstance(asked["paths"], list) or not all(isinstance(path, str) for path in asked["paths"]):

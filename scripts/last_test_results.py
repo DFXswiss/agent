@@ -16,7 +16,7 @@ column is read as one that is not ignored.
 
 set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most 30
 days ahead at every moment a check reads it (`ignored` of `scripts/response_times.py`). When it may be used says
-`images/harness/RULES.md`, "What a pull request tests and measures". A pass that is entered takes the time back by
+`images/harness/topics/tests.md`. A pass that is entered takes the time back by
 itself, a failure leaves it. Nothing here changes a result.
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
@@ -201,14 +201,16 @@ def junit(text: str, cores: str, root: Path) -> Cases:
         for case in suite.findall("testcase"):
             bad = case.find("failure") is not None or case.find("error") is not None
             result = "fail" if bad else "" if case.find("skipped") is not None else "pass"
-            run = ran(suite.get("timestamp", ""), float(case.get("time", "0")), cores, result)
+            seconds = float(case.get("time", "0"))
             classname, name = case.get("classname", ""), case.get("name", "")
             if not classname:
                 raise ReportError(f"{name}: not collected, so the report names no test")
             key = pytest_junit(classname, name, root)
-            # a failed test with an error in its teardown has two test cases
-            if key not in cases or result == "fail":
-                cases[key] = run
+            # a failed test with an error in its teardown has two test cases, the second with the teardown's time alone
+            if earlier := cases.get(key):
+                seconds += float(earlier.seconds)
+                result = "fail" if result == "fail" else earlier.result
+            cases[key] = ran(suite.get("timestamp", ""), seconds, cores, result)
     return some(cases)
 
 

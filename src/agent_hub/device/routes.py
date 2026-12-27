@@ -29,15 +29,16 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 from uuid import UUID
 
+import psycopg
 from fastapi import Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.auth.gate import verify_enrollment
 from agent_hub.auth.keys import Principal, ed25519_verifier
 from agent_hub.capacity import starts
-from agent_hub.db.pool import prepared_at_first_use
+from agent_hub.db.pool import left_unchanged, prepared_at_first_use
 from agent_hub.device import ci, enroll, logs, pull, state, tasks, wraps
-from agent_hub.device.access import device_view
+from agent_hub.device.access import device_view, device_view_read
 from agent_hub.device.keys import ACTIVE, PENDING, ActiveDevice, AnyDevice, device_id, key_id_of
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
@@ -104,9 +105,21 @@ async def _read[T](context: HubContext, work: Callable[[Any], T], begin: str = S
     """`work(connection)` in a worker thread inside one repeatable-read transaction (`begin`)."""
 
     def run() -> T:
-        with context.pool.connection() as connection, connection.transaction():
-            connection.execute(begin, prepare=False)  # `STATE_SNAPSHOT` holds two commands, which nothing prepares
-            return work(connection)
+        with context.pool.connection() as connection:
+            if begin != SNAPSHOT:
+                with connection.transaction():
+                    connection.execute(begin, prepare=False)  # two commands, which nothing prepares
+                    return work(connection)
+            # the `BEGIN` itself names the level (ADR-1191): no round trip of its own for it
+            connection.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+            try:
+                with connection.transaction():
+                    found = work(connection)
+                left_unchanged(connection)
+            finally:
+                if not connection.closed:
+                    connection.isolation_level = None
+            return found
 
     return await asyncio.to_thread(run)
 
@@ -344,7 +357,7 @@ def _cursors(values: list[str]) -> list[pull.Cursor]:
     auth="device",
     right=("device:wg", "device:org"),
     read_resource="device.pull",
-    read_cursor=("cursor",),
+    read_cursor=("cursor", "kinds", "limit", "ref", "heads"),
 )
 async def get_pull(
     context: Context,
@@ -367,7 +380,7 @@ async def get_pull(
     names = None if selected is None else selected.split(",")
 
     def work(connection: Any) -> pull.PullPage:
-        view = device_view(connection, device, root)
+        view = device_view_read(connection, device, root)
         return pull.pull_page(
             connection,
             view,

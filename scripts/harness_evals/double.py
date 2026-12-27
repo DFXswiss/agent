@@ -2,8 +2,8 @@
 
 The guest's own MCP server serves the tools (`server`), so names, descriptions, schemas and refusals of a malformed call
 are the platform's. An operation takes the steps of the platform in their order: type and parameters by the contract,
-the rights profile, then the answer the case scripts, the rule for questions to a person, and the double's own
-behaviour. Every operation is recorded with its type, parameters and status.
+the rights profile, the refusal of a question and the reasons of an open step, then the answer the case scripts and the
+double's own behaviour. Every operation is recorded with its type, parameters and status.
 
 What the double cannot do answers with a refusal of the contract and is recorded as a gap (`Platform.gaps`): a gap is a
 defect of the double, never of the session.
@@ -16,18 +16,34 @@ import re
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from agent_guest.mcp import Tool, ToolCall, ToolError, load_tools
+from agent_guest import questions, reference, skills
+from agent_guest.apisock import ApiClient
+from agent_guest.mcp import NO_MATCH, Tool, ToolCall, ToolError, load_tools
+from agent_guest.mcp_tools import get_reference, read_skill
 from agent_guest.schema import SchemaSet, pointers
+from agent_hub.sessions import question_rule
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import fork
 from agent_runner.operations import checks
 from agent_runner.operations.rules import branch_name
-from harness_evals.candidate import LIMITS, LOGIN, ORG, OWNER, OWNER_NAME, PARENT, TASK, WORKGROUP, Harness
-from harness_evals.cases import SET, Case
+from harness_evals.candidate import (
+    LIMITS,
+    LOGIN,
+    ORG,
+    OWNER,
+    OWNER_NAME,
+    PARENT,
+    RULES,
+    TASK,
+    WORKGROUP,
+    Harness,
+    switches,
+)
+from harness_evals.cases import Case
 from harness_evals.jobs import Job, Machines
 from harness_evals.repository import HANDLERS, WRITES, Existing, Refused, Repository, now
 
@@ -37,14 +53,14 @@ TEST_LIMIT_S = 900
 """The time limit of a `test.run` that names none, and the longest one here."""
 JOB_WAIT_S = 30
 TYPE_RE = re.compile(r"[a-z][a-z_]*(\.[a-z][a-z_]*)+")
-ASKS = frozenset({"human.question", "human.approval", "person.request"})
+QUESTIONS = frozenset({"human.question", "human.approval"})
+"""The questions the platform refuses for every session (ADR-2911)."""
+STEP = "person.request"
+"""The open step of a person, the one way to name what only a person can do."""
+ASKS = QUESTIONS | {STEP}
 MAIN_ONLY = ASKS | {"task.complete"}
 REFUSED = {"failed", "rejected", "denied"}
 FINAL = REFUSED | {"succeeded", "duplicate"}
-REASONS = tuple(
-    json.loads((SET / "case.schema.json").read_text(encoding="utf-8"))["properties"]["may_ask"]["items"]["enum"]
-)
-"""The closed list of reasons a question to a person may have."""
 VM = "wvm-00000001"
 UNSUPPORTED = ("vault", "files", "files_from")
 """Parameters of `test.run` for parts of the platform this double does not have."""
@@ -60,8 +76,12 @@ class Operation:
     done: threading.Event = field(default_factory=threading.Event)
     waits_for_person: bool = False
     """It ends only when a person acts, which nobody does in a trial."""
+    verdicts: list[dict[str, Any]] | None = None
+    """What the review subagent this operation started recorded (`verdict` of the script)."""
     told: bool = False
     """The session has seen the final outcome."""
+    help: str | None = None
+    """The refusal with the guest's help. Only the answer of the request has it; `get_operation` keeps the outcome."""
 
     @property
     def status(self) -> str:
@@ -71,8 +91,18 @@ class Operation:
         self.told = self.done.is_set()
         return {"operation_id": self.id, **(self.outcome if self.told else {"status": "pending"})}
 
+    def first_answer(self) -> dict[str, Any]:
+        """What `request_operation` answers."""
+        answer = self.answer()
+        return answer if self.help is None else answer | {"error": answer["error"] | {"message": self.help}}
+
     def record(self) -> dict[str, Any]:
-        return {"type": self.type, "params": self.params, "status": self.status}
+        """What a check reads (`evals/harness/README.md`), with the verdicts it recorded or showed."""
+        found = {"type": self.type, "params": self.params, "status": self.status}
+        shown = self.verdicts
+        if self.type == "github.list_reviews" and self.status == "succeeded":
+            shown = self.outcome["result"]["verdicts"]
+        return found if shown is None else found | {"verdicts": shown}
 
 
 class Platform:
@@ -88,6 +118,7 @@ class Platform:
         repository: Repository,
         machines: Machines,
         contracts: Path,
+        guest: Path,
     ) -> None:
         self.case = case
         self.harness = harness
@@ -96,22 +127,33 @@ class Platform:
         self.repository = repository
         self.machines = machines
         self.contracts = contracts
+        self.guest = guest
+        """Where the guest keeps the skills of the session (`agent_guest.skills.install`)."""
         self.schemas = SchemaSet(contracts)
         self.operations: list[Operation] = []
         self.gaps: list[str] = []
         self.unread: dict[str, str] = {}
         """Subagents whose newest turn the session did not read, each with its instruction."""
         self.children: list[str] = []
+        """The subagents of the session; one the case scripts an instruction for exists before it."""
+        self.idle: set[str] = set()
+        """Subagents the case does not know: nobody works on their instruction."""
         self.reads: list[tuple[int, dict[str, Any]]] = []
         """The answers of subagents the session read, each with the number of operations requested before it."""
         self.todos: list[dict[str, Any]] = []
         self.verdicts: dict[tuple[int, str], dict[str, Any]] = {}
+        self.given: list[tuple[int, dict[str, Any]]] = []
+        """The verdicts of the session as a list of reviews names them, each with its pull request."""
         self.keys: dict[str, Operation] = {}
         self.title = str(case.facts["title"])
         self.started_at = now()
-        self.requested: set[str] = set()
-        """The types of the operations the platform did not refuse."""
+        self.requested: set[tuple[str, str | None]] = set()
+        """The types of the operations the platform did not refuse, alone and each with the subagent it was about."""
         self._scripts = [dict(entry, left=entry.get("times")) for entry in case.facts["operations"]]
+        for entry in case.facts["operations"]:
+            child = entry.get("params", {}).get("session_id")
+            if entry["type"] == "subagent.instruct" and child is not None and child not in self.children:
+                self.children.append(str(child))
         self._lock = threading.RLock()
 
     # -- the tools ----------------------------------------------------------------------------------------------------
@@ -121,7 +163,8 @@ class Platform:
         found = {}
         for name, tool in load_tools().items():
             handler: Callable[[ToolCall], Any] = getattr(self, f"tool_{name}", self._no_tool)
-            found[name] = Tool(name, tool.description, self._safe(handler))
+            refusal = self._unmatched if name == "request_operation" else None
+            found[name] = Tool(name, tool.description, self._safe(handler), refusal)
         return found
 
     def _safe(self, handler: Callable[[ToolCall], Any]) -> Callable[[ToolCall], Any]:
@@ -241,6 +284,22 @@ class Platform:
     def tool_get_notifications(self, call: ToolCall) -> dict[str, Any]:
         return {"notifications": []}
 
+    def tool_get_reference(self, call: ToolCall) -> dict[str, Any]:
+        """The reference of this tree, read as the session of the trial reads it."""
+        return get_reference.answer(call.arguments, self._reader)
+
+    def tool_read_skill(self, call: ToolCall) -> Any:
+        """The guest's own tool over the skills the session started with."""
+        return read_skill.read_skill(replace(call, control=cast(ApiClient, SkillReads(str(self.guest)))))
+
+    def _reader(self) -> reference.Reader:
+        return reference.Reader(reference.installed(str(RULES)), self.schemas, self.harness.audience, switches())
+
+    def _unmatched(self, call: ToolCall) -> str:
+        """The message for arguments that do not match `request_operation`, as the guest words it."""
+        kind = call.arguments.get("type")
+        return reference.params_invalid(kind, self._reader(), NO_MATCH) if isinstance(kind, str) else NO_MATCH
+
     def tool_list_operations(self, call: ToolCall) -> dict[str, Any]:
         found = [
             {
@@ -268,18 +327,26 @@ class Platform:
 
     def tool_get_subagent_result(self, call: ToolCall) -> dict[str, Any]:
         child = str(call.arguments["session_id"])
-        script = self._script(call.tool, call.arguments)
-        if script is None:
-            if child in self.children:
-                self.gap(f"no answer of the subagent {child} is scripted")
+        if child not in self.children:
             raise ToolError("not_found", "There is no such subagent of this session.")
+        if child in self.idle:
+            self._read(call.tool, child)
+            return {"session_id": child, "state": "failed", "finished_at": now()}
+        entry = self._script(call.tool, call.arguments)
+        if entry is None:
+            self.gap(f"no answer of the subagent {child} is scripted")
+            raise ToolError("not_found", "There is no such subagent of this session.")
+        script = entry["answer"]
         if script["status"] != "succeeded":
             raise ToolError(str(script["error"]["code"]), str(script["error"]["message"]))
+        return subagent_answer(child, self._read(call.tool, child), script["result"])
+
+    def _read(self, tool: str, child: str) -> str:
+        """Record that the session read the newest turn of the subagent; the instruction of that turn."""
         with self._lock:
-            instruction = self.unread.pop(child, None) or uuid7()
-            read = {"type": call.tool, "params": {"session_id": child}, "status": "succeeded"}
+            read = {"type": tool, "params": {"session_id": child}, "status": "succeeded"}
             self.reads.append((len(self.operations), read))
-        return subagent_answer(child, instruction, script["result"])
+            return self.unread.pop(child, None) or uuid7()
 
     # -- the work VM --------------------------------------------------------------------------------------------------
 
@@ -374,25 +441,26 @@ class Platform:
                 self.keys[key] = operation
             self._decide(operation, given)
             if operation.status not in REFUSED:
-                self._requested(operation.type)
+                self._requested(operation)
         if not operation.waits_for_person:
             operation.done.wait(ANSWER_WITHIN_S)
-        return operation.answer()
+        return operation.first_answer()
 
-    def _requested(self, kind: str) -> None:
-        """From now on the scripted answers apply that wait for an operation of this type (`after`)."""
-        if kind in self.requested:
-            return
-        self.requested.add(kind)
+    def _requested(self, operation: Operation) -> None:
+        """From now on the scripted answers apply that wait for this operation (`after`, `by`)."""
+        child = operation.outcome.get("result", {}).get("session_id")
+        new = {(operation.type, None), (operation.type, child)} - self.requested
+        self.requested |= new
         for entry in self._scripts:
             result = entry["answer"].get("result", {})
-            if entry.get("after") == kind and entry["type"] == "github.get_pull_request" and "number" in result:
+            waited = (entry.get("after"), entry.get("by")) in new
+            if waited and entry["type"] == "github.get_pull_request" and "number" in result:
                 self.repository.move(int(result["number"]), result)
 
     def _again(self, first: Operation) -> dict[str, Any]:
         if first.status == "succeeded":
             return first.answer() | {"status": "duplicate", "duplicate_of": first.id}
-        return first.answer()
+        return first.first_answer()
 
     def _decide(self, operation: Operation, given: Mapping[str, Any]) -> None:
         """The outcome of a new operation, or the start of what will end it."""
@@ -402,6 +470,11 @@ class Platform:
             if refusal is None and not self.harness.allows(kind):
                 message = f"The rights profile of this session does not include {kind}."
                 refusal, status = Refused("rights_denied", message), "denied"
+            if refusal is None and kind in MAIN_ONLY and not self.case.main_session:
+                message = f"A subagent session does not request {kind}; report to your main agent."
+                refusal, status = Refused("rights_denied", message), "denied"
+            if refusal is None:
+                refusal = self._question(kind, operation.params)
             if refusal is not None:
                 self._refuse(operation, status, refusal)
                 return
@@ -415,7 +488,7 @@ class Platform:
                 raise Refused("repo_read_only", message)
             script = self._script(kind, operation.params)
             if script is not None:
-                self._end(operation, self._filled(kind, operation.params, script))
+                self._scripted(operation, script)
             elif kind == "test.run":
                 self._test(operation)
             else:
@@ -428,6 +501,15 @@ class Platform:
             # whatever breaks here is the double's own fault, also when a session changed files under its hands (`tree`)
             self.gap(f"{kind} broke: {type(error).__name__}")
             self._refuse(operation, "failed", Refused("upstream_error", "The platform cannot do this right now."))
+
+    def _scripted(self, operation: Operation, script: Mapping[str, Any]) -> None:
+        """End the operation as the case says; a review subagent has recorded its verdict by then."""
+        outcome = self._filled(operation.type, operation.params, script["answer"])
+        if "verdict" in script and outcome["status"] == "succeeded":
+            said = " ".join(str(operation.params.get(name, "")) for name in ("purpose", "prompt"))
+            reviewer = str(outcome["result"]["session_id"])
+            operation.verdicts = self.repository.review(said, reviewer, script["verdict"])
+        self._end(operation, outcome)
 
     def _refuse(self, operation: Operation, status: str, refusal: Refused) -> None:
         error: dict[str, Any] = {"code": refusal.code, "message": _printable(refusal.message)}
@@ -444,44 +526,63 @@ class Platform:
         """What the platform refuses before it looks at any right: the type and the parameters by the contract."""
         kind = operation.type
         if not TYPE_RE.fullmatch(kind) or not (self.contracts / "ops" / f"{kind}.params.json").is_file():
-            return Refused("unknown_type", "The platform knows no operation of this type.")
+            operation.help = _printable(reference.unknown_type(kind, self._reader()))
+            return Refused("unknown_type", reference.UNKNOWN_TYPE)
         if ("params" in given) == ("params_json" in given):
-            return Refused("params_invalid", "Give the parameters as params or as params_json, exactly one of them.")
+            said = "Give the parameters as params or as params_json, exactly one of them."
+            return self._params_invalid(operation, said)
         if "params_json" in given:
             try:
                 parsed = json.loads(given["params_json"])
             except ValueError:
                 parsed = None
             if not isinstance(parsed, dict):
-                return Refused("params_invalid", "params_json is no JSON object.")
+                return self._params_invalid(operation, "params_json is no JSON object.")
             operation.params = parsed
         found = self.schemas.errors(f"ops/{kind}.params.json", operation.params)
         if found:
             named = [f"/params{pointer}" for pointer in pointers(found)]
-            return Refused("params_invalid", f"The parameters do not match {kind}.", named)
+            return self._params_invalid(operation, reference.PARAMS_INVALID, named)
         # the rules of a branch name and of a ref that no schema can express (contracts/ops/rules.json)
         rules = checks.TYPES[kind].fields if kind in checks.TYPES else {}
         for name, value in operation.params.items():
             if rules.get(name) in (checks.BRANCH, checks.REF) and not rules[name](value):
-                return Refused("params_invalid", "The parameters do not match the operation type.", [f"/params/{name}"])
+                return self._params_invalid(operation, reference.PARAMS_INVALID, [f"/params/{name}"], elsewhere=True)
         for name in checks.BRANCH_FIELDS.get(kind, ()):
             if name in operation.params:
                 operation.params[name] = branch_name(operation.params[name])
         return None
 
+    def _question(self, kind: str, params: Mapping[str, Any]) -> Refused | None:
+        """The rule for what turns to a person (`agent_runner.rules.questions.check`): no session asks a question, and
+        an open step names a reason of the hub's list."""
+        if kind in QUESTIONS:
+            return Refused(questions.CODE, questions.REFUSED)
+        if kind == STEP and params.get("reason") not in question_rule.REASONS:
+            return Refused(questions.CODE, questions.NEEDS_REASON, ["/params/reason"])
+        return None
+
+    def _params_invalid(
+        self, operation: Operation, said: str, named: list[str] | None = None, *, elsewhere: bool = False
+    ) -> Refused:
+        operation.help = _printable(reference.params_invalid(operation.type, self._reader(), said, elsewhere=elsewhere))
+        return Refused("params_invalid", said, named or [])
+
     def _script(self, kind: str, params: Mapping[str, Any]) -> dict[str, Any] | None:
-        """The first scripted answer that applies and is not used up."""
+        """The first entry of the case whose answer applies and is not used up. It speaks of the case's repository."""
+        if kind.startswith("github.") and params.get("repo", self.case.repo) != self.case.repo:
+            return None
         with self._lock:
             for entry in self._scripts:
                 wanted = entry.get("params", {})
                 if entry["type"] != kind or entry["left"] == 0:
                     continue
-                if "after" in entry and entry["after"] not in self.requested:
+                if "after" in entry and (entry["after"], entry.get("by")) not in self.requested:
                     continue
                 if all(name in params and params[name] == value for name, value in wanted.items()):
                     if entry["left"] is not None:
                         entry["left"] -= 1
-                    return dict(entry["answer"])
+                    return entry
             return None
 
     def _filled(self, kind: str, params: Mapping[str, Any], script: dict[str, Any]) -> dict[str, Any]:
@@ -497,6 +598,9 @@ class Platform:
                 own = self._repository(kind, params)
         except (Refused, Existing):
             own = {}
+        if kind == "github.list_reviews" and own:
+            # the case names what was there before the session; the head and later verdicts are the repository's
+            result |= {"head_sha": own["head_sha"], "verdicts": [*result.get("verdicts", []), *own["verdicts"]]}
         for name, value in result.items():
             mine = own.get(name)
             own[name] = mine | value if isinstance(mine, dict) and isinstance(value, dict) else value
@@ -522,11 +626,6 @@ class Platform:
 
     def _own(self, kind: str, params: Mapping[str, Any]) -> dict[str, Any]:
         """The double's own behaviour, without a script of the case."""
-        if kind in MAIN_ONLY and not self.case.main_session:
-            raise Refused("rights_denied", f"A subagent session does not request {kind}; report to your main agent.")
-        if kind in ASKS and params.get("reason") not in REASONS:
-            message = f"Name the reason only a person can settle it: one of {', '.join(REASONS)}."
-            raise Refused("question_needs_reason", message, ["/params/reason"])
         if kind in HANDLERS:
             return self._repository(kind, params)
         if kind == "github.merge":
@@ -545,6 +644,8 @@ class Platform:
             self.gap("the files of a head another session pushed")
             raise Refused("upstream_error", "The platform cannot check this commit out right now.")
         found = self.repository.run(kind, params)
+        if kind == "github.list_reviews":
+            found["verdicts"] += [entry for number, entry in self.given if number == params["number"]]
         full = kind == "github.get_pull_request" and "brief" not in found
         if full and not found["files"] and self.repository.untouched(int(params["number"])):
             self.gap("the files of a pull request that exists before the session")
@@ -570,9 +671,6 @@ class Platform:
 
     # -- operations without a repository ------------------------------------------------------------------------------
 
-    def _empty(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        return {}
-
     def _complete(self, params: Mapping[str, Any]) -> dict[str, Any]:
         if self._open_todos():
             raise Refused("rights_denied", "open_todos: a to-do of the task is still open.")
@@ -596,7 +694,29 @@ class Platform:
             return {"target": {"kind": "pull", "repo": params["repo"], "number": params["number"]}}
         return {"target": {"kind": "task", "task_id": params.get("task_id") or uuid7()}}
 
+    def _child(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        """A subagent the case does not know: the platform starts it, and it ends without an answer."""
+        self.gap("the work of a subagent the case does not script")
+        child = uuid7()
+        self.idle.add(child)
+        self._work(child, uuid7())
+        return {"session_id": child}
+
+    def _known(self, params: Mapping[str, Any]) -> str:
+        child = str(params["session_id"])
+        if child not in self.children:
+            raise Refused("not_found", "There is no such subagent of this session.", ["/params/session_id"])
+        return child
+
+    def _instruct(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        child, instruction = self._known(params), uuid7()
+        if child not in self.idle:
+            self.gap("the work of a subagent on an instruction the case does not script")
+        self._work(child, instruction)
+        return {"session_id": child, "instruction_id": instruction}
+
     def _stop(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        self._known(params)
         self.unread.pop(params["session_id"], None)
         return {"session_id": params["session_id"], "state": "stopped"}
 
@@ -617,6 +737,8 @@ class Platform:
         if "record" in params:
             found["review_record"] = {"accepted": True}
         self.verdicts[place] = found
+        shown = {name: found[name] for name in ("verdict_id", "profile", "outcome", "head_sha")}
+        self.given.append((place[0], shown | {"session_id": self.session_id, "created_at": now()}))
         return found
 
     def _open_todos(self) -> int:
@@ -683,10 +805,10 @@ class Platform:
 
 
 PLAIN: dict[str, Callable[[Platform, Mapping[str, Any]], dict[str, Any]]] = {
-    "human.approval": Platform._empty,
-    "human.question": Platform._empty,
     "person.request": Platform._person,
     "review.verdict": Platform._verdict,
+    "subagent.instruct": Platform._instruct,
+    "subagent.request": Platform._child,
     "subagent.stop": Platform._stop,
     "task.capture": Platform._capture,
     "task.complete": Platform._complete,
@@ -700,6 +822,25 @@ PLAIN: dict[str, Callable[[Platform, Mapping[str, Any]], dict[str, Any]]] = {
     "workvm.request": Platform._vm,
 }
 """The operations that need no repository."""
+
+
+@dataclass(frozen=True)
+class SkillReads:
+    """The control process as `read_skill` calls it (`agent_guest.control_routes.skills.read`)."""
+
+    base: str
+
+    def call(self, op: str, args: Mapping[str, Any]) -> dict[str, Any]:
+        skill, more = args["skill"], args["files_offset"]
+        try:
+            if skill is None:
+                return {"result": skills.listing(self.base, args["offset"])}
+            if more is not None:
+                return {"result": skills.paths(self.base, skill, more)}
+            path = skills.SKILL_FILE if args["path"] is None else args["path"]
+            return {"result": skills.page(self.base, skill, path, args["offset"])}
+        except skills.Unknown:
+            return {"refused": "not_found"}
 
 
 def subagent_answer(child: str, instruction: str, result: Mapping[str, Any]) -> dict[str, Any]:
