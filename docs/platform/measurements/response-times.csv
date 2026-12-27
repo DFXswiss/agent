@@ -547,15 +547,17 @@ POST /v1/device/requests/{id}/release-review,2.3,2026-12-26T10:15:35.639Z,
 
 POST /v1/device/requests/{id}/responses,4.1,2026-12-26T10:55:22.611Z,
 
-POST /v1/device/run-placements/cancel,3.3,2026-12-26T09:24:57.497Z,
+POST /v1/device/run-placements/cancel,2.7,2026-12-26T20:54:41.281Z,
 
-POST /v1/device/run-placements/report,3.8,2026-12-26T09:30:13.928Z,
+POST /v1/device/run-placements/report,3.7,2026-12-26T20:52:56.079Z,
+
+POST /v1/device/run-relay-grants,14.3,2026-12-26T20:50:29.757Z,
 
 POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
-GET /v1/device/state,7.4,2026-12-26T17:26:03.306Z,
+GET /v1/device/state,2.8,2026-12-26T20:57:29.408Z,
 
 GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
 
@@ -599,7 +601,7 @@ POST /v1/device/work-placements/cancel,2.0,2026-12-26T10:16:59.340Z,
 
 POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
-POST /v1/device/work-start,54.1,2026-12-26T12:14:51.870Z,
+POST /v1/device/work-start,2.1,2026-12-26T20:56:42.102Z,
 
 GET /v1/device/workgroups/{wg}/audit,12.6,2026-12-27T03:16:00.887Z,
 
@@ -1143,7 +1145,7 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,9.6,2026-12-26T21:59:05.765Z,
+GET /v1/platform/fleet,9.9,2026-12-27T03:18:52.500Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 
