@@ -3,8 +3,8 @@
 
 In one transaction the agents are revoked (state, time, sealed identity deleted, audit `agent.revoke`) and, when an
 agent did it, the user is notified once per revoked agent (`agent_revoked:<acting agent>:<revoked agent>`). After the
-commit the notifications are published, the open streams of the revoked keys are ended in every hub process and
-the device of a revoked session orchestrator gets the hint `session.orchestrator` (the guest ends it).
+commit the notifications are published, the open streams and screens of the revoked keys are ended in every hub
+process and the device of a revoked session orchestrator gets the hint `session.orchestrator` (the guest ends it).
 """
 
 from __future__ import annotations
