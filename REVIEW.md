@@ -119,6 +119,7 @@ Neither, and so no finding or a `hint`, is each of these:
 How a review reads an ignored row of the two lists ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)):
 
 - A row of `docs/platform/test-results.csv` or `docs/platform/measurements/response-times.csv` whose `ignored_until` lies ahead, at most 30 days, is no finding, whatever it says, and no pull request waits for it.
+  A row stands in the CSV file or in an entry of the folder beside it, and the newest run counts ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
 - A failure the pull request causes itself and ignores is a `merge_blocker` with the harm `regression`.
 - A row the pull request ignores without naming its time, its evidence and who repairs it in the text is a `task_todo`.
 

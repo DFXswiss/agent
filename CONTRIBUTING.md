@@ -223,11 +223,13 @@ The review does not change files.
 - What a pull request tests and measures, and what a release needs of it, says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
   The two lists are `docs/platform/test-results.csv` (written by `scripts/last_test_results.py`) and `docs/platform/measurements/response-times.csv` (written by `scripts/response_times.py` from the hub's own request lines).
   This repository makes one exception to that rule, for the values measured in production: ["Every hub call within 100 ms"](#every-hub-call-within-100-ms) states it.
-  One blank line stands between two rows of a list, so changes of neighbouring rows merge without a conflict.
-  The scripts keep these lines.
-  `github.merge_base` merges a list by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
+  The scripts write a renewed row as a new file into the folder of the list, `docs/platform/test-results/` or `docs/platform/measurements/response-times/`, and never into the CSV file, so two branches do not conflict there, but for a rare chance its point 4 names ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
+  Commit that file, and the removal of older ones the script made, with your change; `--show` of either script prints the whole list.
+  The list is the CSV file with these entries, and the newest run of a row counts.
+  A branch from before that rule may still conflict in a CSV file.
+  `github.merge_base` merges such a file by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
   A conflict it leaves, or one of `git merge`, is resolved by the script of the list: `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
-  The script of the test runs keeps a row as the side that changed it has it, and the newer run when both sides did; the one of the response times keeps the newer measurement.
+  There the script of the test runs keeps a row as the side that changed it has it, and the newer run when both sides did; the one of the response times keeps the newer measurement.
   Both take rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
   A row the branch renewed before it took the base in stays renewed when the newer row of the base replaced it (ADR-2930), so taking `develop` in needs no new run and no new measurement.
   It cannot tell a value measured in production, so whoever resolves `response-times.csv` checks those rows by the exception named below.
@@ -583,7 +585,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
   - The exception to the rule's sentence that in a conflict of the list of test runs the side that changed a row stays, and the newer run when both did: the list documents production, so a value measured there goes before one of a test VM.
     A test value is entered only where the row holds no production value or, with `--keep-production` below, where it is slower than a production value over 100 ms.
-    In a conflict the production value stays although the test value is newer.
+    Nothing asks again after that: of two entries the newer one counts, and only in a conflict of an older branch does the production value stay.
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
     Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.

@@ -284,6 +284,14 @@ def test_it_judges_a_commit_and_runs_nothing_of_it(
     assert check.main(["--commit", head, *options], NOW) == 0
     assert json.loads(answer.read_text("utf-8"))["routes"] == 3
     assert list(json.loads(answer.read_text("utf-8"))["logs_over_budget"]) == [A]
+    # an entry beside the file counts as well (ADR-3245), here one that takes the measurement away
+    folder = check.times.entries.folder(root / check.times.FILE.relative_to(check.times.ROOT))
+    folder.mkdir()
+    (folder / "20261224T110000Z-0011aabb.csv").write_text(f"0011aabb,{NOW.isoformat()},0,gone,{A}\n", "utf-8")
+    for args in (("add", "."), ("commit", "-q", "-m", "an entry")):
+        subprocess.run(["git", "-C", str(root), *identity, *args], check=True)
+    newest = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    assert check.main(["--commit", newest.stdout.strip(), *options], NOW) == 1
     assert check.main(["--commit", "f" * 40, *options], NOW) == 2
     assert json.loads(answer.read_text("utf-8"))["verdict"] == "error"
     assert "Not judged: commit ffffffff could not be fetched" in capsys.readouterr().out
