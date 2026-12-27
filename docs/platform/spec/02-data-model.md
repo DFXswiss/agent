@@ -397,6 +397,8 @@ Size limits from `04-crypto.md` E8.
     The hub counts the disk of every grant its device's last measurement does not hold (`agent_hub.scheduler.diskroom.reservations`, `contracts/changes/DISK-MEASURED.md`).
   - Column `room_elsewhere` boolean NULL (hub migration `20261222190010_work_start_room_elsewhere`, ML-18 of [runner-host-inventory.md](../runner-host-inventory.md)): whether another eligible device of the task had room for the start (size, room and disk) at a judgement that gave no grant; true once true, NULL before the first such judgement (`agent_hub.capacity.starts`, "Room elsewhere").
     The history trigger does not watch it: it only grows from NULL to false to true, so what it says (room elsewhere at some judgement or not yet) is never lost ([E-66](../KONZEPT.md#e-66)).
+  - Column `rollout_at` timestamptz NULL (hub migration `20261226200500_work_start_rollout`, ADR-3021): when the ticket was last judged without a grant while a release request held its caller closed; the backstop counts from it.
+    A moving mark of the running wait like `retry_at`, so the history trigger does not watch it.
   - Partial index `work_start_granted_at` (`caller`,`granted_at`) WHERE `granted_at` IS NOT NULL: a device's grants since a time, by one probe (built concurrently, hub migration `20261219213157_work_start_granted_at_index`, ADR-1191).
   - Partial index `work_start_waiting_caller` (`caller`,`created_at`) WHERE `closed_at` NULL AND `target` NULL: the device monitoring's count (WORK-DISK).
   - CHECK `target` NULL or (`closed_at` NULL and (`target` = `caller` or `kind` <> `ci`)): a grant is never on a closed ticket, and on another device than its caller only for a start placed there: a test run of kind `run` (hub migration `20261219103000_run_placement`) or a work VM of kind `work` (hub migration `20261222222426_work_placement`, ML-18); the kind `ci` stays on its caller.
@@ -2451,7 +2453,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `id` PK (1), `seq` bigint (0), `began_at` timestamptz, `wanted` boolean, `built_at` timestamptz NULL, `overview` bytea NULL (storage external), `checks` jsonb NULL, `marks` jsonb NULL
   - Notes: the newest answer of `GET /v1/platform/fleet` the hub built outside the request (ADR-1191 §4, hub migration `20261226085904_fleet_answer`, `agent_hub.platform.fleet_store`):
     its number (`seq`, one more with every answer stored: a hub process that holds the bytes of that answer reads only the number with the right), the hub time it was built for, the answer as the hub writes it without the reader's own parts, the orgs' own parts of the CI checks and what each listed device held in the build's snapshot of its state, pause and class;
-    `began_at` when the newest build began (the next begins at least a second later), `wanted` a reader read since then; no row before the first reader; derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it
+    `began_at` when the newest build began (the next begins at least a second later), `wanted` a build is due since then (a read, the hub's start, or a renewal while a read's span lasts); no row before the first build was asked for; derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it
 - Table: `workvm_assignment`
   - Columns: (`vm_id`,`session_id`) PK, `device_id` uuid, `ts`, `role` CHECK in (`task`,`session`,`run`,`ci`,`browser`,`login`), `image` text NULL, `executing` boolean, `check_id` text NULL, `check_name` text NULL, `head_sha` text NULL (a check only on a VM of role `ci`)
   - Notes: what each work VM carries now as the `assignment` of its newest `metric_sample` that named one (hub migration `20261221090000_workvm_assignment`, contracts/changes/FLEET-ASSIGNMENT.md), kept by the outbox handler of `metrics` (`agent_hub.outbox.handlers_metrics.ASSIGNMENT`); an older sample never replaces it; never deleted (E-66), a change of what it carries kept in `row_history`;
@@ -2526,14 +2528,33 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `subscription_usage_hour_fill`
   - Columns: `id` PK (1), `filled_from`, `filled_to`
   - Notes: one row, from which hour on the sums are complete, moved by the job `subscriptions.fill_usage_hours`; no row: it has not started, and every hour is read from the five-minute rows.
+- Tables: `subscription_usage_org_day`, `subscription_usage_person_day` (ADR-2880, hub migration `20261226115432_usage_day`)
+  - Columns: `credential_id` → `credential` ON DELETE CASCADE, `org_id`, `minute` smallint (0 to 55 in steps of 5), `day` date, `h0` to `h23` bigint, in `subscription_usage_person_day` also `user_id`;
+    PK (`credential_id`, `minute`, `day`, `org_id`) and (`user_id`, `minute`, `day`, `credential_id`, `org_id`), there also the index (`credential_id`)
+  - Notes: the tokens (the sum of the four token counts) of `subscription_usage` in the 24 hours from `day` 00:00 UTC plus `minute` on, written by the job `subscriptions.sum_usage_days` alone;
+    read by `GET /v1/me/subscriptions/usage/hours`.
+- Table: `subscription_usage_late` (ADR-2880, hub migration `20261226115432_usage_day`)
+  - Columns: `id` bigint identity PK, `slot`, `credential_id` → `credential` ON DELETE CASCADE, `org_id`, `user_id`, `tokens` bigint (a difference, also below zero); indexes (`credential_id`, `slot`), (`user_id`, `slot`)
+  - Notes: what a write added to an hour of `subscription_usage` that is in the day rows already, inserted by the trigger `subscription_usage_late` of that table with every insert and update;
+    the job moves the rows into the day rows, and a reader adds those still here.
+- Table: `usage_day_fill` (ADR-2880, hub migration `20261226115432_usage_day`)
+  - Columns: `source` PK (`token_usage`, `subscription_usage`), `folded_from`, `folded_to`, `fill_to` (full UTC hours)
+  - Notes: which hours of a source are in its day rows (from `folded_from` to `folded_to`) and where the past ends, moved by the job `subscriptions.sum_usage_days` with each step; no row: none is, and every hour is read from the five-minute rows.
+    At every start of the hub the job's first pass writes the rows when they are missing and sums what is not summed, at the first start the whole past, before the hub serves a request, for at most 30 s (`agent_hub.subscriptions.jobs.DAY_START_SECONDS`).
 - Table: `token_usage`
   - Columns: (`slot`,`session_id`,`user_id`,`access`,`model_id`) PK; `slot` timestamptz (a five-minute slot), `session_id`, `org_id`, `user_id` uuid, `access` CHECK in (`pool`,`shared`,`own_subscription`,`own_key`,`platform`,`unknown`), `model_id` text (≤ 200, `''`: none known), `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_micro_usd` (bigint ≥ 0);
     index (`org_id`,`slot`)
   - Notes: the tokens of every session per five-minute slot, person, access kind and model (ADR-896 §8, hub migration `20261212095519_token_usage`):
     every `usage` item adds its delta, whatever served it - the slot and the person of `subscription_usage`, the access kind from the record it names (pool, the owner's primary record, a record released to the session's organization) else from the runner's `access_origin` and the session's `model_access` (`agent_hub.subscriptions.tokens`);
     the migration took the rows of `subscription_usage` over slot by slot (no cost, the session's model).
-    Read per organization and span by `GET /v1/orgs/{org}/usage/hours`
+    Read per organization and span by `GET /v1/orgs/{org}/usage/hours` for the hours that are not in the day rows (ADR-2880)
     For a session of an admin's private organization, while the switch `admin_private_accesses` is on, a record released to an organization its owner is an active admin of counts as a record released to the session's organization (ADR-1907).
+- Tables: `token_usage_person_day`, `token_usage_access_day` (ADR-2880, hub migration `20261226115432_usage_day`)
+  - Columns: `org_id`, `user_id` or `access` (the values of `token_usage`), `minute` smallint (0 to 55 in steps of 5), `day` date, `h0` to `h23` bigint; PK (`org_id`, `minute`, `day`, `user_id`) and (`org_id`, `minute`, `day`, `access`)
+  - Notes: the tokens of `token_usage` in the 24 hours from `day` 00:00 UTC plus `minute` on, written by the job `subscriptions.sum_usage_days` alone; read by `GET /v1/orgs/{org}/usage/hours`.
+- Table: `token_usage_late` (ADR-2880, hub migration `20261226115432_usage_day`)
+  - Columns: `id` bigint identity PK, `slot`, `org_id`, `user_id`, `access`, `tokens` bigint (a difference, also below zero); index (`org_id`, `slot`)
+  - Notes: the same as `subscription_usage_late`, of `token_usage`, inserted by its trigger `token_usage_late`.
 - Table: `mailbox_use`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `wgs` jsonb (non-empty array of workgroup IDs), `set_at`
   - Notes: the plaintext mirror of a mailbox's sealed release (KOR-74, hub migration 0040, ADR-099 §3), sent by the owner's client; it only decides which mailboxes a device is answered for a workgroup (`GET /v1/device/mailboxes`), the runner acts on the sealed release;
@@ -2990,6 +3011,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
   - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)
+  - Tables (ADR-2880): `token_usage_person_day`, `token_usage_access_day`, `subscription_usage_org_day`, `subscription_usage_person_day` (the sums of `token_usage` and `subscription_usage` per day), `token_usage_late`, `subscription_usage_late` (differences on their way into them; the job `subscriptions.sum_usage_days` moves both)
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
@@ -3017,6 +3039,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`),
     `gh_position` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
+  - Tables (ADR-2880): `usage_day_fill` (which hours of the token use are in the day rows, `20261226115432_usage_day`)
   - Tables (ADR-906 §7): `report_cursor` (how far the job `reports.project` read the audit chain, `20261219174310_reports`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_cycle` (the newest complete cycle of the job `contexts.pr_outcomes_compare`, `20261223040233_pr_outcome_compare`)
 - Class: `additive`
