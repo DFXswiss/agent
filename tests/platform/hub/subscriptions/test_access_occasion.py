@@ -34,6 +34,7 @@ from tests.platform.hub.credentials.test_device import _device_put as _own_devic
 from tests.platform.hub.credentials.test_device import _request as _own_request
 from tests.platform.hub.credentials.test_rotate import _rotate, _rotated, _wraps
 from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.test_records import KIND, _created, _device_put, _put, _record, _request
 
 Call = tuple[str, str, str | None, bool]
@@ -218,7 +219,7 @@ def test_a_rotation_never_moves_the_time_of_a_naming_back(desk: Desk) -> None:
         f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": "a" * 64}
     ).json() == {"version": 1}
     ahead = desk.hub.clock() + timedelta(hours=1)
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute("UPDATE hub.subscription_account SET seen_at = %s WHERE owner_id = %s", (ahead, writer.id))
     desk.hub.clock.advance(60)
     assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {KIND: first})).status_code == 200
@@ -240,7 +241,7 @@ def test_an_upload_names_its_account_over_a_reading_ahead_of_the_hubs_clock(
         f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
     ).json() == {"version": 1}
     ahead = desk.hub.clock() + timedelta(hours=1)
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute("UPDATE hub.subscription_account SET seen_at = %s WHERE owner_id = %s", (ahead, writer.id))
 
     def upload(version: int, ref: str) -> bool:
@@ -258,7 +259,7 @@ def test_an_upload_names_its_account_over_a_reading_ahead_of_the_hubs_clock(
     request = _request(desk, writer, desk.scene.device)
     newer = desk.record(writer, KIND, version=5, author=desk.scene.device, record_id=record_id)
     assert _own_device_put(desk.client(desk.scene.device), writer, newer, 4, request).status_code == 200
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         accounts.measured(connection, UUID(writer.id), None, one, desk.hub.clock() + timedelta(hours=1))
     assert upload(6, one) is False
 
@@ -281,7 +282,7 @@ def test_a_reading_of_the_former_token_ahead_of_the_hubs_clock_never_makes_its_a
     ).json() == {"version": 1}
 
     def measured(ref: str) -> None:
-        with desk.hub.pool.connection() as connection, connection.transaction():
+        with storing(desk.hub.pool) as connection:
             accounts.measured(connection, UUID(writer.id), None, ref, desk.hub.clock() + timedelta(hours=1))
 
     def upload(version: int, ref: str) -> bool:
@@ -321,7 +322,7 @@ def test_a_measurement_of_another_account_during_an_upload_of_the_same_one_ends_
     upload = threading.Thread(
         target=lambda: answers.append(writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code)
     )
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         accounts.measured(connection, UUID(writer.id), None, other, desk.hub.clock() + timedelta(seconds=1))
         upload.start()
         # released as soon as the upload waits for the naming row, not after a fixed hold (`lock_waits`)
@@ -347,7 +348,7 @@ def test_the_write_takes_its_time_once_it_holds_the_owner(desk: Desk, monkeypatc
     second = desk.record(writer, KIND, version=2, record_id=first["header"]["id"])
     answers: list[int] = []
     upload = threading.Thread(target=lambda: answers.append(desk.put(writer, second, 1).status_code))
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (writer.id,))
         upload.start()
         # released as soon as the upload waits for the principal, not after a fixed hold (`lock_waits`)
@@ -393,11 +394,11 @@ def test_a_rotation_leaves_the_naming_of_a_further_record_to_its_readings(
     assert desk.put(writer, first, 0).status_code == 200
     further = UUID(str(_created(desk, writer)["header"]["id"]))
     start = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         accounts.measured(connection, UUID(writer.id), further, "c" * 64, start)
     desk.hub.clock.advance(60)
     assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {KIND: first})).status_code == 200
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         accounts.measured(connection, UUID(writer.id), further, "d" * 64, start + timedelta(seconds=30))
     rows = desk.world.rows("SELECT account_ref FROM hub.subscription_account WHERE credential_id = %s", str(further))
     assert rows == [("d" * 64,)]
@@ -457,7 +458,7 @@ def test_a_repeat_of_the_stored_upload_names_no_account_again(desk: Desk, monkey
     first = desk.record(writer, KIND)
     upload = {"record": first, "expected_version": 0, "account_ref": one}
     assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=upload).json() == {"version": 1}
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         accounts.measured(connection, UUID(writer.id), None, other, desk.hub.clock() + timedelta(seconds=1))
     desk.hub.clock.advance(60)
     assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=upload).json() == {"version": 1}
@@ -519,7 +520,7 @@ _UNENDED = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind
 def _mark(desk: Desk, key: str) -> None:
     """A provider's wait of three days marks `key` used up; every earlier mark of it ended before."""
     now = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", (now, key))
         connection.execute(_MARK, (key, now, now + timedelta(days=3), desk.scene.device.id, now))
 

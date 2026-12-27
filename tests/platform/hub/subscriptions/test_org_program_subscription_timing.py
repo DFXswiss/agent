@@ -22,13 +22,13 @@ One central executor is real (`_central_executor`): a platform device certified 
 to the organization through its log and assigned to its workgroup, holding the organization's key, with a root-signed
 central certificate the operator stored (`POST /v1/platform/central`,
 `tests/platform/hub/central/test_central.py::certificate`); since the amendment of 2026-12-23 it is one key holder
-among the others, and nothing of the record's routes asks for it. The rotation of the organization's key
-(`POST /v1/orgs/{org}/credentials/rotate`) is measured with the organization's record of the second program and its 200
-subscriptions sealed again, over the key holders of the volume (each rotation a single request). Every route is also
-taken from the hub's own figures (`agent_hub.http.timing`, the measure of ADR-1191 section 2), with the longest
-statement of its requests; the bound holds for both figures of every route. The release of the record by the one rule
-of the organization's subscriptions (`access.org_released`, `access.released_owners`: `eligible_owners` at the volume)
-is measured on its own, without any relay."""
+among the others, and nothing of the record's routes asks for it. The rotation of the organization's key (`POST
+/v1/orgs/{org}/credentials/rotations/{id}/records` and `.../finish`) is measured with the organization's record of the
+second program and its 200 subscriptions sealed again, over the key holders of the volume (each part and each end a
+single request). Every route is also taken from the hub's own figures (`agent_hub.http.timing`, the measure of
+ADR-1191 section 2), with the longest statement of its requests; the bound holds for both figures of every route. The
+release of the record by the one rule of the organization's subscriptions (`access.org_released`,
+`access.released_owners`: `eligible_owners` at the volume) is measured on its own, without any relay."""
 
 from __future__ import annotations
 
@@ -52,6 +52,7 @@ from tests.platform.hub.github.support import Studio
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import (
@@ -64,6 +65,7 @@ from tests.platform.hub.subscriptions.test_org_owned_timing import (
 )
 from tests.platform.hub.subscriptions.test_org_program_manage import _without
 from tests.platform.hub.subscriptions.test_org_program_subscription import KIND
+from tests.platform.hub.subscriptions.test_org_rotation_parts import slowest_in_parts
 
 RECORDS = 100_000
 """Records of other owners (`hub.credential`): half other organizations' records of `KIND`, half users' records."""
@@ -216,13 +218,13 @@ def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch
 
 def _rotations(
     studio: Studio, recipients: list[Actor], record_id: str, version: int, subscriptions: list[str]
-) -> float:
-    """The slowest of `ROTATIONS` rotations of the organization's key by its admin (`POST /v1/orgs/{org}/credentials/
-    rotate`), each sealing the organization's record of the second program (stored at `version`) and its subscriptions
-    (`_seed`, stored at version 1) again under the next epoch, with a wrap for every reader; the records are sealed
-    outside the measure, each rotation is one request measured on its own."""
+) -> dict[str, float]:
+    """The slowest requests of `ROTATIONS` rotations of the organization's key by its admin, each sealing the
+    organization's record of the second program (stored at `version`) and its subscriptions (`_seed`, stored at
+    version 1) again under the next epoch, with a wrap for every reader; the records are sealed outside the measure,
+    and come in parts (`slowest_in_parts`): each part and each end is measured on its own."""
     admin = studio.scene.admin
-    worst = 0.0
+    worst = (0.0, 0.0)
     for step in range(1, 1 + ROTATIONS):
         epoch = 1 + step
         sealed = [_record(studio, admin, version + step, record_id, epoch)]
@@ -239,14 +241,13 @@ def _rotations(
             )
             for rid in subscriptions
         ]
-
-        def rotate(e: int = epoch, r: list[dict[str, Any]] = sealed) -> None:
-            answer = _key_epoch(studio, e, recipients, r)
-            status(answer, 200)
-            assert answer.json() == {"epoch": e, "records": len(r)}, answer.text
-
-        worst = max(worst, slowest_once(rotate))
-    return worst
+        part, end = slowest_in_parts(studio, epoch, sealed, recipients, slowest_once)
+        worst = max(worst[0], part), max(worst[1], end)
+    base = "POST /v1/orgs/{org}/credentials/rotations/{id}"
+    return {
+        f"{base}/{name} (the program's record and 200 subscriptions)": seconds
+        for name, seconds in zip(("records", "finish"), worst, strict=True)
+    }
 
 
 HOLD = 0.02
@@ -265,7 +266,7 @@ def _while_held(studio: Studio, person: str, call: Callable[[], Any]) -> tuple[f
     locked, seen, held = threading.Event(), threading.Event(), []
 
     def holder() -> None:
-        with studio.hub.pool.connection() as connection, connection.transaction():
+        with storing(studio.hub.pool) as connection:
             connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (person,))
             mine = connection.info.backend_pid
             locked.set()
@@ -507,13 +508,11 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
         )
     figures["PUT /v1/device/credentials/{org}/openai_subscription (a login's answer)"] = worst
     figures.update(_statements(studio, device, monkeypatch))
-    figures["POST /v1/orgs/{org}/credentials/rotate (the program's record and 200 subscriptions)"] = _rotations(
-        studio, recipients, record_id, 1 + TRIES, subscriptions
-    )
+    figures.update(_rotations(studio, recipients, record_id, 1 + TRIES, subscriptions))
     figures.update(_transfer(studio, owner, record_id, 1 + ROTATIONS))
     figures.update(_at_hub(at_hub))
     report(figures)
-    assert "at the hub: POST /v1/orgs/{org}/credentials/rotate" in figures, figures
+    assert "at the hub: POST /v1/orgs/{org}/credentials/rotations/{id}/finish" in figures, figures
     assert all(seconds < BOUND for seconds in figures.values()), figures
 
 

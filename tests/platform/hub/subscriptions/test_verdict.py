@@ -26,6 +26,7 @@ from agent_hub.subscriptions import verdict
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor, OrgDraft, PlatformLog, insert_platform_entries
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.usage.support import window
 
 KIND = "claude_subscription"
@@ -93,7 +94,7 @@ def _store(desk: Desk, owner: Actor, record: Json, record_id: str | None = None,
     wrong), under its header's ID or `record_id`; `owner_kind` `org` for a record an organization owns (ADR-1892)."""
     header = record["header"]
     row = record_id or header["id"]
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
             " created_at, is_primary, owner_kind) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false, %s)",
@@ -512,7 +513,7 @@ def test_the_check_of_the_stored_bytes_answers_as_the_check_of_the_api_form(desk
 
 def _need(desk: Desk, owner: Actor, record: UUID, blocker: str | None) -> None:
     device = desk.scene.device.id
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
             " VALUES (%s, %s, 'token_expired', %s, %s, %s, %s)",
@@ -546,7 +547,7 @@ def test_the_hub_counts_the_subscriptions_that_ask_their_owner_to_act(desk: Desk
     # a reading an older device could not read and reported without a need: the hub names the login it needs, in the
     # list and in the count alike (no client infers it)
     refused = _store(desk, writer, _sealed(desk, writer))
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
             " VALUES (%s, %s, NULL, true, %s, %s)",
@@ -601,7 +602,7 @@ def _org_record(desk: Desk, draft: OrgDraft, author: Actor, **options: Any) -> U
 def _released(desk: Desk, record: UUID, org: str, used: float | None = None) -> None:
     """The record's use names the organization (its sessions may use it), with a reading `used` percent full."""
     now = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
             " VALUES (%s, %s, false, %s::jsonb, %s)",

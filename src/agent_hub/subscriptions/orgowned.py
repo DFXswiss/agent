@@ -923,14 +923,15 @@ def _columns(sealed: Mapping[UUID, tuple[str, int, records.Verified]]) -> tuple[
 
 # --- the same rotation with its records uploaded in parts ----------------------------------------------------------
 
-MAX_ROTATED = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
-"""The most records of one `rotate_org`: what an organization held before each program got a limit of its own."""
+MAX_ROTATED = 100
+"""The most records of one `rotate_org`, as many as one part holds: with 222 of them a single request took up to 122.3
+ms, none of its statements over 47.6 (ADR-1191, M73), since it checks every signature and writes every record."""
 MAX_ROTATED_CHARS = 1024 * 1024
-"""The most ciphertext of all records of one `rotate_org`, in characters of base64url as they come: `MAX_ROTATED`
-records with 4 MiB took over 100 ms (ADR-1191, ADR-1882 "Built: a limit per program" point 5), and beyond this bound
+"""The most ciphertext of all records of one `rotate_org`, in characters of base64url as they come: 222 records with
+4 MiB took over 100 ms (ADR-1191, ADR-1882 "Built: a limit per program" point 5), and beyond this bound
 they come in parts, whose bodies hold at most as much."""
-MAX_FULL = MAX_ROTATED + records.MAX_SUBSCRIPTIONS
-"""Every record an organization can hold: the further ones of the second program have a limit of their own. The most
+MAX_FULL = 2 * records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
+"""Every record an organization can hold: the further ones of each program have a limit of their own. The most
 records the body of `rotate_org` names, so a longer list is refused before its items are read (ADR-1191)."""
 MAX_PART = 100
 """The most records of one part (`put_rotation_records`)."""

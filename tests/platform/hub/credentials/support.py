@@ -32,6 +32,7 @@ from tests.platform.hub.conftest import HubHarness, SignedClient
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.seeding import storing
 
 Json = dict[str, Any]
 CANARY = "CANARY-hub13-7f3c9a"
@@ -75,7 +76,7 @@ class Desk:
         key = self.keys.get((user.id, epoch))
         if key is None:
             key = self.keys[(user.id, epoch)] = secrets.token_bytes(32)
-            with self.hub.pool.connection() as connection, connection.transaction():
+            with storing(self.hub.pool) as connection:
                 connection.execute(
                     "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, %s, %s)",
                     (user.id, epoch, self.hub.clock()),
