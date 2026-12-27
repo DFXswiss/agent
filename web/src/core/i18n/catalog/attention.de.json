@@ -40,7 +40,7 @@
   "overview.empty.answer": "Keine Frage oder Freigabe wartet.",
   "overview.empty.person": "Kein Task wartet auf eine Person.",
   "overview.empty.merge": "Kein Pull Request wartet auf den Merge.",
-  "overview.empty.decision": "Nichts wartet auf eine Entscheidung.",
+  "overview.empty.decision": "Kein Task wartet auf eine Entscheidung.",
   "overview.empty.stuck": "Nichts steckt fest.",
   "overview.empty.paused": "Nichts wartet auf Modellkontingent.",
   "overview.empty.result": "Kein Ergebnis wartet.",

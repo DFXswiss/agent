@@ -29,7 +29,6 @@ import {
   summaryTarget,
   SUMMARY,
   type Variant,
-  withFiles,
   withoutLead,
   withPreview,
 } from '../../../src/core/subscriptions/summary';
@@ -879,24 +878,6 @@ describe('what the page shows', () => {
     ).toEqual([id(1), id(2), id(3), id(9)]);
   });
 
-  it('adds the token files of the summary to the records for "Needs your decision"', () => {
-    const records = [row(id(1))];
-    expect(withFiles(records, null)).toEqual(records);
-    const summary = parseSummary(
-      answer(
-        NOW,
-        variant(NOW, [
-          account(id(1)),
-          account('operator:x', { source: 'operator', entry: entry('x', { readable: false }) }),
-        ]),
-      ),
-    );
-    expect(withFiles(records, summary).map((found) => [found.key, found.status])).toEqual([
-      [id(1), 'logged_in'],
-      ['operator:x', 'login_needed'],
-    ]);
-  });
-
   // the user's own login of the second agent program, as the hub names it while `multi_agent` is on
   const PROGRAM = id(40);
   const refused = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 60_000) };
@@ -970,7 +951,7 @@ describe('what the page shows', () => {
     expect(programRow({ ...login, need: { cause: 'unreadable', blocker: 'manual', since: NOW } }).need).toBeNull();
   });
 
-  it('asks for the second program\'s login by the hub\'s need, also on "Needs your decision"', () => {
+  it("asks for the second program's login by the hub's need", () => {
     const summary = parseSummary(
       asked(
         NOW,
@@ -978,7 +959,7 @@ describe('what the page shows', () => {
         variant(NOW, [account(id(1)), programAccount(refused, { state: 'exhausted', figure: figure(0, false) })]),
       ),
     );
-    const found = withFiles([row(id(1))], summary);
+    const found = [...entries([row(id(1))], summary!.general!).values()].map((entry_) => entry_.row);
     expect(found.map((item) => [item.key, item.source, item.status])).toEqual([
       [id(1), 'record', 'logged_in'],
       [PROGRAM, 'program', 'login_needed'],

@@ -40,7 +40,7 @@
   "overview.empty.answer": "No question or approval waits.",
   "overview.empty.person": "No task waits for a person.",
   "overview.empty.merge": "No pull request waits for the merge.",
-  "overview.empty.decision": "Nothing waits for a decision.",
+  "overview.empty.decision": "No task waits for a decision.",
   "overview.empty.stuck": "Nothing is stuck.",
   "overview.empty.paused": "Nothing waits for model quota.",
   "overview.empty.result": "No result waits.",

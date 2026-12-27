@@ -5,8 +5,8 @@
 // loaded rows; `#q=`), the order (the user first and the others by name, or the people with the most open agents
 // first; `?sort=`) and the shared windowed list (`home.people`), whose end reads the hub's next page as it
 // is scrolled. A row is the row of the start page (`PersonRow`): it opens the person's agents. While the start page of
-// net free is on its introduction names the other organizations with open tasks, as the start page's view by person did
-// (`PeopleElsewhere`), each a link to this sub-page there.
+// net free is on its introduction leads to the other organizations with open tasks, which the start page's view by person
+// named (`PeopleElsewhere`).
 import '../../../../core/i18n/lazy/home';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
@@ -23,7 +23,7 @@ import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
 import { useDirectory, useOrgView } from '../../tasks/hooks';
 import { useSituationBack } from '../hooks';
-import { BY_PERSON, ElsewhereList } from '../Elsewhere';
+import { BY_PERSON, ElsewhereLink } from '../Elsewhere';
 import { useAcross } from '../Overview';
 import { PeopleError, PeopleWaiting, PersonRow, type PersonRowProps, usePeople } from './PeopleView';
 import '../../../../core/i18n/lazy/mainagent';
@@ -44,11 +44,11 @@ const byPlace = (a: Entry, b: Entry): number => a.place - b.place;
 /** The people with the most open main agents first (the hub's number), equal ones in the page's order. */
 const byAgents = (a: Entry, b: Entry): number => b.person.agents - a.person.agents || byPlace(a, b);
 
-/** The other organizations with open tasks and the hub's number of each (`open_total`, as the start page's view by
- *  person named them: `ElsewhereList` with the same counters, `useAcross`), each a link to this sub-page there. */
+/** The way to the other organizations with open tasks (`ElsewhereLink`, with the counters of `useAcross`), where each
+ *  stands with the hub's number (`open_total`) as a link to this sub-page there. */
 function PeopleElsewhere({ org }: { readonly org: string }) {
   const across = useAcross();
-  return <ElsewhereList org={org} across={across} of={BY_PERSON} />;
+  return <ElsewhereLink org={org} across={across} of={BY_PERSON} />;
 }
 
 function People(props: {

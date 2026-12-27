@@ -71,7 +71,6 @@ export const STATE_RING: Readonly<Record<RequestState, RingKind>> = {
   failed: 'bad',
   cancelled: 'cancel',
 };
-/** The ring of a state the hub names; an unknown one stands idle. */
 
 /** A reason in words, its code on request (calm pages C8). */
 export function Reason({ code, testId }: { readonly code: string; readonly testId: string }) {

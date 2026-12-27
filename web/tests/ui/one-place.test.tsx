@@ -98,7 +98,6 @@ const VIEWS: Readonly<Record<string, string>> = {
   OrgManager: 'src/ui/subscriptions/SubscriptionManager.tsx',
   AddOrgSubscription: 'src/ui/subscriptions/OrgManager.tsx',
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
-  SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
   // "Connections" only; the chat shows at most the mark "via Telegram" of a prompt, no view of the bot
   TelegramView: 'src/ui/settings/sections/telegram/index.tsx',
@@ -398,15 +397,10 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   // the open deploy requests that wait for the user (ADR-849 section 7, `screens/home/DeployApprovals.tsx`)
   DeployApprovalList: {
-    modules: [
-      'src/ui/screens/home/HomeScreen.tsx',
-      'src/ui/screens/home/NetFreeScreen.tsx',
-      'src/ui/screens/tasks/OverviewScreen.tsx',
-    ],
+    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
     reason:
       'the first ten open deploy requests of the user, shown like a decision of a task: on Home (in either form the ' +
-      'hub switch `start_net_free` chooses) and at the head of ' +
-      'the lists "Needs a decision" and "Waiting for me" (as `SubscriptionRequests` leads the first) - the beginning ' +
+      'hub switch `start_net_free` chooses) - the beginning ' +
       'of the one full list `/o/:org/deploys`, never a second form of it',
   },
   // the open steps of the reader across every organization (ADR-2911, `screens/home/OpenSteps.tsx`)
@@ -425,13 +419,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the organization with the five task states as its tiles (the prototype of DFX Work): on the start page of ' +
       'either form the hub switch chooses (`start_net_free`, ADR-1189) - one component with the same counters, never ' +
       'both at once',
-  },
-  ElsewhereList: {
-    modules: ['src/ui/screens/home/Overview.tsx', 'src/ui/screens/home/people/PeopleScreen.tsx'],
-    reason:
-      "the other organizations with tasks of a situation and the hub's number of each, beside the tiles of the " +
-      'situations on their sub-page; likewise the other organizations with open tasks on the sub-page of every ' +
-      'person - one component, the same counters, never both on one page',
   },
   // the answer form of an attention record (`screens/home/Actions.tsx`): the controls of the next step of a task
   Actions: {

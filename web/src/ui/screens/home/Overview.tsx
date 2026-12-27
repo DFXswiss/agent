@@ -5,7 +5,7 @@
 // C14) the summary shows the six situations that need a person as figures (the building block `Overview` of
 // `ui/calm`); the other situations and "Finished today" stand behind "More situations", none is removed. A tile is a
 // switch: the list right below shows exactly its tasks of this org (`?show=`), and the other organizations whose tasks
-// it counts are named behind a disclosure, each a link to the same tile there. In the head the link to the dashboard of all tasks, while
+// it counts stand behind one link with their number. In the head the link to the dashboard of all tasks, while
 // the hub has work management on the link to the same dashboard grouped by responsible person with only the open tasks
 // (section 5.1a: every open task, also one without an agent), and the switch "By situation | By person" (section 4.0a:
 // the open main agents per owner) of the same overview. "Needs a decision" also counts the user's
@@ -31,7 +31,7 @@ import { Info } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
-import { ElsewhereList } from './Elsewhere';
+import { ElsewhereLink } from './Elsewhere';
 
 export { OTHER_ORGS_MS, useAcross } from '../../hooks/useAcross';
 
@@ -182,7 +182,7 @@ export interface OverviewProps {
  * of the organization card instead, `OrgCard.tsx`, and links this page once): one quiet line with the switch "By
  * situation | By person", every situation with the hub's number in "More situations" (each number the switch of the
  * list below; open there, `open`), the link to the task dashboard, the link to the open tasks by responsible person
- * while the hub has work management on and the page's further links, then the other organizations of the shown one.
+ * while the hub has work management on and the page's further links, then the way to the other organizations of the shown one.
  */
 export function Overview({ org, show, onShow, onBy, requests = 0, links, open = false }: OverviewProps) {
   const { app } = useAppEnv();
@@ -231,7 +231,7 @@ export function Overview({ org, show, onShow, onBy, requests = 0, links, open = 
         {links}
       </div>
       {/* the other organizations whose tasks the numbers count: a detail of the summary (C6) */}
-      <ElsewhereList org={org} across={across} of={{ show }} />
+      <ElsewhereLink org={org} across={across} of={{ show }} />
     </section>
   );
 }

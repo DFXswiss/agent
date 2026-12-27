@@ -198,7 +198,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Way back while the feature `start_net_free` is on: "All tasks" to `/o/:org/tasks`, which links this sub-page with "By person" (§5.1a, ADR-1189)
   - Right: org:member
 - Route: `/o/:org/situation/organizations`
-  - Screen: the full list behind "In other organizations": every other organization with tasks of one situation (`?show=`) or with open tasks (`?by=person`), each with the hub's number, with search by name and the orders of the hub, by number and by name (§4.0, ADR-796)
+  - Screen: the list page behind "In other organizations": every other organization with tasks of one situation (`?show=`) or with open tasks (`?by=person`), each with the hub's number, with search by name and the orders of the hub, by number and by name (§4.0, ADR-796)
   - Right: org:member
 - Route: `/o/:org/people/:person`
   - Screen: the full list of the open main agents of one person, newest activity first or by title, 50 a page from the hub while scrolling, with search over the titles (§4.0a, ADR-796)
@@ -903,18 +903,21 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Its introduction holds, in this order, the overview (`overview`) and the numbers of the shown situation (`home.situation.scope`); what that situation means stands behind the i symbol of the heading (`home.situation.info`, C15).
   The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
   The other situations (`paused`, `pull`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
-  The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there: the first ten, and with more "Show all {n}" (`overview.elsewhere.all.show-all`) to the sub-page `/o/:org/situation/organizations` of the same situation (list `home.situation.organizations`).
+  The other organizations with tasks of the shown situation stand behind one link with their number, "In other organizations ({n})" (`overview.elsewhere`), to the sub-page `/o/:org/situation/organizations` of the same situation (list `home.situation.organizations`), whose every row leads to the same sub-page there.
   That page finds an organization by its name and orders by the hub (`newest`), the most tasks first (`?sort=count`) or the name (`?sort=name`); `?show=person` is the situation "With a person", `?by=person` every open task for the view by person.
   The switch "By person" leads to `/o/:org/people` (§4.0a).
   For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to exactly them on the list of the subscriptions (`/subscriptions/all?waiting=1`) with the hub's number, and for an admin beside it the link to those of the organizations (`/subscriptions/orgs`, `home.situation.subscriptions.orgs`).
+  For the same tile it holds the link "Production deploys waiting for your approval ({n})" (`home.situation.deploys`) to `/o/:org/deploys`, with the hub's number, while one waits.
+  The page shows one list only, the tasks, which reads on while scrolling (§12.3c C3): everything else that waits is a link to its own page.
   The list is every task of the situation in this organization: a search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page while scrolling.
   An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
   Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
   The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
   The agent tree is read when it is opened: the ten newest agents of the task (`GET /v1/tasks/{task}/sessions?limit=10`), each below the agent it reports to where that one is among them, else at the top with its own handle; with more agents one link "Show all {n}" (`attention.tree.all.show-all`, the hub's number) leads to the task's tab "Sessions" (§5.3).
   The hub counts the agents up to 10,000; above that the link says "Show all, more than 10,000".
-  The open deploy requests that wait for the reader (`DeployApprovalList`) stand above "Waiting for me" and "Needs a decision" the same way: the first ten (`GET /v1/orgs/{org}/deploy-attention?limit=10`) and "Show all {n}" with the hub's `total` to `/o/:org/deploys`, which reads 50 a page while scrolling, with search and the order by workgroup (`?sort=workgroup`).
+  The open deploy requests that wait for the reader (`DeployApprovalList`) stand on Home the same way: the first ten (`GET /v1/orgs/{org}/deploy-attention?limit=10`) and "Show all {n}" with the hub's `total` to `/o/:org/deploys`, which reads 50 a page while scrolling, with search and the order by workgroup (`?sort=workgroup`).
   The hub counts these requests up to 10,000; above that the link says "Show all, more than 10,000".
+  Above the lists "Needs a decision" and "Waiting for me" (`tasks.situation.deploys`), which read on while scrolling, only the link with this number stands (`DeployApprovalsLink`, `limit=1`: only the number is read).
 
 - **One overview of all tasks** at the top of the sub-page of the situations (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
@@ -1302,13 +1305,13 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      `/subscriptions/all?login=<id>` opens a login at once (one click from "Needs a decision" or from the
      notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
      The
-     subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
-     sub-page of the situations (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
-     they are no task; at most three of them there, and above the list the link "Show all {n} subscriptions that need you" to
+     subscriptions that ask for a login or a check are counted in the number of the tile "Needs a decision" of the
+     sub-page of the situations (§4.0; not in the sum of the open tasks, they are no task), where above the list of tasks
+     the link "Show all {n} subscriptions that need you" leads to
      exactly them (`/subscriptions/all?waiting=1`) with the hub's `count` of `owner_requests`, `home.situation.subscriptions`, beside it for an
-     admin the link to the organizations' ones, `home.situation.subscriptions.orgs`) as long as the hub names the need; a `subscription.attention`
+     admin the link to the organizations' ones, `home.situation.subscriptions.orgs`, as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
-     The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
+     `/subscriptions/all?waiting=1` holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
      The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
      The page is the
      overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
@@ -1433,8 +1436,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
     What the usage through DFX access is stands behind the i symbol of its heading (`subusage.dfx.info`, C15).
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first.
-  The sub-page of the situations shows every entry of it (the subscriptions above the tasks of "Needs a
-  decision" are no entries of the list and lead to their login on `/subscriptions/all`) in the shared windowed list of §12.4 (`attention.list`), paged by
+  The sub-page of the situations shows every entry of it (the subscriptions counted in "Needs a
+  decision" are no entries of the list; the link above it leads to them on `/subscriptions/all`) in the shared windowed list of §12.4 (`attention.list`), paged by
   the hub (50 per page, the next one while scrolling; at most 50 entries in the DOM, moved by 25);
   an empty list shows one short line.
   It carries no number of its own: the tile does.
@@ -1607,7 +1610,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
   - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
-  - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: every other organization with tasks of that situation, with the hub's number of it, as a link to the same sub-page there;
+  - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: the link with the number of the other organizations with tasks of that situation to their page, where each stands with the hub's number of it, as a link to the same sub-page there;
   - "New task" with the suggestions on each workgroup page (§5.1), and "Optimize processes" of the organization on "Tasks" (§4.0b);
   - the subscriptions that wait for a login: "Action needed: {n}" on "My subscriptions", and the milestones on their navigation entry "Milestones".
     The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
@@ -1934,7 +1937,7 @@ While that feature is on, the pages around it also keep what the start page offe
 - on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions/all?waiting=1` with the hub's `count` of `owner_requests`, the own ones, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
   while that number is not known (its newest read failed, or the read of the list it waits for; an older hub) and the tile counts one, the link is "Go to the list of subscriptions" to `/subscriptions/all`, without a number;
 - for an admin beside it "Show the subscriptions of your organizations that need an admin" (`home.situation.subscriptions.orgs`) leads to `/subscriptions/orgs` while the hub's `org_subscription_requests` names one; from an older hub without that number the link is the plain "Subscriptions of your organizations" while the tile counts a subscription;
-- the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did: the first ten, and with more "Show all {n}" to `/o/:org/situation/organizations?by=person`;
+- the sub-page `/o/:org/people` has above its list the link "In other organizations ({n})" (`overview.elsewhere`) to `/o/:org/situation/organizations?by=person`: there the other organizations with open tasks and the hub's `open_total` of each, each a link to `/o/<other>/people`, as the view "By person" of the situation view did;
 
 The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
 The task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`, §12.1), and on the page "Workgroups" (`/o/:org/workgroups`, every width, §7.2) the name of every workgroup the user has an access to is such a link (`workgroups.item.name`).

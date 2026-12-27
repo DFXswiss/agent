@@ -13,7 +13,7 @@
 // - "Model availability" (`ModelAvailability.tsx`): the compact workspace figure and the two charts of "My
 //   subscriptions" one below the other, a card of its own.
 // - The open deploy requests that wait for the reader's approval (`DeployApprovals.tsx`, ADR-849 section 7), shown only
-//   while there is one; the list "Needs a decision" of the sub-page starts with them as well.
+//   while there is one; the sub-page of "Needs a decision" leads to their list.
 // - "Waiting for you" and "My tasks" (`HomeCards.tsx`).
 // - One quiet line: "Situations", the way to the hub's situations of the open tasks (HOT-53) at their one place, the
 //   sub-page `/o/:org/situation?show=…` (`HomeSituationScreen` below: their tiles, what each means and its list), and,
@@ -32,8 +32,6 @@ import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { adminOrgIds } from '../../../core/subscriptions/orgs';
 import type { WaitingPlaces } from '../../../core/subscriptions/overview-view';
-import { ownerRequests } from '../../../core/subscriptions/subscriptions';
-import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { Info } from '../../calm/Info';
 import { FullListPage } from '../../calm/FullListPage';
@@ -48,10 +46,9 @@ import { workgroupLabel } from '../tasks/FirstTask';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
-import { DeployApprovalList } from './DeployApprovals';
+import { DeployApprovalList, DeployApprovalsLink } from './DeployApprovals';
 import { MilestoneLine } from './MilestoneLine';
 import { Overview, tileHint, tileScope, useAcross } from './Overview';
-import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
 import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
 import { PAGE, PageHead } from '../../calm/Page';
@@ -60,9 +57,6 @@ import { OrgCard } from './OrgCard';
 import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
 import { useQueryParam } from '../../calm/useQuery';
 import '../../../core/i18n/lazy/tickets';
-
-/** The most subscriptions that need their owner the list of "Needs a decision" shows above its tasks. */
-export const REQUESTS_LIMIT = 3;
 
 /** The quiet link of a page line (06-web.md section 12.3a). */
 const QUIET_LINK = 'flex min-h-11 items-center text-sm text-blue-800 hover:underline';
@@ -278,8 +272,8 @@ export function HomeScreen() {
  * What the sub-page says at the list of the situation `show`, with the hub's counters (`useAcross`): the split of the
  * tile's number into this organization and the others where the others have some (`tileScope`), else the hub's number
  * of the situation's tasks here (nothing while the counters are unknown). The other organizations with tasks of it
- * stand in the overview's own list (`ElsewhereList`). For "Needs a decision" the link to the user's subscriptions that
- * need their owner with the hub's number of them, and the one to those of the organizations that need the user as their
+ * stand behind the overview's one link (`ElsewhereLink`). For "Needs a decision" the link to the user's subscriptions
+ * that need their owner with the hub's number of them, and the one to those of the organizations that need the user as their
  * admin (`waiting`, each number the hub's own). While one of the two is not known (its read failed, or an older hub
  * names none) and the tile counts some (`requests`), the plain way there stands without a number.
  */
@@ -358,11 +352,12 @@ const SITUATION_SORTS = ['hub', 'title'] as const;
  * switch of the list below, "By person" leads to every person), what the shown one means and its numbers, then every
  * task of it in this organization - in the sub-page shell with the way back to Home, a search over the titles of the
  * loaded entries (sealed, so the browser searches them) and the order (the hub's or by title). The list keeps its
- * window and loads the hub's next page on request. The list of "Needs a decision" starts with the user's subscriptions
- * that need a login or a check for humans (`SubscriptionRequests`, 2026-12-01), counted in that tile's number: at most
- * `REQUESTS_LIMIT` of them, the longest waiting first; the way to all of them at their one place, the list
- * `/subscriptions/all` and for an organization's `/subscriptions/orgs` (rule E-61), stands above in the intro
- * (`SituationScope`). `?show=steps` is the full list of the person's open steps (`OpenStepsPage`, ADR-2911).
+ * window and loads the hub's next page on request, and it is the only list of the page (06-web.md section 12.3c). What
+ * else waits with "Needs a decision" stands above it as links with the hub's numbers: the user's subscriptions that need
+ * a login or a check for humans, counted in that tile's number, at their one place `/subscriptions/all` and for an
+ * organization's `/subscriptions/orgs` (rule E-61, `SituationScope`), and the open deploy requests that wait for the
+ * reader (`DeployApprovalsLink`, ADR-849 section 7). `?show=steps` is the full list of the person's open steps
+ * (`OpenStepsPage`, ADR-2911).
  */
 export function HomeSituationScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -383,16 +378,9 @@ function SituationPage({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const across = useStore((store) => store.attention.across, app.store);
   const admin = useStore((store) => adminOrgIds(store).length > 0, app.store);
-  // the open deploy requests that lead "Needs a decision" (ADR-849 section 7), as `DeployApprovalList` read them
-  const [deploys, setDeploys] = useState(0);
-  // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
-  // summary, the token files of an operator (`withFiles`)
+  // loaded for "Needs a decision": the hub's number of the own subscriptions that need their owner
   const subscriptions = useSubscriptions();
   const summary = useSummary(subscriptions.rows, null, null, true, subscriptions.error);
-  const owned = useMemo(
-    () => (subscriptions.rows === null ? null : withFiles(subscriptions.rows, summary.summary)),
-    [subscriptions.rows, summary.summary],
-  );
   const loading = (
     <p className="p-4" data-testid="home.loading">
       {t('home.loading')}
@@ -403,8 +391,6 @@ function SituationPage({ org }: { readonly org: string }) {
   const list = tileList(show, userId, now);
   // the number is the hub's, from the database (owner rule 2026-12-10), never a count of the rows this browser opened
   const requests = across?.subscription_requests ?? 0;
-  const named = summary.summary?.asking ?? null;
-  const asking = owned === null ? [] : ownerRequests(owned, named);
   const settled = summary.summary !== null || summary.failed;
   // a tile shows its tasks; "By person" leads to every person
   const choose = (next: Tile) => {
@@ -446,6 +432,7 @@ function SituationPage({ org }: { readonly org: string }) {
             admin={admin}
             settled={settled}
           />
+          {show === 'decision' && <DeployApprovalsLink org={org} testId="home.situation.deploys" />}
         </>
       }
       search
@@ -466,22 +453,6 @@ function SituationPage({ org }: { readonly org: string }) {
           now={now}
           query={view.query}
           byTitle={view.sort === 'title'}
-          {...(show === 'decision' && {
-            lead: (
-              <>
-                {/* the open deploy requests that wait for the reader's approval (ADR-849 section 7) */}
-                <DeployApprovalList
-                  org={org}
-                  wgName={(id) => workgroupLabel(t, directory, state, id)}
-                  onCount={setDeploys}
-                  testId="home.situation.deploys"
-                />
-                <SubscriptionRequests rows={asking.slice(0, REQUESTS_LIMIT)} asking={named} now={now} />
-              </>
-            ),
-            // both lead the list: once both were read, it says nothing waits only while neither waits
-            leading: requests + deploys,
-          })}
         />
       )}
     />

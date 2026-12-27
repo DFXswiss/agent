@@ -2,18 +2,19 @@
 // the full list in the shared shell and windowed list, each row with its workgroup and the link to its approval page;
 // the empty sentence while none waits, a failed read (also an answer of another form) in the shared calm read state
 // with "Reload", above the rows of the last good read when there are some, and a
-// neutral workgroup name while the organization is not read yet. A list a
-// deploy request leads counts it as an entry (`onCount` of `DeployApprovalList`).
+// neutral workgroup name while the organization is not read yet. A page that shows another list as a whole leads there by
+// one link with the hub's number (`DeployApprovalsLink`).
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { DEPLOYS_COUNTED } from '../../src/core/deploy/attention';
 import { createI18n } from '../../src/core/i18n';
 import { createStore } from '../../src/core/store';
 import { putPage } from '../../src/core/store/slices/notifications';
 import type { Store } from '../../src/core/store/store';
 import { I18nProvider } from '../../src/ui/i18n';
-import { DeployApprovalList } from '../../src/ui/screens/home/DeployApprovals';
+import { DeployApprovalsLink } from '../../src/ui/screens/home/DeployApprovals';
 import { DeploysScreen } from '../../src/ui/screens/home/DeploysScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { notification } from '../core/notifications/rows';
@@ -189,16 +190,27 @@ describe('the sub-page of the open deploy requests', () => {
     await waitFor(() => expect(screen.getByTestId('home.deploys.page.rows')).toHaveAttribute('data-total', '52'));
   });
 
-  it("tells a list it leads the hub's number of the requests", async () => {
-    const counted = vi.fn();
-    mount(
-      createStore(),
-      '0190f000-0000-7000-8000-00000000000a',
-      [ITEM],
-      <DeployApprovalList org="0190f000-0000-7000-8000-00000000000a" wgName={() => 'Ops'} onCount={counted} />,
-      '/o/:org',
-    );
-    await waitFor(() => expect(counted).toHaveBeenLastCalledWith(1));
-    expect(counted).toHaveBeenCalledWith(0);
+  it("leads to the full list with the hub's number, and shows nothing while no request waits", async () => {
+    const org = '0190f000-0000-7000-8000-00000000000a';
+    const asked: string[] = [];
+    const page = (total: number) =>
+      mount(createStore(), org, [], <DeployApprovalsLink org={org} testId="way" />, '/o/:org', (_method, target) => {
+        asked.push(target);
+        return Promise.resolve({ items: total === 0 ? [] : [ITEM], next_before: total > 1 ? 'c1' : null, total });
+      });
+    page(1);
+    const way = await screen.findByTestId('way');
+    expect(way).toHaveTextContent(/^Production deploys waiting for your approval \(1\)$/);
+    expect(way).toHaveAttribute('href', '/o/0190f000-0000-7000-8000-00000000000a/deploys');
+    // only the number is wanted: one entry is read, whatever waits
+    expect(asked).toEqual([`/v1/orgs/${org}/deploy-attention?limit=1`]);
+    cleanup();
+    page(DEPLOYS_COUNTED + 1);
+    expect(await screen.findByTestId('way')).toHaveTextContent('(more than 10,000)');
+    cleanup();
+    page(0);
+    await waitFor(() => expect(asked).toHaveLength(3));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('way')).toBeNull();
   });
 });

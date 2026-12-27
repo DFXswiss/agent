@@ -9,7 +9,8 @@
 // - `linkSearch`: the query of the request in one fixed order, without the cursor. It is the list's key in the store as
 //   well (`queryKey`), so two lists that ask for different things never share IDs or figures.
 // - `watchQuery` and `rereadQueries`: a list on the screen is read again after a link, an unlink or a change of a link's
-//   person. The hub decides which entries it holds then; a list nobody looks at is not read.
+//   person, as many pages as it holds (`loadQuery` `again`). The hub decides which entries it holds then; a list nobody
+//   looks at is not read.
 //
 // The client orders, filters and counts nothing of these lists (CONTRIBUTING "The frontend shows what the database holds").
 import type { Store } from '../store/store';

@@ -1,6 +1,6 @@
 // Every other organization whose tasks a number of the situations counts (the sub-page
 // `/o/:org/situation/organizations`, right `org:member`; 06-web.md section 4.0, calm pages ADR-796 C4): the full list
-// whose first ten rows stand behind "In other organizations" (`ElsewhereList`), of the situation the address names
+// the link "In other organizations" (`ElsewhereLink`) leads to, of the situation the address names
 // (`?show=`) or of the open tasks of the view by person (`?by=person`), in the sub-page shell with the way back to that
 // view and the shared windowed list (`home.situation.organizations`). A search finds an organization by its name; the
 // order is the hub's, the most tasks first or by name. The numbers are the hub's (`useAcross`), a row leads to the same

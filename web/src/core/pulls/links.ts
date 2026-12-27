@@ -54,8 +54,8 @@
 //   which the sub-page "Merged, reviews or fixes pending" reads (`ui/screens/pulls/PullsObligationsScreen.tsx`).
 // - `loadQuery`: while the hub has the feature `pulls_one_page` on (contracts/changes/PULLS-ONE-PAGE.md) the one page
 //   "Pull Requests" and its list pages read lists the hub orders, filters and counts, each under its own query
-//   (`core/pulls/queries.ts`); those on the screen are read anew as a whole after a link, an unlink or a change of a
-//   link's person (`rereadQueries`).
+//   (`core/pulls/queries.ts`); those on the screen are read anew, as many pages as they hold, after a link, an unlink
+//   or a change of a link's person (`rereadQueries`).
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
@@ -443,38 +443,59 @@ export async function loadLinks(
   if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
 }
 
-/** The first page (`more` false) or the next page of the list of `wg` the hub answers for `search`
- *  (`core/pulls/queries.ts` `linkSearch`), under `queryKey`: the rows, the total and the figures as the hub sent them. A
- *  list that is loading or has no further page is left alone, and only the newest read of a list writes it. With `rows`
- *  false only the figures are kept: no row and no auto-fix is read for them. */
+/** The first page, the next one (`next`), or as many pages again as the list holds (`again`). */
+export type QueryRead = 'first' | 'next' | 'again';
+
+/** A read of the list of `wg` the hub answers for `search` (`core/pulls/queries.ts` `linkSearch`), under `queryKey`:
+ *  the rows, the total and the figures as the hub sent them. A list that is loading or has no further page is not read
+ *  on, and only the newest read of a list writes it. `again` shows its pages at once, so a reader further down keeps the
+ *  place. With `rows` false only the figures are kept: no row and no auto-fix is read for them. */
 export async function loadQuery(
   context: TasksContext,
   org: string,
   wg: string,
   search: string,
-  more = false,
+  mode: QueryRead = 'first',
   rows = true,
 ): Promise<void> {
   const { store } = context;
   const key = queryKey(wg, search);
   const known = store.getState().pulls.lists[key];
+  const more = mode === 'next';
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
   const newest = beginRead(store, key);
   const current = () => store.generation === generation && newest();
-  listLoading(store, key);
-  let page: Page;
-  try {
+  const read = async (cursor: string | null): Promise<Page | null> => {
     const params = new URLSearchParams(search);
-    if (more) params.set('cursor', known!.nextCursor!);
-    page = await readLinks(context, org, wg, params.toString());
+    if (cursor !== null) params.set('cursor', cursor);
+    const page = await readLinks(context, org, wg, params.toString());
+    return current() ? page : null;
+  };
+  const limit = Number(new URLSearchParams(search).get('limit'));
+  const pages = mode === 'again' && known !== undefined ? Math.ceil(known.ids.length / limit) : 1;
+  listLoading(store, key);
+  const items: PullLink[] = [];
+  let figures: ListFigures;
+  let next: string | null;
+  try {
+    const first = await read(more ? known!.nextCursor : null);
+    if (first === null) return;
+    items.push(...first.items);
+    figures = first.figures;
+    next = first.nextCursor;
+    for (let page = 1; page < pages && next !== null; page += 1) {
+      const further = await read(next);
+      if (further === null) return;
+      items.push(...further.items);
+      next = further.nextCursor;
+    }
   } catch (error) {
     if (current()) listFailed(store, key, sendErrorCode(error));
     return;
   }
-  if (!current()) return;
-  listPage(store, key, rows ? page.items : [], rows ? page.nextCursor : null, !more, page.figures);
-  if (rows) await readAutoFix(context, org, pullsOf(page.items));
+  listPage(store, key, rows ? items : [], rows ? next : null, !more, figures);
+  if (rows) await readAutoFix(context, org, pullsOf(items));
 }
 
 /** The epochs of `wg` whose key the browser holds, newest first. */

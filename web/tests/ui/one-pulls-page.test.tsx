@@ -441,7 +441,7 @@ describe('the remaining states', () => {
     const t = await taskWorld();
     await scene(t);
     const search = linkSearch({ people: 10, limit: 1 });
-    const read = () => loadQuery(t.context, t.org, t.wg, search, false, false);
+    const read = () => loadQuery(t.context, t.org, t.wg, search, 'first', false);
     await read();
     const figures = () => linkList(t.store.getState().pulls, queryKey(t.wg, search));
     expect(figures().openPeople).toEqual([{ person: t.me.id, count: 2, stale: 1 }]);

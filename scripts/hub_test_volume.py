@@ -228,8 +228,8 @@ than one page of their list `/o/:org/w/:wg/settings/deploy-targets` (50).
 `release_entries`: the checks of the open release pull request `staging` -> `main` of `core_pulls`, and as many pull
 requests and migrations it brings, all in the one list of `/github/:owner/:repo/pull/:number/release/:org/:wg`.
 `approval_keys`: the active approval passkeys of the joined user (ADR-849 section 5), the hub's `PER_USER`, so the
-approval page lists the first ten (C3), two at rest (`KEYS_SHOWN`) and eight in place behind its disclosure with "Show
-all {n}", and its sub-page `.../keys` all of them; public keys only, written when the user has joined (`joined`).
+approval page shows two of them (`KEYS_SHOWN`), then the link "Show all {n}" to its sub-page `.../keys` with all of
+them; public keys only, written when the user has joined (`joined`).
 `watchers`: the open watches of the big task (work management, WM-17), the hub's bound per task, by the founder and the
 members (as many as there are), so the detail column shows five and `/o/:org/t/:task/watchers` all.
 `worklogs`: the work logs of the big task (WM-17), every tenth voided, more than one page of the hub's list (200), so

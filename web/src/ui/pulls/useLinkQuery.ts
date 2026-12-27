@@ -1,9 +1,9 @@
 // A list of linked pull requests as the hub orders, filters and counts it (`core/pulls/queries.ts`), for the previews of
-// the one page "Pull Requests" and their list pages (ADR-1516 section 12). The first page is read when the list is shown
-// and again after a link, an unlink or a change of a link's person; the further ones are read by the list page while
-// scrolling (`more`).
+// the one page "Pull Requests" and their list pages (ADR-1516 section 12). The first page is read when the list is shown,
+// the further ones by the list page while scrolling (`more`); after a link, an unlink or a change of a link's person as
+// many pages are read again as the list holds, so a reader further down keeps the place.
 import { useCallback, useEffect, useMemo } from 'react';
-import { loadQuery } from '../../core/pulls/links';
+import { loadQuery, type QueryRead } from '../../core/pulls/links';
 import { type LinkQuery, linkSearch, queryKey, watchQuery } from '../../core/pulls/queries';
 import { linkList } from '../../core/pulls/state';
 import { autoFixOn } from '../../core/work/features';
@@ -22,17 +22,17 @@ export function useLinkQuery(org: string, wg: string, query: LinkQuery | null, r
   const items = useStore(select, app.store);
   const fixOn = useStore(autoFixOn, app.store);
   const read = useCallback(
-    async (more: boolean) => {
-      if (search !== null) await loadQuery(app.tasks, org, wg, search, more, rows);
+    async (mode: QueryRead) => {
+      if (search !== null) await loadQuery(app.tasks, org, wg, search, mode, rows);
     },
     [app, org, wg, search, rows],
   );
-  const more = useCallback(() => void read(true), [read]);
-  const reload = useCallback(() => void read(false), [read]);
+  const more = useCallback(() => void read('next'), [read]);
+  const reload = useCallback(() => void read('first'), [read]);
   useEffect(() => {
     if (search === null) return undefined;
     reload();
-    return watchQuery(app.store, wg, () => read(false));
+    return watchQuery(app.store, wg, () => read('again'));
   }, [app, wg, search, read, reload, fixOn]);
   return { list, items, more, reload };
 }

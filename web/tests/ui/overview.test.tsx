@@ -1259,8 +1259,8 @@ const deployItem = (wg: string) => ({
   not_after: '2099-12-22T09:00:00.000Z',
 });
 
-describe('the open deploy requests at the head of "Waiting for me" (ADR-849 section 7)', () => {
-  it('lists them first and counts them as entries, so the list does not say nothing waits', async () => {
+describe('the open deploy requests beside "Waiting for me" (ADR-849 section 7)', () => {
+  it("leads to their page with the hub's number above the tasks", async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/orgs/${t.org}/attention`, () => ({ items: [], next_before: null }));
     t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
@@ -1269,9 +1269,10 @@ describe('the open deploy requests at the head of "Waiting for me" (ADR-849 sect
       total: 1,
     }));
     mount(t, 'en', '?situation=mine&filters=1');
-    const row = await screen.findByTestId('tasks.situation.deploys.list.item');
-    expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', deployItem(t.wg).link);
-    await waitFor(() => expect(screen.getByTestId('attention.group.needs_decision')).toBeInTheDocument());
-    expect(screen.queryByTestId('attention.empty')).toBeNull();
+    const way = await screen.findByTestId('tasks.situation.deploys');
+    expect(way).toHaveTextContent(/^Production deploys waiting for your approval \(1\)$/);
+    expect(way).toHaveAttribute('href', `/o/${t.org}/deploys`);
+    expect(await screen.findByTestId('attention.empty')).toHaveTextContent('No task of yours waits for your decision.');
+    expect(screen.queryByTestId('home.deploys.open')).toBeNull();
   });
 });

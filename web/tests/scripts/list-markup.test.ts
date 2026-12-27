@@ -720,11 +720,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the counted windows of one subscription (at most 3), and the reasons why one total leaves subscriptions out ' +
       '(a closed list, each with its number)',
   },
-  'src/ui/subscriptions/SubscriptionRequests.tsx': {
-    count: 1,
-    reason:
-      "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
-  },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
     count: 1,
     reason:

@@ -58,6 +58,7 @@
   "steps.loading": "Die offenen Schritte werden gelesen …",
   "steps.sort.hub": "Dringendstes zuerst",
   "deploys.title": "Produktions-Deploys, die auf deine Freigabe warten",
+  "deploys.link": "Produktions-Deploys, die auf deine Freigabe warten ({count})",
   "deploys.item": "Workgroup „{wg}“",
   "deploys.open": "Prüfen und signieren",
   "deploys.valid": "gültig",

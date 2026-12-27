@@ -58,6 +58,7 @@
   "steps.loading": "Reading the open steps …",
   "steps.sort.hub": "Most urgent first",
   "deploys.title": "Production deploys waiting for your approval",
+  "deploys.link": "Production deploys waiting for your approval ({count})",
   "deploys.item": "Workgroup “{wg}”",
   "deploys.open": "Review and sign",
   "deploys.valid": "valid",

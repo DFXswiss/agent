@@ -1,10 +1,14 @@
 // The query of a list of linked pull requests (`core/pulls/queries.ts`): what each list asks the hub for, its key in the
 // store, and which lists are read again after a change of a link.
 import { describe, expect, it, vi } from 'vitest';
-import { LINKS_COUNTED, loadQuery } from '../../../src/core/pulls/links';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { LINKS_COUNTED, loadQuery, type QueryRead } from '../../../src/core/pulls/links';
 import { LINK_SORTS, linkSearch, linkSort, queryKey, rereadQueries, watchQuery } from '../../../src/core/pulls/queries';
 import type { Store } from '../../../src/core/store/store';
 import { taskWorld } from '../tasks/world';
+import { sealedRow } from './rows';
+
+const TASK = '0190f000-0000-7000-8000-000000000001';
 
 const params = (search: string) => Object.fromEntries(new URLSearchParams(search));
 
@@ -78,6 +82,77 @@ describe('the lists on the screen', () => {
       totals.push(t.store.getState().pulls.lists[queryKey(t.wg, search)]?.total);
     }
     expect(totals).toEqual([LINKS_COUNTED, LINKS_COUNTED + 1]);
+  });
+
+  it('reads as many pages again as the list holds, and shows them at once', async () => {
+    const t = await taskWorld();
+    const rows = await Promise.all(
+      [1, 2, 3, 4, 5].map((number) => sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number } })),
+    );
+    // the hub's list: pages of two, the cursor is the place of the next row
+    let hub = rows;
+    const asked: (string | null)[] = [];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      const cursor = new URLSearchParams(target.split('?')[1]).get('cursor');
+      asked.push(cursor);
+      const from = Number(cursor ?? 0);
+      const next = from + 2 < hub.length ? String(from + 2) : null;
+      return { items: hub.slice(from, from + 2), next_cursor: next, total: hub.length };
+    });
+    const search = linkSearch({ limit: 2 });
+    const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)]!;
+    const read = (mode: QueryRead) => loadQuery(t.context, t.org, t.wg, search, mode);
+    await read('again');
+    expect(asked.splice(0)).toEqual([null]);
+    await read('next');
+    expect(asked.splice(0)).toEqual(['2']);
+    const before = list().ids;
+    expect(before).toHaveLength(4);
+    // one of them is unlinked: the reader keeps both pages, and the list goes on after them
+    hub = rows.slice(1);
+    const lengths = new Set<number>();
+    const forget = t.store.subscribe(() => lengths.add(list().ids.length));
+    await read('again');
+    forget();
+    expect(asked.splice(0)).toEqual([null, '2']);
+    expect(list()).toMatchObject({ nextCursor: null, total: 4, status: 'ready' });
+    expect(list().ids).toEqual([...before.slice(1), expect.any(String)]);
+    expect([...lengths]).toEqual([4]);
+    // a list that got shorter ends where the hub ends
+    hub = rows.slice(4);
+    await read('again');
+    expect(asked.splice(0)).toEqual([null]);
+    expect(list().ids).toHaveLength(1);
+  });
+
+  it('drops the pages of a read that a newer one overtook, and keeps the rows when a further page fails', async () => {
+    const t = await taskWorld();
+    const rows = await Promise.all(
+      [1, 2, 3].map((number) => sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number } })),
+    );
+    const search = linkSearch({ limit: 1 });
+    const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)]!;
+    const read = (mode: QueryRead) => loadQuery(t.context, t.org, t.wg, search, mode);
+    let further: () => Promise<void> = async () => undefined;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, async (_body, target) => {
+      const from = Number(new URLSearchParams(target.split('?')[1]).get('cursor') ?? 0);
+      if (from > 0) await further();
+      return { items: [rows[from]], next_cursor: from < 2 ? String(from + 1) : null, total: 3 };
+    });
+    await read('first');
+    await read('next');
+    expect(list().ids).toHaveLength(2);
+    // the page is opened anew while its further page is read again
+    further = () => read('first');
+    await read('again');
+    expect(list()).toMatchObject({ nextCursor: '1', status: 'ready' });
+    expect(list().ids).toHaveLength(1);
+    further = async () => undefined;
+    await read('next');
+    further = () => Promise.reject(new HubError('unavailable', 503));
+    await read('again');
+    expect(list()).toMatchObject({ status: 'error', code: 'unavailable' });
+    expect(list().ids).toHaveLength(2);
   });
 
   it('reads nothing for a store without a list on the screen', async () => {

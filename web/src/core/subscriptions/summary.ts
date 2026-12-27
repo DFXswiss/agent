@@ -761,17 +761,6 @@ export function entries(rows: readonly SubscriptionRow[], variant: Variant): Map
   );
 }
 
-/** The own records, the second agent program's own login and the token files of the summary (`summaryRow`, with the
- *  switch "Fable" off: the entries are the same in both variants): every subscription that may need its owner ("Needs
- *  your decision" of the home page). */
-export function withFiles(rows: readonly SubscriptionRow[], summary: Summary | null): SubscriptionRow[] {
-  const named = (summary?.general?.accounts ?? []).flatMap((account) => {
-    const row = summaryRow(account);
-    return row === null ? [] : [row];
-  });
-  return [...rows, ...named];
-}
-
 /** The orders of "Sort by" (2026-12-04): `name` alphabetical (the own subscription first, then by name, then by key:
  *  the names are sealed, so this order is the browser's), `least-free` and `usable-again` the hub's (`Orders`). */
 export type SortOrder = 'name' | 'least-free' | 'usable-again';

@@ -115,15 +115,18 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
   - Place: the sub-page `/o/:org/situation?show=<situation>`, unchanged, with every task of the situation
 - Part: "In other organizations"
   - Place: the sub-page `/o/:org/situation?show=<situation>`, above its list: the other organizations with tasks of that situation and the hub's number of each, each a link to the same sub-page there
+  - Amended 2026-12-27: above the list stands one link with their number, "In other organizations ({n})"; the organizations stand on its page `/o/:org/situation/organizations?show=<situation>` (06-web.md §12.3c C3: beside a whole list no second one).
 - Part: the split line below the heading of the shown list ("{here} here, {other} in other organizations – {total} together, as in the tile"), where other organizations have tasks of the situation
   - Place: the sub-page `/o/:org/situation?show=<situation>`, below what the situation means (`home.situation.scope`), with the same hub counters and the same cases through the same helper (`tileScope` of `web/src/ui/screens/home/Overview.tsx`)
   - Wording: without the tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`); one code path (`tileScope`)
 - Part: the subscriptions that need their owner, counted in the number of "Needs a decision" and listed at the head of its list ("Show all {n} subscriptions that need you", `attention.subscriptions.all`, to `/subscriptions/all?waiting=1`)
   - Place: the sub-page `/o/:org/situation?show=decision`, below its numbers (`home.situation.subscriptions`, `data-total`), with the hub's `subscription_requests`, while there is one; so the number "Needs a decision" of the start page is its tasks and these subscriptions
+  - Amended 2026-12-27: they no longer stand at the head of the list, which holds tasks only; the link leads to all of them.
 - Part: the hub's number of the situation's tasks in this organization, named in "Show all {n}"
   - Place: the sub-page of the situation: in the split line where other organizations have tasks of it, else as "{n} in this organization" (`mainagent.situation.here`, `home.situation.scope`, `data-count`); nothing while the hub's counters are unknown
 - Part: "In other organizations" of the view "By person" (the hub's `open_total` of each other organization)
   - Place: the sub-page `/o/:org/people`, above its list (`overview.elsewhere`), each organization a link to its sub-page `/o/<other>/people`
+  - Amended 2026-12-27: above the list stands one link with their number; the organizations stand on its page `/o/:org/situation/organizations?by=person`.
 - Part: the view "By person" (`?by=person`)
   - Place: the link "By person" (`tasks.people`) on "Tasks" to the sub-page `/o/:org/people`, unchanged
 - Part: "New task" (`home.new`, `?new=1`) with the composer, the workgroup selector and the suggestions

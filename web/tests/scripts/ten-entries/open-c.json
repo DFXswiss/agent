@@ -139,12 +139,6 @@
   { "file": "src/ui/subscriptions/OrgManager.tsx", "kind": "limit", "what": "limit", "count": 1 },
   { "file": "src/ui/subscriptions/SubscriptionManager.tsx", "kind": "limit", "what": "limit", "count": 1 },
   {
-    "file": "src/ui/subscriptions/SubscriptionRequests.tsx",
-    "kind": "markup",
-    "what": "list-markup.test.ts",
-    "count": 1
-  },
-  {
     "file": "src/ui/subscriptions/UrgencyHolds.tsx",
     "kind": "control",
     "what": "subscriptions.urgency.more",

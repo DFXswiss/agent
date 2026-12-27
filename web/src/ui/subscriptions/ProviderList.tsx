@@ -37,7 +37,6 @@ import {
   loginPath,
   providerName,
   sharedOrg,
-  startLoginPath,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
@@ -100,8 +99,7 @@ function Triangle({ open }: { readonly open: boolean }) {
 /**
  * What a subscription that needs something shows instead of "not readable": what is to be done, the button
  * to it and since when – "Login needed – log in now · for 13 h" – and below why (the cause, what stops the platform).
- * The platform at work (`renewing`) has no button. Used by the overview's subscriptions and the home page's
- * "Needs your decision".
+ * The platform at work (`renewing`) has no button.
  */
 export function NeedLine({
   row,
@@ -110,7 +108,7 @@ export function NeedLine({
 }: {
   readonly row: SubscriptionRow;
   readonly now: number;
-  readonly onLogin?: OnLogin;
+  readonly onLogin: OnLogin;
 }) {
   const { t, since } = useTexts();
   const need = row.need;
@@ -118,7 +116,7 @@ export function NeedLine({
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
   // a token file is replaced by the operator on the device: no login here (a record and the second agent program's
-  // own login log in, `startLoginPath`)
+  // own login log in)
   const asking = asksOwner(row.status) && (row.source === 'record' || row.source === 'program');
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
@@ -129,20 +127,14 @@ export function NeedLine({
         {asking && (
           <>
             {' – '}
-            {onLogin === undefined ? (
-              <Link to={startLoginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
-                {label}
-              </Link>
-            ) : (
-              <button
-                type="button"
-                className={ACTION}
-                onClick={() => onLogin(row)}
-                data-testid="subscriptions.need.action"
-              >
-                {label}
-              </button>
-            )}
+            <button
+              type="button"
+              className={ACTION}
+              onClick={() => onLogin(row)}
+              data-testid="subscriptions.need.action"
+            >
+              {label}
+            </button>
           </>
         )}
         <span className="text-gray-700" data-testid="subscriptions.need.since">
