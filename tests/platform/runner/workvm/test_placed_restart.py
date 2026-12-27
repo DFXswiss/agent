@@ -6,20 +6,28 @@ job in the VM. The scene, the devices and the hub in memory are those of `test_p
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from datetime import timedelta
+from itertools import count
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
 
-from agent_runner import sealfile
+from agent_runner import bulkio, lifecycle, registry, sealfile
 from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.runplace import shutdown
+from agent_runner.runplace import target as placed_target
 from agent_runner.runplace.source import CANCEL, GONE, WORK_START, Source
 from agent_runner.runplace.target import CUT_OFF, Target
+from agent_runner.runplace.wiring import TARGET_ATTRIBUTE
 from agent_runner.workvm import lifetime, runkeep, testrun
+from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import TestRuns as Runs
 
@@ -333,6 +341,30 @@ def test_a_placed_run_of_an_operation_that_ended_over_the_restart_goes_with_its_
     assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "restart")]
 
 
+@pytest.mark.parametrize("known", [True, False])
+def test_a_placed_run_of_an_operation_that_ended_before_the_new_runner_looked_goes_with_its_attempt_and_ticket(
+    scene: dict[str, Device], known: bool
+) -> None:
+    """Red before: the ticket stayed open, and an attempt the runner before had not heard of (`known` False) kept its
+    target busy until a lease ended it."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B if known else None)
+    runs_on(scene)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> None:
+        if not known:
+            hub.choose = lambda refused: "0193000a-0000-7000-8000-0000000000c1"
+            (ticket,) = hub.tickets
+            hub._poll(DEVICE_A, {"operation_id": OP, "session_id": SESSION, "ticket": ticket, "cpus": 2})
+        operation(scene[DEVICE_A], state="expired")
+        await new.reconcile()
+        await new.files_pass()
+        assert (new.active, new.survivors) == ({}, {})
+
+    restarted(scene, hub, at="running" if known else None, then=then)
+    assert (hub.closes, len(hub.cancels), state_of(hub)) == ([*hub.tickets], int(known), "cancelled")
+    assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "restart")]
+
+
 def test_a_placed_run_whose_ticket_could_not_be_kept_ends_with_the_restart(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -365,7 +397,32 @@ def carrier(devices: dict[str, Device], hub: FakeHub) -> Target:
     b.vms = WorkVms(deps)
     runs = runs_of(b)
     runs.keep = runkeep.Folder(directory=b.world.tmp / "run-files", log=b.world.logs.append)
-    return target_of(devices, hub, DEVICE_B, runs)
+    made = target_of(devices, hub, DEVICE_B, runs)
+    follow = made.follow
+
+    def owned(orders: Any) -> None:
+        token = PROCESS.set(made)
+        try:
+            follow(orders)
+        finally:
+            PROCESS.reset(token)
+
+    made.follow = owned  # type: ignore[method-assign]
+    return made
+
+
+PROCESS: ContextVar[Target | None] = ContextVar("PROCESS", default=None)
+"""The runner process of B an asyncio task belongs to: whatever its target starts inherits it."""
+
+
+class Others:
+    """The tasks of the test's loop that are not of `target`'s process."""
+
+    def __init__(self, target: Target) -> None:
+        self.target = target
+
+    def __contains__(self, task: asyncio.Task[Any]) -> bool:
+        return task.get_context().get(PROCESS) is not self.target
 
 
 async def judged(target: Target) -> None:
@@ -375,11 +432,18 @@ async def judged(target: Target) -> None:
 
 
 async def stop(target: Target) -> None:
-    """The daemon stops: every task of it is cancelled and waited for."""
-    tasks = [task for task in (*target.tasks.values(), target.taking, target.resumed) if task is not None]
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    """The daemon stops as the real one does: the shutdown hook, then the hub client is closed (`sync`), then every
+    task that is left is cancelled at once and again (`lifecycle`)."""
+    context = SimpleNamespace(**{TARGET_ATTRIBUTE: target})
+    (hook,) = shutdown.HOOKS
+    await hook.run(context)
+
+    async def closed(_path: str, _body: Mapping[str, Any]) -> Mapping[str, Any]:
+        raise RuntimeError("the hub client is closed")
+
+    target.post = closed
+    others: Any = Others(target)
+    await lifecycle._finish_stray_tasks(lifecycle.STRAY_TASKS_S, others, teardown=lifecycle.TEARDOWN_S)
 
 
 def carried(
@@ -506,6 +570,186 @@ def test_a_run_the_restart_cut_off_before_its_job_says_so(scene: dict[str, Devic
     assert rows(scene[DEVICE_B], VMS) == [("deleted", "run_ended")]
 
 
+def test_the_attempts_end_before_the_hub_client_closes() -> None:
+    """The hooks run in the order of the areas, and the one of `sync` closes the client the last sign needs."""
+    names = [hook.name for hook in registry.shutdown_hooks()]
+    assert names.index("placed-runs") < names.index("outbox-flush")
+
+
+def test_a_daemon_without_a_target_stops_and_a_stopped_target_follows_nothing(scene: dict[str, Device]) -> None:
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+
+    async def main() -> None:
+        await shutdown.leave(SimpleNamespace())
+        async with stores(scene):
+            target = carrier(scene, hub)
+            await stop(target)
+            target.follow([{"placement_id": OP, "state": "placed"}])
+            assert (target.tasks, target.resumed, target.taking) == ({}, None, None)
+
+    asyncio.run(main())
+
+
+def test_a_target_that_stops_renews_the_lease_of_the_run_it_leaves(scene: dict[str, Device]) -> None:
+    """Red before: the hub client was closed before the attempts were told to stop."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+    events: list[str] = []
+
+    def prepare(target: Target) -> None:
+        target.report_seconds = 3600.0
+        post = target.post
+
+        async def noted(path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+            answer = await post(path, body)
+            events.append(str(body["event"]))
+            return answer
+
+        target.post = noted
+
+    async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
+        await follows(scene)
+        await stop(first)
+        assert events == ["accepted", "started", "alive"]
+        await judged(following())
+        await ends(scene)
+        return await run
+
+    assert carried(scene, hub, then, prepare=prepare)["state"] == "passed"
+
+
+@pytest.mark.parametrize("at", ["tail", "deletion"])
+def test_a_run_whose_settling_the_stop_cuts_off_is_settled_by_the_next_runner(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, at: str
+) -> None:
+    """Red before: its VM and its record went, and the finished run ended `vm_lost`."""
+    monkeypatch.setattr(placed_target, "STOP_S", 0.05)
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    settling = asyncio.Event()
+
+    async def hangs(*_args: Any, **_kwargs: Any) -> Any:
+        settling.set()
+        await asyncio.Event().wait()
+
+    def prepare(target: Target) -> None:
+        if at == "tail":
+            target.runs._collect = hangs
+        else:
+            target.runs.workvms.delete = hangs
+
+    async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
+        await settling.wait()
+        await stop(first)
+        second = following()
+        assert len(await second.runs.keep.placed()) == 1
+        if at == "deletion":  # the VM went after all, so only what was kept can answer
+            scene[DEVICE_B].world.instances.clear()
+        await judged(second)
+        result = await run
+        await until(lambda: all(task.done() for task in second.tasks.values()))
+        assert await second.runs.keep.placed() == []
+        return result
+
+    result = carried(scene, hub, then, prepare=prepare)
+    assert (result["state"], result["exit_code"], result["tail"]) == ("passed", 0, PYTEST_PASS.decode())
+    assert len(scene[DEVICE_B].world.started) == 1
+    assert rows(scene[DEVICE_B], VMS)[0][0] == "deleted"
+
+
+def test_a_run_whose_record_was_kept_but_whose_job_never_began_says_so(scene: dict[str, Device]) -> None:
+    """Red before: the next runner asked for a job the VM does not know, and the run ended `vm_lost`."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    kept = asyncio.Event()
+
+    def prepare(target: Target) -> None:
+        begin = target.runs._begin
+
+        async def hangs(*args: Any) -> None:
+            await begin(*args)
+            kept.set()
+            await asyncio.Event().wait()
+
+        target.runs._begin = hangs
+
+    async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
+        await kept.wait()
+        await stop(first)
+        await judged(following())
+        return await run
+
+    result = carried(scene, hub, then, prepare=prepare)
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "start_failed", CUT_OFF)
+    assert scene[DEVICE_B].world.started == []
+    assert rows(scene[DEVICE_B], VMS) == [("deleted", "run_ended")]
+
+
+def test_a_run_whose_vm_is_silent_after_the_restart_still_tells_its_last_lines(scene: dict[str, Device]) -> None:
+    """Red before: the mirror went with the runner before, and the run ended without any output."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+    world = scene[DEVICE_B].world
+
+    async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
+        await until(lambda: sum(command == "wait" for _vm, command in world.shell_calls) > 2)
+        await stop(first)
+        world.helper_fail["wait"] = ShellResult(255, b"", False)
+        second = following()
+        clock = count(0.0, 60.0)
+        second.runs.clock = lambda: next(clock)
+        await judged(second)
+        return await run
+
+    result = carried(scene, hub, then)
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "vm_lost", "collected 3 items\n")
+
+
+@pytest.mark.parametrize("case", ["fails", "stops"])
+def test_a_run_taken_up_that_nobody_follows_yet_leaves_no_vm_or_the_whole_run(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Without a scratch directory the run cannot go on here, so its VM goes; a runner that stops at that moment leaves
+    it to the next one. Red before: the VM stayed without a record in the first case, and went in the second."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+
+    async def then(
+        first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]
+    ) -> dict[str, Any] | None:
+        await follows(scene)
+        await stop(first)
+        second = following()
+        reached = asyncio.Event()
+
+        @contextlib.asynccontextmanager
+        async def scratch(*_args: Any) -> AsyncIterator[Any]:
+            reached.set()
+            if case == "fails":
+                raise OSError("full")
+            await asyncio.Event().wait()
+            yield
+
+        with monkeypatch.context() as patched:
+            patched.setattr(bulkio, "scratch_dir", scratch)
+            await judged(second)
+            await asyncio.wait_for(reached.wait(), 20)
+            if case == "stops":
+                await stop(second)
+            else:
+                await until(lambda: rows(scene[DEVICE_B], VMS) == [("deleted", "run_ended")])
+                await until(lambda: all(task.done() for task in second.tasks.values()))
+        assert len(await second.runs.keep.placed()) == int(case == "stops")
+        if case == "fails":
+            return None
+        await judged(following())
+        await ends(scene)
+        return await run
+
+    result = carried(scene, hub, then)
+    if case == "stops":
+        assert (result["state"], result["tail"]) == ("passed", PYTEST_PASS.decode())
+    assert len(scene[DEVICE_B].world.started) == 1
+
+
 @pytest.mark.parametrize("case", ["vm", "record", "withdrawn"])
 def test_a_placed_run_its_device_cannot_go_on_with_leaves_nothing_there(scene: dict[str, Device], case: str) -> None:
     hub = FakeHub(choose=lambda refused: DEVICE_B)
@@ -567,6 +811,15 @@ def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_r
         else:
             begun = {key: value for key, value in here.begun.items() if key != "job_started_at"}
             runs.placed_here[placement] = dataclasses.replace(here, begun=begun)
+        looked = runs.workvms.volume_away
+
+        async def away() -> bool:
+            return True
+
+        runs.workvms.volume_away = away
+        await runs.files_pass()  # the deletion would count as done while the VM's disk stays
+        assert rows(scene[DEVICE_B], VMS) == [("running", None)]
+        runs.workvms.volume_away = looked
         await runs.files_pass()
         assert (runs.placed_here, await runs.keep.placed()) == ({}, [])
 

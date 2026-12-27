@@ -1699,6 +1699,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   Its kept workspace is checked against that record as well: when it no longer matches, an attempt whose workspace still has to be sent fails retryable and the next one exports it anew, while a run that already has it goes on.
   One that is given up after the restart has its attempt cancelled at the hub and its ticket closed.
   The device that carries a placed run keeps its order, VM and job as `<task>.<attempt>.placed` before the job starts: when its runner restarts, the next process follows the job from there and reports its result ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md) point 9).
+  The shutdown hook `placed-runs` leaves the attempts before the hub client closes and waits at most 3 seconds for one that is being settled; the record also holds the end of the output and, before the VM goes, the end of the run, so the next process settles one that was cut off.
   A kept attempt nobody takes up has its VM deleted (`restart`) once its job's time and the time a lost attempt is waited for are over.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
   The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).

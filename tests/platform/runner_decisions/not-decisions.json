@@ -421,7 +421,8 @@
       "SHELL_SECONDS": "transport"
     },
     "agent_runner.runplace.target": {
-      "LAST_SIGN_S": "transport"
+      "LAST_SIGN_S": "transport",
+      "STOP_S": "transport"
     },
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"

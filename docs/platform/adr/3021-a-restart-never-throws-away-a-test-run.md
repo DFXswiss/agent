@@ -45,6 +45,7 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    `<runner home>/run-files` holds, per operation and sealed with the task's key, the workspace with its digest, the note of the run that began, the end of its output, and the result or the lost output.
    The workspace is kept with the result files of earlier runs in it ([ADR-2488](2488-a-test-run-hands-over-result-files.md)), whose archives may go meanwhile; one that is gone or whose digest is not the kept one is exported anew, and the result says so when that is another state.
    Where the kept digest is gone, the record of the operation's first run names it.
+   Whether the result says so follows from the state the answering run itself ran on, not from what is kept at the end.
    The end of the output is kept every 30 seconds and when the runner stops, so a lost run whose VM cannot be asked any more still tells its last lines.
    They go with the end of the operation, never before the runner has judged the runs of the process before it.
 6. **A subagent's start and instruction are repeated.**
@@ -63,7 +64,10 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    That device keeps the order, the VM and the job of a run it carries, sealed as in point 5 and named by the attempt, right before the job starts.
    A runner that stops leaves the VM and the job and renews the attempt's lease once more; the next one follows the job from there and seals its result as if nothing had happened.
    The hub needs no word of it: the attempt runs for it all the time, and a lease of 90 seconds covers a restart.
-   A run whose command had ended is settled before the runner stops, and one cut off before its command began ends `error` (`start_failed`) with a sentence that names the restart.
+   A stopping runner leaves these runs in a shutdown hook, before its hub client closes, and settles there one whose command had ended.
+   A run whose settling takes longer than the hook waits (3 seconds) is settled by the next runner: from the job while its VM is there, and from the end of the run, which is kept before that VM goes.
+   A run cut off before its command began ends `error` (`start_failed`) with a sentence that names the restart, also when the job was noted but never began.
+   The end of its output is kept with the record as in point 5, for a VM that does not answer after the restart.
 
 ## Rejected
 
@@ -74,5 +78,6 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 
 - The first rollout of this release still ends the runs on each device, because the old process ends them when it stops; the new one starts them again.
 - A placed run whose VM does not outlive the restart of its device, or whose device stays away longer than the lease, still ends `vm_lost` once it has started: the hub gives its one authorization to a run once (ADR-1776 section 3).
+- A placed run settled by the next runner from its kept end has no result files; the session's device says so.
 - The start of a child placed here for a parent on another device still fails `device_shutdown` when it is cut off.
 - A device that fails or is reinstalled loses its runs as before ([ADR-087](087-device-failure.md) section 3.3).

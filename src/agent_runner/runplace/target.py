@@ -40,8 +40,12 @@ After a restart of this daemon a command that runs goes on (ADR-3021): it needs 
 its record is kept (`TestRuns._begin`, `runkeep.PLACED`); a daemon that stops then leaves job and VM (`_attend`) and
 renews the lease once more; the next one spares the VM (`TestRuns._placed_go_on`) and follows the job to its result
 with the time limit and the lifetime fixed at its start (`_take_up`, `_carry_on`). The hub notices nothing: the attempt
-is `running` for it all the time, and one it ended meanwhile is stopped like every other. A run that was cut off after
-the hub's `go` but before its job ends `error` (`start_failed`, `CUT_OFF`). Without a record, or once the VM is gone,
+is `running` for it all the time, and one it ended meanwhile is stopped like every other. A daemon that stops ends its
+attempts itself, while its hub client still works (`stop`, `agent_runner.runplace.shutdown`), and brings a run whose
+job had ended to its sealed result within `STOP_S`. One that takes longer is cut off and goes on in the next daemon as
+well: before its end was kept with the VM and its job, afterwards (`TestRuns._keep_end`) from that end. A run that was
+cut off after the hub's `go` but before its job ends `error` (`start_failed`, `CUT_OFF`), also when the next daemon
+finds that the job it was to follow never began. Without a record, or once the VM is gone before the end was kept,
 an attempt the hub still lists `running` is not taken up (`follow`; the hub does not renew the lease of a running
 attempt on a repeated `accepted` either), so the hub's lease ends it `lost`. A started run is never started again; a
 kept result is reported `ended` again and offered until taken (`resume`), so a lost answer or acknowledgement
@@ -86,6 +90,10 @@ UNTIL_ANSWERED = frozenset({"accepted", "started"})
 FEATURE = "run.placed"
 LAST_SIGN_S = 2.0
 """How long a daemon that stops tries to renew the lease of a run it leaves to the next one (one try)."""
+STOP_S = 3.0
+"""How long a daemon that stops waits for its attempts (`Target.stop`): the lease's last renewal and the end of a run
+whose job had ended. The rest of the shutdown hooks' time (`lifecycle.SUPERVISOR_STOP_S`, `supervisor.HOOK_SHARE`)
+stays for the outbox."""
 CUT_OFF = (
     "The device this test run was placed on restarted its runner while it set the run up, so there is no result of the"
     " command: request this run again."
@@ -137,9 +145,21 @@ class Target:
     taking: asyncio.Future[None] | None = None
     """The one task that takes up the runs of the daemon before this one (`_take_up`)."""
     left: set[str] = field(default_factory=set)
-    """The attempts whose job goes on for the next daemon: this one stops and touches neither VM nor record."""
+    """The attempts this daemon stopped with a record of their job: their VM is the next daemon's."""
+    stopped: bool = False
+    """The daemon stops (`stop`): no attempt is taken up any more."""
 
     # -- the reconcile pass --------------------------------------------------------------------------------------
+
+    async def stop(self) -> None:
+        """The daemon stops (module docstring): leave every attempt to the next one, or bring it to its result, within
+        `STOP_S`. What is not done by then ends with the daemon's other tasks (`lifecycle`)."""
+        self.stopped = True
+        going = {task for task in (*self.tasks.values(), self.taking, self.resumed) if task and not task.done()}
+        for task in going:
+            task.cancel()
+        if going and (late := (await asyncio.wait(going, timeout=STOP_S))[1]):
+            self.log(f"runner.runplace stop_cut attempts={len(late)}")
 
     def follow(self, orders: Sequence[Mapping[str, Any]]) -> None:
         """Start a task for every attempt the hub newly lists, stop every one it no longer lists; the first pass of the
@@ -148,7 +168,9 @@ class Target:
         again, and the hub's lease ends it `lost` (module docstring, step 3). An attempt this daemon carried to its end
         is never carried again while the hub still lists it (`carried`): a carry that failed after the hub's `go`, or a
         setup the lifetime cut after the start already counted, is left to the hub's lease, never taken up again with a
-        new VM."""
+        new VM. A daemon that stops follows nothing any more."""
+        if self.stopped:
+            return
         if self.resumed is None:
             self.resumed = asyncio.ensure_future(self.resume())
         if self.taking is None:
@@ -173,13 +195,18 @@ class Target:
     async def _take_up(self, resumed: asyncio.Future[None]) -> None:
         """Carry on the runs whose job outlived the restart (`TestRuns.placed_here`), once the runs of the daemon before
         this one were judged and its kept results are known. One the hub does not list any more is stopped by the next
-        `follow`."""
+        `follow`; of one whose sealed result is kept only the record is left, which goes."""
         await self.runs.settled.wait()
         await asyncio.wait({resumed})
-        for placement, here in self.runs.placed_here.items():
-            work = self._guarded(placement, here.task_id, self._carry_on(placement, here))
-            self.tasks[placement] = asyncio.ensure_future(work)
+        found = dict(self.runs.placed_here)
         self.runs.placed_here.clear()
+        for placement, here in found.items():
+            if placement not in self.kept:
+                work = self._guarded(placement, here.task_id, self._carry_on(placement, here))
+                self.tasks[placement] = asyncio.ensure_future(work)
+        for placement, here in found.items():
+            if placement in self.kept:
+                await self._forget(here.task_id, placement)
 
     # -- one attempt ---------------------------------------------------------------------------------------------
 
@@ -231,15 +258,19 @@ class Target:
         await self._guarded(str(order["placement_id"]), str(order["task_id"]), self._carry(order))
 
     async def _guarded(self, placement: str, task_id: str, work: Awaitable[None]) -> None:
-        """`work` of an attempt: its failure is logged, and its record goes unless the next daemon needs it."""
+        """`work` of an attempt: its failure is logged and its record goes, but not when the daemon stops: a record that
+        is still there is the next one's."""
         try:
             await work
         except Exception as error:
             self.log(f"runner.runplace target_failed placement_id={placement} error={type(error).__name__}")
         finally:
             self.stops.pop(placement, None)
-            if placement not in self.left and self.runs.keep is not None:
-                await self.runs.keep.forget(task_id, placement)
+        await self._forget(task_id, placement)
+
+    async def _forget(self, task_id: str, placement: str) -> None:
+        if self.runs.keep is not None:
+            await self.runs.keep.forget(task_id, placement)
 
     async def _carry(self, order: Mapping[str, Any]) -> None:
         placement = str(order["placement_id"])
@@ -320,7 +351,7 @@ class Target:
                 alive = asyncio.ensure_future(self._alive(placement, at_once=True))
                 try:
                     attended = True
-                    work = runs._rest(vm, run, active, taken)
+                    work = self._rest(vm, run, active, taken)
                     kept = await self._attend(vm, order, run, active, taken.outcome, life=taken.life, work=work)
                 finally:
                     await _stop(alive)
@@ -332,6 +363,15 @@ class Target:
             if not attended and placement not in self.left:
                 await runs.workvms.delete(vm, reason="run_ended")
         await self._hand_on(placement, kept)
+
+    async def _rest(self, vm: Any, run: Any, active: Any, taken: Any) -> None:
+        """The rest of a job taken up. One the VM does not know and that never gave an answer or output was cut off
+        between its record and its start (`TestRuns._execute_job`): the command never began."""
+        await self.runs._rest(vm, run, active, taken)
+        outcome = taken.outcome
+        unknown = outcome.reason == "vm_lost" and not outcome.silent
+        if unknown and outcome.duration_ms == 0 and outcome.saved is None and outcome.ended is None:
+            _cut_off(outcome)
 
     async def _hand_on(self, placement: str, kept: Kept | None) -> None:
         """Report the end of the run and offer its result (module docstring, step 5); None: none could be sealed."""
@@ -575,7 +615,27 @@ class Target:
         setup and job by `work_until` and finalizes within its window, as the session's own device does
         (`TestRuns._run`): the deadline counts from the VM's allocation here, so the transfer of the workspace counts as
         setup. A daemon that stops while the job goes on leaves it to the next one (module docstring); one that stops
-        later or earlier settles the run first, so the next one only offers its result."""
+        later or earlier settles the run first, so the next one only offers its result, and leaves it as well when that
+        is cut off."""
+        try:
+            return await self._to_result(vm, order, run, active, outcome, life=life, work=work)
+        except asyncio.CancelledError:
+            if run.begun is not None:
+                self.left.add(str(order["placement_id"]))
+            raise
+
+    async def _to_result(
+        self,
+        vm: Any,
+        order: Mapping[str, Any],
+        run: Any,
+        active: Any,
+        outcome: Any,
+        *,
+        life: lifetime.Lifetime | None,
+        work: Awaitable[None],
+    ) -> Kept | None:
+        """`_attend` up to the kept result."""
         from agent_runner.workvm.testrun import _to_end  # noqa: PLC0415
 
         placement = str(order["placement_id"])
@@ -592,13 +652,11 @@ class Target:
                         outcome.unanswered = True  # the guest may be stuck: its timeline is not asked for
         except asyncio.CancelledError:
             if outcome.state is None and run.begun is not None:
-                self.left.add(placement)
                 self.log(f"runner.runplace left_running placement_id={placement} workvm_id={vm.id}")
-                await _to_end(self._last_sign(placement))
+                await _to_end(asyncio.gather(self._last_sign(placement), self.runs._last_checkpoint(run, outcome)))
                 raise
             if outcome.state is None and outcome.job_id is None:
-                outcome.end("error", reason="start_failed")
-                outcome.note = CUT_OFF
+                _cut_off(outcome)
             await _to_end(self._settle(vm, order, run, outcome, life))
             raise
         except BaseException:
@@ -616,13 +674,16 @@ class Target:
     async def _settle(
         self, vm: Any, order: Mapping[str, Any], run: Any, outcome: Any, life: lifetime.Lifetime | None
     ) -> Kept | None:
-        """The run's result, its VM gone (`TestRuns.conclude`), sealed and kept with its files."""
+        """The run's result, its VM gone (`TestRuns.conclude`), sealed and kept with its files; then its record goes."""
         result = dict(await self.runs.conclude(vm, run, outcome, life))
         result.pop("run_id", None)
         self.log(f"runner.runplace ran placement_id={order['placement_id']} state={result['state']}")
         if run.files.ask is not None:
             await self._seal_files(order, run.files.archive, result)
-        return await self._sealed(order, result)
+        kept = await self._sealed(order, result)
+        if kept is not None:
+            await self._forget(str(order["task_id"]), str(order["placement_id"]))
+        return kept
 
     async def _sealed(self, order: Mapping[str, Any], result: Mapping[str, Any]) -> Kept | None:
         """Seal the result to the source and keep it; None when the source's keys cannot be verified."""
@@ -806,6 +867,12 @@ async def _watch(stops: dict[str, str], placement: str, active: Any, pause: floa
             active.cancel = "cancelled"
             return
         await asyncio.sleep(pause)
+
+
+def _cut_off(outcome: Any) -> None:
+    """The run ends unstarted: a restart of this device came before its command (`CUT_OFF`)."""
+    outcome.end("error", reason="start_failed")
+    outcome.note, outcome.job_id = CUT_OFF, None
 
 
 async def _stop(task: asyncio.Task[None]) -> None:

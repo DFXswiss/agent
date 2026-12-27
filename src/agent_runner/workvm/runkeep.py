@@ -8,7 +8,8 @@ files in `<runner home>/run-files` (`resultfiles.directory`), one of each kind p
   (`files_from`) - a hard link to the run's scratch file, no second copy. A run the platform starts again tests exactly
   that state, not what the session changed since;
 - `snapshot`: the digest of that workspace, against which it is checked before it is used again, and the `files_from` of
-  the result; written before the workspace. It also says whether that is another state than the requested one (`anew`);
+  the result; written before the workspace. It also names the digest of the requested state (`requested`, None when it
+  was never known) and says whether the kept workspace is another one (`anew`);
 - `begun`: what the next runner needs to go on with the run whose job is about to start (`testrun.TestRuns._begin`): the
   job in its VM with its start and time limit, the VM's lifetime as it was fixed, the hash of the duplicate key and the
   result files the run names and got; of a placed run the ticket at the hub instead of the job;
@@ -21,8 +22,9 @@ files in `<runner home>/run-files` (`resultfiles.directory`), one of each kind p
 
 One more is named by an attempt instead of an operation, since its operation is another device's:
 
-- `placed`: the `begun` of an attempt the hub placed on this device (`agent_runner.runplace.target`), with its order and
-  its VM. It goes with the end of the run (`Folder.forget`).
+- `placed`: the `begun` of an attempt the hub placed on this device (`agent_runner.runplace.target`), with its order,
+  its VM, the end of its output (`saved`, as `tail`) and, before that VM goes, the end of its run (`ended`). It goes
+  once the sealed result is in the store (`Folder.forget`).
 
 Every file is sealed with the task's key and named by the task, so the task's wipe removes it and no copy opens
 afterwards (`taskwipe`, `sealfile`); the hub gets none. A file of an operation goes once that is not `executing` any

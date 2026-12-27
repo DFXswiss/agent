@@ -921,7 +921,62 @@ def test_a_lost_run_that_is_the_answer_says_that_it_ran_on_another_state(world: 
     assert result["tail"].endswith(PYTEST_FAIL.decode())
 
 
+ASKED, OTHER_STATE = "a" * 64, "b" * 64
+
+
+@pytest.mark.parametrize(
+    ("own", "snapshot", "anew"),
+    [
+        (2, {"digest": OTHER_STATE, "anew": True, "requested": ASKED}, True),
+        (1, {"digest": OTHER_STATE, "anew": True, "requested": ASKED}, False),
+        (2, None, True),  # its record was never written, or went
+        (1, None, False),
+        (1, {"digest": ASKED, "anew": True, "requested": None}, True),  # nobody knows the requested state
+        (0, {"digest": OTHER_STATE, "anew": True, "requested": ASKED}, True),  # it joined another operation's run
+        (0, None, False),
+    ],
+)
+def test_the_answer_says_on_which_state_its_own_run_ran(
+    world: World, own: int,snapshot: dict[str, Any] | None, anew: bool
+) -> None:
+    """Red before: only the record of the kept workspace spoke, so a result on another state said nothing once that
+    record was gone or had never been written."""
+
+    async def body(vms: WorkVms) -> bool:
+        _, runs = runner(world, vms.deps.db)
+        assert runs.keep is not None
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            for number, digest in enumerate((ASKED, OTHER_STATE), 1):
+                conn.execute(
+                    "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, kind,"
+                    " command, cwd, cpus, timeout_seconds, digest, state, started_at) VALUES (%s, %s, %s, %s, %s, %s,"
+                    " 'unit', 'pytest', '/workspace', 4, 60, %s, 'error', %s)",
+                    (f"tr-{number:012}", OP,SESSION, TASK, WG, WG, digest, START + timedelta(seconds=number)),
+                )
+        if snapshot is not None:
+            await runs.keep.put(runkeep.SNAPSHOT, TASK, OP, snapshot)
+        return await runs._ran_anew(again(), {"run_id": f"tr-{own:012}"})
+
+    assert world.run(body) == anew
+
+
 # -- a disk that keeps nothing -----------------------------------------------------------------------------------------
+
+
+def test_a_folder_that_cannot_be_listed_holds_no_run_of_the_device(world: World) -> None:
+    """Red before: the look for the attempts of other devices raised, and no run of this one was judged."""
+
+    async def body(vms: WorkVms) -> int | None:
+        await started(world, vms)
+        _, runs = runner(world, vms.deps.db)
+        blocked = world.tmp / "file"
+        blocked.write_bytes(b"")
+        runs.keep = runkeep.Folder(directory=blocked, log=world.logs.append)
+        return await runs.reconcile()
+
+    assert world.run(body) == 1
+    assert [row["result"]["reason"] for row in run_rows(world)] == ["restart"]
+    assert any("keep_failed kind=placed" in line for line in world.logs)
 
 
 def test_a_folder_that_cannot_be_used_is_logged_and_never_an_error(world: World) -> None:
