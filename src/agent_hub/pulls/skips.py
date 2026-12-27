@@ -117,15 +117,17 @@ def _indent(line: bytes) -> int:
 
 
 def _guarded(text: bytes, start: int) -> bool:
-    """Whether the statement at `start` stands in a branch of a condition: the nearest line above it that is indented
-    less opens one."""
+    """Whether the statement at `start` stands in a branch of a condition, at any depth: one of the lines above it that
+    enclose it by their indent opens one."""
     end = text.find(b"\n", start)
     own = _indent(text[start : len(text) if end < 0 else end])
     while own and start > 0:
         begin = text.rfind(b"\n", 0, start - 1) + 1
         line = text[begin : start - 1]
         if line.strip() and _indent(line) < own:
-            return _GUARD.match(line) is not None
+            if _GUARD.match(line) is not None:
+                return True
+            own = _indent(line)
         start = begin
     return False
 

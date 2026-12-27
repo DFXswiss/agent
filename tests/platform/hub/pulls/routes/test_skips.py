@@ -112,6 +112,7 @@ def test_a_python_condition_and_a_skip_at_run_time_count_not(text: str) -> None:
 
 def test_a_marker_in_a_branch_of_a_condition_counts_not() -> None:
     assert found("if (!ready) {\n\n  // why\n  it.skip('a', () => {});\n} else {\n  it.skip('b', () => {});\n}") == []
+    assert found("if (ready) {\n  describe('group', () => {\n    it.skip('a', () => {});\n  });\n}") == []
     assert found("describe('group', () => {\n  if (x) y();\n  it.skip('a', () => {});\n});") == [(3, SKIP)]
     assert found("  it.skip('a', () => {});\n") == [(1, SKIP)]  # nothing stands above it
 
