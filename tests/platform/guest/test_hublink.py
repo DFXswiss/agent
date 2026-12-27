@@ -4,10 +4,10 @@ control process signs in at the hub with a key of its own and reports the VM's h
 - The sign-in and every report are signed over exactly the texts the hub checks (`agent_hub.guestlink.store`), and
   their bodies are bodies the hub's models take.
 - A sign-in is sent again after `429` only within its deadline; a failed sign-in keeps the link the guest holds.
-- `401 key_revoked` drops the link only while it is the one reported for; reports are numbered and carry whether the
-  VM is healthy.
-- A code that ended is refused; the HTTP call reads the status, the error and `Retry-After`, and a failure of the
-  network is status 0.
+- `401 key_revoked`, `401 key_unknown` and `404` (the hub's switch off) drop the link only while it is the one reported
+  for, and the reports for it end; reports are numbered and carry whether the VM is healthy.
+- A code that ended is refused; the HTTP call reads the status, the error and `Retry-After`, a failure of the network is
+  status 0, and so is a call that has not answered within its time limit as a whole.
 - The control socket's `POST /v1/hub-link` answers `{}` at once, keeps one link per control process, refuses a code
   that ended and a body outside its contract with `400`, and the link stops with the control process.
 """
@@ -130,6 +130,20 @@ def test_key_revoked_drops_the_link_and_ends_the_reports_for_it() -> None:
     assert link.report() == 401
     assert link.link is None
     assert link.report() is None  # no link: nothing is sent
+    assert len(hub.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "withdrawn",
+    [Answer(401, {"error": "key_unknown"}), Answer(404, {"error": "not_found"}), Answer(404, None)],
+)
+def test_a_withdrawn_link_is_forgotten_and_its_reports_end(withdrawn: Answer) -> None:
+    """The hub names the link no more (it does not know it, or its switch is off and the route is gone): the guest
+    drops it and sends nothing more for it (to-do 01a2b4f1, deactivation and rollback with existing guests)."""
+    hub = Hub(OK, withdrawn)
+    link = _enrolled(hub)
+    assert link.report() == withdrawn.status
+    assert (link.link, link.report()) == (None, None)
     assert len(hub.calls) == 2
 
 
@@ -260,6 +274,24 @@ def test_the_http_call_reads_status_error_and_retry_after(server: str) -> None:
 
 def test_a_failure_of_the_network_is_status_0() -> None:
     assert hublink.http_post("http://127.0.0.1:9/v1/guest/health", {}) == Answer(0, None)
+
+
+def test_the_time_limit_of_a_call_is_elapsed_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call whose socket steps each stay within the limit but that has not answered by the limit as a whole is status
+    0 at the limit; its answer, coming later, is dropped."""
+    release = threading.Event()
+
+    def slow(url: str, body: dict[str, Any], timeout: float) -> Answer:
+        release.wait(5)  # e.g. a hub that sends one byte per second
+        return Answer(200, {"report_s": 30})
+
+    monkeypatch.setattr(hublink, "_post", slow)
+    started = time.monotonic()
+    answer = hublink.http_post("http://127.0.0.1:9/v1/guest/health", {}, 0.2)
+    took = time.monotonic() - started
+    release.set()
+    assert answer == Answer(0, None)
+    assert 0.2 <= took < 1.5
 
 
 # --- the route of the control socket ---------------------------------------------------------------------------------

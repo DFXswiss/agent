@@ -929,3 +929,56 @@ def test_no_code_is_asked_or_handed_once_the_hub_withdrew_the_links(before: bool
     assert guest.handed == []
     assert hub.posts() == ([] if before else [{"vm_kind": "session", "vm_id": VM_A}])
     assert logs == ([] if before else [("vm.guest_link_unhanded", {"vm_id": VM_A, "cause": "withdrawn"})])
+
+
+# -- a stopped VM's code is dropped at once, also in a pass without a running VM (Review 2 of #2885 at e06400ac) ----
+
+
+def test_a_stopped_vms_queued_code_is_dropped_and_its_asked_code_cancelled_at_once() -> None:
+    """`prune` drops the queued code of a VM that stopped and cancels the one asked for a VM that stopped, without
+    waiting for a read of the hub; a VM that still runs keeps its place."""
+    hub = Hub()
+    logs: Logs = []
+
+    async def main() -> tuple[list[str], bool, list[str], str | None]:
+        links = unit_links(hub, logs)
+        links.request = blocking(hub, asyncio.Event())
+        links.want(VM_A, opener)
+        links.want(VM_B, opener)
+        for _ in range(3):
+            await asyncio.sleep(0)  # VM_A is asked, VM_B waits
+        worker = links.worker
+        links.prune({VM_B})  # VM_A stopped: its ask is cancelled, VM_B keeps its place
+        kept = list(links.queue)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        links.prune(set())  # VM_B stopped as well: queued or asked, it is dropped
+        await settled(links)
+        return kept, worker is not None and worker.cancelled(), list(links.queue), links.current
+
+    assert asyncio.run(main()) == ([VM_B], True, [], None)
+    assert hub.posts()[0] == {"vm_kind": "session", "vm_id": VM_A}
+
+
+def test_a_pass_without_a_running_vm_drops_the_code_of_a_vm_that_stopped(harness: Harness) -> None:
+    """The pass that finds no VM running ends at once and cancels its read; the code queued and the code asked for
+    VMs that stopped are dropped all the same."""
+    hub = Hub()
+    logs: Logs = []
+
+    async def body(manager: VmManager) -> Any:
+        links_of(manager, hub, logs, holds=True)
+        links = manager.env.guest_links
+        assert links is not None
+        links.request = blocking(hub, asyncio.Event())
+        links.want(VM_A, opener)
+        links.want(VM_B, opener)
+        for _ in range(3):
+            await asyncio.sleep(0)  # VM_A is asked, VM_B waits
+        worker = links.worker
+        await manager.health_pass()
+        await settled(links)
+        return list(links.queue), worker is not None and worker.cancelled(), links.current
+
+    assert harness.run(body) == ([], True, None)
+    assert hub.posts() == [{"vm_kind": "session", "vm_id": VM_A}]

@@ -2198,11 +2198,13 @@ class VmManager:
         answered and that the hub names no enrolled link of is queued for a code (`SessionLinks.want`), which work of
         its own asks and hands over: the pass never waits for the hub's codes (Review 2 of #2885 at fff51d75). A read
         that fails spares no VM; a cancelled pass cancels the read. The ends of VMs deleted before the device state was
-        known are sent first (`SessionLinks.flush_ends`)."""
+        known are sent first (`SessionLinks.flush_ends`), and what concerns VMs that stopped is forgotten at once, also
+        in a pass without a running VM (`SessionLinks.prune`)."""
         rows = await records.live(self.env.db, "running")
         links = self.env.guest_links
         if links is not None:
             links.flush_ends()
+            links.prune({row.id for row in rows})
         read = None if links is None else asyncio.ensure_future(links.read({row.id for row in rows}))
         try:
             healthy = await asyncio.gather(*(self._probe(row, read) for row in rows))

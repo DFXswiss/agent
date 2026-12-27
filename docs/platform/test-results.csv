@@ -3,7 +3,7 @@ doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
-guest/basics,2026-12-27T02:16:54Z,103.276,4,fail,2027-01-10T00:00:00Z
+guest/basics,2026-12-27T04:48:45Z,104.997,4,fail,2027-01-10T00:00:00Z
 
 guest/gateway and capture,2026-12-26T18:32:34Z,60.019,4,pass,
 
@@ -287,7 +287,7 @@ repository/basics,2026-12-27T03:11:20Z,69.633,4,fail,2027-01-10T00:00:00Z
 
 repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
 
-repository/contracts,2026-12-27T03:15:08Z,52.075,4,fail,2027-01-10T00:00:00Z
+repository/contracts,2026-12-27T04:50:16Z,87.910,4,fail,2027-01-10T00:00:00Z
 
 repository/harness evals,2026-12-27T02:33:13Z,72.242,4,pass,
 
@@ -365,7 +365,7 @@ runner/telegram,2026-12-26T23:56:04Z,141.663,2,pass,
 
 runner/terminal and vnc,2026-12-27T01:48:24Z,6.244,4,pass,
 
-runner/vm,2026-12-27T02:15:53Z,82.150,4,pass,
+runner/vm,2026-12-27T04:47:40Z,91.589,4,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 

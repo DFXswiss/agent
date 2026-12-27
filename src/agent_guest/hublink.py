@@ -16,13 +16,16 @@ The runner hands the control process the single-use code of the VM's link once (
 2. **Reports.** From the first installed link on, every ``report_s`` seconds (the hub's figure) it reports the VM's
    health signed with the key (``POST /v1/guest/health``): ``helper_ok`` while the VM is not broken and assigned (a
    session VM has no job helper; its control process answers for it with the runner's own check), ``jobs_running``
-   0, its uptime, numbered by ``seq``. A report the hub answers ``401 key_revoked`` drops the link while it is still
-   the one reported for, so the VM keeps no ended link; the runner then hands a new code.
+   0, its uptime, numbered by ``seq``. A report by whose answer the hub names the link no more - ``401 key_revoked``
+   (it ended), ``401 key_unknown`` (the hub does not know it) or ``404`` (the switch is off, its routes are gone) -
+   drops the link while it is still the one reported for: the VM keeps no withdrawn link and reports no more until a
+   new code signs in, which the runner hands while the hub asks for links.
 
 The key and the code never leave this process: no file, journal record, log line or socket holds them, and a restart of
 the process or of the VM draws a new key, whose link the runner asks for again (the hub names the old one silent). No
-content of the VM goes to the hub, only the figures of the report (rule E-67). Every call has a time limit
-(``CALL_TIMEOUT_S``) and goes to the hub's origin the runner named without a proxy of the environment.
+content of the VM goes to the hub, only the figures of the report (rule E-67). Every call has a time limit of elapsed
+time (``CALL_TIMEOUT_S``, ``http_post``) and goes to the hub's origin the runner named without a proxy of the
+environment.
 """
 
 from __future__ import annotations
@@ -55,6 +58,12 @@ REPORT_FORM = 30
 """The one `report_s` the contracts allow in the hub's answers (`guest-enroll.response.json`,
 `guest-health.response.json`: `const`); an answer naming another installs nothing and changes nothing."""
 ENROLL_FIELDS = frozenset({"link", "report_s"})
+LINK_WITHDRAWN = frozenset({"key_revoked", "key_unknown"})
+"""The errors of a `401` to a report by which the hub names the link no more (03-api.md, `POST /v1/guest/health`): it
+ended, or the hub does not know it."""
+ROUTE_OFF = 404
+"""The status of a report while the hub's switch `guest_hub_link` is off (its routes are gone): the hub withdrew the
+links (contracts/changes/ML-06.md, the way back)."""
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.ASCII)
 """`common.json#/$defs/uuid`, the form of the enrollment's `link`."""
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
@@ -103,8 +112,23 @@ def _parsed(raw: bytes) -> dict[str, Any] | None:
 
 
 def http_post(url: str, body: dict[str, Any], timeout: float = CALL_TIMEOUT_S) -> Answer:
-    """One JSON `POST` to the hub within `timeout` seconds, without a proxy of the environment; a failure of the network
-    is status 0."""
+    """One JSON `POST` to the hub within `timeout` seconds of elapsed time, without a proxy of the environment; a
+    failure of the network, and a call that has not answered by then, is status 0.
+
+    The socket's own limit bounds each step of the call (connect, each read), not the whole call, so the call runs in a
+    daemon thread of its own that is waited for at most `timeout` (as `transcribe.run_capped` waits for its threads); a
+    call left behind ends by its socket's limit and its answer is dropped."""
+    answers: list[Answer] = []
+    thread = threading.Thread(
+        target=lambda: answers.append(_post(url, body, timeout)), name="agent-guest-hublink-call", daemon=True
+    )
+    thread.start()
+    thread.join(timeout)
+    return answers[0] if answers else Answer(0, None)
+
+
+def _post(url: str, body: dict[str, Any], timeout: float) -> Answer:
+    """The call of `http_post`, each of its socket's steps bounded by `timeout`."""
     data = json.dumps(body, separators=(",", ":")).encode("ascii")
     request = urllib.request.Request(url, data=data, method="POST", headers={"Content-Type": "application/json"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -278,11 +302,11 @@ class HubLink:
         answer = self.post(f"{kept.hub}/v1/guest/health", body, CALL_TIMEOUT_S)
         if answer.status == 200:
             self._take_period(answer.body)
-        elif answer.status == 401 and answer.error == "key_revoked":
+        elif answer.status == ROUTE_OFF or (answer.status == 401 and answer.error in LINK_WITHDRAWN):
             with self._lock:
                 if self._kept is kept:
                     self._kept = None
-            _log(f"revoked link={kept.link}")
+            _log(f"revoked link={kept.link} status={answer.status} error={answer.error or '-'}")
         return answer.status
 
     def _report_loop(self) -> None:
