@@ -67,7 +67,8 @@ Decision:
    No session or person writes, proposes or applies a ruleset that requires a check and has no bypass for the owner.
 3. Open, for the owner: whether a ruleset with a bypass for the owner is wanted.
    Until the owner decides it, none is written, and nobody applies `runbooks/ci-rules/main.json` either, which has no such bypass; that file stays as the list of what the release into `main` needs.
-4. The hub's own merges into `develop` and of `develop` -> `staging` need green light checks on exactly the merged head, as decision 1 below says.5. Everyone else sees the result before the merge: the light checks run on the head of every feature pull request and on every push to `develop`, and show there as counted results.
+4. The hub's own merges into `develop` and of `develop` -> `staging` need green light checks on exactly the merged head, as decision 1 below says.
+5. Everyone else sees the result before the merge: the light checks run on the head of every feature pull request and on every push to `develop`, and show there as counted results.
    Whoever merges by hand reads them on the head; GitHub does not refuse the merge.
 6. The result of a dispatched run shows on the pull request as the commit statuses `platform-pr-check / check (workflow_dispatch)` and `platform-static / static (workflow_dispatch)`, because GitHub does not count the check runs of a dispatched run ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)).
    Anyone with write access starts the light checks of a branch of this repository by hand, without a review:
