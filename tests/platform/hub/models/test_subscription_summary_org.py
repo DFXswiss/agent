@@ -106,7 +106,7 @@ def test_the_releases_by_name_and_pool_make_the_figure(keys: Keys) -> None:
     assert _figure(summary.org_figure(rows, T0, fable=True)) == _expected((80 * 10 / 100 + 50) / 2, 2)
     # a viewer who sees the same rows - an operator without own records - reads the same headline
     with keys.hub.pool.connection() as connection:
-        inputs = summary.read(connection, UUID(scene.writer.id), Query({}, None), platform, T0)
+        inputs = summary.read(connection, UUID(scene.writer.id), Query(None), platform, T0)
     assert [row.key for row in inputs.rows] == [row.key for row in rows]
     answer = summary.compute(inputs, Query({}, None), T0)
     for name, fable in (("general", False), ("fable", True)):

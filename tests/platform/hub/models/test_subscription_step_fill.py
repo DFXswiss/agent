@@ -682,7 +682,7 @@ def test_a_write_puts_back_the_row_the_check_removed_before_it_took_it(
     figures = steps.stretches
     removed: list[int] = []
 
-    def after_the_step(sample: summary.Sample) -> dict[str, Any]:
+    def after_the_step(sample: summary.RecordSample) -> dict[str, Any]:
         with transaction(keys.hub.pool) as connection:
             removed.append(steps.check_newest(connection, steps.Checked(stage=1))[1])
         return figures(sample)

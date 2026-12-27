@@ -52,7 +52,7 @@ def pages(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
 
 def _params(scene: _Scene, seconds: int = 86_400, step: int = 300) -> dict[str, str]:
-    return {"names": scene.query["names"], **_window(scene.keys.hub.clock(), seconds, step)}
+    return _window(scene.keys.hub.clock(), seconds, step)
 
 
 def _get(actor: Any, params: dict[str, str]) -> dict[str, Any]:
@@ -64,10 +64,9 @@ def _get(actor: Any, params: dict[str, str]) -> dict[str, Any]:
 
 def _countable(scene: _Scene) -> list[str]:
     keys, now = scene.keys, scene.keys.hub.clock()
-    query = summary.checked(_params(scene), now)
     with keys.hub.pool.connection() as connection:
         platform = platform_state(connection, keys.hub.config.platform_root_key)
-        rows = summary.read(connection, UUID(scene.writer.id), summary.Query(query.names, None), platform, now).rows
+        rows = summary.read(connection, UUID(scene.writer.id), summary.Query(None), platform, now).rows
     return [row.key for row in rows if not summary.unverifiable(row)]
 
 
@@ -140,9 +139,9 @@ def test_the_answer_says_whether_the_backfill_is_done_and_has_no_page_without_a_
     assert turns == [False] + [True] * (len(turns) - 1)
     assert len(turns) > 1
     assert _get(scene.writer, params)["history_page"] == _whole(total)
-    assert "history_page" not in _get(scene.writer, {"names": scene.query["names"]})
+    assert "history_page" not in _get(scene.writer, {})
     stranger = keys.bill.meter.scene.stranger
-    empty = _get(stranger, {key: value for key, value in params.items() if key != "names"})
+    empty = _get(stranger, params)
     assert empty["history_page"] == _whole(0)
     assert empty["general"]["history"]["lines"] == []
 
@@ -190,7 +189,7 @@ def test_a_row_of_no_line_and_a_row_without_steps_add_nothing(keys: Keys) -> Non
     span = summary.checked(_window(now, 3600, 300), now).span
     assert span is not None
     grid = stepcourse.grid(span, now)
-    found: Any = SimpleNamespace(grid=grid, span=span, labels={}, label_order=[], records={})
+    found: Any = SimpleNamespace(grid=grid, span=span, records={})
 
     def row(category: str) -> summary.Row:
         return summary.Row(
@@ -201,10 +200,6 @@ def test_a_row_of_no_line_and_a_row_without_steps_add_nothing(keys: Keys) -> Non
             reading=None,
             usage=None,
             fable_usage=None,
-            fable_windows=None,
-            name=None,
-            entry=None,
-            by_file=False,
             blocked=False,
         )
 

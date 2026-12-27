@@ -45,8 +45,7 @@ def test_it_reads_every_person_with_a_session_and_every_subscription_in_every_le
 ) -> None:
     people: list[UUID] = []
     records: list[tuple[int, UUID]] = []
-    files: list[tuple[int, UUID, str]] = []
-    read, record_parts, file_parts = summary.read, stepcourse.record_parts, stepcourse.file_parts
+    read, record_parts = summary.read, stepcourse.record_parts
 
     def on_read(connection: Any, user: UUID, *args: Any, **kwargs: Any) -> Any:
         people.append(user)
@@ -59,13 +58,8 @@ def test_it_reads_every_person_with_a_session_and_every_subscription_in_every_le
         records.extend((span.step, item) for item in ids)
         return record_parts(connection, span, grid, ids, owners)
 
-    def on_files(connection: Any, span: Any, grid: Any, pairs: Any) -> Any:
-        files.extend((span.step, *pair) for pair in pairs)
-        return file_parts(connection, span, grid, pairs)
-
     monkeypatch.setattr(summary, "read", on_read)
     monkeypatch.setattr(stepcourse, "record_parts", on_records)
-    monkeypatch.setattr(stepcourse, "file_parts", on_files)
     _run(keys, rehearsal.Rehearsal(keys.hub.config, keys.hub.clock))
     live = keys.rows("SELECT DISTINCT user_id FROM hub.browser_session WHERE ended_at IS NULL")
     assert live
@@ -73,8 +67,6 @@ def test_it_reads_every_person_with_a_session_and_every_subscription_in_every_le
     known = [row[0] for row in keys.rows("SELECT DISTINCT credential_id FROM hub.subscription_newest")]
     assert len(known) > rehearsal.PAGE
     assert sorted(records) == sorted((length, item) for length in steps.STEPS for item in known)
-    pairs = keys.rows("SELECT DISTINCT device_id, label FROM hub.operator_newest")
-    assert sorted(files) == sorted((length, *pair) for length in steps.STEPS for pair in pairs)
 
 
 def test_it_stops_at_its_bound_of_persons(keys: Keys, scene: _Scene, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,8 +95,7 @@ def test_a_request_sends_no_read_the_rehearsal_did_not_send(
     rehearsed = {shape.digest for shape in sent}
     assert rehearsed
     sent.clear()
-    params = {"names": scene.query["names"], **_window(keys.hub.clock(), 86_400, 300)}
-    _answer(scene.writer, params)
+    _answer(scene.writer, _window(keys.hub.clock(), 86_400, 300))
     left = {shape.text for shape in sent if shape.digest not in rehearsed}
     reads = {text for text in left if text.lstrip().upper().startswith(("SELECT", "WITH")) and " hub." in text}
     assert reads == set(), reads
@@ -123,16 +114,15 @@ def test_it_ends_at_its_limit_and_says_so(
     assert "ended at its limit" in caplog.text
 
 
-@pytest.mark.parametrize("read", ["record_parts", "file_parts"])
 def test_it_ends_at_its_limit_between_the_pages_of_the_course(
-    keys: Keys, scene: _Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, read: str
+    keys: Keys, scene: _Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Its time is used up by the first page of the subscriptions, or of the token files: that page is read in every
-    length, and no further one."""
+    """Its time is used up by the first page of the subscriptions: that page is read in every length, and no further
+    one."""
     del scene
     now = [0.0]
     pages: list[int] = []
-    real = getattr(stepcourse, read)
+    real = stepcourse.record_parts
 
     def slow(connection: Any, span: Any, *args: Any) -> Any:
         now[0] = 1000.0
@@ -141,7 +131,7 @@ def test_it_ends_at_its_limit_between_the_pages_of_the_course(
 
     monkeypatch.setattr(rehearsal, "PAGE", 1)
     monkeypatch.setattr(rehearsal, "time", SimpleNamespace(monotonic=lambda: now[0]))
-    monkeypatch.setattr(stepcourse, read, slow)
+    monkeypatch.setattr(stepcourse, "record_parts", slow)
     with caplog.at_level(logging.WARNING, logger="agent_hub.subscriptions"):
         _run(keys, rehearsal.Rehearsal(keys.hub.config, keys.hub.clock))
     assert pages == list(steps.STEPS)

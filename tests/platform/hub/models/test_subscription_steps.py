@@ -82,7 +82,7 @@ def _table(meter: Meter, record: str, owner: str) -> Steps:
     return {(step, summary.ms_of(ts)): (summary.ms_of(at), general, fable) for step, ts, at, general, fable in rows}
 
 
-def _expected(samples: list[summary.Sample], series: Any) -> Steps:
+def _expected(samples: list[summary.RecordSample], series: Any) -> Steps:
     """Every step from the one after the first sample to the one that holds the newest: the newest sample before its
     end (`series.before`) and the figures it gives then (`summary.sample_free`)."""
     found: Steps = {}
@@ -109,7 +109,7 @@ def _reference(meter: Meter, record: str, owner: str) -> Steps:
         record,
         owner,
     )
-    samples: list[summary.Sample] = [summary.record_sample(summary.ms_of(row[0]), *row[1:]) for row in rows]
+    samples: list[summary.RecordSample] = [summary.record_sample(summary.ms_of(row[0]), *row[1:]) for row in rows]
     return _expected(samples, summary.Series(samples))
 
 
@@ -128,7 +128,7 @@ def _newest_table(meter: Meter) -> Newest:
 
 def _newest_expected(meter: Meter) -> Newest:
     """The same computed from every stored sample: per record and owner the newest one's figures (`steps.stretches`)."""
-    found: dict[tuple[str, str], summary.Sample] = {}
+    found: dict[tuple[str, str], summary.RecordSample] = {}
     for record, owner, at, *values in meter.rows(
         "SELECT credential_id::text, owner_id::text, at, reading, state, fable_state FROM hub.subscription_sample"
         " ORDER BY at"
