@@ -35,7 +35,7 @@
   children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
   time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), `device_online`, whether the
   session's device is online now (`agent_hub.stream.presence.is_online`, null without a device), and `subscriptions`,
-  the Claude subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5) with `decision`,
+  the subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5) with `decision`,
   why it runs on its model access (`agent_hub.models.explain`, ADR-818 section 8).
 
 Rows hold metadata only; the title and every content stay in events.

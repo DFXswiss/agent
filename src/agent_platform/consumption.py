@@ -16,7 +16,7 @@ and the task tab "Consumption").
   reservation is never shown as use. The summary also carries the figures of the web's usage strip, as the hub sends
   them: `cache_tokens` and `context_share` (the current main session's share of its context window), from the same
   hub function as the strip's own figures, so the tool prints what the strip shows. Every session of the breakdown
-  carries `subscriptions` beside its per-model figures: the Claude subscriptions that served it, each named
+  carries `subscriptions` beside its per-model figures: the subscriptions that served it, each named
   as the user may read it, the one in use now (or `none` with the session's access) and the tokens no subscription
   holds (`subscriptions.session_served`, ADR-103 section 5; null from an older hub).
 
