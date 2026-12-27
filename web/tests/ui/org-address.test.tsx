@@ -186,6 +186,38 @@ describe('an organization with a unique name', () => {
     });
     expect(address()).toBe('/o/dfx/workgroups?a=1#b');
   });
+
+  it.each([
+    ['current', '%64fx'],
+    ['former', 'dfx%2Dold'],
+  ])('resolves a percent-encoded %s name that reaches the router untranslated', async (_, segment) => {
+    const { made, org } = await signedIn({ unique_name: 'dfx', former_names: ['dfx-old'] });
+    const router = open(made, '/settings');
+    await screen.findByTestId('settings.page');
+    await act(async () => router.navigate(`/o/${segment}/workgroups?a=1#b`));
+    await screen.findByTestId('workgroups.screen');
+    expect(router.state.location.pathname).toBe(`/o/${org}/workgroups`);
+    expect(address()).toBe('/o/dfx/workgroups?a=1#b');
+    // known without another read of the profile
+    expect(profileReads(made)).toBe(0);
+  });
+
+  it.each([
+    ['current', '%64fx'],
+    ['former', 'dfx%2Dold'],
+  ])('opens a percent-encoded %s name once the profile is read', async (_, segment) => {
+    const { made, org } = await signedIn({ unique_name: 'dfx', former_names: ['dfx-old'] });
+    made.app.store.update('me', (me) => ({ ...me, profile: null }));
+    const router = open(made, `/o/${segment}/workgroups`);
+    await screen.findByTestId('shell.header');
+    expect(screen.queryByTestId('notfound.page')).toBeNull();
+    await act(async () => {
+      await made.app.loadMe();
+    });
+    await screen.findByTestId('workgroups.screen');
+    expect(router.state.location.pathname).toBe(`/o/${org}/workgroups`);
+    expect(address()).toBe('/o/dfx/workgroups');
+  });
 });
 
 describe('before the profile is known', () => {

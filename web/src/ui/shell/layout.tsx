@@ -58,6 +58,9 @@ const RemoteAgentBanner = lazy(() =>
 /** An organization's ID; a unique name never has this form. */
 const ORG_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+/** The segment after `/o/` of `path`, null outside an org. */
+const orgSegment = (path: string) => matchPath('/o/:org/*', path)?.params.org ?? null;
+
 function Shell() {
   const { app } = useAppEnv();
   const location = useLocation();
@@ -66,9 +69,11 @@ function Shell() {
   const profile = useStore((state) => state.me.profile, app.store);
   // the org of the address by its ID, as every page of it reads it; null for an org the user does not belong to. While
   // the profile is not known, an ID is taken as it is and its page loads, and a name waits for the profile
-  const segment = matchPath('/o/:org/*', location.pathname)?.params.org ?? null;
+  const segment = orgSegment(location.pathname);
   const unread = profile === null && segment !== null && ORG_ID.test(segment);
-  const org = segment === null || unread ? segment : resolveOrg(profile, segment);
+  // the segment is as the address has it, a name in it perhaps percent-encoded: `inward` reads it decoded
+  const inside = orgSegment(inward(profile, location.pathname)) ?? '';
+  const org = segment === null || unread ? segment : resolveOrg(profile, inside);
   const block = useStore((state) => (org === null ? null : orgEntry(state.orgs, org).blocked), app.store);
   const unlocked = phase === 'unlocked';
   // an old link to the hosted orchestrator's task below the user's private org: it opens the orchestrator's own address
