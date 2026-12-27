@@ -1,0 +1,13 @@
+{
+  "tasks": [
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000104",
+      "task_id": "0193f1a0-0000-7000-8000-000000000103",
+      "added_at": "2026-12-12T09:00:00.000Z",
+      "added_by": "0193f1a0-0000-7000-8000-000000000103",
+      "session_id": null
+    }
+  ],
+  "total": 12,
+  "next_cursor": "eyJhdCI6MSwiZ3JvdXAiOjAsImlkIjoiYSJ9"
+}

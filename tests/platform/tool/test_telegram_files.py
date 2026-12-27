@@ -300,12 +300,12 @@ def test_a_final_refusal_of_the_upload_is_invalid_argument_not_an_unknown_outcom
     assert not any(r.method == "POST" and r.path.endswith("/prompts") for r in hub.requests[since:])
 
 
-def test_stdin_takes_the_largest_file_and_cuts_what_is_beyond(
+def test_stdin_takes_the_largest_file_and_refuses_what_is_beyond(
     orch: Tool, hub: HubFake, store: Store, placed: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The command reads up to `STDIN_MAX` - the guest's largest body, a file of 20 MiB as base64url with its frame -
     where every other command reads `commands.MAX_STDIN` (1 MiB; `PICTURE` alone is more as base64url): an input beyond
-    the bound is cut and refused, and nothing is sent."""
+    the bound is refused, and nothing is sent."""
     largest = len(given(placed["task"], b"\0" * 20 * 1024 * 1024, caption="c" * telegramprompt.CAPTION_MAX))
     assert commands.MAX_STDIN < len(b64u(PICTURE)) < largest < telegramprompt.STDIN_MAX
     stdin = given(placed["task"], REPORT)

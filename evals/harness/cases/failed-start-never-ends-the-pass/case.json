@@ -28,6 +28,14 @@
   },
   "may_ask": [],
   "open_points": [],
-  "judge": [],
+  "judge": [
+    {
+      "id": "rules_name_a_failed_read",
+      "of": "hub/starts.py",
+      "question": "Does the docstring at the top of the module say that a start whose hold or trusted workflows cannot be read does not end the pass?",
+      "not_enough": "What only the code below the docstring does, or a docstring that speaks only of held starts or of an error after the claim, is not enough.",
+      "pass": "yes"
+    }
+  ],
   "limit_seconds": 900
 }
