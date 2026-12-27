@@ -45,7 +45,8 @@ record that is due - every `openai_subscription` record of an owner is measured 
   of the same logins (`settle`, `program_renewal.ProgramRenewer.usage_settled`), which reports by record ID what the
   login needs in an item of its own; after a `401` it renews the login once first, and then the new version is read
   instead of reporting the refusal; while that renewal fails for a passing reason nothing is reported, and the login
-  is read again after `EARLY_RETRY_S`, then with its round;
+  is read again after `EARLY_RETRY_S`, then with its round; a `403` names no need, so only the item above is sent and
+  the record stays in service (`quota.need`); a record that does not open in this read hands nothing over;
 - **no limits** (KONZEPT E-73, ADR-818 section 6): a reading marks nothing on this device; the hub keeps the readings
   under each record's own keys (`agent_hub.subscriptions.store.record_keys`) and decides from them.
 """
@@ -224,7 +225,7 @@ class RecordState(OwnerState):
     failures: int | None = None
     """The passing failures of the first reading of the version so far, None once it settled."""
     unopened: int | None = None
-    """The version that last did not open (logged once per version)."""
+    """The version that did not open in the last read (logged once per version), None when it opened."""
 
 
 @dataclass
@@ -335,6 +336,7 @@ class ProgramQuotaPoller:
                 self.line(f"program_credential_unusable owner={item.owner} reason={exc.reason} id={item.id}")
             state.unopened = item.version
             return None
+        state.unopened = None
         if state.read != item.version:
             state.read, state.failures = item.version, 0
         if token is None or account is None:
@@ -362,8 +364,8 @@ class ProgramQuotaPoller:
         state.unavailable_version = None
         login = await self._login(item, state)
         if login is None:
-            if state.read == item.version:
-                await self._settled(item, now, None)  # it opened, but it is no login that is read
+            if state.unopened is None:
+                await self._settled(item, now, None)  # it opened in this read, but it is no login that is read
             return
         try:
             async with self.client() as client:

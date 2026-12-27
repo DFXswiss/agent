@@ -971,7 +971,7 @@ def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(store_dsn: st
     run_org(store_dsn, body)
 
 
-# --- the readings of the usage endpoint (ADR-1882, "every login reports what it needs") ---
+# --- the readings of the usage endpoint (ADR-1882, "Built: the need of every login") ---
 
 LATER = NOW + renewal.RENEW_BEFORE_S + 90_000
 RENEWAL_FAILED = {"cause": "renewal_failed", "blocker": "manual"}
@@ -1059,20 +1059,18 @@ def test_a_login_the_endpoint_refuses_is_renewed_once_before_it_needs_its_owner(
 @pytest.mark.parametrize(
     "case",
     [
-        (LATER, False, 401, "token_refused"),
-        (LATER, False, 403, "token_refused"),
-        (NOW - 1, False, 401, "token_expired"),
-        (NOW + 60, False, None, "token_expiring"),
-        (LATER, True, 403, "renewal_failed"),
+        (LATER, 401, "token_refused"),
+        (NOW - 1, 401, "token_expired"),
+        (NOW - 1, 403, "token_expired"),
+        (NOW + 60, None, "token_expiring"),
     ],
 )
 def test_each_cause_is_reported_with_the_reading_that_shows_it(
-    store_dsn: str, whose: str, case: tuple[float, bool, int | None, str]
+    store_dsn: str, whose: str, case: tuple[float, int | None, str]
 ) -> None:
-    ends, renewable, refusal, cause = case
+    ends, refusal, cause = case
     first = org_login("a", ends)
-    if not renewable:
-        del first["refresh_token"]
+    del first["refresh_token"]
 
     async def body(record: Measured, endpoint: Endpoint) -> None:
         await record.tick(NOW)
@@ -1084,6 +1082,26 @@ def test_each_cause_is_reported_with_the_reading_that_shows_it(
         record.found.central = lambda *_args: True
         await record.tick(NOW + 1)
         assert None not in (await record.needs())[len(sent) :]
+
+    run_measured(store_dsn, whose, first, body)
+
+
+@WHOSE
+@pytest.mark.parametrize("renewable", [True, False])
+def test_a_403_reports_nothing_and_only_the_monitoring_names_it(store_dsn: str, whose: str, renewable: bool) -> None:
+    first = org_login("a", LATER)
+    if not renewable:
+        del first["refresh_token"]
+
+    async def body(record: Measured, endpoint: Endpoint) -> None:
+        await record.tick(NOW)
+        assert await record.settled(NOW, 403) is Outcome.SETTLED
+        await record.tick(NOW + 1)
+        assert (await record.needs(), endpoint.seen, record.hub.puts) == ([], [], [])
+        assert need.unmeasurable(record.env.context) == [(record.id, NOW, need.UNREADABLE)]
+        record.found.central = lambda *_args: False  # another installation reads the quota from here on
+        await record.tick(NOW + 2)
+        assert (need.unmeasurable(record.env.context), record.found.unread) == ([], {})
 
     run_measured(store_dsn, whose, first, body)
 
@@ -1119,6 +1137,9 @@ def test_a_refused_login_whose_new_token_is_not_written_yet_is_not_reported(stor
 def test_a_report_that_fails_never_stops_the_reading(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, whose: str
 ) -> None:
+    first = org_login("a", LATER)
+    del first["refresh_token"]
+
     async def body(record: Measured, endpoint: Endpoint) -> None:
         await record.tick(NOW)
 
@@ -1127,12 +1148,12 @@ def test_a_report_that_fails_never_stops_the_reading(
 
         with monkeypatch.context() as patched:
             patched.setattr(record.found, "_report", failing)
-            assert await record.settled(NOW, 403) is Outcome.SETTLED
+            assert await record.settled(NOW, 401) is Outcome.SETTLED
         assert f"program_renew_failed owner={record.owner} step=need error=RuntimeError" in record.env.log()
         await record.tick(NOW + renewal.RETRY_S)
-        assert await record.needs() == [RENEWAL_FAILED]
+        assert await record.needs() == [{"cause": "token_refused", "blocker": "manual"}]
 
-    run_measured(store_dsn, whose, org_login("a", LATER), body)
+    run_measured(store_dsn, whose, first, body)
 
 
 def test_a_reading_reports_nothing_towards_a_hub_that_keeps_no_need_by_id(store_dsn: str) -> None:

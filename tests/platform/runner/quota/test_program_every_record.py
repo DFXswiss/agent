@@ -276,6 +276,37 @@ def test_an_owner_whose_records_cannot_be_read_keeps_its_schedule(
     run(store_dsn, body)
 
 
+def test_a_version_that_opened_before_and_no_longer_opens_hands_nothing_over(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record whose key is missing for a while says nothing about its login, so it withdraws no need."""
+
+    async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
+        record = add(hub, "a")
+        await synced(env)
+        handed: list[int | None] = []
+
+        async def settle(_item: subscriptions.Subscription, _now: float, refusal: int | None) -> Outcome:
+            handed.append(refusal)
+            return Outcome.SETTLED
+
+        def missing(*_args: Any) -> Any:
+            raise cache.CredentialUnavailable("key_missing")
+
+        found.settle = settle
+        await found.tick(STATE, NOW)
+        assert handed == [None]
+        with monkeypatch.context() as patched:
+            patched.setattr(subscriptions, "opened", missing)
+            await found.tick(STATE, NOW + POLL_S)
+        assert f"program_credential_unusable owner={ORG_A} reason=key_missing id={record}" in env.log()
+        assert (handed, usage.asked) == ([None], ["access-a"])
+        await found.tick(STATE, NOW + 2 * POLL_S)
+        assert (handed, usage.asked) == ([None, None], ["access-a", "access-a"])
+
+    run(store_dsn, body)
+
+
 def test_every_settled_reading_is_handed_to_the_renewal_of_its_login(store_dsn: str) -> None:
     """What a login needs follows from its settled readings (`ProgramQuotaPoller.settle`): windows, a refusal and a
     login that cannot be read; not a failed read. A login the renewal renewed instead is read again at the next tick,

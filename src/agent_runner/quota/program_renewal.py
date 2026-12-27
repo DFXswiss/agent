@@ -65,19 +65,21 @@ record's. For the further ones (`Slot.record`), only towards a hub of `program_r
   `program_records.reread_regularly`): its sessions open the cached records, and a change whose notice it missed
   reaches it no other way. It only reads.
 
-**What a record needs** (`quota.need`; ADR-1882, amendment "every login reports what it needs"): for every record of
+**What a record needs** (`quota.need`; ADR-1882, section "Built: the need of every login"): for every record of
 every owner, a person's as an organization's, this device reports by its ID when it needs a login, by the one rule of
 the first program's primary records (`need.judge_primary`): the renewal was refused (`renewal_failed`), a login without
-a refresh token ends or has ended (`token_expiring`, `token_expired`), or the usage endpoint refused the login
-(`token_refused`, `token_expired`, `renewal_failed`). The blocker is `manual`: the login is a device code its owner, or
-an admin of the organization, enters. The item is `quota {owner_id, subscription_id, unavailable: true, fetched_at,
-need}`; it is sent when the need changes and for each new version while there is one, and once without `need` when the
-record needs nothing (also at first sight after a start of the daemon), which clears it at the hub.
+a refresh token ends or has ended (`token_expiring`, `token_expired`), or the usage endpoint refused the login with a
+`401` (`token_refused`, `token_expired`, `renewal_failed`). The blocker is `manual`: the login is a device code its
+owner, or an admin of the organization, enters. The item is `quota {owner_id, subscription_id, unavailable: true,
+fetched_at, need}`; it is sent when the need changes and for each new version while there is one, and once without
+`need` when the record needs nothing (also at first sight after a start of the daemon), which clears it at the hub.
 
 The poller of the same logins (`program_quota`) hands over every reading that settled (`usage_settled`). After a `401`
 the login is renewed once before the refusal counts, as the first program's further subscriptions are. While that
-renewal fails for a passing reason (`_postponed`: a network error, a timeout, `429`, `5xx`, a hub that is not reached),
-nothing is known of the login: nothing is reported, what was reported stays, and the poller reads it again soon.
+renewal fails and the provider did not refuse it (`_postponed`: a network error, a timeout, `429`, `5xx`, a hub that is
+not reached), nothing is known of the login: nothing is reported, what was reported stays, and the poller reads it
+again soon. A `403` says nothing about the login either (`quota.need`): the poller's own `unavailable` item is all, no
+need is reported or withdrawn, and the record stays in service. The monitoring counts both (`unread`).
 Where this device reads the quota (`measures`), only a
 settled reading of the current version withdraws a need, as with the first program: a new login the endpoint refuses as
 well keeps its `since`, and a restart of the daemon withdraws nothing. `need.Watch` keeps since when each record cannot
@@ -294,6 +296,8 @@ class ProgramRenewer:
     """Record ID -> (version, the need last reported for it)."""
     readings: dict[str, tuple[int, bool]] = field(default_factory=dict)
     """Record ID -> (version, the usage endpoint refused it) of its last settled reading (`usage_settled`)."""
+    unread: dict[str, need.Need] = field(default_factory=dict)
+    """Record ID -> what the monitoring names since readings of it tell nothing about its login (`usage_settled`)."""
     forced: set[str] = field(default_factory=set)
     """The records renewed after a `401` of the usage endpoint whose next reading has not settled yet."""
     denied: dict[str, float] = field(default_factory=dict)
@@ -312,6 +316,8 @@ class ProgramRenewer:
             return  # no write path: never rotate at the provider (module docstring)
         by_id = self.by_id = program_records.api(desired)
         self.measures = _level(desired) >= READING_API and self.central(self.context, desired)
+        if self.unread and not self.central(self.context, desired):
+            self.unread.clear()  # another installation reads the quota now
         if by_id:
             for waiting in await pending_further(self.context):
                 await self._guarded(waiting.slot, now, self._flush_due(waiting, now))
@@ -359,7 +365,7 @@ class ProgramRenewer:
                 del per_owner[owner]
         need.watch_for(self.context, WATCH).keep(seen)
         self.forced &= seen
-        kept: tuple[dict[str, Any], ...] = (self.reseal_after, self.facts, self.sent, self.readings)
+        kept: tuple[dict[str, Any], ...] = (self.reseal_after, self.facts, self.sent, self.readings, self.unread)
         for per_record in kept:
             for record_id in [name for name in per_record if name not in seen]:
                 del per_record[record_id]
@@ -423,8 +429,9 @@ class ProgramRenewer:
             settled = read is not None and read[0] == version
             refused = read == (version, True)
             wanted = need.judge_primary(found, now, refused=refused)
-            measured = found.token and not refused
-            need.watch_for(self.context, WATCH).mark(record_id, wanted, now, measured=measured)
+            unread = self.unread.get(record_id) if found.token else None
+            measured = found.token and not refused and unread is None
+            need.watch_for(self.context, WATCH).mark(record_id, wanted or unread, now, measured=measured)
             before = self.sent.get(record_id)
             if before is not None and before[1] == wanted and (wanted is None or before[0] == version):
                 continue
@@ -441,17 +448,27 @@ class ProgramRenewer:
 
     async def usage_settled(self, item: subscriptions.Subscription, now: float, refusal: int | None) -> renewal.Outcome:
         """A reading of the record's quota settled (`program_quota`; module docstring): `refusal` is the status the
-        usage endpoint refused the login with, None when it did not. Only what is `SETTLED` counts and is reported;
-        nothing towards a hub that keeps no need of these records by ID."""
+        usage endpoint refused the login with, None when it did not. Only what is `SETTLED` counts and is reported, and
+        a `403` neither reports nor withdraws a need; nothing towards a hub that keeps no need of these records by
+        ID."""
         if not self.by_id:
             return renewal.Outcome.SETTLED
+        watch = need.watch_for(self.context, WATCH)
         if refusal == 401 and item.id not in self.forced and self._renewable(item):
             if await self._renew_now(item, now):
                 self.forced.add(item.id)
                 return renewal.Outcome.RENEWED
-            if await self._postponed(item, now):
+            if self._postponed(item, now):
+                self.unread[item.id] = need.WAITING
+                watch.waits(item.id, now)
                 return renewal.Outcome.WAITS
         self.forced.discard(item.id)
+        if refusal == 403:
+            self.unread[item.id] = need.UNREADABLE
+            if self.readings.get(item.id) != (item.version, True):  # else the need of its `401` stands
+                watch.mark(item.id, need.UNREADABLE, now, measured=False)
+            return renewal.Outcome.SETTLED
+        self.unread.pop(item.id, None)
         self.readings[item.id] = (item.version, refusal is not None)
         await self._guarded(Step(item.owner, "need"), now, self._report(item.owner, [item.id], now))
         return renewal.Outcome.SETTLED
@@ -461,13 +478,13 @@ class ProgramRenewer:
         known = self.facts.get(item.id)
         return known is None or known[0] != item.version or known[1].renewable
 
-    async def _postponed(self, item: subscriptions.Subscription, now: float) -> bool:
-        """The renewal failed for a passing reason and is tried again (`renewal.Renewer.waits`), or its new login is
-        not written to the hub yet."""
+    def _postponed(self, item: subscriptions.Subscription, now: float) -> bool:
+        """The renewal that just failed was not refused by the provider (`renewal.Renewer.waits`): it is tried again,
+        its new login is not written to the hub yet, or a newer login won. False as well for a login that turned out to
+        have no refresh token."""
         slot = Slot(item.owner, None if item.primary else item.id)
-        if self._waits(slot, now):
-            return self.denied.get(slot.key) != self.retry_at[slot.key]
-        return item.id in {waiting.id for waiting in await pending_further(self.context)}
+        denied = self._waits(slot, now) and self.denied.get(slot.key) == self.retry_at[slot.key]
+        return not denied and self._renewable(item)
 
     async def _renew_now(self, item: subscriptions.Subscription, now: float) -> bool:
         """Renew the record although it is not due; True when a new version was written."""

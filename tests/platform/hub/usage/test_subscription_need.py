@@ -131,9 +131,9 @@ def test_a_read_notification_is_sent_again_for_the_next_occasion(meter: Meter) -
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
 @pytest.mark.parametrize("holder", ["person", "organization"])
 def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, kind: str) -> None:
-    """ADR-1882, amendment "every login reports what it needs": the device that renews the records of an owner reports
-    what each of them needs by its ID, the same way for both programs and for a person and an organization; a report
-    without a need clears exactly that one. Who can log in is told once per record: the person, or the organization's
+    """ADR-1882, section "Built: the need of every login": the device that renews the records of an owner reports what
+    each of them needs by its ID, the same way for both programs and for a person and an organization; a report without
+    a need clears exactly that one. Who can log in is told once per record: the person, or the organization's
     admin."""
     now = meter.hub.clock()
     if holder == "organization":

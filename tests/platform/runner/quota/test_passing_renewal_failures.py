@@ -1,8 +1,9 @@
-"""U-RUN-quota (ADR-1882, "every login reports what it needs"; `quota.renewal`, step 5a): the usage endpoint refuses the
-access token of a login (`401`) and its renewal fails. Only the provider's own refusal of the renewal says that the
-login needs a person. A renewal that failed for a passing reason - a network error, a timeout, `429`, `5xx` - reports
-nothing, so the record stays in service, and what was reported before stays; the login is read and renewed again soon,
-and the first reading after that withdraws a need.
+"""U-RUN-quota (ADR-1882, "Built: the need of every login"; `quota.renewal`, step 5a): the usage endpoint refuses the
+access token of a login (`401`) and its renewal fails. Only the provider's own refusal says that the login needs a
+person: of the renewal, or of the renewed login. A renewal that failed for a passing reason - a network error, a
+timeout, `429`, `5xx` - reports nothing, so the record stays in service, and what was reported before stays; the
+monitoring counts the time, the login is read and renewed again soon, and the first reading after that withdraws a
+need. A `403` of the usage endpoint proves no dead login: it reports no need.
 
 Every test runs the pollers of the task `quota` for the further subscriptions of the first program and for the records
 of the second one, of a person and of an organization, against one transport that plays both provider endpoints."""
@@ -39,10 +40,13 @@ Answer = httpx.Response | type[httpx.TransportError]
 
 @dataclass
 class Provider:
-    """The usage and the token endpoint of either program: `refused` access tokens get `401`; each renewal takes the
-    next of `renewals` (an error class is raised), and without one gives the next login."""
+    """The usage and the token endpoint of either program: `refused` access tokens get `401`, `forbidden` ones `403`;
+    each renewal takes the next of `renewals` (an error class is raised), and without one gives the next login."""
 
     refused: set[str] = field(default_factory=set)
+    forbidden: set[str] = field(default_factory=set)
+    during: Callable[[], object] | None = None
+    """What happens at the hub while the next renewal is under way."""
     renewals: list[Answer] = field(default_factory=list)
     broken: Answer | None = None
     """The answer to every renewal while it is set."""
@@ -54,6 +58,9 @@ class Provider:
         if request.method == "GET":
             return self.usage(request)
         self.asked += 1
+        if self.during is not None:
+            happens, self.during = self.during, None
+            happens()
         answer = self.broken or (self.renewals.pop(0) if self.renewals else None)
         if answer is None:
             self.given += 1
@@ -70,6 +77,8 @@ class Provider:
         self.reads.append(token)
         if token in self.refused:
             return httpx.Response(401, json={"error": {"type": "authentication_error"}})
+        if token in self.forbidden:
+            return httpx.Response(403, json={"error": {"type": "permission_error"}})
         return httpx.Response(200, json=USAGE if request.url.host == "chatgpt.com" else FIRST_WINDOWS)
 
     def client(self) -> httpx.AsyncClient:
@@ -128,6 +137,17 @@ PASSING = pytest.mark.parametrize(
 )
 
 
+def login_of(kind: str, label: str) -> dict[str, object]:
+    """A full login of the program `kind` that is not due."""
+    return {
+        "token": f"access-{label}",
+        "refresh_token": f"refresh-{label}",
+        "expires_at": time_text(NOW + 30 * DAY),
+        "kind": "oauth_login",
+        **({"email": None, "scopes": ["user:profile"]} if kind == KIND else {"account_id": "acct-1"}),
+    }
+
+
 def run(dsn: str, kind: str, owner: str, body: Body) -> None:
     async def main() -> None:
         async with kit_env(dsn) as env:
@@ -136,16 +156,9 @@ def run(dsn: str, kind: str, owner: str, body: Body) -> None:
             env.context.config.claude_token_url = "https://token.example.test/oauth/token"
             env.context.config.claude_oauth_client_id = "client"
             hub = SubscriptionHub(env.hub, state_api=program_quota.RECORDS_API).install()
-            login = {
-                "token": "access-0",
-                "refresh_token": "refresh-0",
-                "expires_at": time_text(NOW + 30 * DAY),
-                "kind": "oauth_login",
-                **({"email": None, "scopes": ["user:profile"]} if kind == KIND else {"account_id": "acct-1"}),
-            }
             # a person holds one record of the second program, the primary one
             primary = kind == PROGRAM_KIND and owner == ALICE
-            record = hub.add(login, owner=owner, kind=kind, primary=primary)
+            record = hub.add(login_of(kind, "0"), owner=owner, kind=kind, primary=primary)
             provider = Provider(refused={"access-0"})
             further = FurtherPoller(context=env.context, url=USAGE_URL, client=provider.client)
             renewing = program_renewal.ProgramRenewer(context=env.context, client=provider.client)
@@ -167,7 +180,7 @@ def test_a_renewal_that_fails_for_a_passing_reason_reports_nothing_and_is_tried_
         await scene.tick(NOW)
         assert (provider.reads, provider.asked) == (["access-0"], 1)
         assert await scene.items() == []  # neither a need nor "not readable": the record stays in service
-        assert need.unmeasurable(scene.env.context) == []
+        assert need.unmeasurable(scene.env.context) == [(scene.id, NOW, need.WAITING)]  # the monitoring alone
         await scene.tick(NOW + EARLY_RETRY_S[0])  # read again soon; the renewal itself waits for its own time
         assert (len(provider.reads), provider.asked) == (2, 1)
         later = NOW + EARLY_RETRY_S[0] + EARLY_RETRY_S[1]
@@ -186,7 +199,7 @@ def test_an_outage_of_the_token_endpoint_never_takes_the_login_out_of_service(
     store_dsn: str, kind: str, owner: str
 ) -> None:
     """The outage outlasts the early tries: the login is read with every round then, not once a day, and works again
-    with the first round after its end."""
+    with the first round after its end. The monitoring counts from its first moment (alert after 30 minutes)."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         provider.broken = httpx.Response(503)
@@ -195,12 +208,87 @@ def test_an_outage_of_the_token_endpoint_never_takes_the_login_out_of_service(
             await scene.tick(float(at))
         assert await scene.items() == []
         assert provider.asked < 60  # a few per round, never one per tick
+        assert need.unmeasurable(scene.env.context) == [(scene.id, NOW, need.WAITING)]
         provider.broken = None
         for at in range(end, int(end + POLL_S + 60), 30):
             await scene.tick(float(at))
         assert provider.reads[-1] == "access-1"
         assert (True, None) in await scene.items()
         assert await scene.causes() == []
+        assert need.unmeasurable(scene.env.context) == []
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_login_that_stays_refused_is_renewed_once_and_then_only_after_a_day(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused |= {"access-1", "access-2"}
+        for at in range(int(NOW), int(NOW + 3600), 30):
+            await scene.tick(float(at))
+        assert (provider.asked, provider.reads) == (1, ["access-0", "access-1"])
+        assert await scene.causes() == ["renewal_failed"]
+        await scene.tick(NOW + 30 + UNAVAILABLE_S)
+        await scene.tick(NOW + 60 + UNAVAILABLE_S)
+        assert (provider.asked, provider.reads[2:]) == (2, ["access-1", "access-2"])
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_403_of_the_usage_endpoint_reports_no_need_and_asks_for_no_renewal(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused, provider.forbidden = set(), {"access-0"}
+        for at in range(int(NOW), int(NOW + 3600), 30):
+            await scene.tick(float(at))
+        assert (provider.asked, provider.reads) == (0, ["access-0"])
+        assert await scene.items() == [(False, None)]
+        [(record, since, wanted)] = need.unmeasurable(scene.env.context)
+        assert (record, since, wanted.cause) == (scene.id, NOW, "token_refused")
+        provider.forbidden.clear()
+        await scene.tick(NOW + UNAVAILABLE_S)
+        assert (True, None) in await scene.items()
+        assert need.unmeasurable(scene.env.context) == []
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_403_withdraws_no_need_the_provider_proved_before(store_dsn: str, kind: str, owner: str) -> None:
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.broken = httpx.Response(401, json={"error": "refresh_token_reused"})
+        await scene.tick(NOW)
+        assert await scene.causes() == ["renewal_failed"]
+        provider.refused, provider.forbidden = set(), {"access-0"}
+        await scene.tick(NOW + UNAVAILABLE_S)
+        assert provider.reads == ["access-0", "access-0"]
+        reports = [item for item in await quota_items(scene.env) if "family" not in item]
+        assert reports[-1]["need"]["cause"] == "renewal_failed"
+        [(record, since, _wanted)] = need.unmeasurable(scene.env.context)
+        assert (record, since) == (scene.id, NOW)
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_newer_login_that_wins_over_a_refused_renewal_is_not_reported(store_dsn: str, kind: str, owner: str) -> None:
+    """The owner logs in again while the renewal of the old login is refused: the refusal is about the old one."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.renewals.append(httpx.Response(400, json={"error": "invalid_grant"}))
+        primary = kind == PROGRAM_KIND and owner == ALICE
+        provider.during = lambda: scene.hub.add(
+            login_of(kind, "new"), owner=owner, kind=kind, primary=primary, version=2, record_id=scene.id
+        )
+        for at in range(int(NOW), int(NOW + POLL_S + 60), 30):
+            await scene.tick(float(at))
+        assert await scene.causes() == []
+        assert (True, None) in await scene.items()
+        assert need.unmeasurable(scene.env.context) == []
 
     run(store_dsn, kind, owner, body)
 
@@ -212,8 +300,6 @@ def test_a_need_stays_while_the_renewal_fails_for_a_passing_reason_and_ends_with
     async def body(scene: Scene, provider: Provider) -> None:
         provider.refused.add("access-1")
         await scene.tick(NOW)
-        if kind == KIND:  # its renewed login is renewed on; only an answer of the token endpoint settles it
-            provider.renewals.append(httpx.Response(401, json={"error": "refresh_token_reused"}))
         await scene.tick(NOW + 1)  # the renewed login is refused as well
         assert await scene.causes() == ["renewal_failed"]
         before = await scene.items()

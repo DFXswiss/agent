@@ -4178,8 +4178,10 @@ from the usage endpoint's answer (`quota/need.py`):
 
 - **cause** - why it is, or soon will be, not measurable: `token_expiring` (a token without refresh token - a
   `login_token` of the agent tool, a full login without one - ends within 6 h), `token_expired` (`expires_at` passed),
-  `token_refused` (the endpoint refuses a token that has not ended by its own time), `renewal_failed` (the refresh token
-  was refused - `relogin`, no token any more - or the renewed login is still refused).
+  `token_refused` (the endpoint answers `401` for a token that has not ended by its own time and that nothing renews),
+  `renewal_failed` (the refresh token was refused - `relogin`, no token any more - or the renewed login still gets `401`).
+  A `403` of the usage endpoint is no cause, for both programs: it refuses the reading and proves no dead login (a setup token, §10.6).
+  The record is reported `unavailable` without a need for it and stays in service; a need its own time or an earlier `401` of the same version gives stays, and only the metric below names it (`token_refused`).
   A full login with a refresh
   token is renewed before its end (§10.6), a record logged out by its owner needs nothing.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
@@ -4209,12 +4211,14 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 
 The records of the second agent program are judged by the same rule, a person's and an organization's alike (`quota/program_renewal.py`, ADR-1882, section "Built: the need of every login").
 The device that renews them reports by record ID towards a hub with `subscriptions.api >= 9`: `quota {owner_id, subscription_id, unavailable: true, fetched_at, need?}` without `family`, an item of its own beside the reading, which carries no `need`.
-Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a refusal names the need, windows withdraw it.
+Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` does neither.
 After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
 A further record of the first program is handled the same way.
-Only an answer `400` or `401` of the token endpoint, or a renewed login the usage endpoint refuses as well, settles that the login is refused.
-A renewal that failed for a passing reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached) reports nothing, and what was reported before stays (`renewal.Outcome`).
+Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused; it is not renewed again before the next reading, 24 h later.
+A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) reports nothing, and what was reported before stays (`renewal.Outcome`).
 The login is then read and renewed again after 30, 60, 120 and 240 s, and after that with every round of 900 s, never only after 24 h.
+The metric counts that time as well, from the first `401` on (`renewal_failed`, blocker `none`), until a reading settles.
+A record that does not open in a read (its key is missing) withdraws nothing.
 Where the device reads the quota, only a settled reading of the current version withdraws a need, so neither a restart nor a new login the endpoint refuses as well ends it.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)

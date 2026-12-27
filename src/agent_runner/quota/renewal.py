@@ -37,11 +37,12 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` ("log in
    again"), but only while the current record still holds the refused refresh token. Any other answer, a malformed
    one or a network error is tried again after `RETRY_S`.
-5a. **Refused or waiting** (`Renewer.waits`, `Outcome`): after a `401` of the usage endpoint only the provider's own
-   refusal of the renewal (`REFUSALS`: `400`, `401`) settles that the login is refused. A renewal that failed for a
-   passing reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached) says nothing
-   about the login: nothing is reported, what was reported stays, and the reading is tried again soon
-   (`further.EARLY_RETRY_S`), for both programs.
+5a. **Refused or waiting** (`Renewer.waits`, `Outcome`), for both programs: after a `401` of the usage endpoint the
+   login is renewed once. Only the provider's own refusal of that renewal (`REFUSALS`: `400`, `401`) or a `401` for the
+   renewed login settles that the login is refused; it is renewed again only after the next settled reading. A renewal
+   that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not
+   reached, a newer login that won) says nothing about the login: nothing is reported, what was reported stays, only
+   the monitoring counts the time (`need.Watch.waits`), and the reading is tried again soon (`further.EARLY_RETRY_S`).
 
 6. **Central measurement** (ADR-538 section 6, step P2; `central.renewals`): once the hub says the measurement runs
    centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
@@ -84,7 +85,7 @@ class Outcome(Enum):
     RENEWED = "renewed"
     """A new version was written: it is read next."""
     WAITS = "waits"
-    """The renewal failed for a passing reason: nothing is known of the login yet."""
+    """The renewal failed, and the provider did not refuse it: nothing is known of the login yet."""
     SETTLED = "settled"
     """The reading counts as it is."""
 
@@ -275,9 +276,9 @@ class Renewer:
     """Record ID -> its `retry_at` that an answer of `REFUSALS` set."""
 
     def waits(self, record_id: str, now: float) -> bool:
-        """The record's last renewal failed for a passing reason and is tried again (module docstring, step 5a)."""
+        """The record's renewal that just failed was not refused by the provider (module docstring, step 5a)."""
         until = self.retry_at.get(record_id, float("-inf"))
-        return now < until and self.denied.get(record_id) != until
+        return not (now < until and self.denied.get(record_id) == until)
 
     async def renew(self, item: Subscription, now: float, *, force: bool = False) -> bool:
         """Renew the record when its fresh version is still due (`force`: after a `401`) (module docstring); True when
