@@ -434,6 +434,22 @@ describe('who used how much: the landing page', () => {
     expect(infoTexts('subusage.figures.info')[0]).toContain('People are ordered by tokens');
   });
 
+  it('asks again for the figures of a chosen span while the hub still makes them', async () => {
+    const t = await world();
+    const id = 'made'.repeat(6);
+    onUsage(t, (_body, target) =>
+      new URL(String(target), 'https://hub.example').searchParams.get('order') === id
+        ? answer('range', [entry(t, { measured: null })], [overall(ADA, null, null, 4_000, [], { tokenShare: 1 })])
+        : { order: { id, state: 'waiting' } },
+    );
+    open(t, '/subscriptions/usage?period=range&from=2026-11-20&to=2026-11-21');
+    await waitFor(() => expect(persons()).toHaveLength(1));
+    const orders = t.client
+      .of(USAGE)
+      .map((call) => new URL(call.target, 'https://hub.example').searchParams.get('order'));
+    expect(orders).toEqual(['new', id]);
+  });
+
   it('switches to the week and to a chosen span in its address, and refuses an invalid span', async () => {
     const t = await world();
     onUsage(t, (_body, target) => {

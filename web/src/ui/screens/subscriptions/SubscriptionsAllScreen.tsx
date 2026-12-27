@@ -226,9 +226,10 @@ function ListBody({
   const asks = ownerAsks(asking);
   const all = [...(page?.entries.values() ?? [])].filter((entry) => !only || asks(entry.row));
   const noneShown = only && all.length === 0;
-  // that none waits is the hub's word alone: its newest answer names none. After a failed read, from an older hub that
-  // names none at all, and while it names one the list does not hold (yet), it is not known
-  const unknown = noneShown && !(state.current && asking?.length === 0);
+  // how many wait is the hub's word alone, by its newest answer. After a failed read (rows of an earlier one stay, but
+  // are not counted), from an older hub that names none at all, and while it names one the list does not hold (yet),
+  // it is not known
+  const unknown = only && !(state.current && (all.length > 0 || asking?.length === 0));
   const found = all.filter(
     ({ row, account }) =>
       (category === '' || account.category === category) &&
@@ -248,21 +249,20 @@ function ListBody({
   const count = (value: number) => formatNumber(value, locale);
   return (
     <>
-      {page !== null && page.entries.size === 0 && (
-        // whether one waits comes first: a list that holds none does not say it while the hub may know one
-        <p className="text-gray-700" data-testid={unknown ? 'subscriptions.all.none' : 'subscriptions.empty'}>
-          {t(unknown ? 'subscriptions.waiting.unknown' : 'subscriptions.empty')}
-        </p>
-      )}
-      {page !== null && page.entries.size > 0 && (
-        <>
-          {!unknown && (
-            <p
-              className="text-sm text-gray-600"
-              role="status"
-              data-testid="subscriptions.all.count"
-              data-count={items.length}
-            >
+      {page !== null && (
+        // one live region for all it can say, so a screen reader hears every change of it
+        <div role="status">
+          {unknown ? (
+            // whether one waits comes first: a list that holds none does not say it while the hub may know one
+            <p className="text-gray-700" data-testid="subscriptions.all.none">
+              {t('subscriptions.waiting.unknown')}
+            </p>
+          ) : page.entries.size === 0 ? (
+            <p className="text-gray-700" data-testid="subscriptions.empty">
+              {t('subscriptions.empty')}
+            </p>
+          ) : (
+            <p className="text-sm text-gray-600" data-testid="subscriptions.all.count" data-count={items.length}>
               {narrowed
                 ? t('calm.list.count.filtered', { shown: count(items.length), total: count(all.length) })
                 : all.length === 1
@@ -270,33 +270,29 @@ function ListBody({
                   : t('calm.list.count', { count: count(all.length) })}
             </p>
           )}
-          <WindowedList
-            listId="subscriptions.all"
-            items={items}
-            getKey={itemKey}
-            Row={ListRow}
-            same={sameItem}
-            rowAttributes={itemAttributes}
-            newest="start"
-            page={PAGE_ROWS}
-            maxRows={MAX_ROWS}
-            testId="subscriptions.all.rows"
-            className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
-            // an open row menu or (i) paints beyond the box of its row (as the rows of `FullListPage`)
-            rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
-            empty={
-              <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.all.none">
-                {t(
-                  unknown
-                    ? 'subscriptions.waiting.unknown'
-                    : noneShown
-                      ? 'subscriptions.waiting.none'
-                      : 'calm.list.none',
-                )}
-              </p>
-            }
-          />
-        </>
+        </div>
+      )}
+      {page !== null && page.entries.size > 0 && !(unknown && noneShown) && (
+        <WindowedList
+          listId="subscriptions.all"
+          items={items}
+          getKey={itemKey}
+          Row={ListRow}
+          same={sameItem}
+          rowAttributes={itemAttributes}
+          newest="start"
+          page={PAGE_ROWS}
+          maxRows={MAX_ROWS}
+          testId="subscriptions.all.rows"
+          className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+          // an open row menu or (i) paints beyond the box of its row (as the rows of `FullListPage`)
+          rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
+          empty={
+            <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.all.none">
+              {t(noneShown ? 'subscriptions.waiting.none' : 'calm.list.none')}
+            </p>
+          }
+        />
       )}
     </>
   );

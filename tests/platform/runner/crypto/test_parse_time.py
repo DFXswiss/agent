@@ -1,9 +1,9 @@
 """Copied from tests/platform/hub/crypto/test_parse_time.py.
 
-U-HUB-crypto: `agent_hub.crypto.encoding.parse_time` reads the fields of the header time by their places instead
-of `strptime` (pull request #1942, ADR-1191: the access decision reads about eight times per candidate) and answers
-exactly as the former implementation for every input - the same moment for every text it accepted, `header_invalid`
-for every input it refused - so no caller can tell them apart.
+U-HUB-crypto: `agent_hub.crypto.encoding.parse_time` reads the header time with `datetime.fromisoformat` instead
+of `strptime` (pull requests #1942 and #3244, ADR-1191: the access decision reads several times per candidate) and
+answers exactly as the former implementation for every input - the same moment for every text it accepted,
+`header_invalid` for every input it refused - so no caller can tell them apart.
 
 The former implementation is kept here as the reference (`former`). The texts compared: every value of each field
 on its own (every year 0000-9999, every two digits of month, day, hour, minute and second, every three digits of the
