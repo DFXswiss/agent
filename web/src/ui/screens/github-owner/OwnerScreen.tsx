@@ -436,20 +436,28 @@ function Owner({ page }: { readonly page: OwnerPage }) {
   );
 }
 
-/** What the page shows: `kept` are the organizations whose last read failed and whose page is the one before. */
+/** What the page shows: `kept` are the organizations whose newest read failed and whose page is of another one. */
 interface Shown extends OwnerFound {
   readonly kept: readonly string[];
 }
 
-/** `found` with the page `before` of each organization whose read failed now, in the order of `orgs`. */
-function keep(found: OwnerFound, before: OwnerFound | null, orgs: readonly string[]): Shown {
-  const kept = (before?.pages ?? []).filter((page) => found.failed.some((item) => item.org === page.org));
-  const pages = [...found.pages, ...kept].sort((a, b) => orgs.indexOf(a.org) - orgs.indexOf(b.org));
-  return { pages, failed: found.failed, kept: kept.map((page) => page.org) };
+/** The answer of the `newest` read, in the order of `orgs`; an organization whose read failed there has the latest page
+ *  of both answers. One that read no longer knows never comes back. */
+function keep(newest: OwnerFound, other: OwnerFound | null, orgs: readonly string[]): Shown {
+  const failed = new Set(newest.failed.map((item) => item.org));
+  const latest = new Map(newest.pages.map((page) => [page.org, page]));
+  for (const page of other?.pages ?? []) {
+    const held = latest.get(page.org);
+    if (failed.has(page.org) && (held === undefined || Date.parse(page.now) > Date.parse(held.now)))
+      latest.set(page.org, page);
+  }
+  const pages = [...latest.values()].sort((a, b) => orgs.indexOf(a.org) - orgs.indexOf(b.org));
+  return { pages, failed: newest.failed, kept: pages.map((page) => page.org).filter((org) => failed.has(org)) };
 }
 
 /** The newest answer for the owner; it stays on the page while a live frame reads again and when that read fails. Each
- *  answer counts that is newer than the one shown, so frames in quick succession never hold every one back. */
+ *  answer counts that is newer than the one shown, so frames in quick succession never hold every one back; an older
+ *  one still fills the place of an organization whose newer read failed. */
 function useOwner(owner: string, orgs: string | null): { readonly found: Shown | null; readonly retry: () => void } {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
@@ -466,7 +474,7 @@ function useOwner(owner: string, orgs: string | null): { readonly found: Shown |
       if (newest.current.subject !== subject) return;
       setAnswer((last) => {
         const before = last !== null && last.subject === subject ? last : null;
-        if (before !== null && before.asked > asked) return last;
+        if (before !== null && before.asked > asked) return { ...before, found: keep(before.found, found, each) };
         return { subject, asked, found: keep(found, before?.found ?? null, each) };
       });
     });

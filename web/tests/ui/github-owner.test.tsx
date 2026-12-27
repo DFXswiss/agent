@@ -325,6 +325,56 @@ describe('the overview', () => {
     expect(screen.getByRole('heading', { name: 'third' })).toBeInTheDocument();
   });
 
+  /** Each read of the page waits for its own answer; `{ code }` lets that read fail. */
+  async function reads(count: number) {
+    const t = await world();
+    const answers = Array.from({ length: count }, held);
+    let asked = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/github/invented`, async () => {
+      const answer = await answers[asked++]!.answer;
+      if (typeof answer.code === 'string') throw new HubError(answer.code, 503);
+      return answer;
+    });
+    mount(t, SCREEN, PATH);
+    for (let more = 1; more < count; more += 1) frame(t);
+    await waitFor(() => expect(asked).toBe(count));
+    return answers;
+  }
+
+  const at = (name: string, now: string) => page({ now, repos: [repo({ repo: `invented/${name}` })] });
+
+  it('shows the older answer that arrives after the newer read failed, and says that the newer one failed', async () => {
+    const [first, second] = await reads(2);
+    await second!.give({ code: 'unavailable' });
+    expect(await screen.findByTestId('github-owner.failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('github-owner.repo')).toBeNull();
+    await first!.give(at('first', '2026-12-26T10:00:00.000Z'));
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    expect(screen.getByTestId('github-owner.failed')).toHaveTextContent('it shows the last state');
+  });
+
+  it('shows the latest page of all answers while the newest read failed', async () => {
+    const [first, second, third, fourth] = await reads(4);
+    await second!.give(at('second', '2026-12-26T10:02:00.000Z'));
+    expect(await screen.findByRole('heading', { name: 'second' })).toBeInTheDocument();
+    await fourth!.give({ code: 'unavailable' });
+    expect(await screen.findByTestId('github-owner.failed')).toBeInTheDocument();
+    await third!.give(at('third', '2026-12-26T10:03:00.000Z'));
+    expect(await screen.findByRole('heading', { name: 'third' })).toBeInTheDocument();
+    await first!.give(at('first', '2026-12-26T10:01:00.000Z'));
+    expect(screen.getByRole('heading', { name: 'third' })).toBeInTheDocument();
+    expect(screen.getByTestId('github-owner.failed')).toBeInTheDocument();
+  });
+
+  it('never brings back an owner the newest answer no longer knows', async () => {
+    const [first, second] = await reads(2);
+    await second!.give({ code: 'not_found' });
+    expect(await screen.findByTestId('github-owner.none')).toBeInTheDocument();
+    await first!.give(at('first', '2026-12-26T10:00:00.000Z'));
+    expect(screen.getByTestId('github-owner.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('github-owner.repo')).toBeNull();
+  });
+
   it('leads from the figures of the page itself to its cards', async () => {
     const t = await world(
       page({ totals: { repos: 2, pulls: 7, ignored: 0, tests_red: 0, tests_due: 0, times_due: 0, times_slow: 0 } }),
