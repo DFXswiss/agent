@@ -13,6 +13,7 @@ import pytest
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES, overview_of, situation_of, work_state_of
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device.tasks import TASK_STATES, encode_cursor
+from agent_hub.sessions import rows
 from agent_hub.tasks import query, read, routes
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -317,11 +318,9 @@ def test_every_filter_keeps_the_tasks_of_the_workgroup_s_list_and_of_the_counter
     assert sizes >= {0, 1, 2, 4}
     # "Finished today" of the reader's day
     assert _listed(desk, reader, done_today="UTC") == ([found["done"]], 1)
-    # two days later, told by the record: a clock moved on by two days ends the reader's session as well
-    desk.execute(
-        "UPDATE hub.task_attention SET since = since - interval '2 days' WHERE task_id = %s",
-        found["done"],
-    )
+    # two days later, past the 12 hours of the test's browser sessions
+    desk.execute("UPDATE hub.browser_session SET expires_at = expires_at + interval '2 days'")
+    desk.hub.clock.advance(2 * 86400)
     assert _listed(desk, reader, done_today="UTC") == ([], 0)
     assert _listed(desk, reader, work_state="done") == ([found["done"]], 1)
 
@@ -449,6 +448,31 @@ def test_a_query_answers_from_one_snapshot(desk: Desk, monkeypatch: pytest.Monke
     assert _listed(desk, writer, query=merge) == ([first], 1)
     assert changes == []
     assert _listed(desk, writer, query=merge) == ([second], 1)
+
+
+def test_a_later_page_and_its_total_are_of_one_snapshot(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a total at its bound a later page is a statement of its own, also without a query: while the last task
+    ceases to match between the two, the answer is that of the time before, not its total beside an empty page."""
+    writer = desk.scene.writer
+    tasks = [_capture(desk, writer) for _ in range(3)][::-1]
+    desk.execute("UPDATE hub.task SET urgency = 'urgent' WHERE id = ANY(%s::uuid[])", tasks)
+    monkeypatch.setattr(read, "ORG_TOTAL_MAX", 2)
+    first = _asked(desk, writer, urgency="urgent", limit="2")
+    assert ([row["task_id"] for row in first["tasks"]], first["total"]) == (tasks[:2], 3)
+    columns = rows.task_columns
+    statements: list[Any] = []
+
+    def overtaken(*given: Any) -> str:
+        statements.append(given)
+        if len(statements) == 2:  # the total is read, the page is not
+            desk.execute("UPDATE hub.task SET urgency = 'normal' WHERE id = %s", tasks[2])
+        return columns(*given)
+
+    monkeypatch.setattr(rows, "task_columns", overtaken)
+    later = {"urgency": "urgent", "limit": "2", "before": first["next_before"]}
+    assert _listed(desk, writer, **later) == ([tasks[2]], 3)
+    assert len(statements) == 2
+    assert _listed(desk, writer, **later) == ([], 2)
 
 
 def test_the_list_takes_every_clause_of_a_joined_condition(desk: Desk) -> None:

@@ -25,6 +25,10 @@ what the filters compare (`fleet_pages.prepared`) - and stores it in the same st
 before the first reader comes, and an answer an earlier release stored is replaced. A start build that fails is logged
 and changes nothing else; until an answer is stored a reader gets `503 unavailable` with `Retry-After: 1`.
 
+**Only of its own form.** The row names the form of the stored answer (`form`, `FORM`, migration
+`20261227182414_fleet_answer_form`). A hub reads only an answer of its own form: one a release with other
+fields stored counts as none, before the start build ends and when it fails.
+
 **Kept current for readers.** A request asks its app's builder for the next build (`Builds.ask`: in memory, no
 statement in the request). The builder's task writes the sign `wanted` into the row (`SIGN_SQL`), so the builders of
 every hub process see it, and builds while a sign stands. After each read the builder keeps the answer current for
@@ -98,6 +102,12 @@ REFRESH_SECONDS = 3.0
 """While it keeps the answer current, a new build begins once the newest one is this old by the database's clock: an
 answer a reader gets is at most this and one build old, below `OUTDATED_SECONDS`."""
 
+FORM = 1
+"""The form of the answer this release builds. Raise it with every change of the fields of the shared answer that
+the contract of an answer stored before does not allow (contracts/api/platform-fleet.response.json): a hub never serves
+an answer of another form (`READ_SQL`). 0 is an answer from before the forms were counted; 1 has no counter of VM slots
+(contracts/changes/VM-SLOTS.md)."""
+
 NO_DISK_WAIT = "(SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
 """The source of a statement of the builder whose commit does not wait for the disk: `synchronous_commit` off for its
 transaction only (in autocommit the statement is its transaction). Nothing the builder writes has to outlive a crash of
@@ -136,7 +146,7 @@ WANTED_SQL = "SELECT wanted FROM hub.fleet_answer WHERE id = 1"
 """Whether a reader asked since the newest build began (no row: none ever asked)."""
 STORE_SQL = (
     "UPDATE hub.fleet_answer SET seq = seq + 1, built_at = %s, overview = %b, checks = %s, marks = %s::jsonb,"
-    f" pages = %b, pages_of = seq + 1 FROM {NO_DISK_WAIT} WHERE id = 1 RETURNING seq"
+    f" form = {FORM}, pages = %b, pages_of = seq + 1 FROM {NO_DISK_WAIT} WHERE id = 1 RETURNING seq"
 )
 """The newest answer built, in the place of the one before, with the next number (`seq`), and in the same statement
 `synchronous_commit` off for its transaction only (in autocommit the statement is its transaction), as
@@ -154,7 +164,7 @@ READ_SQL = (
     " m.ids, m.states, m.at, m.by, m.reasons, m.releases, m.classes"
     f" FROM (SELECT EXISTS (SELECT 1 FROM hub.platform_role WHERE {fleet.ADMIN_WHERE}) AS admin,"
     f" ARRAY({fleet.READER_ORGS_SQL}) AS orgs) r"
-    " LEFT JOIN hub.fleet_answer f ON r.admin AND f.id = 1 AND f.overview IS NOT NULL"
+    f" LEFT JOIN hub.fleet_answer f ON r.admin AND f.id = 1 AND f.overview IS NOT NULL AND f.form = {FORM}"
     " LEFT JOIN LATERAL (SELECT (f.seq, f.built_at) IS DISTINCT FROM (%s::bigint, %s::timestamptz) AS newer) n ON true"
     " LEFT JOIN LATERAL (SELECT"
     " array_agg(k.id) AS ids, array_agg(d.state::text) AS states,"
@@ -164,7 +174,8 @@ READ_SQL = (
     " LEFT JOIN hub.device d ON d.id = k.id::uuid"
     f" WHERE d.id IS NULL OR {fleet.MARK_SQL} <> k.mark) m ON true"
 )
-"""The right (`fleet.is_admin`), the orgs the reader is an active member of (`fleet.READER_ORGS_SQL`, for
+"""Only an answer of this release's form (`FORM`).
+The right (`fleet.is_admin`), the orgs the reader is an active member of (`fleet.READER_ORGS_SQL`, for
 `fleet_pages.Index.pulls`) and, only for a platform admin, the number of the stored answer (`seq`) with the hub time it
 was built for; its bytes and its index only when the process holds no copy of that number and that time (the last two
 parameters, NULL without a copy), and instead of the index the orgs' parts of its CI checks when a hub of an earlier
@@ -242,7 +253,8 @@ class Stored:
 
 def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     """`403 forbidden` unless the user is a platform admin; else the stored answer for this reader (`READ_SQL`), None
-    while none was built. One statement in autocommit on a pooled connection, handed back as it was lent - no `BEGIN`,
+    while none of this release's form (`FORM`) was built.
+    One statement in autocommit on a pooled connection, handed back as it was lent - no `BEGIN`,
     no `COMMIT` beside the request (as `agent_hub.http.nonces.insert_nonce`); the answer's bytes only when `copies`
     holds none of its number and `built_at` (then kept there). When a device it lists holds no longer the `Marks` of
     the build, `Stored.view` lays them over it."""
@@ -416,7 +428,9 @@ class Builds:
         """One step of the builder on a pooled connection (on its worker thread): the sign of a read or of the start,
         or a renewal while the span lasts, then under the lock the claim and the build; `built`, `wait` (the seconds),
         `fresh` (a renewal found the newest build younger than `REFRESH_SECONDS`: the seconds until it is that old),
-        `busy` (another process holds the lock), `again` (a sign came while the lock was held) or `idle` (no sign)."""
+        `busy` (another process holds the lock), `failed` (the unlock failed after a claim that found no row:
+        `advisory.unlock` closed the connection, so the lock ended with it, and the next step comes after
+        `TICK_SECONDS`), `again` (a sign came while the lock was held) or `idle` (no sign)."""
         with self._pool.connection() as connection:
             connection.autocommit = True
             try:

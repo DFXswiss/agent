@@ -334,7 +334,11 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
     keys.bill.meter.desk.offline(keys.issuer)
     assert _quotas(keys)["platform"] == {"available": False}
     keys.online(keys.issuer)
-    assert found["operator"]["granted"] is True
+    # every entry names its provider (ADR-1882)
+    assert (found["operator"]["granted"], {entry["provider"] for entry in found["operator"]["subscriptions"]}) == (
+        True,
+        {"claude"},
+    )
     assert [
         (entry["label"], entry["state"], entry["used_percent"]) for entry in found["operator"]["subscriptions"]
     ] == [

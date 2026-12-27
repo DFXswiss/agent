@@ -3,7 +3,7 @@
 // `GET /v1/me/subscriptions/usage/hours` checked hour by hour and line by line, one series per line of the course
 // "net free" (and the user's own use of other subscriptions) with the hub's sums (an hour without use a bar of 0, no
 // series when nothing was used), and the label of an hour on a night the clock changes.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { historyRange } from '../../../src/core/subscriptions/summary';
 import {
@@ -32,6 +32,7 @@ const ZONE = process.env.TZ;
 // the zone of the process comes back after each test (the CI runners' zone is UTC when none is set)
 afterEach(() => {
   process.env.TZ = ZONE ?? 'UTC';
+  vi.useRealTimers();
 });
 
 /** A fixed offset of `minutes` east of UTC (as `getTimezoneOffset` counts it: the negative). */
@@ -56,7 +57,7 @@ describe('the span of the bars', () => {
       minute: 30,
     });
     expect(hoursTarget(hoursWindow(historyRange('7d'), T, 15))).toBe(
-      '/v1/me/subscriptions/usage/hours?since=2026-11-25T11%3A15%3A00.000Z&until=2026-12-02T12%3A07%3A30.000Z&minute=15&partial=true',
+      '/v1/me/subscriptions/usage/hours?since=2026-11-25T11%3A15%3A00.000Z&until=2026-12-02T12%3A07%3A30.000Z&minute=15',
     );
   });
 
@@ -89,9 +90,12 @@ describe('the answer of the hub', () => {
     ],
     // in the order of `hours` as the hub sends them
     lines: [
-      { category: 'workspace', provider: 'claude', tokens: [0, 1200, 30, 4] },
+      { category: 'workspace', provider: 'claude', tokens: [0, 1000, 30, 0] },
+      { category: 'workspace', provider: 'openai', tokens: [0, 200, 0, 4] },
       { category: 'view', provider: 'claude', tokens: [0, 0, 0, 0] },
-      { category: 'other', provider: 'claude', tokens: [0, 50, 7, 0] },
+      { category: 'view', provider: 'openai', tokens: [0, 0, 0, 0] },
+      { category: 'other', provider: 'claude', tokens: [0, 50, 0, 0] },
+      { category: 'other', provider: 'openai', tokens: [0, 0, 7, 0] },
     ],
   };
 
@@ -105,9 +109,12 @@ describe('the answer of the hub', () => {
     ]);
     // every line in the order of the hours, oldest first
     expect(found.lines).toEqual([
-      { category: 'workspace', provider: 'claude', tokens: [1200, 0, 30, 4] },
+      { category: 'workspace', provider: 'claude', tokens: [1000, 0, 30, 0] },
+      { category: 'workspace', provider: 'openai', tokens: [200, 0, 0, 4] },
       { category: 'view', provider: 'claude', tokens: [0, 0, 0, 0] },
-      { category: 'other', provider: 'claude', tokens: [50, 0, 7, 0] },
+      { category: 'view', provider: 'openai', tokens: [0, 0, 0, 0] },
+      { category: 'other', provider: 'claude', tokens: [50, 0, 0, 0] },
+      { category: 'other', provider: 'openai', tokens: [0, 0, 7, 0] },
     ]);
     const chart = hoursChart(found);
     // the hour without use is an empty slot of its own, not left out; a line without use keeps its series (the legend
@@ -115,9 +122,12 @@ describe('the answer of the hub', () => {
     expect(chart).toEqual({
       x: found.hours.map((hour) => hour.start / 1000),
       series: [
-        { metric: 'workspace:claude', values: [1200, 0, 30, 4] },
+        { metric: 'workspace:claude', values: [1000, 0, 30, 0] },
+        { metric: 'workspace:openai', values: [200, 0, 0, 4] },
         { metric: 'view:claude', values: [0, 0, 0, 0] },
-        { metric: 'other:claude', values: [50, 0, 7, 0] },
+        { metric: 'view:openai', values: [0, 0, 0, 0] },
+        { metric: 'other:claude', values: [50, 0, 0, 0] },
+        { metric: 'other:openai', values: [0, 0, 7, 0] },
       ],
     });
     // the series add up to the hub's hours: the browser sums nothing of its own
@@ -131,16 +141,20 @@ describe('the answer of the hub', () => {
     expect(hoursChart({ hours: [], lines: [] })).toEqual({ x: [], series: [] });
     // with the lines of the course: its lines first in its order – one the hours do not hold without use – so each
     // keeps the course's position and colour, the others after them
-    const course = ['view:claude', 'workspace:claude'];
-    expect(hoursChart({ ...found, lines: found.lines.slice(1) }, course).series).toEqual([
-      { metric: 'view:claude', values: [0, 0, 0, 0] },
+    const course = ['view:openai', 'workspace:claude'];
+    expect(hoursChart({ ...found, lines: found.lines.slice(4) }, course).series).toEqual([
+      { metric: 'view:openai', values: [0, 0, 0, 0] },
       { metric: 'workspace:claude', values: [0, 0, 0, 0] },
-      { metric: 'other:claude', values: [50, 0, 7, 0] },
+      { metric: 'other:claude', values: [50, 0, 0, 0] },
+      { metric: 'other:openai', values: [0, 0, 7, 0] },
     ]);
-    expect(hoursChart(found, ['workspace:claude']).series.map((series) => series.metric)).toEqual([
+    expect(hoursChart(found, ['workspace:openai']).series.map((series) => series.metric)).toEqual([
+      'workspace:openai',
       'workspace:claude',
       'view:claude',
+      'view:openai',
       'other:claude',
+      'other:openai',
     ]);
     // nothing used: no series, whatever the course
     expect(hoursChart(parseHours(unused), course).series).toEqual([]);
@@ -153,7 +167,7 @@ describe('the answer of the hub', () => {
         },
       },
     } as never;
-    const loaded = await loadHours(context, historyRange('5h'), T, east(330));
+    const loaded = await loadHours(context, historyRange('5h'), T, undefined, east(330));
     expect(loaded).toEqual(found);
     expect(asked).toEqual([`GET ${hoursTarget({ since: at('2026-12-02T06:30:00.000Z'), until: T, minute: 30 })}`]);
     // the browser's zone by default
@@ -162,28 +176,45 @@ describe('the answer of the hub', () => {
     expect(asked.at(-1)).toBe(`GET ${hoursTarget({ since: at('2026-12-02T11:00:00.000Z'), until: T, minute: 0 })}`);
   });
 
-  it('is asked for once more without `partial` when an older hub refuses the parameter, and for nothing else', async () => {
+  it('is asked for again by its order until the hub has made it, and no longer once the read was replaced', async () => {
+    vi.useFakeTimers();
     const asked: string[] = [];
-    let refusal = new HubError('request_invalid', 400);
+    const placed = (name: string) => ({
+      ...answer,
+      hours: null,
+      lines: null,
+      order: { id: name.repeat(22), state: 'waiting' },
+    });
+    let answers: unknown[] = [placed('a'), placed('b'), answer];
     const context = {
       client: {
         request: async (_method: string, target: string) => {
           asked.push(target);
-          if (target.includes('partial=')) throw refusal;
-          return answer;
+          return answers.length > 1 ? answers.shift() : answers[0];
         },
       },
     } as never;
-    const span = { since: at('2026-12-02T11:00:00.000Z'), until: T, minute: 0 };
-    const load = () => loadHours(context, historyRange('1h'), T, east(0));
-    expect(await load()).toEqual({ ...parseHours(answer), prepared: true });
-    expect(asked).toEqual([hoursTarget(span), hoursTarget(span, false)]);
-    expect(asked[1]).not.toContain('partial');
-    // any other failure is the caller's, and nothing is asked again
+    const target = hoursTarget({ since: at('2026-12-02T11:00:00.000Z'), until: T, minute: 0 });
+    let live = true;
+    const load = () => loadHours(context, historyRange('1h'), T, () => live, east(0));
+    const read = load();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(await read).toEqual(parseHours(answer));
+    // the order of the newest answer: the hub starts a new one for an order it no longer keeps
+    expect(asked).toEqual([target, `${target}&order=${'a'.repeat(22)}`, `${target}&order=${'b'.repeat(22)}`]);
     asked.length = 0;
-    refusal = new HubError('unavailable', 503);
-    await expect(load()).rejects.toBe(refusal);
-    expect(asked).toEqual([hoursTarget(span)]);
+    answers = [placed('a')];
+    const replaced = expect(load()).rejects.toMatchObject({ code: 'unavailable' });
+    live = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    await replaced;
+    expect(asked).toEqual([target]);
+    // a read nobody can replace is asked for to its end
+    process.env.TZ = 'UTC';
+    answers = [placed('a'), answer];
+    const alone = loadHours(context, historyRange('1h'), T);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await alone).toEqual(parseHours(answer));
   });
 
   it('is unavailable when it is malformed', () => {

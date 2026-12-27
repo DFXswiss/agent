@@ -41,7 +41,7 @@ from agent_runner.runplace.source import Keys
 from agent_runner.workvm import calls, jobs, remote
 from tests.platform.forward_loop import forward
 from tests.platform.forward_loop import run as run_forward
-from tests.platform.runner.workvm.test_remote_processes import AGENT, ECHO, FLOOD, STREAM, Program, drive, until
+from tests.platform.runner.workvm.test_remote_processes import AGENT, DEAF, ECHO, FLOOD, STREAM, Program, drive, until
 from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, ran_once, sealed_scratch, tar_of, work
 
 PLACEMENT = "0193002d-0000-7000-8000-0000000000d1"
@@ -78,7 +78,10 @@ class Device:
         frame = json.loads(text)
         await self.hub.channels.frame(self, frame, admit=self.hub.admit, audit=self.hub.audit, calls=True)
 
-    def offer_data(self, text: str) -> bool:
+    def drop_refusals(self, start: str) -> None:
+        """None waits: the frames are on their way at once."""
+
+    def offer_data(self, text: str, lane: object = None) -> bool:
         """A frame of the hub to this device's socket, read by its runner in order."""
         assert len(text.encode()) <= MAX_FRAME_BYTES
         self.coming.append(json.loads(text))
@@ -217,6 +220,52 @@ def test_the_end_of_a_placement_the_target_does_not_hold_changes_nothing(tmp_pat
         assert held.placed == {}
         await shell.close()
         await asyncio.sleep(0.05)
+
+    asyncio.run(scene())
+
+
+def test_the_end_of_a_placement_ends_what_still_runs_in_its_vm(tmp_path: Path) -> None:
+    """`Calls.remove` alone: a call that hangs, a process that runs and one whose start hangs are over when it
+    returns."""
+
+    async def scene() -> None:
+        hub = Hub()
+        deaf = Program(DEAF)
+        hung: list[str] = []
+
+        async def hang(name: str) -> Any:
+            hung.append(name)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                hung.remove(name)
+
+        async def call(_argv: Any, **_options: Any) -> Any:
+            await hang("call")
+
+        async def spawn(argv: Any) -> Any:
+            return await (deaf(argv) if list(argv) == AGENT else hang("start"))
+
+        shell = hub.placed(cast(SimVm, call), tmp_path, spawn=spawn)
+        relay = await shell.spawn(AGENT)
+        waiting = [
+            asyncio.ensure_future(shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)),
+            asyncio.ensure_future(shell.spawn(STREAM)),
+        ]
+        await until(lambda: sorted(hung) == ["call", "start"])
+        held = hub.target.calls
+        assert held is not None
+        server = held.server(PLACEMENT)
+        assert server is not None
+        assert (len(server.running), server.processes) == (1, 2)
+        await held.remove(PLACEMENT)
+        assert (hung, server.running, server.processes) == ([], {}, 0)
+        assert await asyncio.wait_for(relay.wait(), 10.0) == remote.LOST
+        await until(lambda: deaf.processes[0].returncode is not None)
+        for task in waiting:
+            task.cancel()
+        await asyncio.gather(*waiting, return_exceptions=True)
+        await shell.close()
 
     asyncio.run(scene())
 

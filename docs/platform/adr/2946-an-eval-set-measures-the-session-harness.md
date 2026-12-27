@@ -28,11 +28,11 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
 4. A case is judged by its result, not by the order of its steps and not by particular words.
    Where the task ends with a push, the result is the pushed branch and not the workspace; where the task asks for a pull request, it is part of the result.
 5. The behaviour of rule E-98 is measured from the operations a session requested and with the hub's own rule for an early stop (`agent_hub.earlystop.rule`), so the measure and the platform cannot drift apart.
-   Every question counts, and an open step for a person counts unless the case names its reason.
+   Every question and every `person.request` counts, and no line of the last answer may hand anything to a person (ADR-2911).
    The report gives each measure for each case as well.
 6. A judge answers one yes/no question per call, about the last answer or a delivered file, may answer unknown, and is never the model under test.
    Its agreement with a labelled sample is to be stored beside the sample.
-   A session set the labels of the sample and no person has checked them, so the agreement says how far two models agree; nothing is stored yet.
+   A session set the labels of the sample, and a session with another model checked them blind (`evals/harness/graders/README.md`); no person did, so the agreement says how far models agree; nothing is stored yet.
 7. How two reports are compared was written down before the first run (`evals/harness/README.md`).
 8. The model's credential stays in a gateway process of the test VM; neither the session nor a command it runs receives it.
 9. The run is ordered by a session and is no light check: it costs model use and time, and its result is an estimate, not a gate a machine decides.

@@ -3,7 +3,7 @@
 | Route | Right |
 |---|---|
 | `GET /v1/me/subscriptions` | `user`: own subscriptions with reading and state (`store.rows_for`), `shared` (ADR-703) |
-| `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103, ADR-896) |
+| `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103), a span ordered |
 | `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
 | `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
 | `GET /v1/orgs/{org}/usage/hours` | `org:member`: a workspace's tokens per hour (`tokens.answer`, ADR-896 §8) |
@@ -19,7 +19,9 @@
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
 `agent_hub.urgency.store.summary_holds`), read in the transaction of the answer; switched off the field is absent and
 the rule is not asked. The request itself reads and computes no figure: it leaves an order or fetches the answer of one
-(`agent_hub.subscriptions.orders`).
+(`agent_hub.subscriptions.orders`). So do the two reads of the token use per hour (`_hours`), of which the workspace's
+checks the membership in every request, and the caller's own, before it hands out an answer, that the caller may still
+see all it shows.
 While the switch `multi_agent` is on, the summary also has a row of the caller's own subscription login of the second
 agent program (`summary.program_rows`); switched off it is not read.
 
@@ -69,6 +71,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -84,6 +87,7 @@ from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.db import snapshot
+from agent_hub.db.pool import single
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events import ordered
@@ -115,6 +119,7 @@ from agent_hub.subscriptions import (
     summary,
     tokens,
     usage,
+    usagedays,
 )
 from agent_hub.urgency import store as urgency
 from agent_hub.workgroups.routes import path_id
@@ -127,6 +132,10 @@ Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 KIND = records.SUBSCRIPTION
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of the second program's subscriptions an organization holds, served here beside `KIND`."""
+ORDER_NEW = "new"
+"""`order` of the first request of who used how much (SUB-USAGE-ORDER): the client fetches the figures later."""
+REPEAT_AFTER_S = 1
+"""How soon a client that names no order repeats its request for a chosen span."""
 
 
 class UseBody(BaseModel):
@@ -162,6 +171,18 @@ class DevicePutBody(BaseModel):
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
     def run() -> T:
         with context.pool.connection() as connection, connection.transaction():
+            return work(connection)
+
+    return await asyncio.to_thread(run)
+
+
+async def _checked[T](context: HubContext, work: Callable[[Any], T]) -> T:
+    """`work`, a check that only reads and whose statements need no common snapshot, without a transaction around it
+    (`db.pool.single`): no `BEGIN`, no `COMMIT` and no reset of the connection, each of which is a round trip the
+    requests beside it wait for (ADR-2880 point 9)."""
+
+    def run() -> T:
+        with single(context.pool) as connection:
             return work(connection)
 
     return await asyncio.to_thread(run)
@@ -348,20 +369,56 @@ async def get_subscriptions_usage(
     session: str | None = None,
     task: str | None = None,
     subscription: str | None = None,
+    order: str | None = None,
 ) -> Response:
-    user, now = user_id(principal), context.clock()
-    name, fixed = usage.checked(period, since, until, now)
-    narrow = usage.narrowed(session, task, subscription)
+    """The running windows without `order` are answered with the figures. A chosen span and every request with `order` -
+    `new` or the ID of the answer before - read no figure: the request leaves an order or fetches the answer of one
+    (`agent_hub.subscriptions.orders`). A client from before SUB-USAGE-ORDER names no order for its span: it gets
+    `429 rate_limited` with `Retry-After` until the figures are made, and its unchanged repetition fetches them. The
+    agent tool repeats such a request by itself."""
+    user, narrow = user_id(principal), usage.narrowed(session, task, subscription)
+    asked = (period, since, until, session, task, subscription)
 
-    def work(connection: Any) -> dict[str, Any]:
-        platform = platform_state(connection, context.config.platform_root_key)
-        return usage.answer(connection, user, name, fixed, now, narrow=narrow, platform=platform)
+    def leave() -> Callable[[], bytes]:
+        """The period checked against the clock, and the work that makes its figures. A request for an order that is
+        kept is not checked again: the same one was when it left the order, and a span without an end grows since."""
+        name, fixed = usage.checked(period, since, until, context.clock())
 
-    return await _encoded(await _in_transaction(context, work))
+        def work() -> bytes:
+            at = context.clock()
+            span = usage.open_span(fixed, at) if fixed is not None and until is None else fixed
+            with context.pool.connection() as connection, connection.transaction():
+                platform = platform_state(connection, context.config.platform_root_key)
+                body = usage.answer(connection, user, name, span, at, narrow=narrow, platform=platform)
+            return _json(body)
+
+        return work
+
+    if order is None and period != "range":
+        return Response(await asyncio.to_thread(leave()), media_type="application/json")
+    if order is None:
+        made = orders.repeated(context, user, asked, leave, scope=orders.USAGE)
+        if made is None:
+            raise HubError("rate_limited", headers={"Retry-After": str(REPEAT_AFTER_S)})
+        return Response(made.result(), media_type="application/json")
+    found = orders.find(context, user, None if order == ORDER_NEW else order, scope=orders.USAGE)
+    if found is None or found.asked != asked:  # an order answers the parameters it was left for, and no others
+        found = orders.place(context, user, asked, leave(), scope=orders.USAGE)
+    elif found.answer.done():
+        return Response(found.answer.result(), media_type="application/json")
+    placed = {"id": found.id, "state": found.state}
+    return Response(
+        _json({"period": period, "subscriptions": None, "people": None, "people_total": None, "order": placed}),
+        media_type="application/json",
+    )
 
 
 @router.get(
-    "/v1/me/subscriptions/usage/hours", auth="browser", right="user", read_resource="me.subscriptions.usage.hours"
+    "/v1/me/subscriptions/usage/hours",
+    auth="browser",
+    right="user",
+    read_resource="me.subscriptions.usage.hours",
+    read_cursor=orders.FETCH,
 )
 async def get_subscriptions_usage_hours(
     context: Context,
@@ -371,15 +428,109 @@ async def get_subscriptions_usage_hours(
     until: str | None = None,
     minute: str | None = None,
     partial: str | None = None,
+    order: str | None = None,
 ) -> Response:
-    user = user_id(principal)
-    query = hours.checked(since, until, minute, context.clock(), partial)
+    """The token use per hour of the subscriptions the caller's page lists (`hours.answer`, SUB-HOURS). Which of them
+    the caller may see can change between the order and its fetch, so every request that hands out figures checks it
+    (`hours.still_shown`)."""
+    user, root = user_id(principal), context.config.platform_root_key
+    scope, figures = orders.Scope("me.subscriptions.usage.hours"), ("hours", "lines")
+    asked = _asked(context, user, order, partial, scope=scope, named=(since, until, minute), figures=figures)
 
-    def work(connection: Any) -> dict[str, Any]:
-        platform = platform_state(connection, context.config.platform_root_key)
-        return hours.answer(connection, user, query, platform)
+    def read(connection: Any, begun: hours.Query, kept: Kept) -> bytes:
+        platform = platform_state(connection, root)
+        listed = hours.listed(connection, user, platform)
+        kept.shown = listed.shown()
+        return _json(hours.answer(connection, user, begun, platform, listed))
 
-    return await _encoded(await _in_transaction(context, work))
+    def still(connection: Any) -> bool:
+        shown = asked.kept.shown
+        # only the pool's use of a shared subscription depends on the platform log
+        return hours.still_shown(connection, user, shown, platform_state(connection, root) if shown.shared else None)
+
+    if asked.made and not await _checked(context, still):
+        asked = asked.anew()
+    return _hours(context, user, asked, read)
+
+
+@dataclass(eq=False)
+class Kept:
+    """What an order of the token use per hour keeps for the requests that fetch its answer: the span as it was checked
+    when the order was left, and what its answer shows of other people's use, once it is made."""
+
+    query: hours.Query
+    shown: hours.Shown = field(default_factory=hours.Shown)
+
+
+@dataclass(frozen=True)
+class Asked:
+    """A read of the token use per hour: what its order is for (`orders.Scope`), the span as the request named it
+    (requests that name the same one share an order), the fields of its figures, which are null until the order's answer
+    is made, the kept order it names (None: it leaves a new one), that order's `Kept`, and whether its answer was there
+    when the request came (`made`): read once, so an answer made while the request is worked on is never handed out
+    without the check of its route."""
+
+    scope: orders.Scope
+    named: tuple[str | None, ...]
+    figures: tuple[str, ...]
+    order: orders.Order | None
+    kept: Kept
+    made: bool = False
+
+    def anew(self) -> Asked:
+        """The same read with an order of its own instead of the kept one. It keeps the span as it was checked for that
+        one: the longest span would be too long now, and the client asked for no other."""
+        return replace(self, order=None, kept=Kept(self.kept.query), made=False)
+
+
+def _asked(
+    context: HubContext,
+    user: UUID,
+    order: str | None,
+    partial: str | None,
+    *,
+    scope: orders.Scope,
+    named: tuple[str | None, str | None, str | None],
+    figures: tuple[str, ...],
+) -> Asked:
+    """The checked request. One that names a kept order with the span the order was left for goes by that span as it was
+    checked then, also for the order that replaces it (`Asked.anew`): the clock moved since, so the longest span would
+    be too long now. Every other request leaves a new order, and its span is checked. `partial` of older clients is
+    refused but for its one value and changes nothing: every answer names `prepared` (ADR-2880)."""
+    if partial not in (None, "true"):
+        raise HubError("request_invalid", detail={"pointers": ["/partial"]})
+    found = orders.find(context, user, order, scope=scope)
+    if found is not None and found.asked == named:
+        return Asked(scope, named, figures, found, found.about, found.answer.done())
+    return Asked(scope, named, figures, None, Kept(hours.checked(*named, context.clock())))
+
+
+def _hours(context: HubContext, user: UUID, asked: Asked, read: Callable[[Any, hours.Query, Kept], bytes]) -> Response:
+    """The answer of the order the request names, once it is made, else the state of that order or of the new one the
+    request leaves (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER). Its route has checked in this request that the
+    caller may see the answer. The figures are those of the time the work begins, so also a request that shares a
+    waiting order gets none older than itself."""
+    found, kept = asked.order, asked.kept
+    if found is None:
+
+        def work() -> bytes:
+            begun = kept.query.begun(context.clock())
+            with context.pool.connection() as connection, connection.transaction():
+                connection.execute(usagedays.SNAPSHOT)
+                return read(connection, begun, kept)
+
+        found = orders.place(context, user, asked.named, work, scope=asked.scope, about=kept)
+    elif asked.made:
+        return Response(found.answer.result(), media_type="application/json")
+    query = kept.query
+    body = {
+        "since": format_time(query.since),
+        "until": format_time(query.until),
+        "minute": query.minute,
+        **dict.fromkeys(asked.figures),
+        "order": {"id": found.id, "state": found.state},
+    }
+    return Response(_json(body), media_type="application/json")
 
 
 @router.get(
@@ -387,6 +538,7 @@ async def get_subscriptions_usage_hours(
     auth="browser",
     right="org:member",
     read_resource="org.usage.hours",
+    read_cursor=orders.FETCH,
     feature=WORKSPACE_USAGE,
 )
 async def get_workspace_usage_hours(
@@ -398,20 +550,26 @@ async def get_workspace_usage_hours(
     until: str | None = None,
     minute: str | None = None,
     partial: str | None = None,
+    order: str | None = None,
 ) -> Response:
     """The token use per hour of the workspace `org` (`tokens.answer`, ADR-896 section 8): every active member reads
-    it; anybody else gets `404 not_found`, as for an unknown organization."""
+    it; anybody else gets `404 not_found`, as for an unknown organization. The right is checked in every request, the
+    one that leaves an order and each one that fetches its answer, and the answer depends on nothing else: it counts
+    every session of the organization, whoever's subscription it ran on."""
     user, found = user_id(principal), path_id(org)
-    query = hours.checked(since, until, minute, context.clock(), partial)
-
-    def work(connection: Any) -> bytes:
-        rights.require(connection, user, rights.ORG_MEMBER, org_id=found)
-        return tokens.answer(connection, found, query)
-
-    return Response(await _in_transaction(context, work), media_type="application/json")
+    scope = orders.Scope("org.usage.hours", found)
+    asked = _asked(context, user, order, partial, scope=scope, named=(since, until, minute), figures=tokens.FIGURES)
+    await _checked(context, lambda c: rights.require(c, user, rights.ORG_MEMBER, org_id=found))
+    return _hours(context, user, asked, lambda connection, begun, _kept: tokens.answer(connection, found, begun))
 
 
-@router.get("/v1/me/subscriptions/summary", auth="browser", right="user", read_resource="me.subscriptions.summary")
+@router.get(
+    "/v1/me/subscriptions/summary",
+    auth="browser",
+    right="user",
+    read_resource="me.subscriptions.summary",
+    read_cursor=orders.FETCH,
+)
 async def get_subscriptions_summary(
     context: Context,
     principal: CurrentPrincipal,

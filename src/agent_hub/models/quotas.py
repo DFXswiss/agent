@@ -7,7 +7,8 @@ checks `org:member`):
   (`unreadable`) and the latest observed limit (`limited`, `hub.quota_limit`).
 - `operator`: `granted` when the verified platform log grants the organization the operator's subscriptions (the
   latest `org_operator_subscriptions`, ADR-079); only then `subscriptions`: the newest snapshot of every active
-  platform device that is an active member of the organization (`hub.operator_quota`), ordered by device and name.
+  platform device that is an active member of the organization (`hub.operator_quota`), ordered by device and name,
+  each with its `provider` as every list of subscriptions names it (`PROVIDER`; ADR-1882).
   `used_percent` / `resets_at` are those of the subscription's fullest window of the whole subscription
   (`five_hour`, `seven_day`; per-model windows do not count, ADR-081 section 2); null without one. `fable`: for
   using Fable only (ADR-091 section 3a) the fullest of the 5 hours, the week and the week of Fable - Fable use counts
@@ -70,6 +71,9 @@ MODEL_WEEK = "weekly:"
 FABLE = "fable"
 FAMILIES = (FABLE, "opus", "sonnet", "haiku")
 """The model families a week per model can count for (ADR-641 section 6)."""
+PROVIDER = "claude"
+"""The provider of every token file of a platform device: the first program's (ADR-1882, the amendment of 2026-12-27).
+Named here, since `agent_hub.subscriptions.store` with the same word reads this module."""
 
 
 def _when(value: datetime | None) -> str | None:
@@ -155,6 +159,8 @@ def subscription_state(
     outage) -, and then the release is unknown (`now`, shown as none) whatever the others reset."""
     counted = FABLE if fable else family
     used_up = [window for window in windows if _counted(window["window"], counted) and window["used_percent"] >= FULL]
+    if not used_up and not limited:
+        return None
     if any(window["resets_at"] is None for window in used_up):
         # it blocks for an unknown time: a later reset of another used-up window is no release
         return now
@@ -436,6 +442,11 @@ def operator_subscriptions(connection: Connection, org: UUID, now: datetime) -> 
     return [operator_entry(entry, now) for entry in operator_files(connection, org, now)]
 
 
+def _named(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The token files of an answer, each with its `provider` (`PROVIDER`)."""
+    return [{**entry, "provider": PROVIDER} for entry in entries]
+
+
 def platform_available(connection: Connection, org: UUID, now: datetime, window: int) -> bool:
     """`platform.available` of the answer (module docstring)."""
     row = connection.execute(
@@ -474,14 +485,14 @@ def org_quotas(
     if wanted is not None:
         page = _operator_page(connection, granted_to[0] if granted else None, now, wanted)
         if wanted.part is not None:
-            return {"part": wanted.part, "subscriptions": page.rows, **page.extra()}
+            return {"part": wanted.part, "subscriptions": _named(page.rows), **page.extra()}
         own = _own(connection, user)
         own = {**own, "windows": own["windows"][: wanted.limit], "windows_total": len(own["windows"])}
-        operator = {"granted": granted, "subscriptions": page.rows, "subscriptions_total": page.total}
+        operator = {"granted": granted, "subscriptions": _named(page.rows), "subscriptions_total": page.total}
     else:
         own = _own(connection, user)
         files = operator_subscriptions(connection, granted_to[0], now) if granted else []
-        operator = {"granted": granted, "subscriptions": files}
+        operator = {"granted": granted, "subscriptions": _named(files)}
     answer: dict[str, Any] = {
         "own": own,
         "operator": operator,

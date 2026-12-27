@@ -235,7 +235,7 @@
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.workvm_s`; `WORKVM_IDLE_SECONDS` is not read.
 
 ### WV-15  Idle stop and deletion of stopped VMs
-- where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms.stop` (2509)
+- where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms._expired` (3958), `WorkVms.stop` (2509)
 - names: `agent_runner.workvm.manager:WorkVms.idle_pass`, `agent_runner.workvm.manager:WorkVms._idle_one`, `agent_runner.workvm.manager:Settings.idle_seconds`, `agent_runner.workvm.manager:Settings.keep_stopped_seconds`, `agent_runner.config:Config.workvm_idle_seconds`, `agent_runner.config:Config.workvm_keep_stopped_seconds`, `agent_runner.workvm.manager:WorkVms.last_call`
 - kind: threshold, schedule, local-state
 - decides: stops a VM after `WORKVM_IDLE_SECONDS` (600) without a call or job and deletes a stopped VM with its disk after `WORKVM_KEEP_STOPPED_SECONDS` (86400).
@@ -642,11 +642,12 @@
 - risk: low
 
 ### WV-45  Cadence and order of the housekeeping passes
-- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_proof`, `PROOF_INTERVAL`
+- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_untaken`, `UNTAKEN_INTERVAL`, `run_workvm_proof`, `PROOF_INTERVAL`
 - names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_guard`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_placed`,
-  `agent_runner.workvm.tasks:PROOF_INTERVAL`
+  `agent_runner.workvm.tasks:run_workvm_untaken`, `agent_runner.workvm.tasks:UNTAKEN_INTERVAL`, `agent_runner.workvm.tasks:PROOF_INTERVAL`
 - kind: schedule
-- decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs (`workvm_placed`, ML-18) every 60 s beside them, health every 30 s, the slots' disk answers (`workvm_disk`, #1855) every 15 s, a look every 5 s for a proof an update asks for (`workvm/proof.py`).
+- decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs (`workvm_placed`, ML-18) every 60 s beside them,
+  the look for placed test runs nobody took up (`workvm_untaken`) every 5 s, health every 30 s, the slots' disk answers (`workvm_disk`, #1855) every 15 s, a look every 5 s for a proof an update asks for (`workvm/proof.py`).
 - inputs: constants.
 - hub knows today: nothing.
 - two devices differ: none that matters.

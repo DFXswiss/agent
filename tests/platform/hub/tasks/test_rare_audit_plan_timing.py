@@ -9,11 +9,14 @@ which a generic plan cannot match to a partial index, and no index held `task.cl
 action - the common case - read its whole history.
 
 The scene: one task with `HISTORY` audit rows of other actions, a second task of the same size whose only model switch
-and closing are its oldest rows (the rare event at the far end of the walk), and a third without any history. Beside
-them sessions with a history of their own: without a row of a session its two indexes are empty and cost the same. The
-test runs each statement `EXECUTIONS` times on one connection with the hub's defaults and as often with
-`plan_cache_mode = force_generic_plan`; every execution is timed from the call to the last row and must stay below
-`BOUND_MS` - no average, percentile or repetition excuses one. The generic plans must read `audit_task_rare`."""
+and closing are its oldest rows (the rare event at the far end of the walk), and a third without any history. Every
+audit row names one of `SESSIONS` sessions, some of them a `session.control`, and the other tables the plans read hold
+`ROWS` tasks with a session each, their transitions, their owners' credentials and a watch row per link: over an empty
+table the planner takes a sequential scan or an index as its statistics happen to be - autovacuum wrote them during the
+seed or did not -, and of two indexes without a row any. Every seeded table is analyzed before the plans are read. The
+test runs each statement `EXECUTIONS` times on one connection with the hub's defaults and as often with `plan_cache_mode
+= force_generic_plan`; every execution is timed from the call to the last row and must stay below `BOUND_MS` - no
+average, percentile or repetition excuses one. The generic plans must read `audit_task_rare`."""
 
 from __future__ import annotations
 
@@ -34,6 +37,10 @@ from tests.platform.hub.quiet import quiet
 pytestmark = [pytest.mark.timing]
 HISTORY = 400_000
 """Audit rows of other actions per large task (production's longest task histories are of this order)."""
+SESSIONS = 1_000
+"""The sessions the audit rows of a large task name."""
+ROWS = 5_000
+"""Tasks, sessions, credentials and watch rows of the scene, enough that an index beats the scan of the table."""
 EXECUTIONS = 16
 """Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
 BOUND_MS = 100.0
@@ -41,12 +48,13 @@ CLOSE_SQL = "SELECT EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = %s AND a
 """The audit part of `watch._RESTART_FACTS` for one task and session start, as the statement correlates it."""
 
 _SEED = """
-INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, target_kind, target_id, detail, prev_hash,
-  hash)
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, session_id, target_kind, target_id, detail,
+  prev_hash, hash)
 SELECT s.base + row_number() OVER (), date_trunc('milliseconds', now() - make_interval(secs => %(n)s - k)), 'hub',
   CASE WHEN %(rare)s AND k = 1 THEN 'session.model_switched' WHEN %(rare)s AND k = 2 THEN 'task.close'
+    WHEN k %% 500 = 3 THEN 'session.control'
     ELSE (ARRAY['event.append', 'session.transition', 'task.fields', 'pr.outcome'])[1 + k %% 4] END,
-  'ok', %(org)s::uuid, %(task)s::uuid, 'task', %(task)s,
+  'ok', %(org)s::uuid, %(task)s::uuid, md5(%(task)s || 's' || k %% %(sessions)s)::uuid, 'task', %(task)s,
   CASE WHEN %(rare)s AND k = 1 THEN jsonb_build_object('from_access', 'a', 'to_access', 'b', 'from_model', 'm1',
     'to_model', 'm2', 'cause', 'limit', 'until', NULL) ELSE '{}'::jsonb END,
   md5(%(task)s || 'p' || k || s.base) || md5(%(task)s || 'q' || k || s.base),
@@ -54,19 +62,28 @@ SELECT s.base + row_number() OVER (), date_trunc('milliseconds', now() - make_in
 FROM (SELECT coalesce(max(seq), 1) AS base FROM hub.audit) s, generate_series(1, %(n)s) k
 """
 """`n` audit rows of one task, oldest first; with `rare` its two oldest rows are a model switch and a closing."""
-SESSIONS, SESSION_ROWS = 20, 50
-_SEED_SESSIONS = """
-INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, session_id, target_kind, target_id, detail,
-  prev_hash, hash)
-SELECT b.base + row_number() OVER (), date_trunc('milliseconds', now()), 'hub',
-  CASE WHEN k = 1 THEN 'session.control' ELSE 'session.transition' END, 'ok', %(org)s::uuid, s.id, 'session',
-  s.id::text,
-  CASE WHEN k = 1 THEN '{"action": "interrupt"}'::jsonb ELSE '{}'::jsonb END,
-  md5(s.id || 'p' || k) || md5(s.id || 'q' || k), md5(s.id || 'h' || k) || md5(s.id || 'j' || k)
-FROM (SELECT max(seq) AS base FROM hub.audit) b, (SELECT unnest(%(sessions)s::uuid[]) AS id) s,
-  generate_series(1, %(rows)s) k
+
+_SCENE = """
+SET session_replication_role = replica;
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number, status,
+  urgency, status_at, rank)
+SELECT md5('task' || g)::uuid, %(org)s, md5('wg' || g %% 50)::uuid, md5('user' || g %% 500)::uuid, 'idle', now(), now(),
+  now(), g, 'inProgress', 'normal', now(), lpad(g::text, 8, '0') || '1' FROM generate_series(1, %(rows)s) g;
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, active_at)
+SELECT md5('session' || t.number)::uuid, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'idle', now(), now() FROM hub.task t;
+INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)
+SELECT s.id, n, (ARRAY['requested', 'working', 'idle'])[n], 'prompt', now(), now()
+FROM hub.session s, generate_series(1, 3) n;
+INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,
+  is_primary, record_digest)
+SELECT md5('credential' || g)::uuid, md5('user' || g)::uuid, 'claude_subscription', 1, 1, 'h', '\\x01',
+  decode(repeat('01', 64), 'hex'), now(), now(), true, '\\x01' FROM generate_series(1, %(rows)s) g;
+INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)
+SELECT md5('wg' || g %% 50)::uuid, 1, md5('tag' || g), 'clean', now(), now() FROM generate_series(1, %(rows)s) g;
+SET session_replication_role = origin
 """
-"""`SESSION_ROWS` audit rows of each of `SESSIONS` sessions, one of them a person's control of it."""
+"""The rows beside the audit log that the facts of a start read (module docstring), written without the triggers."""
+SEEDED = ("hub.audit", "hub.task", "hub.session", "hub.session_transition", "hub.credential", "hub.pr_link_watch")
 
 
 def _seed(database: HubDatabase) -> tuple[str, str, str]:
@@ -74,11 +91,11 @@ def _seed(database: HubDatabase) -> tuple[str, str, str]:
     org = str(uuid7())
     missing, rare, empty = (str(uuid7()) for _ in range(3))
     with database.admin() as admin:
-        admin.execute(_SEED, {"org": org, "task": missing, "n": HISTORY, "rare": False})
-        admin.execute(_SEED, {"org": org, "task": rare, "n": HISTORY, "rare": True})
-        sessions = [uuid7() for _ in range(SESSIONS)]
-        admin.execute(_SEED_SESSIONS, {"org": org, "sessions": sessions, "rows": SESSION_ROWS})
-    quiet(database, "hub.audit")
+        for task, holds in ((missing, False), (rare, True)):
+            admin.execute(_SEED, {"org": org, "task": task, "n": HISTORY, "rare": holds, "sessions": SESSIONS})
+        for statement in _SCENE.split(";"):
+            admin.execute(statement, {"org": org, "rows": ROWS} if "%" in statement else None)
+    quiet(database, *SEEDED)
     return missing, rare, empty
 
 
@@ -162,9 +179,9 @@ def test_the_model_switch_answers_the_newest_switch_of_its_task(migrated_db: Hub
     task, other = str(uuid7()), str(uuid7())
     org = str(uuid7())
     with migrated_db.admin() as admin:
-        admin.execute(_SEED, {"org": org, "task": task, "n": 5, "rare": True})
-        admin.execute(_SEED, {"org": org, "task": other, "n": 5, "rare": True})
-        admin.execute(_SEED, {"org": org, "task": task, "n": 5, "rare": True})
+        admin.execute(_SEED, {"org": org, "task": task, "n": 5, "rare": True, "sessions": 2})
+        admin.execute(_SEED, {"org": org, "task": other, "n": 5, "rare": True, "sessions": 2})
+        admin.execute(_SEED, {"org": org, "task": task, "n": 5, "rare": True, "sessions": 2})
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
         newest = connection.execute(
             "SELECT at FROM hub.audit WHERE task_id = %s AND action = 'session.model_switched'"

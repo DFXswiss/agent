@@ -219,7 +219,7 @@ def test_the_hub_writes_what_the_database_cannot_write_exactly(watch: Watch, nam
 
 def test_the_rules_read_the_values_sample_json_gives(watch: Watch) -> None:
     """`Latest.values` holds what `sample_json` gives for the values the fleet's rules read (stale, broken, shares,
-    alarms); the alarms only with the memory inside."""
+    alarms, reachable); the alarms only with the memory inside."""
     _insert(watch, {}, age=4.5)
     columns = _newest(watch)
     found = fleet.sample_of(columns)

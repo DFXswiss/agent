@@ -245,6 +245,23 @@ describe('monitoring screen', () => {
     await cards();
   });
 
+  it('reads the overview at once with "Read again" and shows what the hub answers then', async () => {
+    let low = 1;
+    const t = await setup({
+      body: (w) => {
+        const body = overview(w, Date.now());
+        return { ...body, summary: { ...body.summary, capacity_low: low } };
+      },
+    });
+    expect(await screen.findByTestId('monitoring.capacity-warning')).toHaveTextContent('on 1 device(s)');
+    const reads = () => t.w.client.of('GET /v1/monitoring/overview').length;
+    const before = reads();
+    low = 2;
+    fireEvent.click(screen.getByTestId('monitoring.reload'));
+    await waitFor(() => expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('on 2 device(s)'));
+    expect(reads()).toBe(before + 1);
+  });
+
   it('reads no task titles on the monitoring page, which shows no session, but on the page of the devices', async () => {
     const t = await setup();
     const wg = t.w.world.defaultWg;
@@ -1210,7 +1227,7 @@ describe('monitoring tree volume', () => {
     })),
     summary: { capacity_low: 0, memory_alarms: 0, unassigned },
   });
-  // More entries than the window holds after its three moves (it slides past TREE_MAX_ROWS), and no more: the
+  // More entries than the window holds after its two moves (it slides past TREE_MAX_ROWS), and no more: the
   // unassigned list builds a row for every session before it windows them, under coverage about 3 ms each, and 600
   // took the windowed test past its 5 s limit on CI.
   const LARGE = TREE_MAX_ROWS + TREE_SIZE;
@@ -1230,7 +1247,7 @@ describe('monitoring tree volume', () => {
     expect(list).toHaveAttribute('data-total', String(LARGE));
     expect(list.children).toHaveLength(TREE_SIZE);
     expect(first()).toBe('01930000-0000-7000-8000-000000000000');
-    for (let move = 0; move < 3; move += 1) readOn('monitoring.unassigned.list');
+    for (let move = 0; move < 2; move += 1) readOn('monitoring.unassigned.list');
     expect(list.children).toHaveLength(TREE_MAX_ROWS);
     expect(first()).toBe('01930000-0000-7000-8000-000000000050');
     expect(screen.getByTestId('monitoring.unassigned.list.newer')).toBeInTheDocument();

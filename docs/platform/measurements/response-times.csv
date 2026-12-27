@@ -513,7 +513,7 @@ GET /v1/device/notices,9.9,2026-12-27T08:36:42.042Z,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,2027-01-24T00:00:00Z
 
-POST /v1/device/operations,2.6,2026-12-27T05:37:24.486Z,
+POST /v1/device/operations,7.6,2026-12-27T16:10:41.380Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 
@@ -1099,7 +1099,7 @@ GET /v1/orgs/{org}/task-handling,1.8,2026-12-26T11:11:07.391Z,
 
 PUT /v1/orgs/{org}/task-handling,2.6,2026-12-26T09:30:18.412Z,
 
-GET /v1/orgs/{org}/tasks,11.0,2026-12-27T11:18:37.834Z,
+GET /v1/orgs/{org}/tasks,7.6,2026-12-27T15:25:02.418Z,
 
 GET /v1/orgs/{org}/tasks/counts,20.5,2026-12-26T11:10:21.380Z,
 
@@ -1189,7 +1189,11 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,6.8,2026-12-27T07:10:10.206Z,
+GET /v1/platform/fleet,5.1,2026-12-27T12:41:57.607Z,
+
+GET /v1/platform/fleet/series,1.8,2026-12-27T12:42:07.671Z,
+
+GET /v1/platform/fleet/{device}/series,1.8,2026-12-27T12:42:18.377Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 

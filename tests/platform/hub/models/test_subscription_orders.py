@@ -131,6 +131,8 @@ def test_the_work_runs_in_the_order_of_arrival_on_one_thread_under_its_own_owner
     for order in placed:
         order.answer.result(WAIT)
     assert seen == [(str(n), f"task {orders.OWNER}") for n in range(20)]
+    orders.place(hub_context, USER, "a", work("hours"), scope=orders.Scope("hours", uuid4())).answer.result(WAIT)
+    assert seen[-1] == ("hours", "task hours")
 
 
 def test_an_order_is_found_by_its_user_in_its_hub_only(hub_context: _Hub) -> None:
@@ -144,6 +146,51 @@ def test_an_order_is_found_by_its_user_in_its_hub_only(hub_context: _Hub) -> Non
         with pytest.raises(HubError) as refused:
             orders.find(hub_context, USER, name)
         assert refused.value.code == "request_invalid"
+
+
+def test_an_order_is_found_for_its_own_read_and_organization_only(hub_context: _Hub, held: _Held) -> None:
+    """The orders of the summary and of the token use per hour share the thread and the limits, never an answer: the
+    same words asked of another read or for another organization are an order of their own."""
+    scopes = [orders.SUMMARY, orders.Scope("hours"), *(orders.Scope("org.hours", uuid4()) for _ in range(2))]
+    placed = [
+        orders.place(hub_context, USER, "a", f"{number}".encode, scope=scope) for number, scope in enumerate(scopes)
+    ]
+    assert len({order.id for order in placed}) == len(scopes)
+    for order, own in zip(placed, scopes, strict=True):
+        assert orders.place(hub_context, USER, "a", "".encode, scope=own) is order
+        for scope in scopes:
+            found = orders.find(hub_context, USER, order.id, scope=scope)
+            assert found is (order if scope == own else None)
+    # one limit for all of them: the oldest goes, whichever read left it
+    for number in range(orders.WAITING - len(scopes) + 1):
+        _place(hub_context, f"further {number}")
+    assert [order.answer.cancelled() for order in placed] == [True, False, False, False]
+    held.free()
+    assert [order.answer.result(WAIT) for order in placed[1:]] == [b"1", b"2", b"3"]
+
+
+def test_an_order_belongs_to_the_read_it_was_left_for(hub_context: _Hub, held: _Held) -> None:
+    """`Scope`: the same figures of another read are another order, found under its own scope only; its statements count
+    under the name of that read."""
+    seen: list[str] = []
+
+    def work() -> bytes:
+        owner = timing.CURRENT.get()
+        assert owner is not None
+        seen.append(f"{owner.kind} {owner.route}")
+        return b""
+
+    scopes = (orders.SUMMARY, orders.USAGE)
+    placed = {scope: orders.place(hub_context, USER, "a", work, scope=scope) for scope in scopes}
+    assert orders.place(hub_context, USER, "a", work, scope=orders.USAGE) is placed[orders.USAGE]
+    for scope, order in placed.items():
+        assert [orders.find(hub_context, USER, order.id, scope=other) is order for other in placed] == [
+            other == scope for other in placed
+        ]
+    held.free()
+    for order in placed.values():
+        order.answer.result(WAIT)
+    assert seen == ["task me.subscriptions.summary", "task me.subscriptions.usage"]
 
 
 def test_an_answer_is_kept_for_a_while_and_only_so_many(hub_context: _Hub, monkeypatch: pytest.MonkeyPatch) -> None:

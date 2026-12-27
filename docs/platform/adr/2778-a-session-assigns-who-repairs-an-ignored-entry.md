@@ -1,6 +1,7 @@
 # ADR-2778: A session assigns who repairs an ignored list entry
 
 Status: Accepted (2026-12-25), on the owner's orders of 2026-12-24 and 2026-12-25.
+Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): for a test run of this repository the assignment comes first, and the ignored entry names its task; a run that is red only for an overrun of 100 ms needs no assignment.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-72](../KONZEPT.md#e-72), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-91](../KONZEPT.md#e-91)
 - Deviates from DESIGN.md: no
@@ -44,7 +45,7 @@ Status: Accepted (2026-12-25), on the owner's orders of 2026-12-24 and 2026-12-2
 10. A refusal is an ordinary decision of the registration with an existing code: `params_invalid`, `not_found` or `limit_exceeded`.
 11. The read is an endpoint of its own with the right `org:member`, as the reads of the core pull requests: no existing one answers by repository and entry.
     It pages over the rows and leaves out those with a closed target, so a page may hold fewer rows than its limit.
-12. The asking task never waits for the target: its completion, the check for an early stop and the hint of an answer read `person.request` alone.
+12. The asking task never waits for the target: its completion and the check for an early stop do not read it.
 
 ## Consequences
 

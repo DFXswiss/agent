@@ -1,8 +1,9 @@
 // The token use per hour on "My subscriptions" (SUB-HOURS; 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde
 // als Balken", below the course of "net free"). The hub sums the hours (`GET /v1/me/subscriptions/usage/hours`, ADR-896):
-// per hour and line of the course "net free" (category and provider: "DFX Workspace · Claude", "View only · Claude")
+// per hour and line of the course "net free" (category and provider: "DFX Workspace · Claude", "DFX Workspace · ChatGPT")
 // the tokens of everybody's use of the subscriptions the page lists – the own ones, and the workspace's by the sessions
-// of the user's organizations –, and the line `other`, the user's own use of subscriptions the page does not list;
+// of the user's organizations –, and per provider a line `other`, the user's own use of subscriptions the page does not
+// list; the provider is the one the hub names (SUB-HOURS-PROVIDER; an older hub names "claude" on every line);
 // every hour of the span, also one without use. The browser sums nothing: it asks for the span, draws per hour one bar
 // per line, stacked, and labels the hours in the viewer's time zone.
 //
@@ -19,11 +20,12 @@ import type { ChartData } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { ordered } from './orders';
 import { type Category, CATEGORIES, type HistoryRange } from './summary';
 
 export const HOUR_MS = 3_600_000;
 
-/** The line of the user's own use of subscriptions the page does not list (ADR-896 section 6). */
+/** The category of the user's own use of subscriptions the page does not list (ADR-896 section 6). */
 export const OTHER = 'other';
 
 /** The category of a line of the bars: one of the page, or `OTHER`. */
@@ -78,32 +80,16 @@ export function hoursWindow(range: HistoryRange, now: number, minute: number): H
   return { since: hourStart(now - range.seconds * 1000, minute), until: now, minute };
 }
 
-/** The query of a read of `window`. `partial`: the page takes an answer in which hours the hub still sums are missing
- *  and names them (`Hours.prepared`); a hub asked without it answers every hour in full (SUB-HOURS-PREPARED). */
-export function hoursQuery(window: HoursWindow, partial: boolean): string {
-  const query = new URLSearchParams({
+/** The query of a read of `window`. */
+export const hoursQuery = (window: HoursWindow): string =>
+  new URLSearchParams({
     since: formatTime(window.since),
     until: formatTime(window.until),
     minute: String(window.minute),
-  });
-  if (partial) query.set('partial', 'true');
-  return query.toString();
-}
+  }).toString();
 
 /** The target of the read of `window`. */
-export const hoursTarget = (window: HoursWindow, partial = true): string =>
-  `/v1/me/subscriptions/usage/hours?${hoursQuery(window, partial)}`;
-
-/** The hub's answer to the target of a read that takes a partial answer. A hub from before the parameter refuses it
- *  (`request_invalid`); it is asked once more without it, and its answer misses nothing. */
-export async function requestHours(context: RequestsContext, target: (partial: boolean) => string): Promise<unknown> {
-  try {
-    return await context.client.request('GET', target(true));
-  } catch (error) {
-    if (!(error instanceof HubError) || error.code !== 'request_invalid') throw error;
-    return await context.client.request('GET', target(false));
-  }
-}
+export const hoursTarget = (window: HoursWindow): string => `/v1/me/subscriptions/usage/hours?${hoursQuery(window)}`;
 
 export interface Hour {
   /** Unix ms. */
@@ -129,7 +115,7 @@ function hourOf(value: unknown): Hour {
 export interface Hours {
   /** Oldest first. */
   readonly hours: readonly Hour[];
-  /** In the hub's order (the categories of the page, `OTHER` last), their tokens in the order of `hours`. */
+  /** In the hub's order (the categories of the page, `OTHER` last, in each one line per provider), their tokens in the order of `hours`. */
   readonly lines: readonly HoursLine[];
   /** False while the hub still sums hours of the span: tokens of older hours may be missing (SUB-HOURS-PREPARED); an
    *  older hub sends none, and its hours miss nothing. */
@@ -180,15 +166,16 @@ export function parseHours(body: unknown): Hours {
   };
 }
 
-/** The hours of `range` up to `now` in the hours of the viewer's zone. */
+/** The hours of `range` up to `now` in the hours of the viewer's zone. The hub makes them after the request
+ *  (SUB-HOURS-ORDER, `ordered`); `live` false stops asking for them (the read was replaced). */
 export async function loadHours(
   context: RequestsContext,
   range: HistoryRange,
   now: number,
+  live: () => boolean = () => true,
   offset: ZoneOffset = browserOffset,
 ): Promise<Hours> {
-  const window = hoursWindow(range, now, zoneMinute(now, offset));
-  return parseHours(await requestHours(context, (partial) => hoursTarget(window, partial)));
+  return parseHours(await ordered(context, hoursTarget(hoursWindow(range, now, zoneMinute(now, offset))), live));
 }
 
 /** The chart data: per hour (x: its start in Unix seconds) one series per line (its key `hoursLineOf`) with its tokens;

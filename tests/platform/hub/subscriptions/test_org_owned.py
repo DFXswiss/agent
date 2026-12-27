@@ -267,7 +267,7 @@ def test_the_owner_moves_a_subscription_to_the_organization_and_back(desk: Any) 
     start = {"id": job, "direction": "to_org", "filter": "domain=example.com", "subscriptions": [record_id]}
     started = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=start)
     assert started.status_code == 200, started.text
-    assert [item["state"] for item in started.json()["items"]] == ["pending"]
+    assert [(item["state"], item["provider"]) for item in started.json()["items"]] == [("pending", "claude")]
     assert admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=start).status_code == 200
     moved = _org_record(studio, record_id, 2, admin)
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
@@ -286,6 +286,7 @@ def test_the_owner_moves_a_subscription_to_the_organization_and_back(desk: Any) 
     # every admin sees the job; the mailbox came along without a new login
     view = second.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
     assert (view["transfer"]["state"], view["transfer"]["done"]) == ("finished", 1)
+    assert [item["provider"] for item in view["items"]] == ["claude"]
     assert [job] == [
         item["id"] for item in second.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers").json()["transfers"]
     ]

@@ -666,13 +666,22 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, mon
 def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: HubDatabase, size: int) -> None:
     """ADR-1191: each statement of `see`, `write` and `refuse` at the largest list the hub takes, over the rows of 40
     lists (ten repositories): a first write, one that changes every row, one that changes none, three that replace every
-    name and one that removes all but one; with names of today's length and with the longest ones the hub takes."""
+    name and one that removes all but one; with names of today's length and with the longest ones the hub takes. Each
+    list is one the hub reads from a file (`lists.parse`).
+
+    Each of the seven is one read of a repository as `Reader.read_lists` writes it: its four lists back to back, each in
+    a transaction of its own, so a list meets what the ones before it left the database to do. The database is quiet
+    before each read alone: `reserve` keeps `reader.LISTS_SECONDS` between two reads of one repository. The reads of
+    several repositories in one pass, which follow each other without that wait, are not measured here."""
     repo = held.repo()
-    others = Spec("develop", TIMES, TIME_PATH)
-    spec = Spec("develop", TESTS, TEST_PATH)
+    files = lists.specs(NAME, lists.BRANCHES)
+    assert len(files) == 4
+    spec = files[0]
+    columns = ",2026-11-20T10:00:00Z,1,1,pass,\n"
     # names no compression of the database shortens
     names = [hashlib.shake_128(str(index).encode()).hexdigest(size // 2) for index in range(lists.MAX_ROWS)]
-    many = [Row(name, RUN, AT, 1.0, 1, "pass") for name in names]
+    many = lists.parse(TESTS, TEST_HEADER + "".join(name + columns for name in names))
+    assert (len(many), many[0]) == (lists.MAX_ROWS, Row(names[0], RUN, AT, 1.0, 1, "pass"))
     later = [Row(row.entry, RUN, AT + timedelta(hours=1), 2.0, 1, "pass") for row in many]
     taken: list[float] = []
 
@@ -707,16 +716,20 @@ def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: 
                 " generate_series(1, 700) n WHERE repo_id = %s",
                 (row[0],),
             )
-    quiet(migrated_db, "hub.core_list", "hub.core_list_row")
     timed = Timed(held.writer)
     others_of = [[replace(row, entry=f"{turn}{row.entry[1:]}") for row in many] for turn in "xyz"]
     for rows in (many, later, later, *others_of, later[:1]):
+        quiet(migrated_db, "hub.core_list", "hub.core_list_row")
         with held.writer.transaction():
-            lists.see(timed, repo, (spec, others), {spec: SHA}, FIXED_NOW)
-            lists.see(timed, repo, (spec, others), {spec: SHA, others: SHA}, FIXED_NOW)
+            lists.see(timed, repo, files, {spec: SHA}, FIXED_NOW)
+            lists.see(timed, repo, files, dict.fromkeys(files, SHA), FIXED_NOW)
             assert lists.reserve(timed, repo, FIXED_NOW, timedelta(0))
-            lists.write(timed, repo, Wanted(spec, SHA), rows, FIXED_NOW)
-            lists.refuse(timed, repo, Wanted(others, SHA), "unreadable")
+        for file in files:
+            with held.writer.transaction():
+                lists.write(timed, repo, Wanted(file, SHA), rows, FIXED_NOW)
+        with held.writer.transaction():
+            lists.refuse(timed, repo, Wanted(files[-1], SHA), "unreadable")
     print("the slowest statement in ms:", round(max(taken) * 1000, 1), "of", len(taken))
-    assert held.one("SELECT count(*) FROM hub.core_list_row WHERE gone_at IS NOT NULL") == (4 * lists.MAX_ROWS - 1,)
+    gone = len(files) * (4 * lists.MAX_ROWS - 1)
+    assert held.one("SELECT count(*) FROM hub.core_list_row WHERE gone_at IS NOT NULL") == (gone,)
     assert max(taken) < 0.100

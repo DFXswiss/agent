@@ -1,6 +1,7 @@
 """E-87 / ADR-1191 for the overview page of a GitHub owner (ADR-2895): `GET /v1/orgs/{org}/github/{owner}` and
 `GET /v1/orgs/{org}/github/{owner}/entries` with each kind of filter, at its first page and one from the end, within
-100 ms, each single request and each statement.
+100 ms, each single request by the hub's own clock and not rounded (ADR-1191 section 2, `agent_hub.http.timing`), and
+each statement. The client's times are printed beside them, by the filter.
 
 The volume, seeded as marked fixture setup: `REPOS` repositories of the owner with both lists on both branches (`ROWS`
 rows each, 4,800 of one branch together, where production holds about 1,350, and as many rows that are gone), an
@@ -20,6 +21,7 @@ from agent_hub.http import timing
 from agent_hub.pulls import lists, owner
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.operations.test_task_todos_timing import BOUND_MS, V7, Clock
 from tests.platform.hub.pulls.routes.support import SHA_A, Seed
@@ -131,23 +133,30 @@ def test_the_page_and_its_lists_answer_within_100_ms_at_volume(
         "skipped of one repository": {"state": owner.SKIPPED, "repo": "repo-1", "after": str(MARKERS - owner.PAGE)},
     }
     for _run in range(RUNS):
-        assert clock(OVERVIEW, partial(reader.get, path))["totals"]["repos"] == REPOS
-        for name, params in filters.items():
-            found = clock(f"{ENTRIES} {name}", partial(reader.get, rows, params=params))
-            assert found["entries"] or name in ("never", "invalid"), name
-    statements = [kept for kept in figures.snapshot().statements if kept.owner in {OVERVIEW, ENTRIES}]
+        with contracts_after():  # the client's checks after the timed calls: the first one loads `contracts/`, 0.4 s
+            assert clock(OVERVIEW, partial(reader.get, path))["totals"]["repos"] == REPOS
+            for name, params in filters.items():
+                found = clock(f"{ENTRIES} {name}", partial(reader.get, rows, params=params))
+                assert found["entries"] or name in ("never", "invalid"), name
+    snapshot = figures.snapshot()
+    routes = {f"{kept.method} {kept.route}": kept for kept in snapshot.routes}
+    statements = [kept for kept in snapshot.statements if kept.owner in {OVERVIEW, ENTRIES}]
     assert {kept.owner for kept in statements} == {OVERVIEW, ENTRIES}
     lines = [
-        f"E-87 {call}: {len(ms)} requests, slowest {max(ms):.1f} ms, median {sorted(ms)[len(ms) // 2]:.1f} ms"
+        f"E-87 {call}, at the client: {len(ms)} requests, slowest {max(ms):.1f} ms,"
+        f" median {sorted(ms)[len(ms) // 2]:.1f} ms"
         for call, ms in sorted(clock.ms.items())
     ]
     for call in (OVERVIEW, ENTRIES):
         longest = max((kept for kept in statements if kept.owner == call), key=lambda kept: kept.largest)
+        lines.append(f"E-87 {call}, at the hub: slowest of {routes[call].count} {routes[call].largest * 1000:.1f} ms")
         lines.append(f"E-87 {call}: longest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
     for line in lines:
         print(line)  # `pytest -s`
         job_summary(line)
-    over = {call: max(ms) for call, ms in clock.ms.items() if max(ms) > BOUND_MS}
+    # the hub measured every request, and its own time of each one is held to the bound (ADR-1191 section 2)
+    assert {call: routes[call].count for call in (OVERVIEW, ENTRIES)} == {OVERVIEW: RUNS, ENTRIES: RUNS * len(filters)}
+    over = {call: routes[call].largest * 1000 for call in (OVERVIEW, ENTRIES) if routes[call].largest * 1000 > BOUND_MS}
     assert not over, over
     slow = [kept for kept in statements if kept.largest * 1000 > BOUND_MS]
     assert not slow, slow

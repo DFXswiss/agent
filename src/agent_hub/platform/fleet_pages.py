@@ -46,7 +46,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.events.routes import parse_uuid
 from agent_hub.monitoring.read import is_stale, share, stale_at
-from agent_hub.platform import fleet
+from agent_hub.platform import fleet, fleet_state
 
 DEVICES, VMS, QUEUE, SUMMARY = PARTS = ("devices", "vms", "queue", "summary")
 _PARAMETERS = {
@@ -227,7 +227,7 @@ class Index:
 class View:
     """An answer with what an operator changed since its build (`fleet.Marks` of the changed devices): a retired device
     (`removed`, or no row any more) leaves it with its VMs, and a changed `state`, `pause` or `vm_class` takes the
-    device's place."""
+    device's place, with the one state (`status`) that follows from it."""
 
     def __init__(self, index: Index, marks: fleet.Marks) -> None:
         self.index = index
@@ -242,6 +242,7 @@ class View:
                 self.dropped.add(number)
                 continue
             row = {**json.loads(index.text(DEVICES, number)), "state": state, "pause": pause, "vm_class": vm_class}
+            row["status"] = fleet_state.status_of(row)  # the state follows the changed pause and device state at once
             self._changed[number] = row, _flags(row)
         self.dropped_vms = {vm for number in self.dropped for vm in index.owned(number)}
 
@@ -261,11 +262,10 @@ class View:
         rest: dict[str, Any] = self.index["rest"]
         if not self._changed and not self.dropped:
             return rest
-        before = self.index["flags"]
-        paused = sum(bool(now & PAUSED) - bool(before[number] & PAUSED) for number, (_, now) in self._changed.items())
+        changed = [(json.loads(self.index.text(DEVICES, number)), row) for number, (row, _) in self._changed.items()]
         devices = [json.loads(self.index.text(DEVICES, number)) for number in self.dropped]
         vms = [json.loads(self.index.text(VMS, number)) for number in self.dropped_vms]
-        return {**rest, **fleet.figures_after(rest, devices, vms, paused)}
+        return {**rest, **fleet.figures_after(rest, devices, vms, changed)}
 
     @property
     def totals(self) -> tuple[int, int]:

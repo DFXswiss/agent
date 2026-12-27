@@ -3,7 +3,7 @@
 
 The three rules of the order: an orphaned pull request (its task closed) gets a takeover - a new main session of the
 reopened task with the hub's notice; an idle task with an open pull request and no person-wait is woken by a notice;
-a pull request that waits for a named person (label `waits-for:<login>`) is left alone."""
+a pull request that waits for a person (`agent_hub.personwaits`) is left alone."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import OPEN_PULL_REASON, RETRY_REASONS
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks.service import PROMPT_LOCK
+from tests.platform.hub import person_waits
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -55,9 +56,7 @@ def _sweep(ops: Ops, now: datetime, switches: features.Switches | None = None) -
     return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=config))
 
 
-def _pull(
-    ops: Ops, task: str, *, role: str | None = "created", labels: list[str] | None = None, name: str = REPO
-) -> str:
+def _pull(ops: Ops, task: str, *, role: str | None = "created", waits: str | None = None, name: str = REPO) -> str:
     """An open pull request of a listed core repository `name` linked to the task (ADR-1137): by the task's operation
     in `role`, or by its title (`role` None)."""
     repo = str(uuid7())
@@ -70,16 +69,17 @@ def _pull(
     )
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, labels)"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
         " VALUES (%s, %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(),"
-        " 'draft', true, false, false, now(), 'reconcile', %s)",
+        " 'draft', true, false, false, now(), 'reconcile')",
         str(uuid7()),
         ops.desk.org,
         repo,
         NUMBER,
         HEAD,
-        labels or [],
     )
+    if waits is not None:
+        person_waits.wait(ops.desk, login=waits, repo_id=repo)
     _link(ops, repo, task, role)
     return repo
 
@@ -186,8 +186,8 @@ def test_an_idle_task_with_an_open_pull_request_is_woken(ops: Ops, published: Me
         "covers": [str(order)],
     }
     assert _records(ops) == [("notice", HEAD, None, ["told"], None)]
-    assert pull.LABEL in notice["text"]
-    assert "current labels plus that one" in notice["text"]  # the list replaces every label: `ci` stays
+    assert pull.ALONE in notice["text"]
+    assert "waits-for" not in notice["text"]  # no session records who waits for whom, on GitHub least of all
     assert notice["text"].endswith(pull.RULE)
     assert _notices(ops, ops.scene.other_device) == []  # not the session's device
     assert _sweep(ops, now + LATER) == {"told": 1}  # ordered once per head and session
@@ -374,17 +374,17 @@ def test_an_order_that_no_longer_holds_is_never_handed(ops: Ops) -> None:
     changes = (
         "UPDATE hub.core_pull SET state = 'merged' WHERE repo_id = %s",  # it ended
         "UPDATE hub.core_pull SET head_sha = 'd' || substr(head_sha, 2) WHERE repo_id = %s",  # a new head
-        "UPDATE hub.core_pull SET labels = '{waits-for:owner-login}' WHERE repo_id = %s",  # a person-wait
+        "INSERT INTO hub.pull_person_wait (pull_id, org_id, set_at)"  # a person-wait
+        " SELECT id, org_id, now() FROM hub.core_pull WHERE repo_id = %s",
     )
     for change in changes:
-        ops.desk.execute(
-            "UPDATE hub.core_pull SET state = 'open', head_sha = %s, labels = '{}' WHERE repo_id = %s", HEAD, repo
-        )
+        ops.desk.execute("UPDATE hub.core_pull SET state = 'open', head_sha = %s WHERE repo_id = %s", HEAD, repo)
         assert len(_notices(ops)) == 1
         ops.desk.execute(change, repo)
         assert _notices(ops) == [], change
-    ops.desk.execute("UPDATE hub.core_pull SET labels = '{waits-for: }' WHERE repo_id = %s", repo)
-    assert len(_notices(ops)) == 1  # an empty login names nobody
+    person_waits.end(ops.desk, repo_id=repo)
+    ops.desk.execute("UPDATE hub.core_pull SET labels = '{waits-for:owner-login}' WHERE repo_id = %s", repo)
+    assert len(_notices(ops)) == 1  # a person ended the wait, and a label is none
     assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={}).status_code == 200
     assert _notices(ops) == []
     assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/coordinator").status_code == 200
@@ -404,7 +404,7 @@ def test_a_task_works_on_an_open_pull_request(ops: Ops) -> None:
 
     assert not works(task)
     repo = _pull(ops, task)
-    _pull(ops, waiting, labels=["waits-for:owner-login"], name="invented-org/invented-other")
+    _pull(ops, waiting, waits="owner-login", name="invented-org/invented-other")
     assert works(task)
     assert not works(waiting)
     assert not works(other)
@@ -445,11 +445,11 @@ def test_a_task_whose_session_ended_is_started_again(ops: Ops) -> None:
 
 
 def test_a_pull_request_that_waits_for_a_person_is_left_alone(ops: Ops) -> None:
-    """Rule 1: the label `waits-for:<login>` records the person-wait on the pull request, and the guard counts it once
-    per head (`waits`, audited on the task); an empty login records nothing."""
+    """Rule 1: the hub keeps the person-wait (`agent_hub.personwaits`), and the guard counts it once per head
+    (`waits`, audited on the task); once a person ended it, the guard takes the pull request over."""
     now = _now(ops)
     task, session = ops.session()
-    repo = _pull(ops, task, labels=["ci", "Waits-For:owner-login"])
+    repo = _pull(ops, task, waits="owner-login")
     _session(ops, session, "idle", now)
     assert _sweep(ops, now + LATER) == {"left": 1}
     closed = ops.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
@@ -458,12 +458,10 @@ def test_a_pull_request_that_waits_for_a_person_is_left_alone(ops: Ops) -> None:
     assert _sweep(ops, now + LATER) == {"left": 1}  # also a closed task is not taken over
     assert _orders(ops, repo) == [("waits", None, HEAD, False)]  # counted once per head
     assert _steps(ops, task) == ["waits"]
-    # the count is the hub's notice record of the person-wait, with the login of the label (the test hub: records on)
+    # the count is the hub's notice record of the person-wait, with its login (the test hub: records on)
     waits = ("notice", HEAD, None, ["waits_for_person"], "owner-login")
     assert _records(ops) == [waits]
-    assert store.person_wait(["waits-for:owner-login"]) == "owner-login"
-    assert store.person_wait(["waits-for: ", "ci"]) is None
-    ops.desk.execute("UPDATE hub.core_pull SET labels = %s WHERE repo_id = %s", ["waits-for:"], repo)
+    person_waits.end(ops.desk, repo_id=repo)
     assert _sweep(ops, now + LATER) == {"start": 1}
     started = ("notice", HEAD, None, ["started"], None)
     assert sorted(_records(ops), key=str) == sorted([waits, started], key=str)  # both at the same clock
@@ -493,9 +491,10 @@ def test_the_notice_records_and_texts_follow_the_switches(ops: Ops) -> None:
     plain, recorded = pull.text("notice", REPO, NUMBER, HEAD), pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
     assert texts == [plain, plain, plain, recorded]
     assert pull.CLOSE in plain
-    assert pull.WAIT in plain
+    assert pull.ALONE in plain
     assert pull.CLOSE_RECORDED in recorded
-    assert pull.WAIT_RECORDED in recorded
+    assert pull.ALONE in recorded
+    assert "waits-for" not in plain + recorded  # no text teaches the label any more
     assert "comment that says why" not in recorded
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEXT_HEAD, repo)
     assert _sweep(ops, now + LATER, stored) == {"notice": 1}

@@ -20,9 +20,9 @@ same key again - a stream with another key ends at once.
 **On demand.** The source opens its end (`source_opener`) when its session makes a call and keeps it while calls come
 (`RemoteShell` closes it `IDLE_SECONDS` after the last answer); the hub then sends the target the hint `work.call`, and
 the target's end joins (`Calls.join`), serves the stream (`RemoteServer.serve`) and leaves with it. A target holds no
-end while nobody calls, so its socket keeps its places for the transfers that run (`ENDS_PER_SOCKET` of the hub); a
-long-lived process (`remote.PROCESSES`) keeps the placement's one stream, and with it one place at each end, for as
-long as it runs. A
+end while nobody calls, so its socket keeps its places for calls (`CALL_ENDS_PER_SOCKET` of the hub, apart from those of
+placed runs) for the streams in use; a long-lived process (`remote.PROCESSES`) keeps the placement's one stream, and
+with it one place at each end, for as long as it runs. A
 source end the hub refuses `busy` (the socket's places are taken) is opened again after `BUSY_SECONDS`, at most
 `BUSY_TRIES` times; anything else that breaks the stream is the `LinkBroken` of `RemoteShell`, which repeats its open
 calls under their IDs on a new stream, each run once by the target.
@@ -239,7 +239,8 @@ class Calls:
         return None if found is None else found.server
 
     async def remove(self, placement: str) -> None:
-        """The placement ended: its end leaves, and every kept output goes (the VM is deleted with it)."""
+        """The placement ended: its end leaves, then the calls and processes that still run in the VM end, and every
+        kept output goes (`remote.RemoteServer.close`; the VM is deleted with the placement)."""
         found = self.placed.pop(placement, None)
         if found is None:
             return
@@ -249,7 +250,7 @@ class Calls:
             with contextlib.suppress(BaseException):
                 await found.task
         if found.server is not None:
-            await found.server.forget()
+            await found.server.close()
 
     def join(self, placement: str) -> asyncio.Task[None] | None:
         """The hint `work.call`: join the placement's stream as its target, unless the target holds no such VM. While

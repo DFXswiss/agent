@@ -113,6 +113,23 @@ def test_stored_logs_that_do_not_verify_are_never_used(world: World) -> None:
     assert response.status_code == 200
 
 
+def test_many_logs_are_refused_when_one_has_no_founder(world: World) -> None:
+    """`verified_logs` reads the founders of several logs in one statement and refuses the log without one, as
+    `verified_log` does."""
+    drafts = (world.public_org(), world.public_org())
+    logs.ORG_LOGS.clear()
+    with world.hub.pool.connection() as connection:
+        found = [logs.org_row(connection, uuid.UUID(draft.id)) for draft in drafts]
+        orgs = [org for org in found if org is not None]
+        connection.execute("DELETE FROM hub.user_identity WHERE user_id = %s", (drafts[1].founder.id,))
+        with pytest.raises(logs.StoredLogInvalid, match=logs.NO_FOUNDER):
+            logs.verified_logs(connection, orgs, None)
+        connection.rollback()
+        assert logs.ORG_LOGS.get(orgs[1].id, orgs[1].head_seq, orgs[1].head_hash) is None
+        logs.ORG_LOGS.clear()
+        assert set(logs.verified_logs(connection, orgs, None)) == {uuid.UUID(draft.id) for draft in drafts}
+
+
 def kept(world: World, org: str) -> bool:
     """Whether this process keeps the verified log of the org at its stored head."""
     with world.hub.pool.connection() as connection:
