@@ -391,7 +391,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full lists behind its figures: the test runs, the endpoints and the ignored entries of both, 100 a page from the hub while scrolling, filtered by repository, state and branch (§5.6c, ADR-796)
   - Right: user (every repository: org:member)
 - Route: `/github/:owner/ignored/repositories`
-  - Screen: every maintained repository of that owner with its ignored measurements and tests, with a search over the names (§5.6c, ADR-3234)
+  - Screen: every maintained repository of that owner with its ignored measurements and tests, with a search over the names and two orders (§5.6c, ADR-3234)
   - Right: user (every repository: org:member)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
@@ -3966,6 +3966,7 @@ Until the setting names a task no run can start, and the page says so.
   What holds a release stands in plain words (`holds.tsx`), one line per kind and all items of the gate in one, each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
 - The list of the repositories (list `github-owner.ignored-repos`) shows the same numbers and links per repository and reads the answer of the overview, which holds every row.
+  It has a search over the names and two orders in the address (`?sort=`): the hub's, the most ignored entries first (the default), and by name.
   Its organization comes with the link (`?org=`); without one it is the first organization of the user that maintains a repository of the owner.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
   No control brings rows (§12.4), and a failed read of a further page keeps the rows and says so at their end with "Try again".
@@ -5202,7 +5203,8 @@ The core is
   An item that does not open is "not
   verifiable" with its code.
   "Details" names the first ten workgroups of the policy; "Show all" leads to
-  `/settings/connections/vault/workgroups?item=<id>`, the list of all of them.
+  `/settings/connections/vault/workgroups?item=<id>`, the list of all of them, with a search and two orders in the address (`?sort=`): the policy's (the default) and by name.
+  There an item that does not open says "not verifiable" with its code above its workgroups, and is read again once the log or the keys of its organization arrive.
   The volume gate measures the section and the full list with the 24 items of the volume
   user's personal collection (`counts.vault_items`).
 - **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart
@@ -7239,6 +7241,7 @@ A choice that can grow with the organization is no list but a searched field, on
 A search ranks its matches, because only the first ten are shown: the entry whose whole text is the search first, then an entry that holds it as whole words, then one with a word that starts with it, then any other; within a rank the order of the source stays (`ui/lists/choices.ts`).
 So "Team 1" can be chosen beside "Team 10" to "Team 19".
 Entries of the same text are told apart by a number, counted in the order of their IDs, that is shown with the name and found by the search ("Team 1 – no. 2"); it is never a part of an ID (§12.3c C9).
+A number that would give an entry the name another one really has is left out: beside an entry called "Ops – no. 1", two called "Ops" are "Ops – no. 2" and "Ops – no. 3".
 The people of a mention in a prompt (ADR-906 section 9) follow both rules, and the candidates for a parent task the ranking alone, since each shows its key or number.
 The custom fields of a topic in "Capture task" are rows of the `Picker` as well: at most ten at a time, and the line of the chosen ones names every field that holds a value.
 

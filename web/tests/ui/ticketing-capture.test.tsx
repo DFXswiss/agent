@@ -21,7 +21,7 @@ vi.mock('../../src/core/tasks/fields', async (importOriginal) => {
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { CaptureForm } from '../../src/ui/screens/tasks/CaptureForm';
 import { taskRow } from '../core/tasks/world';
-import { accept, defs, fieldSet, label, mount, OTHER, ticketWorld, TOPIC } from './ticketing-kit';
+import { accept, defs, fieldSet, label, mount, OTHER, ticketWorld, TOPIC, TOPIC2 } from './ticketing-kit';
 
 async function world() {
   const { t } = await ticketWorld();
@@ -110,6 +110,25 @@ describe('capture task with custom fields and labels', () => {
     fireEvent.submit(screen.getByTestId('tickets.capture'));
     await waitFor(() => expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument());
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('starts the fields of another topic without the search of the one before', async () => {
+    const t = await world();
+    const id = (n: number) => `0190f000-0000-7000-8000-0000000004${String(n).padStart(2, '0')}`;
+    const twelve = (from: number, name: string) =>
+      Array.from({ length: 12 }, (_, n) => ({ id: id(from + n), name: `${name} ${n + 1}`, type: 'text' as const }));
+    defs(t, 22, TOPIC, twelve(0, 'Field'));
+    defs(t, 23, TOPIC2, twelve(20, 'Other'));
+    mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    const topic = (value: string) =>
+      fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value } });
+    topic(TOPIC);
+    fireEvent.change(screen.getByTestId('tickets.capture.fields.search'), { target: { value: 'field 12' } });
+    expect(screen.getAllByTestId('tickets.capture.field')).toHaveLength(1);
+    topic(TOPIC2);
+    expect(screen.getByTestId('tickets.capture.fields.search')).toHaveValue('');
+    expect(screen.getAllByTestId('tickets.capture.field')).toHaveLength(10);
   });
 
   it('checks a unique text before the capture, refuses a value that does not fit and writes the set after it', async () => {

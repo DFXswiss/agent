@@ -186,6 +186,33 @@ describe('Picker', () => {
     ]);
   });
 
+  it.each([
+    ['en', 'no.'],
+    ['de', 'Nr.'],
+  ] as const)('leaves out a number whose name another item really has, in %s', (locale, word) => {
+    const names = ['Ops', `OPS –  ${word} 1`, 'Ops', `Ops – ${word} 3`, ' ops'];
+    mount([...names.map((name, index) => ({ id: `k${index}`, name })), ...make(8)], undefined, locale);
+    const numbers = () => screen.queryAllByTestId('pick.number').map((node) => node.textContent);
+    expect(numbers()).toEqual([`${word} 2`, `${word} 4`, `${word} 5`]);
+    // each number finds its one item, and each real name the item called so
+    for (const number of [2, 4, 5]) {
+      find(`ops – ${word} ${number}`);
+      expect(numbers()).toEqual([`${word} ${number}`]);
+      expect(shown()).toHaveLength(1);
+    }
+    find(`ops – ${word} 3`);
+    expect(shown()).toEqual([`Ops – ${word} 3`]);
+    expect(numbers()).toEqual([]);
+  });
+
+  it('numbers items whose names differ in white space alone, which look the same', () => {
+    mount([
+      { id: 'a', name: 'Ops team' },
+      { id: 'b', name: 'Ops  team' },
+    ]);
+    expect(screen.getAllByTestId('pick.number').map((node) => node.textContent)).toEqual(['no. 1', 'no. 2']);
+  });
+
   it('offers no control for further rows', () => {
     mount(make(50));
     expect(screen.queryAllByRole('button')).toEqual([]);

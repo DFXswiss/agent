@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { type PickerOption, PickerSelect, type PickerSelectProps } from '../../../src/ui/lists/PickerSelect';
+import { choose } from './choose';
 
 const make = (count: number): PickerOption[] =>
   Array.from({ length: count }, (_, index) => ({ value: `v${index}`, label: `Name ${index}` }));
@@ -46,12 +47,16 @@ function Field({
   );
 }
 
-function mount(options: readonly PickerOption[], extra: { readonly first?: string } & Extra = {}) {
+function mount(
+  options: readonly PickerOption[],
+  extra: { readonly first?: string } & Extra = {},
+  locale: 'en' | 'de' = 'en',
+) {
   const seen = vi.fn();
   const submit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
   const outer = vi.fn();
   const element = (shown: readonly PickerOption[], more: Extra = {}) => (
-    <I18nProvider value={createI18n('en')}>
+    <I18nProvider value={createI18n(locale)}>
       <form onSubmit={submit} onKeyDown={(event) => outer(event.key)}>
         <Field options={shown} seen={seen} {...extra} {...more} />
       </form>
@@ -427,6 +432,39 @@ describe('PickerSelect', () => {
     expect(seen).toHaveBeenCalledExactlyOnceWith('v12');
     expect(field()).toHaveValue('Ops – no. 12');
   });
+
+  it.each([
+    ['en', 'no.', 0],
+    ['en', 'no.', 10],
+    ['de', 'Nr.', 0],
+    ['de', 'Nr.', 10],
+  ] as const)(
+    'keeps every option apart from one really called like a number, in %s (%s, %i more)',
+    (locale, word, more) => {
+      // the names of the review: two called "Ops" beside one called "Ops – no. 1"
+      const options: PickerOption[] = [
+        { value: 'a', label: 'Ops' },
+        { value: 'b', label: 'Ops' },
+        { value: 'c', label: `Ops – ${word} 1` },
+        ...make(more),
+      ];
+      const { seen } = mount(options, { first: 'c' }, locale);
+      const native = more === 0;
+      const wanted = { a: `Ops – ${word} 2`, b: `Ops – ${word} 3`, c: `Ops – ${word} 1` };
+      if (native) expect([...field().children].map((node) => node.textContent)).toEqual(Object.values(wanted));
+      else {
+        fireEvent.change(field(), { target: { value: 'ops' } });
+        expect(shown()).toEqual(Object.values(wanted));
+        key('Escape');
+      }
+      for (const [value, name] of Object.entries(wanted)) {
+        choose(field(), name);
+        if (native) expect(field()).toHaveValue(value);
+        else expect(field()).toHaveValue(name);
+      }
+      expect(seen.mock.calls.flat()).toEqual(['a', 'b', 'c']);
+    },
+  );
 
   it('numbers options of one name in the native select, but not the same name in two groups', () => {
     const two = (group?: string): PickerOption[] => [

@@ -2,7 +2,8 @@
 // of their own): how a search ranks its matches, and how choices of one name are told apart. A choice shows a bounded
 // number of matches, so their order decides what can be chosen at all: a name that is the text searched for comes
 // before the names that only hold it ("Team 1" before "Team 10" to "Team 19"), and choices of the same name carry a
-// number that is shown and searched ("Team 1 – no. 2").
+// number that is shown and searched ("Team 1 – no. 2"). No number makes a choice read like another one: a choice really
+// called "Team 1 – no. 1" keeps its name, and the numbers of "Team 1" leave that one out.
 import '../../core/i18n/lazy/lists';
 import { useMemo } from 'react';
 import { formatNumber } from '../../core/i18n';
@@ -45,26 +46,38 @@ export function matching<T>(
   return ranks.flat();
 }
 
-/** The number of each item that shares its text with another one, by its key: counted from 1 in the order of the keys,
- *  so it does not depend on the order the items come in. */
-function numbersOf<T>(
+/** What two texts have in common that look the same to a reader: case and white space make no difference. */
+const looks = (text: string, locale: string): string => text.trim().replace(/\s+/g, ' ').toLocaleLowerCase(locale);
+
+const withMark = (name: string, mark: string): string => `${name} – ${mark}`;
+
+/** The mark ("no. 2") of each item that shares its text with another one, by its key: counted from 1 in the order of the
+ *  keys, so it does not depend on the order the items come in, without a number whose name another item has. */
+function marksOf<T>(
   items: readonly T[],
   getKey: (item: T) => string,
   text: (item: T) => string,
   locale: string,
-): ReadonlyMap<string, number> {
+  markOf: (number: number) => string,
+): ReadonlyMap<string, string> {
   const same = new Map<string, string[]>();
   for (const item of items) {
-    const name = text(item).trim().toLocaleLowerCase(locale);
+    const name = looks(text(item), locale);
     const keys = same.get(name);
     if (keys === undefined) same.set(name, [getKey(item)]);
     else keys.push(getKey(item));
   }
-  const numbers = new Map<string, number>();
-  for (const keys of same.values()) {
-    if (keys.length > 1) keys.sort().forEach((key, index) => numbers.set(key, index + 1));
+  const marks = new Map<string, string>();
+  for (const [name, keys] of same) {
+    if (keys.length === 1) continue;
+    let number = 0;
+    for (const key of keys.sort()) {
+      do number += 1;
+      while (same.has(looks(withMark(name, markOf(number)), locale)));
+      marks.set(key, markOf(number));
+    }
   }
-  return numbers;
+  return marks;
 }
 
 export interface Choices<T> {
@@ -80,18 +93,17 @@ export interface Choices<T> {
 export function useChoices<T>(items: readonly T[], getKey: (item: T) => string, text: (item: T) => string): Choices<T> {
   const { t, locale } = useI18n();
   return useMemo(() => {
-    const numbers = numbersOf(items, getKey, text, locale);
-    const mark = (item: T): string | null => {
-      const number = numbers.get(getKey(item));
-      return number === undefined ? null : t('lists.picker.number', { number: formatNumber(number, locale) });
-    };
+    const marks = marksOf(items, getKey, text, locale, (number) =>
+      t('lists.picker.number', { number: formatNumber(number, locale) }),
+    );
+    const mark = (item: T): string | null => marks.get(getKey(item)) ?? null;
     const named = (item: T, name: string): string => {
-      const number = mark(item);
-      return number === null ? name : `${name} – ${number}`;
+      const own = mark(item);
+      return own === null ? name : withMark(name, own);
     };
     const texts = (item: T): readonly string[] => {
       const own = text(item);
-      return numbers.has(getKey(item)) ? [own, named(item, own)] : [own];
+      return marks.has(getKey(item)) ? [own, named(item, own)] : [own];
     };
     return { mark, named, find: (query) => matching(items, texts, query, locale) };
   }, [items, getKey, text, t, locale]);

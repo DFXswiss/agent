@@ -25,13 +25,13 @@ They were made at 390, 820 and 1470 CSS px, each light and dark; `05-ignored-per
   - What it shows: ten workgroups and the link to the page of all; it names no total, as the hub sends none and the client counts none itself
 - Pictures: `04-vault-workgroups`
   - Screen: the page that link opens
-  - What it shows: all twelve workgroups with a search and their number
+  - What it shows: all twelve workgroups with a search, their number and the choice of the order
 - Pictures: `05-ignored-per-repository`
   - Screen: the card "Ignored per repository" of an owner with twelve repositories
   - What it shows: ten rows and the link with the total
 - Pictures: `06-ignored-repositories`
   - Screen: the page that link opens
-  - What it shows: all twelve repositories with a search and their number
+  - What it shows: all twelve repositories with a search, their number and the choice of the order
 - Pictures: `07-equal-names`
   - Screen: a searched choice of one, searched for "Team 1", which two workgroups are called and ten more contain
   - What it shows: the exact matches stand first and carry a number that tells them apart

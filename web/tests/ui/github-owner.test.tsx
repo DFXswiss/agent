@@ -231,6 +231,64 @@ describe('the overview', () => {
       await waitFor(() => expect(listed()).toEqual(['repo-11']));
     });
 
+    it('orders by the hub or by name, the choice in the address beside the organization', async () => {
+      const three = page({
+        ignored_by_repo: ['beta', 'Alpha', 'gamma'].map((name, at) =>
+          ignoredRow({ repo: `invented/${name}`, tests: cell({ count: 9 - at }) }),
+        ),
+        repos: [],
+      });
+      for (const [locale, hub, name] of [
+        ['en', 'most ignored first', 'alphabetical'],
+        ['de', 'am meisten ignoriert zuerst', 'alphabetisch'],
+      ] as const) {
+        const t = await world(three);
+        const { router } = mount(t, SCREEN, `${LIST}?org=${t.org}`, locale);
+        const sort = await screen.findByTestId('github-owner.ignored-repos.sort');
+        expect(
+          within(sort)
+            .getAllByRole('option')
+            .map((node) => node.textContent),
+        ).toEqual([hub, name]);
+        expect(sort).toHaveValue('hub');
+        expect(listed()).toEqual(['beta', 'Alpha', 'gamma']);
+        // no failed read, so no introduction and no empty space of one
+        expect(screen.queryByTestId('github-owner.ignored-repos.intro')).toBeNull();
+        fireEvent.change(sort, { target: { value: 'name' } });
+        expect(listed()).toEqual(['Alpha', 'beta', 'gamma']);
+        expect(new URLSearchParams(router.state.location.search).get('sort')).toBe('name');
+        expect(new URLSearchParams(router.state.location.search).get('org')).toBe(t.org);
+        fireEvent.change(sort, { target: { value: 'hub' } });
+        expect(router.state.location.search).toBe(`?org=${t.org}`);
+        cleanup();
+        mount(t, SCREEN, `${LIST}?org=${t.org}&sort=name`, locale);
+        await waitFor(() => expect(listed()).toEqual(['Alpha', 'beta', 'gamma']));
+        cleanup();
+      }
+    });
+
+    it('shows the organization of the address, and the first that knows the owner for none or a foreign one', async () => {
+      const t = await world();
+      const other = '0190f000-0000-7000-8000-0000000000d2';
+      profile(t, [t.org, other]);
+      const asked: string[] = [];
+      for (const org of [t.org, other])
+        t.client.on(`GET /v1/orgs/${org}/github/invented`, () => {
+          asked.push(org);
+          return page({ ignored_by_repo: [ignoredRow({ repo: `invented/of-${org === other ? 'other' : 'first'}` })] });
+        });
+      mount(t, SCREEN, `${LIST}?org=${other}`);
+      await waitFor(() => expect(listed()).toEqual(['of-other']));
+      expect(asked).toEqual([other]);
+      for (const query of ['', '?org=0190f000-0000-7000-8000-0000000000d3']) {
+        cleanup();
+        asked.length = 0;
+        mount(t, SCREEN, `${LIST}${query}`);
+        await waitFor(() => expect(listed()).toEqual(['of-first']));
+        expect(asked).toEqual([t.org, other]);
+      }
+    });
+
     it('says a failed read and reads again, and shows no list for an unknown owner', async () => {
       const t = await world();
       let failing = true;

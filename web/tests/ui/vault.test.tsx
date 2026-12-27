@@ -63,6 +63,8 @@ const ROUTES = [
   { path: '/settings/connections', element: <p data-testid="connections">connections</p> },
 ];
 
+const WORKGROUPS = [{ path: '/w', element: <VaultWorkgroupsScreen /> }];
+
 /** IDs of twelve items, in the order the hub lists them. */
 const TWELVE = Array.from(
   { length: 12 },
@@ -489,7 +491,7 @@ describe('VaultSection', () => {
 
   it('names ten workgroups of a policy and leads to the page of all of them', async () => {
     const wgs = Array.from({ length: 12 }, (_, n) => `0190aaaa-0000-7000-8000-0000000001${10 + n}`);
-    const { t } = await page({
+    const { t, hub } = await page({
       seed: async (h, w) => {
         const teams = wgs.map((wg, n): readonly [string, string] => [wg, `Team ${n}`]);
         names(w, teams);
@@ -506,16 +508,91 @@ describe('VaultSection', () => {
       `/settings/connections/vault/workgroups?item=${ITEM}`,
     );
     cleanup();
-    mount(t, [{ path: '/w', element: <VaultWorkgroupsScreen /> }], `/w?item=${ITEM}`);
+    mount(t, WORKGROUPS, `/w?item=${ITEM}`);
     const rows = await screen.findByTestId('vault.workgroups.rows');
     expect(within(rows).getAllByRole('listitem')).toHaveLength(12);
     expect(rows).toHaveTextContent('Team 11 (Acme)');
     expect(screen.getByTestId('vault.workgroups.intro')).toHaveTextContent(LOGIN.name);
     noSecret();
     cleanup();
-    mount(t, [{ path: '/w', element: <VaultWorkgroupsScreen /> }], `/w?item=${ITEM2}`);
+    mount(t, WORKGROUPS, `/w?item=${ITEM2}`);
     expect(await screen.findByTestId('vault.failed')).toHaveAttribute('data-code', 'not_found');
-    expect(screen.getByTestId('vault.retry')).toBeVisible();
+    // the item is there now: "Try again" reads it, and its policy names no workgroup
+    await hub.add(ITEM2, { scope: 'org', scopeId: t.org });
+    fireEvent.click(screen.getByTestId('vault.retry'));
+    expect(await screen.findByTestId('vault.workgroups.empty')).toHaveTextContent('No workgroup may use it.');
+    expect(screen.queryByTestId('vault.failed')).toBeNull();
+    expect(screen.queryByTestId('vault.item.unverifiable')).toBeNull();
+  });
+
+  it('orders the workgroups by the policy or by name, the choice in the address beside the item', async () => {
+    const wgs = [1, 2, 3].map((n) => `0190aaaa-0000-7000-8000-00000000020${n}`);
+    for (const [locale, policy, name] of [
+      ['en', 'order of the policy', 'alphabetical'],
+      ['de', 'Reihenfolge der Richtlinie', 'alphabetisch'],
+    ] as const) {
+      const { t, hub } = await vaultWorld();
+      names(t, [
+        [wgs[0]!, 'beta'],
+        [wgs[1]!, 'Alpha'],
+        [wgs[2]!, 'gamma'],
+      ]);
+      await hub.add(ITEM, { scope: 'org', scopeId: t.org, row: { policy: { wgs, tasks: null, tools: null } } });
+      const { router } = mount(t, WORKGROUPS, `/w?item=${ITEM}`, locale);
+      const sort = await screen.findByTestId('vault.workgroups.sort');
+      const shown = () =>
+        within(screen.getByTestId('vault.workgroups.rows'))
+          .getAllByRole('listitem')
+          .map((row) => row.textContent);
+      const byPolicy = ['beta (Acme)', 'Alpha (Acme)', 'gamma (Acme)'];
+      const byName = ['Alpha (Acme)', 'beta (Acme)', 'gamma (Acme)'];
+      expect(
+        within(sort)
+          .getAllByRole('option')
+          .map((node) => node.textContent),
+      ).toEqual([policy, name]);
+      expect(sort).toHaveValue('policy');
+      expect(shown()).toEqual(byPolicy);
+      fireEvent.change(sort, { target: { value: 'name' } });
+      expect(shown()).toEqual(byName);
+      expect(router.state.location.search).toBe(`?item=${ITEM}&sort=name`);
+      fireEvent.change(sort, { target: { value: 'policy' } });
+      expect(router.state.location.search).toBe(`?item=${ITEM}`);
+      cleanup();
+      mount(t, WORKGROUPS, `/w?item=${ITEM}&sort=name`, locale);
+      await screen.findByTestId('vault.workgroups.sort');
+      expect(shown()).toEqual(byName);
+      cleanup();
+    }
+  });
+
+  it('says that an item of the workgroups page is not verifiable, and reads it again once the log arrives', async () => {
+    const { t, hub } = await vaultWorld();
+    names(t);
+    await hub.add(ITEM, { scope: 'org', scopeId: t.org, row: { policy: { wgs: [t.wg], tasks: null, tools: null } } });
+    const entry = t.store.getState().orgs.byId[t.org]!;
+    const put = (next: Partial<typeof entry>) =>
+      act(() =>
+        t.store.update('orgs', (orgs) => ({ ...orgs, byId: { ...orgs.byId, [t.org]: { ...entry, ...next } } })),
+      );
+    put({ log: null });
+    mount(t, WORKGROUPS, `/w?item=${ITEM}`);
+    const said = await screen.findByTestId('vault.item.unverifiable');
+    expect(said).toHaveAttribute('data-code', 'log_empty');
+    expect(said).toHaveTextContent('Not verifiable');
+    const intro = screen.getByTestId('vault.workgroups.intro');
+    expect(intro).toHaveTextContent('Item that cannot be opened');
+    // the workgroups are the hub's answer and stay
+    expect(within(screen.getByTestId('vault.workgroups.rows')).getAllByRole('listitem')).toHaveLength(1);
+    // the log without the key of the collection: read again, still not to be opened, with the code of that
+    put({ keys: new Map() });
+    await waitFor(() =>
+      expect(screen.getByTestId('vault.item.unverifiable')).toHaveAttribute('data-code', 'epoch_stale'),
+    );
+    put({});
+    await waitFor(() => expect(screen.queryByTestId('vault.item.unverifiable')).toBeNull());
+    expect(screen.getByTestId('vault.workgroups.intro')).toHaveTextContent(LOGIN.name);
+    noSecret();
   });
 
   it("names a policy's workgroups from the directory of the item's organization, in words otherwise, and offers only the workgroups its collection allows", async () => {

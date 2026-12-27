@@ -743,6 +743,8 @@ export function CaptureForm({
           >
             <legend className="text-sm font-medium">{t('ticketing.custom.heading')}</legend>
             <Picker
+              // the search belongs to the fields of one topic: another topic starts without it
+              key={shown.topic}
               items={fields.map((def): CustomField => ({
                 def,
                 value: custom[def.id] ?? rawOf(def, undefined),
