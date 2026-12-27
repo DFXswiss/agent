@@ -1290,6 +1290,66 @@
       "minItems": 6,
       "maxItems": 6
     },
+    "job_disk_kind": {
+      "type": "object",
+      "description": "what ended on the virtual disks of the VM during the job (JOB-DISK): count and total_ms over the whole job; slowest_ms = the largest mean time within one second on one disk (the slowest single one took at least that long) and slowest_at_ms = when, in ms since the job started; both null when none ended",
+      "properties": {
+        "count": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "total_ms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "slowest_ms": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slowest_at_ms": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "count",
+        "total_ms",
+        "slowest_ms",
+        "slowest_at_ms"
+      ],
+      "additionalProperties": false
+    },
+    "job_disk": {
+      "type": "object",
+      "description": "the disk record of a job (JOB-DISK, 08-monitoring.md section 4.1): the flushes and writes the host served for the VM, read once a second inside it; slow_seconds = the seconds in which their mean time reached 100 ms",
+      "properties": {
+        "flushes": {
+          "$ref": "#/$defs/job_disk_kind"
+        },
+        "writes": {
+          "$ref": "#/$defs/job_disk_kind"
+        },
+        "slow_seconds": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "flushes",
+        "writes",
+        "slow_seconds"
+      ],
+      "additionalProperties": false
+    },
     "body_job_memory": {
       "type": "object",
       "description": "the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, 08-monitoring.md section 4.1): sampled inside the VM every interval_ms from start to end by the job helper; step_ms > interval_ms when a long timeline was folded (two points merged into the larger job bytes, the smaller available bytes, the larger pressure); peak_bytes = memory.peak and oom_kills = memory.events oom_kill of the job's cgroup (null when the kernel does not offer them); run_id names the test run a job belongs to",
@@ -1357,6 +1417,16 @@
             "$ref": "#/$defs/job_memory_point"
           },
           "maxItems": 4320
+        },
+        "disk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/job_disk"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

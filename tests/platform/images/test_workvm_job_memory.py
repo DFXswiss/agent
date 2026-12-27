@@ -432,3 +432,75 @@ def test_a_job_that_ignores_the_termination_is_killed(helper: Any, run: Any) -> 
 def test_a_job_killed_by_a_signal_is_killed(run: Any) -> None:
     state = run([-9])
     assert (state["state"], state["exit_code"]) == ("killed", 137)
+
+
+def disk_line(name: str, writes: int, write_ms: int, flushes: int, flush_ms: int) -> str:
+    return f" 253 0 {name} 9 0 72 3 {writes} 0 800 {write_ms} 0 5 8 0 0 0 0 {flushes} {flush_ms}\n"
+
+
+def disks(helper: Any, *lines_: str) -> None:
+    (Path(helper.PROC_ROOT) / "diskstats").write_text("".join(lines_), encoding="ascii")
+
+
+def test_the_disk_counters_are_those_of_the_virtual_disks(helper: Any) -> None:
+    assert helper.disk_counters() == {}  # no file
+    disks(
+        helper,
+        disk_line("vda", 10, 20, 3, 4),
+        disk_line("vda1", 99, 99, 99, 99),
+        disk_line("dm-0", 99, 99, 99, 99),
+        disk_line("loop0", 99, 99, 99, 99),
+        " 253 16 vdb 1 2 3\n",
+        disk_line("vdc", 1, 2, 0, 0).replace(" 9 0 72 ", " x 0 72 "),
+    )
+    assert helper.disk_counters() == {"vda": {"flushes": (3, 4), "writes": (10, 20)}}
+
+
+def test_the_disk_record_names_the_slowest_second(helper: Any) -> None:
+    clock = Clock()
+    disks(helper, disk_line("vda", 100, 1000, 50, 500), disk_line("vdb", 0, 0, 0, 0))
+    sampler = helper.DiskSampler(clock)
+    clock.now += 1
+    disks(helper, disk_line("vda", 110, 1020, 54, 516), disk_line("vdb", 0, 0, 0, 0))
+    sampler.take()
+    clock.now += 1
+    disks(helper, disk_line("vda", 110, 1020, 54, 516), disk_line("vdb", 4, 8, 2, 374))
+    sampler.take()  # the second disk stalls: 187 ms a flush
+    clock.now += 1
+    sampler.take()  # nothing ended
+    assert sampler.kinds == {
+        "flushes": {"count": 6, "total_ms": 390, "slowest_ms": 187, "slowest_at_ms": 2000},
+        "writes": {"count": 14, "total_ms": 28, "slowest_ms": 2, "slowest_at_ms": 1000},
+    }
+    assert sampler.slow_seconds == 1
+
+
+def test_a_disk_that_comes_or_starts_again_counts_only_what_it_did_since(helper: Any) -> None:
+    clock = Clock()
+    disks(helper, disk_line("vda", 100, 1000, 50, 5000))
+    sampler = helper.DiskSampler(clock)
+    disks(helper, disk_line("vda", 1, 1, 1, 1), disk_line("vdb", 70, 7000, 7, 7000))
+    sampler.take()
+    assert (sampler.kinds["flushes"]["count"], sampler.kinds["writes"]["count"], sampler.slow_seconds) == (0, 0, 0)
+    assert sampler.kinds["flushes"]["slowest_ms"] is None
+
+
+def test_the_record_of_the_disks_is_in_the_answer_of_an_ended_job(helper: Any) -> None:
+    disks(helper, disk_line("vda", 100, 1000, 50, 500))
+    directory = write_job(helper, "j-0a1b2c3d4e5f", None, {"state": "exited", "started_at": 1, "ended_at": 2})
+    sampler = helper.MemorySampler(str(directory))
+    sampler.start()
+    disks(helper, disk_line("vda", 101, 1003, 51, 700))
+    sampler.finish()
+    assert not sampler.disk.thread.is_alive()
+    found = helper.memory_timeline(str(directory))["disk"]
+    assert (found["flushes"]["count"], found["flushes"]["total_ms"], found["flushes"]["slowest_ms"]) == (1, 200, 200)
+    assert (found["writes"]["count"], found["writes"]["total_ms"], found["slow_seconds"]) == (1, 3, 1)
+
+
+def test_a_vm_without_a_virtual_disk_has_no_record(helper: Any) -> None:
+    directory = write_job(helper, "j-0a1b2c3d4e5f", None, {"state": "exited", "started_at": 1, "ended_at": 2})
+    sampler = helper.MemorySampler(str(directory))
+    sampler.start()
+    sampler.finish()
+    assert "disk" not in helper.memory_timeline(str(directory))

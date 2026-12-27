@@ -6490,7 +6490,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     `ci` only; named only while the device state carries `report_vm_assignment`) keeps the newest one per work VM and
     session in `workvm_assignment`, only for a sample kept by these checks
 - `item_kind`: `job_memory` **(JOB-TIMELINE)**
-  - Body: `{job_id,run_id,workvm_id,session_id,started_at,ended_at,interval_ms,step_ms,peak_bytes,oom_kills,samples}` (the memory and CPU timeline of one ended job of a work VM;
+  - Body: `{job_id,run_id,workvm_id,session_id,started_at,ended_at,interval_ms,step_ms,peak_bytes,oom_kills,samples,disk?}` (the memory and CPU timeline of one ended job of a work VM, `disk` what its disks did meanwhile, JOB-DISK;
     its session runs on the device, or for a CI check's job is a session of an assigned workgroup that registered the pull request, as for a `workvm` sample; no device reports a job of another device's session, since no run is handed, ADR-631, addendum of 2026-12-12)
   - Effect: `job_memory` (the first report of a job counts)
 - `item_kind`: `orchestrator_claim` **(ADR-320 §4)**

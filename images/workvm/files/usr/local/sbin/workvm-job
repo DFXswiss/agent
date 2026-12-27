@@ -87,6 +87,16 @@ peak_bytes, oom_kills, samples}` with `samples` = `[t, job_bytes, available_byte
 whose offset it keeps and is missed only when both halves were); a job without a timeline (started by an older helper) is
 `{"error": "not_found"}`.
 
+Disk record (JOB-DISK, helper version 10). Beside the timeline the supervisor reads `/proc/diskstats` every
+`DISK_INTERVAL` seconds and keeps, for the virtual disks of the VM (`vda`, `vdb`: what the host serves, never a
+partition, loop device or encrypted volume above them), how many flushes and writes ended during the job, how long
+they took together and the slowest second of each: the mean time of what ended within that second on one disk, so the
+slowest single one took at least that long. A stall below the VM shows there, beside the time it happened. The record
+stays in memory until the job ends, so it writes nothing itself, and `memory ID` answers it as `disk` =
+`{flushes, writes, slow_seconds}` with `flushes` and `writes` = `{count, total_ms, slowest_ms, slowest_at_ms}`
+(`slowest_at_ms` = milliseconds since the job started; both null when none ended) and `slow_seconds` = the seconds
+whose mean reached `DISK_SLOW_MS`. A job still running or lost, and a VM without such a disk, has no `disk`.
+
 Vault items (ADR-904 decision 3, stage S1c; helper version 6). `start` may name items of the agent vault the runner
 placed for this job: `vault` = `[{name, value, as}]`, `as` `env` (the value in the environment variable `name`) or
 `file` (the value in a file whose path is in `name`). Nothing of a value reaches the job's directory on disk:
@@ -163,12 +173,13 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
-HELPER_VERSION = 9
+HELPER_VERSION = 10
 """Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`); 3: the
 exit code `TOO_LARGE_EXIT` of `pack` (ADR-524); 4: `crypt` (ADR-776 section 4); 5: the command `memory`, the job's
 memory and CPU timeline (JOB-TIMELINE); 6: vault items of a job, placed in a tmpfs and masked in its output (ADR-904
 stage S1c); 7: `agent`, the relay of a job's SSH agent socket to the runner (ADR-904 stage S1d); 8: `collect`, the
-result files of a run (ADR-2488); 9: `collect` names and counts every entry it leaves out."""
+result files of a run (ADR-2488); 9: `collect` names and counts every entry it leaves out; 10: the disk
+record of a job (JOB-DISK)."""
 VAULT_ROOT = "/run/workvm-vault"
 """Where `start` places the vault items of a job (module docstring "Vault items"): a tmpfs."""
 SSH_ROOT = "/run/workvm-ssh"
@@ -240,6 +251,12 @@ MEMORY_MAX_POINTS = 4320
 """Points one `memory` answer holds at most: 6 hours at `MEMORY_INTERVAL`. A longer job is folded (`fold`): two
 neighbouring points become one with the larger job bytes, the smaller available bytes and the larger pressure, and the
 step doubles, so the timeline still covers the whole runtime and keeps every high-water mark."""
+DISK_INTERVAL = 1.0
+"""Seconds between two readings of `/proc/diskstats` (JOB-DISK): short enough that a stall is not averaged away
+among the other flushes, one small file (well below 100 microseconds of CPU)."""
+DISK_SLOW_MS = 100
+"""The mean time of a second's flushes or writes from which it counts as slow: the bound of one database statement."""
+DISK_RE = re.compile(r"^vd[a-z]+$")
 PROC_ROOT = "/proc"
 CGROUP_ROOT = "/sys/fs/cgroup"
 
@@ -1151,6 +1168,74 @@ def memory_point(cgroup: str | None, offset_ms: int) -> dict:
     return {"t": offset_ms, "job": job, "avail": available_bytes(), "some": some, "full": full, "cpu": cpu}
 
 
+def disk_counters() -> dict[str, dict[str, tuple[int, int]]]:
+    """Per virtual disk the flushes and writes that ended since the boot and the milliseconds they took together
+    (`/proc/diskstats`: writes in the fields 8 and 11, flushes in 19 and 20 of a line)."""
+    found = {}
+    for line in read_text(f"{PROC_ROOT}/diskstats").splitlines():
+        parts = line.split()
+        if len(parts) < 20 or not DISK_RE.match(parts[2]) or not all(item.isdigit() for item in parts[3:20]):
+            continue
+        found[parts[2]] = {
+            "flushes": (int(parts[18]), int(parts[19])),
+            "writes": (int(parts[7]), int(parts[10])),
+        }
+    return found
+
+
+class DiskSampler:
+    """The disk record of one job (module docstring, "Disk record"): a thread that compares two readings a second."""
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self.clock = clock
+        self.begin = clock()
+        self.last = disk_counters()
+        self.measured = bool(self.last)
+        self.kinds = {
+            kind: {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None}
+            for kind in ("flushes", "writes")
+        }
+        self.slow_seconds = 0
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.run, name="disk", daemon=True)
+
+    def take(self) -> None:
+        """Add what ended since the last reading. A counter that fell (a disk that came again) counts nothing."""
+        now, before = disk_counters(), self.last
+        at, slow = int((self.clock() - self.begin) * 1000), False
+        self.last = now
+        for name, counters in now.items():
+            for kind, (count, spent) in counters.items():
+                count_before, spent_before = before.get(name, counters)[kind]
+                ended, took = count - count_before, spent - spent_before
+                if ended <= 0 or took < 0:
+                    continue
+                found, mean = self.kinds[kind], round(took / ended)
+                found["count"] += ended
+                found["total_ms"] += took
+                if found["slowest_ms"] is None or mean > found["slowest_ms"]:
+                    found["slowest_ms"], found["slowest_at_ms"] = mean, at
+                slow = slow or mean >= DISK_SLOW_MS
+        self.slow_seconds += slow
+
+    def run(self) -> None:
+        while not self.done.wait(DISK_INTERVAL):
+            self.take()
+
+    def start(self) -> None:
+        if self.measured:
+            self.thread.start()
+
+    def finish(self) -> dict | None:
+        """The record of the job, None on a VM without a virtual disk."""
+        if not self.measured:
+            return None
+        self.done.set()
+        self.thread.join()
+        self.take()
+        return {**self.kinds, "slow_seconds": self.slow_seconds}
+
+
 def append_line(path: str, value: dict) -> None:
     """One line of the timeline; a write that fails (a full disk) loses that point, never the job."""
     with contextlib.suppress(OSError), open(path, "a", encoding="utf-8") as handle:
@@ -1165,6 +1250,7 @@ class MemorySampler:
     def __init__(self, directory: str, clock=time.monotonic) -> None:
         self.path = os.path.join(directory, MEMORY_FILE)
         self.cgroup = own_cgroup()
+        self.disk = DiskSampler(clock)
         self.clock = clock
         self.begin = clock()
         self.taken = 0
@@ -1189,11 +1275,13 @@ class MemorySampler:
     def start(self) -> None:
         append_line(self.path, memory_point(self.cgroup, 0))
         self.thread.start()
+        self.disk.start()
 
     def finish(self) -> None:
         """The last point at the end, after `missing` points for the slots the thread could not take before it."""
         self.done.set()
         self.thread.join()
+        disk = self.disk.finish()
         now = self.clock()
         self._point_at(now)
         cgroup = self.cgroup
@@ -1203,6 +1291,7 @@ class MemorySampler:
                 "end": int((now - self.begin) * 1000),
                 "peak": read_count(f"{cgroup}/memory.peak") if cgroup else None,
                 "oom_kills": read_count(f"{cgroup}/memory.events", "oom_kill") if cgroup else None,
+                **({} if disk is None else {"disk": disk}),
             },
         )
 
@@ -1285,6 +1374,7 @@ def memory_timeline(directory: str) -> dict | None:
         "peak_bytes": summary.get("peak"),
         "oom_kills": summary.get("oom_kills"),
         "samples": samples,
+        **({"disk": summary["disk"]} if "disk" in summary else {}),
     }
 
 

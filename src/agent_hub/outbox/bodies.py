@@ -1136,6 +1136,23 @@ def _point_ok(point: list[int | float | None]) -> bool:
     return type(offset) is int and 0 <= offset <= MAX_SAFE_INTEGER and counts_ok and percents_ok
 
 
+class JobDiskKind(Strict):
+    """What ended on the VM's virtual disks during a job, and its slowest second (null when nothing ended)."""
+
+    count: Count
+    total_ms: Count
+    slowest_ms: Count | None
+    slowest_at_ms: Count | None
+
+
+class JobDisk(Strict):
+    """The disk record of a job (JOB-DISK): its flushes, its writes and the seconds in which one of them was slow."""
+
+    flushes: JobDiskKind
+    writes: JobDiskKind
+    slow_seconds: Count
+
+
 class JobMemoryBody(Strict):
     """`job_memory` (JOB-TIMELINE): the memory and CPU timeline of one ended job of a work VM, offsets rising."""
 
@@ -1150,6 +1167,7 @@ class JobMemoryBody(Strict):
     peak_bytes: Count | None
     oom_kills: Count | None
     samples: list[JobMemoryPoint] = Field(max_length=JOB_MEMORY_POINTS)
+    disk: JobDisk | None = None
 
     @model_validator(mode="after")
     def _ordered(self) -> JobMemoryBody:

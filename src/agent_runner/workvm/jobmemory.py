@@ -12,7 +12,9 @@ the test run it belongs to (`run_id`, `tr-...`, else null), the work VM, the ses
 (`item`: the helper's times when they fit the runner's window of the job), `interval_ms`, `step_ms` (larger than the
 interval when the helper folded a long timeline), `peak_bytes`, `oom_kills` and
 `samples` = `[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]` (the last one the
-job's CPU time so far, JOB-TIMELINE) with null values for a missed point - never filled in, never 0. The VM's root is
+job's CPU time so far, JOB-TIMELINE) with null values for a missed point - never filled in, never 0. A helper from
+version 10 adds `disk` (JOB-DISK): what the VM's virtual disks did during the job, with the slowest second of its
+flushes and writes; without it the item has none. The VM's root is
 the session, so the answer is untrusted: anything outside that format (`parse`) is no timeline. A job of an older
 helper has none (`not_found`, or a usage error), and so has a job whose VM does not answer within `FETCH_TIMEOUT`;
 `remember` then logs the reason (`runner.workvm job_memory_missing job_id=<id> reason=<reason>`) and the job goes on
@@ -50,6 +52,8 @@ CLOCK_SLACK = timedelta(seconds=60)
 """How far the VM's clock may lie from the runner's for the job's own start and end to count (a work VM takes the
 host's time at boot; a larger difference means a clock the session changed, and the runner's window is used)."""
 KEYS = frozenset({"interval_ms", "step_ms", "started_at", "ended_at", "peak_bytes", "oom_kills", "samples"})
+DISK_KINDS = ("flushes", "writes")
+DISK_VALUES = ("count", "total_ms", "slowest_ms", "slowest_at_ms")
 
 Point = tuple[int, int | None, int | None, float | None, float | None, int | None]
 POINT_VALUES = 6
@@ -71,6 +75,8 @@ class Timeline:
     """The job's start on the VM's clock (milliseconds since the epoch): the origin of the samples' offsets."""
     ended_ms: int | None = None
     """The job's end on the VM's clock; None for a job that did not end (`lost` at teardown)."""
+    disk: dict[str, Any] | None = None
+    """What the VM's disks did during the job (JOB-DISK); None from an older helper or without a reading."""
 
 
 def memory_argv(job_id: str) -> list[str]:
@@ -107,6 +113,24 @@ def _point(item: object, after: int) -> Point:
     return (offset, _count(item[1]), _count(item[2]), _percent(item[3]), _percent(item[4]), _count(item[5]))
 
 
+def _disk(value: object) -> dict[str, Any]:
+    """The checked `disk` of an answer (module docstring): the same keys, every number a count."""
+    if not isinstance(value, dict) or set(value) != {*DISK_KINDS, "slow_seconds"}:
+        raise ValueError("disk")
+    found: dict[str, Any] = {}
+    for kind in DISK_KINDS:
+        item = value[kind]
+        if not isinstance(item, dict) or set(item) != set(DISK_VALUES):
+            raise ValueError("disk")
+        found[kind] = {name: _count(item[name]) for name in DISK_VALUES}
+        if found[kind]["count"] is None or found[kind]["total_ms"] is None:
+            raise ValueError("disk")
+    found["slow_seconds"] = _count(value["slow_seconds"])
+    if found["slow_seconds"] is None:
+        raise ValueError("disk")
+    return found
+
+
 def parse(result: ShellResult) -> Timeline | str:  # noqa: PLR0911 - one return per reason there is no timeline
     """The timeline of a `memory` answer, or the reason why there is none (`not_found`, `invalid`, `exit_<code>`)."""
     if result.returncode != 0:
@@ -119,7 +143,7 @@ def parse(result: ShellResult) -> Timeline | str:  # noqa: PLR0911 - one return 
         return "invalid"
     if answer == {"error": "not_found"}:
         return "not_found"
-    if not isinstance(answer, dict) or set(answer) != KEYS:
+    if not isinstance(answer, dict) or set(answer) - {"disk"} != KEYS:
         return "invalid"
     try:
         interval, step = _count(answer["interval_ms"]), _count(answer["step_ms"])
@@ -144,6 +168,7 @@ def parse(result: ShellResult) -> Timeline | str:  # noqa: PLR0911 - one return 
             tuple(points),
             _time(answer["started_at"]),
             _time(answer["ended_at"]),
+            _disk(answer["disk"]) if "disk" in answer else None,
         )
     except ValueError:
         return "invalid"
@@ -208,6 +233,7 @@ def item(
         "peak_bytes": timeline.peak_bytes,
         "oom_kills": timeline.oom_kills,
         "samples": [list(point) for point in timeline.samples],
+        **({} if timeline.disk is None else {"disk": timeline.disk}),
     }
 
 

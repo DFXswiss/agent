@@ -285,3 +285,38 @@ def test_remember_logs_an_outbox_failure() -> None:
     lines: list[str] = []
     assert remember(Shell(result(ANSWER)), failing, lines) is None
     assert lines == [f"runner.workvm job_memory_failed job_id={JOB} error=RuntimeError"]
+
+
+DISK: dict[str, Any] = {
+    "flushes": {"count": 410, "total_ms": 2460, "slowest_ms": 187, "slowest_at_ms": 12003},
+    "writes": {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None},
+    "slow_seconds": 1,
+}
+
+
+def test_the_disk_record_goes_into_the_item() -> None:
+    sent: list[dict[str, Any]] = []
+
+    async def report(body: dict[str, Any]) -> None:
+        sent.append(body)
+
+    assert remember(Shell(result({**ANSWER, "disk": DISK})), report, []) is not None
+    assert sent[0]["disk"] == DISK
+
+
+@pytest.mark.parametrize(
+    "disk",
+    [
+        None,
+        {**DISK, "extra": 1},
+        {**DISK, "slow_seconds": None},
+        {**DISK, "slow_seconds": -1},
+        {**DISK, "writes": 1},
+        {**DISK, "writes": {**DISK["writes"], "count": None}},
+        {**DISK, "writes": {**DISK["writes"], "total_ms": None}},
+        {**DISK, "flushes": {**DISK["flushes"], "slowest_ms": "187"}},
+        {**DISK, "flushes": {"count": 1, "total_ms": 1}},
+    ],
+)
+def test_a_malformed_disk_record_is_no_timeline(disk: object) -> None:
+    assert jobmemory.parse(result({**ANSWER, "disk": disk})) == "invalid"

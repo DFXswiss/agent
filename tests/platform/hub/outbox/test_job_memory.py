@@ -147,3 +147,27 @@ def test_job_memory_shape(outbox: Outbox) -> None:
     for seq, bad in enumerate(cases, 1):
         response = outbox.push(item(seq, "job_memory", bad), extensions=NOT_CONTRACT)
         assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": "request_invalid"}]
+
+
+DISK: dict[str, Any] = {
+    "flushes": {"count": 410, "total_ms": 2460, "slowest_ms": 187, "slowest_at_ms": 12003},
+    "writes": {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None},
+    "slow_seconds": 1,
+}
+
+
+def test_the_disk_record_is_stored_and_an_older_runner_sends_none(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    older = job(session, job_id="j-00000000000a")
+    assert outbox.statuses(item(1, "job_memory", job(session, disk=DISK)), item(2, "job_memory", older)) == [
+        (1, "ok", None),
+        (2, "ok", None),
+    ]
+    assert outbox.desk.rows("SELECT disk FROM hub.job_memory ORDER BY job_id = %s DESC", JOB) == [(DISK,), (None,)]
+
+
+def test_a_malformed_disk_record_is_refused(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    for seq, bad in enumerate(({}, {**DISK, "slow_seconds": -1}, {**DISK, "writes": {"count": 1}}), 1):
+        response = outbox.push(item(seq, "job_memory", job(session, disk=bad)), extensions=NOT_CONTRACT)
+        assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": "request_invalid"}]

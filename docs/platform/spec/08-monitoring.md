@@ -775,6 +775,15 @@ points stay right up to the exit point; a pair is missed only when both points w
 point keeps the measured values; the step doubles), so it still covers the whole runtime and keeps the high-water marks
 of a busy VM.
 
+Beside the timeline the helper reads `/proc/diskstats` once a second (JOB-DISK, helper version 10) and keeps what the
+virtual disks of the VM did during the job: the number of flushes and of writes that ended, the time they took together
+and the slowest second of each with its moment (`disk`).
+A second's value is the mean of what ended in it on one disk, so the slowest single one took at least that long.
+`slow_seconds` counts the seconds whose mean reached 100 ms, the bound of one database statement.
+The figures are of the disk the host serves, not of a volume above it: a slow second beside a red timing test shows
+that the disk stalled below the VM.
+Nothing is written during the job, and nothing runs on the host for it.
+
 The runner reads the timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
 `agent_runner/workvm/jobmemory.py`) - or, for a job still running when its VM is torn down (`lost`), at that teardown,
 up to that moment - and sends it as the outbox item `job_memory`; the hub keeps it in `job_memory` and deletes no
