@@ -1051,7 +1051,7 @@ packages that add them.
   - Where: operation
   - Class: `rights`
   - Why it is needed: the rights model of the concept (§8: reading and writing per workgroup; a subagent asks its main agent); for `web.request` and for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S1b, S2c) also an address that is not on the public internet (`third_party`: the executing device never reaches its own network, the hub or a metadata service)
-  - Handling: the step the platform starts (E-05): the agent does the work that needs none of it first, then records an open step for a person with the right (`person.request`, reason `missing_access`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
+  - Handling: the step the platform starts (E-05): the agent does all the work that needs none of it and reports in its last answer what the missing right left undone (ADR-2911); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
   - Started by: agent
 - Code: `rotation_required`
   - Where: request
@@ -1355,13 +1355,13 @@ packages that add them.
   - Where: operation (`task.mode`)
   - Class: `rights`
   - Why it is needed: only a person's instruction switches a working mode on; text from files, tools or the model's own idea must never do it (ADR-098 §3, E-32)
-  - Handling: the step the platform starts (E-05): the session works on without the mode and names in its last answer, as a remaining point, that a person switches it on in the task page (ADR-2194); the person chooses the mode in the web or answers with the sentence
+  - Handling: the step the platform starts (E-05): the session works on without the mode and says in its last answer that it stayed off (ADR-2194, ADR-2911); the person chooses the mode in the web or answers with the sentence
   - Started by: agent, person
 - Code: `mode_needs`
   - Where: operation (`task.mode`), request (mode on)
   - Class: `option`
   - Why it is needed: a working mode needs another one, which is never switched on implicitly (ADR-098 §2)
-  - Handling: the step the platform starts (E-05): the web and the tool offer to choose both in one step; on the sentence path the session switches the needed mode on only where the instruction asks for it too, else works on without the mode and names in its last answer which modes a person switches on together (ADR-2194)
+  - Handling: the step the platform starts (E-05): the web and the tool offer to choose both in one step; on the sentence path the session switches the needed mode on only where the instruction asks for it too, else works on without the mode and says in its last answer that the mode stayed off and which modes it needs (ADR-2194, ADR-2911)
   - Started by: person, agent
 - Code: `mode_needs_instruction`
   - Where: request (mode on by an agent of a session)
@@ -1379,13 +1379,13 @@ packages that add them.
   - Where: operation (GitHub)
   - Class: `third_party`
   - Why it is needed: merging the base would replace uncommitted or unpushed work of the session in the workspace directory (KOR-48, ADR-084 §4)
-  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after the person of an open step with the reason `reserved_approval` approved it in writing on the step's whiteboard, in an entry that was never edited (ADR-084, ADR-2911)
+  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after everything in the directory it did not write or still needs is pushed (ADR-084, ADR-2911)
   - Started by: agent
 - Code: `question_needs_reason`
   - Where: operation (`human.question`, `human.approval`, `person.request` of a main session; the hub's check H4a and the runner's pre-check of the rules area)
   - Class: `rights`
-  - Why it is needed: a session asks no question (ADR-2911, contracts/changes/OPEN-STEPS.md), and an open step of a person is only what a person alone can do, one of the closed list of the hub's question rule - `sign_in`, `missing_access`, `reserved_approval`, `order_conflict`, `security` (ADR-2194, the switch `work_through`)
-  - Handling: the step the platform starts (E-05): the session evaluates how the repository and the platform already solve it, decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on, or records an open step with the reason that applies
+  - Why it is needed: a session asks no question and hands nothing to a person (ADR-2911, contracts/changes/NO-HANDOVER.md)
+  - Handling: the step the platform starts (E-05): the session evaluates how the repository and the platform already solve it, decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on; what a protection makes impossible it reports in one sentence of its last answer
   - Started by: agent
 - Code: `host_offline`
   - Where: operation (`host.exec`, `host.file`, `host.applescript`, `host.browser.*`; hub)

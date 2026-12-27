@@ -192,7 +192,7 @@ def test_the_executor_maps_refusals(
         # ADR-2194: the session works on without the mode and names the point instead of asking
         assert failed.value.message == (
             f"The mode needs {named} to be on first: switch it on only where the instruction asks for it too; otherwise"
-            " work on without the mode and name in your last answer which modes a person switches on together."
+            " work on without the mode and say in your last answer that it stayed off and which modes it needs."
         )
 
 

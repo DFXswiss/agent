@@ -22,7 +22,7 @@ from agent_platform import subsummary
 
 HELD = ("low", "normal", "high")
 """The urgencies the rule may hold (`urgent` never pauses), in the order of the hub's thresholds."""
-VARIANTS = {"general": "", "fable": " for Fable"}
+VARIANTS = {"general": "", "fable": " for Fable", "openai": " of the second agent program"}
 """The variant of the figure the held session draws on, and how a sentence names it."""
 RAISE = "agent-platform task edit --task {task} --urgency urgent"
 """The command that always lifts a hold: `urgent` is never held."""
@@ -107,17 +107,20 @@ def _org(entry: object, thresholds: dict[str, Any]) -> dict[str, Any] | None:
     if entry["held"] < 1:
         return None
     held, general, fable = entry["held"], _share(entry.get("general")), _share(entry.get("fable"))
+    # an older hub names no figure of the second agent program
+    second = {"openai": _share(entry["openai"])} if "openai" in entry else {}
+    program = "".join(f", of the second agent program {_short(free)}" for free in second.values())
     below = ", ".join(f"{name} below {percent(thresholds[name])}" for name in HELD)
     line = (
         f"Paused by urgency in organization {entry['org_id']}: {held} task{'' if held == 1 else 's'} held now"
         f" in the workgroups you read (pauses {below}, urgent never); net free {_short(general)}, for Fable"
-        f" {_short(fable)}"
+        f" {_short(fable)}{program}"
     )
-    return {"org_id": entry["org_id"], "held": held, "general": general, "fable": fable, "line": line}
+    return {"org_id": entry["org_id"], "held": held, "general": general, "fable": fable, **second, "line": line}
 
 
 def _share(value: object) -> float | None:
-    """The net free figure of a variant of an organization (`general`, `fable`: a number, null without one)."""
+    """The net free figure of a variant of an organization (`VARIANTS`: a number, null without one)."""
     return value if _number(value) else None
 
 

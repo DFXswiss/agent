@@ -29,7 +29,7 @@ from agent_hub.agents import combinations, defaults, review2_fallback, review_ch
 from agent_hub.config import HubConfig, load_config
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
+from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.health import jobs as health_jobs
 from agent_hub.health import subscriptions as health
@@ -38,11 +38,13 @@ from agent_hub.models import access, candidate_rows, choice, explain, occasions
 from agent_hub.models.access import FILE, SHARED, Order
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
-from agent_hub.subscriptions import shared
+from agent_hub.subscriptions import shared, summary
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.urgency import jobs as urgency_jobs
 from agent_hub.urgency import rule
 from tests.platform.hub.conftest import HubDatabase, hub_environ
+from tests.platform.hub.models.candidate_support import PROGRAM as SECOND
+from tests.platform.hub.models.candidate_support import pin as _pin
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     LATER,
@@ -59,8 +61,20 @@ from tests.platform.hub.models.test_access import (
     _session,
     _settings,
     _task,
+    org_further,
 )
-from tests.platform.hub.models.test_access_urgency import NEXT, _again, _holds, _later, _low, _now, _placed, _used
+from tests.platform.hub.models.test_access_urgency import (
+    NEXT,
+    OPENAI,
+    PROGRAMS,
+    _again,
+    _holds,
+    _later,
+    _low,
+    _now,
+    _placed,
+    _used,
+)
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -698,8 +712,9 @@ def _obeying_on(keys: Keys, **columns: Any) -> str:
     return session
 
 
+@pytest.mark.parametrize("program", PROGRAMS)
 def test_a_session_of_the_private_organization_is_held_and_released_by_the_figure_of_the_admins_organization(
-    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch, program: str
 ) -> None:
     """Through the decision (`decide` -> `_subject` -> `urgency.store.record`): a session of the private organization
     on a subscription of the admin's organization is held and released by that organization's figure exactly as a
@@ -711,10 +726,14 @@ def test_a_session_of_the_private_organization_is_held_and_released_by_the_figur
     _role(keys, keys.org, writer, "admin")
     private = _private_org(keys, keys.device)
     wg = _private_wg(keys, private)
-    record = _low(keys)  # the admin organization's only subscription: its figure is 5 %, below `normal` (6 %)
+    # the admin organization's only subscription: its figure is 5 %, below `normal` (6 %)
+    record = _low(keys, program=program)
     ours = _obeying_on(keys)
     theirs = _obeying_on(keys, org_id=private, wg_id=wg)
     _task(keys, theirs, org_id=private, wg_id=wg)
+    if program == OPENAI:
+        _pin(keys, ours)
+        _pin(keys, theirs)
     now = _now(keys)
     held = Order("subscription", SHARED, record, now + NEXT, False, rule.REASON)
     assert _placed(keys, ours) == held
@@ -723,7 +742,7 @@ def test_a_session_of_the_private_organization_is_held_and_released_by_the_figur
         "SELECT session_id::text, org_id::text, variant FROM hub.urgency_hold WHERE released_at IS NULL"
         " ORDER BY session_id"
     )
-    assert rows == sorted([(ours, keys.org, "general"), (theirs, private, "general")])
+    assert rows == sorted([(ours, keys.org, program), (theirs, private, program)])
     summary = keys.bill.scene.writer.browser.get("/v1/me/subscriptions/summary")
     assert summary.status_code == 200, summary.text
     counted = {item["org_id"]: item["held"] for item in summary.json()["urgency_holds"]["orgs"]}
@@ -788,10 +807,10 @@ def _released(keys: Keys, orgs: list[str], used: float) -> str:
     return record
 
 
-def _figure(keys: Keys, org: str) -> float | None:
-    """The general figure of `org` as the job `urgency.sweep` computes it now (`kept_as_computed`)."""
+def _figure(keys: Keys, org: str, variant: str = "general") -> float | None:
+    """The figure of `org` in one variant as the job `urgency.sweep` computes it now (`kept_as_computed`)."""
     with keys.hub.pool.connection() as connection:
-        found, _fable = rule.org_figures(connection, UUID(org), _now(keys), None)
+        found = rule.org_figures(connection, UUID(org), _now(keys), None)[variant]
     return None if found is None else found.free_percent
 
 
@@ -901,6 +920,33 @@ def test_a_release_withdrawn_between_the_walk_and_the_figure_leaves_the_sessions
     assert _figure(keys, keys.org) == pytest.approx(1.0)  # the admin's organization would still hold it
 
 
+def test_a_record_of_the_second_program_withdrawn_after_the_walk_leaves_the_sessions_own(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same for a subscription of the second program, whose ownership is its release: when no organization the
+    session is served for holds the ordered record any more, the session is judged by its own organization's figure -
+    here none -, although the admin's organization keeps a low one of that program."""
+    kept_as_computed(keys, monkeypatch)
+    _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
+    _private, session = _private_session(keys)
+    _pin(keys, session)
+    record = _low(keys, 90.0, OPENAI)
+    org_further(keys, keys.bill.scene.admin, 99.0, SECOND)
+    keys.execute("UPDATE hub.device SET features = array_append(features, %s)", PROGRAM_RECORDS)
+    assert _figure(keys, keys.org, OPENAI) == pytest.approx(5.5)
+    walked = access._program_order  # the walk of a session of the second program
+
+    def withdrawn_after_the_walk(*args: Any, **kwargs: Any) -> Any:
+        found = walked(*args, **kwargs)
+        keys.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", new_id(), record)
+        return found
+
+    monkeypatch.setattr(access, "_program_order", withdrawn_after_the_walk)
+    assert _placed(keys, session) == Order("subscription", SHARED, record)
+    assert keys.rows("SELECT count(*) FROM hub.urgency_hold WHERE session_id = %s", session) == [(0,)]
+    assert _figure(keys, keys.org, OPENAI) == pytest.approx(1.0)  # the admin's organization would still hold it
+
+
 # --- the jobs read the switch of their configuration ---
 
 
@@ -911,8 +957,9 @@ def _job(keys: Keys, features: Switches | None = None, **settings_: Any) -> Any:
     return SimpleNamespace(config=config, pool=keys.hub.pool, clock=keys.hub.clock)
 
 
+@pytest.mark.parametrize("program", PROGRAMS)
 def test_the_urgency_job_keeps_the_figures_of_the_admins_organization_only_while_the_switch_is_on(
-    keys: Keys, bound: None
+    keys: Keys, bound: None, program: str
 ) -> None:
     """`urgency.jobs.figures` from the job's configuration: on, a live session of the private organization on a
     subscription of the admin's organization makes the pass keep that organization's figure as well, and the private
@@ -920,14 +967,16 @@ def test_the_urgency_job_keeps_the_figures_of_the_admins_organization_only_while
     writer = keys.bill.scene.writer.id
     _role(keys, keys.org, writer, "admin")
     private = _private_org(keys, keys.device)
-    record = _low(keys)
+    record = _low(keys, program=program)
     session = _obeying_on(keys, org_id=private)
     _task(keys, session, org_id=private)
+    if program == OPENAI:
+        _pin(keys, session)
     assert _placed(keys, session) is not None  # on the admin organization's subscription (no figure is kept yet)
     assert keys.rows("SELECT source, key FROM hub.session_access WHERE session_id = %s", session) == [(SHARED, record)]
 
     def kept() -> dict[str, Any]:
-        rows = keys.rows("SELECT org_id::text, free_percent FROM hub.urgency_figure WHERE variant = 'general'")
+        rows = keys.rows("SELECT org_id::text, free_percent FROM hub.urgency_figure WHERE variant = %s", program)
         return {str(org): free for org, free in rows}
 
     assert urgency_jobs.figures(_job(keys, WITHOUT)) == 1
@@ -938,6 +987,26 @@ def test_the_urgency_job_keeps_the_figures_of_the_admins_organization_only_while
     assert set(found) == {private, keys.org}
     assert found[private] is not None  # the private organization's figure counts the admin organization's record
     assert float(found[private]) == pytest.approx(float(found[keys.org]))
+
+
+def test_the_volume_bound_keeps_the_second_programs_subscriptions_of_the_admins_organization_out(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`summary.org_rows` with `admin` (ADR-1907 section 7a): the private organization's figure counts the second
+    program's subscriptions of the organizations it is served for beside its own; above the bound its own alone."""
+    _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
+    private = _private_org(keys, keys.device)
+    _admits(keys, keys.device)
+    theirs = _low(keys, program=OPENAI)
+    own = _program_record(keys, private)
+
+    def counted() -> set[str]:
+        with keys.hub.pool.connection() as connection:
+            return {row.key for row in summary.org_rows(connection, UUID(private), _now(keys), None, admin=True)}
+
+    assert counted() == {theirs, own}
+    monkeypatch.setattr(summary, "admin_within_bound", lambda *_args, **_names: False)
+    assert counted() == {own}
 
 
 def test_the_health_state_of_a_private_organization_counts_nothing_of_an_admin_organization(
@@ -1102,16 +1171,6 @@ def _holds_key(keys: Keys, org: str, device: Actor, held: bool = True) -> None:
     )  # fmt: skip
 
 
-def _pin(keys: Keys, session: str) -> None:
-    """The session's task is pinned to the second program's subscription (`hub.task_combination`, ADR-1027)."""
-    keys.execute(
-        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
-        " SELECT task_id, 'codex-app-server', 'openai', 'subscription', %s FROM hub.session WHERE id = %s",
-        T0,
-        session,
-    )
-
-
 def _program_scene(keys: Keys) -> tuple[str, str, str]:
     """`_scene` with the private organization's session pinned to the second program's subscription; the scene's
     organization X - which the writer is an active admin of - holds the program's subscription, and the executor of the
@@ -1148,8 +1207,8 @@ def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_
     of the second program"): a session of the admin's private organization pinned to the second program's
     subscription is ordered X's record (`shared` with its ID), as a session of X is; the decision stays the private
     organization's. The private organization's own
-    record of the family comes first, as for every organization. The hold by urgency judges such a session by no
-    figure of the first program's subscriptions, so `figure_org` reads no release for it."""
+    record of the family comes first, as for every organization. The hold by urgency judges such a session by the
+    figure of the organization that holds the record, so `figure_org` reads no release of the first program for it."""
     private, record, session = _program_scene(keys)
     asked: list[object] = []
     released = shared.released_in  # the function `access` imported from the one rule
