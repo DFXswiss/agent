@@ -92,6 +92,15 @@ reads the owner's record of a workgroup when it holds the owner's `CK` (`404 not
 has no record of that workgroup). After a committed change the noticed devices get `credentials {owner_id}`; a write or
 delete writes the account notification `credential_changed` (target `personal_rules`).
 
+**The mission of a user's orchestrators.** The four kinds of `records.ORCHESTRATOR_KINDS` are one mission every
+orchestrator of the user shares, the local ones and the hosted one: `GET/PUT/DELETE /v1/me/credentials/{kind}` serve
+them to the user, to the user's own agents and to the user's hosted orchestrator. An agent that acts as a session of a
+task (`agent_hub.modes.choice.session_agent`) gets `403 forbidden` with reason `orchestrator_only`, and the list
+`GET /v1/me/credentials` leaves them out for it. A device reads and writes them never: its routes answer them like an
+unknown kind (`404 not_found`, `403 forbidden`), and no device is noticed of a change (`notices.note_change`). A new
+version of the state, which an orchestrator writes on every pass, makes no account notification; the other three make
+`credential_changed` like every record.
+
 **The organization's KAS login (the owner decision of 2026-12-23, ADR-418 and ADR-1892 as amended).** The
 organization's KAS login is on exactly while both switches `org_kas` and `org_subscriptions` (whose wraps give the
 admins the organization's key) are on (`org_kas_on`); with either off everything is as with `org_kas` off. While it is
@@ -111,6 +120,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -129,6 +139,7 @@ from agent_hub.features import ORG_KAS, ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import candidate_rows, occasions, pending
+from agent_hub.modes.choice import session_agent
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.append import AGENT_APPENDER
@@ -234,6 +245,21 @@ def _kind(context: HubContext, kind: str) -> str:
     return kind
 
 
+def _require_orchestrator(connection: Any, principal: CurrentPrincipal, kind: str) -> None:
+    """The mission of a user's orchestrators is refused to an agent that acts as a session of a task (module
+    docstring)."""
+    if kind in records.ORCHESTRATOR_KINDS and session_agent(connection, principal):
+        raise HubError("forbidden", detail={"reason": "orchestrator_only"})
+
+
+def _account_change(connection: Any, user: UUID, kind: str, now: datetime) -> list[Notification]:
+    """The account notification of a changed record, none for the state of the user's orchestrators (module
+    docstring)."""
+    if kind == records.ORCHESTRATOR_STATE:
+        return []
+    return account_change(connection, user, "credential_changed", now, target=kind)
+
+
 def user_author(connection: Any, principal: CurrentPrincipal) -> records.Author:
     """The author of a user's write: the user (registered identity), or the user's own-identity agent whose
     certificate verifies under it (ADR-082 section 9.5)."""
@@ -251,13 +277,22 @@ def user_author(connection: Any, principal: CurrentPrincipal) -> records.Author:
 @router.get("/v1/me/credentials", auth="browser", right="user", read_resource="me.credentials")
 async def get_credentials(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user = user_id(principal)
-    return {"credentials": await _in_transaction(context, lambda c: records.list_records(c, user))}
+
+    def work(connection: Any) -> list[dict[str, Any]]:
+        return records.list_records(connection, user, mission=not session_agent(connection, principal))
+
+    return {"credentials": await _in_transaction(context, work)}
 
 
 @router.get("/v1/me/credentials/{kind}", auth="browser", right="user", read_resource="me.credential")
 async def get_credential(context: Context, principal: CurrentPrincipal, kind: str) -> dict[str, Any]:
     user, found_kind = user_id(principal), _kind(context, kind)
-    record = await _in_transaction(context, lambda c: records.get_record(c, user, found_kind))
+
+    def work(connection: Any) -> dict[str, Any] | None:
+        _require_orchestrator(connection, principal, found_kind)
+        return records.get_record(connection, user, found_kind)
+
+    record = await _in_transaction(context, work)
     if record is None:
         raise HubError("not_found")
     return {"record": record}
@@ -284,6 +319,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
     def work(connection: Any) -> tuple[records.Change, list[Notification], Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
+        _require_orchestrator(connection, principal, found_kind)
         same = False
         if subscription:
             # HOT-39: an account that is an organization's subscription is never stored again as an own one
@@ -324,7 +360,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), now)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
-        account = account_change(connection, user, "credential_changed", now, target=found_kind)
+        account = _account_change(connection, user, found_kind, now)
         # ADR-818 section 6: the hub decides the access of the owner's live sessions again, right after the answer,
         # in transactions that lock the task rows before any audit row (`agent_hub.models.pending`); the open row
         # belongs to this attempt, so an attempt aborted as a deadlock victim leaves none
@@ -345,6 +381,7 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
     effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification]]:
+        _require_orchestrator(connection, principal, found_kind)
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
         )
@@ -352,7 +389,7 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
             # ADR-1892 section 6c: the addresses of the record the deletion removed end with it, after the deletion
             # holds its row, so a publication that held the record first is seen and ended
             addresses.clear_for_login(connection, change.record, now)
-        account = account_change(connection, user, "credential_changed", now, target=found_kind)
+        account = _account_change(connection, user, found_kind, now)
         # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9),
         # right after the answer (`agent_hub.models.pending`)
         pending.credential(connection, effects, user, found_kind, now, removed=True)
@@ -411,7 +448,7 @@ def _owner(text: str, *, write: bool) -> UUID:
 )
 async def get_device_credential(context: Context, principal: ActiveDevice, owner: str, kind: str) -> dict[str, Any]:
     device, owner_id, now = device_id(principal), _owner(owner, write=False), context.clock()
-    if kind not in records.KINDS:
+    if kind not in records.KINDS - records.ORCHESTRATOR_KINDS:
         raise HubError("not_found")
     # a kind of the second program while `multi_agent` is off is answered like an unknown kind, but its notice is
     # cleared: a rotation notes every rotated kind (`records.rotate`), and the owner would stay listed otherwise
@@ -441,8 +478,9 @@ async def put_device_credential(
     context: Context, principal: ActiveDevice, owner: str, kind: str, body: DevicePutBody
 ) -> dict[str, Any]:
     device, owner_id, now = device_id(principal), _owner(owner, write=True), context.clock()
-    # an unknown kind - and the second program's kinds, with their renewal, while `multi_agent` is off - is no write
-    if kind not in records.kinds_on(context.config.features):
+    # an unknown kind - the mission of a user's orchestrators, and the second program's kinds, with their renewal,
+    # while `multi_agent` is off - is no write
+    if kind not in records.device_kinds_on(context.config.features):
         raise HubError("forbidden")
     if (body.request_id is None) == (body.renewal is None):
         raise HubError("request_invalid", detail={"pointers": ["/renewal"]})

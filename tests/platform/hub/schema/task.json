@@ -142,6 +142,7 @@
       "20261224160513_task_model_access_failed)",
       "ADR-1191, #2892, migration 20261226121500_task_wg_closed: a workgroup's closed tasks by their close, for the start tree",
       "ADR-1191, #2892, migration 20261226231800_task_wg_open: a workgroup's open tasks, newest activity first, for the same list",
+      "#2996, migration 20261227035048_task_working: the tasks that work or are about to, for the interval of the hosted orchestrator's passes",
       "ADR-1191, #2831, migration 20261227014220_task_org_activity: an organization's tasks, newest activity first, for its list"
     ],
     "checks": [

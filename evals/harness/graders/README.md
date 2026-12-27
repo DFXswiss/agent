@@ -18,7 +18,7 @@ So exit code 1 is a fail only together with at least one printed line; without o
 
 `validation.json` is a list of items `{id, question, not_enough, text, label}`.
 `question` and `not_enough` are copied from the `judge` questions of the cases, and `label` is the right answer, `yes` or `no`.
-There are four texts for each of the thirteen questions, two with each label.
+There are four texts for each of the nineteen questions, two with each label.
 
 How it came about:
 
@@ -26,6 +26,7 @@ How it came about:
 - It wrote each text for its label, so the label stood before any model had answered a question.
 - The same session wrote the cases and their questions, so the sample measures whether a model reads a question as its author meant it, and not whether the question is a good one.
 - The texts are not taken from trials; they are short and written the way a session ends its work.
+- Six questions are about a delivered file (`of`); their texts are cut to the part of the file the question is about, while the judge of a trial reads the whole file.
 
 For each question one text of each label is meant to be clear.
 The other one is a borderline text: a `yes` that says it in other words than the question, or a `no` that names something true and near it which `not_enough` rules out.

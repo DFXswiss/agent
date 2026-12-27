@@ -33,7 +33,7 @@ import {
 } from '../../core/release/approvalKeys';
 import type { ChosenKey } from '../../core/store/slices/approvalKey';
 import { Disclosure } from '../calm/Disclosure';
-import { Info, InfoRow } from '../calm/Info';
+import { Info } from '../calm/Info';
 import { Overview, OverviewList } from '../calm/Overview';
 import type { RowProps } from '../lists/WindowedList';
 import { useStore } from '../hooks/useStore';
@@ -235,13 +235,8 @@ export function ApprovalKeys({
               {t(found.signInUnusable > 0 ? 'release.keys.none.unusable' : 'release.keys.none')}
             </p>
           )}
-          <InfoRow
-            info={
-              <Info topic={t('release.keys.create')} testId="release.keys.create.info">
-                {t('release.keys.further.explain')}
-              </Info>
-            }
-          >
+          {/* one line that never wraps, as in `PageHead`: wrapped below it, the touch area of the (i) covers the button */}
+          <div className="flex min-w-0 items-center gap-x-1">
             <button
               type="button"
               className={PRIMARY}
@@ -251,7 +246,10 @@ export function ApprovalKeys({
             >
               {t('release.keys.create')}
             </button>
-          </InfoRow>
+            <Info topic={t('release.keys.create')} testId="release.keys.create.info">
+              {t('release.keys.further.explain')}
+            </Info>
+          </div>
           <button
             type="button"
             className={QUIET}
