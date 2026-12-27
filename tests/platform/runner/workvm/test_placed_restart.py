@@ -879,14 +879,26 @@ def test_a_disk_that_does_not_answer_never_holds_the_vm_of_a_run_that_ended(
     assert any("end_not_kept" in line for line in scene[DEVICE_B].world.logs)
 
 
+def unread(target: Target, *, times: int) -> None:
+    """The store does not answer the first `times` reads of the kept results."""
+    read, failures = target._kept_results, [OSError("away")] * times
+
+    async def reads() -> list[Any]:
+        if failures:
+            raise failures.pop()
+        return await read()
+
+    target._kept_results, target.pause = reads, 0.01  # type: ignore[method-assign]
+
+
 @pytest.mark.parametrize("looked", ["before", "after", "late", "files left", "unread"])
 def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, looked: str
 ) -> None:
     """The restart came between the sealed result and the removal of the run's record; the next runner looks at the runs
     before or after the source took the result, or the time to take it is over by then, or result files of another run
-    cannot be removed, or the kept results cannot be read at first. Red before: it took the run up again and settled it a second time, and so did a runner after one
-    more restart."""
+    cannot be removed, or the kept results cannot be read at first. Red before: it took the run up again and settled it
+    a second time, and so did a runner after one more restart."""
     monkeypatch.setattr(placed_target, "STOP_S", 0.05)
 
     def left(*_args: Any) -> None:
@@ -918,14 +930,7 @@ def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
             await offer(*args, **kwargs)
 
         second._offer = waits  # type: ignore[method-assign]
-        read, failures = second._kept_results, [OSError("away")] * (looked == "unread")
-
-        async def reads() -> list[Any]:
-            if failures:
-                raise failures.pop()
-            return await read()
-
-        second._kept_results, second.pause = reads, 0.01  # type: ignore[method-assign]
+        unread(second, times=int(looked == "unread"))
         assert len(await second.runs.keep.placed()) == 1
         await until(lambda: second.resumed is not None and second.resumed.done())
         if looked in ("before", "files left", "unread"):
@@ -947,8 +952,8 @@ def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
     assert carried(scene, hub, then, prepare=prepare).get("state") == (None if looked == "late" else "passed")
     logs = scene[DEVICE_B].world.logs
     assert sum("runplace ran " in line for line in logs) == 1
-    assert any("runplace files_left" in line for line in logs) == (looked == "files left")
-    assert sum("runplace results_unread" in line for line in logs) == (looked == "unread")
+    said = [any(f"runplace {event} " in line for line in logs) for event in ("files_left", "results_unread")]
+    assert said == [looked == "files left", looked == "unread"]
 
 
 def test_a_result_taken_while_the_record_of_its_run_is_judged_is_never_settled_or_offered_again(
