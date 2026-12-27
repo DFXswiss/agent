@@ -121,6 +121,9 @@
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/coordinator/store.py": {
+   "LINKS_MAX": "answer"
+  },
   "src/agent_hub/dfx_app/binding.py": {
    "MAX_CHOICES": "answer",
    "MAX_FURTHER_CHOICES": "answer",
@@ -2784,6 +2787,7 @@
   "src/agent_hub/pulls/review_carry.py": {
    "MAX_FILES": "external",
    "MAX_STEPS": "rate",
+   "MAX_TEXT_BYTES": "size",
    "OUTSIDE_MAX": "page"
   },
   "src/agent_hub/pulls/store.py": {
@@ -2822,6 +2826,9 @@
   },
   "src/agent_hub/automerge/unchanged.py": {
    "SEEN_MAX": "size"
+  },
+  "src/agent_hub/automerge/ignores.py": {
+   "READ_MAX": "size"
   },
   "src/agent_hub/automerge/standing.py": {
    "ANSWERS_MAX": "size",
@@ -3241,6 +3248,9 @@
    "NUMBER_MAX": "integer",
    "POSITION_MAX": "integer"
   },
+  "src/agent_hub/cistart/jobs.py": {
+   "PASS_LIMIT": "page"
+  },
   "src/agent_hub/cistart/models.py": {
    "CHECKS_MAX": "answer"
   },
@@ -3535,9 +3545,6 @@
   "src/agent_hub/device/rehearsal.py": {
    "LIMIT 21": "answer",
    "LIMIT 50": "answer"
-  },
-  "src/agent_hub/coordinator/store.py": {
-   "LIMIT 1000": "answer"
   },
   "src/agent_hub/merging/conditions.py": {
    "LIMIT 10": "answer"

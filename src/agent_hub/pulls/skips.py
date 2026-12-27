@@ -87,10 +87,11 @@ _CLOSER = re.compile(rb"[ \t]*[)\]}]")
 _STRING = rb"(?:\\.)++|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'" + rb'|"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"'
 _COMMENT = rb"|(?<!\S)(?P<comment>/\*[^*]*+(?:\*(?!/)[^*]*+)*+)(?P<comment_end>\*/)?"
 _REGEX = (
-    rb"|(?P<regex>(?:[(,=:\[!&|?{;]|=>|\breturn\b)\s*+/(?![/*])"
-    rb"(?:[^/\\\[\n]++|\\[^\n]|\[[^\]\\\n]*+(?:\\[^\n][^\]\\\n]*+)*+\])*+)(?P<regex_end>/)?"
+    rb"|(?P<regex>(?:[(,=:\[!&|?{;]|=>|(?<![\w$.])return\b)\s*+/(?![/*])"
+    rb"(?:[^/\\\[\n]++|\\[^\n]|\[[^\]\\\n]*+(?:\\[^\n][^\]\\\n]*+)*+\])*+)(?P<regex_end>/(?![/*]))?"
 )
-"""A regular expression where a value begins; a `/` in its brackets does not close it."""
+"""A regular expression behind one of these signs. A `/` in its brackets does not close it, and neither does one that
+begins a comment: then the first `/` began no regular expression, as in a division."""
 _SCRIPT_ASIDE = {
     (comment, regex): re.compile(
         _STRING + rb"|//[^\n]*+" + (_COMMENT if comment else b"") + (_REGEX if regex else rb"|\n"), re.DOTALL
@@ -109,7 +110,9 @@ _PYTHON_ASIDE = re.compile(
 """The comments and strings of a language. A string on one line stays; it is matched so that nothing in it looks like a
 comment. A quote its line does not close opens nothing, such as an apostrophe in a text, and neither does a `/*` or a
 regular expression nothing closes. A template literal is not matched, because no line says whether a backtick opens or
-ends one: a `/*` in it that a later `*/` closes is taken for a comment.
+ends one: a `/*` in it that a later `*/` closes is taken for a comment, and a `/` in it may begin a regular expression
+that ends behind it. A regular expression behind another sign, such as `)` or `+`, is not known, nor one behind an open
+one in its line: a quote in it may open a string.
 
 A search holds every other thread of the hub (E-87), so these patterns never go back (`*+`): a line is read at most once
 more for each kind of quote, because an escaped quote opens nothing. What is open to its end is looked for no further, a

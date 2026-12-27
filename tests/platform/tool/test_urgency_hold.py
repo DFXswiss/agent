@@ -72,14 +72,18 @@ def test_task_show_names_the_hold_with_the_figure_and_the_command(tool: Tool, hu
     }
 
 
+@pytest.mark.parametrize(("variant", "named"), [("fable", "for Fable"), ("openai", "of the second agent program")])
 @pytest.mark.parametrize("figure", [None, {"free_percent": "4", "measured_at": MEASURED}, {"free_percent": 4}, 4.2])
-def test_task_show_says_when_no_figure_is_measured(tool: Tool, hub: HubFake, account: User, figure: object) -> None:
-    """The hub sends the figure null without one; a malformed one counts as none (the tool computes nothing)."""
-    shown = _show(tool, hub, account, _hold(figure=figure, variant="fable", urgency="low", threshold=10.5))
+def test_task_show_says_when_no_figure_is_measured(  # noqa: PLR0917 - the fixtures and the case
+    tool: Tool, hub: HubFake, account: User, figure: object, variant: str, named: str
+) -> None:
+    """The hub sends the figure null without one; a malformed one counts as none (the tool computes nothing). The
+    sentence names the quota the session draws on, of either agent program."""
+    shown = _show(tool, hub, account, _hold(figure=figure, variant=variant, urgency="low", threshold=10.5))
     hold = shown["urgency_hold"]
-    assert hold["figure"] is None
-    fable = "the threshold of this urgency for the free subscription quota for Fable of its organization is 10.5%;"
-    assert fable in hold["text"]
+    assert (hold["figure"], hold["variant"]) == (None, variant)
+    quota = f"the threshold of this urgency for the free subscription quota {named} of its organization is 10.5%;"
+    assert quota in hold["text"]
     assert "below" not in hold["text"]  # a hold stands for its minimum time also at the threshold or above
     assert "no figure is measured now." in hold["text"]
     assert "Paused by its urgency (low)" in hold["text"]
@@ -120,6 +124,9 @@ def test_task_show_shows_the_holds_of_the_contract(tool: Tool, hub: HubFake, acc
     bare = _fixture("task-get.response", "urgency-hold-no-figure")["urgency_hold"]
     shown = _show(tool, hub, account, bare)["urgency_hold"]
     assert (shown["urgency"], shown["threshold"], shown["variant"], shown["figure"]) == ("low", 10, "fable", None)
+    second = _fixture("task-get.response", "urgency-hold-second-program")["urgency_hold"]
+    shown = _show(tool, hub, account, second)["urgency_hold"]
+    assert (shown["urgency"], shown["threshold"], shown["variant"]) == ("high", 3, "openai")
     assert _fixture("task-get.response", "urgency-hold-null")["urgency_hold"] is None
 
 
@@ -182,6 +189,17 @@ def test_the_summary_names_the_holds_per_organization(tool: Tool, hub: HubFake, 
     }
     # the lines of the summary stay as they were: the categories' and "Action needed" of the shared fixture
     assert [line.split(":")[0] for line in found["lines"]] == ["DFX Workspace", "View only", "Action needed"]
+
+
+def test_the_summary_names_the_figure_of_the_second_agent_program(tool: Tool, hub: HubFake, account: User) -> None:
+    """A hub that keeps the figure of the second agent program names it per organization, null without one; an older
+    hub names none, and the line then says nothing of it (`test_the_summary_names_the_holds_per_organization`)."""
+    holds = _fixture("subscriptions-summary.response", "urgency-holds-second-program")["urgency_holds"]
+    first, other = _summary(hub, account, tool, holds)["urgency_holds"]["orgs"]
+    assert (first["general"], first["fable"], first["openai"]) == (48, 12, 2.5)
+    assert first["line"].endswith("net free 48%, for Fable 12%, of the second agent program 2.5%")
+    assert other["openai"] is None
+    assert other["line"].endswith("net free 5.5%, for Fable 5.5%, of the second agent program no figure")
 
 
 def test_the_summary_prints_nothing_without_the_holds(tool: Tool, hub: HubFake, account: User) -> None:

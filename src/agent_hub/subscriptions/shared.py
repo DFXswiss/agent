@@ -140,10 +140,12 @@ class Release:
 
     id: UUID
     owner: UUID
+    kind: str
+    """The subscription kind of the record, named by whoever builds one: the rule releases the first program's alone
+    (`RELEASED_FROM`), and a further program's subscription is released to the organization that holds it
+    (`agent_hub.models.candidate_rows.read`)."""
     named: tuple[str, ...]
     pooled: tuple[str, ...]
-    kind: str = FIRST_PROGRAM
-    """The subscription kind of the record: the rule releases the first program's alone (`RELEASED_FROM`)."""
 
     def orgs(self) -> list[str]:
         """Every asked organization whose sessions may use it, sorted."""
@@ -203,7 +205,7 @@ def _releases(rows: Sequence[Any], granted: Sequence[str], platform: PlatformSta
         operator = bool(pool) and platform is not None and platform.has_role(str(owner), OPERATOR)
         pooled = tuple(granted) if operator else ()
         if named or pooled:
-            found.append(Release(record, owner, tuple(sorted(named)), pooled))
+            found.append(Release(record, owner, FIRST_PROGRAM, tuple(sorted(named)), pooled))
     return found
 
 
@@ -231,7 +233,7 @@ def _own_only(found: Sequence[Release], private: str) -> list[Release]:
         named = (private,) if private in release.named else ()
         pooled = (private,) if private in release.pooled else ()
         if named or pooled:
-            own.append(Release(release.id, release.owner, named, pooled))
+            own.append(Release(release.id, release.owner, release.kind, named, pooled))
     return own
 
 
@@ -270,6 +272,9 @@ class Shared:
     """False for a further login of a further program (not the organization's primary one) while no device of the
     organization runs sessions on it (`taking_further`, ADR-1882): the lists show it, because it exists, as not usable
     (`agent_hub.models.quotas.unopened`)."""
+    primary: bool = False
+    """A login of a further program that is the organization's primary one: the hub keeps the marks of the family's key
+    of the organization (`agent_hub.models.limits.own_key` with the family) for it as well."""
 
     @classmethod
     def of(cls, release: Release) -> Shared:
@@ -304,23 +309,33 @@ def usable_by(
     ]
     # the organization's subscription login of a further program's family (ADR-1882 as amended on 2026-12-23): held,
     # released and shown like its first-program subscriptions, so it is one of the organization's for every member
-    if orgs:
-        held = connection.execute(ORG_PROGRAM, (orgs, sorted(ORG_PROGRAM_FAMILIES))).fetchall()
-        opening = taking_further(connection, {str(org) for _record, org, _kind, primary in held if not primary})
-        found += [
-            Shared(
-                UUID(str(record)),
-                UUID(str(org)),
-                str(kind),
-                False,
-                (str(org),),
-                opened=bool(primary) or str(org) in opening,
-            )
-            for record, org, kind, primary in held
-        ]
+    found += org_programs(connection, orgs)
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
     return found
+
+
+def org_programs(connection: Connection, orgs: Sequence[str]) -> list[Shared]:
+    """The subscription logins of a further program's family the organizations `orgs` hold (`ORG_PROGRAM`), each for the
+    sessions of its own organization: what a list of the organization's subscriptions shows of that program
+    (`usable_by`) and what its figure "net free" counts (`agent_hub.subscriptions.summary.org_rows`). One statement,
+    and one more (`taking_further`) only while one of them holds a further record; none without an organization."""
+    if not orgs:
+        return []
+    held = connection.execute(ORG_PROGRAM, (list(orgs), sorted(ORG_PROGRAM_FAMILIES))).fetchall()
+    opening = taking_further(connection, {str(org) for _record, org, _kind, primary in held if not primary})
+    return [
+        Shared(
+            UUID(str(record)),
+            UUID(str(org)),
+            str(kind),
+            False,
+            (str(org),),
+            opened=bool(primary) or str(org) in opening,
+            primary=bool(primary),
+        )
+        for record, org, kind, primary in held
+    ]
 
 
 STILL_USABLE = (
@@ -764,6 +779,17 @@ def taking_further(connection: Connection, orgs: Iterable[UUID | str]) -> set[st
     if not wanted:
         return set()
     return {str(row[0]) for row in connection.execute(TAKES_FURTHER, {"orgs": wanted, "records": PROGRAM_RECORDS})}
+
+
+RECORDS_DEVICES = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
+"""Those of some devices whose runner announced `model.program_records` (`records_devices`)."""
+
+
+def records_devices(connection: Connection, devices: Iterable[UUID | str]) -> list[UUID]:
+    """Those of `devices` whose runner keeps the further records of the second program by ID (ADR-1882,
+    `PROGRAM_RECORDS`): the condition of the decision on one device (`access.Facts.takes_further`) for several."""
+    asked = sorted({str(device) for device in devices})
+    return [UUID(str(row[0])) for row in connection.execute(RECORDS_DEVICES, (asked, PROGRAM_RECORDS)).fetchall()]
 
 
 def takes_further(connection: Connection, org: UUID | str) -> bool:

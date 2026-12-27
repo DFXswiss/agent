@@ -513,7 +513,7 @@ GET /v1/device/notices,9.9,2026-12-27T08:36:42.042Z,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,2027-01-24T00:00:00Z
 
-POST /v1/device/operations,2.6,2026-12-27T05:37:24.486Z,
+POST /v1/device/operations,7.6,2026-12-27T16:10:41.380Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 

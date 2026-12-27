@@ -125,6 +125,9 @@ Telegram.)
 the one place of the agent vault in the web client, with the full list of one collection on its sub-page
 `/settings/connections/vault`; the entry "Connections" is current on it.)
 
+(Amended 2026-12-27 by the owner order that the subscriptions of both providers are treated the same: "Manage subscriptions" lists the own Claude and ChatGPT subscriptions, each named by its provider.
+The one of the own sessions, of either provider, is changed on "Model access", where its row links.)
+
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
 

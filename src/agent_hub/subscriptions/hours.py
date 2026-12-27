@@ -50,7 +50,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.analysis.reads import period
+from agent_hub.analysis.reads import MAX_DAYS, period
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
@@ -61,6 +61,9 @@ from agent_hub.subscriptions.store import family_records, owner_records, provide
 
 Connection = psycopg.Connection[Any]
 HOUR = timedelta(hours=1)
+MOST_HOURS = MAX_DAYS * 24 + 2
+"""The most hours of an answer (`maxItems` of the contract): the longest span, the part of an hour before its `since`,
+and the hour that can begin between the request and the work."""
 MINUTES = frozenset(str(minute) for minute in range(0, 60, 5))
 """The values of `minute`: the slots of five minutes (`outbox.SLOT`) an hour can begin with."""
 WORKSPACE, VIEW, OTHER = "workspace", "view", "other"
@@ -167,8 +170,9 @@ class Query:
     opened: bool = False
 
     def begun(self, now: datetime) -> Query:
-        """The span once the work for it begins: a span without a named end reaches to `now`."""
-        return replace(self, until=now if self.opened else self.until, now=now)
+        """The span once the work for it begins: a span without a named end reaches to `now`, but holds at most
+        `MOST_HOURS` hours, however long the work waited."""
+        return replace(self, until=min(now, self.since + MOST_HOURS * HOUR) if self.opened else self.until, now=now)
 
 
 def hour_of(at: datetime, minute: int) -> datetime:
