@@ -14,7 +14,8 @@ of four kinds:
 
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
 the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
-that no reader loads, removed only by hand with `agent-hub storage-cleanup` (#1127) where a class names the table,
+that no reader loads. The chunks of `context_chunk_removed` go after 72 hours (`agent_hub.storage.archive`, ADR-3022);
+every other one is removed only by hand with `agent-hub storage-cleanup` (#1127) where a class names the table,
 and for the six archives `20261215011719_empty_six_archives` names (not `context_object_removed`,
 `attachment_object_removed`) once by it, so the bounds above are bounds on what the readers load. Decision B
 of 2026-12-14 (`history.NARROWED_BY`): the chunks of a checkpoint a newer complete checkpoint of its session
@@ -40,8 +41,9 @@ _EMPTIED = "once by 20261215011719_empty_six_archives"
 _ARCHIVE_REMOVAL = {
     "context_object": "never removed",
     "context_chunk": (
-        "removed only by hand by the class checkpoint-superseded (#1127) and the classes checkpoint-oversized-archive"
-        f" and log-archive (owner decision of 2026-12-15), and {_EMPTIED}"
+        "removed 72 hours after they came (storage.context_archive, ADR-3022); earlier only by hand by the classes"
+        " checkpoint-superseded (#1127), checkpoint-oversized-archive and log-archive (owner decision of 2026-12-15),"
+        f" and {_EMPTIED}"
     ),
     "attachment_object": "never removed",
     "attachment_chunk": f"removed only {_EMPTIED}; no class removes them",
@@ -78,9 +80,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --apply"
             " --class terminal (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
             " production by the former --phase browser on 2026-12-12, now --apply --class browser-pictures);"
-            " tool, file and run bodies capped at the source; the rest is the task's conversation",
+            " session.hook and platform.read: 14 days (storage.event_retention, ADR-3022); workvm.run and workvm.state:"
+            " no new ones (ADR-3022); tool, file and run bodies capped at the source; the rest is the task's"
+            " conversation",
         ),
-        "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
+        "event_pruned": ("latest", "one row per scope: what the cleanup and the retention removed from it"),
         "event_removed": (
             "record",
             "one placeholder per event the class event-contents-2026-12 removed (owner's decision of 2026-12-15), only"
