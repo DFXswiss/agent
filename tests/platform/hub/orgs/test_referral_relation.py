@@ -11,6 +11,7 @@ from uuid import UUID
 
 from agent_hub.billing import referral
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.seeding import storing
 
 MIGRATION = (
     Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261214090514_referral_credit.sql"
@@ -21,7 +22,7 @@ def _invited_by(world: World, creator: str | None) -> tuple[str, str]:
     """A private org created through a platform user invitation of `creator`: its ID and the invitation."""
     draft = world.org(private=True)
     invite_id = world.platform_invite(draft.founder)
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         connection.execute("UPDATE hub.invite SET created_by = %s WHERE id = %s", (creator, invite_id))
     response = draft.create(invite_id)
     assert response.status_code == 200, response.text
@@ -51,7 +52,7 @@ def test_the_inviters_private_org_refers_the_new_private_org(world: World) -> No
     # the migration finds the same relation in the stored invitations
     assert _backfill(world) == [(referred, inviter.id, invite_id)]
     # recording again changes nothing
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         assert referral.record(connection, UUID(referred), invite_id, world.hub.clock()) is False
 
 
