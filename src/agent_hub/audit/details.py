@@ -7,7 +7,8 @@ detail fits. An alternative of the top-level `anyOf` names the properties it req
 closed, the only properties it allows (`closed`); the name of a misfit is the first one the first alternative misses,
 else the first one it does not allow. The schemas come resolved from `agent_hub.audit.detail_schemas`; each property
 has one or more leaf alternatives with the keywords `type` (`string`, `integer`, `boolean`, `null`), `enum`,
-`pattern` (ECMA-262: a final `$` matches only at the very end), `minLength`, `maxLength`, `minimum`, `maximum`.
+`pattern` (ECMA-262: a final `$` matches only at the very end), `minLength`, `maxLength`, `minimum`, `maximum`, and for
+a string `not`: the pattern of the strings it excludes (`org_unique_name`: never the form of a UUID, ADR-2813).
 Integers are JSON integers only (a boolean is never an integer); `enum` compares by type and value.
 """
 
@@ -37,6 +38,7 @@ def _string_fits(rule: Mapping[str, Any], value: str) -> bool:
         len(value) >= rule.get("minLength", 0)
         and ("maxLength" not in rule or len(value) <= rule["maxLength"])
         and ("pattern" not in rule or _pattern(rule["pattern"]).search(value) is not None)
+        and ("not" not in rule or not _string_fits(rule["not"], value))
     )
 
 

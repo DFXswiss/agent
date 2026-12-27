@@ -136,7 +136,7 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
   Test: `tests/platform/runner/prompts/test_terminal.py::test_a_session_resumed_by_wake_vm_is_idle_once_its_agent_is_ready` (the real resume through the guest double and the real journal; without the fix the session stays `resuming` after the ready report).
 - **A resume that reached no guest** (runner, a bug fix of the same path): `wake_vm` resumed through `Resumer.resume`, so a resume that answered `retry` before its request went to a guest (`unsent`) left the session `resuming` after moving it from `suspended`.
   `pings.wake` never retried it (its candidates are `idle` or `suspended`), and the session waited 1200 s for the hub's watchdog.
-  `wake_vm` now resumes through `Resumer.wake` with the reason `platform_wake`, which puts such a session back to `suspended` (`_suspended_again`), as it already did for a person's terminal; a resume whose request went out keeps `resuming` for the guest's ready report.
+  `wake_vm` now resumes through `Resumer.wake` with the reason `platform_wake`, which puts such a session back to `suspended`, as it already did for a person's terminal; a resume whose request went out keeps `resuming` for the guest's ready report.
   Test: `test_terminal.py::test_a_wake_vm_resume_that_reached_no_guest_goes_back_to_suspended` (fails without the fix).
 - **Runner version** (E-89): not raised for either runner fix.
   The hub needs nothing an older runner does not carry out: it accepts the reason, and its guard below covers an older runner's monitor sessions until the runner is updated; an older runner keeps the former behaviour for the wakes of `pings.wake` and `modes.drivers` and for a resume that reached no guest.
@@ -147,6 +147,34 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
   A run needs only the VM, not the agent, so ok runs never prove the agent ready: the guard is bounded, and a fixed runner's wake carries `platform_wake`, so a `resuming` of it that does not end is a real stall.
   A real stall - a named resume past 1200 s, a resume for an undelivered prompt past 1200 s, a resume past 3600 s, runs that stop reporting `ok` for 1200 s, or the monitor's mode off - is failed `stalled` as before, and the automatic next attempt (ADR-371 section 1) and the monitor's placement (§1) heal it.
   Test: `tests/platform/hub/failover/test_watchdog.py::test_a_resume_for_a_queued_prompt_with_ok_runs_is_a_real_stall` (a person's prompt routed to the suspended monitor session, `resuming` without a reason, `ok` runs every 5 minutes: failed `stalled` at 1200 s; fails without the fix).
+
+#### Addendum of 2026-12-26: the callers beside `wake_vm`
+
+- **Evidence** (hub audit, 2026-12-26 UTC): three main sessions went `suspended` -> `resuming` with a null reason and were failed `stalled` by the watchdog about 20 minutes later:
+  - 01a2b35a: `resuming` 18:46:08, one second after `pr.conflict` `detected` of its task, `stalled` 19:06:34; no next attempt had started when the audit was read;
+  - 01a2b200: `resuming` 18:43:16, `stalled` 19:03:30, followed by a next attempt at once;
+  - 01a2b319: `resuming` 18:42:48, `stalled` 19:02:59, followed by a next attempt at once.
+  - What resumed the second and the third is not in the audit, so only the first is tied to a notice.
+- **Cause** (runner): the fix above covered `wake_vm` only.
+  - The conflict watch (`github.watch._hand`) and the merge obligation (`contexts.obligations.notify`) resumed a `suspended` session without a reason and then held their notice back, because a `resuming` session takes none.
+    No later round takes a `resuming` session either, and without a wake reason the ready report is no transition: every such resume of a session without another prompt ended `stalled`.
+  - The fix order (`github.autofix`) and the continuation after a model error (`model.retry`) hand their prompt over right after the resume, so their session stayed `resuming` only when that hand-over failed; the next run of `model.retry` then also dropped the continuation.
+  - `agent-platform diagnose` judged a `resuming` session only by a prompt waiting in the hub's queue, and a runner's notice is in no queue, so it answered `task_running`.
+- **Fix** (runner, a bug fix of existing behaviour, no new coordination, E-78): these four resume with the reason `platform_wake`, so the journal makes the session `idle` once its agent is ready, and the next round hands the notice over.
+  - The watch and the obligation resume without the session's lock, so an instruction never waits for a VM start; `prompts.wake.wake_aside` does that.
+  - Because of that, two callers can resume one session at once.
+    `Resumer.resume` therefore runs one attempt per session at a time and leaves a session that came back meanwhile alone.
+    A failed resume puts the session back to `suspended` only when this process moved it to `resuming` and no request went to a guest since, so it never undoes one that succeeded.
+  - `model.retry` keeps its continuation due while the session is `resuming`.
+  - Unchanged: the prompt queue's resume and the continuations of a credit or model pause (`billing.pause`, `model.fallback`), which take a `resuming` session again in their next round.
+    One case stays open there: a person's prompt that the guest refuses, or that is withdrawn, after the queue resumed the session for it leaves the session `resuming` until the bound below.
+- **The bound stays** the watchdog's `MAX_SECONDS['resuming']` (1200 s): a resume that does not end is failed `stalled`, and the automatic next attempt takes an instruction that is still open.
+  A notice is in no queue; a next attempt gets it only when the hub's own state of the pull request or obligation orders it again.
+- **`diagnose`** names a session that is `resuming` for more than 600 s `session_resume_stuck`, which is not healthy, also when no prompt waits.
+- **Tests**: `tests/platform/runner/prompts/test_platform_turns.py::test_a_session_resumed_for_a_notice_leaves_resuming_and_takes_it` (the real resume and the real journal, for the watch and the obligation), `::test_a_notice_whose_resume_reached_no_guest_is_tried_again`, `::test_two_resumes_of_a_session_never_undo_each_other` and `::test_a_delayed_resume_leaves_a_session_that_came_back_alone`;
+  `tests/platform/runner/model/test_retry.py::test_a_continuation_that_failed_after_the_resume_is_handed_once_the_session_is_idle`;
+  `tests/platform/tool/test_setup.py::test_diagnose_a_session_that_does_not_come_back`.
+- **Runner version** (E-89): not raised, for the reason given above.
 
 ## Consequences
 

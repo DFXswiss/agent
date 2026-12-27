@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1027 modules; 517 modules decide nothing (their line in the module table names why).
+603 items in 1031 modules; 521 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -2573,7 +2573,7 @@ covers that.
   - Verdict: moves
   - Kind: fallback, threshold, local-state
   - Where: `src/agent_runner/sessions/service.py` `_interrupted` (236), `store_lost` (205); `src/agent_runner/subagents/controller.py` `Subagents.reconcile`, `_orphan`, `_interrupted` (846-918)
-  - Decides: that a start interrupted by a daemon restart fails `device_shutdown` (it is never taken up again), that a session the hub lists but the store does not know is reported `failed` or `stopped`, that an unstarted child fails `agent_start_failed`, and that a child the hub does not list yet is not stopped for 60 s.
+  - Decides: that a start interrupted by a daemon restart fails `device_shutdown` (only a child whose request is still executing is taken up again, ADR-3021), that a session the hub lists but the store does not know is reported `failed` or `stopped`, that an unstarted child fails `agent_start_failed`, and that a child the hub does not list yet is not stopped for 60 s.
   - Package: WP-07
 - ID: SE-17
   - Risk: medium
@@ -2699,7 +2699,7 @@ covers that.
   - Verdict: moves
   - Kind: fallback, policy-check
   - Where: `src/agent_runner/operations/pipeline.py` `_interrupted` (179), `process` (491)
-  - Decides: that such an operation ends `failed` / `timeout` and is never run twice, retryable for most types and not retryable for the types of a fixed list (the Pages deploy and rollback types).
+  - Decides: that such an operation ends `failed` / `timeout` and is never run twice, but for `test.run`, `subagent.request` and `subagent.instruct`, which are taken up again (ADR-3021); retryable for most types and not retryable for the types of a fixed list (the Pages deploy and rollback types).
   - Package: WP-08
 - ID: SE-50
   - Risk: medium
@@ -2938,7 +2938,7 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, choose
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.reconcile` (3124), `WorkVms._take_up` (3189), `WorkVms._adoptable` (3225), `WorkVms._adopt` (3229); `testrun.py` `TestRuns.reconcile` (579), `TestRuns._salvage` (645)
-  - Decides: after a restart, task and session VMs are taken up again; run, browser, login and CI VMs are deleted; every running test run ends `error` (`restart`) and is never run again; waiting requests are dropped.
+  - Decides: after a restart, task and session VMs are taken up again; browser, login and CI VMs are deleted; a test run whose VM and job still run goes on, another one ends `error` (`restart`) and its operation runs it again within its attempts (ADR-3021); waiting requests are dropped.
   - Package: WP-03
 - ID: WV-24
   - Risk: medium

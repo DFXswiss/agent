@@ -149,11 +149,14 @@ class ToolError(Exception):
         self.message = message
 
 
+NO_MATCH = "The arguments do not match the tool."
+
+
 class ToolRefused(ToolError):
     """A tool's own check refused the call before anything was forwarded (by default ``params_invalid``), journaled
     as ``platform.refused`` like a call refused by the input schema."""
 
-    def __init__(self, code: str = "params_invalid", message: str = "The arguments do not match the tool.") -> None:
+    def __init__(self, code: str = "params_invalid", message: str = NO_MATCH) -> None:
         super().__init__(code, message)
 
 
@@ -209,6 +212,9 @@ class Tool:
     name: str
     description: str
     handler: Callable[[ToolCall], Any]
+    refusal: Callable[[ToolCall], str] | None = None
+    """The message for arguments that do not match the input schema; ``NO_MATCH`` without one. What the call carries is
+    unchecked here: the message repeats none of it."""
 
     @property
     def input_schema(self) -> str:
@@ -474,7 +480,10 @@ class McpServer:
         if not isinstance(arguments, dict) or self.schemas.errors(tool.input_schema, arguments):
             if journaled:
                 self.refused(session_id, "params_invalid", tool.name)
-            return _text({"error": "params_invalid", "message": "The arguments do not match the tool."}, error=True)
+            message = NO_MATCH
+            if tool.refusal is not None and isinstance(arguments, dict):
+                message = tool.refusal(ToolCall(tool.name, session_id, arguments, self.control, self.schemas))
+            return _text({"error": "params_invalid", "message": message}, error=True)
         try:
             value = tool.handler(ToolCall(tool.name, session_id, arguments, self.control, self.schemas))
         except ToolError as error:

@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/orgs/{org}/pulls/open-list` | browser | plain | holds [M63](../M63.md) |
+| GET | `/v1/orgs/{org}/pulls/open-list` | browser | plain | violation [V-PR2829](../V-PR2829.md) |
