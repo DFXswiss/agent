@@ -181,8 +181,8 @@ def test_the_org_device_list_names_the_host_name_of_a_platform_device(world: Wor
     an organization's own device never carries one (the hub never stores it)."""
     draft = world.private_org()
     desk = Desk.build(world)
-    named, seq = platform_ready(fleet, desk, 4)
-    unnamed, other_seq = platform_ready(fleet, desk, 4)
+    named, seq = platform_ready(fleet, desk)
+    unnamed, other_seq = platform_ready(fleet, desk)
     for device, platform_seq in ((named, seq), (unnamed, other_seq)):
         draft.add("device_assign", draft.founder, device=device.id, wg=draft.default_wg, platform_seq=platform_seq)
         response = draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [device]))
