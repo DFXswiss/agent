@@ -645,8 +645,10 @@ Two rules prevent that:
   Without the proof the step is red with exit 4 (`workvm_proof_<cause>`, §4), and no further device is updated.
   A rollout of §1.3 stops the same way, because `update` answers 1.
   A release from before this proof answers `release.proof workvm=unsupported`.
+  When test runs that outlived the restart hold the room for the VM, the answer after five minutes is `release.proof workvm=occupied` and the update goes on: the boundary holds, but the start of a new VM is not proven.
+  Run `agent-runner workvm prove` once those runs ended (at most 90 minutes) to prove it.
 
-Run by hand as the runner account it changes nothing: `agent-runner workvm prove` prints `runner.workvm.proof state=<proven|failed> cause=<cause|-> seconds=<n>` and ends with exit 1 unless it is `proven`.
+Run by hand as the runner account it changes nothing: `agent-runner workvm prove` prints `runner.workvm.proof state=<proven|occupied|failed> cause=<cause|-> seconds=<n>` and ends with exit 1 when it is `failed`.
 It takes about a minute, and waits up to five minutes for a device that is not ready yet.
 
 ## 3. The hub's side

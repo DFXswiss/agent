@@ -500,6 +500,7 @@ There is no feature switch.
   A runner that is connected may still refuse every work VM: on 2026-12-26 a release changed the slots after it had started the runners, and no device started one.
   So every update, by the device itself or by the release command, ends with a proof of the running runner on a device with work VMs: its network boundary holds, a real work VM starts and answers, and the boundary holds beside it (`agent-runner workvm prove`).
   Without it the update fails with `workvm_proof_<cause>` and the rollout stops at that device, before the canary task and before any other device.
+  One case stops nothing: test runs that outlived the restart ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)) hold the room for the VM and the boundary holds (`occupied`).
   The new release stays on the device: a restart or a repair of the boundary is the remedy, and the previous release would meet the same boundary.
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.

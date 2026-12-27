@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1027 modules; 517 modules decide nothing (their line in the module table names why).
+603 items in 1031 modules; 521 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -108,6 +108,7 @@ On 2026-12-26 #2802 (ML-18, the device a placed work VM runs on) added the modul
 On 2026-12-26 the module lines of `release_order.py` and `tasks.py` of `src/agent_runner/install/` (#2774, neither names an item) were added and the figures counted again from the summary and the module table, with what no count above included: 602 items, 1016 module lines, of which 513 name no item.
 They were counted again on 2026-12-26 by #2804 after its merge of develop at 633d45c, with module lines no count above included: 602 items, 1025 module lines, of which 517 name no item.
 On 2026-12-26 the item WV-52 (low, stays) and the module line of `src/agent_runner/workvm/proof.py` (the proof of the work VMs after an update) were added: 603 items, 1027 module lines, of which 517 name no item.
+On 2026-12-27 #3146 added the module line of `src/agent_runner/workvm/runkeep.py` (#3021), which names no item, and counted the module table again, with module lines no count above included: 1031 module lines, of which 521 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -6877,6 +6878,8 @@ covers that.
   - Items: none - ends own processes
 - Module: `src/agent_runner/workvm/sshagent.py`
   - Items: WV-47
+- Module: `src/agent_runner/workvm/runkeep.py`
+  - Items: none - keeps sealed files of the open test runs over a restart (ADR-3021) and removes them once their operation ended; whether a run goes on is decided in `testrun.py`
 - Module: `src/agent_runner/workvm/sync.py`
   - Items: WV-34, WV-42
 - Module: `src/agent_runner/workvm/tasks.py`

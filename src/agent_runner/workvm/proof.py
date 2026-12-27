@@ -12,6 +12,10 @@ and connected, and no work VM started. So an update ends green only after the ru
 
 A device that is not ready yet - the start reconciliation, a watcher that was just reloaded, no room for the VM - is
 looked at again every `RETRY_S` for `SETTLE_S`; then the last cause is the answer (`CAUSES`).
+
+Test runs outlive the update and hold their VMs for up to 88 minutes (ADR-3021). When there is no room for the proof's
+VM while such a run goes on, and the boundary holds at a last fresh look, the answer is `OCCUPIED`: no fault of the
+device, so it stops no rollout; that a new work VM starts is then not proven.
 """
 
 from __future__ import annotations
@@ -38,6 +42,8 @@ RETRY_S = 10.0
 CAUSES = ("starting", "slots", "image", "volume", "boundary", "no_room", "start", "silent")
 """Why there is no proof: the daemon still reconciles; it counts no slot; no work image is ready; the volume of the slot
 homes is away; the network boundary does not hold; no room for a VM; the VM did not start; the daemon did not answer."""
+OCCUPIED = "test_runs"
+"""The answer of a device whose room the test runs that outlived the restart hold (`WorkVms.kept_runs`): no `CAUSES`."""
 NONE = "-"
 _SET = (
     "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
@@ -91,7 +97,8 @@ async def answer(workvms: WorkVms) -> None:
 
 
 async def prove(workvms: WorkVms, request: str) -> str | None:
-    """None once the boundary held, a real work VM ran, and the boundary still held beside it; else the cause."""
+    """None once the boundary held, a real work VM ran, and the boundary still held beside it; else the cause, or
+    `OCCUPIED` (module docstring)."""
     until = workvms.deps.now() + timedelta(seconds=SETTLE_S)
     while True:
         cause = await _unready(workvms)
@@ -101,6 +108,8 @@ async def prove(workvms: WorkVms, request: str) -> str | None:
                 break
             cause = found
         if workvms.deps.now() >= until:
+            if cause == "no_room" and workvms.kept_runs:
+                return OCCUPIED if await _boundary(workvms) else "boundary"
             return cause
         await workvms.deps.sleep(RETRY_S)
     try:

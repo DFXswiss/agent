@@ -667,6 +667,9 @@ class FakeDevice:
             if self.proof_text is not None:
                 return ru.Done(1, self.proof_text)
             cause = self.unproven or (None if self.counted == self.slots else "boundary")
+            if cause == "test_runs":
+                fact = {"fact": "runner.workvm.proof", "state": "occupied", "cause": cause}
+                return ru.Done(0, document(True, fact))
             fact = {"fact": "runner.workvm.proof", "state": "failed" if cause else "proven", "cause": cause or "-"}
             return ru.Done(1 if cause else 0, document(cause is None, fact))
         if args[:3] == ["workvm", "image", "list"]:
@@ -1548,6 +1551,15 @@ def test_the_switch_alone_proves_the_work_vms_before_the_next_device(device: Fak
     device.unproven = None
     assert main(device, "switch", "--commit", NEW) == 0
     assert "release.proof workvm=proven" in stripped(device)
+
+
+def test_test_runs_that_hold_the_room_of_the_proof_stop_no_release(device: FakeDevice) -> None:
+    """Test runs outlive the restart (ADR-3021): a device full of them has no fault, and the release goes on."""
+    with_workvms(device)
+    device.unproven = "test_runs"
+    assert main(device, "all", "--commit", NEW) == 0
+    assert "release.proof workvm=occupied" in stripped(device)
+    assert (current(device), device.proofs) == (NEW, [NEW])
 
 
 def test_a_boundary_the_running_runner_does_not_know_is_found(mac: FakeDevice) -> None:

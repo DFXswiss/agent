@@ -5,6 +5,7 @@
 | the boundary holds, a work VM starts and answers, the boundary still holds | proven, the VM is gone |
 | the boundary does not hold, before the start or beside the running VM | `boundary` |
 | no slots, no image, no volume, no room, a VM that does not start, a daemon that still reconciles | that cause |
+| no room, because test runs that outlived the restart hold it, and the boundary holds | `test_runs`, no fault |
 | the device settles meanwhile | asked again, then proven |
 | an old or unreadable request | dropped without an answer |
 | no daemon answers | `silent`, the request is withdrawn |
@@ -33,6 +34,7 @@ from agent_runner.workvm.manager import WorkVms
 from .kit import World
 
 REQUEST = "0193000a-0000-7000-8000-0000000000a1"
+FAILED_START = "runner.workvm proof_start_failed"
 
 
 @pytest.fixture
@@ -113,6 +115,23 @@ def test_each_other_cause_is_named(world: World, cause: str) -> None:
     assert all(row["state"] == "deleted" for row in rows(world))
 
 
+@pytest.mark.parametrize("holds", [True, False])
+def test_running_test_runs_that_hold_the_room_are_no_fault_of_the_device(world: World, holds: bool) -> None:
+    """Test runs outlive the restart (ADR-3021); only a boundary that holds at the last look too makes it no fault."""
+    world.free_mib = 0
+
+    async def look() -> bool:
+        return holds or sum(world.sleeps) < proof.SETTLE_S or not world.logs[-1].startswith(FAILED_START)
+
+    def change(vms: WorkVms) -> None:
+        vms.kept_runs.add("wvm-0000000a")
+        vms.deps.boundary_look = look
+
+    assert prove(world, change) == (proof.OCCUPIED if holds else "boundary")
+    assert sum(world.sleeps) >= proof.SETTLE_S
+    assert all(row["state"] == "deleted" for row in rows(world))
+
+
 def answered(world: World, value: str) -> list[tuple[str, str]]:
     with psycopg.connect(world.dsn, autocommit=True) as conn:
         conn.execute(proof._SET, (proof.REQUEST_KEY, value))
@@ -152,6 +171,7 @@ def test_a_request_nobody_waits_for_starts_no_vm(world: World, old: bool) -> Non
     [
         ("-", 0, "state=proven cause=-"),
         ("boundary", 1, "state=failed cause=boundary"),
+        (proof.OCCUPIED, 0, "state=occupied cause=test_runs"),
         (None, 1, "state=failed cause=silent"),
     ],
 )

@@ -83,7 +83,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   install` that runs here, beside a runner that runs on, and changes the number of slots is followed by a restart of
   that runner (`restart`, line `release.restart`; not with `--exact`, which refuses such a change). Last, on a device
   with work VMs, the runner proves that its network boundary holds and that a real work VM starts (`workvm_proof`,
-  line `release.proof workvm=proven`, else exit 4 `workvm_proof_<cause>`).
+  line `release.proof workvm=proven`, or `occupied` when running test runs hold the room, else exit 4
+  `workvm_proof_<cause>`).
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 **The central executor on the hub host** (central-executor.md §2, ADR-538 sections 1 and 2): a Linux aarch64 VM whose
@@ -2067,9 +2068,10 @@ def proof_of_switch(device: Device, sha: str, phase: str) -> None:
 
 def workvm_proof(device: Device, sha: str) -> None:
     """The runner of `sha`, which runs, proves its work VMs (`agent-runner workvm prove`, `agent_runner.workvm.proof`):
-    a fresh look at the network boundary, a work VM that really starts and answers, and the boundary once more. Anything
-    else is red `workvm_proof_<cause>` (exit 4), so the release goes to no other device; no answer at all is
-    `workvm_proof_unanswered`. A release from before the proof has none."""
+    a fresh look at the network boundary, a work VM that really starts and answers, and the boundary once more. Test
+    runs that outlived the restart may hold the room for that VM while the boundary holds: `occupied`, which is no fault
+    of the release. Anything else is red `workvm_proof_<cause>` (exit 4), so the release goes to no other device; no
+    answer at all is `workvm_proof_unanswered`. A release from before the proof has none."""
     started = device.system.clock()
     release = device.release(sha)
     if not present(release / PROOF_MODULE, "release_unreadable"):
@@ -2079,10 +2081,11 @@ def workvm_proof(device: Device, sha: str) -> None:
         found = next(iter(facts(device.document(release, ["workvm", "prove"], PROOF_S), "workvm.proof")), {})
     except Red:
         found = {}
-    if found.get("state") != "proven":
+    state = found.get("state")
+    if state not in ("proven", "occupied"):
         cause = str(found.get("cause"))
         raise Red(f"workvm_proof_{cause if cause in PROOF_CAUSES else 'unanswered'}", EXIT_IMAGES)
-    device.say("proof", started, workvm="proven")
+    device.say("proof", started, workvm=state)
 
 
 def workvm_check(device: Device, sha: str, *, restarts: bool = True, tries: int = OWN_TRIES) -> None:
