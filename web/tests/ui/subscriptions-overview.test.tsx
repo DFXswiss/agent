@@ -1487,7 +1487,7 @@ describe('My subscriptions: a subscription of the second provider', () => {
       t.client.on(LIST, () => ({
         subscriptions: [
           item(1, { primary: true, need: refused }),
-          item(60, { provider: 'openai', primary: true, need: refused }),
+          item(60, { provider: 'openai', primary: true, need: refused, reading: read() }),
         ],
       }));
       const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
