@@ -405,6 +405,11 @@ def _read_piece(piece: Path, offset: int) -> bytes:
         return source.read()
 
 
+async def _tail_of(spool: Spool) -> str:
+    """The end of the mirrored output as a result's `tail`. Its pieces are files: never read on the event loop."""
+    return jobs.text(await bulkio.run(spool.last, TAIL_CHARS * 4))[-TAIL_CHARS:]
+
+
 # -- runs ------------------------------------------------------------------------------------------------------------
 
 
@@ -1211,8 +1216,12 @@ class TestRuns:
             return
         exported = scratch / "export.tar"
         assert self.keep is not None  # the run's record came from it
-        # without a kept workspace only a run whose workspace still has to be sent ends (`source.GONE`)
-        await self.keep.take_workspace(run.identity.task_id, run.operation_id, exported)
+        # without the workspace the run was requested on only one whose workspace still has to be sent ends
+        # (`source.GONE`); the result of every other one is taken
+        kept = await self.keep.take_workspace(run.identity.task_id, run.operation_id, exported)
+        if kept and not await _has_digest(exported, begun["digest"]):
+            self.store.log(f"runner.testrun snapshot_mismatch operation_id={run.operation_id}")
+            await bulkio.run(os.unlink, exported)
         self.store.log(f"runner.testrun taken_up run_id={run.run_id} operation_id={run.operation_id} placed=true")
         await self._follow_placed(ctx, run, active, begun, source=source, exported=exported)
 
@@ -1379,7 +1388,7 @@ class TestRuns:
             return
         outcome.saved_at = now
         try:
-            tail = jobs.text(spool.last(TAIL_CHARS * 4))[-TAIL_CHARS:]
+            tail = await _tail_of(spool)
         except (OSError, RunnerError, CryptoError) as error:
             self.store.log(f"runner.testrun checkpoint_failed run_id={run.run_id} error={type(error).__name__}")
             return
@@ -1490,7 +1499,7 @@ class TestRuns:
                 outcome.output_bytes = max(outcome.output_bytes, piece.output_bytes)
                 outcome.duration_ms = max(outcome.duration_ms, piece.duration_ms)
         if not tail:
-            return self._mirrored(outcome)
+            return await self._mirrored(outcome)
         mirrored = 0 if spool is None else spool.end
         return tail, log_reference(max(outcome.output_bytes, mirrored), NOWHERE)
 
@@ -1559,7 +1568,7 @@ class TestRuns:
         elif not (await lifetime.bounded(waiting, until, self.clock, self.tick))[0]:
             self.store.log(f"runner.testrun finalize_cut run_id={run.run_id} done=0")
 
-    def _mirrored(self, outcome: Outcome) -> tuple[str, dict[str, Any] | None]:
+    async def _mirrored(self, outcome: Outcome) -> tuple[str, dict[str, Any] | None]:
         """The tail and log reference without asking the VM (a finalization that ran out of time, ADR-1849; a VM that
         is gone): from the host's mirror, or from what was kept before a restart (`_checkpoint`) where that holds more
         of the output than the mirror, which began anew with the restart."""
@@ -1568,7 +1577,7 @@ class TestRuns:
         if saved is not None and saved.output_bytes > mirrored:
             outcome.duration_ms = max(outcome.duration_ms, saved.duration_ms)
             return saved.tail, log_reference(max(outcome.output_bytes, saved.output_bytes), NOWHERE)
-        tail = "" if spool is None else jobs.text(spool.last(TAIL_CHARS * 4))[-TAIL_CHARS:]
+        tail = "" if spool is None else await _tail_of(spool)
         return tail, log_reference(max(outcome.output_bytes, mirrored), NOWHERE)
 
     async def _finish(
@@ -1702,7 +1711,7 @@ class TestRuns:
                 done, kept = await lifetime.bounded(work, until, self.clock, self.tick)
                 if kept is None:
                     self.store.log(f"runner.testrun finalize_cut run_id={run.run_id} done={int(done)}")
-                tail, log = kept if kept is not None else self._mirrored(outcome)
+                tail, log = kept if kept is not None else await self._mirrored(outcome)
             if run.files.ask is not None:  # after the tail, within the same window (ADR-2488)
                 none_taken = await self._gather(vm, run, outcome, until)
             await self._handed_over(run, beside, until)
@@ -1889,7 +1898,7 @@ class TestRuns:
         outcome.saved = await self._saved(run)
         vm = None if workvm_id is None else await records.get(self.store.db, workvm_id)
         if vm is None or vm.state != "running":
-            return self._mirrored(outcome)
+            return await self._mirrored(outcome)
         evidence = self.workvms.evidence()
         try:
             job_id = await self._job_of(vm, run)
@@ -1901,7 +1910,7 @@ class TestRuns:
                 return None
         try:
             if job_id is None:
-                return self._mirrored(outcome)
+                return await self._mirrored(outcome)
             with contextlib.suppress(WorkVmError):
                 await self.workvms.deps.shell_for(vm)(
                     jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096
@@ -2146,6 +2155,14 @@ async def _digest_of(exported: Path) -> str:
     # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
     values = {path: sync.mirror_value(entry) for path, entry in manifest.items()}
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+
+
+async def _has_digest(exported: Path, digest: object) -> bool:
+    """The kept workspace can be read and is the one with `digest` (`_digest_of`)."""
+    try:
+        return await _digest_of(exported) == digest
+    except (OSError, RunnerError, CryptoError):
+        return False
 
 
 def _key(*parts: str) -> tuple[str, ...]:

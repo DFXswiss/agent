@@ -3972,7 +3972,8 @@ and status only and not retried; the notification stays in the app.
   - Right: user (owner) of an active `vnc.open` root, connecting with a key that acts as the one who signed that root: the user, or the user's agent for a root it sent itself (ADR-106 §3b).
     Every other key of the user needs the person's pass below, and an agent paired to a platform session is refused.
     That agent's `POST /v1/device-requests` of the kind `vnc.open` is `403 forbidden` with `detail.reason` `human_only`
-  - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise
+  - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise.
+    The hub closes it with 1008 once the connecting key is revoked or its session ended (audit reason `key_ended`)
 - Endpoint: `POST /v1/vnc/{request}/passes`
   - Right: user (owner) of an active `vnc.open` root the user signed, and never an agent, local or hosted (`403 forbidden` at the gate, `agent_hub.agents.scope.EXCEPTIONS`)
   - Request → Response: `{}` → `{pass,expires_in}`: a pass to this one screen for the helper on the person's computer (ADR-106 §3a), 32 random bytes, valid for 60 seconds and one use; a new one replaces the one before; the hub keeps only its SHA-256, in memory
@@ -7294,7 +7295,7 @@ Integers reject booleans.
 - Tool: `get_reference`
   - Arguments: `{operation?,topic?}`, exactly one of them
   - Result: `{found:true,name,text,allowed?,parameters?}` – the text of an operation type or of a topic of the rules as this session reads it (`05-runner.md` §8);
-    for an operation also `allowed` (whether the rights profile allows the type) and `parameters` `[{name,type,required,description?}]`, generated from `contracts/ops/<type>.params.json`
+    for an operation also `allowed` (whether the rights profile allows the type) and `parameters` `[{name,type,required,description?}]`, generated from `contracts/ops/<type>.params.json`, so the text of an entry repeats none of them
   - A name that is unknown, or whose text holds for other sessions only, answers `{found:false,entries:[{name,when}]}`: every topic, or the types closest to it (every type when none is close)
   - The guest answers it alone from the installed files (ADR-2944): nothing goes to the runner or the hub, and what the caller sends is only looked up in the loaded index
 - Tool: `read_skill` (ADR-433 §4)

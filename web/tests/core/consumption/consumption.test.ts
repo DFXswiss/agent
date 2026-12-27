@@ -204,6 +204,19 @@ describe('the figures of a task list', () => {
   });
 });
 
+const STORED_JOB = {
+  workvm_id: 'wvm-0a1b2c3d',
+  job_id: 'j-000000000001',
+  kind: 'exec',
+  command: 'npm',
+  state: 'exited',
+  exit_code: 0,
+  started_at: '2026-11-21T11:00:00.000Z',
+  ended_at: '2026-11-21T11:00:05.000Z',
+  duration_ms: 5000,
+  output_bytes: 0,
+};
+
 describe('the runtime of the Macs', () => {
   const now = Date.parse('2026-11-21T12:00:00.000Z');
   const mac = (id: string, overrides: Partial<MacState> = {}): MacState => ({
@@ -233,7 +246,7 @@ describe('the runtime of the Macs', () => {
     expect(macRuntime([mac('mac-0000000c', { state: 'waiting' })], now)).toEqual({ ms: 0, vms: 1, running: false });
   });
 
-  it('reads the verified states and test runs of the task from its scope', async () => {
+  it('reads the verified states, test runs and stored jobs of the task from its scope', async () => {
     const t = await taskWorld();
     const elsewhere = verified(t, 'mac.state', mac('mac-0000000b'), { seq: 5 });
     putEvents(t.store, t.wg, [
@@ -242,11 +255,20 @@ describe('the runtime of the Macs', () => {
       verified(t, 'mac.state', { mac_id: 'x' }, { seq: 4 }),
       { ...elsewhere, header: { ...elsewhere.header!, task: 'other' } },
       verified(t, 'task.meta', { title: 'x' }, { seq: 6 }),
+      verified(t, 'workvm.run', { job_id: 'x' }, { seq: 7 }),
+      verified(t, 'workvm.run', STORED_JOB, { seq: 8 }),
+      { ...verified(t, 'workvm.run', null, { seq: 9 }), status: 'locked' },
+      { ...verified(t, 'workvm.run', null, { seq: 10 }), status: 'unverifiable', header: null },
+      { ...verified(t, 'workvm.run', null, { seq: 11 }), status: 'pending', header: null },
+      { ...verified(t, 'test.run', null, { seq: 12 }), status: 'locked' },
     ]);
     const select = selectMachineStates(t.wg, TASK);
     const states = select(t.store.getState());
     expect(select(t.store.getState())).toBe(states);
     expect(macRuntime(states.macs, now)).toEqual({ ms: 120_000, vms: 1, running: true });
     expect(states.testRuns).toEqual([]);
+    expect(states.jobs.map((job) => job.body.job_id)).toEqual(['j-000000000001']);
+    // the malformed, the locked and the unverifiable job; one still being read is not counted yet
+    expect(states.jobsUnread).toBe(3);
   });
 });

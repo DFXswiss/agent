@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import threading
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -553,6 +554,36 @@ def test_the_end_of_the_output_is_kept_twice_a_minute_and_when_the_runner_stops(
     assert world.run(body) == [None, "a", "a", "abc", "abcd", "abcd", None, None]
     assert any("checkpoint_failed run_id=tr-a error=OSError" in line for line in world.logs)
     assert any("record_unreadable run_id=tr-b error=KeyError" in line for line in world.logs)
+
+
+def test_the_end_of_the_output_is_never_read_from_a_file_on_the_event_loop(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(testrun, "SPOOL_PIECE", 4)
+    readers: list[int] = []
+    read = testrun._read_piece
+
+    def reading(piece: Path, offset: int) -> bytes:
+        readers.append(threading.get_ident())
+        return read(piece, offset)
+
+    monkeypatch.setattr(testrun, "_read_piece", reading)
+
+    async def body(vms: WorkVms) -> tuple[int, str | None, str]:
+        _, runs = runner(world, vms.deps.db)
+        run: Any = SimpleNamespace(run_id="tr-a", begun={}, identity=SimpleNamespace(task_id=TASK), operation_id=OP)
+        spool = testrun.Spool(world.tmp / "output", 1024)
+        outcome = testrun.Outcome(spool=spool)
+        spool.add(0, b"abcd")
+        assert (len(spool.stored), bytes(spool.tail)) == (1, b"")  # all of it lies in a piece file
+        await runs._checkpoint(run, outcome)
+        found = await runs._saved(run)
+        tail, _log = await runs._mirrored(outcome)
+        return threading.get_ident(), None if found is None else found.tail, tail
+
+    loop, saved, tail = world.run(body)
+    assert (saved, tail, len(readers)) == ("abcd", "abcd", 2)
+    assert loop not in readers
 
 
 # -- the workspace of a run started again ------------------------------------------------------------------------------

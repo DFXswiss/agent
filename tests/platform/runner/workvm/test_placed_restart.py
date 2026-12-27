@@ -13,12 +13,13 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_runner import sealfile
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.runplace.source import CANCEL, Source
+from agent_runner.runplace.source import CANCEL, GONE, Source
 from agent_runner.workvm import runkeep, testrun
 from agent_runner.workvm.testrun import TestRuns as Runs
 
-from .kit import SESSION, START, TASK, WG
+from .kit import SESSION, START, TASK, WG, export_tar
 from .test_placed_run import (
     DEVICE_A,
     DEVICE_B,
@@ -221,6 +222,46 @@ def test_a_placed_run_given_up_before_its_first_attempt_cancels_nothing(scene: d
     assert restarted(scene, hub, at=None, then=then).message == testrun.RESTARTED
     assert (len(hub.tickets), hub.attempts, hub.cancels) == (1, {}, [])
     assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "restart")]
+
+
+@pytest.mark.parametrize("kept", ["another state", "broken"])
+@pytest.mark.parametrize("sent", [False, True])
+def test_a_placed_run_is_never_sent_another_workspace_after_the_restart(
+    scene: dict[str, Device], sent: bool, kept: str
+) -> None:
+    """Red before: a kept workspace that is not the one of the run's digest was sent as if it were. A run whose target
+    already has the right one goes on and its result is taken."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B if sent else None)
+    if sent:
+        runs_on(scene)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any] | OperationFailed:
+        assert new.keep is not None
+        path = new.keep.path(TASK, OP, runkeep.WORKSPACE)
+        path.unlink()  # the kept file is a hard link: the first run's own stays as it was
+        if kept == "broken":
+            path.write_bytes(b"broken")
+        else:
+            other = export_tar({"repos/o/r/test_calc.py": b"assert False\n"})
+            sealfile.write_bytes(path, other, sealfile.task_seal(TASK))
+        hub.choose = lambda refused: DEVICE_B
+        await new.reconcile()
+        if sent:
+            await ends(scene)
+            return await new.execute(again())
+        with pytest.raises(OperationFailed) as failed:
+            await new.execute(again())
+        return failed.value
+
+    found = restarted(scene, hub, at="running" if sent else None, then=then)
+    if sent:
+        assert isinstance(found, dict)
+        assert (found["state"], found["tail"]) == ("passed", PYTEST_PASS.decode())
+    else:
+        assert isinstance(found, OperationFailed)
+        assert (found.retryable, found.message) == (True, GONE)
+        assert scene[DEVICE_B].world.started == []
+    assert any(f"snapshot_mismatch operation_id={OP}" in line for line in scene[DEVICE_A].world.logs)
 
 
 def test_a_placed_run_of_an_operation_that_ended_over_the_restart_goes_with_its_attempt(

@@ -1445,6 +1445,7 @@ A copy can keep a hung VM out of the alarm for at most the hub's `own_ask_max_s`
   An implicit request (`workvm_exec` without a VM) has no operation
   row, so it shows no countdown; the panel switches to `running` with the `created` event.
 - Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the panel has the states `starting` (an open `workvm.request`), `measured` (the work VM the hub measured last for the session: ID, runtime, CPU, memory, last measurement), `none` (none measured) and `loading`, and says that commands in a work VM are not logged.
+  When the hub cut its list of the task's work VMs (1,000), a session none of the listed ones belongs to reads `unlisted` instead of `none`, and the time of a session is named "at least".
 - No release button (decision UI-1): operations are requested only by the session's device
   (`POST /v1/device/operations`); a user-initiated `workvm.release` needs a hub route, a right and a runner path for
   user-origin requests.
@@ -1684,10 +1685,11 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   The workspace is kept with its SHA-256 and with the result files of earlier runs in it; one that no longer matches is exported anew (`runner.testrun snapshot_mismatch`).
   The end of the output is kept every 30 seconds while the job runs and when the runner stops, so a lost run whose VM cannot be asked any more ends with its last lines.
   A placed run (§12.2a) goes on as well: its record holds the ticket, and the next process follows the attempt with it.
+  Its kept workspace is checked against that record as well: when it no longer matches, an attempt whose workspace still has to be sent fails retryable and the next one exports it anew, while a run that already has it goes on.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
   The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).
   For a run that is not taken up again (its operation ended meanwhile) and whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).
-  A VM that is gone or not running and a job that is not found leave the run without tail and log, as before.
+  When the VM is gone or not running, or the job is not found, the run ends with the end of the output kept last and its log reference, and without tail and log only when none was kept.
   Log line `runner.testrun ended run_id= state=error reason=restart`.
 - A run of a session on a device that failed (ADR-087 §3.3) is ended by the hub: the operation `test.run` ends
   `failed` with the error code `device_failed`.
@@ -1726,6 +1728,7 @@ it runs on the device whose controller holds its head archive.
   `test.run`, of a CI check (`.agent/ci.json`) and of a central build rule is at most 5280, the bound less both
   windows (`run_lifetime.TIMEOUT_MAX_SECONDS`); a larger one is refused with a text that names the limit (§12.1,
   16-ci-runners.md §18.1, 04-crypto.md §4.15i), never cut.
+  The one exception is `.agent/ci.json` (addendum of 2026-12-27): a value from 5281 to 21600, the maximum before that limit, is read as 5280, since the base branch of the pull request that corrects it may still hold it.
   Stored records keep their former bounds and stay readable: the stored parameters and events of a run (86400), the
   build orders of the device state (21600), the sealed order of a placed run (86400) and a check order at the CI area
   (21600, `ci/area.py` `ORDER_TIMEOUT_MAX`); such a value from before the rule is cut by the bound like any other.

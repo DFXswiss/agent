@@ -56,6 +56,7 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 8. **A placed run goes on over a restart of its session's device.**
    The runner keeps the ticket of a placed run ([ADR-1776](1776-placed-test-runs.md)) before it first asks the hub, and neither cancels the attempt nor closes the ticket when it stops.
    The next one asks with the same ticket, which the hub answers with the same attempt, also when the run ended meanwhile, and takes its result.
+   A workspace that still has to be sent is sent only while its digest is the kept one; otherwise the attempt fails and the next one exports it anew.
    An attempt nobody can follow any more is cancelled at the hub: the operation ended meanwhile, the record cannot be read, or the hub places no run of this device any more.
 
 ## Rejected
