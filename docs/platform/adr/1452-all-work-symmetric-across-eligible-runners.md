@@ -9,7 +9,7 @@ The owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
 - Summary: Every automatic placement of the hub takes the eligible device with the fewest active and reserved work units once it takes the work, counted across every organization and weighted by the cores when every device reports them; the load score of ADR-819 orders only equal occupancies, and equal devices take turns instead of the smallest device ID winning.
-  Placements count one after another under the global audit lock, so a burst between two heartbeats spreads.
+  Placements count one after another under the placement lock, so a burst between two heartbeats spreads.
   A balancing step of the job `capacity.rebalance` moves idle main sessions through the release protocol of ADR-631 where that makes the distribution clearly more even, never a running turn, a live work VM or bound work.
 
 (Numbered after its pull request, `adr/README.md`.)

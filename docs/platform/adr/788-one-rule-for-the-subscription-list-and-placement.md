@@ -106,7 +106,7 @@ nothing is widened; where the placement took a subscription the list left out, t
    - #: l
      - Difference between the list and the placement before: The list's bound: the list named at most 100 subscriptions of other owners, the newest changes first (`MAX_SHARED`, ADR-086 §2), and said `shared_truncated` when it cut more; the release has no bound.
      - Decision: The owner's decision (2026-12-08): "A documented exception (A) would break that rule, so it is not acceptable as the end state" - the list is no longer cut.
-       `shared` names every subscription the caller's sessions may use, `MAX_SHARED` and `shared_truncated` are gone (contract change SUB-SHARED-ALL), the page shows each group as a windowed list (`WindowedList`, list `subscriptions.shared`, ADR-086 §1) and the agent tool lists all of them;
+       `shared` names every subscription the caller's sessions may use, `MAX_SHARED` and `shared_truncated` are gone (contract change SUB-SHARED-ALL), the page shows every one in a windowed list (`WindowedList`, list `subscriptions.all`, until 2026-12-26 one list per group, ADR-086 §1) and the agent tool lists all of them;
        the contracts bound one answer to what fits the signed clients' 8 MiB, and the hub logs a caller above it instead of cutting (Consequences).
        These are subscriptions the owners validly release (the rule of §1), so showing them is what the rule asks.
        Cutting the placement instead could not follow the list: its cut was per person over all of their organizations, the placement's per organization of a session.

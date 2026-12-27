@@ -1,5 +1,5 @@
-// The subscriptions of the organizations the user is an active admin of, on "My subscriptions" (ADR-1892, behind the
-// hub's switch `org_subscriptions`; twin of `agent-platform subscriptions org`). Every active admin has the owner's
+// The subscriptions of the organizations the user is an active admin of, on the page `/subscriptions/orgs` (ADR-1892, behind
+// the hub's switch `org_subscriptions`; twin of `agent-platform subscriptions org`). Every active admin has the owner's
 // access, so the page lists to each of them the organization's subscriptions that wait for a login or a check:
 //
 // - `adminOrgIds`: the user's organizations whose verified log names the user an active admin (`orgkeys.adminLog`);

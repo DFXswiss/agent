@@ -70,10 +70,12 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 
 /** Each view and the one module that renders it. */
 const VIEWS: Readonly<Record<string, string>> = {
-  SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
-  // the subscriptions of the user's organizations that wait for an admin (ADR-1892): on the landing page of "My
-  // subscriptions" (the first ten) and on its full list of the waiting ones (`?waiting=1`, all of them), one module
-  OrgSubscriptions: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  // the subscriptions of the user's organizations that wait for an admin (ADR-1892), with the notices of an
+  // organization above them: a list of their own (ADR-796 section 13)
+  OrgEntryRow: 'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
+  OrgNotices: 'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
+  // the totals of the categories (ADR-796 section 13): on the overview "My subscriptions" only, never above the list
+  CategoryTotals: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   // the course of net free, inside the one section both pages that show it share (`NetFreeChart`, `SHARED`)
   FreeChart: 'src/ui/subscriptions/NetFree.tsx',
   // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the shared
@@ -237,6 +239,9 @@ const ROWS: Readonly<Record<string, string>> = {
   MonitorRow: 'src/ui/screens/monitors/MonitorsScreen.tsx',
   // every responsible person of the old pull requests of a workgroup (PR-STALE-BY-PERSON), one row each
   StalePersonRow: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
+  // one subscription as a row (`subscriptions/SubscriptionRows.tsx`): in the one list of the subscriptions only
+  // (ADR-796 section 13)
+  ListRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -354,6 +359,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       // the open pull requests over time at the top of the Pull Requests page (ADR-1516 section 8)
       'src/ui/screens/open-pulls/OpenPullHistory.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
+      // the GitHub quota over time of the organization's page
+      'src/ui/subscriptions/GitHubQuotaChart.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
       'src/ui/subscriptions/WorkspaceHoursChart.tsx',
     ],
@@ -617,8 +624,8 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
   Subscription: {
     modules: ['src/ui/settings/sections/model-quotas/index.tsx'],
     reason:
-      'the pool of operator subscriptions the active organization may draw on, for every member; the overview ' +
-      '`/subscriptions` lists the token files only for a holder of the role `operator`, as the subscriptions they ' +
+      'the pool of operator subscriptions the active organization may draw on, for every member; the list ' +
+      '`/subscriptions/all` holds the token files only for a holder of the role `operator`, as the subscriptions they ' +
       "keep across their organizations (the pool's subscription records it shows every member, ADR-703; token files " +
       'have no record ID)',
   },
@@ -641,21 +648,31 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/notifications/useOpen.ts',
   ],
   '/subscriptions': [
-    // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
-    // (ADR-1189): "Show all {n} subscriptions that need you"
-    'src/ui/screens/home/HomeScreen.tsx',
     // "AI subscriptions" in the head of the card "Model availability" of the start page (the prototype's Home)
     'src/ui/screens/home/ModelAvailability.tsx',
-    'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
-    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
-    'src/ui/subscriptions/ProviderList.tsx',
+    // the way back of the list of the organizations' subscriptions that wait for an admin
+    'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
+    // a notification that names no subscription
     'src/ui/screens/notifications/useOpen.ts',
-    // why a session runs on its subscription: the line names the chosen one and counts the others, whose list is
-    // "My subscriptions" (ADR-818 section 8)
-    'src/ui/screens/session/SessionAccess.tsx',
     // the account menu of the header (the DFX Work design's shell): "AI subscriptions"
     'src/ui/shell/AccountMenu.tsx',
+  ],
+  // the one list of the single subscriptions (ADR-796 section 13). The links of the overview and of a notification
+  // with a subscription build their query inside the address, which this check does not read
+  '/subscriptions/all': [
+    // "Needs a decision": the user's own subscriptions that need them
+    'src/ui/screens/home/HomeScreen.tsx',
+    // why a session runs on its subscription: the line names the chosen one and counts the others, whose list this is
+    // (ADR-818 section 8)
+    'src/ui/screens/session/SessionAccess.tsx',
+    // "Model access and quotas" of an organization: the subscriptions with what is left
+    'src/ui/settings/sections/model-quotas/index.tsx',
+    // the way back of the refusals and limits of one subscription
+    'src/ui/screens/subscriptions/SubscriptionLimitsScreen.tsx',
+    // the login of a row, on the list itself (`loginPath`)
+    'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
+    'src/ui/subscriptions/ProviderList.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -672,7 +689,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/WorkspaceHoursChart.tsx',
   ],
   '/subscriptions/manage': [
-    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    // "Add subscription" of the list
+    'src/ui/screens/subscriptions/parts.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
     // the way back of its full list
     'src/ui/subscriptions/SubscriptionManager.tsx',
@@ -680,7 +698,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/subscriptions/access': [
     'src/ui/screens/home/Actions.tsx',
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
-    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
@@ -804,8 +822,14 @@ const SUB_PAGES: Readonly<
 > = {
   '/subscriptions/all': {
     landing: '/subscriptions',
-    // the shared shell around a body of its own: the three levels of `SectionList` (ADR-091 section 3)
-    module: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    // the shared shell around a body of its own: the one windowed list from two reads (ADR-091 section 3, ADR-796
+    // section 13)
+    module: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
+  },
+  // the subscriptions of the user's organizations that wait for an admin (ADR-1892), linked from the overview
+  '/subscriptions/orgs': {
+    landing: '/subscriptions',
+    module: 'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
   },
   // the refusals and limits of one own subscription (SUB-LIMITS), from its third level on the full list
   '/subscriptions/limits/:subscription': {
@@ -1095,6 +1119,11 @@ const SUB_PAGES: Readonly<
   },
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
+  // every measuring run of the organization (ADR-2852)
+  '/o/:org/repos/measuring/runs/all': {
+    landing: '/o/:org/repos/measuring',
+    module: 'src/ui/screens/repos/AllMeasuringScreen.tsx',
+  },
   '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
   // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
   // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests
