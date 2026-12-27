@@ -461,7 +461,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: gauge
   - Labels: `device`
 - Metric: `agent_hub_device_prompts_waiting` (prompts that wait longer than 10 seconds for their delivery to a session on the device that could take them now) / `agent_hub_device_prompt_wait_seconds` (how long the oldest of them waits);
-  the hub measures both from its own rows every 15 seconds and the device reports nothing for them; a device without such a prompt has no line; with three or more the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
+  the hub measures both from its own rows every 15 seconds and the device reports nothing for them; the series name the worst of the last 4 minutes, so a delay between two writes of the textfile is not lost; a device without such a prompt has no line;
+  with three or more at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
   - Type: gauge / gauge
   - Labels: `device`
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
@@ -876,7 +877,7 @@ Alert rules (all `severity` + `component="agent-platform"`).
 Where each rule counts under §1.2:
 - Device alerts (the host and its runner's link to the hub): `agent-runner-textfile-absent`, `agent-runner-textfile-stale`, `agent-runner-capacity-low`, `agent-runner-sync-fatal`, `agent-runner-hub-disconnected`, `agent-runner-hub-unreachable`.
 - Runner alerts at the device (the runner process, its store, queues, volumes and accounts; no host value and no device state of a device view):
-  - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`;
+  - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`, and by the hub's own measurement `agent-hub-device-prompts-late`;
   - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-task-wipe-failed`;
   - its work VM boundary and volume: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`;
   - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
@@ -963,7 +964,7 @@ The rules:
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
 - Rule: `agent-hub-device-prompts-late` (warning)
-  - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready does not get its prompt; the operator looks at the runner process of the device, not at the load of the machine
+  - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready got its prompt late or not yet; the operator looks at the runner process of the device, not at the load of the machine
   - For: 2m
 - Rule: `agent-hub-restarts-unclean` (warning, task 01a29f27)
   - Expression (sketch): `max by (server) (agent_hub_unclean_starts{window="24h"}) > 1` - more than one start of the hub within 24 hours followed a process that ended without its orderly stop, a kill for memory among them (§3.1, log line `hub.start`); one unclean end such as a host reboot does not fire
