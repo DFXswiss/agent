@@ -20,6 +20,7 @@ import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { verified } from './chat-world';
 import { explained } from './explained';
+import { readOn } from './reach';
 
 afterEach(() => cleanup());
 
@@ -209,7 +210,7 @@ describe('every open step on the sub-page of the situations', () => {
     const reads = () => t.client.of(ROUTE).map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
     for (const shown of [1, 2, 3]) {
       await waitFor(() => expect(screen.getAllByTestId('home.steps.open')).toHaveLength(shown));
-      if (shown < 3) act(() => screen.getByTestId('home.steps.page.rows.older').focus());
+      if (shown < 3) readOn('home.steps.page.rows');
     }
     expect(reads()).toEqual([null, '2', '3']);
     act(() => putPage(t.store, [notification('n1', { kind: 'task.attention' })], null));

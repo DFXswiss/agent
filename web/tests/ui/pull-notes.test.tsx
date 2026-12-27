@@ -18,6 +18,7 @@ import { NOTES_PAGE, PullNotesAllScreen } from '../../src/ui/records/PullNotesAl
 import { AT, eventsRoute, HEAD, NO_EVENTS, NUMBER, putVerified, REPO, SESSION, TASK } from '../core/records/fixtures';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const PULL: PullRef = { repo: REPO, number: NUMBER };
 const PAGE = deepLinkPath(PULL);
@@ -310,7 +311,7 @@ describe('the list page', () => {
     open(t, `${PAGE}/notes/${t.org}?class=measurement`);
     expect(await screen.findByTestId('notes.all.read')).toHaveTextContent(/^Notes read so far: 1$/);
     expect(screen.queryAllByTestId('notes.note')).toHaveLength(0);
-    reachEnd();
+    readOn('notes.all.rows');
     await waitFor(() => expect(shown()).toEqual([id(3)]));
     expect(screen.getByTestId('notes.all.read')).toHaveAttribute('data-count', '2');
   });
