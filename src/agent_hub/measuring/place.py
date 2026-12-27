@@ -13,9 +13,10 @@ A device is chosen as for every VM without a session (`agent_hub.centralbuilds.s
 platform's runner devices that serve the workgroup of the organization's task (`agent_hub.measuring.settings`), never
 one of the organization's own devices, and `_admits` keeps two more rules:
 
-- **People first:** the share `free_percent` of the device's VM memory stays free. A VM that gets the whole memory
-  of its device (`vm_size.takes_budget`) can leave no share: it goes only to a device that holds no VM at all, and
-  at most one such device is taken at a time.
+- **People first:** the share `free_percent` of the device's VM memory stays free; the memory the hub promised there
+  since the device's last report (`agent_hub.scheduler.diskroom.Reserved`) counts as used. A VM that gets the whole
+  memory of its device (`vm_size.takes_budget`) can leave no share: it goes only to a device that holds no VM at all,
+  and at most one such device is taken at a time.
 - **Undistorted times:** a VM that measures endpoints goes to a device with a low load and without another measuring VM,
   and no other measuring VM joins it there. People's work may still arrive beside it, so the VM checks itself for a
   disturbance and reports a disturbed row as not finished.
@@ -45,7 +46,6 @@ QUIET_SCORE = 50
 """The highest load score of a device that gets a VM that measures endpoints; one without a stored load gets none."""
 PER_PASS = 20
 """The most jobs one pass places: each takes the placement lock and reads the devices."""
-MAX_WAITING = 2000
 RETRY_SECONDS = 0.5
 PAUSE_SECONDS = 0.010
 
@@ -102,11 +102,12 @@ def _admits(job: store.Job, free_percent: int, hosted: Mapping[str, Hosted], cla
         elif rules.TIME in there.kinds:
             return False
         capacity = candidate.capacity
+        used = capacity.vm_memory_used_mib + candidate.reserved.memory_mib
         if vm_size.takes_budget(job.cores, vm_class):
-            return not taken and not there.kinds and capacity.vm_memory_used_mib == 0
+            return not taken and not there.kinds and used == 0
         budget = capacity.vm_memory_budget_mib
         held = sum(vm_size.memory_mib(cores, vm_class, budget) for cores in (*there.fresh, job.cores))
-        return bool((budget - capacity.vm_memory_used_mib - held) * 100 >= budget * free_percent)
+        return bool((budget - used - held) * 100 >= budget * free_percent)
 
     return lambda found, _classes: [candidate for candidate in found if admitted(candidate)]
 
@@ -194,7 +195,7 @@ def place_waiting(context: Any) -> int:
     with transaction(context.pool) as connection:
         store.give_up(connection, now)
         store.settle(connection, now)
-        jobs = store.waiting(connection, MAX_WAITING)
+        jobs = store.waiting(connection, PER_PASS, now - timedelta(seconds=refusal_hold()))
     count = 0
     full: set[tuple[Any, ...]] = set()
     until = time.monotonic() + RETRY_SECONDS

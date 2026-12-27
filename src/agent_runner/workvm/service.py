@@ -689,6 +689,11 @@ class Boundary:
         await self._refresh()
         return self.ok
 
+    async def fresh(self) -> bool:
+        """`ok` from a check begun after the call, never a cached answer (the proof of an update, `proof.prove`)."""
+        self.checked_at = -math.inf
+        return await self()
+
     async def holds(self) -> bool:
         """The running work VMs may stay (see the class)."""
         await self._refresh()
@@ -1478,6 +1483,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         clear_templates=bases.clear_templates,
         boundary_ok=boundary,
         boundary_holds=boundary.holds,
+        boundary_look=boundary.fresh,
         free_memory_mib=free_memory_mib,
         real_free_memory_mib=real_free_memory_mib,
         # the workgroup VMs' disk in flight counts as well (`Admission.disk_in_flight`: reads `pending_disk`, which the
