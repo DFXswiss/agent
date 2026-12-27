@@ -280,6 +280,7 @@ def in_pages(
     statement: LiteralString,
     limit: int,
     carry: Callable[[Any], str],
+    *,
     waits: tuple[str, ...],
     counted: dict[str, int],
 ) -> None:
@@ -309,8 +310,8 @@ def run_pass(pool: Any, now: datetime, writer: live.OrgWriters) -> dict[str, int
         settled = connection.execute(SETTLE, {"now": now, "before": now - STUCK, "limit": LIMIT}).fetchall()
     counted: dict[str, int] = {UNSETTLED: len(settled)} if settled else {}
     waits = (DEFERRED, "locked")
-    in_pages(pool, PENDING, LIMIT, lambda pending: _one(pool, pending, now, writer), waits, counted)
-    in_pages(pool, COMPARED, LIMIT, lambda pending: _compare_one(pool, pending, now, writer), waits, counted)
+    in_pages(pool, PENDING, LIMIT, lambda row: _one(pool, row, now, writer), waits=waits, counted=counted)
+    in_pages(pool, COMPARED, LIMIT, lambda row: _compare_one(pool, row, now, writer), waits=waits, counted=counted)
     if counted:
         LOG.info("records.outside_write %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted

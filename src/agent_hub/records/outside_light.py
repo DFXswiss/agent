@@ -226,9 +226,8 @@ def run_pass(pool: Any, now: datetime, writer: Dispatches) -> dict[str, int]:
         settled = connection.execute(SETTLE, {"now": now, "before": now - outside_write.STUCK, "limit": LIMIT})
         unsettled = len(settled.fetchall())
     counted: dict[str, int] = {UNSETTLED: unsettled} if unsettled else {}
-    outside_write.in_pages(
-        pool, PENDING, LIMIT, lambda pending: _one(pool, pending, now, writer), (WAIT, "locked"), counted
-    )
+    waits = (WAIT, "locked")
+    outside_write.in_pages(pool, PENDING, LIMIT, lambda row: _one(pool, row, now, writer), waits=waits, counted=counted)
     if counted:
         LOG.info("records.outside_light %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted
