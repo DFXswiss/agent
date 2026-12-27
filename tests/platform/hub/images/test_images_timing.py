@@ -2,8 +2,8 @@
 the VMs answer each call within 100 ms in the hub's process, on a real PostgreSQL, at a production volume, and so does
 each of their statements, each transaction of a pass of the job `images.loop`, the occupancy's statement of the live
 image builds and the occupancy count with and without it. Marked `timing`, it runs only in the heavy test run
-`hub/deploy and release`; its figures of a test VM with few cores are no measurement at the hub, so the four route
-files of docs/platform/hub-call-inventory say `partly measured`, from requests on small test databases only (P-PR2900).
+`hub/deploy and release`; its figures of a test VM with few cores are no measurement at the hub, so the route files of
+docs/platform/hub-call-inventory call none of the four routes held (P-PR2900, P-PR3196, V-PR3127).
 A call that waits for the audit lock while a placement pass holds it is timed by
 `tests/platform/hub/images/test_images_lock_timing.py`.
 

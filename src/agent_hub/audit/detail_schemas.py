@@ -550,6 +550,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram_bot",
                         "openai_api_key",
                         "openai_subscription",
+                        "orchestrator_mission",
+                        "orchestrator_repositories",
+                        "orchestrator_instructions",
+                        "orchestrator_state",
                     ],
                 }
             ],
@@ -578,6 +582,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram_bot",
                         "openai_api_key",
                         "openai_subscription",
+                        "orchestrator_mission",
+                        "orchestrator_repositories",
+                        "orchestrator_instructions",
+                        "orchestrator_state",
                     ],
                 }
             ],
@@ -3496,9 +3504,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.github_mirror_checks": {"properties": {}, "required": []},
     "read.device.github_mirror_comments": {"properties": {}, "required": []},
     "read.device.github_mirror_pull": {"properties": {}, "required": []},
+    "read.device.github_mirror_pulls": {"properties": {}, "required": []},
     "read.device.github_mirror_reviews": {"properties": {}, "required": []},
     "read.device.github_mirror_runs": {"properties": {}, "required": []},
-    "read.device.github_mirror_pulls": {"properties": {}, "required": []},
     "read.device.guest_links": {"properties": {}, "required": []},
     "read.device.images": {"properties": {}, "required": []},
     "read.device.launcher_orders": {"properties": {}, "required": []},
@@ -3567,6 +3575,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.telegram": {"properties": {}, "required": []},
     "read.me.vault_confirmations": {"properties": {}, "required": []},
     "read.milestone": {"properties": {}, "required": []},
+    "read.milestone.items": {"properties": {}, "required": []},
+    "read.milestone.prs": {"properties": {}, "required": []},
+    "read.milestone.tasks": {"properties": {}, "required": []},
     "read.milestones": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
     "read.monitoring.capacity": {"properties": {}, "required": []},
@@ -3713,20 +3724,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["result_count"],
     },
     "read.session.get_notifications": {
-        "properties": {
-            "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
-            "read_wg_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-            "triggered_by": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-        },
-        "required": ["result_count"],
-    },
-    "read.session.read_skill": {
         "properties": {
             "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "read_wg_id": [
@@ -3910,6 +3907,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["result_count"],
     },
     "read.session.orchestrator": {"properties": {}, "required": []},
+    "read.session.read_skill": {
+        "properties": {
+            "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "read_wg_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "triggered_by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["result_count"],
+    },
     "read.stream.browser": {"properties": {}, "required": []},
     "read.stream": {"properties": {}, "required": []},
     "read.stream.terminal": {"properties": {}, "required": []},
