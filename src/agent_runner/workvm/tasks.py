@@ -1,6 +1,7 @@
 """Daemon task `workvm` (docs/platform/spec/13-work-vm.md sections 6.4, 7 and 12): reconciliation after a restart (the
-live VMs are taken first; the test runs still `running` end `error`, with the log of a run VM that still runs, which
-goes after its capture; then every VM taken goes, ADR-087 section 5), then every `INTERVAL` seconds (and at once after a
+live VMs are taken first; the test runs still `running` go on in their VMs or end `error`, with the log of a run VM that
+still runs, which goes after its capture; then every VM taken that nobody goes on with goes, ADR-087 section 5), then
+every `INTERVAL` seconds (and at once after a
 pool entry was assigned) the boundary guard (every live VM and pool entry goes when the host filter check fails), the
 idle pass of the platform browser sessions (`browser_idle`), the test runs of sessions that ended (`ended_pass`), the
 idle pass of the work VMs (an idle VM is stopped and gives its slot back), the stopped VMs of suspended sessions that
@@ -29,6 +30,7 @@ from typing import Any
 
 from agent_runner.failplace import guarded
 from agent_runner.registry import TaskSpec
+from agent_runner.workvm import proof
 from agent_runner.workvm.service import browsers_of, runs_of, workvms_for
 
 INTERVAL = 60.0
@@ -56,8 +58,8 @@ def _reconciled(workvms: Any) -> bool:
 
 
 async def _reconcile_runs(context: Any, workvms: Any) -> None:
-    """The test runs the old daemon left `running` end `error` (`TestRuns.reconcile`); while the volume of the slot
-    homes is away it answers None and the next round asks again."""
+    """The test runs the old daemon left `running` go on or end `error` (`TestRuns.reconcile`); while the volume of
+    the slot homes is away it answers None and the next round asks again."""
     if await runs_of(context, workvms).reconcile() is not None:
         workvms.runs_reconciled = True
 
@@ -146,9 +148,27 @@ async def run_workvm_placed(context: Any) -> None:
             await asyncio.wait_for(context.stopping.wait(), INTERVAL)
 
 
+PROOF_INTERVAL = 5.0
+"""How often `workvm_proof` looks for a request: a release waits for the answer."""
+
+
+async def run_workvm_proof(context: Any) -> None:
+    """Daemon task `workvm_proof`: every `PROOF_INTERVAL` seconds a request of `agent-runner workvm prove` is looked for
+    and answered (`proof.answer`). A task of its own: the start of the proof's work VM never delays the other passes,
+    the boundary guard above all."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    while not context.stopping.is_set():
+        await _round(workvms, "proof_pass", proof.answer(workvms))
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), PROOF_INTERVAL)
+
+
 TASKS = [
     TaskSpec("workvm", run_workvm),
     TaskSpec("workvm_health", run_workvm_health),
     TaskSpec("workvm_disk", run_workvm_disk),
     TaskSpec("workvm_placed", run_workvm_placed),
+    TaskSpec("workvm_proof", run_workvm_proof),
 ]

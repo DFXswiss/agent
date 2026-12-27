@@ -86,7 +86,6 @@ export function LoginScreen() {
       <h1 className="text-2xl font-bold tracking-tight">{t('login.title')}</h1>
       {status.step !== 'recovery' ? (
         <>
-          <p>{t('login.explain')}</p>
           <button
             type="button"
             className={BUTTON}

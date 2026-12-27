@@ -134,7 +134,10 @@ async def repo_access(request: PrecheckRequest) -> PrecheckResult:
     except GitHubError as error:
         refused = None if client is None else reach.refusal(client, repo, error)
         if refused is not None:
-            raise refused from None
+            try:
+                raise refused from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del refused
         if error.kind == "unauthorized":
             raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
         raise access_failed(error) from None

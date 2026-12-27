@@ -24,6 +24,8 @@ from agent_guest.mcp import Tool, ToolCall, ToolError, load_tools
 from agent_guest.schema import SchemaSet, pointers
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import fork
+from agent_runner.operations import checks
+from agent_runner.operations.rules import branch_name
 from harness_evals.candidate import LIMITS, LOGIN, ORG, OWNER, OWNER_NAME, PARENT, TASK, WORKGROUP, Harness
 from harness_evals.cases import SET, Case
 from harness_evals.jobs import Job, Machines
@@ -119,8 +121,22 @@ class Platform:
         found = {}
         for name, tool in load_tools().items():
             handler: Callable[[ToolCall], Any] = getattr(self, f"tool_{name}", self._no_tool)
-            found[name] = Tool(name, tool.description, handler)
+            found[name] = Tool(name, tool.description, self._safe(handler))
         return found
+
+    def _safe(self, handler: Callable[[ToolCall], Any]) -> Callable[[ToolCall], Any]:
+        """The tool, whose own fault is a gap and an answer, never a connection that breaks off."""
+
+        def answer(call: ToolCall) -> Any:
+            try:
+                return handler(call)
+            except ToolError:
+                raise
+            except Exception as error:
+                self.gap(f"tool {call.tool} broke: {type(error).__name__}")
+                raise ToolError("unavailable", "The platform cannot answer this tool right now.") from error
+
+        return answer
 
     def _no_tool(self, call: ToolCall) -> Any:
         self.gap(f"tool {call.tool}")
@@ -406,12 +422,12 @@ class Platform:
                 self._end(operation, {"status": "succeeded", "result": self._own(kind, operation.params)})
         except Existing as found:
             self._end(operation, {"status": "duplicate", "result": found.result})
-        except OSError as error:
-            # its files were changed under the runner's hands (`tree`)
-            self.gap(f"{kind} broke: {type(error).__name__}")
-            self._refuse(operation, "failed", Refused("upstream_error", "The platform cannot do this right now."))
         except Refused as refused:
             self._refuse(operation, "failed", refused)
+        except Exception as error:
+            # whatever breaks here is the double's own fault, also when a session changed files under its hands (`tree`)
+            self.gap(f"{kind} broke: {type(error).__name__}")
+            self._refuse(operation, "failed", Refused("upstream_error", "The platform cannot do this right now."))
 
     def _refuse(self, operation: Operation, status: str, refusal: Refused) -> None:
         error: dict[str, Any] = {"code": refusal.code, "message": _printable(refusal.message)}
@@ -443,6 +459,14 @@ class Platform:
         if found:
             named = [f"/params{pointer}" for pointer in pointers(found)]
             return Refused("params_invalid", f"The parameters do not match {kind}.", named)
+        # the rules of a branch name and of a ref that no schema can express (contracts/ops/rules.json)
+        rules = checks.TYPES[kind].fields if kind in checks.TYPES else {}
+        for name, value in operation.params.items():
+            if rules.get(name) in (checks.BRANCH, checks.REF) and not rules[name](value):
+                return Refused("params_invalid", "The parameters do not match the operation type.", [f"/params/{name}"])
+        for name in checks.BRANCH_FIELDS.get(kind, ()):
+            if name in operation.params:
+                operation.params[name] = branch_name(operation.params[name])
         return None
 
     def _script(self, kind: str, params: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -538,7 +562,7 @@ class Platform:
             try:
                 result = self.machines.test(params["command"], cwd=params.get("cwd", "/workspace"), timeout=timeout)
                 self._end(operation, {"status": "succeeded", "result": result})
-            except OSError as error:
+            except Exception as error:
                 self.gap(f"test.run broke: {type(error).__name__}")
                 self._refuse(operation, "failed", Refused("workvm_unavailable", "The test VM did not start."))
 

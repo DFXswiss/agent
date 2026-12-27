@@ -15,6 +15,9 @@ its one link to the whole list.
 - `api/workgroup-agent-profiles.request.json`: optional `limit`, only the first profiles by name.
 - `api/workgroup-agent-profiles.response.json`: optional `total`, present only with `limit`, every usable profile.
 
+`api/workgroup-device-candidates.request.json` now says with a `pattern` that `search` holds no NUL.
+The hub refuses one with `400 request_invalid` since it knows `search`, so nothing changes for a client.
+
 An older client works with a newer hub: without the new parameters each route answers its rows as before, and `total` is
 an unknown field an older client ignores.
 A hub of before this change refuses `kind`, `state` and the `limit` of the profiles with `400 request_invalid`, so the
