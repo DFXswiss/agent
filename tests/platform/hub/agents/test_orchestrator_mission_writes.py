@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.db import migrate
 from agent_hub.db.migrate import run_migrate
-from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_LOOKUPS
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_LOOKUPS, ORCHESTRATOR_WRITES
 from tests.platform.hub.conftest import HubDatabase, uuid7
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
@@ -25,7 +25,8 @@ NAME = "orchestrator_mission_writes"
 AT = datetime(2026, 12, 26, 10, 0, tzinfo=UTC)
 ORG, WG, OWNER = uuid7(), uuid7(), uuid7()
 BEFORE = {"name": ORCHESTRATOR, "operations": sorted(ORCHESTRATOR_LOOKUPS), "reads": "all"}
-AFTER = BUILTIN[ORCHESTRATOR].as_json()
+AFTER = {**BEFORE, "operations": sorted(ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES)}
+"""The snapshot this migration writes; a later one adds the notes (ADR-2925), so the test ends here."""
 REVIEW = BUILTIN["review"].as_json()
 
 
