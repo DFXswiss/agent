@@ -107,6 +107,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.capacity` (the retry schedule of CI checks)
     "ci_placements": lambda: OMIT,  # ML-20: a runner of `ci.placed_check`, switch on or placements open (`ciplace`)
     "ci_place": lambda: OMIT,  # ML-20: with `ci_placements`, true only while `ci_check_anywhere` is on (`ciplace`)
+    "measuring": lambda: OMIT,  # ADR-2852: the measuring VMs placed on a runner of `ci.measuring` (`measuring`)
     "guest_links": lambda: OMIT,  # ML-06: true to a platform device while `guest_hub_link` is on (`guestlink`)
     "mac_bookings": lambda: OMIT,  # ADR-1106: only while the switch `mac_booking` is on (`agent_hub.macbooking`)
 }

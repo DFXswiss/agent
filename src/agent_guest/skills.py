@@ -1,38 +1,38 @@
 """The organization's skill set of a session (ADR-433 section 4; `harness.skills` of `POST /v1/sessions`).
 
 The runner sends the skills it pinned, read and checked (`agent_runner.skills`); the guest checks them once more
-(`check`, before anything of the session is created) and installs them at every create and resume (`install`):
+(`check`, before anything of the session is created), installs them at every create, resume and restore (`install`) and
+answers the session's reads of them (`listing`, `page`):
 
-- `$CLAUDE_CONFIG_DIR/skills/<name>/<path>` of the session (`<base>/home/.claude/skills`), the user-level skills
-  directory Claude Code reads at its start; directories 0755 and files 0444, created by the control process (root)
-  and so owned by root, never handed to the session user (unlike `work` and `home`): the session user reads every
-  file of a skill and changes none. `home/.claude` itself belongs to the session user, who could still move the
-  `skills` directory aside as a whole and put another one there; the session's agent cannot (no execution, and the
-  harness keeps `.claude` from its tools, ADR-045), and what the model reads is the harness block rendered from the
-  request (`texts`), not this directory. A root-owned mount, for Claude Code's own skill loading, is part of ADR-433's
-  follow-up 7;
+- `<base>/skills` of the session (`Paths.session_dir`), for every agent program: `index.json` with the name, the
+  description and the file paths of every skill, and `<name>/<path>` for every file. Directories are 0700 and files
+  0400, created by the control process (root) in the base folder that is root's as well, so the session user neither
+  reads nor changes nor replaces anything of it. The folder is no part of a context (`contexts.py` exports `work` and
+  the conversation's own files below `home` only) and goes with the base folder of the session;
+- a set installed by an earlier guest at `home/.claude/skills` is removed (`_forget_earlier`);
 - every step works on directory descriptors opened without following a link (`O_NOFOLLOW`): `home` and `home/.claude`
   belong to the session user, who could have put a link there;
-- whatever is at `skills` (an earlier set, or anything the session left there) is removed first, so a session has
-  exactly the set of this start - and none when the request has none;
-- the session user owns `home` and may have removed `home/.claude`: without skills that is nothing to do (like
-  `sessions.forget_logins`), with skills `.claude` is made again (0700) and handed to the session user (`owner`), so
-  the session's own files stay its own and only `skills` below it is root's.
+- whatever is at `skills` is removed first, so a session has exactly the set of this start - and none when the request
+  has none.
 
 `check` refuses (`ValueError`) two skills of one name, a path twice in a skill, a path whose segment is a protected
-name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES` and a set over
-`MAX_SET_BYTES` decoded bytes, a skill without a UTF-8 `SKILL.md` or whose `SKILL.md` holds a backtick run longer
-than `harness.MAX_BACKTICK_RUN` or a copy of a line only the platform writes (`imitates`, `PLATFORM_LINES`: the sender
-line, a session notice, the ping notice), and a set whose harness block (`harness.skills_block`
-of the `SKILL.md` texts) is over `MAX_BLOCK_CHARS`; the contract already bounds the counts and the path characters. The
-runner runs this same check before it sends a set (`agent_runner.skills.manifest.fits_guest`), so a set the guest
-would refuse fails the start `skills_unavailable` with the admins told, never `sandbox_failed`.
+name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES`, a set over
+`MAX_SET_BYTES` decoded bytes and a skill whose paths take more than `MAX_PATHS_BYTES` in an answer; a skill without a
+UTF-8 `SKILL.md`, whose frontmatter is not exactly its name and a description of one line of at most `MAX_DESCRIPTION`
+characters (`description`), or whose `SKILL.md` holds a copy of a line only the platform writes (`imitates`,
+`PLATFORM_LINES`: the sender line, a session notice, the ping notice); and a set whose harness block (`block`: names
+and descriptions) is over `MAX_BLOCK_CHARS` or reads like such a line. The contract already bounds the counts and the
+path characters. The runner runs this same check before it sends a set (`agent_runner.skills.manifest.fits_guest`), so
+a set the guest would refuse fails the start `skills_unavailable` with the admins told, never `sandbox_failed`.
 
-`texts` gives the `SKILL.md` of every skill for the harness (block "Organization skills" of `harness.py`): the
-sandbox denies the `Skill` tool and every read below the session's home (ADR-008), so the installed files are for
-Claude Code's own skill loading and the harness text is what the model reads. A resumed or restored conversation gets
-the block of its start through session notices when it differs from the one it knows (`sessions.notice_keys`,
-`take_notice`: announced, then handed over in pieces within Claude Code's limit of a hook's context).
+`listed` gives the name and the description of every skill for the harness (block "Organization skills" of
+`harness.py`); the session reads the rest on demand with the platform tool `read_skill` (`mcp_tools/read_skill.py`,
+answered by the control process, `control_routes/skills.py`). `digests` is what a conversation is recorded to know: one
+digest per skill, so the notice of a resumed one names what changed (`sessions.notice_keys`).
+
+An answer holds at most `PAGE_CHARS` characters of a file and `PAGE_BYTES` bytes as the program may see it; the rest
+follows from its `next_offset`. A read looks a skill and a path up in the index and never opens a name the session
+sent, so nothing outside the set is reachable (`Unknown`).
 """
 
 from __future__ import annotations
@@ -40,28 +40,41 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import hashlib
+import json
 import os
 import re
 import shutil
 import stat
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from agent_guest import harness, policy
 
 MAX_FILE_BYTES = 256 * 1024
 MAX_SET_BYTES = 1024 * 1024
-MAX_BLOCK_CHARS = 56 * 1024
-"""The harness block of a set: it is in the system prompt of every conversation of the organization (about 14 000
-tokens at most), and a resumed conversation gets it in at most 41 notice pieces (`harness.skills_parts`: two
-neighbouring pieces hold more than `harness.SKILLS_PIECE_CHARS` together)."""
+MAX_BLOCK_CHARS = 16 * 1024
+"""The harness block of a set, names and descriptions: it is in the system prompt of every conversation of the
+organization (about 4 000 tokens at most), room for 64 skills with descriptions of about 180 characters."""
+MAX_DESCRIPTION = 1024
+MAX_PATHS_BYTES = 17_000
+"""The paths of one skill as they stand in the first page of its `SKILL.md` (`encoded`): 64 ASCII paths of the longest
+length fit, so only a skill with many very long names in other scripts is refused, and the page always has room for
+text next to them."""
+PAGE_CHARS = 20_000
+PAGE_BYTES = 36_000
+"""One answer as the program may see it (`encoded`): the second program cuts a tool's output at 10 000 tokens, which it
+counts as four bytes each, and a text cut there would be lost without a word."""
 SKILL_FILE = "SKILL.md"
+INDEX_FILE = "index.json"
+"""The index next to the skills' folders; no skill has this name (`skill_name` of the contract holds no dot)."""
 DIRECTORY = "skills"
-DIR_MODE = 0o755
-FILE_MODE = 0o444
+DIR_MODE = 0o700
+FILE_MODE = 0o400
 _PROTECTED = policy.PROTECTED_DIRS | policy.PROTECTED_FILES
 _OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+):(.*)$")
 PLATFORM_LINES = (
     "agent dfx swiss instruction from",
     "agent dfx swiss session notice",
@@ -72,10 +85,19 @@ PLATFORM_LINES = (
 )
 """Lines only the platform writes, in the form of `fold`: the sender line and the look-alikes the runner marks in a
 prompt (`agent_runner.prompts.speaker.IMITATIONS`), the session notices (`harness.NOTICE_PREFIX`, `waiting`) and the
-ping notice (`pings.NOTICE`), which share the hook answer of a resumed conversation with the skill pieces. A skill's
-text reaches the harness and, on a resumed conversation, the hook context right after the real sender line, so a
-`SKILL.md` holding one of them is refused (review 1 of #433)."""
+ping notice (`pings.NOTICE`), which share the hook answer of a resumed conversation with the skills' descriptions. So
+a `SKILL.md` holding one of them is refused (review 1 of #433)."""
 _SEPARATORS_RE = re.compile(r"[\W_]+")
+
+Decoded = Sequence[tuple[str, Sequence[tuple[str, bytes]]]]
+
+
+class Unknown(LookupError):
+    """The set has no such skill, or the skill no such file."""
+
+
+class NotText(ValueError):
+    """The file is not UTF-8 text."""
 
 
 def fold(text: str) -> str:
@@ -103,6 +125,46 @@ def decode(text: str) -> bytes:
     return data
 
 
+def frontmatter(text: str) -> dict[str, str]:
+    """The keys of a `SKILL.md` frontmatter (`---` lines around `key: value` lines; quotes around a value are
+    removed); `ValueError` for anything else."""
+    lines = text.split("\n")
+    if lines[0].rstrip("\r") != "---":
+        raise ValueError("skill")
+    found: dict[str, str] = {}
+    for raw in lines[1:]:
+        line = raw.rstrip("\r")
+        if line == "---":
+            return found
+        match = _KEY_RE.match(line)
+        if match is None or match.group(1) in found:
+            raise ValueError("skill")
+        value = match.group(2).strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        found[match.group(1)] = value
+    raise ValueError("skill")
+
+
+def description(name: str, text: str) -> str:
+    """The description of the skill `name` from its `SKILL.md`, on one line (`harness.inline`); `ValueError` when the
+    frontmatter is not exactly this name and a description of 1 to `MAX_DESCRIPTION` characters without a control
+    character."""
+    keys = frontmatter(text)
+    if set(keys) != {"name", "description"} or keys["name"] != name or len(keys["description"]) > MAX_DESCRIPTION:
+        raise ValueError("skill")
+    found = harness.inline(keys["description"])
+    if not found or any(unicodedata.category(char) == "Cc" for char in found):
+        raise ValueError("skill")
+    return found
+
+
+def encoded(value: object) -> int:
+    """The bytes of `value` in an answer as a program may see it: JSON text inside a JSON text."""
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8"))
+
+
 def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tuple[str, bytes]]]]:
     """The decoded set (module docstring); empty without skills."""
     found: list[tuple[str, list[tuple[str, bytes]]]] = []
@@ -125,6 +187,8 @@ def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tu
             if len(data) > MAX_FILE_BYTES or total > MAX_SET_BYTES:
                 raise ValueError("size")
             files.append((path, data))
+        if encoded(sorted(paths)) > MAX_PATHS_BYTES:
+            raise ValueError("size")
         text = dict(files).get(SKILL_FILE)
         if text is None:
             raise ValueError("skill")
@@ -132,24 +196,41 @@ def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tu
             decoded = text.decode("utf-8")
         except UnicodeDecodeError:
             raise ValueError("skill") from None
-        if harness.longest_backtick_run(decoded) > harness.MAX_BACKTICK_RUN:
-            raise ValueError("skill")  # its fence, and the fence of a notice piece, stay within known bounds
+        description(name, decoded)
         if imitates(decoded):
             raise ValueError("skill")  # never a sender line or a notice of the platform in the hook context
         found.append((name, files))
-    if len(block(found)) > MAX_BLOCK_CHARS:
+    rendered = block(found)
+    if len(rendered) > MAX_BLOCK_CHARS:
         raise ValueError("size")
+    if imitates(rendered):
+        raise ValueError("skill")  # a name and its description may only together read like a platform line
     return found
 
 
-def block(decoded: Sequence[tuple[str, Sequence[tuple[str, bytes]]]]) -> str:
+def listed(decoded: Decoded) -> list[tuple[str, str]]:
+    """`(name, description)` of every skill of a set `check` returned, in its order."""
+    return [(name, description(name, dict(files)[SKILL_FILE].decode("utf-8"))) for name, files in decoded]
+
+
+def block(decoded: Decoded) -> str:
     """The harness block of a set `check` decoded (`""` for none)."""
-    return "\n".join(harness.skills_block(texts(decoded)))
+    return "\n".join(harness.skills_block(listed(decoded)))
 
 
-def texts(decoded: Sequence[tuple[str, Sequence[tuple[str, bytes]]]]) -> list[tuple[str, str]]:
-    """`(name, SKILL.md text)` of every skill of a set `check` returned, in its order."""
-    return [(name, dict(files)[SKILL_FILE].decode("utf-8")) for name, files in decoded]
+def digests(decoded: Decoded) -> dict[str, str]:
+    """One SHA-256 per skill over its name and every path and content (its description is part of `SKILL.md`), each with
+    its length, whatever the order of the files."""
+    found: dict[str, str] = {}
+    for name, files in decoded:
+        digest = hashlib.sha256()
+        for part in (name.encode("utf-8"), *(p for f in sorted(files) for p in (f[0].encode("utf-8"), f[1]))):
+            digest.update(len(part).to_bytes(8, "big") + part)
+        found[name] = digest.hexdigest()
+    return found
+
+
+# -- the installed set ------------------------------------------------------------------------------------------------
 
 
 def _remove(parent: int, name: str) -> None:
@@ -164,64 +245,139 @@ def _remove(parent: int, name: str) -> None:
         os.unlink(name, dir_fd=parent)
 
 
-def _directory(parent: int, name: str) -> int:
-    """A new root-owned directory `name` below `parent` (`DIR_MODE`), opened."""
+@contextlib.contextmanager
+def _opened(name: str, parent: int | None = None) -> Iterator[int]:
+    """The directory `name` (below `parent`) opened, never following a link."""
+    found = os.open(name, _OPEN_DIR, dir_fd=parent)
+    try:
+        yield found
+    finally:
+        os.close(found)
+
+
+@contextlib.contextmanager
+def _directory(parent: int, name: str) -> Iterator[int]:
+    """The root-only directory `name` below `parent` (`DIR_MODE`), made when it is missing, and opened."""
     with contextlib.suppress(FileExistsError):
         os.mkdir(name, DIR_MODE, dir_fd=parent)
-    found = os.open(name, _OPEN_DIR, dir_fd=parent)
-    os.fchmod(found, DIR_MODE)
-    return found
+    with _opened(name, parent) as found:
+        os.fchmod(found, DIR_MODE)
+        yield found
 
 
-def _write(parent: int, name: str, data: bytes) -> None:
+def _write(parent: int, path: str, data: bytes) -> None:
+    """The file `path` below `parent` with its folders (`FILE_MODE`)."""
+    name, _, rest = path.partition("/")
+    if rest:
+        with _directory(parent, name) as folder:
+            _write(folder, rest, data)
+        return
     handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE, dir_fd=parent)
     with os.fdopen(handle, "wb") as out:
         out.write(data)
         os.fchmod(out.fileno(), FILE_MODE)
 
 
-def _install_skill(skills_dir: int, name: str, files: Sequence[tuple[str, bytes]]) -> None:
-    opened = [_directory(skills_dir, name)]
-    try:
-        for path, data in files:
-            *parents, leaf = path.split("/")
-            current = opened[0]
-            for segment in parents:
-                current = _directory(current, segment)
-                opened.append(current)
-            _write(current, leaf, data)
-    finally:
-        for descriptor in opened:
-            os.close(descriptor)
+def _read(parent: int, path: str) -> bytes:
+    """The content of the file `path` below `parent`."""
+    name, _, rest = path.partition("/")
+    if rest:
+        with _opened(name, parent) as folder:
+            return _read(folder, rest)
+    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent), "rb") as found:
+        return found.read()
 
 
-def _claude(home: int, path: str, owner: Callable[[str], None] | None) -> int:
-    """`home/.claude` opened; made again (0700, handed to `owner`) when the session user removed it."""
-    try:
-        return os.open(".claude", _OPEN_DIR, dir_fd=home)
-    except FileNotFoundError:
-        os.mkdir(".claude", 0o700, dir_fd=home)
-        if owner is not None:
-            owner(path)
-        return os.open(".claude", _OPEN_DIR, dir_fd=home)
-
-
-def install(base: str, skills: Sequence[Mapping[str, Any]] | None, owner: Callable[[str], None] | None = None) -> None:
-    """Install the set of this start at `<base>/home/.claude/skills` (module docstring); `OSError` on failure."""
-    decoded = check(skills)
-    opened: list[int] = []
-    try:
-        opened.append(os.open(f"{base}/home", _OPEN_DIR))
-        if not decoded and not os.path.lexists(f"{base}/home/.claude"):
-            return
-        opened.append(_claude(opened[0], f"{base}/home/.claude", owner))
-        claude = opened[1]
+def _forget_earlier(base: str) -> None:
+    """Remove the set an earlier guest installed at `home/.claude/skills`. The session user owns the folders above it:
+    where they are missing or no folders any more there is no such set."""
+    with (
+        contextlib.suppress(FileNotFoundError, NotADirectoryError),
+        _opened(f"{base}/home") as home,
+        _opened(".claude", home) as claude,
+    ):
         _remove(claude, DIRECTORY)
+
+
+def install(base: str, skills: Sequence[Mapping[str, Any]] | None) -> None:
+    """Install the set of this start at `<base>/skills` (module docstring); `OSError` on failure."""
+    decoded = check(skills)
+    _forget_earlier(base)
+    with _opened(base) as folder:
+        _remove(folder, DIRECTORY)
         if not decoded:
             return
-        opened.append(_directory(claude, DIRECTORY))
-        for name, files in decoded:
-            _install_skill(opened[2], name, files)
-    finally:
-        for descriptor in opened:
-            os.close(descriptor)
+        index = [
+            {"name": name, "description": found, "files": sorted(path for path, _ in files)}
+            for (name, files), (_, found) in zip(decoded, listed(decoded), strict=True)
+        ]
+        with _directory(folder, DIRECTORY) as root:
+            for name, files in decoded:
+                for path, data in files:
+                    _write(root, f"{name}/{path}", data)
+            _write(root, INDEX_FILE, json.dumps(index).encode("utf-8"))
+
+
+# -- the reads of the session -----------------------------------------------------------------------------------------
+
+
+def _index(base: str) -> list[dict[str, Any]]:
+    """The index of the installed set; empty when the session has none."""
+    try:
+        with _opened(f"{base}/{DIRECTORY}") as root:
+            found: list[dict[str, Any]] = json.loads(_read(root, INDEX_FILE))
+    except FileNotFoundError:
+        return []
+    return found
+
+
+def listing(base: str, offset: int = 0) -> dict[str, Any]:
+    """`{skills: [{name, description}], next_offset}`: the installed set without its first `offset` skills, as many as
+    one answer holds (`PAGE_BYTES`); `next_offset` is null with the last one."""
+    entries = [{"name": entry["name"], "description": entry["description"]} for entry in _index(base)]
+    shown: list[dict[str, Any]] = []
+    used = encoded({"skills": [], "next_offset": len(entries)})
+    for entry in entries[offset:]:
+        used += encoded(entry)
+        if used > PAGE_BYTES:
+            break  # never the first one: a description is bounded (`MAX_DESCRIPTION`)
+        shown.append(entry)
+    after = offset + len(shown)
+    return {"skills": shown, "next_offset": after if after < len(entries) else None}
+
+
+def page(base: str, skill: str, path: str = SKILL_FILE, offset: int = 0) -> dict[str, Any]:
+    """`{skill, path, text, next_offset, files?}`: the text of the file `path` of the installed skill from the character
+    `offset` on, at most `PAGE_CHARS` characters and `PAGE_BYTES` bytes (`encoded`), at least one character;
+    `next_offset` is null with the end of the file. The first page of `SKILL.md` names every file of the skill
+    (`files`). `Unknown` for a skill or path the set does not have, `NotText` for a file that is not UTF-8."""
+    entry = next((entry for entry in _index(base) if entry["name"] == skill), None)
+    if entry is None or path not in entry["files"]:
+        raise Unknown
+    with _opened(f"{base}/{DIRECTORY}") as root:
+        data = _read(root, f"{skill}/{path}")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise NotText from None
+    answer: dict[str, Any] = {"skill": skill, "path": path, "text": "", "next_offset": MAX_FILE_BYTES}
+    if path == SKILL_FILE and offset == 0:
+        answer["files"] = entry["files"]
+    answer["text"] = _fitting(text[offset : offset + PAGE_CHARS], PAGE_BYTES - encoded(answer))
+    after = offset + len(answer["text"])
+    answer["next_offset"] = after if after < len(text) else None
+    return answer
+
+
+def _fitting(text: str, room: int) -> str:
+    """The longest start of `text` within `room` bytes (`encoded`), at least one character of it."""
+    if encoded(text) <= room:
+        return text
+    fits, over = 1, len(text)
+    while over - fits > 1:
+        middle = (fits + over) // 2
+        if encoded(text[:middle]) <= room:
+            fits = middle
+        else:
+            over = middle
+    return text[:fits]

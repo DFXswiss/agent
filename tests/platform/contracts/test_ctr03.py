@@ -168,6 +168,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1776",  # a target reports its attempt of a placed test run, a source cancels it
         "ML-18",  # a target reports a placed work VM, a source ends it (runner-host-inventory.md, second part)
         "ADR-1417",  # addendum of 2026-12-21: a device reads the hub's state of a core pull request
+        "ADR-2032",  # S9b and S9c: a device reads a pull request, its comments and reviews from the hub's mirror
         "ML-03",  # ADR-2020 section 4: the minimal VM launcher fetches the hub's orders, posts results and reports
         "ML-05",  # ADR-2020 D-2020-8: a device reads the images by digest and its builds, and reports a build
         "ADR-2020",  # ML-20: a device asks the hub to place a CI check on another device, polls, cancels and reports
@@ -175,6 +176,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ML-06",  # ADR-2020 D-2020-7: a device asks for the link of a work VM's guest and reads the state of its links
         "CI-START",  # a device fetches the open starts of heavy checks of its workgroups and reports their end
         "ADR-1821",  # section 7: a central executor asks whether it may write the GitHub approval of a release
+        "ADR-2852",  # a device starts a VM of a measuring run placed on it and reports its end
         "PULL-RECORDS",  # a device reads the review facts of a head from the hub (pull-request-records.md)
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}

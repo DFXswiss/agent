@@ -37,7 +37,8 @@ pass at a time. A pass:
    files again, and until they are read the stored rows stay and `hub.core_list` says that a newer file waits;
 4. builds the facts of auto-merge of the due pull requests (`agent_hub.automerge.hubfacts.build_due`, ADR-1316 P5:
    after the reader wrote a pull request again, its head moved, or the build aged; up to `hubfacts.PER_PASS`, the
-   changes first, `hubfacts.CONCURRENT` at once), then the carry-over
+   changes first, `hubfacts.CONCURRENT` at once; the ones a merge waits for are built by the job `pulls.ready` beside
+   the pass, at once by their event, `agent_hub.pulls.ready`), then the carry-over
    of reviews of the tasks in the working mode `coordinator` (`agent_hub.coordinator.carry.judge_due`, ADR-1468) and
    the scope of their later Review 1 (`agent_hub.coordinator.scope.judge_due`, ADR-1476);
 5. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
@@ -75,7 +76,7 @@ from uuid import UUID
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
-from agent_hub.pulls import core_repos, derive, frames, lists, metrics, rules, store
+from agent_hub.pulls import core_repos, derive, frames, lists, metrics, rules, store, told
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
@@ -181,9 +182,9 @@ class Reader:
             if self.app is not None:
                 # what waits for its facts while the guard holds the builds: the gauges stay current and a wait the
                 # hold causes is logged as late too (`hubfacts.watch`, Review 2 of #2576)
-                hubfacts.watch(context, [repo.id for repo in repos if self._permitted(repo)])
+                hubfacts.watch(context, [repo.id for repo in repos if self.permitted(repo)])
             return changed
-        readable = [repo for repo in repos if self._permitted(repo)]
+        readable = [repo for repo in repos if self.permitted(repo)]
 
         try:
             # the facts of a pull request that may be finished first, before the reconciliation and the queued reads,
@@ -193,7 +194,7 @@ class Reader:
             # read the repositories again: a reconciliation of this pass may have written a repository's default
             # branch (its first read), and a pull request read below derives `counted` from it
             with transaction(context.pool) as connection:
-                readable = [repo for repo in store.listed(connection) if self._permitted(repo)]
+                readable = [repo for repo in store.listed(connection) if self.permitted(repo)]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
             await self._read_lists(context, readable, changed)
             # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
@@ -235,7 +236,7 @@ class Reader:
             self.outside.guard = self.app.guard
         return self.outside
 
-    def _permitted(self, repo: store.Repo) -> bool:
+    def permitted(self, repo: store.Repo) -> bool:
         """Whether the pass reads `repo`: it has a name and, with a scope, its organization's installation covers it
         (`scope`, ADR-1778)."""
         if repo.full_name is None:
@@ -540,6 +541,8 @@ class Reader:
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
             )
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
+        if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
+            told.announce([(repo.id, number)])
         return written.changed
 
     def _retry_mergeable(self, key: Key, pending: bool) -> None:
@@ -623,6 +626,11 @@ def app_of(config: Any) -> GitHubApp | None:
     The hub never starts with both (no parallel credentials). Either is bound to the scope of the installation it reads
     with (`agent_hub.github_access.client_for`, ADR-1778): a read outside it is refused `not_found` before a token."""
     return github_access.client_for(config)
+
+
+def current() -> Reader | None:
+    """The reader of this hub process once its first pass made it (`reader_of`); None before."""
+    return _state["reader"]
 
 
 def reader_of(context: Any) -> Reader:

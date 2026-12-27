@@ -32,6 +32,7 @@
           },
           "reasons": {
             "type": "array",
+            "description": "Why the hook is not healthy, empty when it is. `budget_unknown` comes only from a hub older than #2887: a missing reading of the App's budget is no reason any more.",
             "maxItems": 7,
             "items": {
               "enum": [
