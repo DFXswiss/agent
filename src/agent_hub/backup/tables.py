@@ -1076,6 +1076,10 @@ EXCLUDED: Mapping[str, str] = {
         " 20261226113000_audit_counts), derived from hub.audit: the job audit.counts of a restored hub counts its"
         " restored audit from the start, and until then the reads take the rows from the audit itself"
     ),
+    "audit_prefix_count": (
+        "the number of audit rows per workgroup, organization, prefix of an action, ten minutes and day (migration"
+        " 20261226113000_audit_counts), derived from hub.audit and counted again with audit_count"
+    ),
     "audit_count_cursor": (
         "the hub-wide cursor of the audit's counts (migration 20261226113000_audit_counts): no org's data; the"
         " migration seeds its row (`EXCLUDED_SEEDED`), so a restore target holds it at 0 and the hub counts again"

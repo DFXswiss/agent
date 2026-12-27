@@ -1,7 +1,8 @@
 """U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/audit` answers every request within 100 ms with
-500,000 audit rows of one workgroup over the longest period of 92 days: a page, a page of a period far back, of an
-action that does not occur or only at the far end, of a group of 80 actions, of a task and a session, and the
-counts of the whole period. Every request is timed around the client's call, which includes the hub's whole answer."""
+500,000 audit rows of one workgroup with over 400 actions over the longest period of 92 days: a page, a page of a period
+far back, of an action that does not occur or only at the far end, of a group of 282 actions, of a task and a session,
+and the counts of the whole period. Every request is timed around the client's call, which includes the hub's whole
+answer."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import time
 import pytest
 
 from agent_hub.audit import counts
+from agent_hub.audit.query import encode_before
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.analysis.support import Reads
 from tests.platform.hub.conftest import HubDatabase
@@ -26,8 +28,8 @@ BOUND_MS = 100.0
 _SEED = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, session_id, detail, prev_hash, hash)
 SELECT h.seq + i, date_trunc('milliseconds', %(now)s - (%(rows)s - i) * %(step)s - interval '1 minute'), 'device',
-  CASE WHEN i %% 12 = 11 THEN 'many.kind_' || translate((i / 12 %% 80)::text, '0123456789', 'abcdefghij')
-    ELSE 'area_' || chr(97 + i %% 12) || '.kind_' || translate((i %% 60)::text, '0123456789', 'abcdefghij') END,
+  CASE WHEN i %% 12 = 11 THEN 'many.kind_' || translate((i / 12 %% 282)::text, '0123456789', 'abcdefghij')
+    ELSE 'area_' || chr(97 + i %% 12) || '.kind_' || translate((i %% 132)::text, '0123456789', 'abcdefghij') END,
   CASE WHEN i %% 10 < 9 THEN 'ok' ELSE 'failed' END, %(org)s, %(wg)s,
   CASE WHEN i %% %(of_task)s = 0 THEN %(task)s::uuid END, CASE WHEN i %% %(of_task)s = 0 THEN %(session)s::uuid END,
   '{}', repeat('0', 64), encode(sha256(('row-' || i)::bytea), 'hex')
@@ -57,15 +59,25 @@ def test_every_audit_request_stays_within_100_ms_at_volume(
             if taken < counts.FOLD_ROWS:
                 break
     print(f"\n{len(steps)} steps of the job, slowest {max(steps):.1f} ms")
-    quiet(migrated_db, "hub.audit", "hub.audit_count", "hub.audit_count_cursor")
+    quiet(migrated_db, "hub.audit", "hub.audit_count", "hub.audit_prefix_count", "hub.audit_count_cursor")
+    with migrated_db.admin() as admin:
+        actions = admin.execute("SELECT count(DISTINCT action) FROM hub.audit_count").fetchone()
+    assert actions is not None
+    assert actions[0] > 400
     since = format_time(reads.ago(days=92))
     far = {"since": since, "until": format_time(reads.ago(days=60))}
     calls: dict[str, dict[str, str]] = {
         "page": {},
+        "page of 200": {"limit": "200"},
         "page far back": far,
         "page of an action": {"action": "area_d.kind_d", "limit": "200"},
         "page of a group": {"action": "area_d", "limit": "200"},
         "page of a group of many actions": {"action": "many", "limit": "200"},
+        "page of many actions from the middle on": {
+            "action": "many",
+            "limit": "200",
+            "before": encode_before(oldest + ROWS // 2),
+        },
         "page of many actions far back": {**far, "action": "many", "limit": "200"},
         "page of a group far back": {**far, "action": "area_d", "limit": "200"},
         "page of an action at the far end": {"action": "hook.denied"},

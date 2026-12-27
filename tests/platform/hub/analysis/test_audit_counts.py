@@ -6,6 +6,7 @@ of audit rows (`hub.prune_audit_reads`)."""
 from __future__ import annotations
 
 import random
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -35,6 +36,7 @@ _DERIVED = (
     " GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6"
 )
 _KEPT = "SELECT wg_id, org_id, minutes, start, action, result, rows FROM hub.audit_count ORDER BY 1, 2, 3, 4, 5, 6"
+_PREFIXED = "SELECT wg_id, org_id, prefix, minutes, start, rows FROM hub.audit_prefix_count ORDER BY 1, 2, 3, 4, 5"
 _WHERE = (
     f" FROM hub.audit WHERE org_id = %(org)s AND wg_id = %(wg)s AND {HIDDEN} AND at >= %(since)s AND at < %(until)s"
     " AND (%(action)s::text IS NULL OR action = %(action)s OR left(action, length(%(action)s) + 1) = %(action)s || '.')"
@@ -52,6 +54,16 @@ def reads(world: World, fleet: Fleet) -> Reads:
 def _rows(reads: Reads, query: str, params: Any = None) -> list[tuple[Any, ...]]:
     with reads.hub.pool.connection() as connection:
         return list(connection.execute(query, params).fetchall())
+
+
+def _by_prefix(reads: Reads) -> list[tuple[Any, ...]]:
+    """The counts per prefix as the counts per action give them."""
+    found: Counter[tuple[Any, ...]] = Counter()
+    for wg, org, minutes, start, action, _, rows in _rows(reads, _KEPT):
+        parts = action.split(".")
+        for prefix in ("", *(".".join(parts[: n + 1]) + "." for n in range(len(parts)))):
+            found[(wg, org, prefix, minutes, start)] += rows
+    return [(*key, rows) for key, rows in sorted(found.items())]
 
 
 def _day(reads: Reads) -> datetime:
@@ -130,6 +142,7 @@ def test_the_reads_equal_the_audit_before_between_and_after_the_steps(reads: Rea
     _assert_equal(reads)  # a part counted
     assert counts.run_fold(reads.hub.app.state.hub) > 0
     assert _rows(reads, _KEPT) == _rows(reads, _DERIVED) != []
+    assert _rows(reads, _PREFIXED) == _by_prefix(reads)
     assert _rows(reads, _CURSOR) == _rows(reads, "SELECT max(seq) FROM hub.audit")
     _assert_equal(reads)
     assert counts.run_fold(reads.hub.app.state.hub) == 0
@@ -216,6 +229,7 @@ def test_the_removal_of_audit_rows_leaves_the_counts_equal(reads: Reads, migrate
     _assert_equal(reads)
     counts.run_fold(reads.hub.app.state.hub)
     assert _rows(reads, _KEPT) == _rows(reads, _DERIVED)
+    assert _rows(reads, _PREFIXED) == _by_prefix(reads)
     _assert_equal(reads)
 
 
@@ -224,16 +238,28 @@ def test_the_migration_counts_the_rows_already_stored(reads: Reads, migrated_db:
     _scene(reads)
     counts.run_fold(reads.hub.app.state.hub)
     every = "SELECT * FROM hub.audit_count ORDER BY 1, 2, 3, 4, 5, 6"
-    kept, cursor = _rows(reads, every), _rows(reads, _CURSOR)
+    prefixes = "SELECT * FROM hub.audit_prefix_count ORDER BY 1, 2, 3, 4, 5"
+    kept, prefixed, cursor = _rows(reads, every), _rows(reads, prefixes), _rows(reads, _CURSOR)
     text = default_directory().joinpath("20261226113000_audit_counts.sql").read_text(encoding="utf-8")
     fills = [part.split(";", 1)[0] for part in text.split("\nINSERT INTO ")[1:]]
-    assert len(fills) == 2
+    assert len(fills) == 3
     with migrated_db.admin() as admin:
-        admin.execute("TRUNCATE hub.audit_count, hub.audit_count_cursor")
+        admin.execute("TRUNCATE hub.audit_count, hub.audit_prefix_count, hub.audit_count_cursor")
         for fill in fills:
             admin.execute(f"INSERT INTO {fill}")
     assert _rows(reads, _CURSOR) == cursor
     assert _rows(reads, every) == kept != []
+    assert _rows(reads, prefixes) == prefixed != []
+
+
+def test_a_step_commits_without_waiting_for_the_disk_and_only_itself(reads: Reads) -> None:
+    """The step's transaction has `synchronous_commit` off; the connection has it on again after the step."""
+    reads.audit("hook.denied", reads.ago(hours=2))
+    with reads.hub.pool.connection() as connection:
+        with connection.transaction():
+            assert counts.fold(connection) > 0
+            assert connection.execute("SHOW synchronous_commit").fetchone() == ("off",)
+        assert connection.execute("SHOW synchronous_commit").fetchone() == ("on",)
 
 
 def test_a_fold_gives_way_to_a_fold_that_holds_the_lock(reads: Reads, migrated_db: HubDatabase) -> None:

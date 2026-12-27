@@ -38,6 +38,7 @@ def test_no_other_hub_table_carries_storage_parameters(store: Store) -> None:
     assert [row[0] for row in rows] == [
         "audit",
         "audit_count",
+        "audit_prefix_count",
         "context_chunk",
         "event",
         "operation_count",

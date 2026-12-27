@@ -2765,15 +2765,21 @@ may only read and insert; 08-monitoring.md section 4.1).
     `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.
     The partial index `audit_wg_action` (`wg_id`, `action`, `seq` DESC) WHERE `wg_id` is set, which also carries `at` and `org_id`, holds the rows of a workgroup by action (V54, built concurrently, migration `20261226113001_audit_wg_action`).
     The partial indexes `audit_task` (`task_id`, `seq` DESC) and `audit_session` (`session_id`, `seq` DESC) also carry `action`, `result`, `at`, `wg_id`, `org_id` and the other scope's ID (V54, migration `20261226174500_audit_scope_indexes`), so the counts of a task or session read no row of the table.
-    A vacuum runs every 10000 inserted rows (migration `20261226113000_audit_counts`), because only a vacuumed page is read from an index alone.
+    A vacuum runs every 10000 inserted rows (migration `20261214231626_insert_vacuum_routing_tables`), because only a vacuumed page is read from an index alone.
 - Table: `audit_count` (V54, #2865, hub migration `20261226113000_audit_counts`)
   - Columns: (`wg_id`,`org_id`,`minutes`,`start`,`action`,`result`) PK, `minutes` smallint CHECK in (10,1440), `start` (the ten minutes or the UTC day), `rows` bigint, `first_seq` and `last_seq` bigint: how many audit rows of the workgroup lie there and between which `seq`.
     The PK carries `rows`, `first_seq` and `last_seq`, so a period is read from it alone; a vacuum runs every 10000 changed or inserted rows.
   - Rows no list shows (the spread row of a move) and rows without a workgroup or an organization are not counted.
     An audit row may name a workgroup of another organization, so a reader names both, as the lists do.
-  - Written only by `hub.audit_count_fold(rows)` (owner's rights, an advisory lock), which the job `audit.counts` calls every 10 s in steps of at most 1000 rows, and by `hub.prune_audit_reads`, which takes the rows it removes out of the counts.
+  - Written only by `hub.audit_count_fold(rows)` (owner's rights, an advisory lock), which the job `audit.counts` calls every 10 s in steps of at most 500 rows, and by `hub.prune_audit_reads`, which takes the rows it removes out of the counts.
+    A step commits without waiting for the disk (`synchronous_commit` off for its transaction only): a crash forgets it as a whole, and it is done again.
   - Writer gets `SELECT` only; derived from `audit`, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and a restored hub counts again.
-  - Notes: `GET /v1/device/workgroups/{wg}/audit` counts a period from it and learns which actions occur in the period and where, so a page reads no row outside of it (`agent_hub.audit.counts`).
+  - Notes: `GET /v1/device/workgroups/{wg}/audit` counts a period from it, and a page of an action or a group learns from it which actions occur in the ten minutes and days that hold the page (`agent_hub.audit.counts`).
+- Table: `audit_prefix_count` (V54, #2865, hub migration `20261226113000_audit_counts`)
+  - Columns: (`wg_id`,`org_id`,`prefix`,`minutes`,`start`) PK, which carries `rows`, `first_seq` and `last_seq` bigint: the numbers of `audit_count` for each filter a page can have.
+    `prefix` is '' for every row or an action or its beginning up to a dot, with the dot: `read.` counts the action `read` and its group.
+  - Written with `audit_count` by the same two functions, in the same transaction; vacuum, grants, export and restore as there.
+  - Notes: a page reads the rows of its one prefix first and learns from which `seq` to which it has to read, however many actions the workgroup has.
 - Table: `audit_count_cursor` (V54, #2865, hub migration `20261226113000_audit_counts`)
   - Columns: `id` smallint PK (= 1), `seq` bigint: the last audit row counted; a reader takes the rows after it from `audit` itself.
   - One row, seeded by the migration, class `cursor` (§2.10); writer gets `SELECT` only; not exported, a restored hub starts at 0.
@@ -3034,7 +3040,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
   - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)
-  - Tables (V54): `audit_count` (counted by the job `audit.counts` from `audit`)
+  - Tables (V54): `audit_count` and `audit_prefix_count` (counted by the job `audit.counts` from `audit`)
   - Tables (ADR-2880): `token_usage_person_day`, `token_usage_access_day`, `subscription_usage_org_day`, `subscription_usage_person_day` (the sums of `token_usage` and `subscription_usage` per day), `token_usage_late`, `subscription_usage_late` (differences on their way into them; the job `subscriptions.sum_usage_days` moves both)
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)

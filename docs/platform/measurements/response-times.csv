@@ -601,7 +601,7 @@ POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
 POST /v1/device/work-start,54.1,2026-12-26T12:14:51.870Z,
 
-GET /v1/device/workgroups/{wg}/audit,15.9,2026-12-26T14:36:40.566Z,
+GET /v1/device/workgroups/{wg}/audit,12.6,2026-12-27T03:16:00.887Z,
 
 GET /v1/device/workgroups/{wg}/metrics,5.7,2026-12-26T10:17:00.011Z,
 

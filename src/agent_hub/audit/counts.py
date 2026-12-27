@@ -7,6 +7,9 @@ workgroup of another organization or none (`agent_hub.audit.placement`), so ever
 The job `audit.counts` (`fold`) takes the rows in the order of `seq`, and `hub.audit_count_cursor` names the last
 row it took: the chain is written in that order under the audit lock, so no row at or below the cursor appears later.
 The rows no list shows (`query.HIDDEN`) and those without a workgroup or an organization are left out.
+A step commits without waiting for the disk (`synchronous_commit` off for its transaction only, as a step of
+`agent_hub.reports.projection`): the counts and the cursor change in that one transaction, so a crash of the database
+before the next flush of the write-ahead log forgets the step as a whole, and the job counts the same rows again.
 
 - `grouped` counts a period: whole days and ten minutes from the counts, the rows behind the cursor and the parts of ten
   minutes at both ends from the audit itself. It reads the cursor first and gives it to the counting statement as a
@@ -15,11 +18,12 @@ The rows no list shows (`query.HIDDEN`) and those without a workgroup or an orga
   `agent_hub.prflow.view.read`): a plan kept for all values knows neither the bound nor the period and read every
   row of the period, 83 to 110 ms instead of 4 to 5 ms at 500,000 rows.
 - `scoped` counts the rows of a task or a session from the index of that scope alone.
-- `page` reads one page. The counts name the actions that occur in the period and between which `seq` their rows lie, so
-  a rare or absent action, or a period far back, reads no row outside of it. A page of an action or a group finds its
-  newest rows over all of its actions in an index first (`audit_wg_action`, or that of the task or session) and then
-  reads only those from the table. The counts also tell from which `seq` on the period holds a page of matching rows,
-  so a group of many actions looks at no older row in any of them (`_REACH`).
+- `page` reads one page. `hub.audit_prefix_count` holds the counts of each filter a page can have (`''` every row,
+  `read.` the action `read` and its group), so the few rows of one prefix tell between which `seq` the rows of the
+  period lie and from which `seq` on it holds a page of them (`_PARTS`), however many actions the workgroup has. A rare
+  or absent action, or a period far back, reads no row outside of it. `hub.audit_count` then names the actions in just
+  those ten minutes and days, and a page of an action or a group finds its newest rows in an index first
+  (`audit_wg_action`, or that of the task or session) and reads only those from the table.
 
 All answer exactly what the audit holds in the same snapshot."""
 
@@ -35,10 +39,10 @@ from agent_hub.audit.query import COLUMNS, HIDDEN, SEQ_MAX
 Connection = psycopg.Connection[Any]
 FOLD_SECONDS = 10.0
 """The interval of the job `audit.counts` (`run_fold`)."""
-FOLD_ROWS = 1_000
-"""At most this many audit rows go into the counts per statement (`hub.audit_count_fold`): the commit of a step of 5,000
-wrote so much at once that it took 151 ms on a busy disk (ADR-1191)."""
-FOLD_STEPS = 1_000
+FOLD_ROWS = 500
+"""At most this many audit rows go into the counts per statement (`hub.audit_count_fold`): with over 400 actions a
+step of 1,000 took up to 183 ms on a busy disk (ADR-1191)."""
+FOLD_STEPS = 2_000
 """At most this many statements per pass of the job, each its own transaction: a million rows, so a restored hub, whose
 counts start empty, catches up within a few passes."""
 _ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
@@ -50,13 +54,36 @@ _ACTION = "(action = %(action)s OR left(action, length(%(action)s) + 1) = %(acti
 """The action or its dotted group, as every audit list filters it (`agent_hub.audit.query.list_audit`)."""
 _FOLDED = "(SELECT seq FROM hub.audit_count_cursor WHERE id = 1)"
 _PART = "unnest(%(names)s::text[], %(lows)s::bigint[], %(highs)s::bigint[]) AS part (name, low, high)"
+_COUNT = "minutes, start, rows, first_seq, last_seq"
 _REACH = (
-    "(SELECT max(first_seq) FROM (SELECT first_seq, sum(rows) OVER (ORDER BY first_seq DESC) AS total FROM kept"
+    "(SELECT max(first_seq) FROM (SELECT first_seq, sum(rows) OVER (ORDER BY first_seq DESC) AS total FROM {counts}"
     " WHERE start >= %(since)s AND start + make_interval(mins => minutes) <= %(until)s"
     " AND last_seq < %(before)s::bigint) AS newest WHERE total >= %(limit)s)"
 )
 """The largest `seq` at or after which the counts lying wholly in the period and below `before` hold a page of rows;
 NULL when they hold less."""
+_PARTS = f"""WITH kept AS MATERIALIZED ({{kept}}),
+ days AS MATERIALIZED (SELECT {_COUNT}, minutes = 1440
+   AND (last_seq >= %(before)s::bigint OR first_seq = reach) AS split
+   FROM kept CROSS JOIN (SELECT {_REACH.format(counts="kept")} AS reach) AS bound
+   WHERE first_seq < %(before)s::bigint AND coalesce(last_seq >= reach, true)),
+ fine AS MATERIALIZED (SELECT {_COUNT} FROM days WHERE NOT coalesce(split, false)
+   UNION ALL SELECT ten.minutes, ten.start, ten.rows, ten.first_seq, ten.last_seq
+   FROM days CROSS JOIN LATERAL (SELECT {_COUNT} FROM hub.audit_prefix_count
+     WHERE wg_id = %(wg)s AND org_id = %(org)s AND prefix = %(prefix)s AND minutes = 10 AND start >= days.start
+     AND start < days.start + interval '1 day' AND first_seq < %(before)s::bigint OFFSET 0) AS ten WHERE days.split),
+ parts AS MATERIALIZED (SELECT minutes, start, first_seq, last_seq, reach
+   FROM fine CROSS JOIN (SELECT {_REACH.format(counts="fine")} AS reach) AS bound
+   WHERE coalesce(last_seq >= reach, true))
+"""
+"""The ten minutes and days that hold the page: the newest ones of the period below `before` with `limit` rows together.
+The day in which the page ends and the one `before` lies in are read as their ten minutes, so what is left holds hardly
+more rows than the page."""
+_NAMED = f"""SELECT one.action AS name, greatest(min(one.first_seq), max(parts.reach)) AS low, max(one.last_seq) AS high
+ FROM parts CROSS JOIN LATERAL (SELECT action, first_seq, last_seq FROM hub.audit_count
+   WHERE wg_id = %(wg)s AND org_id = %(org)s AND minutes = parts.minutes AND start = parts.start
+   AND action >= %(action)s AND action < %(action)s || '/' AND {_ACTION} OFFSET 0) AS one GROUP BY 1"""
+"""The actions of the filter in these parts: `/` follows `.` in the order of the column (collation "C")."""
 _PAGE = ", ".join(f"page.{name.strip()}" for name in COLUMNS.split(","))
 
 
@@ -77,10 +104,10 @@ def _days(low: datetime, high: datetime) -> dict[str, datetime]:
     return {"low": low, "high": high, "day_from": day_from, "day_to": day_to}
 
 
-def _kept(columns: str, only: str) -> str:
+def _kept(columns: str, only: str, table: str = "hub.audit_count") -> str:
     """The counts of `[low, high)`: ten minutes before and after the whole days, and the days."""
     arm = (
-        f"SELECT {columns} FROM hub.audit_count WHERE wg_id = %(wg)s AND org_id = %(org)s{only}"
+        f"SELECT {columns} FROM {table} WHERE wg_id = %(wg)s AND org_id = %(org)s{only}"
         " AND minutes = {minutes} AND start >= %({low})s AND start < %({high})s"
     )
     return " UNION ALL ".join(
@@ -109,7 +136,7 @@ def grouped(
         raw.format(part="at >= %(since)s AND at < %(low)s"),
         raw.format(part="at >= %(high)s AND at < %(until)s"),
         raw.format(part=f"seq > %(behind)s::bigint AND seq > {_FOLDED} AND at >= %(low)s AND at < %(high)s"),
-        _kept("action, result, rows", only),
+        _kept('action COLLATE "default", result, rows', only),
     )
     return connection.execute(
         "SELECT action, result, sum(rows)::bigint FROM ("
@@ -159,15 +186,14 @@ def _newest(window: str, scope: str) -> str:
     session, in all. Only an index is read: just `task.rank`, whose spread rows no list shows, is looked up in
     the table."""
     where = f"org_id = %(org)s AND wg_id = %(wg)s{window}{scope} AND seq <= %(folded)s::bigint"
-    ranges = "AND seq >= part.low AND seq <= part.high ORDER BY seq DESC LIMIT %(limit)s"
+    ranges = "AND seq >= part.low AND seq <= part.high ORDER BY seq DESC"
     arms = []
     for named, only in (("<> 'task.rank'", ""), ("= 'task.rank'", f" AND {HIDDEN}")):
         if scope:
-            inner = f"SELECT seq FROM hub.audit WHERE {where} AND action = ANY(%(names)s::text[])"
-            inner += f" AND action {named}{only}"
-            arms.append(f"SELECT seq FROM ({inner} ORDER BY seq DESC OFFSET 0) AS one LIMIT %(limit)s")
+            inner = f"SELECT seq FROM hub.audit WHERE {where} AND {_ACTION} AND action {named}{only} {ranges} OFFSET 0"
+            arms.append(f"SELECT one.seq FROM {_PART} CROSS JOIN LATERAL ({inner}) AS one LIMIT %(limit)s")
         else:
-            inner = f"SELECT seq FROM hub.audit WHERE {where} AND action = part.name{only} {ranges}"
+            inner = f"SELECT seq FROM hub.audit WHERE {where} AND action = part.name{only} {ranges} LIMIT %(limit)s"
             arms.append(f"SELECT one.seq FROM {_PART} CROSS JOIN LATERAL ({inner}) AS one WHERE part.name {named}")
     return " UNION ALL ".join(f"({arm})" for arm in arms)
 
@@ -189,20 +215,25 @@ def page(
     action or its group, the task and the session when given.
 
     The first statement reads the cursor and where the rows lie (one range, or one per action of the filter), the second
-    the rows: up to that cursor inside the ranges, behind it directly. A fold between both changes nothing."""
+    the rows: up to that cursor inside the ranges, behind it directly. A fold between both changes nothing. The first
+    one is never prepared, as in `grouped`."""
     params: dict[str, Any] = {"org": org, "wg": wg, "action": action, "limit": limit, "since": since, "until": until}
-    params["before"] = SEQ_MAX if before is None else before
+    params["before"] = SEQ_MAX + 1 if before is None else before
+    params["prefix"] = "" if action is None else f"{action}."
     only = "" if action is None else f" AND {_ACTION}"
-    key = "NULL::text" if action is None else "action"
-    kept = _kept("action, minutes, start, rows, first_seq, last_seq", only)
-    # the counts know no task or session, so only the page of a whole workgroup knows how far it reaches
-    reach = _REACH if action is not None and task is None and session is None else "NULL"
+    kept = _kept(_COUNT, " AND prefix = %(prefix)s", "hub.audit_prefix_count")
+    whole = "SELECT NULL::text AS name, {low} AS low, max(last_seq) AS high FROM {counts}"
+    if task is not None or session is not None:
+        # the counts know no task or session, so they tell only where the period lies, not how far the page reaches
+        parts, ranged = f"WITH kept AS ({kept})", whole.format(low="min(first_seq)", counts="kept")
+    else:
+        parts = _PARTS.format(kept=kept)
+        ranged = _NAMED if action else whole.format(low="greatest(min(first_seq), max(reach))", counts="parts")
     ranges = connection.execute(
-        f"WITH kept AS MATERIALIZED ({kept}) SELECT folded.seq, found.name, found.low, found.high"
-        " FROM hub.audit_count_cursor AS folded LEFT JOIN"
-        f" (SELECT {key} AS name, greatest(min(first_seq), {reach}) AS low, max(last_seq) AS high FROM kept GROUP BY 1)"
-        " AS found ON found.low <= found.high WHERE folded.id = 1",
+        f"{parts} SELECT folded.seq, found.name, found.low, found.high FROM hub.audit_count_cursor AS folded"
+        f" LEFT JOIN ({ranged}) AS found ON found.low <= found.high WHERE folded.id = 1",
         {**params, **_days(_floor(since, _SMALL), _ceil(until, _SMALL))},
+        prepare=False,
     ).fetchall()
     occurring = [item for item in ranges if item[2] is not None]
     params.update(
@@ -236,11 +267,17 @@ def page(
     ).fetchall()
 
 
+_FOLD = (
+    "SELECT hub.audit_count_fold(%s) FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
+)
+"""One step, and in the same statement `synchronous_commit` off for its transaction only (module docstring)."""
+
+
 def fold(connection: Connection, rows: int = FOLD_ROWS) -> int:
     """One step of at most `rows` audit rows into the counts (`hub.audit_count_fold`) in its own transaction; the number
     of rows it took, -1 when another fold held the lock."""
     with connection.transaction():
-        row = connection.execute("SELECT hub.audit_count_fold(%s)", (rows,)).fetchone()
+        row = connection.execute(_FOLD, (rows,)).fetchone()
     # a function call always answers one row
     assert row is not None
     return int(row[0])
