@@ -236,7 +236,12 @@ _PULLS = (
     " ARRAY(SELECT c.name FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
     " AND c.kind = 'status'),"
     " ARRAY(SELECT DISTINCT c.workflow FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
-    " AND c.kind = 'check_run' AND c.conclusion IS DISTINCT FROM 'skipped'),"
+    " AND c.kind = 'check_run' AND c.conclusion IS DISTINCT FROM 'skipped'"
+    # a run without a name counts only until the mirror tells its workflow by its check suite, or that it has none
+    " AND (c.workflow <> '' OR NOT EXISTS (SELECT 1 FROM hub.gh_check_run g WHERE g.id = c.github_id"
+    " AND g.owner = split_part(r.full_name, '/', 1) AND (g.app_slug <> 'github-actions' OR EXISTS (SELECT 1"
+    " FROM hub.gh_workflow_run w WHERE w.repository_id = g.repository_id AND w.check_suite_id = g.suite_id"
+    " AND w.owner = g.owner AND w.workflow_file IS NOT NULL))))),"
     " ARRAY(SELECT DISTINCT w.workflow_file FROM hub.gh_workflow_run w WHERE w.repository_id = r.github_id"
     " AND w.head_sha = p.head_sha AND w.owner = split_part(r.full_name, '/', 1)"
     " AND w.workflow_file IS NOT NULL AND w.conclusion IS DISTINCT FROM 'skipped')"
@@ -911,15 +916,15 @@ class Delivered:
 
     statuses: Sequence[str] = ()
     workflows: Sequence[str] = ()
-    """The workflows of the check runs that were not skipped (`hub.core_check`), `''` for a run whose workflow only the
-    reader names (`agent_hub.pulls.handoff._suite_workflow`)."""
+    """The workflows of the check runs that were not skipped (`hub.core_check`), `''` for a run whose workflow neither
+    the reader named yet (`agent_hub.pulls.handoff._suite_workflow`) nor the mirror, by the run's check suite."""
     files: Sequence[str] = ()
     """The files of the workflow runs that were not skipped (`hub.gh_workflow_run`, empty while the mirror is off)."""
 
     def light_missing(self, repo: str) -> bool:
         """A light workflow of `repo` has no run, by its name or its file; not claimed where the hub knows none, or
-        while a run without a name lies on the head and the mirror names no run."""
-        if "" in self.workflows and not self.files:
+        while a run of an unknown workflow lies on the head."""
+        if "" in self.workflows:
             return False
         files = {file.rpartition("/")[2] for file in self.files}
         pairs = zip(light.workflows_of(repo), light.runs_of(repo), strict=True)

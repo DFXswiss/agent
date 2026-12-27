@@ -580,11 +580,12 @@ FILES = [f".github/workflows/{name}.yml" for name in BOTH]
         ("DFXswiss/agent", {"workflows": BOTH}, None, {"fork": False}, False),
         ("DFXswiss/agent", {"workflows": BOTH[:1]}, None, {"fork": False}, True),
         ("DFXswiss/agent", {"statuses": BOTH}, None, {"fork": False}, True),
-        ("DFXswiss/agent", {"workflows": [""], "files": FILES}, None, {"fork": False}, False),
-        ("DFXswiss/agent", {"workflows": ["", BOTH[0]], "files": FILES[1:]}, None, {"fork": False}, False),
-        ("DFXswiss/agent", {"workflows": [""], "files": [".github/workflows/other.yml"]}, None, {"fork": False}, True),
-        # a run whose workflow nobody named yet: not known
+        ("DFXswiss/agent", {"files": FILES}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": BOTH[:1], "files": FILES[1:]}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"files": [".github/workflows/other.yml"]}, None, {"fork": False}, True),
+        # a run whose workflow nobody named yet: not known, whatever other run the mirror names
         ("DFXswiss/agent", {"workflows": [""]}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": [""], "files": [".github/workflows/other.yml"]}, None, {"fork": False}, False),
         ("DFXswiss/agent", {}, {"light_missing": False, "light_unread": True}, None, True),
         ("DFXswiss/agent", {"workflows": BOTH}, {"light_missing": True, "light_unread": True}, None, False),
         (REPO, {}, None, {"fork": False}, False),
@@ -607,7 +608,8 @@ def test_the_light_checks_are_absent_only_where_the_hub_knows_it(
 
 def test_a_late_light_check_is_found_while_the_reader_is_throttled(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """The facts grow old while the reader is throttled. A delivered status does not hide the late start; a delivered
-    run ends it although its workflow has no name yet, and the mirror's file of the run tells which one it is."""
+    run ends it while its workflow has no name, and the mirror's workflow run of its check suite tells which one it is,
+    also when the two arrive out of order."""
     monkeypatch.setattr(light, "LIGHT", {REPO: ("platform-static.yml",)})
     monkeypatch.setattr(light, "RUNS", {REPO: ("platform-static",)})
     now = _now(ops)
@@ -625,36 +627,59 @@ def test_a_late_light_check_is_found_while_the_reader_is_throttled(ops: Ops, mon
     )
     target = handoff.Repo(UUID(str(repo)), UUID(str(ops.desk.org)), None, frozenset())
 
-    def deliver(kind: str, name: str) -> None:
-        check = handoff.Check(kind, HEAD, name, "queued", None, 1, None, None, now, 5 if kind == "check_run" else None)
+    owner = REPO.split("/")[0]
+
+    def deliver(name: str, run: int | None = None, app: str = "github-actions") -> None:
+        """A status, or the check run `run` of the check suite of the same number, which the mirror takes as well."""
+        kind = "status" if run is None else "check_run"
+        check = handoff.Check(kind, HEAD, name, "queued", None, run or 1, None, None, now, run)
         with transaction(ops.hub.pool) as connection:
             assert handoff.write_check(connection, target, check, now)
+        if run is not None:
+            ops.desk.execute(
+                "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_slug, status,"
+                " fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, %s, %s, %s, 'queued',"
+                " sha256('f'), 1, now(), now(), 'delivery', %s)",
+                run,
+                HEAD,
+                name,
+                run,
+                app,
+                owner,
+            )
 
-    def mirrored(run: int, file: str) -> None:
+    def mirrored(suite: int, file: str) -> None:
         ops.desk.execute(
             "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
-            " status, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, 1, %s, 5,"
+            " status, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, 1, %s, %s,"
             " 'queued', '{}', sha256('f'), 1, now(), now(), 'delivery', %s)",
-            run,
+            suite,
             HEAD,
             f".github/workflows/{file}",
-            REPO.split("/")[0],
+            suite,
+            owner,
         )
 
-    deliver("status", "agent/hub")
     after = now + machine.LATE_AFTER + timedelta(minutes=1)
-    _sweep(ops, after)
-    assert _state(ops, task).late == "light_missing"
-    deliver("check_run", "static")
+
+    def late(minutes: int) -> str | None:
+        _sweep(ops, after + timedelta(minutes=minutes))
+        found: str | None = _state(ops, task).late
+        return found
+
+    deliver("agent/hub")
+    assert late(0) == "light_missing"
+    deliver("cancel", 5)
     assert ops.desk.rows("SELECT workflow FROM hub.core_check WHERE kind = 'check_run'") == [("",)]
-    _sweep(ops, after + timedelta(minutes=1))
-    assert _state(ops, task).late is None
-    mirrored(1, "other.yml")  # the run was another workflow's
-    _sweep(ops, after + timedelta(minutes=2))
-    assert _state(ops, task).late == "light_missing"
-    mirrored(2, "platform-static.yml")
-    _sweep(ops, after + timedelta(minutes=3))
-    assert _state(ops, task).late is None
+    assert late(1) is None
+    mirrored(5, "other.yml")  # the run was another workflow's
+    assert late(2) == "light_missing"
+    deliver("scan", 6, app="another-app")  # has no workflow, so it hides nothing
+    assert late(3) == "light_missing"
+    deliver("static", 7)  # its workflow run comes later: not known, although the mirror names the other run
+    assert late(4) is None
+    mirrored(7, "platform-static.yml")
+    assert late(5) is None
 
 
 def test_a_review_1_newer_than_a_person_s_hold_ends_it_for_a_late_start() -> None:
