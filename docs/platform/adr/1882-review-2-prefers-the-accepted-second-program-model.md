@@ -766,6 +766,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
 7. **The waiting logins.**
    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the tile "Needs a decision" and the count of `GET /v1/health/subscriptions` name the waiting records of both programs by one rule, those of the second one while `multi_agent` is on.
    So "Waiting for your login or check" on "My subscriptions" lists them with their login.
+   Amended 2026-12-26: that list is the page `/subscriptions/orgs` of its own, which "My subscriptions" links ([ADR-796](796-calm-pages.md) section 13).
 8. **The place to end a login.**
    `DELETE /v1/subscriptions/{id}` answers the kind of the removed record, so `subscriptions remove` names the page of the right provider, also while `multi_agent` is off.
    When neither the hub nor the list names the kind, the command names no page.
@@ -837,7 +838,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
 3. **The agent tool.**
    `subscriptions list` and `subscriptions org` name `provider` per entry and `providers`, the count per provider of exactly the entries listed beside it.
    The counts of `summary` are those of the page's categories, which hold more than one of these lists; the answer says so in `summary_counts`, and a line names its count per provider when it has several.
-4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands at the head of its group, as before.
+4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands in its line of the overview ([ADR-796](796-calm-pages.md) section 13).
    So do the rows of "Who used how much" per subscription and of the counted subscriptions of the AI value overview.
 
 ### Not built

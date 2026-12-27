@@ -53,12 +53,14 @@ def test_the_double_names_and_reads_the_folder_of_a_list(
     }
     lists = {f"list{index}": "refs/heads/main:docs/list.csv" for index in range(4)}
     page = ask(gh, reconcile_query(0, 4), first=True, guard=False, guardPath="", **lists, **asked)
-    assert [page[f"entries{index}"] for index in (1, 2, 3)] == [None, None, None]
+    assert [page[f"entries{index}"] for index in (2, 3)] == [None, None]
     tree, blob = page["entries0"]["oid"], page["list0"]["oid"]
+    assert page["entries1"] == {"oid": blob}  # GitHub names any object, also a file
     found = ask(gh, lists_query(2), list0=blob, entries0=tree, list1=blob, entries1="f" * 40)
     file = {"name": "a.csv", "object": {"isTruncated": False, "text": "1\n"}}
     assert found["entries0"] == {"entries": [file, {"name": "more", "object": {}}]}
     assert found["entries1"] is None
+    assert ask(gh, lists_query(1, [0]), list0=blob, entries0=blob)["entries0"] == {}
 
 
 def test_a_binary_file_has_no_text(start_github: Callable[..., Any], seed: Callable[[], Any]) -> None:

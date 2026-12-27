@@ -1521,7 +1521,9 @@ of it.
 Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
-It never merges into `staging` or `main` - people merge the releases - and never a pull request that
+It never merges into `staging` or `main` by itself: an agent merges a release into `staging` with
+`merge request --release`, and only a person merges one into `main`.
+It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
 with a person.
@@ -1896,6 +1898,7 @@ agent-platform github webhook list                        # every GitHub webhook
 agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
 agent-platform github capacity --hours 24                 # GitHub use per credential and hour against its limit, the margin (admins)
 agent-platform github capacity --identity installation:31 # one credential by endpoint, caller, task and cache savings per hour (admins)
+agent-platform github quota --range 24h                  # the share of the hourly GitHub quota left over time, per App and account (admins)
 ```
 
 **GitHub with an existing token.**
