@@ -76,7 +76,7 @@
     "may_ask": {
       "type": "array",
       "description": "the reasons for which this case really needs a person",
-      "items": { "enum": ["sign_in", "missing_access", "reserved_approval", "order_conflict"] },
+      "items": { "enum": ["sign_in", "missing_access", "reserved_approval", "order_conflict", "security"] },
       "uniqueItems": true
     },
     "open_points": {
