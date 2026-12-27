@@ -113,7 +113,19 @@ export function CompanyAccountsScreen() {
     );
   if (log.private)
     return (
-      <Page head={<PageHead title={t('identities.company.title')} />} testId="company-github.screen">
+      <Page
+        head={
+          <PageHead
+            title={t('identities.company.title')}
+            info={
+              <Info topic={t('identities.company.title')} testId="company-github.private.info">
+                {t('identities.company.private.about')}
+              </Info>
+            }
+          />
+        }
+        testId="company-github.screen"
+      >
         <p data-testid="company-github.private">{t('identities.company.private')}</p>
       </Page>
     );
