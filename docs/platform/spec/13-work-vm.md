@@ -1685,7 +1685,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   An operation has one row per attempt since runner migration `20261226193000_test_run_taken_up`.
   After a restart the pipeline takes the operation up again ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)): a run whose VM and job still run goes on, with its time limit and its VM's life counted over the restart.
   A run whose VM or job is gone ends `error` (`restart`) with its final event and its output so far, and the next attempt of the operation runs the command again on the same exported workspace; its output begins with a note about the lost run.
-  What this needs lies sealed with the task's key in `<runner home>/run-files` as `<task>.<operation>.<kind>` (`workvm/runkeep.py`) until the operation ended.
+  What this needs lies sealed with the task's key in `<runner home>/run-files` as `<task>.<operation>.<kind>` (`workvm/runkeep.py`) until the operation ended; no kept file goes before the leftover runs are judged.
   A run of this daemon (`active`) is never taken for such a leftover.
   A `test.run` requested after the restart waits until these runs are judged, so the rule of one heavy run per task and repository counts a run that goes on.
   Each of its attempts waits 60 seconds at most and then fails `workvm_unavailable` (retryable), with the restart as its reason.
@@ -1693,9 +1693,13 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   The result of a run that ended answers its operation however often the end of the operation could not be stored; the command never runs a second time for it.
   A kept record the new process cannot read ends the run like a lost one.
   The workspace is kept with its SHA-256 and with the result files of earlier runs in it; one that is gone or no longer matches (`runner.testrun snapshot_mismatch`) is exported anew, and when that is not the requested state the tail of the result begins with a sentence that says so (`runner.testrun snapshot_anew`).
+  Where the kept digest is gone, the row of the operation's first run names it.
   The end of the output is kept every 30 seconds while the job runs, beside the polls, and when the runner stops, so a lost run whose VM cannot be asked any more ends with its last lines.
   A placed run (§12.2a) goes on as well: its record holds the ticket, and the next process follows the attempt with it.
   Its kept workspace is checked against that record as well: when it no longer matches, an attempt whose workspace still has to be sent fails retryable and the next one exports it anew, while a run that already has it goes on.
+  One that is given up after the restart has its attempt cancelled at the hub and its ticket closed.
+  The device that carries a placed run keeps its order, VM and job as `<task>.<attempt>.placed` before the job starts: when its runner restarts, the next process follows the job from there and reports its result ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md) point 9).
+  A kept attempt nobody takes up has its VM deleted (`restart`) once its job's time and the time a lost attempt is waited for are over.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
   The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).
   For a run that is not taken up again (its operation ended meanwhile) and whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).

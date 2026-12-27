@@ -19,10 +19,15 @@ files in `<runner home>/run-files` (`resultfiles.directory`), one of each kind p
   lose the result of a finished run;
 - `lost`: the same of a run a restart ended (`error`, `restart`), for the operation that starts it again.
 
+One more is named by an attempt instead of an operation, since its operation is another device's:
+
+- `placed`: the `begun` of an attempt the hub placed on this device (`agent_runner.runplace.target`), with its order and
+  its VM. It goes with the end of the run (`Folder.forget`).
+
 Every file is sealed with the task's key and named by the task, so the task's wipe removes it and no copy opens
-afterwards (`taskwipe`, `sealfile`); the hub gets none. A file goes once its operation is not `executing` any more
-(`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written or read is logged and the run goes
-on without it."""
+afterwards (`taskwipe`, `sealfile`); the hub gets none. A file of an operation goes once that is not `executing` any
+more (`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written or read is logged and the run
+goes on without it."""
 
 from __future__ import annotations
 
@@ -46,13 +51,15 @@ BEGUN = "begun"
 TAIL = "tail"
 RESULT = "result"
 LOST = "lost"
+PLACED = "placed"
 PART = ".part"
 _NAME_RE = re.compile(r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|snapshot|begun|tail|result|lost)(?:\.part)?$")
+_PLACED_RE = re.compile(r"^([0-9a-f-]{36})\.([0-9a-f-]{36})\.placed(?:\.part)?$")
 
 
-def _names(root: Path) -> list[str]:
+def _names(root: Path, wanted: re.Pattern[str] = _NAME_RE) -> list[str]:
     try:
-        return [name for name in os.listdir(root) if _NAME_RE.fullmatch(name)]
+        return [name for name in os.listdir(root) if wanted.fullmatch(name)]
     except FileNotFoundError:
         return []
 
@@ -116,8 +123,8 @@ class Folder:
         return True
 
     async def put(self, kind: str, task_id: str, operation_id: str, record: Mapping[str, Any]) -> bool:
-        """Keep a record of a run (every kind but `WORKSPACE`), in place of an earlier one of the operation; False
-        when it could not be written."""
+        """Keep a record of a run (every kind but `WORKSPACE`), in place of an earlier one of the operation (of the
+        attempt for `PLACED`); False when it could not be written."""
         try:
             await bulkio.run(
                 _write, self.path(task_id, operation_id, kind), task_id, json.dumps(dict(record)).encode("utf-8")
@@ -136,6 +143,19 @@ class Folder:
             self._failed(kind, operation_id, error)
             return None
         return found if isinstance(found, dict) else None
+
+    async def placed(self) -> list[tuple[str, str]]:
+        """The task and the attempt of every kept `PLACED` record."""
+        names = await bulkio.run(_names, self.directory, _PLACED_RE)
+        return sorted({(found.group(1), found.group(2)) for name in names if (found := _PLACED_RE.fullmatch(name))})
+
+    async def forget(self, task_id: str, placement_id: str) -> None:
+        """Remove the `PLACED` record of an attempt."""
+        name = self.path(task_id, placement_id, PLACED).name
+        try:
+            await bulkio.run(_remove, self.directory, [name, name + PART])
+        except OSError as error:
+            self._failed(PLACED, placement_id, error)
 
     async def names(self) -> list[str]:
         """The kept files by name (`sweep`)."""
