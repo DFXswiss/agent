@@ -17,12 +17,13 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from agent_runner import lifecycle
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm.capacity import vm_footprint_mib
-from agent_runner.vm.lima import LimaError
+from agent_runner.vm.lima import LimaError, drain
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import POOL_PROBE_ID, START_KEPT, CallFailed, WorkVms
@@ -358,6 +359,86 @@ def test_a_guard_cancelled_while_it_ends_the_vms_ends_them_all(world: World) -> 
 
     assert world.run(body) == ["Stopped", "Stopped"]
     assert [row["state"] for row in rows(world)] == ["stopped", "stopped"]
+
+
+def test_the_stop_of_the_daemon_never_cuts_a_guard_off_before_the_vms_end(world: World) -> None:
+    """Review 2 of #3112: the end of the daemon cancels every task that is left, also those the guard shields; with a
+    `sync` that hangs, the cancel came before `limactl stop -f` and the guest ran on without the boundary."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        await vms.request(session(), {"cpus": 4})
+        await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
+        reached = asyncio.Event()
+
+        async def hanging(argv: Any, **_named: Any) -> ShellResult:
+            assert list(argv) == ["sudo", "-n", "sync"]
+            reached.set()
+            await asyncio.Event().wait()
+            return ShellResult(0, b"", False)
+
+        vms.deps.shell_for = lambda _vm: hanging
+        world.boundary = False
+        before = asyncio.all_tasks()
+        guard = asyncio.create_task(vms.guard_pass())
+        await reached.wait()
+        await lifecycle._finish_stray_tasks(0.5, before, teardown=0.01)
+        await drain()
+        assert guard.cancelled()
+        return sorted(world.instances.values())
+
+    assert world.run(body) == ["Stopped", "Stopped"]
+    assert sum("boundary_cut_off" in line for line in world.logs) == 2
+
+
+@pytest.mark.parametrize("unread", ["pool", "live"])
+def test_a_failed_read_of_the_guard_leaves_no_vm_of_the_other_one_running(
+    world: World, monkeypatch: pytest.MonkeyPatch, unread: str
+) -> None:
+    """Review 2 of #3112: when the live rows could not be read, the entries already taken out of the pool ran on without
+    the boundary and without a record."""
+    world.settings = dataclasses.replace(world.settings, pool_size=1)
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
+        await vms.request(session(), {"cpus": 4})
+        own = [vm.lima_name for vm in await records.live(vms.deps.db)]
+        assert await vms.pool_pass() == 1
+        pooled = [entry.lima_name for entry in await records.pool(vms.deps.db)]
+
+        async def failing(*_args: Any) -> Any:
+            raise psycopg.OperationalError
+
+        world.boundary = False
+        with monkeypatch.context() as patched:
+            patched.setattr(records, unread, failing)
+            with pytest.raises(psycopg.OperationalError):
+                await vms.guard_pass()
+        assert (len(own), len(pooled)) == (1, 1)
+        unknown = pooled if unread == "pool" else own  # the next round tries again
+        return unknown, [name for name, state in world.instances.items() if state == "Running"]
+
+    unknown, running = world.run(body)
+    assert running == unknown
+
+
+def test_a_vm_whose_ending_fails_loses_its_processes_all_the_same(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store refuses the row while the guard ends the VM: its processes end anyway, and its disk stays."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        await vms.request(session(), {"cpus": 4})
+
+        async def failing(*_args: Any, **_named: Any) -> Any:
+            raise psycopg.OperationalError
+
+        world.boundary = False
+        with monkeypatch.context() as patched:
+            patched.setattr(records, "update", failing)
+            assert await vms.guard_pass() == []
+        await drain()
+        return list(world.instances.values())
+
+    assert world.run(body) == ["Stopped"]
 
 
 def test_a_failed_start_keeps_the_mark_of_a_vm_without_unsaved_files(

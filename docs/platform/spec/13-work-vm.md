@@ -960,6 +960,9 @@ refused address-independently; private ranges are in the table.
   - The log line `runner.workvm boundary_failed stopped=<n> deleted=<n>` counts both.
   - The pool entries are taken out of the pool before the live VMs are read, so a VM assigned from the pool meanwhile ends too.
   - Once begun, the ending goes on to its end also when the daemon stops meanwhile.
+  - An ending that fails, or that the daemon's stop cuts off, still hands over its `limactl stop -f`, and the daemon's end waits for that call within its time limit (log `runner.workvm boundary_cut_off instance=<name>`).
+    The slot pass then sets the row `stopped` with its disk.
+  - When the pool entries or the live VMs cannot be read, the VMs the other read named end all the same.
 - A stopped VM does not start while the boundary does not hold: the call or request is refused with the reason and the sentence that the VM is kept with its files.
   It starts again with its disk on the next call once the boundary holds (§7).
   The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files.

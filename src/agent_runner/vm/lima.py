@@ -156,6 +156,12 @@ async def blocking[T](call: Callable[..., T], /, *args: Any, **keywords: Any) ->
     return await asyncio.wrap_future(_submit(functools.partial(call, *args, **keywords)))
 
 
+def begin(call: Callable[..., object], /, *args: Any) -> None:
+    """Hand a blocking call to the same pool without waiting for it: for a caller that is being cancelled. `drain` waits
+    for it before the event loop ends; its result and its failure are not read."""
+    _submit(functools.partial(call, *args))
+
+
 async def settled[T](call: Callable[..., T], /, *args: Any, **keywords: Any) -> T:
     """`blocking` for a call under a lock: a cancelled caller leaves only once its call ended, so the lock it holds
     covers the whole call, not only the wait for it. A call that has not begun is taken back and the caller leaves at

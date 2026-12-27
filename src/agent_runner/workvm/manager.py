@@ -190,7 +190,7 @@ from agent_runner.vaultuse import ssh
 from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.vm import diskfit
 from agent_runner.vm.capacity import vm_footprint_mib
-from agent_runner.vm.lima import Instance, Lima, LimaError, blocking, settled
+from agent_runner.vm.lima import Instance, Lima, LimaError, begin, blocking, settled
 from agent_runner.vm.pool import warm_pool_fields, warm_pool_state
 from agent_runner.workvm import (
     firewall,
@@ -4918,13 +4918,13 @@ class WorkVms:
         (`_boundary_back`); a pool entry, a VM of `OWNED_SCOPES`, a new VM that never ran, and a VM of a slot this
         daemon cannot act as (`_beyond`) are deleted. The time a stopped VM is kept (`idle_pass`) does not run
         meanwhile, since no session can use it: `stopped_at` moves along. Returns the IDs of the VMs it ended. Once
-        begun, the ending goes on to its end also when the guard is cancelled (`_to_the_end`, the daemon stops): no VM
-        is left running without the boundary."""
+        begun, the ending goes on to its end also when the guard is cancelled (`_to_the_end`, the daemon stops), and
+        its tasks end last there (`TEARDOWN`): no VM is left running without the boundary."""
         if self.deps.settings.slots == 0 or await self._boundary_holds():
             return []
         stopped: list[str] = []
         removed: list[str] = []
-        await _to_the_end(self._guard_all(stopped, removed))
+        await _to_the_end(asyncio.create_task(self._guard_all(stopped, removed), name=f"{TEARDOWN}guard"))
         if stopped or removed:
             self.deps.log(f"runner.workvm boundary_failed stopped={len(stopped)} deleted={len(removed)}")
         for vm in await records.live(self.deps.db, "stopped"):
@@ -4933,19 +4933,57 @@ class WorkVms:
 
     async def _guard_all(self, stopped: list[str], removed: list[str]) -> None:
         """The ending of `guard_pass`, side by side. The pool entries are taken out before the live rows are read: an
-        assignment turns an entry into a row in one transaction, so a VM assigned meanwhile is in one of the two."""
+        assignment turns an entry into a row in one transaction, so a VM assigned meanwhile is in one of the two. When
+        one of the two reads fails, the VMs the other one named end all the same, then the failure goes on."""
         taken: list[Pooled] = []
-        for entry in await records.pool(self.deps.db):
-            await self._step("guard_pass", "pool_entry", self._take_out(entry, taken))
-        await asyncio.gather(
-            *(
-                self._step("guard_pass", f"workvm_id={vm.id}", self._guard_one(vm, stopped, removed))
-                for vm in await records.live(self.deps.db, "starting", "running", "stopping")
-            ),
-            *(self._step("guard_pass", "pool_entry", self._delete_instance(entry)) for entry in taken),
-        )
-        if taken:
-            self._wake()
+        live: list[WorkVm] = []
+        try:
+            try:
+                for entry in await records.pool(self.deps.db):
+                    await self._step("guard_pass", "pool_entry", self._take_out(entry, taken))
+            finally:
+                live += await records.live(self.deps.db, "starting", "running", "stopping")
+        finally:
+            await self._guard_ends(live, taken, stopped, removed)
+            if taken:
+                self._wake()
+
+    async def _guard_ends(
+        self, live: Sequence[WorkVm], taken: Sequence[Pooled], stopped: list[str], removed: list[str]
+    ) -> None:
+        """End these VMs side by side, each in a task of its own. The ending of one that fails or is cut off itself (the
+        daemon stops and waits no longer, `lifecycle`) hands its `limactl stop -f` over at once (`_cut_off`)."""
+        every: list[WorkVm | Pooled] = [*live, *taken]
+        left = {item.lima_name: item for item in every}
+
+        async def end(item: WorkVm | Pooled) -> None:
+            try:
+                if isinstance(item, WorkVm):
+                    ended = self._step("guard_pass", f"workvm_id={item.id}", self._guard_one(item, stopped, removed))
+                else:
+                    ended = self._step("guard_pass", "pool_entry", self._delete_instance(item))
+                if await ended:
+                    left.pop(item.lima_name)
+            finally:
+                self._cut_off(left, item.lima_name)
+
+        try:
+            await asyncio.gather(
+                *(asyncio.create_task(end(item), name=f"{TEARDOWN}{item.lima_name}") for item in every)
+            )
+        finally:
+            for name in list(left):  # cut off before its task began
+                self._cut_off(left, name)
+
+    def _cut_off(self, left: dict[str, WorkVm | Pooled], lima_name: str) -> None:
+        """The ending of a VM of `left` did not get through: end its processes without waiting for it (`lima.begin`,
+        which the end of the daemon waits for). Its disk stays, and its row is settled by the slot pass, a taken pool
+        entry's instance deleted by the sweep. Nothing is awaited here, so no cancel comes before it."""
+        item = left.pop(lima_name, None)
+        if item is None or self._beyond(item):
+            return
+        begin(self.deps.lima_for(item.slot).halt, lima_name)
+        self.deps.log(f"runner.workvm boundary_cut_off instance={lima_name}")
 
     async def _take_out(self, entry: Pooled, taken: list[Pooled]) -> None:
         """Remove the entry; only the caller whose removal took the row deletes its instance (`_drop`)."""
