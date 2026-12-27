@@ -137,15 +137,30 @@ def test_the_sentences_are_printable_and_actionable() -> None:
 
 
 @pytest.mark.parametrize(
-    ("cap", "line"),
-    [(ONE, True), (None, False), (work_cap.Cap(1, frozenset({"browser"})), False), ("unreadable", False)],
+    ("cap", "core", "line"),
+    [
+        (ONE, False, True),
+        (ONE, True, False),
+        (None, False, False),
+        (work_cap.Cap(1, frozenset({"browser"})), False, False),
+        ("unreadable", False, False),
+    ],
 )
-def test_a_session_learns_the_cap_from_its_context(world: World, cap: Any, line: bool) -> None:
+def test_a_session_learns_the_cap_from_its_context(
+    world: World, monkeypatch: pytest.MonkeyPatch, cap: Any, core: bool, line: bool
+) -> None:
     """The amender adds the line `Work VM size` while the hub caps the task VMs, also on a resume, and nothing without
-    a cap or while it is unreadable (the refusal says so then)."""
+    a cap or while it is unreadable (the refusal says so then). A guest with the change HARNESS-CORE gets no line: its
+    topic `work-vm` names the size."""
+
+    async def current_guest(_pool: Any, _vm: str | None, feature: Any) -> bool:
+        assert feature.name == "HARNESS-CORE"
+        return core
+
+    monkeypatch.setattr(amender, "current_guest", current_guest)
 
     async def body(vms: WorkVms) -> str:
-        context = SimpleNamespace()
+        context = SimpleNamespace(pool=None)
         install(context, vms)
         if cap == "unreadable":
             vms.deps.work_max_cpus = unreadable

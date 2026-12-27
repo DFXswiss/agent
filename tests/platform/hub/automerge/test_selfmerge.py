@@ -177,7 +177,13 @@ def test_a_finished_draft_is_taken_out_of_draft(checkpoints: Checkpoints, record
 
 @pytest.mark.parametrize(
     ("ended", "attempts", "again"),
-    [("failed", 1, True), ("stale", 2, True), ("failed", readying.MAX_ATTEMPTS, False), (None, 1, False)],
+    [
+        ("failed", 1, True),
+        ("stale", 2, True),
+        ("refused:unsent_timeout", 0, True),  # it never left the hub: no attempt
+        ("failed", readying.MAX_ATTEMPTS, False),
+        (None, 1, False),
+    ],
 )
 def test_a_ready_that_ended_without_the_write_is_tried_again_without_a_device(
     checkpoints: Checkpoints,

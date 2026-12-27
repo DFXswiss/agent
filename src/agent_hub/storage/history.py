@@ -189,6 +189,7 @@ DEVICE_WATCHED = (
     "placement_pause_reason",
     "placement_paused_release",
     "runner_commit",
+    "host_name",
 )
 """Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at`/`free_milli`/
 `free_binding` (a copy of the newest row of the append-only `device_load`, written with it on every heartbeat: the
@@ -764,6 +765,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "merge_freeze": (Kept(ORG, ("org_id",)),),
         # a start of heavy checks as a platform action (20261223180000_ci_start): ended once, never deleted
         "ci_start": (Kept(WG, ("id",)),),
+        # a user's start or re-run of a workflow (20261226100904_workflow_run_request): ended once, never deleted
+        "workflow_run_request": (Kept(ORG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),

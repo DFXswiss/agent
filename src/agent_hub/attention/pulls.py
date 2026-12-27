@@ -290,11 +290,6 @@ def _settled(code: str, row: Mapping[str, Any], *, alone: bool) -> str:
 _START = (datetime(9999, 12, 31, tzinfo=UTC), 0, "")
 """The place before a task's newest link: its time, key epoch and tag, the order in which a statement reads them."""
 
-_OUTSIDE_RECORD = (
-    "(SELECT c.blockers FROM hub.pull_record c WHERE c.pull_id = u.id AND c.head_sha = u.head_sha"
-    " AND c.kind = 'review' AND c.run = {run})"
-)
-
 
 def _merge_checks(which: str) -> str:
     """The state (`failure`, `pending`) of the checks of GitHub's merge commit (`f` the facts of the head) that did not
@@ -314,6 +309,7 @@ def _columns() -> dict[str, str]:
     from agent_hub.mergepolicy.engine import HEAD_BLOCKERS  # noqa: PLC0415 - as above
     from agent_hub.merging.requests import off_at  # noqa: PLC0415 - as above
     from agent_hub.pulls import review_source  # noqa: PLC0415 - as above
+    from agent_hub.records import outside  # noqa: PLC0415 - as above
 
     shown = review_source.SHOWN
     decided = "d.assessed_sha = p.head_sha AND d.source_changed_at IS NOT DISTINCT FROM p.changed_at"
@@ -365,8 +361,9 @@ def _columns() -> dict[str, str]:
         "attempt": "(SELECT coalesce(m.reason, m.state) FROM hub.auto_merge_state m WHERE m.wg_id = l.wg_id"
         " AND m.epoch = l.epoch AND m.tag = l.tag AND m.head_sha = p.head_sha)",
         "outside_head": "u.head_sha",
-        "outside_review1": _OUTSIDE_RECORD.format(run=1),
-        "outside_review2": _OUTSIDE_RECORD.format(run=2),
+        # the review of the head itself, else the one carried over to it (ADR-2930)
+        "outside_review1": outside.BLOCKERS_1.replace("p.", "u."),
+        "outside_review2": outside.BLOCKERS_2.replace("p.", "u."),
         "outside_facts": "u.facts",
         "outside_earlier": f"(SELECT {holds.OUTSIDE} FROM (SELECT u.facts, u.org_id, u.repo) p)",
         "outside_hold": "CASE WHEN u.merge_head = u.head_sha AND u.merge_base = u.facts ->> 'base_ref'"

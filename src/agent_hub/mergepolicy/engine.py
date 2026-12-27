@@ -142,14 +142,14 @@ _ROW_RECORDED = _COLUMNS + ", " + review_columns.COLUMNS + _FROM
 the switch `records_decide` is on and `finding_classes` off."""
 HEAD_BLOCKERS = (
     "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
-    " AND b.head_sha = p.head_sha AND b.kind = 'review')"
+    " AND b.head_sha = p.head_sha AND b.kind IN ('review', 'carried_review'))"
 )
-"""The merge blockers of the review records of runs 1 and 2 at exactly the head the same statement reads
-(`p.head_sha`), counted in that statement (ADR-2294 point 5 as amended by #2383): at most two rows of the unique
-partial index `pull_record_review` (`repo_id, number, head_sha, run` where `kind = 'review'`), one range by its first
-three columns. NULL while no review record of that head exists: the count is unknown, and unknown never counts as met
-(`assess._with_blockers`). It never reads the kept column `hub.core_pull.open_blockers`, which keeps the count of the
-newest record's head and is not reset when the head moves."""
+"""The merge blockers of the review records of runs 1 and 2 at exactly the head the same statement reads (`p.head_sha`),
+counted in that statement (ADR-2294 point 5 as amended by #2383): at most four rows of the index `pull_record_head` by
+its first four columns, those of the head's own reviews and of the reviews carried over to it, which have no merge
+blocker (ADR-2930). NULL while no review record of that head exists: the count is unknown, and unknown never counts as
+met (`assess._with_blockers`). It never reads the kept column `hub.core_pull.open_blockers`, which keeps the count of
+the newest record's head and is not reset when the head moves."""
 _ROW_BLOCKERS = _COLUMNS + ", " + HEAD_BLOCKERS + _FROM
 """`_ROW` with the merge blockers of the head (`HEAD_BLOCKERS`) as its last column (`OPEN_BLOCKERS`), read only while
 the switch `finding_classes` is on and `records_decide` off (ADR-2294)."""

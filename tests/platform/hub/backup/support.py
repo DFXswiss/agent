@@ -635,6 +635,13 @@ class Estate:
                 (pull_record, org, wg, core_repo, "b" * 40, self.session, self.task, now),
             ),
             (
+                # the comparison that let that review lapse at a later head (ADR-2930)
+                "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head,"
+                " record_id, reason, old_base, new_base, at)"
+                " VALUES (%s, %s, 7, %s, 2, %s, %s, 'own_change', %s, %s, %s)",
+                (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, now),
+            ),
+            (
                 "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"
                 " record_position, repo_id, number, session_id, created_at, state, state_at, done_repo_id,"
                 " done_number, done_head_sha, done_session_id)"
@@ -1143,6 +1150,15 @@ class Estate:
                 " created_at, ended_at, device_id) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'], %s,"
                 " 'refused', 'unknown_check', %s, %s, %s)",
                 (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
+            ),
+            (
+                # an unsettled re-run of a workflow, every column filled (migration 20261226100904_workflow_run_request)
+                "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, number, head_sha,"
+                " heavy, run_id, run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, reason,"
+                " created_at, claimed_at, ended_at, lead_agent, lead_name) VALUES (%s, %s, 'dfxswiss/agent', 'rerun',"
+                " 'platform-web.yml', 'develop', 7, %s, true, 5, 1, true, %s, %s, 'rerun-0001', 'unsettled',"
+                " 'no_outcome', %s, %s, %s, %s, 'orchestrator')",
+                (new_id(), org, "a" * 40, writer.id, new_id(), now, now, now, new_id()),
             ),
             (
                 # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
