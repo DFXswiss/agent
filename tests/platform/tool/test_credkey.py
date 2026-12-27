@@ -56,6 +56,14 @@ def seal(
     hub.credentials[(user.id, kind)] = {"record": record, "version": 1}
 
 
+def primary_body(kind: str) -> dict[str, Any]:
+    """A body the tool accepts for the user's primary record of `kind`: that of `claude_subscription` holds a pasted
+    token (`ORIGINS`, 04-crypto.md), never the login a further record has."""
+    body = {"claude_subscription": SUBSCRIPTION}.get(kind) or body_of(kind)
+    assert credentials.valid_body(kind, body)
+    return body
+
+
 def key_of(hub: HubFake, user: User, epoch: int) -> bytes:
     """The user's `CK` of `epoch` from its self-wrap."""
     own = next(
@@ -225,7 +233,7 @@ def test_every_replaced_agent_handled_is_kept() -> None:
 
 @each_kind()
 def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User, subscription_kind: str) -> None:
-    login = body_of(subscription_kind)
+    login = primary_body(subscription_kind)
     seal(hub, account, "anthropic_api_key", API_KEY)
     seal(hub, account, subscription_kind, login)
     seal(hub, account, "mailbox", MAILBOX)
@@ -304,7 +312,7 @@ def test_unreadable_records_block_the_rotation(tool: Tool, hub: HubFake, account
         "record": {"header": {"author": account.id, "owner": uuid7(), "kind": "github", "epoch": 1}},
         "version": 1,
     }
-    seal(hub, account, subscription_kind, body_of(subscription_kind))
+    seal(hub, account, subscription_kind, primary_body(subscription_kind))
     blocked = tool.run("credentials", "rotate", "--force")[1]
     assert blocked["kinds"] == ["github", "anthropic_api_key", "mailbox"]
     assert account.cred_epoch == 1

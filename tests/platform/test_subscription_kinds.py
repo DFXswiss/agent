@@ -107,6 +107,12 @@ def script(root: Path, code: str, **others: str) -> list[str]:
     return [place.removeprefix(start) for place in found(root) if place.startswith(start)]
 
 
+def test_make_platform_lint_runs_the_check() -> None:
+    makefile = (kind_cases.ROOT / "Makefile").read_text(encoding="utf-8")
+    recipe = makefile.split("\nplatform-lint:\n", 1)[1].split("\n\n", 1)[0]
+    assert "\t$(PYTHON) scripts/subscription_kinds.py" in recipe.splitlines()
+
+
 # --- the registry -----------------------------------------------------------------------------------------------------
 
 
