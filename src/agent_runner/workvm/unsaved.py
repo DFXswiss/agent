@@ -33,7 +33,7 @@ MARK = "/var/lib/workvm-task/mnt/system"
 """Made once, at the end of the first opening of the task volume (`_overlay_all` of the VM's helper), after the image's
 own files were copied onto it: a file changed later than this directory was written by the task."""
 _STATE = (
-    "PackageKit app-info apparmor apport apt boltd cloud command-not-found containerd dbus dhcpcd dpkg grub"
+    "PackageKit app-info apparmor apport apt boltd cloud command-not-found containerd dbus dhcpcd dpkg fwupd grub"
     " ieee-data landscape libuuid logrotate man-db misc os-prober pam plymouth polkit-1 private python sgml-base"
     " shells.state shim-signed snapd sudo swcatalog systemd ubuntu-advantage ubuntu-release-upgrader ucf udisks2"
     " update-manager update-notifier usb_modeswitch vim workvm workvm-browser workvm-guestlink workvm-image.done"
@@ -99,10 +99,11 @@ OWN_UNITS = (
 )
 """What Lima, the image and netplan write there themselves, each by its whole path: a task may give a unit or a cron
 table of its own a similar name."""
-SSH_SESSIONS = "session-[0-9]*.scope"
-"""The scopes of the runner's own SSH connections, never of root. A session `su -` opens in a job is
-`session-c<n>.scope`; one of root, also through `ssh` or `login`, is in root's slice (`ROOT_SLICE`)."""
-ROOT_SLICE = f"{CGROUPS}/user.slice/user-0.slice"
+USER_UNITS = (f"{CGROUPS}/user.slice/user-0.slice", f"{CGROUPS}/user.slice/user-*.slice/user@*.service/*.service")
+"""Root's slice and the running services of a user's own systemd: neither is there at rest."""
+FIRST_LOOK = """own=$(sed -n 's|^0::.*/||p' "$0"); exec find "$@" ! -path "*/run/systemd/transient/$own" -print -quit"""
+"""The first look runs in the session of the runner's one SSH connection, which `/proc/self/cgroup` names: only that
+scope is exempt. Every other session was opened in the VM, whoever its user is."""
 ODD_NAME = "*[^] -[^-~]*"
 """In the C locale: a name with any byte but printable ASCII, or with a backslash. The names the helper refuses are
 among them; `find` knows no test for exactly those."""
@@ -182,27 +183,29 @@ def first_argv() -> list[str]:
     `/workspace` (`cause_of`); nothing without one. systemd removes the cgroup of a job with its last process, so it
     also shows what a job left in the background (`KillMode=process` of its unit). What runs outside that unit - after
     `su -`, `systemd-run`, also as a scope, a timer or a unit of a user - is a transient unit of systemd, which ends
-    with its last process too; root's sessions and user units are in a slice that is not there at rest. A service or
-    cron table, also a link to one, counts when the task made or installed it (`MARK`), whether it runs or not: it may
-    write while the VM shuts down. The units Lima, netplan and the image write at a start (`OWN_UNITS`) do not. `find`
-    takes an option only after the paths, and fails for a path that does not exist: these are in every image."""
+    with its last process too; so is every session but the runner's own (`FIRST_LOOK`). The user units of a user are
+    `USER_UNITS`. A service or cron table, also a link to one, counts when the task made or installed it (`MARK`),
+    whether it runs or not: it may write while the VM shuts down. The units Lima, netplan and the image write at a start
+    (`OWN_UNITS`) do not. `find` takes an option only after the paths, and fails for a path that does not exist: these
+    are in every image."""
     running = (f"{CGROUPS}/*/workvm-job-*.service", f"{CGROUPS}/*/docker-*.scope", f"{CGROUPS}/*/libpod-*.scope")
     made = (
         *("/etc/cron*", "/etc/init.d/*", "/etc/rc.*", "/etc/systemd/*", "/usr/lib/systemd/*"),
         *("/usr/local/lib/systemd/*", "/var/spool/cron/*", "/run/systemd/system/*"),
     )
     return [
-        *(*_FIND, CGROUPS, "/run/systemd", "/run/user", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool"),
+        *("sudo", "-n", "env", "LC_ALL=C", "/bin/sh", "-c", FIRST_LOOK, "/proc/self/cgroup"),
+        *(CGROUPS, "/run/systemd", "/run/user", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool"),
         *(
             "/workspace",
             "-ignore_readdir_race",
             "(",
-            *_any("-path", (*running, ROOT_SLICE, "/run/user/*/systemd/transient/*")),
+            *_any("-path", (*running, *USER_UNITS, "/run/user/*/systemd/transient/*")),
         ),
-        *("-o", "-path", "/run/systemd/transient/*", "!", "-name", SSH_SESSIONS),
+        *("-o", "-path", "/run/systemd/transient/*"),
         *("-o", *_any("-path", made), *_any("-type", ("f", "l")), "-cnewer", MARK, "!", *_any("-path", OWN_UNITS)),
         *("-o", "-path", "/workspace/*", "-name", ".git"),
-        *("-o", "-path", "/workspace/*", "!", "-path", "*/node_modules/*", "-name", ODD_NAME, ")", "-print", "-quit"),
+        *("-o", "-path", "/workspace/*", "!", "-path", "*/node_modules/*", "-name", ODD_NAME, ")"),
     ]
 
 

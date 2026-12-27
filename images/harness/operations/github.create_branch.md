@@ -8,8 +8,8 @@
   Always name the original repository; the
   result names the fork it used (`fork`).
   When no fork can be used, the answer is `repo_read_only` at once with the
-  missing right and what a person can do; do the work that needs no write first, then ask the person with
-  `human.question` and the reason `missing_access` instead of trying another way.
+  missing right and what a person can do; do the work that needs no write first, then record an open step
+  (`person.request`) with the reason `missing_access` instead of trying another way.
   When the account may write the repository, the branch and the pull request are in the repository itself.
   A
   conflict of a pull request from the task's own fork branch is merged on that branch like any other.
@@ -21,6 +21,6 @@
   working branch, create the branch from its current head instead (for work that needs another pull request's code,
   section "A task that changes a repository" says what to do); when it will target another base, check by the
   repository's rules which base the change belongs to, decide by section "Work your task through to the end" and
-  record why, and ask a person with `human.question` and the reason `order_conflict` only when the person's order names
-  that other base; after `mergeability_unknown` request it again later, or, when your pull request will target
+  record why, and record an open step (`person.request`) with the reason `order_conflict` only when the person's order
+  names that other base; after `mergeability_unknown` request it again later, or, when your pull request will target
   the working branch, create the branch from its current head, which needs no merge check.
