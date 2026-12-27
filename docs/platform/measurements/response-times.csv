@@ -497,7 +497,7 @@ PUT /v1/device/model-credentials/{owner}/{kind},3.0,2026-12-26T09:30:36.091Z,
 
 GET /v1/device/moved-target-rule,1.0,2026-12-26T09:29:35.899Z,
 
-GET /v1/device/notices,10.3,2026-12-26T19:52:44.662Z,
+GET /v1/device/notices,9.6,2026-12-27T07:00:25.175Z,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,2027-01-24T00:00:00Z
 

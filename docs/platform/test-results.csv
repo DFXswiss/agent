@@ -85,7 +85,7 @@ hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
 hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
 
-hub/coordinator,2026-12-27T05:00:59Z,315.882,4,pass,
+hub/coordinator,2026-12-27T06:51:18Z,544.833,2,pass,
 
 hub/core,2026-12-27T06:04:17Z,472.209,8,fail,2027-01-10T00:00:00Z
 
@@ -239,7 +239,7 @@ hub/workflows,2026-12-27T05:31:12Z,261.302,4,fail,2027-01-10T00:00:00Z
 
 hub/worklogs,2026-12-26T18:13:33Z,93.563,2,pass,
 
-legacy/a38,2026-12-27T04:49:50Z,56.089,4,pass,
+legacy/a38,2026-12-27T06:58:09Z,57.426,4,pass,
 
 legacy/basics,2026-12-26T14:05:06Z,379.223,4,pass,
 
@@ -291,7 +291,7 @@ repository/contracts,2026-12-27T03:15:08Z,52.075,4,fail,2027-01-10T00:00:00Z
 
 repository/harness evals,2026-12-27T06:34:41Z,75.071,4,pass,
 
-repository/images and migrations,2026-12-27T05:07:08Z,90.312,4,pass,
+repository/images and migrations,2026-12-27T05:21:40Z,107.659,4,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
@@ -445,7 +445,7 @@ web e2e devices/chat and sessions,2026-12-27T02:13:53Z,319.436,4,fail,2027-01-24
 
 web e2e devices/dashboard and home,2026-12-27T05:55:11Z,193.962,4,pass,
 
-web e2e devices/github and pulls,2026-12-27T04:27:36Z,80.283,4,pass,
+web e2e devices/github and pulls,2026-12-27T05:24:40Z,70.501,4,pass,
 
 web e2e devices/models and subscriptions,2026-12-27T03:27:48Z,476.947,8,pass,
 
@@ -501,7 +501,7 @@ web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
 web ui/agents and chat,2026-12-27T03:35:53Z,23.507,8,pass,
 
-web ui/basics,2026-12-27T05:11:32Z,89.025,4,pass,
+web ui/basics,2026-12-27T06:40:49Z,99.231,4,pass,
 
 web ui/calm pages and shell,2026-12-27T05:48:48Z,4.547,4,pass,
 
@@ -509,7 +509,7 @@ web ui/costs and subscriptions,2026-12-27T03:34:52Z,69.676,8,pass,
 
 web ui/monitoring and devices,2026-12-27T03:52:19Z,14.271,8,pass,
 
-web ui/organization and members,2026-12-27T04:13:07Z,38.036,4,pass,
+web ui/organization and members,2026-12-27T05:23:46Z,34.766,4,pass,
 
 web ui/pulls and release,2026-12-27T05:54:24Z,21.860,4,pass,
 
