@@ -252,7 +252,6 @@ def _pushes(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[float
     announces the measurement before each push, outside the measure (`test_program_quota_timing.py` does the same)."""
     meter = keys.bill.meter
     writer = meter.scene.writer.id
-    meter.desk.online(meter.low)
     as_central(keys, monkeypatch, meter.low)
     start = keys.hub.clock() - timedelta(minutes=1)
     later = format_time(keys.hub.clock() + timedelta(hours=2))
@@ -281,6 +280,9 @@ def _pushes(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[float
         assert meter.status("quota", body, meter.low) == ("ok", None)
 
     def announced() -> None:
+        # online before every push, as a device that sends heartbeats is: each push moves the hub's clock, and all of
+        # them together move it past the hub's online window
+        meter.desk.online(meter.low)
         announce(keys, meter.low)
 
     made = _samples(keys)
