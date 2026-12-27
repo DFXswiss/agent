@@ -1091,7 +1091,7 @@ POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry,5.0,2026-12-26T11:11:24.1
 
 GET /v1/orgs/{org}/usage/hours,3.3,2026-12-26T11:11:08.310Z,
 
-POST /v1/orgs/{org}/workflow-run-requests,9.8,2026-12-27T00:53:51.534Z,
+POST /v1/orgs/{org}/workflow-run-requests,8.0,2026-12-27T02:20:09.097Z,
 
 GET /v1/orgs/{org}/workflow-run-requests/{request},5.0,2026-12-27T00:54:24.577Z,
 
