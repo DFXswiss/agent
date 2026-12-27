@@ -47,7 +47,7 @@
   "run.head": "Commit {head}",
   "run.started": "Beginn",
   "run.ended": "Ende",
-  "run.vms": "VMs: {done} fertig, {placed} laufen, {waiting} warten, {unfinished} nicht beendet",
+  "run.vms": "VMs: {done} fertig, {placed} zugewiesen, {waiting} warten, {unfinished} nicht beendet",
   "run.rows": "Werte: {passed} in Ordnung, {failed} rot oder zu langsam, von {total}",
   "run.pull": "Pull Request #{number}",
   "reason.nothing_measured": "Kein Wert konnte gemessen werden.",

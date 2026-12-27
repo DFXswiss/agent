@@ -93,7 +93,7 @@ describe('the page of the measuring runs', () => {
     const [running, failed, done, odd] = await screen.findAllByTestId('measuring.run');
     expect(running).toHaveTextContent('dfxswiss/front-api');
     expect(running).toHaveTextContent('Measuring');
-    expect(running).toHaveTextContent('VMs: 1 done, 2 running, 3 waiting, 0 not finished');
+    expect(running).toHaveTextContent('VMs: 1 done, 2 assigned, 3 waiting, 0 not finished');
     expect(running).toHaveTextContent('Values: 1,300 in order, 10 red or too slow, of 1,310');
     expect(running).toHaveTextContent('Nightly run');
     expect(within(running!).queryByTestId('measuring.run.pull')).toBeNull();
@@ -194,10 +194,12 @@ describe('the page of the measuring runs', () => {
   it('says that a run began only until the runs show its end, and names the cost before the start', async () => {
     const { t, answer } = await open(runPage([]));
     t.client.on(`POST /v1/orgs/${t.org}/measuring-runs`, () => {
-      answer.now = runPage([runRow(RUN, { state: 'measuring', number: null, ended_at: null })]);
+      const going = { state: 'measuring', number: null, ended_at: null };
+      answer.now = runPage([runRow(RUN, going), runRow(OLDER, { ...going, repo: null, alias: 'other' })]);
       return {
         runs: [
           { repo: 'dfxswiss/front-api', alias: null, id: RUN, joined: false, reason: null },
+          { repo: null, alias: 'other', id: OLDER, joined: true, reason: null },
           { repo: null, alias: 'api', id: null, joined: false, reason: null },
         ],
       };
@@ -205,16 +207,17 @@ describe('the page of the measuring runs', () => {
     fireEvent.click(await screen.findByTestId('measuring.start.all'));
     expect(screen.getByTestId('measuring.start.dialog')).toHaveTextContent('billed to the task the setting names');
     fireEvent.click(screen.getByTestId('measuring.start.dialog.confirm'));
-    await screen.findByTestId('measuring.run');
+    expect(await screen.findAllByTestId('measuring.run')).toHaveLength(2);
     const outcome = screen.getByTestId('measuring.outcome');
     expect(outcome).toHaveTextContent('the measuring run has begun');
+    expect(outcome).toHaveTextContent('other: a measuring run is under way already');
     // a start without a run and without a reason: the sentence alone, no code
     expect(outcome).toHaveTextContent('api: not started, for a reason this page has no sentence for.');
     expect(within(outcome).queryByTestId('measuring.code')).toBeNull();
-    answer.now = runPage([runRow(RUN)]);
+    answer.now = runPage([runRow(RUN), runRow(OLDER, { repo: null, alias: 'other', state: 'stopped', number: null })]);
     again();
-    await waitFor(() => expect(screen.getByTestId('measuring.run')).toHaveAttribute('data-state', 'done'));
-    expect(screen.getByTestId('measuring.outcome')).not.toHaveTextContent('the measuring run has begun');
+    await waitFor(() => expect(screen.getByTestId('measuring.outcome')).not.toHaveTextContent('has begun'));
+    expect(screen.getByTestId('measuring.outcome')).not.toHaveTextContent('under way already');
     expect(screen.getByTestId('measuring.outcome')).toHaveTextContent('api: not started');
   });
 

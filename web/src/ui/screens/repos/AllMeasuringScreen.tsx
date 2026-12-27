@@ -8,7 +8,8 @@ import { nameOf, RUN_STATES } from '../../../core/measuring/runs';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { Failure, type Item, measuringPath, RunLine, useMeasuring } from './measuringRuns';
+import { Failure, type Item, RunLine, useMeasuring } from './measuringRuns';
+import { measuringPath } from './parts';
 
 /** What the search looks through: the repository, who started or stopped the run, its commit and its pull request. */
 const text = (item: Item): string =>

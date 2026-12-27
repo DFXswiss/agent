@@ -27,8 +27,8 @@ import { Page, PageHead } from '../../calm/Page';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON, FIELD, LABEL, PRIMARY } from '../members/ActionDialog';
-import { Code, type DialogProps, Failure, type Item, measuringPath, RunLine, useMeasuring } from './measuringRuns';
-import { repoPath } from './parts';
+import { Code, type DialogProps, Failure, type Item, RunLine, useMeasuring } from './measuringRuns';
+import { measuringPath, repoPath } from './parts';
 
 /** The newest runs the page shows: one of each repository in a night. */
 const RUNS_SHOWN = 5;
