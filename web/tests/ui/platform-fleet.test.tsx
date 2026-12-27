@@ -1444,7 +1444,7 @@ describe('platform overview: one device', () => {
       measured_at,
       fresh,
     });
-    const page = async (extra: Record<string, unknown>, locale = 'en') => {
+    const page = async (extra: Record<string, unknown>, locale: 'de' | 'en' = 'en') => {
       cleanup();
       const w = await orgWorld();
       role(w, 'operator');

@@ -9,15 +9,13 @@
 import '../../../core/i18n/lazy/monitoring';
 import '../../../core/i18n/lazy/platform-fleet';
 import { useId } from 'react';
-import { logTime } from '../../../core/calm/time';
-import { localTimeZone } from '../../../core/i18n';
 import type { FleetDevice } from '../../../core/platform/fleet';
 import { hardwareHint, hardwareOf, hardwareTotals } from '../../../core/platform/fleet-view';
 import { useI18n } from '../../i18n';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { Metric, orNone } from '../monitoring/parts';
 import { useUnits } from '../monitoring/units';
-import { HostValue, LastReport, loadIsOld, StateReasons, useLoadHint } from './FleetState';
+import { HostValue, LastReport, loadIsOld, StateReasons, useLoadHint, useMeasuredTime } from './FleetState';
 
 /** `used of total`, with the hub's share where it gave one. */
 function useUsedOf() {
@@ -30,8 +28,8 @@ function useUsedOf() {
 }
 
 export function DeviceResources({ device }: { readonly device: FleetDevice }) {
-  const { t, locale } = useI18n();
-  const timeOf = (at: string) => logTime(Date.parse(at), { locale, timeZone: localTimeZone(), now: Date.now() });
+  const { t } = useI18n();
+  const timeOf = useMeasuredTime();
   const loadCpu = device.load?.cpu_pct ?? null;
   const offline = device.status?.state === 'offline';
   const units = useUnits();

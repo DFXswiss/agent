@@ -229,6 +229,12 @@ export function LastReport({ old, children }: { readonly old: boolean; readonly 
   );
 }
 
+/** A time of a measurement as the page writes it ("08:00", the date in front when it is not today). */
+export function useMeasuredTime(): (at: string) => string {
+  const { locale } = useI18n();
+  return (at) => logTime(Date.parse(at), { locale, timeZone: localTimeZone(), now: Date.now() });
+}
+
 /** The words of what binds and when it was measured ("Bound by memory · measured 08:00"). */
 export function useLoadHint(): (load: LoadUse) => string {
   const { t, locale } = useI18n();
