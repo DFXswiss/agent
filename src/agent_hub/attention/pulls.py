@@ -271,7 +271,8 @@ _OUTSIDE_RECORD = (
 
 
 def _columns() -> dict[str, str]:
-    """The columns of the statement by the names `_pull`, `_outside` and `_settled` read them with."""
+    """The columns of the statement after `coordinated` (`_query`) by the names `_pull`, `_outside` and `_settled` read
+    them with."""
     from agent_hub.automerge import orders  # noqa: PLC0415 - the automerge area reaches this package
     from agent_hub.mergepolicy.engine import HEAD_BLOCKERS  # noqa: PLC0415 - as above
     from agent_hub.merging.requests import off_at  # noqa: PLC0415 - as above
@@ -292,7 +293,6 @@ def _columns() -> dict[str, str]:
         "conflict": "p.mergeable = 'conflict' AND p.mergeable_head_sha = p.head_sha",
         "ci": "p.ci",
         "release": "p.release",
-        "coordinated": "r.coordinated",
         "merge_ready": shown["merge_ready"],
         "review1": f"CASE WHEN {shown['review1_on_head']} THEN {shown['review1_result']} END",
         "review2": f"CASE WHEN {shown['review2_on_head']} THEN {shown['review2_result']} END",
@@ -347,7 +347,7 @@ def _query() -> str:
         "SELECT k.task, x.* FROM unnest(%(tasks)s::uuid[], %(ats)s::timestamptz[], %(epochs)s::integer[],"
         " %(tags)s::text[]) AS k(task, at, epoch, tag) JOIN hub.task t ON t.id = k.task"
         " LEFT JOIN hub.task_attention a ON a.task_id = k.task"
-        f" CROSS JOIN LATERAL (SELECT {columns}"
+        f" CROSS JOIN LATERAL (SELECT r.coordinated, {columns}"
         " FROM (SELECT wg_id, epoch, tag, created_at FROM hub.pr_link WHERE task_id = k.task AND session_id IS NOT NULL"
         " AND outcome IS NULL AND created_at <= k.at"
         ' AND (created_at < k.at OR (epoch, tag COLLATE "C") > (k.epoch, k.tag COLLATE "C"))'
@@ -458,7 +458,7 @@ def lacks_sent(
     from agent_hub.records import outside  # noqa: PLC0415 - as above
 
     query = _query()
-    names = tuple(_columns())
+    names = ("coordinated", *_columns())
     params = {
         "settling": now - SETTLES,
         "failure": sorted(pulls_derive.FAILURE),
