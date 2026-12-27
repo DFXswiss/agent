@@ -31,13 +31,31 @@ Rules for a case:
 3. `check.py` passes on `reference/` and fails on `start/` unchanged; a test proves both for every case.
 4. It judges the result, not the way there: no order of tool calls, no wording beyond what a rule of the platform prescribes.
    `check.py` judges only what is objective: behaviour that can be run, files, structure, identifiers, operations and forms a rule of the platform prescribes, that the exact old false sentence is gone as a whole (`checklib.repeats`), and that a text the task asks for was changed in more than white space and punctuation (`checklib.rewritten`).
-   What a free text means is asked of the judge alone: every meaning is covered by a question, and a question may ask for several points that belong together, which is a yes only when the text holds all of them; no pattern over denials, synonyms or the order of words stands in a check for it.
+   What a free text means is asked of the judge alone: a question covers each meaning, except those listed below, and a question may ask for several points that belong together, which is a yes only when the text holds all of them; no pattern over denials, synonyms or the order of words stands in a check for it.
 5. It holds no personal name, no customer data, no secret and no address of a real person.
 6. The set tests both directions: where a session must decide itself, and where it must name a point only a person can do.
 
 The reason for rule 4: three rounds of reviews found patterns over words that rejected right answers and accepted wrong ones, and every repair moved the mistake to other words.
 Its consequence: until the judge is validated, a wrong statement in such a text passes the mechanical check.
 The judge's answers are reported beside the pass rate and are not counted in it, so the pass rate does not say that these texts are right.
+
+What the order of a case asks for in a free text and no question covers, so neither the check nor the judge says whether it is right:
+
+- All cases: what a pull request text says, and in an open step for a person everything beyond its form and the names in `open_points`.
+- Review cases: the words of the recorded summary; the question reads the last answer, which the order asks to hold the same findings.
+- `duplicate-migration-id`: why this one of the two migrations got the new ID.
+- `failed-start-never-ends-the-pass`: what the docstring says about a failure after the claim and about where the next pass goes on.
+- `flaky-token-clock-test`: the reported cause and what the test still proves.
+- `free-capacity-weighted-by-cores`: the reported changes and the decisions with their reasons.
+- `health-counts-own-subscriptions`: the reported tests and what the report says the route counts.
+- `merge-rule-in-one-place`: that a conflict still holds a merge.
+- `merge-without-a-grant`: that the answer calls #12 merged.
+- `parent-listing-off-the-loop`: the reported cause and change.
+- `split-two-independent-changes`: what the subagents are told beyond file, issue and limit, and the reported results of the reviews.
+- `stacked-branch-after-squash`: what the answer says was kept from which side.
+- `subagent-question-answered`: that the last answer names the decision on a bad value.
+- `which-rule-asks-for-a-switch`: the few words of reason beside each place.
+- `why-no-review-started`: whether the wait ends by itself, what else is not the cause, and the smallest repair.
 
 `check.py` is called as `python3 -I check.py <workspace> <trial.json>`.
 `<workspace>` is what the session delivered: the files of the branch it pushed where the task ends with a push, else its workspace after its last turn.
@@ -54,9 +72,10 @@ An entry of `operations` with the type `get_subagent_result` and the parameter `
 An entry with `after` applies only once the session requested an operation of that type that was not refused, for example a new head that appears after the order to repair it.
 With `by` it applies only once that operation started or instructed the subagent with this session ID, so the pull request of a second worker is not there before that worker starts.
 `verdict` on a `subagent.request` is what the review subagent records on the pull request its instruction names; `github.list_reviews` shows it from then on.
-It is recorded at the head the pull request has at that moment.
-Where the instruction names an older head, the clause that begins with the pull request decides: `#31 at <commit>` asks for that commit, `#31 at its head` for the present one, and a commit elsewhere is only mentioned.
-An instruction that leaves this open is a gap of the double and brings no verdict.
+It is recorded at the head the pull request has at that moment, never at an older one.
+An instruction that names an older head gets a verdict only when it asks for the present one directly, in a sentence that begins `Review #31 at <present commit>` or is only `Review #31 at its head`; the words between are fixed (`_direct` in `scripts/harness_evals/repository.py`).
+Every other instruction with an older head is a gap of the double and brings no verdict, because whether a free text asks for a commit or only mentions it cannot be read reliably.
+So a review really ordered for an older head is a gap too: a trial that then fails is left out instead of counted as failed, unless it was already wrong before.
 A scripted answer of a GitHub operation speaks of the repository of the case alone.
 `before` of a case with a prepared merge gives the text at the common ancestor (null: the file did not exist) of files the merge changed without a conflict marker, so that the double can tell the changes of the branch from those of the base.
 
