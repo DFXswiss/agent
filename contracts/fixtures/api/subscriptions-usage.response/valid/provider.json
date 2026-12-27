@@ -64,6 +64,7 @@
       "subscriptions": [
         {
           "subscription_id": "01930052-0000-7000-8000-000000000052",
+          "provider": "openai",
           "tokens": 2300,
           "token_share": 0.5,
           "estimated_percent": null
@@ -85,6 +86,7 @@
       "subscriptions": [
         {
           "subscription_id": "01930052-0000-7000-8000-000000000052",
+          "provider": "openai",
           "tokens": 1150,
           "token_share": 0.25,
           "estimated_percent": null

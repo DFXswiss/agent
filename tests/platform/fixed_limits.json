@@ -1052,6 +1052,7 @@
   },
   "src/agent_hub/stream/bus.py": {
    "NOTIFY_LIMIT": "page",
+   "QUEUE_MAX": "rate",
    "RECONNECT_MAX_SECONDS": "time"
   },
   "src/agent_hub/stream/service.py": {
@@ -4684,10 +4685,10 @@
    "/properties/history_page/properties/total/maximum": "integer"
   },
   "contracts/api/subscriptions-usage-hours.response.json": {
+   "/$defs/complete/properties/hours/maxItems": "page",
+   "/$defs/complete/properties/lines/maxItems": "integer",
    "/$defs/line/properties/tokens/maxItems": "page",
-   "/$defs/tokens/maximum": "integer",
-   "/properties/hours/maxItems": "page",
-   "/properties/lines/maxItems": "integer"
+   "/$defs/tokens/maximum": "integer"
   },
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",
@@ -6001,12 +6002,12 @@
    "/properties/stored/maximum": "answer"
   },
   "contracts/api/org-usage-hours.response.json": {
+   "/$defs/complete/properties/categories/maxItems": "answer",
+   "/$defs/complete/properties/hours/maxItems": "page",
+   "/$defs/complete/properties/people/maxItems": "answer",
    "/$defs/rest/oneOf/1/properties/count/maximum": "answer",
    "/$defs/tokens/maximum": "integer",
-   "/$defs/values/maxItems": "page",
-   "/properties/categories/maxItems": "answer",
-   "/properties/hours/maxItems": "page",
-   "/properties/people/maxItems": "answer"
+   "/$defs/values/maxItems": "page"
   },
   "contracts/api/repo-overview.response.json": {
    "/oneOf/0/properties/repos/items/properties/epoch/maximum": "integer",

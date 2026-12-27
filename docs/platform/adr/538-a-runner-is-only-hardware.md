@@ -274,7 +274,7 @@ sentence names devices of an organization itself, that sentence holds.
     They were read from the provider's sign-in page in the image's browser; refused, the page had no scripts and could request no sign-in mail.
     They are destinations of the proxy only, never of a login's authorize URL.
     The containers run in the service account's own rootless Docker engine; the executor never uses the host's system engine (central-executor.md §2).
-    Building it confirms nothing: the confirmation is the orchestrator's of 2026-12-19 above (pull request #1846), and the hub host's hold of section 7 stays in force until a person has approved the activation of the container mode on the hub host.
+    Building it confirms nothing: the confirmation is the orchestrator's of 2026-12-19 above (pull request #1846), and the hub host's hold of section 7 stayed in force until a person approved the activation of the container mode on the hub host; the owner's approval of 2026-12-21 ended it (pull request #1962, central-executor.md section 2).
 
 ### 3. Model access through the central model relay
 
@@ -890,7 +890,7 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
   The ending is `params_invalid` for a `boot_sig` that does not verify against the registering device's key in its own verified platform log, or for items that do not belong to the operation.
   It is `params_lost`, retryable, when it keeps no items of the operation's pre-check, and `upstream_error`, retryable, for an upward transfer (the archive channel of sessions is not built) and for a type it does not execute yet.
 - A record in its own store (`runner.central_ended`) makes that end exactly once across a restart; the end, the result event and the transition are one transaction.
-- Built in `agent_runner.central.execution`; the reconcile step `central_operations` runs it after the protocol's round, only while a valid central certificate names the installation, and by the hold of section 7 step 5 no executor is certified in production.
+- Built in `agent_runner.central.execution`; the reconcile step `central_operations` runs it after the protocol's round, only while a valid central certificate names the installation; by the hold of section 7 step 5 no executor was certified in production when this part was built, and the owner's approval of 2026-12-21 ended that hold (pull request #1962, central-executor.md section 2).
 - No type is executed yet, and this part names why.
   The execution of a type through the session device's own executors (reused, never copied, [E-67](../KONZEPT.md#e-67)) needs the task owner, whose records alone an operation may open ([E-72](../KONZEPT.md#e-72), ADR-636), from a source the executor trusts; no field of the hub's lists names the owner today.
   It also needs the `operation.params` event, whose stored form the kept parameters must equal (04-crypto.md §4.15g), and which binds the workgroup, task and session to the registering device's signature.
@@ -1503,9 +1503,10 @@ path is removed only after every running session moved over by itself.
    For Q5 there was no recommendation; the orchestrator chose variant A under the same mandate, as [KONZEPT part D](../KONZEPT.md#d-offen) records.
    Moving live credentials - the App key and registry token of the CI controller, the bot token of the Telegram bridge - is left out of P4.
    By the proposal of pull request #1448 of 2026-12-16, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule (section 2), P4 also contains the container mode of `LOGIN_SANDBOX` for the logins of the central executor on the hub host; pull request #1860 builds it as an opt-in setting.
-   The container mode comes before the first certification of the hub host in production: it is confirmed by the orchestrator on 2026-12-19, and until a person has approved its activation the hub host is neither enrolled nor certified.
-   Until then every central function, the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) among them, stays on the runner devices (P2 above).
-   Part 6 of P4 (pull request #1846, section 4b point 8) builds the execution part of the central executor and registers the reconcile step `central_operations`; it acts only while a valid central certificate names the installation, so in production, where by this hold no executor is certified, it makes no call and writes nothing.
+   The container mode comes before the first certification of the hub host in production: it is confirmed by the orchestrator on 2026-12-19, and until a person approved its activation the hub host was to be neither enrolled nor certified.
+   Until then every central function, the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) among them, stayed on the runner devices (P2 above).
+   The owner's approval of 2026-12-21 ended this hold (pull request #1962, central-executor.md section 2).
+   Part 6 of P4 (pull request #1846, section 4b point 8) builds the execution part of the central executor and registers the reconcile step `central_operations`; it acts only while a valid central certificate names the installation, so in production, where by this hold no executor was certified, it made no call and wrote nothing while the hold stood.
    By rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)) the outcome reads, the branch keeper's reads and the moved-target check named above go to the hub instead (section 4b points 6 and 7), and so does every item of this list ADR-1316 places on the hub.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
@@ -1679,7 +1680,7 @@ path is removed only after every running session moved over by itself.
   This changes the threat model of D-538-2 of 2026-12-12, which had ruled the hub host out because a compromised hub host yielded ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003).
   What still separates the hub application from the central executor: separate processes under separate accounts, no shared key, and the central executor's keys and the credentials it opens never enter the hub's process, so the hub application stays blind as a process (section 1).
   What no longer separates them: the host boundary; root on the hub host, or a process that escapes to it from the hub, from the central executor or from the sandbox of a login (the container per login of section 2; it shares the hub host's kernel), reaches both.
-  That container mode is confirmed by the orchestrator on 2026-12-19 under the owner's standing rule and built as an opt-in setting by pull request #1860, unused until a person has approved its activation.
+  That container mode is confirmed by the orchestrator on 2026-12-19 under the owner's standing rule and built as an opt-in setting by pull request #1860, to stay unused until a person approved its activation; the owner approved it on 2026-12-21 (pull request #1962, central-executor.md section 2).
   The zero knowledge towards the hub of [KONZEPT §5](../KONZEPT.md#k-5) holds for the hub application, not against whoever controls the hub host; the decision of 2026-12-16 places the executor there despite that reach.
   This reach is recorded as an open deviation of its own: the row "[E-62](../KONZEPT.md#e-62) Kompromittierter Hub-Host" of the [open deviations](../KONZEPT.md#d-offen).
 
@@ -1714,7 +1715,7 @@ path is removed only after every running session moved over by itself.
   requirement of 2026-12-12 that the host must run the login VMs - hardware virtualization for Lima, the work image
   with its updates, and room for the parallel logins of ADR-100 - no longer applies to the hub host: there no login
   runs nested in the hub host's VM; the owner's words of 2026-12-16 doubt that a login needs a VM of its own and, if one is needed, place it in a separate Lima VM next to the hub host's VM; a container per login is the proposal of pull request #1448 (section 2).
-  It is confirmed by the orchestrator on 2026-12-19 under the owner's standing rule and built as an opt-in setting by pull request #1860, unused until a person has approved its activation.
+  It is confirmed by the orchestrator on 2026-12-19 under the owner's standing rule and built as an opt-in setting by pull request #1860, to stay unused until a person approved its activation; the owner approved it on 2026-12-21 (pull request #1962, central-executor.md section 2).
   The two further questions the text of D-538-2 named are not
   part of this decision and stay open as D-538-4 and D-538-5.
 - **D-538-3** Sealed session content (P7, section 4a): (a) the central executor is the session's executing principal

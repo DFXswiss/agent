@@ -313,6 +313,27 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
 
 
+def test_session_show_names_the_provider_of_every_subscription_of_a_decision(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-1882 as amended on 2026-12-27: each names its provider as the hub does, also one without a name; null where
+    the hub names none (an older one, a record that is gone), never a guess."""
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+    decision = _decision(
+        _candidate(72.0, subscription_id=uuid7(), provider="openai"),
+        _candidate(40.0, source="file", label="max-01", provider="claude"),
+        _candidate(provider="openai"),
+        _candidate(12.0, subscription_id=uuid7(), provider=None),
+        _candidate(source="file", label="max-02"),
+    )
+    sessions_of(hub).served[session] = {**_block("subscription", None), "decision": decision}
+    code, found = tool.run("session", "show", "--session", session)
+    assert code == 0, found
+    shown = found["subscriptions"]["decision"]
+    assert shown["chosen"]["provider"] == "openai"
+    assert [item["provider"] for item in shown["candidates"]] == ["claude", "openai", None, None]
+
+
 def test_session_show_lists_the_owners_own_subscription_as_a_candidate_without_a_name(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
@@ -390,6 +411,7 @@ def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided
 
 MALFORMED_CANDIDATE: tuple[tuple[str, object], ...] = (
     ("source", "pool"),
+    ("provider", 7),
     ("subscription_id", 7),
     ("label", 7),
     ("reason", 7),

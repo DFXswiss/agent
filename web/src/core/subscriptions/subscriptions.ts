@@ -335,8 +335,9 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
     return [
       {
         key: item.id,
-        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25); an older hub names none and lists
-        // no other program's
+        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25). A hub before it names none: the
+        // row then counts as the first program's, although a hub of 2026-12-23 to 25 listed records of the second one
+        // here; the pages show the provider the hub's summary names for the entry, not this one
         provider: typeof item.provider === 'string' ? item.provider : 'claude',
         source: 'shared',
         primary: false,

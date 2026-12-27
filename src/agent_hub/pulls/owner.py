@@ -122,7 +122,9 @@ REPOS: LiteralString = (
     " p.mergeable_current) ORDER BY p.number DESC), '[]'::jsonb) FROM hub.core_pull p WHERE p.repo_id = r.id"
     " AND p.state = 'open' AND p.release),"
     " (SELECT count(*) FROM hub.core_repo u WHERE u.org_id = %(org)s AND u.unlisted_at IS NULL AND u.coordinated"
-    " AND u.full_name IS NULL)"
+    " AND u.full_name IS NULL),"
+    " EXISTS (SELECT 1 FROM hub.core_merge_rule mr WHERE mr.org_id = r.org_id AND mr.repo = lower(r.full_name)"
+    " AND mr.base = 'main' AND mr.merge_after = 'release_gate')"
     " FROM listed r LEFT JOIN counted c ON c.repo_id = r.id ORDER BY r.listed_at, r.id"
 )
 
@@ -407,13 +409,15 @@ def _list_holds(lists: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str, 
     return holds, known
 
 
-def _gate_holds(repo: str, checks: Checks, known: set[str]) -> list[dict[str, Any]]:
+def _gate_holds(gated: bool, checks: Checks, known: set[str]) -> list[dict[str, Any]]:
     """What the release gate says beside what the hub names itself (`known`): each item that did not pass by its name.
     The gate and its items are commit statuses; a check run of that name is the gate's own job and no item.
     A gate that did not pass and names no such item stands for itself, whatever else holds the release: only the gate
-    knows all it waits for, for example the review comments of a release, which the hub does not judge."""
+    knows all it waits for, for example the review comments of a release, which the hub does not judge.
+    Where a release waits for the gate (`gated`: `declared`, or the organization's setting `hub.core_merge_rule`), a
+    gate without a status is `missing`, as the merge assessment judges it."""
     states = {check.name: check.state for check in checks if check.run is None and _of_gate(check.name)}
-    whole = states.pop(GATE, "missing" if GATE in declared(repo, "main") else None)
+    whole = states.pop(GATE, "missing" if gated else None)
     if whole == "passed":
         return []
     items = {name.removeprefix(f"{GATE} / "): state for name, state in states.items() if state != "passed"}
@@ -424,7 +428,7 @@ def _gate_holds(repo: str, checks: Checks, known: set[str]) -> list[dict[str, An
 
 
 def _holds(
-    repo: str, pull: Mapping[str, Any], checks: Checks, lists: Mapping[str, Mapping[str, Any]]
+    gated: bool, pull: Mapping[str, Any], checks: Checks, lists: Mapping[str, Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
     """Everything the hub knows that holds a release pull request, the pull request's own reasons first; the lists and
     the gate only for one into `main`, which both judge."""
@@ -444,7 +448,7 @@ def _holds(
     if pull["base"] != "main":
         return holds
     found, named = _list_holds(lists)
-    return [*holds, *found, *_gate_holds(repo, checks, known | named)]
+    return [*holds, *found, *_gate_holds(gated, checks, known | named)]
 
 
 # --- the answers ---
@@ -487,10 +491,11 @@ def _repo(
     if row[6] is not None:
         by_state = {state: int((row[7] or {}).get(state, 0)) for state in PULL_STATES}
         counts = {"open": sum(by_state.values()), **by_state}
+    gated = bool(row[11]) or GATE in declared(row[1], "main")
     releases = [
         {
             **{name: pull[name] for name in ("number", "title", "head", "base")},
-            "holds": _holds(row[1], pull, heads[(row[0], pull["head_sha"])], lists["staging"]),
+            "holds": _holds(gated, pull, heads[(row[0], pull["head_sha"])], lists["staging"]),
         }
         for pull in row[9]
     ]

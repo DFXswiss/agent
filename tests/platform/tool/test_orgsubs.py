@@ -1318,9 +1318,20 @@ def test_a_late_failure_of_an_item_that_failed_meanwhile_reports_the_stored_reas
     account.hub.failed_meanwhile = (rid, earlier)
     caller: Any = account
     resumed = orgsubs.transfer(caller, _resume_args(account, job), cast(Any, None))
-    assert resumed["moved"] == [{"id": rid, "state": "failed", "reason": earlier}]
+    # an older hub's items name no provider: null, never a guess
+    assert resumed["moved"] == [{"id": rid, "provider": None, "state": "failed", "reason": earlier}]
     [item] = resumed["items"]
     assert (item["state"], item["reason"]) == ("failed", earlier)
+
+
+def test_every_moved_subscription_names_the_provider_of_the_hubs_item(account: Account) -> None:
+    """ADR-1882 as amended on 2026-12-27: `moved` names the `provider` of each entry as the job's items do."""
+    _with_key(account)
+    job, rid = _started(account)
+    [item] = account.hub.jobs[job]["items"]
+    item["provider"] = "openai"
+    resumed = orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
+    assert [(entry["id"], entry["provider"], entry["state"]) for entry in resumed["moved"]] == [(rid, "openai", "done")]
 
 
 @pytest.mark.parametrize(

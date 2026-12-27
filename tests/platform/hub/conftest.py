@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from typing import Any
+from urllib.parse import parse_qsl
 
 import httpx
 import psycopg
@@ -970,15 +971,16 @@ def check_response_signature(response: httpx.Response, exchange: Exchange) -> No
         raise AssertionError(f"a successful response to a signed request is not signed ({response.status_code})")
 
 
-SUMMARY_PATH = "/v1/me/subscriptions/summary"
-"""The route whose figures are made after the request (SUB-SUMMARY-ORDER, `agent_hub.subscriptions.orders`)."""
+ORDERED_PATHS = re.compile(r"/v1/(me/subscriptions/(summary|usage/hours)|orgs/[^/?]+/usage/hours)(\?|$)")
+"""The routes whose figures are made after the request (SUB-SUMMARY-ORDER, SUB-HOURS-ORDER,
+`agent_hub.subscriptions.orders`)."""
 USAGE_PATH = "/v1/me/subscriptions/usage"
 """The route that makes the figures of a chosen span after the request (SUB-USAGE-ORDER)."""
-SUMMARY_WAIT_SECONDS = 60.0
+ORDER_WAIT_SECONDS = 60.0
 
 
 class SignedClient:
-    """Requests of one key (or anonymous) through the hub's test client. A read of `SUMMARY_PATH` follows its order as
+    """Requests of one key (or anonymous) through the hub's test client. A read of `ORDERED_PATHS` follows its order as
     the clients do and returns the answer with the figures (or the refusal), and one of `USAGE_PATH` without an order
     is repeated while the hub asks for it (`429`), as the agent tool does; with `one_answer` in the request's
     `extensions` it returns the first answer. So a time taken around it is that of all its requests together, never less
@@ -1000,17 +1002,19 @@ class SignedClient:
         response: httpx.Response = self.base.request(method, url, **kwargs)
         if method != "GET" or (kwargs.get("extensions") or {}).get("one_answer"):
             return response
-        until = time.monotonic() + SUMMARY_WAIT_SECONDS
+        until = time.monotonic() + ORDER_WAIT_SECONDS
         while url.partition("?")[0] == USAGE_PATH and response.status_code == 429:
             assert time.monotonic() < until, "the figures were not made in time"
             time.sleep(0.005)
             response = self.base.request(method, url, **kwargs)
-        if url == SUMMARY_PATH:
+        if ORDERED_PATHS.match(url) is not None:
+            path, _mark, named = url.partition("?")
+            query = {**dict(parse_qsl(named, keep_blank_values=True)), **(kwargs.get("params") or {})}
             while response.status_code == 200 and "order" in response.json():
                 assert time.monotonic() < until, "the figures were not made in time"
                 time.sleep(0.005)
-                asked = {**(kwargs.get("params") or {}), "order": response.json()["order"]["id"]}
-                response = self.base.request(method, url, **{**kwargs, "params": asked})
+                asked = {**query, "order": response.json()["order"]["id"]}
+                response = self.base.request(method, path, **{**kwargs, "params": asked})
         return response
 
     def get(self, url: str, **kwargs: Any) -> httpx.Response:

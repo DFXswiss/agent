@@ -125,9 +125,10 @@ class Estate:
         platform = Platform(hub)
         platform.append("role_grant", subject=scene.writer.id, role="inviter")
         platform.append("org_platform_access", org=scene.org, granted=True)
-        # ADR-079: the scene's devices run this release (they announced `log.policy`), so the switch is appended
+        # ADR-079: the scene's devices run this release (they announced `log.policy` and `log.capacity`), so the switch
+        # and the certification of a device with the three counters (contracts/changes/VM-SLOTS.md) are appended
         with hub.pool.connection() as connection, connection.transaction():
-            connection.execute("UPDATE hub.device SET features = array_append(features, 'log.policy')")
+            connection.execute("UPDATE hub.device SET features = features || ARRAY['log.policy', 'log.capacity']")
         platform.append("platform_policy", name="open_platform_invites", on=True)
         platform.invite_user()
         enrolled = platform.enroll()

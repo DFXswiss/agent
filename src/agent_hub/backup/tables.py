@@ -908,8 +908,8 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "token_usage_person_day": (
         "the sums of token_usage per organization, person and day (migration 20261226115432_usage_day), derived: the"
-        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows or,"
-        " when it takes a partial answer, the newest unsummed hours alone (usagedays.RAW_HOURS)"
+        " job subscriptions.sum_usage_days sums the restored rows again, and until then an answer that lacks use of it"
+        " says so (usagedays.WHOLE)"
     ),
     "token_usage_access_day": (
         "the sums of token_usage per organization, access kind and day (migration 20261226115432_usage_day), derived as"
