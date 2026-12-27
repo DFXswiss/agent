@@ -1,10 +1,11 @@
-"""The orders of the summary and of the token use per hour: accept and return (ADR-1191 section 4, ADR-2721 point 10,
-SUB-SUMMARY-ORDER, SUB-HOURS-ORDER).
+"""The orders of the summary, of the token use per hour and of who used how much: accept and return (ADR-1191 section 4,
+ADR-2721 point 10, SUB-SUMMARY-ORDER, SUB-HOURS-ORDER, SUB-USAGE-ORDER).
 
 `GET /v1/me/subscriptions/summary`, `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours` read,
 compute and encode no figure themselves. A request without a kept order leaves one here (`place`) and answers at once
-with its ID and its state; one thread of this process makes the answers of all three after it (`WORKERS`), and the
-client fetches its own with a request that names the order (`find`).
+with its ID and its state; one thread of this process makes the answers of all of them after it (`WORKERS`), and the
+client fetches its own with a request that names the order (`find`). `GET /v1/me/subscriptions/usage` does the same for
+a chosen span and for every request with `order`.
 
 - **No figure is older than its request.** An order never takes the answer of one that was already being made when the
   request came: the work reads the database after the request placed its order. Requests of one user for the same
@@ -23,6 +24,10 @@ client fetches its own with a request that names the order (`find`).
 - **The answers** lie only in the memory of the process (exactly one hub process serves a database): `KEPT_SECONDS`
   after they were made and at most `KEPT` of them. What is no longer kept, also after a restart of the hub, is an
   unknown order: the client's next request leaves a new one.
+- **A client that names no order** (one from before SUB-USAGE-ORDER) is told to repeat its request unchanged
+  (`repeated`): the order is found by what it asks for, and its answer is given once. The repetition belongs to the
+  request that left the order, so it also takes an answer whose work began before it. Such an order is never shared
+  with a client that names its orders.
 - A failure of the work is the answer of the request that fetches it.
 - A hub that stops waits for the order being made, before its pool closes, and drops the others (`stop`)."""
 
@@ -69,6 +74,9 @@ class Scope:
 
 
 SUMMARY = Scope(OWNER)
+USAGE = Scope("me.subscriptions.usage")
+UNNAMED = "unnamed"
+"""Marks what a request without an order asks for (`repeated`)."""
 
 
 @dataclass(eq=False)
@@ -198,6 +206,25 @@ def find(context: Any, user: UUID, name: str | None, *, scope: Scope = SUMMARY) 
     if order is None or order.context is not context or (order.user, order.scope) != (user, scope):
         return None
     return order
+
+
+def repeated(
+    context: Any, user: UUID, asked: Hashable, leave: Callable[[], Callable[[], bytes]], *, scope: Scope
+) -> Future[bytes] | None:
+    """For a client that repeats its request instead of naming an order: the made answer of the order its request
+    before left, which is then no longer kept; None while that order is not made, or once a new one is left
+    (`place`). `leave` checks the request and gives the work of that new order. It is not called for a repetition,
+    which was checked when its order was left: a span that ends now would grow with every repetition."""
+    asked = (UNNAMED, asked)
+    with _LOCK:
+        _tidy()
+        for order in _ORDERS.values():
+            if order.context is context and (order.user, order.scope, order.asked) == (user, scope, asked):
+                if not order.answer.done():
+                    return None
+                return _ORDERS.pop(order.id).answer
+    place(context, user, asked, leave(), scope=scope)
+    return None
 
 
 def stop(context: Any) -> None:

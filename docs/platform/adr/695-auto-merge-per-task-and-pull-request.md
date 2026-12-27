@@ -741,12 +741,16 @@ The start of missing light checks and the notices about red checks stay as they 
 A merge order lifts the condition, because only an admin sets one (ADR-1433).
 A request under a merge grant (ADR-1905) and a Ready a session asks for are decided as before.
 
+**A Ready the hub already recorded** (added on 2026-12-27).
+The job that writes it asks again right before the write: when the role was taken or the merge order ended meanwhile, the Ready ends `stale` and is not written.
+
 **At once.**
 The rule that a draft waits while a session works on it is gone (`selfmerge.worked_on` is removed): the two reviews name exactly the head, and a new commit starts the conditions anew.
 Everything else holds unchanged: the checks, a conflict, a change request, the protected paths, forks, `off`, a person's draft hold, `waits_for`, `earlier_open` and the freeze.
 
 **Outside the core repositories.**
 The merge reads the creating task from the rows its session wrote (`hub.pr_link_pull`, `hub.pr_involvement`) and keeps `held:not_admin` for every other pull request.
+At least one of these rows must be named by a device: a member may name the pull request of a link by hand, so such a name alone proves no creation, but it still counts against an admin (added on 2026-12-27).
 There a draft still leaves draft only when a session asks for it.
 
 Reads: index probes on the rows of one pull request, in the statements that decide already (ADR-1191).

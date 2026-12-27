@@ -169,6 +169,30 @@ def test_an_order_is_found_for_its_own_read_and_organization_only(hub_context: _
     assert [order.answer.result(WAIT) for order in placed[1:]] == [b"1", b"2", b"3"]
 
 
+def test_an_order_belongs_to_the_read_it_was_left_for(hub_context: _Hub, held: _Held) -> None:
+    """`Scope`: the same figures of another read are another order, found under its own scope only; its statements count
+    under the name of that read."""
+    seen: list[str] = []
+
+    def work() -> bytes:
+        owner = timing.CURRENT.get()
+        assert owner is not None
+        seen.append(f"{owner.kind} {owner.route}")
+        return b""
+
+    scopes = (orders.SUMMARY, orders.USAGE)
+    placed = {scope: orders.place(hub_context, USER, "a", work, scope=scope) for scope in scopes}
+    assert orders.place(hub_context, USER, "a", work, scope=orders.USAGE) is placed[orders.USAGE]
+    for scope, order in placed.items():
+        assert [orders.find(hub_context, USER, order.id, scope=other) is order for other in placed] == [
+            other == scope for other in placed
+        ]
+    held.free()
+    for order in placed.values():
+        order.answer.result(WAIT)
+    assert seen == ["task me.subscriptions.summary", "task me.subscriptions.usage"]
+
+
 def test_an_answer_is_kept_for_a_while_and_only_so_many(hub_context: _Hub, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [1000.0]
     monkeypatch.setattr(orders, "monotonic", lambda: clock[0])

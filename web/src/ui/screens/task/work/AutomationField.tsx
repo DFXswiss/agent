@@ -90,12 +90,11 @@ export interface TaskAutomation {
   readonly runs: Paged<Run>;
 }
 
-/** The section's read: the last answer (kept while it is read again) and the state of the read on its way. */
-export interface AutomationRead {
-  readonly data: TaskAutomation | null;
-  readonly status: 'loading' | 'ready' | 'error';
-  readonly code: string | null;
-}
+/** The section's read: the last answer (kept while it is read again) and the state of the read on its way; only a failed
+ *  one has a code. */
+export type AutomationRead = { readonly data: TaskAutomation | null } & (
+  { readonly status: 'loading' | 'ready'; readonly code: null } | { readonly status: 'error'; readonly code: string }
+);
 
 /** The address of a rule's page (the automation pages of WM-15a). */
 export const rulePagePath = (org: string, rule: string): string =>
@@ -225,9 +224,9 @@ export function AutomationSection({ row, writer, directory }: DetailSectionProps
           <span
             className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text"
             data-testid="task.automation.failed"
-            data-code={read.code ?? ''}
+            data-code={read.code}
           >
-            <FailureText code={read.code ?? 'unavailable'} />
+            <FailureText code={read.code} />
             <button
               type="button"
               className="min-h-11 rounded border border-theme-border px-2 text-theme-text md:min-h-8"

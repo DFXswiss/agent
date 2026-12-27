@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.seeding import storing
 
 SHA_A, SHA_B, SHA_C = "a" * 40, "b" * 40, "c" * 64
 
@@ -16,7 +17,8 @@ def new_id(at: datetime) -> str:
 
 
 class Seed:
-    """Writes rows into the hub's tables with one pooled connection per call."""
+    """Writes rows into the hub's tables with one pooled connection per call, whose commit does not wait for the disk
+    (`storing`): a stall of the test machine's disk under the seed is no slow statement of the hub."""
 
     def __init__(self, pool: Any, org: str, now: datetime) -> None:
         self.pool, self.org, self.now = pool, org, now
@@ -28,7 +30,7 @@ class Seed:
         return new_id(self.now + timedelta(milliseconds=self._made))
 
     def run(self, query: str, params: dict[str, Any]) -> None:
-        with self.pool.connection() as connection, connection.transaction():
+        with storing(self.pool) as connection:
             connection.execute(query, params)
 
     def repo(self, full_name: str | None, *, alias: str | None = None, org: str | None = None, **values: Any) -> str:
