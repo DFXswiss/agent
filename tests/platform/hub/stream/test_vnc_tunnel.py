@@ -335,3 +335,38 @@ def test_an_agent_paired_to_a_session_gets_no_screen(hub: HubHarness, live: Live
     _refused(live, agent.signing_key(), f"/v1/vnc/{own}")
     other = desk.request(actor, device, "claude.login", body={"mode": "manual"})
     assert desk.send(actor, other).status_code == 200
+
+
+def test_revoking_the_agent_ends_the_screen_it_has_open(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """ADR-106 section 3b: the hub closes both ends as soon as the agent is revoked, not only at the request's expiry,
+    and the agent opens no other screen; the person's own screen goes on."""
+    own_agent, device = admin_agent(desk), desk.scene.device
+    agent, actor, admin = own_agent.agent, own_agent.actor, desk.scene.admin
+    envelope = desk.request(actor, device, "vnc.open", body={"kind": "session", "id": uuid7()})
+    assert desk.send(actor, envelope).status_code == 200
+    held, persons = envelope["header"]["id"], _open(desk, admin, slot=uuid7())
+    ends = {
+        request_id: (
+            _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}"),
+            _connect(live, key, f"/v1/vnc/{request_id}"),
+        )
+        for request_id, key in ((held, agent.signing_key()), (persons, _user_key(admin)))
+    }
+    for pair in ends.values():
+        assert [end.recv(timeout=10) for end in pair] == [PAIRED, PAIRED]
+    assert admin.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code in (200, 204)
+    for end in ends[held]:
+        with pytest.raises(ConnectionClosed) as closed:
+            end.recv(timeout=10)
+        assert closed.value.rcvd is not None
+        assert closed.value.rcvd.code == 1008
+    with pytest.raises(InvalidStatus):
+        _connect(live, agent.signing_key(), f"/v1/vnc/{held}")
+    ends[persons][1].send(b"the person goes on")
+    assert ends[persons][0].recv(timeout=10) == b"the person goes on"
+    rows = _audit(hub, held)
+    for _ in range(200):
+        if len(rows) == 2:
+            break
+        rows = _audit(hub, held)
+    assert rows[-1][2]["reason"] == "key_ended"
