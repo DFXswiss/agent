@@ -71,6 +71,9 @@ def _codes(*codes: str) -> dict[str, Any]:
         ({"ci": "success", "release": True}, "pull_undecided"),
         ({"ci": "success", "review1": "no_defect", "review2_after": True}, "pull_undecided"),
         ({"ci": "success", "review2_after": True}, "pull_review_missing"),
+        # ... but the merge blockers of one that is there
+        ({"ci": "success", "review1": "no_defect", "review2": "defects", "review2_after": True}, "pull_review_defects"),
+        ({"ci": "success", "review1": "no_defect", "blockers": 1, "review2_after": True}, "pull_review_defects"),
         # with a decision the reviews it names
         ({"ci": "success", **_codes("review1")}, "pull_review_missing"),
         ({"ci": "success", "review1": "no_defect", **_codes("review2")}, "pull_review_missing"),

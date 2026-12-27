@@ -56,6 +56,7 @@
   "steps.empty": "No open step waits for you.",
   "steps.failed": "The open steps could not be read: {reason}",
   "steps.loading": "Reading the open steps …",
+  "steps.sort.hub": "Most urgent first",
   "deploys.title": "Production deploys waiting for your approval",
   "deploys.item": "Workgroup “{wg}”",
   "deploys.open": "Review and sign",

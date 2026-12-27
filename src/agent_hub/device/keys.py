@@ -26,6 +26,7 @@ from uuid import UUID
 from fastapi import Depends
 
 from agent_hub.auth.keys import DEVICE_PREFIX, KeyContext, KeyResolver, Principal, ResolvedKey, ed25519_verifier
+from agent_hub.db.pool import single
 from agent_hub.device import signals
 from agent_hub.errors import HubError
 from agent_hub.http.context import CurrentPrincipal
@@ -58,13 +59,8 @@ def resolve_device(context: KeyContext, key_id: str) -> ResolvedKey | None:
     on it: the nonce is recorded after the signature check in a transaction of its own (`http.nonces.insert_nonce`)."""
     device_id = UUID(hex=key_id[len(DEVICE_PREFIX) :])
     signals.bind(context)
-    with context.pool.connection() as connection:
-        connection.autocommit = True
-        try:
-            row = connection.execute(RESOLVE, (device_id,)).fetchone()
-        finally:
-            if not connection.closed:  # a broken connection is closed, and the pool discards it
-                connection.autocommit = False
+    with single(context.pool) as connection:
+        row = connection.execute(RESOLVE, (device_id,)).fetchone()
     if row is None:
         return None
     state, sig_pub, disabled, kind, left_org = row
@@ -100,7 +96,18 @@ def device_id(principal: Principal) -> UUID:
     return cast(UUID, principal.principal_id)
 
 
-AnyDevice = Annotated[Principal, Depends(any_device)]
-ActiveDevice = Annotated[Principal, Depends(active_device)]
+async def admits_any(principal: CurrentPrincipal) -> Principal:
+    """`any_device` as the dependency of a route, on the event loop: it reads memory only, and FastAPI hands a
+    dependency that is no coroutine to a worker thread (ADR-1191)."""
+    return any_device(principal)
+
+
+async def admits_active(principal: CurrentPrincipal) -> Principal:
+    """`active_device` as the dependency of a route, as `admits_any`."""
+    return active_device(principal)
+
+
+AnyDevice = Annotated[Principal, Depends(admits_any)]
+ActiveDevice = Annotated[Principal, Depends(admits_active)]
 
 RESOLVERS: Mapping[str, KeyResolver] = {DEVICE_PREFIX: resolve_device}

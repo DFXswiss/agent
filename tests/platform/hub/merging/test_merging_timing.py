@@ -401,6 +401,11 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         # beside the review columns
         "mergepolicy.engine._ROW_BLOCKERS": (merge_engine._ROW_BLOCKERS, (MEASURED_REQUEST,)),
         "mergepolicy.engine._ROW_RECORDED_BLOCKERS": (merge_engine._ROW_RECORDED_BLOCKERS, (MEASURED_REQUEST,)),
+        # the merge blockers of the pinned head, read right before each write (ADR-1153, amendment of 2026-12-27)
+        "executor._BLOCKERS_AT_HEAD": (
+            executor._BLOCKERS_AT_HEAD,
+            {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40},
+        ),
         # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
         "executor._end (refused, 20 blockers)": (
             executor._UPDATE.format(sets=executor.END_SETS),

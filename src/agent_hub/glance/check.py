@@ -54,6 +54,7 @@ import psycopg
 
 from agent_hub import github_access
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.features import TASK_GLANCE
 from agent_hub.glance import stages
@@ -444,5 +445,7 @@ def check_stages(context: Any) -> list[UUID]:
             return []
         try:
             return run_pass(context, app_of(context))
-        finally:
-            connection.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+        finally:  # a failed unlock closes the connection, so the lock never stays on a pooled one
+            advisory.unlock(
+                connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner="glance.stages"
+            )

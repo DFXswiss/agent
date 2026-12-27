@@ -13,7 +13,9 @@
   that turn; before the window the gateway refused that request (``turn_unconfirmed``), compaction failed for good and
   every later turn and every new session of the task met the same too-long conversation (2026-12-10). The window is
   also closed when a prompt is accepted (the turn is confirmed then anyway, ``control_routes/prompts.py``) and at the
-  end of a turn (``session.turn_ended``; a compaction after it sends its own ``PreCompact``).
+  end of a turn (``session.turn_ended``; a compaction after it sends its own ``PreCompact``). Only ``PostCompact`` says
+  that a compaction finished: a conversation on an old system prompt then gets the current rules again
+  (``sessions.SessionManager.compacted``, ADR-3132).
 * op ``session.hook_failed {session_id, event} -> {ended: bool}`` - the API process saw a decision hook
   (``DECISION_EVENTS``) fail: the session ends ``failed`` with reason ``hook_unavailable`` (unit stopped, pane
   closed; ``sessions.SessionManager.fail_running``). ``ended`` is false for a session that has ended already.
@@ -103,6 +105,8 @@ def compaction(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
             found.compacting.add(session_id)
         else:
             found.compacting.discard(session_id)
+    if not opened:
+        sessions.manager(context).compacted(session_id)
     return {}
 
 

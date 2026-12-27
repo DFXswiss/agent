@@ -168,8 +168,11 @@ implementations check them.
     The old form (`bundle_ct`) from a browser → `409 client_outdated`; the agent of an account alone keeps both forms; an own-identity agent → `403 forbidden`
 - Endpoint: `GET /v1/me/agents`
   - Auth / right: user
-  - Request → Response: → `{agents:[{agent_id,state:"confirmed"|"expired"|"active"|"revoked",label_ct,created_at,confirmed_at,claimed_at,last_used_at,revoked_at,replaces:<agent id>|null,remote}]}` of the user, newest first (`expired` = confirmed, never claimed, past the deadline; `replaces` = the main orchestrator this one replaced at its confirmation before ADR-432, or at a recovery;
-    null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432); every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082)
+  - Request → Response: `?state=&before=&limit=` (all optional) →
+    `{agents:[{agent_id,state:"confirmed"|"expired"|"active"|"revoked",label_ct,created_at,confirmed_at,claimed_at,last_used_at,revoked_at,replaces:<agent id>|null,remote}]}` of the user, newest first (`expired` = confirmed, never claimed, past the deadline; `replaces` = the main orchestrator this one replaced at its confirmation before ADR-432, or at a recovery;
+    null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432); every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082).
+    With a parameter one page newest first: `state` `live` (`active`, or `confirmed` before the claim deadline) or `ended` (`revoked` or `expired`), `limit` 1-200 (default 50), `before` the `next_before` of the previous page;
+    it adds `next_before`, `total` (the agents of the caller under `state`, counted in the statement of the page up to 10001) and `live_held` (any live agent of the caller held a copy of the caller's identity, whatever the page holds) (`contracts/changes/LISTS-ACCOUNT.md`)
 - Endpoint: `DELETE /v1/me/agents`
   - Auth / right: user
   - Request → Response: → `{revoked}`: every confirmed or active agent of the user revoked at once
@@ -496,6 +499,17 @@ The person in the web, an agent without a name and an ordinary session are never
 What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, the sealed parameters of a GitHub operation of the hosted orchestrator's session, and the sealed text of a prompt.
 There the agent's rules hold: it asks `mission lead list --pr <owner>/<name>#<n>` first.
 
+**The passes of the hosted orchestrator** (ADR-2807, `agent_hub.orchestration.passes`, `contracts/changes/ORCHESTRATOR-PASSES.md`).
+The platform starts them itself: 10 minutes after the last one while a watched task works, else 25 minutes, and at once when a watched task goes idle, asks, fails or stops.
+Both begin only once the user watches at least one task: without one there is no pass, and `mission passes show` names the reason `no_watched_task`.
+The schedule and the events lie in the hub's database, so a pause, a move, a release or a replaced session loses nothing; the job `orchestration.sweep` looks every 15 seconds.
+Only the holder of the claim runs passes: a pass takes or renews the claim for the hosted orchestrator, and none is ordered while a local orchestrator holds it.
+An event of a task another orchestrator leads wakes nobody; the next pass only reports it.
+The prompt is fixed text of the platform with task IDs and event kinds.
+The report that a pass was handed over renews the claim, so a late pass still starts with the whole of it.
+A used-up model quota, credit or cost bound stops the passes: `mission passes show` names the reason and the next time, and the notification of the orchestrator's task tells the user as for every task.
+An event stays open meanwhile and goes with the first pass afterwards.
+
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
 These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, and making a session a main orchestrator with its handover.
@@ -662,8 +676,10 @@ commands and options as `agent-platform <group> --help` lists them):
     A setup token names no account at the profile endpoint, so its record carries no address (`email` null): the web shows no address and no placeholder for it (an address is never taken from another record), and the tool's JSON shows `email` and `email_text` null
 - Command: `subscriptions list|add|login|rename|note|use|logout|remove`, `subscriptions add [--mailbox-host --mailbox-port --mailbox-user --mailbox-email --mailbox-password-stdin] [--org …] [--register-name --birth-date --consent …]`, `subscriptions add-many --file F|-`, `subscriptions mailbox --id (… | --clear | --check)`,
   `subscriptions mailbox --from-kas (--id | --all-missing) [--dry-run] [--org] [--device] [--wait]`, `subscriptions check --request [--out FILE] [--click X,Y | --relay]`, `subscriptions usage [--period five_hour|week|range] [--since] [--until] [--session] [--task]`, `subscriptions summary [--fable] [--sort name|least-free|usable-again]`,
-  `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` (SUB-COURSE-PAGED: it follows the pages of the hub's course to the last and prints the course of every subscription then, with `note` while the hub still prepares it, SUB-COURSE-PREPARED;
-  a course the hub starts again more than three times in a row ends as `hub_refused` with `course_changing`), `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
+  `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` (it prints the course of every subscription, which it orders and fetches as `subscriptions summary` does, SUB-SUMMARY-ORDER, with `note` while the hub still prepares it, SUB-COURSE-PREPARED;
+  an older hub sends the course in pages, which the tool still follows, and one that starts it again more than three times in a row ends as `hub_refused` with `course_changing`;
+  `list`, `summary` and `history` end as `hub_refused` with `summary_waiting` when the hub has not made the figures within a minute),
+  `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
   ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions"),
   `subscriptions limits --id ID [--cursor C]` (SUB-LIMITS: the history of the limits of an own subscription as the hub names them, newest first, 50 a page, `next` the command of the next page)
   - Effect: further Claude subscriptions logged in on a platform device (ADR-090, ADR-092).
@@ -915,6 +931,16 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `rules show|set|clear|sync`
   - Effect: the personal rules (ADR-344): `show` the stored text and version (`unverifiable` with a code when the record does not open; `author_not_writer` with the `next` of `credentials list` when another author wrote it, ADR-082 §9.14), `set` stores Markdown from stdin (`invalid_argument`, reason `rules_invalid`, outside the contract), `clear` deletes them;
     `set`, `clear` and `sync` keep `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`) in line for the Claude Code sessions of this computer, `claude watch` runs `sync` every round
+- Command: `mission show [--doc] [--json]`, `mission set --doc (--text|--file) [--base-version --base-record]`, `mission repositories add|remove --repo`, `mission instructions add --text [--date]`, `mission history [--doc] [--before]`
+  - Effect: the mission every orchestrator of the user shares, local and hosted: four documents, `mission` (text), `repositories` (`owner/name`), `instructions` (the user's standing instructions in the user's own words, each with its date) and `state` (what the next pass needs), each one credential record `orchestrator_<doc>` sealed under the user's `CK` (04-crypto.md §4.4);
+    `show` answers `documents`, each with `status`, `version`, `record` (the ID of its credential record), `written_at`, `author` and its content: `default` (nothing stored: version 0 and, for `mission`, the general text the repository ships), `stored`, or `unverifiable` with the `code` of `rules show`, which hides no other document
+    (`header_invalid`: the signed header names another kind than the one asked for; `read_record` opens no such record of any kind, and nothing is written on it);
+    `set` replaces a document and names the version and the record it is based on: without `--base-version` and `--base-record` only a document nobody stored (`invalid_argument`, reason `mission_base_missing`), with another version or record than the present one it changes nothing (`mission_base_stale`),
+    both with the present `version` and `record`, also when another orchestrator writes at the same moment or the document was deleted and created again;
+    a content outside the contract is `mission_invalid`, one above 65 520 bytes, or an input of more than 1 048 576 characters on stdin or in a file, `mission_size` (it is never cut), a file that is no UTF-8 text `mission_file`;
+    `add` and `remove` change the stored list, make the same change again on a version written meanwhile, write nothing when nothing changes (`record` null while nothing is stored), and refuse a stored list that does not open (`record_unreadable`);
+    `history` lists who wrote which version when from the account audit (`GET /v1/me/audit?credential=`), never the content, no version a rotation of `CK` made and none from before a deletion;
+    the session of a task gets `orchestrator_only`
 - Command: `github accounts`, `github connect --org|--identity|--signing-key`, `github connect --org --app-id --private-key [--client-id] [--installation] [--identity]`, `github primary|remove --identity`, `github default set --org|--wg`, `task create --github-identity`, `task github-identity` (KOR-47, ADR-078)
   - Effect: the GitHub identities like the web client: own accounts opened and checked on this computer, company accounts by metadata only (no client opens them, KM-35) - one whose newest version a revoked agent wrote carries `code` `author_not_writer` and `next` the reconnect into the same record (ADR-082 §9.14):
     `github connect --org <org> --app-id <app_id> --private-key <file> --identity <id>` for a GitHub App (ADR-681), `github connect --org <org> --identity <id>` for any other company record (only the operator's account can still be one);
@@ -1082,6 +1108,8 @@ commands and options as `agent-platform <group> --help` lists them):
     `model-consent`: the task may continue on DFX access while its owner's own subscription is used up (`POST /v1/tasks/{task}/model-consent`, the card `quota_choice`, ADR-081 §5)
 - Command: `mission claim take|renew|handover|release|show [--minutes] [--to] [--to-agent]`, `mission lead set|handover|end|list (--task <task_id>|--pr <owner>/<name>#<n>) [--until|--hours] [--to] [--to-agent] [--force]`, `mission watch add|remove|list [--task <task_id>]` **(ADR-2807)**
   - Effect: who runs the passes of the user's orchestrators, who leads which task or pull request until when, and which tasks the passes watch (`agent_platform.missionclaim`); `--as <name>` on every command, or `AGENT_PLATFORM_LEAD`, names this session among them; a refusal is `hub_refused` with `reason`, `holder` and `until`
+- Command: `mission passes show|pause|resume` **(ADR-2807)**
+  - Effect: the state of the passes the platform starts for the hosted orchestrator, why they stand still and until when, the last and the next one; pauses and resumes them (`agent_platform.missionclaim`)
 - Command: `pr list --wg|--task|--org [--all] [--no-status] [--fresh] [--by-person]`, `pr show <url|owner/name#n> [--wg] [--no-status] [--fresh]`, `pr who <url|owner/name#n>` (ADR-930), `pr responsible <url|owner/name#n>` (PR-LIST-OPEN:
   the responsible task - the one whose session created or adopted it, else a device's link, else a person's link - with number, title and link, and the responsible person - its assignee, else who opened it, the first signed `task.meta` author that is a person or an agent account resolved to its person, else `person_error` instead of an unknown person - and the other tasks below it,
   from the one read of `GET /v1/me/pr-involvement`, never a device or GitHub; `linked: false` when no task of a readable workgroup is linked), `pr link <url> --task`, `pr unlink <url> [--wg]`, `pr fix-conflicts <url> [--task] [--wg] [--anyway]` (KOR-48, ADR-084), `pr auto-fix <url> [on|off] [--wg]` (ADR-1088),
@@ -1678,7 +1706,7 @@ The page shows the orchestrator's state as the hub computes it (ADR-320 §1a:
    `claim_missing` (the agent is active and the session's device measured its claim missing in the session's VM after
    a move to another VM; the hub orders the restore, ADR-320 §4) the page **starts no pairing**: it follows the status
    until it is `running`, `connecting` without that reason (the hub revoked the agent - its claim was lost, or the
-   restore passed the hub's bound - and step 4 runs as usual), another phase, or a start's time passed (shown as held,
+   restore passed the hub's bound, reason `claim_lost` - and step 4 runs as usual), another phase, or a start's time passed (shown as held,
    followed live).
 4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
    (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and
@@ -1712,7 +1740,7 @@ The guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where
 It offers no file tool that writes, no `AskUserQuestion`, no browser tool that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; the profile is sent with every start of the agent, also a resume.
 The operation types its profile refuses are a session's own work that no local agent has as a platform action, or reach both sides through the same agent tool command (ADR-1750 section 5, gap G3).
 `tests/platform/hub/agents/test_local_hosted_parity.py` fails on every new difference between the two sides (gap G6).
-The harness block "Hosted orchestrator" names the fixed instructions.
+The rules of the role `hosted` (`05-runner.md` §8) and the topic `hosted-orchestrator` hold the fixed instructions.
 
 **Telegram** (ADR-706).
 The conversation of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
