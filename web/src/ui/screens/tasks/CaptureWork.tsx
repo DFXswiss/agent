@@ -324,7 +324,7 @@ function CapturePlan({
   const choices = useSprintChoices(org, topic === '' ? null : topic, planned);
   const sprints = choices.status === 'ready' ? choices.sprints : [];
   // a sprint of another topic is no choice: the form sends none
-  const chosen = sprints.some((item) => item.id === values.sprint) ? (values.sprint ?? '') : '';
+  const chosen = sprints.find((item) => item.id === values.sprint)?.id ?? '';
   const invalid = capturePoints(values) === undefined;
   return (
     <>
