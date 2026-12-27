@@ -9,8 +9,8 @@ reaches it. All registries live on the event loop; publishers and the bus thread
 - Bus callbacks: a committed event (`hub_events`) is read once per process - only when a stream of its org is open
   here - and offered to the org's streams, those of one scope in the order of their `scope_seq` whatever the order of
   their notifications (`_on_event`); a frame of another process is delivered like a local one; an oversized
-  frame of another process becomes a `resync`/`reconcile` for its audience; a lost bus connection resyncs every
-  stream and sends every device `reconcile`.
+  frame of another process becomes a `resync`/`reconcile` for its audience; a lost bus connection, or a gap a
+  process reports whose bus gave up unsent messages, resyncs every stream and sends every device `reconcile`.
 - Watched kinds (`agent_hub.events.watched`): a committed event of a watched kind is read only when a local stream
   watches its session with the kind's parameter (the event notification names kind and session).
 - Platform browsers (KOR-44, `agent_hub.stream.browser`): the service keeps the lease of every session whose browser a

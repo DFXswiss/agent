@@ -26,6 +26,10 @@ all arrives twice, which a listener ignores. The other frames and hints of the b
 queues them for a receiver (03-api.md section 6.2). `stop` sends what is queued; what is handed over later, or still
 unsent then, goes out on a connection of its own (`_send_apart`); what that cannot send either is lost and logged, and
 the next event of its scope closes the gap.
+The queue is bounded, and no caller ever waits for it: once more than `QUEUE_MAX` messages wait (a database out of
+reach for long), they give way to one `GAP` on `hub_events`. It is sent again like an event notification, and every
+process that receives it, this one included, reports the gap (`on_gap`), so all receivers pull what they missed. Only
+the frames that end the streams of a revoked key (`close_keys`) stay queued, since no pull replaces them.
 When the listening connection breaks, the bus reconnects (backoff 0.2 s doubling to 5 s) and reports the gap
 (`on_gap`): notifications sent meanwhile are lost, so the process resyncs every local receiver.
 """
@@ -48,7 +52,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.events.notify import Appended, parse
 from agent_hub.http import timing
-from agent_hub.stream.publish import Audience, Published, check
+from agent_hub.stream.publish import CLOSE_KEYS, Audience, Published, check
 
 LOG = logging.getLogger("agent_hub.stream")
 STREAM_CHANNEL = "hub_stream"
@@ -58,6 +62,11 @@ RECONNECT_MIN_SECONDS = 0.2
 RECONNECT_MAX_SECONDS = 5.0
 READY_TIMEOUT_SECONDS = 30.0
 WAKE = ""  # the empty message: wakes listeners (stop), ignored by every process
+GAP = "gap"  # on `EVENT_CHANNEL`: messages were given up, so every process resyncs its receivers
+QUEUE_MAX = 10_000
+"""The most messages that wait for the sender: at most about 80 MB (`NOTIFY_LIMIT` each), and far more than one request
+publishes (a page that completes 50 tasks sends about 250)."""
+_ENDS_KEYS = f'],"f":"{CLOSE_KEYS}",'  # how `encode` writes the frame type of a `close_keys` frame
 _AUDIENCE_KINDS = frozenset({"org", "user", "device", "all"})
 NOTIFY_ALL = (
     "SELECT pg_notify(m.channel, m.text)"
@@ -158,7 +167,8 @@ class Bus:
         """The messages to send, each with its channel; None ends the sender."""
         self._ending = threading.Lock()
         self._ended = False
-        """Whether `stop` ended the queue (under `_ending`): no event notification is queued behind its end."""
+        """Whether `stop` ended the queue: no event notification is queued behind its end. Read and set under `_ending`,
+        which every caller that queues holds, so `_enqueue` alone empties an overfull queue."""
         self._threads: list[threading.Thread] = []
         self.listener_pid: int | None = None
 
@@ -193,17 +203,38 @@ class Bus:
 
     def send(self, text: str) -> None:
         """Queue one message for `STREAM_CHANNEL`."""
-        self._queue.put((STREAM_CHANNEL, text))
+        with self._ending:
+            self._enqueue(STREAM_CHANNEL, [text])
 
     def send_events(self, texts: Sequence[str]) -> None:
         """Queue the notifications of events that are committed, in their order (`agent_hub.db.pool.HubPool.carry`);
         once the bus stopped, the caller sends them itself (a pass of a job that outlived the hub's stop)."""
         with self._ending:
             if not self._ended:
-                for text in texts:
-                    self._queue.put((EVENT_CHANNEL, text))
+                self._enqueue(EVENT_CHANNEL, texts)
                 return
         self._send_apart(texts)
+
+    def _enqueue(self, channel: str, texts: Sequence[str]) -> None:
+        """Queue messages (under `_ending`). When more than `QUEUE_MAX` wait then, all of them give way to one `GAP`,
+        except the `close_keys` frames. The events given up are committed already, so the pull after the gap finds
+        them. After the stop the queue only empties: nothing is given up."""
+        for text in texts:
+            self._queue.put((channel, text))
+        if self._ended or self._queue.qsize() <= QUEUE_MAX:
+            return
+        given_up = 0
+        staying: list[tuple[str, str] | None] = [(EVENT_CHANNEL, GAP)]
+        with contextlib.suppress(queue.Empty):
+            while True:
+                message = self._queue.get_nowait()
+                if message is None or _ENDS_KEYS in message[1]:
+                    staying.append(message)
+                else:
+                    given_up += 1
+        for message in staying:
+            self._queue.put(message)
+        LOG.error("live bus: %d unsent message(s) given up; every process resyncs its receivers instead", given_up)
 
     def _send_loop(self) -> None:
         kept: list[tuple[str, str]] = []  # the event notifications of a batch that failed
@@ -260,6 +291,9 @@ class Bus:
             return
         try:
             if channel == EVENT_CHANNEL:
+                if payload == GAP:
+                    self._on_gap()
+                    return
                 self._on_event(parse(payload))
                 return
             if payload.startswith(self._own):

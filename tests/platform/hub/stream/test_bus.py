@@ -1,7 +1,6 @@
 """U-HUB-stream (bus): the `hub_stream` message format, oversized frames, own and invalid messages, the wake-up on
-stop, a failing sender, the event notifications it keeps, also over the stop, and the reconnect of a broken listening
-connection with its gap report (03-api.md section 5,
-00-overview.md section 4)."""
+stop, a failing sender, the event notifications it keeps, also over the stop, the bound of its queue, and the
+reconnect of a broken listening connection with its gap report (03-api.md section 5, 00-overview.md section 4)."""
 
 from __future__ import annotations
 
@@ -167,6 +166,39 @@ def test_an_event_notification_outlives_a_failed_batch(migrated_db: HubDatabase)
             recorder.next(0.5)
         bus._pool = pool
         assert [recorder.next()[1].scope_seq for _ in range(2)] == [3, 4]
+
+
+def test_an_overfull_queue_gives_way_to_one_gap(
+    migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While nothing can be sent, the queue stays within its bound and no caller waits. Afterwards the process that
+    gave up messages and every other one learn of the gap, a frame that ends the streams of a revoked key still
+    arrives, and the bus works as before."""
+    monkeypatch.setattr(bus_module, "QUEUE_MAX", 150)
+    mine, others = Recorder(), Recorder()
+    keys = Published(Audience("user", ORG), "close_keys", {"key_ids": ["a key"]})
+    with running_bus(migrated_db, others, "other"), running_bus(migrated_db, mine) as bus:
+        pool, bus._pool = bus._pool, NoConnection()  # type: ignore[assignment]
+        bus.send_events([_event(seq) for seq in range(1, 101)])
+        assert wait_for(lambda: "100 message(s) could not be sent" in caplog.text)  # from here on it takes nothing more
+        bus.send(encode("me", keys))
+        for seq in range(101, 1101):
+            bus.send_events([_event(seq)])
+            bus.send(encode("me", Published(Audience("org", ORG), "log", {})))
+            assert bus._queue.qsize() <= 150
+        assert "unsent message(s) given up" in caplog.text
+        bus._pool = pool
+
+        def until_the_gap(recorder: Recorder) -> list[tuple[str, Any]]:
+            return list(iter(lambda: recorder.next(10), ("gap", None)))
+
+        assert [item.scope_seq for _, item in until_the_gap(mine)] == list(range(1, 101))
+        assert [item.scope_seq for _, item in until_the_gap(others)] == list(range(1, 101))
+        assert others.next() == ("message", BusMessage("me", keys))
+        bus.send_events([_event(1101)])
+        for recorder in (mine, others):
+            while getattr(recorder.next()[1], "scope_seq", None) != 1101:
+                pass  # what was still queued behind the gap
 
 
 def test_the_stop_sends_what_is_unsent_and_what_comes_after_it(
