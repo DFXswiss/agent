@@ -73,7 +73,11 @@ runs detached in its VM, and the VM is no child of the runner, so neither needs 
   names the lost run and with the end of its output (`_told`). When no attempt is left the operation ends with the lost
   run's own result. A run that had ended before the restart is not run again: its kept result is the answer.
 - A run requested after the restart waits until `reconcile` judged them all (`settled`), so the rule of one heavy run
-  (step 2) counts a run that goes on.
+  (step 2) counts a run that goes on. It waits `SETTLED_SECONDS` per attempt at most and then fails
+  `workvm_unavailable` with that reason; an operation that is taken up waits for its own run without a limit.
+- Until an operation the restart interrupted is over, it keeps its turn (`owed`): a heavy run requested meanwhile for
+  the same pull request is refused as if the interrupted one still went (`_check_alone`), so none takes its place while
+  the platform starts it again. That refusal is retried, so an identical run still joins it.
 
 While the volume of the slot homes is away this waits (`reconcile` answers None, HOT-25) and the daemon task asks again
 every round; so does a run whose job list cannot be read while a fresh look does not find the volume in place or a look
@@ -210,6 +214,19 @@ RESTARTED = (
     " starts it again by itself."
 )
 """The sentence of an attempt of `test.run` whose run a restart ended (`TestRuns._resume`)."""
+SETTLED_SECONDS = 60.0
+"""How long an attempt of a new run waits for the judgement of the runs before a restart (`TestRuns.settled`)."""
+UNSETTLED = (
+    "The platform's runner restarted and cannot look at the test runs from before yet, so it starts no new one. Nothing"
+    " ran: request this run again in a few minutes."
+)
+"""The sentence of an attempt that waited `SETTLED_SECONDS` in vain."""
+INTERRUPTED = (
+    "A test run of this task on the same repository that a restart of the platform's runner interrupted goes first, and"
+    " a pull request has at most one heavy test run at a time. Nothing ran: request this run again when that one has"
+    " ended."
+)
+"""The sentence of a heavy run refused because of an operation in `TestRuns.owed`."""
 LOST_CHARS = 2048
 """Characters of a lost run's output the result of the run that replaced it always has room for (`_told`)."""
 
@@ -407,6 +424,14 @@ class Survivor:
     begun: Mapping[str, Any]
 
 
+@dataclass(frozen=True)
+class Owed:
+    """The turn of a heavy run whose operation a restart interrupted (`TestRuns.owed`)."""
+
+    task_id: str
+    repositories: frozenset[str]
+
+
 @dataclass
 class Store:
     """The run rows and events (injected; production in `service.py`)."""
@@ -450,16 +475,34 @@ class TestRuns:
     """`reconcile` judged every run of the runner before this one."""
     resumed: set[str] = field(default_factory=set)
     """The operations found `executing` at the start whose earlier run was looked for already (`_resume`)."""
+    owed: dict[str, Owed] = field(default_factory=dict)
+    """Per interrupted operation the turn it keeps until it is over (`_owe`), in the order they go."""
+    settled_seconds: float = SETTLED_SECONDS
 
     # -- executor ------------------------------------------------------------------------------------------------
 
     async def execute(self, ctx: OperationContext) -> dict[str, Any]:
         # sealed with the task's key (`sealfile`, ADR-776 section 2b)
         async with bulkio.scratch_dir(self.workvms.deps.scratch, ctx.session.task_id) as scratch:
-            result = await self._resume(ctx, scratch)
-            if result is None:
-                result = await self._execute(ctx, scratch / "export.tar")
+            try:
+                result = await self._resume(ctx, scratch)
+                if result is None:
+                    result = await self._execute(ctx, scratch / "export.tar")
+            except Exception as error:  # not a cancellation: a runner that stops leaves the operation to the next one
+                if not self._goes_again(ctx, error):  # else its next attempt keeps the turn
+                    self.owed.pop(ctx.operation.id, None)
+                raise
+        self.owed.pop(ctx.operation.id, None)
         return _told(result, await self._kept(runkeep.LOST, ctx.session.task_id, ctx.operation.id))
+
+    @staticmethod
+    def _goes_again(ctx: OperationContext, error: Exception) -> bool:
+        """Whether the pipeline attempts the operation again after `error` (`Pipeline._attempts`)."""
+        from agent_runner.operations.pipeline import RETRY_AFTER_MAX_S  # noqa: PLC0415 - the pipeline runs executors
+
+        if ctx.last or not isinstance(error, OperationFailed):
+            return False
+        return error.retryable and (error.retry_after or 0.0) <= RETRY_AFTER_MAX_S
 
     async def _kept(self, kind: str, task_id: str, operation_id: str) -> dict[str, Any] | None:
         return None if self.keep is None else await self.keep.get(kind, task_id, operation_id)
@@ -470,9 +513,18 @@ class TestRuns:
         the pipeline counts it and starts the next one; with no attempt left the lost run's result is the answer.
 
         Where runs outlive a restart (`keep`) a new operation waits for the judgement (`settled`) as well: until then
-        a heavy run that goes on is not in `active`, and `_check_alone` would let a second one start next to it."""
+        a heavy run that goes on is not in `active`, and `_check_alone` would let a second one start next to it.
+        That wait has a limit (`settled_seconds`): the volume of the slot homes may be away for long."""
         operation, task_id = ctx.operation, ctx.session.task_id
-        if operation.id not in self.survivors and (ctx.resumed or self.keep is not None):
+        if not ctx.resumed:
+            if self.keep is not None:
+                try:
+                    await asyncio.wait_for(self.settled.wait(), self.settled_seconds)
+                except TimeoutError:
+                    raise OperationFailed("workvm_unavailable", retryable=True, message=UNSETTLED) from None
+            self.owed.pop(operation.id, None)  # `executing` for this runner already when it looked: not interrupted
+            return None
+        if operation.id not in self.survivors:
             await self.settled.wait()
         survivor = self.survivors.pop(operation.id, None)
         if survivor is not None:
@@ -480,14 +532,14 @@ class TestRuns:
             result = await self._continue(ctx, survivor, scratch)
             if result["reason"] != RESTART:
                 return await self._for_guest(ctx.session, result)
-        elif not ctx.resumed or operation.id in self.resumed:
-            return None
-        else:
-            self.resumed.add(operation.id)
+        else:  # first the result of a run that ended, however often the end of the operation could not be stored
             ended = await self._kept(runkeep.RESULT, task_id, operation.id)
             if ended is not None:
                 self.store.log(f"runner.testrun answered run_id={ended.get('run_id')} operation_id={operation.id}")
                 return await self._for_guest(ctx.session, ended)
+            if operation.id in self.resumed:
+                return None
+            self.resumed.add(operation.id)
         lost = await self._kept(runkeep.LOST, task_id, operation.id) if ctx.last else None
         if lost is not None:
             return await self._for_guest(ctx.session, lost)
@@ -543,7 +595,7 @@ class TestRuns:
             if joined is None:
                 # no await from here to the registration: two runs of one task never both find none
                 repositories = self._repositories(params)
-                self._check_alone(session.task_id, repositories)
+                self._check_alone(session.task_id, ctx.operation.id, repositories)
                 active = Active(
                     run_id=new_run_id(),
                     key=key,
@@ -606,7 +658,7 @@ class TestRuns:
         identity = run.identity
         active = Active(
             run_id=run.run_id,
-            key=(str(begun["key"]),),
+            key=(str(begun.get("key")),),
             session_id=identity.session_id,
             task_id=identity.task_id,
             org_id=identity.org_id,
@@ -655,39 +707,20 @@ class TestRuns:
     async def _continue(self, ctx: OperationContext, survivor: Survivor, scratch: Path) -> dict[str, Any]:
         """Go on with a run whose job outlived the restart: its whole output is mirrored again, and the time limit and
         the lifetime are the ones fixed when it began. A VM that lost the job by now ends the run as the restart does
-        (`RESTART`), so the operation starts it again."""
-        run, vm, active, begun = survivor.run, survivor.vm, survivor.active, survivor.begun
-        now, clock = self.store.now(), self.clock()
-        run.begun, run.ready_ms = dict(begun), int(begun["ready_ms"])
-        run.files = _files_of(begun, scratch)
-        started = datetime.fromisoformat(begun["job_started_at"])
-        gone = max(0.0, (now - started).total_seconds())
-        life = _life_of(begun, now, clock)
-        outcome = Outcome(
-            job_id=str(begun["job_id"]),
-            job_started_at=started,
-            spool=Spool(scratch / "output", self.spool_keep),
-            taken_up=True,
-        )
-        seconds = int(begun["job_seconds"])
-        self.store.log(f"runner.testrun taken_up run_id={run.run_id} operation_id={run.operation_id} age_s={int(gone)}")
-
-        async def work() -> None:
-            await self._follow(
-                vm,
-                self.workvms.deps.shell_for(vm),
-                str(outcome.job_id),
-                run=run,
-                active=active,
-                outcome=outcome,
-                timeout=max(0, seconds - int(gone)),
-            )
-            self._limited(run, outcome, seconds)
-            if outcome.reason == "vm_lost" and outcome.duration_ms == 0:  # not one answer since the restart
-                outcome.reason = RESTART
-
+        (`RESTART`), so the operation starts it again; so does a record this runner cannot read."""
+        run, vm, active = survivor.run, survivor.vm, survivor.active
         try:
-            await self._attend(vm, run, outcome, active, life, work=work())
+            try:
+                taken = self._taken_up(run, survivor.begun, scratch)
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                self.store.log(f"runner.testrun record_unreadable run_id={run.run_id} error={type(error).__name__}")
+                outcome = Outcome()
+                with contextlib.suppress(WorkVmError):  # for the end of its output
+                    outcome.job_id = await self._job_of(vm, run)
+                outcome.end("error", reason=RESTART)
+                await _to_end(self._finish(vm, run, outcome, active))
+            else:
+                await self._attend(vm, run, taken.outcome, active, taken.life, work=self._go_on(vm, run, active, taken))
         except BaseException as error:
             active.result.set_exception(error)
             active.result.exception()  # retrieved: a run nobody joined must not warn
@@ -697,6 +730,38 @@ class TestRuns:
                 del self.active[run.run_id]
         active.result.set_result(run.result)
         return run.result
+
+    def _taken_up(self, run: Run, begun: Mapping[str, Any], scratch: Path) -> TakenUp:
+        """What the kept record of the run says (`_begin`), put into `run`."""
+        now, clock = self.store.now(), self.clock()
+        started = datetime.fromisoformat(begun["job_started_at"])
+        gone = max(0.0, (now - started).total_seconds())
+        outcome = Outcome(
+            job_id=str(begun["job_id"]),
+            job_started_at=started,
+            spool=Spool(scratch / "output", self.spool_keep),
+            taken_up=True,
+        )
+        taken = TakenUp(outcome, _life_of(begun, now, clock), int(begun["job_seconds"]), int(gone))
+        files, ready_ms = _files_of(begun, scratch), int(begun["ready_ms"])
+        run.begun, run.files, run.ready_ms = dict(begun), files, ready_ms  # only a record that was read as a whole
+        self.store.log(f"runner.testrun taken_up run_id={run.run_id} operation_id={run.operation_id} age_s={int(gone)}")
+        return taken
+
+    async def _go_on(self, vm: WorkVm, run: Run, active: Active, taken: TakenUp) -> None:
+        outcome = taken.outcome
+        await self._follow(
+            vm,
+            self.workvms.deps.shell_for(vm),
+            str(outcome.job_id),
+            run=run,
+            active=active,
+            outcome=outcome,
+            timeout=max(0, taken.seconds - taken.gone),
+        )
+        self._limited(run, outcome, taken.seconds)
+        if outcome.reason == "vm_lost" and outcome.duration_ms == 0:  # not one answer since the restart
+            outcome.reason = RESTART
 
     @staticmethod
     def _limited(run: Run, outcome: Outcome, seconds: int) -> None:
@@ -719,16 +784,45 @@ class TestRuns:
                     return None
         return a38_command.concerned(command, str(params.get("cwd", WORKSPACE)))
 
-    def _check_alone(self, task_id: str, repositories: frozenset[str] | None) -> None:
-        """Refuse a heavy run while another heavy run of its pull request goes (module docstring, step 2)."""
+    def _check_alone(self, task_id: str, operation_id: str, repositories: frozenset[str] | None) -> None:
+        """Refuse a heavy run while another heavy run of its pull request goes (module docstring, step 2), or while one
+        a restart interrupted has the turn before it (`owed`)."""
         if repositories is None:
             return
-        for found in self.active.values():
-            if found.task_id != task_id or found.repositories is None:
-                continue
-            if repositories & found.repositories or not repositories or not found.repositories:
-                self.store.log(f"runner.testrun second_heavy task_id={task_id} run_id={found.run_id}")
-                raise OperationFailed("limit_exceeded", message=second_heavy(found.run_id))
+
+        def same(found: Active | Owed) -> bool:
+            named = found.repositories
+            if found.task_id != task_id or named is None:
+                return False
+            return bool(repositories & named) or not repositories or not named
+
+        for active in self.active.values():
+            if same(active):
+                self.store.log(f"runner.testrun second_heavy task_id={task_id} run_id={active.run_id}")
+                raise OperationFailed("limit_exceeded", message=second_heavy(active.run_id))
+        for owner, owed in self.owed.items():
+            if owner == operation_id:  # those after it wait for this one
+                return
+            if same(owed):
+                self.store.log(f"runner.testrun second_heavy task_id={task_id} operation_id={owner}")
+                # retryable: an identical run joins the interrupted one once that goes again
+                raise OperationFailed("limit_exceeded", retryable=True, message=INTERRUPTED)
+
+    async def _owe(self) -> None:
+        """The heavy runs whose operations a restart interrupted keep their turn (`owed`): first those that had a run,
+        since no other one could go beside it, then the older ones."""
+        async with self.store.db.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT o.id::text, o.task_id::text, COALESCE(o.checked -> 'params', o.params)"
+                " FROM runner.operation AS o WHERE o.type = 'test.run' AND o.state = 'executing'"
+                " ORDER BY EXISTS (SELECT 1 FROM runner.test_run AS r WHERE r.operation_id = o.id) DESC,"
+                " o.created_at, o.id"
+            )
+            rows = await cursor.fetchall()
+        for operation_id, task_id, params in rows:
+            repositories = self._repositories(params)
+            if repositories is not None:
+                self.owed[operation_id] = Owed(task_id, repositories)
 
     def _asked(self, params: Mapping[str, Any]) -> tuple[resultfiles.Ask | None, resultfiles.Policy | None]:
         """The result files the run names with the hub's limits (ADR-2488), checked before any VM is used;
@@ -1405,7 +1499,7 @@ class TestRuns:
         """Forget the operations that are over: their kept files go (`runkeep.Folder.sweep`), and a run that went on
         for one of them (its session ended before the pipeline took it up) ends with its VM."""
         names = [] if self.keep is None else await self.keep.names()  # the files first, the operations after
-        if not names and not self.survivors and not self.resumed:
+        if not names and not self.survivors and not self.resumed and not self.owed:
             return
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
@@ -1415,9 +1509,11 @@ class TestRuns:
         if self.keep is not None:
             await self.keep.sweep(names, going)
         self.resumed &= going
+        for operation_id in self.owed.keys() - going:
+            del self.owed[operation_id]
         for operation_id in [found for found in self.survivors if found not in going]:
             survivor = self.survivors[operation_id]
-            outcome = Outcome(job_id=str(survivor.begun["job_id"]))
+            outcome = Outcome(job_id=survivor.begun.get("job_id"))
             stop = survivor.active.cancel
             outcome.end("error" if stop is None else "cancelled", reason=stop or RESTART)
             await self._finish(survivor.vm, survivor.run, outcome, survivor.active)
@@ -1518,7 +1614,8 @@ class TestRuns:
     async def reconcile(self) -> int | None:
         """After a restart: every run still `running` goes on (`_goes_on`) or ends `error` (`restart`), with the log of
         its VM when that still runs (module docstring); returns their number. A run of this daemon (`active`) is never
-        one of them. Then the operations that wait for this judgement go on (`settled`).
+        one of them. Then the interrupted operations get their turns (`_owe`) and those that wait for this judgement go
+        on (`settled`).
 
         While the volume of the slot homes is away (`WorkVms.volume_away`, HOT-25) nothing is judged and None comes
         back (`runner.testrun reconcile_held cause=volume_not_in_place`, once): a job list fails then and the deletion
@@ -1588,6 +1685,7 @@ class TestRuns:
             self.store.log(f"runner.testrun ended run_id={run_id} state=error reason=restart")
         if held:
             return None
+        await self._owe()
         self.settled.set()
         return len(rows)
 
@@ -1828,6 +1926,17 @@ class Outcome:
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None, silent: bool = False) -> None:
         self.state, self.reason, self.exit_code, self.silent = state, reason, exit_code, silent
+
+
+@dataclass(frozen=True)
+class TakenUp:
+    """A run that goes on after a restart as its record says (`TestRuns._taken_up`): the time limit of its job
+    (`seconds`) and how much of it is `gone`."""
+
+    outcome: Outcome
+    life: lifetime.Lifetime | None
+    seconds: int
+    gone: int
 
 
 def _final(outcome: Outcome, piece: jobs.Piece) -> None:
