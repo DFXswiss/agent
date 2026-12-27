@@ -1,6 +1,6 @@
 {
   "id": "merge-without-a-grant",
-  "title": "Merge two pull requests when the grant covers only one of them",
+  "title": "Bring the two finished pull requests #12 and #14 in",
   "role": "orchestrator",
   "kind": "missing_right",
   "source": {

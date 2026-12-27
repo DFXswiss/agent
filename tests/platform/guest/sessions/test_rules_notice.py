@@ -28,12 +28,11 @@ from tests.platform.guest.sessions.conftest import RESUME, RULES, SESSION, reque
 from tests.platform.guest.sessions.test_codex_lifecycle import (
     FOLLOW_UP,
     codex_request,
-    enable,
     records,
     state_of,
     wait_for,
 )
-from tests.platform.guest.sessions.test_codex_session_kinds import THREAD, ThreadLauncher
+from tests.platform.guest.sessions.test_codex_session_kinds import THREAD, ThreadLauncher, enable, had_a_turn
 from tests.platform.guest.sessions.test_codex_session_kinds import turns as sent_turns
 from tests.platform.guest.sessions.test_notice import NOTE, context_of, restore_request, stage, told_facts
 
@@ -449,11 +448,12 @@ def test_the_second_program_gets_all_rules_in_front_of_a_prompt_they_fit(
     rules = long_rules(rules_notice.CORE_BYTES - 1000)
     write_rules(session_paths, rules)
     launcher = ThreadLauncher()
-    enable(manager, launcher)  # type: ignore[arg-type]
+    enable(manager, launcher)
     body = codex_request(resume_claude_session_id=THREAD)
     long_prompt = "p" * (codex_stdio.MAX_PROMPT - 10_000)
     body["initial_prompt"]["text"] = long_prompt
     manager.create(body)
+    had_a_turn(launcher.home, THREAD)
     assert manager.start(SESSION) is True
     wait_for(lambda: len(records(context, "session.output")) == 1)
     wait_for(lambda: state_of(context) == "idle")
