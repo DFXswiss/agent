@@ -60,6 +60,11 @@ WARM_SECONDS = 5.0
 two logs."""
 WARM_ORGS = 5000
 """The organizations whose logs it verifies at most."""
+WARM_WEIGHT = 10_000_000
+"""The sum of the squared lengths of the logs it verifies at most, so that a start never fills the memory: a verified log
+keeps the state after each entry, and each of those names every key epoch before it. Of key rotations alone, the worst
+case, a log of 1,000 entries held 20 MiB and one of 5,000 held 452 MiB, so this is about 200 MiB, or one log of 3,162
+entries (measured 2026-12-27, #3155)."""
 monotonic = time.monotonic
 """The clock of its limit (the tests set their own)."""
 
@@ -335,22 +340,29 @@ def warm_org_logs(pool: Pool, root_key: bytes, *, limit: float = WARM_SECONDS) -
     """Verify the stored membership logs once before the hub serves, the longest first, so that no first request after a
     start verifies a whole one (ADR-1191; after `warm_platform_state` in the lifespan of `agent_hub.app`).
 
-    Every log is read in a transaction of its own, and none starts after `limit` seconds: what is left then are the
-    shorter ones, which the first request that needs each verifies, as before this step existed. A log that does not
-    verify or cannot be decoded is left to the requests too, and holds no other log back. Any other error never stops
-    the start: it is logged."""
+    Every log is read in a transaction of its own, none starts after `limit` seconds, and one that would take the
+    memory of this step over its bound (`WARM_WEIGHT`) is left out: the first request that needs such a log verifies
+    it, as before this step existed. A log that does not verify or cannot be decoded is left to the requests too, and
+    holds no other log back. Any other error never stops the start: it is logged."""
     end = monotonic() + limit
     try:
         with pool.connection() as connection:
             with connection.transaction():
                 platform = platform_state(connection, root_key)
                 orgs = [_org(record) for record in connection.execute(_LONGEST_FIRST, (WARM_ORGS,))]
-            for done, org in enumerate(orgs):
+            done = weight = 0
+            for org in orgs:
                 if monotonic() >= end:
-                    LOG.warning("membership logs: %d of %d verified before the hub serves", done, len(orgs))
-                    return
+                    break
+                own = (org.head_seq + 1) ** 2
+                if weight + own > WARM_WEIGHT:
+                    continue
+                weight += own
                 with contextlib.suppress(StoredLogInvalid, ValueError, RecursionError), connection.transaction():
                     verified_log(connection, org, platform)
+                    done += 1
+        if done < len(orgs):
+            LOG.warning("membership logs: %d of %d verified before the hub serves", done, len(orgs))
     except StoredLogInvalid:  # the platform log
         return
     except Exception:

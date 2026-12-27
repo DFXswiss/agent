@@ -9,7 +9,9 @@ Status: Accepted (2026-12-15); the repair of two existing violations of [ADR-119
   The served hub freezes the objects its start built (`gc.freeze`) right before it serves.
 
 Amended 2026-12-27 by #3155: the lifespan of the hub verifies the stored membership logs of the organizations as well (`warm_org_logs`), right after the platform log and before the hub serves.
-The longest logs come first, and none starts after 5 seconds; a log it did not reach or that does not verify is left to the requests, and no failure stops the start.
+The longest logs come first, none starts after 5 seconds, and at most 5,000 organizations are read.
+The memory of the step is bounded by the squared lengths of the logs (`WARM_WEIGHT`, about 200 MiB in the worst case, one log of at most 3,162 entries): a log over it is left out.
+A log the step did not verify is left to the requests, and no failure stops the start.
 
 (Numbered after its pull request, `adr/README.md`.)
 

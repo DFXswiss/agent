@@ -115,7 +115,7 @@ def test_the_start_verifies_the_longest_logs_first_and_leaves_a_broken_one(
     world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     pool, root_key = world.hub.pool, world.hub.config.platform_root_key
-    short, long, broken = (world.public_org() for _ in range(3))
+    broken, short, long = (world.public_org() for _ in range(3))
     for _ in range(2):
         wg = new_id()
         long.add("wg_create", long.founder, wg=wg, epoch=1)
@@ -127,14 +127,24 @@ def test_the_start_verifies_the_longest_logs_first_and_leaves_a_broken_one(
         logs.warm_org_logs(pool, root_key, limit=5.0)
     assert [kept(world, draft.id) for draft in (long, short, broken)] == [True, False, False]
     assert "1 of 3 verified before the hub serves" in caplog.text
-    # one founder's identity no longer fits its log: that log alone is left to the requests
+    # a log over the bound of the memory is left out, the shorter ones are not
+    logs.ORG_LOGS.clear()
+    with monkeypatch.context() as patched:
+        patched.setattr(logs, "WARM_WEIGHT", 8)  # three entries weigh 9, one weighs 1
+        logs.warm_org_logs(pool, root_key)
+    assert [kept(world, draft.id) for draft in (long, short, broken)] == [False, True, True]
+    # one founder's identity no longer fits its log: that log alone is left to the requests, also when another follows
     with pool.connection() as connection:
         connection.execute(
             "UPDATE hub.user_identity SET sig_pub = %s WHERE user_id = %s", (b"\x01" * 32, broken.founder.id)
         )
     logs.ORG_LOGS.clear()
+    caplog.clear()
+    ids = [row[0] for row in world.rows("SELECT id::text FROM hub.org ORDER BY log_head_seq DESC, id")]
+    assert ids == [long.id, broken.id, short.id]
     logs.warm_org_logs(pool, root_key)
     assert [kept(world, draft.id) for draft in (long, short, broken)] == [True, True, False]
+    assert "2 of 3 verified before the hub serves" in caplog.text
 
 
 def test_a_start_that_cannot_verify_the_membership_logs_still_starts(
