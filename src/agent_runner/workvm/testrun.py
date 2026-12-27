@@ -2057,8 +2057,8 @@ class TestRuns:
         """The attempts of other devices' runs this device carried before the restart (`runkeep.PLACED`): one whose VM
         still runs, or whose end was kept (`_keep_end`), waits in `placed_here` for the target to take it up
         (`agent_runner.runplace.target`). One whose VM is gone before that waits there as well, with the end `vm_lost`
-        and the last output that was kept, so its session hears of it at once. Without a record that can be read it goes,
-        and the hub's lease ends the attempt."""
+        and the last output that was kept, so its session hears of it at once. Without a record that can be read it
+        goes, and the hub's lease ends the attempt."""
         for task_id, placement in [] if self.keep is None else await self.keep.placed():
             if placement in self.placed_here or placement in self.carrying:
                 continue
