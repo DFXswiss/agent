@@ -913,7 +913,7 @@ point 9).
   Paused sessions of the
   VM move with their next prompt and continue from their checkpoints (§6.3, ADR-072).
   A failed replacement ends the
-  session `vm_set_aside`; no slot or no ready golden stays `capacity_exhausted`.
+  session `vm_set_aside`; no room or no ready golden stays `capacity_exhausted`.
   Alert: log line
   `runner.alert vm_broken vm_id=… code=… sessions=…` once per VM, gauge `agent_runner_device_vms_broken`, Grafana
   rule `agent-runner-vm-broken` (08-monitoring.md).
@@ -971,7 +971,7 @@ point 9).
   VM of an older size whose sessions may move by the rule of §3.6: a new VM of the current size replaces it
   (`vm.size_replaced`);
   one whose sessions may not move is left for them (their preference restarts it); (5) a new VM of the current size
-  from the pool, else a clone, when a slot is free (§3.4) – without a ready golden yet (a device just added still
+  from the pool, else a clone, when there is room for it (§3.4) – without a ready golden yet (a device just added still
   builds it) `capacity_exhausted` (`golden`), not `vm_start_failed` (KOR-67); (6) else the session fails
   `capacity_exhausted`.
   A VM closed for new sessions by an operator (`agent-runner vm cordon`, or a requested
@@ -1492,7 +1492,7 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    ended first, no other child) and
    each such session has a checkpoint of itself or its task to continue from (`vm.guest_outgrown`, HOT-38); a session
    without any checkpoint still needs a request by hand;
-2. a stopped VM held only by due or missing checkpoints is started to take them (when a slot is free without
+2. a stopped VM held only by due or missing checkpoints is started to take them (when there is room without
    stopping another workgroup's VM; attempts 5 min apart, doubling, at most 3 until a new request by hand or until
    the VM ran for its sessions; kept across restarts in `runner.golden_switch_attempt`, HOT-24);
 3. a running VM is stopped – the retire hooks take the final checkpoints of its sessions – and judged again; a hold
