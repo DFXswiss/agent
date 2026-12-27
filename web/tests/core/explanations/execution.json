@@ -705,7 +705,6 @@
     "workvm.panel.release": "open",
     "workvm.panel.starting": "state",
     "workvm.run.output.not_stored": "state",
-    "workvm.runtime": "open",
     "workvm.size.session.note": "open"
   }
 }
