@@ -258,6 +258,7 @@ sentence "The platform has no price for them: do not invent one and do not conve
   task lists order by `equivalent`; the tab "Consumption" shows it first in the summary and per session, the tab
   "Details" in its one-glance line, the task list row in an `equivalent` order; always named "a comparison value at
   market prices, not money spent", beside and never added to `charged_micro_usd`.
+  Amended 2026-12-26: in the tab "Consumption" these words stand behind the i symbol of the card (`consumption.info`), not beside the amount.
 - **Network egress:** what a session sent (its `net_tx_bytes`: the bytes of its model requests) and what each of its
   work VMs sent (the VM's interface counter), as monitoring samples them - cumulative counters since the start.
   The

@@ -337,9 +337,9 @@ function RunnerVersion({ version }: { readonly version: DeviceRunnerVersion | nu
 function HostSource() {
   const { t } = useI18n();
   return (
-    <p className="text-sm text-gray-700" data-testid="platform-fleet.devices.source">
+    <Info topic={t('platform-fleet.devices')} testId="platform-fleet.devices.info">
       {t('platform-fleet.devices.source')}
-    </p>
+    </Info>
   );
 }
 
@@ -746,7 +746,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             label={t('platform-fleet.figure.vms')}
             value={counts.vms}
             hint={hints(
-              t('platform-fleet.figure.vms.hint'),
               // FLEET-ASSIGNMENT: the ready warm pool VMs of the online devices with a fresh report
               fleet.hardware_total?.pool_ready == null
                 ? null
@@ -775,7 +774,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
           hub's total stands below the first tile. The filters stand in the card of the table they filter, below its
           head (a card of their own above it made the page higher than ADR-796 C2 allows) */}
-      <Card title={t('platform-fleet.devices')} testId="platform-fleet.devices.section">
+      <Card title={t('platform-fleet.devices')} info={<HostSource />} testId="platform-fleet.devices.section">
         <div className="flex min-w-0 flex-wrap items-end gap-4 px-4 pb-4" data-testid="platform-fleet.filters">
           <label htmlFor={ids.search} className={`${FIELD_LABEL} basis-80 grow-[2]`}>
             {t('platform-fleet.filter.search')}
@@ -858,9 +857,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               {t('platform-fleet.filter.reset')}
             </button>
           )}
-        </div>
-        <div className="px-4 pb-2">
-          <HostSource />
         </div>
         <ResponsiveTable
           label={t('platform-fleet.devices')}
@@ -1130,6 +1126,7 @@ export function PlatformFleetAllScreen() {
   return (
     <FullListPage<DeviceItem>
       title={t('platform-fleet.all.title')}
+      info={<HostSource />}
       back={{ to: FLEET, label: t('platform-fleet.title') }}
       listId="platform.fleet"
       items={items}
@@ -1146,7 +1143,6 @@ export function PlatformFleetAllScreen() {
         <>
           <Status page={page} />
           {fleet !== null && <Truncated fleet={fleet} />}
-          {fleet !== null && <HostSource />}
         </>
       }
       empty={
@@ -1204,6 +1200,7 @@ export function PlatformFleetWorkStartsScreen() {
   return (
     <FullListPage<WorkStartsRow>
       title={t('platform-fleet.work-starts.title')}
+      info={<WorkStartsSource />}
       back={{ to: FLEET, label: t('platform-fleet.title') }}
       listId="platform.fleet.work-starts"
       items={rows}
@@ -1218,7 +1215,6 @@ export function PlatformFleetWorkStartsScreen() {
         <>
           <Status page={page} />
           {fleet !== null && <Truncated fleet={fleet} />}
-          {fleet !== null && <WorkStartsSource />}
           {fleet !== null && <Unreported view={view} />}
         </>
       }
@@ -1704,11 +1700,13 @@ function DeviceDetail({
           heading={2}
           attention={deviceNeedsAttention(device)}
           lockId={deviceSection(device.device_id, 'values')}
+          aside={
+            <Info topic={t('platform-fleet.device.values')} testId="platform-fleet.device.values.info">
+              {t('platform-fleet.host.note')}
+            </Info>
+          }
           testId="platform-fleet.device.values"
         >
-          <p className="text-sm text-gray-700" data-testid="platform-fleet.device.host-note">
-            {t('platform-fleet.host.note')}
-          </p>
           <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
             <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
               <ActiveWork device={device} />

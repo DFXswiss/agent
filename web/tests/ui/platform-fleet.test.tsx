@@ -49,6 +49,7 @@ import {
   statusJson,
   vmJson,
 } from '../core/platform/fleet-fixtures';
+import { infoTexts } from './explained';
 import { mount, names } from './org-world';
 
 const at = [
@@ -287,12 +288,15 @@ describe('platform overview: the landing page', () => {
     // the work the devices carry now, apart from the inventory of every VM
     expect(tile('active')).toHaveTextContent(/^Active sessions32 active VMs$/);
     expect(screen.getByTestId('platform-fleet.tile.active.hint')).toHaveTextContent(/^2 active VMs$/);
-    expect(tile('vms')).toHaveTextContent(/^VMs in total5with reserve, stopped and set aside$/);
+    // what the total also counts stands behind the (i) of the page
+    expect(tile('vms')).toHaveTextContent(/^VMs in total5$/);
+    expect(tile('vms').children).toHaveLength(2);
+    expect(infoTexts('platform-fleet.info').at(-1)).toMatch(/also counts reserve, stopped and set-aside VMs\.$/);
     // a tile's hint takes a line of its own across the tile below `md`, so the label keeps its track (label, figure and
     // hint are the tile's three grid items); below the figure from `md` on
-    const hint = screen.getByTestId('platform-fleet.tile.vms.hint');
-    expect(hint.parentElement).toBe(tile('vms'));
-    expect(tile('vms').children).toHaveLength(3);
+    const hint = screen.getByTestId('platform-fleet.tile.active.hint');
+    expect(hint.parentElement).toBe(tile('active'));
+    expect(tile('active').children).toHaveLength(3);
     expect(hint).toHaveClass('col-span-2', 'md:col-span-1');
     // from `lg` every tile in one row, one column per tile the hub sends (#2269); below it they wrap
     const row = tile('offline').parentElement!;
@@ -352,9 +356,9 @@ describe('platform overview: the landing page', () => {
     );
     fireEvent.click(screen.getByTestId('platform-fleet.col.load.info.close'));
     // the list names where its values come from
-    expect(screen.getByTestId('platform-fleet.devices.source')).toHaveTextContent(
-      /^Each row is a physical host with its one state and its load/,
-    );
+    expect(infoTexts('platform-fleet.devices.info')).toEqual([
+      expect.stringMatching(/^Each row is a physical host with its one state and its load/),
+    ]);
     const [studio, other] = devices() as [HTMLElement, HTMLElement];
     const link = within(studio).getByTestId('platform-fleet.device.link');
     expect(link).toHaveTextContent(/^Mac Studio M5 Ultra$/);
@@ -567,7 +571,7 @@ describe('platform overview: the landing page', () => {
       // a line of the tile of every VM, no tile of their own (C14: six figures)
       expect(screen.queryByTestId('platform-fleet.tile.tests')).toBeNull();
       expect(screen.getByTestId('platform-fleet.tile.vms.hint')).toHaveTextContent(
-        new RegExp(`^with reserve, stopped and set aside · ${hint}$`),
+        new RegExp(`^${hint}$`),
       );
       cleanup();
     }
@@ -584,8 +588,8 @@ describe('platform overview: the landing page', () => {
     );
     mount(w, at, '/platform/fleet');
     await waitFor(() => expect(devices()).toHaveLength(2));
-    // no test VMs from this hub: no line of them
-    expect(screen.getByTestId('platform-fleet.tile.vms.hint')).toHaveTextContent(/^with reserve, stopped and set aside$/);
+    // no test VMs from this hub: the tile has no line of them
+    expect(screen.queryByTestId('platform-fleet.tile.vms.hint')).toBeNull();
     const order = () => devices().map((row) => row.dataset.device);
     const sort = screen.getByTestId('platform-fleet.filter.sort');
     fireEvent.change(sort, { target: { value: 'name' } });
@@ -1061,7 +1065,7 @@ describe('platform overview: one device', () => {
       /work executing: 0 · queued: 4 · waiting for a VM - work: 2, CI: 1, sessions: 0$/,
     );
     expect(screen.getByTestId('platform-fleet.tile.vms.hint')).toHaveTextContent(
-      /^with reserve, stopped and set aside · warm pool ready: 2 · CI: 2 · test run: 1 · active: 2 \/ 1 · executing - CI: 1 · test run: 1$/,
+      /^warm pool ready: 2 · CI: 2 · test run: 1 · active: 2 \/ 1 · executing - CI: 1 · test run: 1$/,
     );
     for (const gone of ['queued', 'executing', 'pool-ready'])
       expect(screen.queryByTestId(`platform-fleet.tile.${gone}`)).toBeNull();
@@ -1151,9 +1155,9 @@ describe('platform overview: one device', () => {
     w.client.on(GET, () => fleetBody(w, { summary }));
     mount(w, at, '/platform/fleet');
     await screen.findByTestId('platform-fleet.tile.vms.hint');
-    // no warm pool figure from an older hub, never "warm pool ready: 0": the VMs tile keeps its own line and the tests
+    // no warm pool figure from an older hub, never "warm pool ready: 0": the line of the VMs tile names only the tests
     expect(screen.getByTestId('platform-fleet.tile.vms.hint')).toHaveTextContent(
-      /^with reserve, stopped and set aside · CI: 1 · test run: 0 · active: 0 \/ 0$/,
+      /^CI: 1 · test run: 0 · active: 0 \/ 0$/,
     );
     expect(screen.getByTestId('platform-fleet.tile.active.hint')).toHaveTextContent(/^1 active VM$/);
     // an older hub without `states`: each state tile is not known, never a zero it did not count
@@ -2568,7 +2572,7 @@ describe('platform overview: devices of one model and their work', () => {
     mount(w, at, '/platform/fleet', {}, 'de');
     await waitFor(() => expect(devices()).toHaveLength(4));
     expect(tile('active')).toHaveTextContent(/^Aktive Sessions74 aktive VMs$/);
-    expect(tile('vms')).toHaveTextContent(/^VMs insgesamt17mit Reserve, gestoppten und beiseitegestellten$/);
+    expect(tile('vms')).toHaveTextContent(/^VMs insgesamt17$/);
     expect(tile('offline')).toHaveTextContent(/^Offline1von 4 Geräten$/);
     expect(tile('paused')).toHaveTextContent(/^Pausiert1$/);
     expect(tile('restricted')).toHaveTextContent(/^Eingeschränkt0$/);
@@ -2947,9 +2951,9 @@ describe('platform overview: device monitoring judges the physical host only (08
       `/platform/fleet/${DEVICE}`,
     );
     // the list names where its values come from
-    expect(screen.getByTestId('platform-fleet.devices.source')).toHaveTextContent(
-      /^Each row is a physical host with its one state and its load/,
-    );
+    expect(infoTexts('platform-fleet.devices.info')).toEqual([
+      expect.stringMatching(/^Each row is a physical host with its one state and its load/),
+    ]);
     // the host under pressure with calm guests: its low capacity is the reason of its state, and the tile counts it
     expect(within(rowOf(OTHER_DEVICE)).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
       'Little room left for new VMs',
@@ -2982,9 +2986,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     // the device itself: no capacity warning, no notice of its VMs
     expect(within(device).queryByTestId('platform-fleet.device.capacity-low')).toBeNull();
     expect(within(device).queryByTestId('platform-fleet.device.broken')).toBeNull();
-    expect(within(device).getByTestId('platform-fleet.device.host-note')).toHaveTextContent(
-      'Values of the physical host, measured by its runner.',
-    );
+    expect(infoTexts('platform-fleet.device.values.info', device)[0]).toMatch(/^Values of the physical host/);
     // the VM groups are the VM context: the alarming VM's group and the group "Set aside" open by themselves
     expect(group('agent')).toHaveAttribute('data-attention', 'true');
     expect(group('broken')).toHaveAttribute('data-attention', 'true');
@@ -3255,9 +3257,9 @@ describe('platform overview: device monitoring judges the physical host only (08
     expect(within(rowOf(OTHER_DEVICE)).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
       /^: Wenig Platz für neue VMs$/,
     );
-    expect(screen.getByTestId('platform-fleet.devices.source')).toHaveTextContent(
-      /^Jede Zeile ist ein physischer Host mit seinem einen Zustand und seiner Auslastung/,
-    );
+    expect(infoTexts('platform-fleet.devices.info')).toEqual([
+      expect.stringMatching(/^Jede Zeile ist ein physischer Host mit seinem einen Zustand und seiner Auslastung/),
+    ]);
     expect(within(rowOf(DEVICE)).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
       /^1 Agenten-VM · 1 beiseitegestellt$/,
     );

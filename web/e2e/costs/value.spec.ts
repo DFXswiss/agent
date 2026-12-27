@@ -69,7 +69,10 @@ test('the AI value of 7 days in both views, and a price of the admin saved and r
   await openPage(page, 'monitoring');
   await page.getByTestId('shell.subnav.ai-value').click();
   await expect(page.getByTestId('value.title')).toHaveText('AI value');
-  await expect(page.getByTestId('value.note')).toHaveText('Both are comparison values: nothing is charged.');
+  // that nothing is charged stands behind the (i) of the heading
+  await page.getByTestId('value.info').click();
+  await expect(page.getByTestId('value.info.text')).toContainText('Both are comparison values: nothing is charged.');
+  await page.getByTestId('value.info.close').click();
   const week = answer(page, '/costs/value?period=7d');
   await page.getByTestId('costs.period.7d').click();
   const overview = await week;
