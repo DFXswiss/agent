@@ -42,7 +42,7 @@ they throw away rows of one merge request alone, and the count reads at most the
 applies every other filter to that window only, as a target window does (`task_window_statement`): one statement of at
 most that many random reads on a cold cache, whatever the length of the task's history and however rare the rows the
 filters keep. `total` is bounded: `TASK_MAX` + 1 says "more than `TASK_MAX`". It is named only when it is right: not
-when the task has more rows than the window and the window holds at most `TASK_MAX` of those asked for. `next_before`
+when the window is full and holds at most `TASK_MAX` of those asked for. `next_before`
 then goes on below the window.
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the

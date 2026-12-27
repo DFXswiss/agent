@@ -542,7 +542,8 @@
    "HISTORY_MAX": "page",
    "LIST_MAX": "page",
    "MAX_ACTION": "size",
-   "SEQ_MAX": "integer"
+   "SEQ_MAX": "integer",
+   "TASK_MAX": "page"
   },
   "src/agent_hub/audit/readwait.py": {
    "STATUS_LIMIT": "page"
