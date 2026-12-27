@@ -261,7 +261,7 @@ from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
-from agent_hub.subscriptions.shared import Shared, released_in
+from agent_hub.subscriptions.shared import FIRST_PROGRAM, Shared, released_in
 from agent_hub.subscriptions.store import family_reading, reading_of, readings_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
@@ -1539,9 +1539,13 @@ def has_record(connection: Connection, owner: UUID, kind: str, kept: dict[Any, A
     return row is not None
 
 
-ORG_RECORD = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND owner_kind = 'org' AND is_primary"
+ORG_RECORD = (
+    "SELECT c.id FROM hub.credential c WHERE c.owner_id = %s AND c.kind = %s AND c.owner_kind = 'org' AND c.is_primary"
+    " AND " + shared_rule.SERVES_OWNER.format(c="c")
+)
 """The organization's one record of a kind it holds as its primary record (`records.ORG_PRIMARY_KINDS`, ADR-1882 as
-amended): one probe of the unique index `credential_owner_primary`."""
+amended) while its use names the organization, as the one rule releases it: one probe of the unique index
+`credential_owner_primary` and one of the use's primary key."""
 
 
 def org_record(connection: Connection, org: UUID, kind: str, kept: dict[Any, Any] | None = None) -> UUID | None:
@@ -2038,7 +2042,7 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
     or a further subscription released for it that the device may open."""
     if facts.platform is not None and facts.platform.operator_subscribed(str(org)):
         return True
-    releases = released_in(connection, [str(org)], facts.platform)
+    releases = released_in(connection, [str(org)], facts.platform, kinds=FIRST_PROGRAM)
     return bool(released_owners(connection, facts.device, [release.owner for release in releases]))
 
 
@@ -2635,7 +2639,7 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
         granted = [org for org in served if platform is not None and platform.operator_subscribed(str(org))]
         assert granted  # `_files` offers a token file only while one of them is granted, by the same verified state
         return granted[0]
-    for release in released_in(connection, [str(org) for org in served], facts.platform):
+    for release in released_in(connection, [str(org) for org in served], facts.platform, kinds=FIRST_PROGRAM):
         if str(release.id) != order.key:
             continue
         named = release.orgs()

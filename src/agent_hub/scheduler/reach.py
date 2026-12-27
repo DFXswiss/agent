@@ -294,9 +294,10 @@ class Subscriptions:
 def subscriptions(connection: Connection, org: UUID | str, owner: UUID | str, *, auto: bool) -> Subscriptions:
     """What a session of `owner` in `org` may run on (module docstring); `auto`: the session walks `auto`, so the
     owner's own API key counts."""
-    from agent_hub.subscriptions.shared import released_in  # noqa: PLC0415 - its imports reach the scheduler
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
-    released = tuple((str(release.id), str(release.owner)) for release in released_in(connection, [str(org)], None))
+    releases = shared.released_in(connection, [str(org)], None, kinds=shared.FIRST_PROGRAM)
+    released = tuple((str(release.id), str(release.owner)) for release in releases)
     kinds = {str(row[0]) for row in connection.execute(_OWN, (owner, [OWN_SUBSCRIPTION, OWN_API_KEY])).fetchall()}
     return Subscriptions(
         released,
@@ -306,11 +307,14 @@ def subscriptions(connection: Connection, org: UUID | str, owner: UUID | str, *,
 
 
 _PRIMARY = (
-    "SELECT id::text, owner_id::text FROM hub.credential WHERE owner_id = ANY(%s::uuid[]) AND kind = %s AND is_primary"
+    "SELECT c.id::text, c.owner_id::text FROM hub.credential c WHERE c.owner_id = ANY(%s::uuid[]) AND c.kind = %s"
+    " AND c.is_primary AND (c.owner_kind = 'user' OR EXISTS (SELECT 1 FROM hub.subscription_use su"
+    " WHERE su.credential_id = c.id AND su.orgs ? c.owner_id::text))"
 )
 """The primary records of one kind of the private organization and of the session's owner (`_further_admin`): two
 probes of the unique index `credential_owner_primary`, at most one record each - the organization's own record of the
-second program (`agent_hub.models.access.ORG_RECORD`) and the owner's own one (`agent_hub.models.access.has_record`)."""
+second program while its use names it (`agent_hub.models.access.ORG_RECORD`) and the owner's own one
+(`agent_hub.models.access.has_record`)."""
 _TAKES_FURTHER = "SELECT id::text FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
 """The devices among the candidates whose runner announced that it opens further records of the second program
 (`agent_hub.device.features.PROGRAM_RECORDS`): the condition of the decision's `Facts.takes_further`
@@ -347,7 +351,7 @@ def admin_subscriptions(
     program = walk.further()
     if program is not None:
         return _further_admin(connection, private, owner, served, devices=devices, union=union, program=program)
-    releases = shared.released_in(connection, [private, *union], None, private=private)
+    releases = shared.released_in(connection, [private, *union], None, kinds=shared.FIRST_PROGRAM, private=private)
     # each release's organizations once, and each distinct set of the devices once: the candidates share few sets
     released_for = [(str(release.id), frozenset(release.orgs())) for release in releases]
     alone = frozenset(record for record, orgs in released_for if private in orgs)

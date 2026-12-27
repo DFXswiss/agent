@@ -64,7 +64,7 @@ from agent_hub.models.verdict_key import VerdictKey
 from agent_hub.notifications import signals as worker
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import Release, admin_within_bound, released_in
+from agent_hub.subscriptions.shared import FIRST_PROGRAM, Release, admin_within_bound, released_in
 from agent_hub.subscriptions.store import further_reading, readings_of
 
 Connection = psycopg.Connection[Any]
@@ -350,7 +350,7 @@ def current(
     and for an admin's private organization `org` served for the organizations `admin` as well (ADR-1907), whose
     candidates have no prepared list yet; `released_in` with `private` then holds the volume bound itself."""
     orgs = [str(org), *(str(other) for other in admin)]
-    releases = released_in(connection, orgs, platform, private=str(org) if admin else None)
+    releases = released_in(connection, orgs, platform, kinds=FIRST_PROGRAM, private=str(org) if admin else None)
     ids = [release.id for release in releases]
     verdicts = verdict_rule.of_records(connection, [(release.id, release.owner) for release in releases], platform)
     stale = _needs(connection, ids)
@@ -428,7 +428,9 @@ def read(
         held[record] = (release, verdict, reading)
     rows_found = len(found)
     moved = broken or stored != (*versions, rows_found)
-    releases = released_in(connection, [str(org)], platform) if moved else [held[record][0] for record in order]
+    releases = [held[record][0] for record in order]
+    if moved:
+        releases = released_in(connection, [str(org)], platform, kinds=FIRST_PROGRAM)
     asked = [
         release
         for release in releases

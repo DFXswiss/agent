@@ -24,7 +24,7 @@ While the switch `multi_agent` is on, the summary also has a row of the caller's
 agent program (`summary.program_rows`); switched off it is not read.
 
 A browser write is signed by the caller's identity or the caller's own-identity agent (ADR-082 section 9.5) and sealed
-under the caller's current `CK` epoch (`agent_hub.credentials.records.put_identity` with kind `claude_subscription`): a
+under the caller's current `CK` epoch (`agent_hub.credentials.records.put_identity` with the kind of its header): a
 new record is never primary, and a write of the primary record is `403 forbidden` (it is written through `PUT
 /v1/me/credentials/claude_subscription`, whose body form the deployed web client knows). `use` (optional) replaces the
 plaintext mirror of the record's sealed use (`store.set_use`; ADR-090 section 3); without it the mirror stays. Reads and
@@ -32,9 +32,11 @@ deletes of a record that is not the caller's are `404 not_found`.
 
 The routes by ID and the organization's list serve an organization's subscriptions of the second agent program
 (`openai_subscription`, ADR-1882 amendment of 2026-12-24) with the same rights and forms: every active admin of the
-organization reads, renames, logs out and removes each of them, its primary one included (`orgowned.manageable`), and a
-person's own one stays behind `/v1/me/credentials`. The switch `org_program_subscriptions` guards one act alone, the
-creation of a further one, on the browser's and the device's `PUT`, at a `program.login`
+organization reads, renames, logs out and removes each of them, its primary one included (`orgowned.manageable`). A
+person's own ones are served by the same rules as those of the first program (owner order of 2026-12-27): any number up
+to `records.MAX_SUBSCRIPTIONS`, a new one never primary, with `use`, and the primary one written through
+`/v1/me/credentials`. The switch `org_program_subscriptions` guards one act alone, the
+creation of a further one of an organization, on the browser's and the device's `PUT`, at a `program.login`
 (`agent_hub.requests.store.create_request`) and at the move of a person's own login to an organization that holds a
 primary one (`orgowned.start_transfer`, `orgowned.put_item`); while `multi_agent` is off these records are
 unknown here, except to the deletion, which stays possible at any time. A device writes a further one while answering an
@@ -192,6 +194,18 @@ def _decide_again(
 def _programs_on(context: HubContext) -> bool:
     """The feature `multi_agent`: off, the second program's records are answered like unknown ones."""
     return context.config.features.enabled(MULTI_AGENT)
+
+
+def _moved_use(connection: Any, moved: records.Identity, use: UseBody | None, now: datetime) -> None:
+    """The mirror of the sealed use of a record a transfer stored under its new owner: what the client names. A client
+    from before names none: the mirror moved with the record (`orgowned.MIRRORS`), and one that moved to an
+    organization without any serves that organization (the trigger `credential_org_use`). A record of the second program
+    that came back to a person from such a client holds no sealed use, so its mirror ends: it would release what every
+    runner refuses."""
+    if use is not None:
+        store.set_use(connection, moved.id, moved.owner.id, pool=use.pool, orgs=list(use.orgs), now=now)
+    elif moved.owner.kind == records.USER and moved.kind in PROGRAM_KINDS:
+        store.set_use(connection, moved.id, moved.owner.id, pool=False, orgs=[], now=now)
 
 
 def _creates_program(context: HubContext) -> bool:
@@ -402,9 +416,9 @@ def _write_owner(
     switch `org_subscriptions` is on (ADR-1892). A stored record of somebody else is written as the caller's, which
     `records.put_identity` refuses (`409 id_conflict`, as before ADR-1892), as it does a stored record of another kind;
     a person's primary record is `403 forbidden`, an organization's primary subscription of the second program is
-    written here like its further ones. A new record of the second program belongs to an organization
-    (`request_invalid`, pointer `/org_id`, without one) and is created only with `create`, the switch
-    `org_program_subscriptions` (`request_invalid`, pointer `/record/header/kind`)."""
+    written here like its further ones. A new record of the second program is the caller's own like one of the first; an
+    organization's is created only with `create`, the switch `org_program_subscriptions` (`request_invalid`, pointer
+    `/record/header/kind`)."""
     stored = records.load_subscription(connection, record_id)
     if stored is not None:
         if stored.primary and stored.owner.kind == records.USER:
@@ -414,8 +428,6 @@ def _write_owner(
         except HubError:
             return records.Owner(user, records.USER)
     if org_id is None:
-        if kind in PROGRAM_KINDS:
-            raise HubError("request_invalid", detail={"pointers": ["/org_id"]})
         return records.Owner(user, records.USER)
     org = UUID(org_id)
     if not enabled or not rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
@@ -433,10 +445,6 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         raise HubError("request_invalid", detail={"pointers": ["/org_id"]})
     kind = _written_kind(context, body.record)
     create = kind == KIND or _creates_program(context)
-    if kind != KIND and body.use is not None:
-        # the sealed use is the first program's own way to lend a person's record (ADR-090 section 3); an organization's
-        # subscription of the second program serves its organization alone
-        raise HubError("request_invalid", detail={"pointers": ["/use"]})
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
         owner = _write_owner(connection, record_id, user, body.org_id, enabled=enabled, kind=kind, create=create)
@@ -451,7 +459,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             root_key=context.config.platform_root_key,
             kind=kind,
             org_subscriptions=enabled,
-            create=create,
+            create=create or owner.kind == records.USER,
         )
         if body.use is not None:
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
@@ -623,9 +631,10 @@ async def put_device_subscription(
         # the writer first without a lock, then the owner's lock, which the write takes next anyway, and the writer
         # again under it: two writers of one organization never both hold its row shared and then both ask for it
         # exclusively (`PUT /v1/device/credentials/{owner}/{kind}`)
-        if (program and not org) or not writes_for(connection, device, owner_id, root, share=False):
+        if not writes_for(connection, device, owner_id, root, share=False):
             raise HubError("forbidden")
-        records.lock_owner(connection, owner_id, records.ORG if org else records.USER)
+        owner = records.Owner(owner_id, records.ORG if org else records.USER)
+        records.lock_owner(connection, owner_id, owner.kind)
         found = records.load_subscription(connection, record_id)
         if found is not None and found.primary:
             raise HubError("forbidden")
@@ -636,19 +645,19 @@ async def put_device_subscription(
             raise HubError("forbidden")
         if not writes_for(connection, device, owner_id, root) or not admitted(connection, found):
             raise HubError("forbidden")
-        # a further subscription of the second program is created only while its switch is on, once per login, and never
-        # again after an admin removed it, also by a login that was open at the removal: judged under the owner's lock,
-        # which the removal holds as well
+        # a further subscription of the second program is created - an organization's only while its switch is on - once
+        # per login, and never again after it was removed, also by a login that was open at the removal: judged under
+        # the owner's lock, which the removal holds as well
         create = not program or (
-            _creates_program(context)
+            (not org or _creates_program(context))
             and body.request_id is not None
             and bound_record(connection, UUID(body.request_id)) is None
-            and not (found is None and records.removed(connection, owner_id, record_id))
+            and not (found is None and records.removed(connection, owner, record_id))
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_identity(
             connection,
-            owner=records.Owner(owner_id, records.ORG if org else records.USER),
+            owner=owner,
             org_subscriptions=enabled or stored,
             record_id=record_id,
             record=body.record,
@@ -772,6 +781,8 @@ class TransferItemBody(BaseModel):
     record: dict[str, Any] | None = None
     expected_version: Version | None = None
     failed: Annotated[str, Field(pattern="^[a-z0-9_]{1,64}$")] | None = None
+    use: UseBody | None = None
+    """The mirror of the moved record's sealed use, only with `record` (`_moved_use`); None from an older client."""
 
 
 Epoch = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
@@ -886,6 +897,8 @@ async def put_subscription_transfer_item(
     transfer, record_id = _path(id, write=True), _path(subscription, write=True)
     if (body.failed is None) == (body.record is None) or (body.record is None) != (body.expected_version is None):
         raise HubError("request_invalid", detail={"pointers": ["/record"]})
+    if body.use is not None and body.record is None:
+        raise HubError("request_invalid", detail={"pointers": ["/use"]})
     effects = Effects()
     ended: list[str] = []
 
@@ -918,14 +931,14 @@ async def put_subscription_transfer_item(
             create_further=_creates_program(context),
         )
         owner = orgowned.moved_record(connection, record_id)
-        if change.stored and owner.kind == KIND:
-            _decide_again(connection, effects, owner.owner.id, record_id, now)
-        elif change.stored:
-            # a subscription login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of
-            # 2026-12-23): the sessions of the person who held it are decided again right after the answer, as after
-            # any change of an own record; the organization's sessions take it with their next decision
-            # (`agent_hub.models.occasions`), as after a login of the organization's record
-            # (the job's starter is the person whose own record it was or becomes again, `orgowned.put_item`)
+        if change.stored:
+            _moved_use(connection, owner, body.use, now)
+        if change.stored:
+            _decide_again(connection, effects, owner.owner.id, record_id, now, kind=owner.kind)
+        if change.stored and owner.kind != KIND:
+            # a login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) may be or
+            # become the person's primary record, which serves the person's own sessions: they are decided again as
+            # after any change of an own record (the job's starter is that person, `orgowned.put_item`)
             pending.credential(connection, effects, user, owner.kind, now)
         return change, owner.owner.id
 

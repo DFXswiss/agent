@@ -290,6 +290,14 @@ not usable. A reviewer that needs one, and its next attempt after a refusal, goe
 a subscription only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). The
 runner renews and reports a further record only towards a hub of `subscriptions.api` 9
 (`agent_hub.subscriptions.device_state.API`), which is raised in the same release."""
+PROGRAM_PERSONAL = "model.program_personal"
+"""The runner treats a person's subscriptions of the second agent program like those of the first one (ADR-1882,
+"Amendment of 2026-12-27: both programs alike"): it keeps every record of the person by its ID, logs one in by its ID,
+opens a released one for a session only when the sealed use allows it, and reads `kind` of a row of
+`subscriptions.shared`. An older runner keeps the primary one alone and takes every shared row for a record of the first
+program, so the hub lists releases of the second one only to a device that announced this
+(`agent_hub.subscriptions.store.shared_for`) and stores a `program.login` that names a further subscription of a person
+only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -405,7 +413,11 @@ hint. A hub of 52 and one of 48 cut one more token each (`tests/platform/hub/dev
 
 Since `ci.measuring` (ADR-2852) a device with a CI area announces one more, so the largest valid announcement is 58
 tokens and 60 still leaves room for two. A hub of 56, 52 or 48 cuts one more token each, `vnc`, `terminal` and
-`subscriptions`, only of a fully configured central executor, which hosts no such VM."""
+`subscriptions`, only of a fully configured central executor, which hosts no such VM.
+
+Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 42, so the
+largest valid announcement is 59 tokens and 60 still leaves room for one. A hub of 56, 52 or 48 cuts one more token
+each, again only of a fully configured central executor (`tests/platform/hub/device/test_features.py` names them)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

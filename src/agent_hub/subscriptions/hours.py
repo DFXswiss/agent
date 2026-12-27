@@ -206,8 +206,12 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
         else VIEW
         for identity in stored
     }
-    # the caller's own subscription of a further agent program serves the caller's sessions without a release
-    own.update((record.identity.id, WORKSPACE) for record in family_records(connection, caller))
+    # the caller's own subscriptions of a further agent program: the primary one serves the caller's sessions, a further
+    # one those its use names, as those of the first program
+    own.update(
+        (identity.id, WORKSPACE if identity.primary or identity.id in released else VIEW)
+        for identity in (record.identity for record in family_records(connection, caller))
+    )
     shared = {item.id: item.workspace() for item in usable_by(connection, caller, platform)}
     return Listed(own, shared)
 
