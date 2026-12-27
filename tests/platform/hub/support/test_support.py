@@ -19,6 +19,7 @@ from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.support.conftest import Roots
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.walking import refused, walk
 
 Json = dict[str, Any]
 
@@ -671,3 +672,38 @@ def test_the_todos_of_a_task_are_for_members_only(desk: Desk, roots: Roots, worl
     assert desk.rows("SELECT open_todos FROM hub.task WHERE id = %s", task) == [(1,)]
     # the release itself still lets the person read the task's workgroup
     assert person.browser.get(f"/v1/workgroups/{desk.wg}/tasks").status_code == 200
+
+
+def test_the_support_of_an_organization_is_read_by_pages(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reader, path = desk.scene.writer.browser, f"/v1/orgs/{desk.org}/support"
+    empty = {"releases": [], "releases_total": 0, "people": [], "people_total": 0}
+    assert reader.get(path, params={"limit": "2"}).json() == empty
+    for name in ("Ann", "Bo", "Cy"):
+        roots.support(world.user(), name)
+    for _ in range(5):
+        desk.execute(
+            "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+            " VALUES (%s, %s, 'read', 1, %s)",
+            new_id(),
+            desk.org,
+            desk.hub.clock(),
+        )
+    whole = reader.get(path).json()
+    assert (len(whole["releases"]), len(whole["people"]), sorted(whole)) == (5, 3, ["people", "releases"])
+    assert reader.get(path, params={"limit": "2"}).json() == {
+        "releases": whole["releases"][:2],
+        "releases_total": 5,
+        "people": whole["people"][:2],
+        "people_total": 3,
+    }
+    for limit in (1, 2, 5):
+        assert walk(reader, path, "releases", limit=limit, part="releases") == (whole["releases"], {5})
+        assert walk(reader, path, "people", limit=limit, part="people") == (whole["people"], {3})
+    monkeypatch.setattr(support_routes, "RELEASES_TOTAL_MAX", 3)
+    assert reader.get(path, params={"limit": "1"}).json()["releases_total"] == 4  # more than 3
+    assert refused(reader, path, part="nobody") == ["/part"]
+    assert refused(reader, path, before="x") == ["/before"]
+    assert refused(reader, path, part="people", before="x") == ["/before"]
+    assert desk.scene.stranger.browser.get(path, params={"limit": "2"}).status_code == 404

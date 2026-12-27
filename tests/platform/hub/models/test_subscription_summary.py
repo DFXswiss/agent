@@ -39,6 +39,7 @@ from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.walking import refused
 
 FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 SHOWN = Path(__file__).with_name("subscriptions-summary.shown.json")
@@ -614,3 +615,44 @@ def test_two_hundred_subscriptions_over_90_days_fit_into_one_answer(
     assert len(line["values"]) == 360
     page = response.json()["history_page"]
     assert page == {"next": None, "counted": 200, "total": 200, "restarted": False, "prepared": True}
+
+
+@pytest.mark.parametrize("sort", ["least_free", "usable_again"])
+def test_the_subscriptions_of_a_variant_are_read_by_pages(keys: Keys, sort: str) -> None:
+    """Every subscription once in the order asked for, with its rank and in its section as in the whole answer; the
+    figures stay those of all of them."""
+    query = {**_scene(keys), "variant": "fable"}
+    writer = keys.bill.scene.writer
+    whole = _summary(writer, **query).json()["fable"]
+    ranks = {item["key"]: item["rank"] for item in whole["orders"][sort]}
+    by_key = {item["key"]: item for item in whole["subscriptions"]}
+    seen: list[str] = []
+    page: Json = {"next_before": ""}
+    while page["next_before"] is not None:
+        after = {"before": page["next_before"]} if page["next_before"] else {}
+        response = _summary(writer, **query, sort=sort, limit="2", **after)
+        assert response.status_code == 200, response.text
+        page = response.json()["fable"]
+        found = [item["key"] for item in page["subscriptions"]]
+        assert page["subscriptions"] == [by_key[key] for key in found]
+        assert {item["key"]: item["rank"] for item in page["orders"][sort]} == {key: ranks[key] for key in found}
+        assert {item["key"] for section in page["sections"] for item in section["subscriptions"]} == set(found)
+        for mine, all_of in zip(page["sections"], whole["sections"], strict=True):
+            assert (mine["usable"], mine["counted"], mine["headline"]) == (
+                all_of["usable"],
+                all_of["counted"],
+                all_of["headline"],
+            )
+        assert (page["subscriptions_total"], page["preview"]) == (len(ranks), whole["preview"])
+        seen += found
+        assert len(seen) <= len(ranks)
+    assert sorted(seen) == sorted(ranks)
+    assert [ranks[key] for key in seen] == sorted(ranks.values())
+
+
+def test_a_page_of_the_summary_names_its_variant_and_an_order(keys: Keys) -> None:
+    writer, path = keys.bill.scene.writer, "/v1/me/subscriptions/summary"
+    assert refused(writer.browser, path, sort="name") == ["/sort"]
+    assert refused(writer.browser, path, before="x") == ["/before"]
+    assert refused(writer.browser, path, before="x", variant="general") == ["/before"]
+    assert refused(writer.browser, path, limit="0") == ["/limit"]

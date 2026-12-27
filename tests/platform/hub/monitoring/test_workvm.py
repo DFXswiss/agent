@@ -142,3 +142,19 @@ def test_work_vm_samples_roll_up(watch: Watch) -> None:
             "SELECT entity_kind, sum(samples) FROM hub.metric_rollup WHERE entity_id = %s GROUP BY entity_kind", (WVM,)
         ).fetchall()
     assert rows == [("workvm", 2)]
+
+
+def test_a_device_and_a_vm_name_the_number_of_their_vms_and_sessions(watch: Watch) -> None:
+    """The numbers count what the reader sees, on every device and VM of the answer."""
+    default = watch.mine.default_wg
+    vm, empty = watch.vm(watch.own, default), watch.vm(watch.own, default)
+    placed = [watch.session(watch.own, default)[1] for _ in range(2)]
+    watch.session(watch.own, default)  # on the device, in no VM
+    watch.session(watch.own, watch.hidden)  # not visible to the member
+    watch.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = ANY(%s::uuid[])", vm, placed)
+    found = overview(watch, watch.member)
+    devices = {item["device_id"]: (item["vms_total"], item["sessions_total"]) for item in found["devices"]}
+    assert devices[watch.own.id] == (2, 3)
+    assert {item["vm_id"]: item["sessions_total"] for item in found["vms"]} == {vm: 2, empty: 0}
+    everything = overview(watch, watch.admin)
+    assert {item["device_id"]: item["sessions_total"] for item in everything["devices"]}[watch.own.id] == 4

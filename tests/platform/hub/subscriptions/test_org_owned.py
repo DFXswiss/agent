@@ -36,6 +36,7 @@ from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.walking import refused, walk
 
 KIND = "claude_subscription"
 MAILBOX = {
@@ -1162,3 +1163,23 @@ def test_a_committed_rotation_or_record_write_announces_its_moved_candidate_list
     refused = _key_epoch(studio, 2, [scene.device, scene.other_device, scene.admin])
     assert refused.status_code == 409
     assert moved == after_write
+
+
+def test_the_subscriptions_of_an_organization_are_read_by_pages(desk: Any) -> None:
+    studio = _studio(desk)
+    reader, path = studio.scene.admin.browser, f"/v1/orgs/{studio.org}/subscriptions"
+    _first_key(studio)
+    for _ in range(3):
+        _created(studio)
+    whole = reader.get(path).json()
+    listed = whole["subscriptions"]
+    assert (len(listed), "subscriptions_total" in whole) == (3, False)
+    cut = reader.get(path, params={"limit": "2"}).json()
+    assert (cut["subscriptions"], cut["subscriptions_total"]) == (listed[:2], 3)
+    assert (cut["program_records"], cut["program_records_total"]) == ([], 0)
+    for limit in (1, 2, 3):
+        assert walk(reader, path, "subscriptions", limit=limit, part="subscriptions") == (listed, {3})
+    assert walk(reader, path, "program_records", limit=1, part="program_records") == ([], {0})
+    assert refused(reader, path, part="members") == ["/part"]
+    assert refused(reader, path, before="x") == ["/before"]
+    assert studio.scene.writer.browser.get(path, params={"limit": "2"}).status_code == 404

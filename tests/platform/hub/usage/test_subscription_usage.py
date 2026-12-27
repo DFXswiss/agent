@@ -21,6 +21,7 @@ from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.walking import refused, walk
 
 COUNTS = {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 1000, "cache_write_tokens": 30}
 FIGURES = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
@@ -554,15 +555,56 @@ def test_people_of_orders_the_unmeasured_last() -> None:
 
 def test_an_entry_of_nobody(meter: Meter) -> None:
     writer = meter.scene.writer
-    record = _record(meter, writer, primary=False)
+    record, owner = UUID(_record(meter, writer, primary=False)), UUID(writer.id)
     now = meter.hub.clock()
+    span = usage.Span(now - timedelta(hours=1), now, {"used_percent": 1.0, "resets_at": "", "fetched_at": ""})
+    item = usage.Listed((usage.OWN, 0, 0), record, owner, False, span)
     with meter.hub.pool.connection() as connection:
-        entry = usage.subscription_usage(
-            connection,
-            record=UUID(record),
-            owner=UUID(writer.id),
-            primary=False,
-            span=usage.Span(now - timedelta(hours=1), now, {"used_percent": 1.0, "resets_at": "", "fetched_at": ""}),
-            caller=UUID(writer.id),
-        )
+        [uses] = usage.uses_of(connection, [item], owner)
+    entry = usage.entry_of(item, uses, owner)
     assert (entry["people"], entry["total"]) == ([], dict.fromkeys((*FIGURES, "tokens", "sessions"), 0))
+
+
+def _without_counts(entry: dict[str, Any]) -> dict[str, Any]:
+    """An entry of a page as the whole answer names it."""
+    people = [{key: value for key, value in person.items() if key != "by_session_count"} for person in entry["people"]]
+    return {**{key: value for key, value in entry.items() if key != "people_count"}, "people": people}
+
+
+def test_the_use_is_read_by_pages(meter: Meter) -> None:
+    """The pages of the subscriptions and of the people hold what the whole answer holds; what a page cuts of an entry
+    it counts, and every figure stays the one of everything."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    primary, further = _record(meter, writer, primary=True), _record(meter, writer, primary=False)
+    _record(meter, writer, primary=False)  # listed without use
+    _use(meter, further, writer, orgs=[meter.desk.org])
+    task, session = meter.session("subscription")
+    _prompts(meter, task, writer, reader)
+    for record, person in ((primary, writer), (primary, reader), (further, reader)):
+        assert _push(meter, session, record, triggered_by=person.id) == ("ok", None)
+    browser, path = writer.browser, "/v1/me/subscriptions/usage"
+    for narrow in ({}, {"task": task}):
+        query = {"period": "week", **narrow}
+        whole = _usage(writer, "&".join(f"{name}={value}" for name, value in query.items()))
+        listed, people = whole["subscriptions"], whole["people"]
+        assert (len(listed), len(people)) == (2 if narrow else 3, 2)
+        for limit in (2, 3):
+            rows, totals = walk(browser, path, "subscriptions", limit=limit, part="subscriptions", **query)
+            assert ([_without_counts(row) for row in rows], totals) == (listed, {len(listed)})
+        rows, totals = walk(browser, path, "people", limit=2, part="people", **query)
+        assert totals == {2}
+        assert [{key: row[key] for key in row if key != "subscriptions_count"} for row in rows] == people
+        assert [row["subscriptions_count"] for row in rows] == [len(row["subscriptions"]) for row in people]
+        cut = browser.get(path, params={**query, "limit": "1"}).json()
+        assert (cut["subscriptions_total"], cut["people_total"]) == (len(listed), whole["people_total"])
+        [entry] = cut["subscriptions"]
+        assert (entry["people_count"], entry["total"]) == (len(listed[0]["people"]), listed[0]["total"])
+        assert (entry["subscription_id"], len(entry["people"])) == (
+            listed[0]["subscription_id"],
+            min(1, entry["people_count"]),
+        )
+        [person_row] = cut["people"]
+        assert (person_row["user_id"], len(person_row["subscriptions"])) == (people[0]["user_id"], 1)
+    assert refused(browser, path, period="week", part="sessions") == ["/part"]
+    assert refused(browser, path, period="week", before="x") == ["/before"]
+    assert refused(browser, path, period="week", part="people", before="x") == ["/before"]

@@ -21,6 +21,7 @@ from tests.platform.hub.models.test_subscription_summary import _record as seale
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
+from tests.platform.hub.walking import walk
 
 TOKENS = sum(COUNTS.values())
 
@@ -610,3 +611,16 @@ def test_the_hub_names_every_subscription_that_asks_its_owner_and_counts_exactly
     # the shared one asks only its owner, in the owner's own figure and tile
     assert _asking(reader)[0] == {"count": 1, "subscriptions": [shared]}
     assert _asking(reader)[2] == 1
+
+
+def test_the_shared_subscriptions_are_read_by_pages(meter: Meter) -> None:
+    """Every row once by its ID, as in the whole answer; the first ones and their number come with `limit`."""
+    writer, reader, path = meter.scene.writer, meter.scene.reader, "/v1/me/subscriptions"
+    for _ in range(3):
+        _use(meter, _record(meter, reader, primary=False), reader, orgs=[meter.desk.org])
+    listed = sorted(_shared(writer), key=lambda row: str(row["id"]))
+    assert len(listed) == 3
+    for limit in (1, 2, 3):
+        assert walk(writer.browser, path, "shared", limit=limit, part="shared") == (listed, {3})
+    cut = writer.browser.get(path, params={"limit": "2"}).json()
+    assert (cut["shared"], cut["shared_total"], cut["subscriptions_total"]) == (listed[:2], 3, 0)

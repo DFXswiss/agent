@@ -20,6 +20,7 @@ from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
 from tests.platform.hub.monitoring.test_stream import MEMORY
+from tests.platform.hub.walking import refused, walk
 
 ENTITY = "vm-5a5a5a5a"
 """A workgroup VM's samples (a work VM's need its session); the database writes both kinds by the same SQL."""
@@ -397,3 +398,36 @@ def test_a_sample_older_than_the_window_is_stale(watch: Watch) -> None:
     assert isinstance(found, fleet.Latest)
     assert read.is_stale(fleet.view(found), watch.now())
     assert not read.is_stale(fleet.view(found), watch.now() - timedelta(seconds=2))
+
+
+def test_the_fleet_is_read_by_pages(watch: Watch) -> None:
+    """The devices, their VMs and all VMs of the stored answer, every one once, with their numbers."""
+    reader = admin(watch).browser
+    scene(watch)
+    built(reader)
+    path = "/v1/platform/fleet"
+    whole = reader.get(path).json()
+    vms = {(vm["vm_id"], vm.get("session_id")): vm for vm in whole["vms"]}
+    count, held = len(whole["devices"]), len(vms)
+    assert (count, held > 2, "vms_total" in whole) == (2, True, False)
+    for limit in (1, 2, 200):
+        listed, totals = walk(reader, path, "vms", limit=limit, part="vms")
+        assert ({(vm["vm_id"], vm.get("session_id")): vm for vm in listed}, len(listed), totals) == (vms, held, {held})
+    devices, totals = walk(reader, path, "devices", limit=1, part="devices")
+    assert totals == {count}
+    assert [item["device_id"] for item in devices] == sorted(
+        (item["device_id"] for item in whole["devices"]), reverse=True
+    )
+    for item in devices:
+        own = [vm for vm in whole["vms"] if vm["device_id"] == item["device_id"]]
+        assert item["vms_total"] == len(own)
+        found, totals = walk(reader, path, "vms", limit=1, part="vms", device=item["device_id"])
+        assert (sorted(vm["vm_id"] for vm in found), totals) == (sorted(vm["vm_id"] for vm in own), {len(own)})
+    cut = reader.get(path, params={"limit": "1"}).json()
+    assert (cut["devices_total"], cut["vms_total"], cut["summary"]) == (count, held, whole["summary"])
+    assert (cut["devices"], len(cut["vms"])) == (devices[:1], min(1, devices[0]["vms_total"]))
+    assert refused(reader, path, part="orgs") == ["/part"]
+    assert refused(reader, path, device=watch.own.id) == ["/device"]
+    assert refused(reader, path, part="vms", device="x") == ["/device"]
+    assert refused(reader, path, part="vms", before="x") == ["/before"]
+    assert watch.member.browser.get(path, params={"limit": "1"}).status_code in (403, 404)

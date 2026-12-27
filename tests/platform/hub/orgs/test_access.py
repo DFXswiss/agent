@@ -668,3 +668,19 @@ def test_a_step_waits_for_nothing_another_process_holds(world: World) -> None:
         assert access_totals.count_step(connection, uuid.uuid4(), world.hub.clock()) is False
         assert access_totals.count_step(connection, org, world.hub.clock()) is False
     assert ok(draft.founder, draft.id)["totals"]["accounts"]["total"] == 1
+
+
+def test_a_page_names_the_number_of_the_members(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`total` comes with every page and with the named members, a disabled member included, and says "more than the
+    bound" beyond it; without a parameter the answer stays as before."""
+    people = [world.user() for _ in range(3)]
+    draft = org_with(world, *((person, "member") for person in people))
+    execute(world, "UPDATE hub.principal SET disabled_at = %s WHERE id = %s", world.hub.clock(), people[0].id)
+    assert "total" not in ok(draft.founder, draft.id)
+    first = ok(draft.founder, draft.id, "?limit=3")
+    assert (len(first["members"]), first["total"]) == (3, 4)
+    last = ok(draft.founder, draft.id, f"?limit=3&after={first['next_after']}")
+    assert (len(last["members"]), last["total"], last["next_after"]) == (1, 4, None)
+    assert ok(draft.founder, draft.id, f"?members={shown(people[1])}")["total"] == 4
+    monkeypatch.setattr(access, "TOTAL_MAX", 2)
+    assert ok(draft.founder, draft.id, "?limit=1")["total"] == 3  # more than 2

@@ -42,6 +42,7 @@ from tests.platform.hub.merging.support import hosted_client, local_client, sess
 from tests.platform.hub.orgs.test_admit import Anchors
 from tests.platform.hub.orgs.test_admit import _admit as add_admit
 from tests.platform.hub.orgs.test_admit import _wraps as admit_wraps
+from tests.platform.hub.walking import refused, walk
 
 NO_CONTRACT = {"contract": False}
 WITHOUT_STEP = Switches(features.LOCAL, frozenset(features.FEATURES) - {features.STEP_CONFIRMATION})
@@ -688,3 +689,18 @@ def test_a_step_binds_the_path_as_the_agent_sent_it() -> None:
         assert refused.value.code == "request_invalid"
     assert gate.raw_path({"raw_path": b"/v1/passkeys/a%20b?x=1", "path": "/v1/passkeys/a b"}) == b"/v1/passkeys/a%20b"
     assert gate.raw_path({"path": "/v1/passkeys/a"}) == b"/v1/passkeys/a"
+
+
+def test_the_open_confirmations_are_read_by_pages(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    agent = local_client(checkpoints, owner.user_id)
+    path = "/v1/me/step-confirmations"
+    assert walk(owner.browser, path, "confirmations", limit=2) == ([], {0})
+    for _ in range(3):
+        required(agent.delete(victim(owner.hub, owner.user_id)))
+    whole = owner.browser.get(path).json()
+    assert (len(whole["confirmations"]), sorted(whole)) == (3, ["confirmations", "cut"])
+    for limit in (1, 2, 3):
+        assert walk(owner.browser, path, "confirmations", limit=limit) == (whole["confirmations"], {3})
+    assert refused(owner.browser, path, before="x") == ["/before"]
+    assert refused(owner.browser, path, limit="0") == []

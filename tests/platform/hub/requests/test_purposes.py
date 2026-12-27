@@ -17,6 +17,7 @@ import pytest
 from agent_hub.requests import purposes
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.github.test_choices import named, produce
+from tests.platform.hub.walking import refused, walk
 
 FIXTURE = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/me-devices.response/valid/purpose.json"
 NO_CONTRACT = {"contract": False}
@@ -246,3 +247,19 @@ def test_refused_queries(desk: Desk, query: dict[str, str], expected: tuple[int,
     assert (response.status_code, response.json()["error"]) == (status, code)
     if pointer is not None:
         assert response.json()["detail"]["pointers"] == [pointer]
+
+
+def test_the_devices_are_read_by_pages(desk: Desk) -> None:
+    """Every device once, in the order of the whole list, whose preferred one each page names."""
+    scene = desk.scene
+    _presence(desk)
+    reader = scene.writer.browser
+    for query in ({}, {"purpose": "subscription_login", "wg": scene.wg}):
+        whole = reader.get("/v1/me/devices", params=query).json()
+        assert (len(whole["devices"]), "total" in whole) == (2, False)
+        for limit in (1, 2):
+            assert walk(reader, "/v1/me/devices", "devices", limit=limit, **query) == (whole["devices"], {2})
+        page = reader.get("/v1/me/devices", params={**query, "limit": "1"}).json()
+        assert page.get("preferred") == whole.get("preferred")
+    assert walk(scene.stranger.browser, "/v1/me/devices", "devices", limit=1) == ([], {0})
+    assert refused(reader, "/v1/me/devices", before="x") == ["/before"]

@@ -18,6 +18,7 @@ from agent_hub.models import candidate_rows
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.walking import refused, walk
 
 KIND = "claude_subscription"
 
@@ -370,3 +371,19 @@ def test_a_committed_record_write_announces_its_candidate_lists_and_a_refused_on
     assert moved == [{"record": record_id}] * 2
     assert writer.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
     assert moved == [{"record": record_id}] * 3
+
+
+def test_the_own_subscriptions_are_read_by_pages(desk: Desk) -> None:
+    writer, path = desk.scene.writer, "/v1/me/subscriptions"
+    assert desk.put(writer, desk.record(writer, KIND), 0).status_code == 200
+    for _ in range(3):
+        _created(desk, writer)
+    whole = writer.browser.get(path).json()
+    listed = whole["subscriptions"]
+    assert (len(listed), "subscriptions_total" in whole) == (4, False)
+    cut = writer.browser.get(path, params={"limit": "2"}).json()
+    assert cut == {**whole, "subscriptions": listed[:2], "subscriptions_total": 4, "shared_total": 0}
+    for limit in (1, 3, 4):
+        assert walk(writer.browser, path, "subscriptions", limit=limit, part="subscriptions") == (listed, {4})
+    assert refused(writer.browser, path, part="usage") == ["/part"]
+    assert refused(writer.browser, path, before="x") == ["/before"]
