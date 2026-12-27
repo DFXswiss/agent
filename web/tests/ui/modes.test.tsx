@@ -496,6 +496,15 @@ describe('the working modes of a task', () => {
     expect(screen.queryByTestId('task.modes.error.both')).toBeNull();
     fireEvent.change(select, { target: { value: '' } });
     expect(screen.queryByTestId('task.modes.error')).toBeNull();
+    // a running review of a release takes no mode, and says so
+    t.client.on(`PUT /v1/tasks/${TASK}/modes/a38`, () => {
+      throw new HubError('conflict', 409, { reason: 'release_review_running' });
+    });
+    fireEvent.change(select, { target: { value: 'a38' } });
+    fireEvent.click(screen.getByTestId('task.modes.on'));
+    expect(await screen.findByTestId('task.modes.error')).toHaveTextContent(
+      /^This task is a review of a release that is still running\./,
+    );
   });
 });
 
