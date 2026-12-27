@@ -184,7 +184,13 @@ from urllib.parse import urlencode
 from agent_platform import devicereq, subaddresses, subsummary, vnc, weblinks
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.credentials import MAX_ORGS, valid_mailbox, valid_program_subscription, valid_use
+from agent_platform.credentials import (
+    MAILBOX_KEYS,
+    MAX_ORGS,
+    valid_mailbox,
+    valid_program_subscription,
+    valid_use,
+)
 from agent_platform.devicereq import (
     LOGIN_KINDS,
     PROGRAM_LOGIN,
@@ -333,7 +339,6 @@ MAX_SCOPES = 32
 UUID7_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
 IMAP_USER_RE = re.compile(r"^[ -~]{1,256}$")
-MAILBOX_KEYS = frozenset({"imap_host", "imap_port", "imap_user", "imap_password", "email"})
 
 
 def _text(value: object, pattern: re.Pattern[str]) -> bool:
