@@ -82,6 +82,23 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
 6. One read of `GET /repos/{r}/pulls/{n}` stays in each build: no delivery says whether GitHub can merge the pull request, nor names its merge commit.
    It is also the confirming read of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.11.
    An approver's permission stays a request as well.
+7. A pull request that is due although no input of its facts changed keeps them with a new time, without a build and without a request (`agent_hub.automerge.unchanged`).
+   Each build remembers what it was built from: the mirror's rows, the tips of the branches it read, the shared answers of the repository, and what it took from the hub's own tables.
+   It is not remembered when it made any other read, when a read failed, or when GitHub's answer may still change without an event: a merge not computed yet, or a state other than `clean` or `dirty` for one that is no draft.
+   A whole build runs at least once an hour all the same, and once after a restart.
+   A merge of the hub leaves the base's tip unproven until its push shows, so the next migration is always judged on the base after the merge.
+
+Measured with GitHub's double (`tests/platform/hub/automerge/test_hubfacts_unchanged.py`), all requests and behind them the counted ones:
+
+| Build of one pull request | Before | Now |
+|---|---|---|
+| First | 26 / 25 | 14 / 14 |
+| Again, nothing changed | 19 / 0 | 0 / 0 |
+| A check goes from queued to running | 19 / 3 | 0 / 0 |
+| The check ends | 19 / 4 | 1 / 0 |
+| A comment | 19 / 1 | 3 / 0 |
+| A push to the base | 22 / 7 | 5 / 4, of which 3 are shared by all pull requests of the base |
+| The reader's re-read after the push | 19 / 0 | 0 / 0 |
 
 ## Alternatives
 
