@@ -33,6 +33,8 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.outbox.bodies import VmStateBody
@@ -106,16 +108,18 @@ def shown(upgrade: dict[str, Any] | None) -> dict[str, Any] | None:
     return {**upgrade, "status": status, "without_state": without}
 
 
+def requested_read(device: UUID) -> Read:
+    """The read of `requested`."""
+    return Read(
+        "SELECT id, switch_requested_at FROM hub.vm WHERE device_id = %s AND switch_requested_at IS NOT NULL"
+        " AND upgrade IS NOT NULL AND state <> 'deleted' ORDER BY switch_requested_at, id LIMIT %s",
+        (device, REQUESTED_MAX),
+    )
+
+
 def requested(connection: Connection, device: UUID) -> list[tuple[str, datetime]]:
     """The desired state's `vm_switch` for `device` with the time of each request (module docstring)."""
-    return [
-        (str(found[0]), found[1])
-        for found in connection.execute(
-            "SELECT id, switch_requested_at FROM hub.vm WHERE device_id = %s AND switch_requested_at IS NOT NULL"
-            " AND upgrade IS NOT NULL AND state <> 'deleted' ORDER BY switch_requested_at, id LIMIT %s",
-            (device, REQUESTED_MAX),
-        )
-    ]
+    return [(str(found[0]), found[1]) for found in kept.rows(connection, requested_read(device))]
 
 
 def apply_report(connection: Connection, body: VmStateBody) -> None:

@@ -31,6 +31,8 @@ import pytest
 
 import agent_runner.sessions.service as sessions_service
 from agent_runner import admission, vm_size
+from agent_runner.metrics.probes import Tools
+from agent_runner.metrics.vm import top_argv
 from agent_runner.runplace import wiring
 from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
@@ -1914,7 +1916,41 @@ def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot
         "disk_container_growth_mib": 92 * 1024,
         "disk_container_size_mib": 1000 * 1024,
     }
+    # what each disk's deletion gives back at least (the proof of an update, `WorkVms.held_by_runs`)
+    assert found.written_mib == {"agent-wvm-0000000a": 22 * 1024, "agent-pool": 1024, "agent-wvm-0000000b": 0}
     assert asked == [(0, ("agent-wvm-0000000a", "agent-pool", base)), (1, ("agent-wvm-0000000b", base))]
+
+
+def test_the_host_tells_what_the_vm_of_a_slot_account_holds() -> None:
+    """The proof of an update trusts only this (`WorkVms.held_by_runs`): one VM process of the slot account, under its
+    whole or its cut name, with the footprint of `top`; whatever is not clear is left out."""
+    vm = "com.apple.Virtualization.VirtualMachine"
+    listed = {
+        "a0": f"7 cfprefsd\n4243 {vm}\n4200 limactl\n",
+        "a1": f"52 {vm[:16]}\n",
+        "a2": f"61 {vm}\n62 {vm}\n",  # which one is the VM of the slot?
+        "a3": "",
+        "a4": f"70 {vm}\n",  # gone when `top` looks
+    }
+    calls: list[list[str]] = []
+
+    def run(argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        calls.append(list(argv))
+        if argv[0] == "/usr/bin/top":
+            return subprocess.CompletedProcess(list(argv), 0, "PID MEM\n52 512M\n4243 8G\n", "")
+        text = listed[argv[-1]]
+        return subprocess.CompletedProcess(list(argv), 0 if text else 1, text, "")
+
+    async def look(slots: Sequence[int], accounts: Sequence[str] = tuple(listed)) -> dict[int, int]:
+        return await service.footprints_of(accounts, Tools(run=run))(slots)
+
+    assert asyncio.run(look([0, 1, 2, 3, 4, 5])) == {0: 8192, 1: 512}
+    assert calls[0] == ["/usr/bin/pgrep", "-l", "-u", "a0"]
+    assert calls[-1] == list(top_argv([52, 70, 4243]))
+    assert asyncio.run(look([3])) == {}
+    assert calls[-1][0] == "/usr/bin/pgrep"  # `top` without a process would list every one
+    asked = len(calls)
+    assert (asyncio.run(look([0], ())), len(calls)) == ({}, asked)  # self mode
 
 
 def test_a_pool_entry_is_measured_with_the_disk_its_clone_really_got(store_dsn: str) -> None:
