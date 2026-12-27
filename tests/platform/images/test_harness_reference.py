@@ -257,7 +257,7 @@ POINTERS = {
     "; the rules above": "\n- Never edit, rename or remove a migration",
     "is on the base branch, as above": "\n- Never edit, rename or remove a migration",
     "the repair of a duplicate ID, as above": "\n- Repair of a duplicate:",
-    "that something is one of the two above": "\nOnly two things wake a main session",
+    "that something is one of the three above": "\nOnly three things wake a main session",
     "switched on `coordinator` as said below": "the hub itself switches `coordinator` on",
     'section "Working mode: <name>" below': "\n## Working mode: ",
     "without a merge blocker alone, as above": "it merges on a clean Review 1 record",

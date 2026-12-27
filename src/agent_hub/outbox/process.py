@@ -54,7 +54,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    `session_transition` the state machine refused also names the hub's state of the session, `state`, and is logged
    with both states, HOT-44); the sequence continues. A single item's content never fails the whole push; a failure
    of the hub's own state (any other exception, also a plain `ValueError`) always does.
-4. **Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
+3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged,
+   ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
+   handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
+   items; refusing them would write an audit row each and keep the push from rule 2a.
+4.**Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
    items), then one receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` = the
    last stored item, in one statement (`RECEIPTS`) - all in the same transaction.
 5. **What the items wrote together.** What the `runtime` items read is read once per push with rule 1
@@ -79,7 +83,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -465,12 +469,27 @@ Candidates = list[tuple[int, dict[str, Any]]]
 """The parsed `event` items of a part, each with its `origin_seq`, in request order."""
 
 
+UNLOGGED_KINDS = frozenset({"workvm.run", "workvm.state"})
+"""The event kinds a push may still carry but the hub no longer keeps (rule 3a, ADR-3022). Their stored events stay and
+stay readable, so the kinds stay in the kind matrix (`agent_hub.log.events`)."""
+
+
+def _kind(event: object) -> str | None:
+    """The kind an event's unchecked header names; None for a header without one."""
+    header = event.get("header") if isinstance(event, dict) else None
+    kind = header.get("kind") if isinstance(header, dict) else None
+    return kind if isinstance(kind, str) else None
+
+
 def _batched(event: object) -> bool:
     """The event gets no audit row of its own (`BATCHED_KINDS`), as its unchecked header says: storing it takes no
     lock another scope's writer holds."""
-    header = event.get("header") if isinstance(event, dict) else None
-    kind = header.get("kind") if isinstance(header, dict) else None
-    return isinstance(kind, str) and kind in BATCHED_KINDS
+    return _kind(event) in BATCHED_KINDS
+
+
+def _unlogged(body: object) -> bool:
+    """The checked body is an event the hub no longer keeps (rule 3a)."""
+    return isinstance(body, EventBody) and _kind(body.event) in UNLOGGED_KINDS
 
 
 PARTS = 4
@@ -479,14 +498,17 @@ between events and items that may wait stays bounded; what is left comes with th
 up to 130.3 ms in an idle test VM, over the 100 ms of a request."""
 
 
-def part_of(items: Sequence[RawItem], last: int, free: Callable[[RawItem], bool]) -> int:
+def part_of(
+    items: Sequence[RawItem], last: int, free: Callable[[RawItem], bool], unlogged: Callable[[RawItem], bool]
+) -> int:
     """How many of `items` the first part of the push takes (rule 2): up to the first that cannot share a transaction
     with those before it. An event with an audit row of its own stands only beside events; every other event also beside
-    items that are `free` of locks other writers wait for. A resend (at or below `last`) takes no lock at all."""
+    items that are `free` of locks other writers wait for. A resend (at or below `last`) and an `unlogged` event (rule
+    3a) take no lock at all."""
     events = audited = others = False
     unasked: list[RawItem] = []  # `free` may read the device's row: asked only where an event meets an item
     for at, item in enumerate(items):
-        if item.origin_seq <= last:
+        if item.origin_seq <= last or unlogged(item):
             continue
         if item.item_kind == "event":
             own = not _batched(item.body.get("event"))
@@ -799,9 +821,10 @@ def _run_items(
     *,
     last: int,
     checked: bool,
+    unlogged: Collection[int] = (),
 ) -> Handled:
     """Rule 3: every item up to the stop, in its order. With `checked` (rule 2a) the events are stored later, and their
-    handlers run then (`process`)."""
+    handlers run then (`process`). The items of `unlogged` (rule 3a) get their answer and receipt alone."""
     outcome = Outcome(acked_through=last, results=[])
     handled = Handled(outcome)
     for entry in planned:
@@ -814,7 +837,7 @@ def _run_items(
             break
         code = phase.rejected.get(seq)
         refusal = None if code is None else Refusal(code)
-        if refusal is None:
+        if refusal is None and seq not in unlogged:
             stored = phase.stored.get(seq)
             item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
             if not (checked and entry.item.item_kind == "event"):
@@ -875,7 +898,12 @@ def process(
         reads=set() if before is None else set(before.reads),
     )
     mixes = together and not apart and NO_STATEMENTS.issuperset(chains()["event"])
-    size = part_of(rest, found.last or 0, lambda item: mixes and item.item_kind in FREE_KINDS)
+    size = part_of(
+        rest,
+        found.last or 0,
+        lambda item: mixes and item.item_kind in FREE_KINDS,
+        lambda item: item.item_kind == "event" and _kind(item.body.get("event")) in UNLOGGED_KINDS,
+    )
     # the models' checks of every body that may be new, before the push takes its first lock (ADR-1191)
     parsed = parse_all([item for item in rest[:size] if found.last is None or item.origin_seq > found.last])
     last = _position(push, parsed, exists=found.last is not None)
@@ -883,9 +911,16 @@ def process(
     ordered = rest if begun == 0 else rest[:size]
     planned = plan(connection, device, ordered, last, found.receipts if last == found.last else None)
     # what the checked bodies and the device's row say of each item may end the part earlier than its kinds do
-    size = part_of(rest[:size], last, lambda item: mixes and _free(push, item, parsed[item.origin_seq]))
+    size = part_of(
+        rest[:size],
+        last,
+        lambda item: mixes and _free(push, item, parsed[item.origin_seq]),
+        lambda item: _unlogged(parsed[item.origin_seq]),
+    )
     planned = claim_workvms(connection, now, planned[:size])
-    new = [entry for entry in planned if not entry.resend]
+    fresh = [entry for entry in planned if not entry.resend]
+    unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
+    new = [entry for entry in fresh if entry.origin_seq not in unlogged]
     events = [entry for entry in new if entry.item.item_kind == "event"]
     phase = EventPhase()
     checked: tuple[list[int], Ready] | None = None
@@ -900,7 +935,7 @@ def process(
             raise EventsFirst  # a refused event beside other items
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
-    handled = _run_items(push, planned, parsed, phase, last=last, checked=checked is not None)
+    handled = _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged)
     outcome = handled.outcome
     if handled.receipts:
         columns = [list(column) for column in zip(*handled.receipts, strict=True)]
