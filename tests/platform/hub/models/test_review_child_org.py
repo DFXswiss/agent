@@ -441,6 +441,7 @@ def test_the_session_page_says_a_session_runs_on_the_organizations_subscription(
     assert (found["kind"], found["source"], found["wait"], found["reason"]) == ("subscription", "shared", None, None)
     assert found["chosen"] == {
         "source": "shared",
+        "provider": "openai",
         "eligible": True,
         "reason": None,
         "free_percent": None,

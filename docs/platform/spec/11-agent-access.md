@@ -684,7 +684,8 @@ commands and options as `agent-platform <group> --help` lists them):
   an older hub sends the course in pages, which the tool still follows, and one that starts it again more than three times in a row ends as `hub_refused` with `course_changing`;
   `list`, `summary` and `history` end as `hub_refused` with `summary_waiting` when the hub has not made the figures within a minute),
   `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
-  ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions"),
+  ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions";
+  both order their figures and fetch them, SUB-HOURS-ORDER, end as `hub_refused` with `hours_waiting` when the hub has not made them within a minute, and have a `note` while tokens of older hours may be missing, SUB-HOURS-PREPARED),
   `subscriptions limits --id ID [--cursor C]` (SUB-LIMITS: the history of the limits of an own subscription as the hub names them, newest first, 50 a page, `next` the command of the next page)
   - Effect: further Claude subscriptions logged in on a platform device (ADR-090, ADR-092).
     `subscriptions list` lists the subscriptions of both agent programs: every entry of `subscriptions` and of `shared[].subscriptions` names its `provider` (`claude` or `openai`, `null` for a shared one of an older hub), and `providers` beside each of these lists counts exactly its entries per provider;

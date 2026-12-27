@@ -12,7 +12,10 @@ than `RECORD_MAX` bytes) or the request's expiry is reached; then both ends are 
 the two ends (`agent_runner.vnc.tunnel`): the hub never sees the screen, the keys typed or the one-time password.
 
 A client end that names the key it was opened with (`key`: a VNC tunnel's) ends with that key: `Tunnels.close_keys`
-closes both ends of its tunnel once the key was revoked or its session ended, and copies no further record.
+closes both ends of its tunnel once the key was revoked or its session ended, and copies no further record. The word of
+an ended key may be lost in a gap of the live bus (`agent_hub.stream.bus`). The live service then looks up the keys of
+the ends held here; and because an end may still be on its way at that moment, a tunnel that is paired within
+`2 * pair_seconds` of a gap (`missed`) is paired only once a new lookup (`valid`) confirms its key.
 
 One end per side and request: a second end of the same side is closed at once (policy violation). The pairing is in
 the memory of the hub process (the hub runs as one process, runbooks/hub-operation.md).
@@ -26,12 +29,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID
 
+LOG = logging.getLogger("agent_hub.vnc")
 PAIR_SECONDS = 120.0
 RECORD_MAX = 16 * 1024 + 16
 PAIRED = '{"type":"paired"}'
@@ -57,6 +62,7 @@ class End(Protocol):
 
 
 Audit = Callable[[str, Mapping[str, int | str]], Awaitable[None]]
+Valid = Callable[[], Awaitable[bool]]
 
 
 @dataclass(eq=False)
@@ -73,6 +79,8 @@ class Pair:
     """The detail of the connect audit row (a terminal tunnel's session and access)."""
     key: str | None = None
     """The key the client end was opened with, when the tunnel ends with it (`Tunnels.close_keys`)."""
+    valid: Valid | None = None
+    """Looks up whether `key` still is a key the hub admits (`Tunnels._confirmed`)."""
 
 
 class Tunnels:
@@ -86,6 +94,35 @@ class Tunnels:
         """The keys `close_keys` named and when: a tunnel whose key ended before its second end reached `run` is not
         paired there, whichever end comes last."""
         self.closing: set[asyncio.Future[None]] = set()
+        self.gaps = 0
+        self.gap_at: float | None = None
+        """The number of gaps of the live bus and the time of the last one (`gap`)."""
+
+    def gap(self) -> None:
+        """The word of ended keys may be lost (module docstring; on the event loop)."""
+        self.gaps += 1
+        self.gap_at = self.clock()
+
+    def missed(self) -> bool:
+        """Whether an end that is held or arrives now may have passed the signature gate before the last gap: an
+        upgrade and the wait for the other end take at most `pair_seconds` each."""
+        return self.gap_at is not None and self.clock() - self.gap_at < 2 * self.pair_seconds
+
+    async def _confirmed(self, pair: Pair) -> bool:
+        """Whether the tunnel may be paired: after a gap only when a lookup that began after the last one finds the
+        key valid; a lookup that fails confirms nothing."""
+        while pair.reason is None and pair.valid is not None and self.missed():
+            gaps = self.gaps
+            try:
+                valid = await pair.valid()
+            except Exception:
+                LOG.error("the key of a tunnel could not be checked", exc_info=True)
+                return False
+            if not valid:
+                return False
+            if gaps == self.gaps:
+                break
+        return pair.reason is None
 
     def close_keys(self, keys: Collection[str]) -> None:
         """End the tunnels whose client end was opened with one of `keys` (module docstring; on the event loop). The
@@ -118,11 +155,12 @@ class Tunnels:
         connect: Mapping[str, int | str] | None = None,
         prefix: str = "vnc",
         key: str | None = None,
+        valid: Valid | None = None,
     ) -> None:
         """Hold `end` as the `side` of the request's tunnel for at most `seconds` (module docstring); `texts` are the
         pairing messages this end names for the sides (default `PAIRED`), `connect` its part of the connect audit row,
         `prefix` the area of the audit actions (`<prefix>.connect`, `<prefix>.close`), `key` the key the client end
-        ends with."""
+        ends with, `valid` the lookup of that key."""
         pair = self.pairs.setdefault(request_id, Pair(request_id))
         if side in pair.ends:
             await end.close(POLICY_VIOLATION)
@@ -132,15 +170,20 @@ class Tunnels:
         pair.texts.update(texts or {})
         pair.detail.update(connect or {})
         pair.key = key or pair.key
+        pair.valid = valid or pair.valid
+        waiting = pair.ends.get(OTHER[side])
         try:
-            if pair.key in self.ended:  # the key ended before this end came: neither end is paired
+            # the key ended before this end came, or may have in a gap: neither end is paired
+            if pair.key in self.ended or (waiting is not None and not await self._confirmed(pair)):
                 pair.reason = "key_ended"
                 for held in list(pair.ends.values()):
                     await self._close(held)
                 return
-            if len(pair.ends) == 2:
+            if waiting is not None:
+                if pair.ends.get(OTHER[side]) is not waiting:  # it left during the lookup, which was not of a new one
+                    return
                 # both ends learn of the pairing before any record is copied (the waiting end first)
-                await pair.ends[OTHER[side]].send_text(pair.texts.get(OTHER[side], PAIRED))
+                await waiting.send_text(pair.texts.get(OTHER[side], PAIRED))
                 if pair.key in self.ended:  # it ended while the waiting end was told: `close_keys` closed both
                     return
                 await end.send_text(pair.texts.get(side, PAIRED))
