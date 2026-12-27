@@ -461,7 +461,7 @@ POST /v1/device/host/request,2.5,2026-12-26T11:10:36.939Z,
 
 POST /v1/device/image-builds/{id}/report,4.4,2026-12-26T10:19:57.981Z,
 
-GET /v1/device/images,3.9,2026-12-27T00:59:06.774Z,
+GET /v1/device/images,8.2,2026-12-27T08:27:37.171Z,
 
 GET /v1/device/launcher/orders,3.7,2026-12-26T10:15:26.309Z,
 
@@ -559,7 +559,7 @@ POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
-GET /v1/device/state,8.8,2026-12-27T07:01:03.073Z,
+GET /v1/device/state,3.0,2026-12-27T08:27:29.509Z,
 
 GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
 

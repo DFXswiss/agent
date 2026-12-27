@@ -176,6 +176,7 @@ from agent_hub.centralbuilds.loop import MAX_PLACEMENTS  # placements of one bui
 from agent_hub.centralbuilds.store import TRY_BUILD_LOCK, ranked_device, refusal_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept as db_kept
 from agent_hub.errors import HubError, busy
 from agent_hub.images.states import BUILT, LIVE, LIVE_SQL, PLACED, STARTED
 from agent_hub.launcher import orders
@@ -763,13 +764,18 @@ def _fresh(now: datetime) -> datetime:
     return now - timedelta(seconds=FRESH_S)
 
 
+def _serving_read(now: datetime) -> db_kept.Read:
+    """The read of `_SERVING` at `now` (`serving`, `view_reads`)."""
+    return db_kept.Read(_SERVING, (_fresh(now), EXECUTORS_MAX))
+
+
 def serving(connection: Connection, now: datetime, online_seconds: int) -> Serving:
     """The executors that keep images now: verified by the job within `FRESH_S` (`_SERVING`, at most `EXECUTORS_MAX`:
     a valid central certificate, the feature `EXECUTOR_FEATURE` announced), online now
     (`agent_hub.central.store.online`, the minimum runner version included) and a usable archive channel reported
     (`_carries`) - their channels read once for all of them (`_channels`) and kept for the read's addresses. Each
     statement is bounded by `EXECUTORS_MAX`, whatever the history of the certificates or of the platform log."""
-    rows = connection.execute(_SERVING, (_fresh(now), EXECUTORS_MAX)).fetchall()
+    rows = db_kept.rows(connection, _serving_read(now))
     found = central.online(connection, [cast(UUID, row[0]) for row in rows], now=now, online_seconds=online_seconds)
     channels = _channels(connection, found)
     return Serving(tuple(executor for executor in found if _carries(executor, channels.get(executor))), channels)
@@ -1397,11 +1403,42 @@ def _deletes(connection: Connection, now: datetime) -> int:
 # -- the reads ------------------------------------------------------------------------------------------------------
 
 
+def _view_images_read(device: UUID) -> db_kept.Read:
+    """The read of `_VIEW_IMAGES` for `device` (`_images`, `view_reads`)."""
+    return db_kept.Read(_VIEW_IMAGES, {"device": device})
+
+
+def _on_device_read(device: UUID) -> db_kept.Read:
+    """The read of the live builds placed on `device` (`device_view`, `view_lists`)."""
+    return db_kept.Read(_ON_DEVICE, (device, LISTED_BUILDS))
+
+
+def _on_executor_read(device: UUID) -> db_kept.Read:
+    """The read of the live builds whose image `device` keeps (`device_view`, `view_lists`)."""
+    return db_kept.Read(_ON_EXECUTOR, (device, LISTED_BUILDS))
+
+
+def view_reads(device: UUID, now: datetime) -> tuple[db_kept.Read, ...]:
+    """The reads of `device_view` that every call makes and that usually have rows, with values known before it runs:
+    the serving executors and the images. Sent ahead by the device state (`agent_hub.images.device_state`, `ahead` of
+    `agent_hub.device.state.Section`), `device_view` takes their rows without a statement of its own; anywhere else it
+    sends them itself (`agent_hub.db.kept.rows`)."""
+    return (_serving_read(now), _view_images_read(device))
+
+
+def view_lists(device: UUID, *, keeps: bool) -> tuple[db_kept.Read, ...]:
+    """The reads of `device_view` that usually have no rows: the builds placed on `device` and, for a device that
+    announced `EXECUTOR_FEATURE` (`keeps`), the builds whose image it keeps (`lists` of
+    `agent_hub.device.state.Section`: counted together, and a list without rows needs no statement)."""
+    placed = _on_device_read(device)
+    return (placed, _on_executor_read(device)) if keeps else (placed,)
+
+
 def _images(connection: Connection, now_serving: Serving, device: UUID) -> list[dict[str, Any]]:
     """The current and previous image of each kind with their address while their executor serves, then the newest
     retired ones `device` may delete, without an address, from one statement (`_VIEW_IMAGES`)."""
     found: list[dict[str, Any]] = []
-    for row in connection.execute(_VIEW_IMAGES, {"device": device}).fetchall():
+    for row in db_kept.rows(connection, _view_images_read(device)):
         image, part, rank = _image(row[:9]), int(row[9]), int(row[10])
         if part == len(KINDS):
             found.append(image_json(image, "retired", None))
@@ -1436,11 +1473,11 @@ def device_view(connection: Connection, device: UUID, *, now: datetime, online_s
     job places the build anew, while a started build stays named and runs on; a build's channel only while its executor
     serves images; the builds the device keeps only while it serves images itself."""
     now_serving = serving(connection, now, online_seconds)
-    placed = [_build(row) for row in connection.execute(_ON_DEVICE, (device, LISTED_BUILDS)).fetchall()]
+    placed = [_build(row) for row in db_kept.rows(connection, _on_device_read(device))]
     if any(build.state == PLACED for build in placed) and not _eligible(connection, [device]):
         placed = [build for build in placed if build.state != PLACED]
     kept = (
-        [_build(row) for row in connection.execute(_ON_EXECUTOR, (device, LISTED_BUILDS)).fetchall()]
+        [_build(row) for row in db_kept.rows(connection, _on_executor_read(device))]
         if device in now_serving.executors
         else []
     )
