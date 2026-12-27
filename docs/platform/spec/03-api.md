@@ -1162,13 +1162,14 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: → `{contexts:[{object_id,session_id,author_id,epoch,chunks,size,digest,created_at,completed_at}]}`: the complete context checkpoints of the task (metadata only, newest first as in §4.6.3, at most 1000); uploads in progress are never listed (ADR-072 §5)
 - Endpoint: `GET /v1/orgs/{org}/attention`
   - Right: org:member (rows of readable workgroups only)
-  - Request → Response: `?category=needs_decision|blocked|working|done&mine=1&since=&before=&limit=` (KOR-39, ADR-076) → `{items:[{task:task_row,attention:attention_row}],next_before}`;
+  - Request → Response: `?category=needs_decision|blocked|working|done&mine=1&since=&before=&limit=` (KOR-39, ADR-076) → `{items:[{task:task_row,attention:attention_row}],next_before,total?}`;
     `category` required, or instead `overview=working|waiting|no_agent` (the open tasks of one number of the start page: `working` = category `working`, `waiting` = `needs_decision`, `no_agent` = `blocked` and `done` without `done/closed`;
     contracts/changes/HOME-COUNTS.md), or `situation=answer|person|merge|decision|stuck|paused|pull|result|todo|working|closed` (HOT-53, ADR-387 §3: the open tasks of one tile of the start page, `agent_hub.attention.derive.SITUATIONS` – `answer` = `needs_decision/question|approval`, `person` = `needs_decision/assigned`, `merge` = `needs_decision/merge`, `decision` = every other `needs_decision`,
     `stuck` = `blocked` without `quota_wait` and `urgency_hold`, `paused` = these two,
     `pull` = `done/pull_*` (contracts/changes/PULL-LACKS.md),
     `result` = `done` without `done/closed`, `done/unstarted` and `done/pull_*`, `todo` = `done/unstarted`, `working` = `working`; `closed` = the closed tasks, with `since` those finished since then), two of them together `request_invalid`; order `since ASC, task_id ASC` for `needs_decision` and `waiting` (longest waiting first), else `since DESC, task_id DESC`; `limit` default 50, max 100;
-    `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records that entered their category at or after it
+    `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records that entered their category at or after it.
+    `total` (contracts/changes/list-pages.md), only in the answer without `before`: the records all filters of the request leave together, counted up to 1,001, which means more than 1,000
 - Endpoint: `GET /v1/orgs/{org}/attention/summary`
   - Right: org:member
   - Request → Response: `?since=` → `{needs_decision,needs_decision_mine,blocked,working,done_since,closed_since,open_working,open_waiting,open_no_agent,open_answer,open_person,open_merge,open_decision,open_stuck,open_paused,open_pull,open_result,open_todo,open_total}` (counts over the readable workgroups;
@@ -4631,7 +4632,8 @@ a task handled by an orchestrator session gets them; an older device gets the pr
 
 - Method and path: `GET /v1/support/releases`
   - Auth, right: browser, `user` (an active support person)
-  - Answer: `{releases: [{org_id, wg_id, access, granted_seq, granted_at}]}`, newest first; `404 not_found` for every other user
+  - Answer: `{releases: [{org_id, wg_id, access, granted_seq, granted_at}], truncated}`, newest first, at most 1,000; `404 not_found` for every other user.
+    With `?before=&limit=1..200` one page (§1, Pagination) with `next_before` and `total`, the number of active releases counted up to 10,001 (10,001: more than 10,000)
 - Method and path: `GET /v1/orgs/{org}/support`
   - Auth, right: browser, `org:member`
   - Answer: `{releases: [{wg_id, access, granted_seq, granted_at}], people: [{user_id, name}]}` (the current roster)
@@ -4648,7 +4650,7 @@ Every other route answers as for an outsider (`404`/`403`).
 The browser live channel stays members-only: the support
 view reads by polling, each read recorded in the read log.
 Notifications `support.release`, `support.access`,
-`support.people` (02-data-model.md §2.6).
+`support.people` (02-data-model.md §2.6); `support.access` is written by the job `support.tell_access` within seconds of the first access, not by the request that reads (ADR-096 §5).
 
 ### 4.15 Working modes **(new, ADR-098, KOR-75)**
 
@@ -4676,7 +4678,10 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 - Method and path: `GET /v1/monitors` **(ADR-940)**
   - Auth, right: browser, `user`
   - Answer: `{monitors: [monitor], total, by_state: {running, degraded, stale, paused, off}, truncated}`: the monitors of the tasks the user reads (a record, or the mode on without one yet: the defaults, as the task route shows them), the newest change first, at most 100;
-    `total` and `by_state` count every monitor of those tasks (the state as `monitor` names it), `truncated` is true when the list leaves some out - all read from the database at request time with the readability rule of the items (`task:read` on the task's workgroup) (read resource `monitors`)
+    `total` and `by_state` count the monitors of those tasks (the state as `monitor` names it), `truncated` is true when more follow - all read from the database at request time with the readability rule of the items (`task:read` on the task's workgroup) (read resource `monitors`).
+    With `?before=&limit=1..100` one page (§1, Pagination) with `next_before`; `state=running|degraded|stale|paused|off` lists and counts in `total` only the monitors in that state, `by_state` stays without the filter.
+    `total` and `by_state` are exact, whatever their number.
+    A monitor that changes moves to the top, so a reader that pages keeps one entry per `task_id`.
 
 `POST /v1/tasks` takes the optional `modes` (names, at most 16): the creating person chooses them in the same
 transaction (ways as above).

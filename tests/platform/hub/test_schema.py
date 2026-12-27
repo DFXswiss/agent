@@ -339,6 +339,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_count_writer",),
             ("task_key_assign",),
             ("task_level",),
+            # the workgroup of a mode, set from its task (ADR-1191, migration 20261227070500_task_mode_wg)
+            ("task_mode_wg",),
             ("task_number",),
             # the rank and the boards (ADR-906 section 3, migration 20261214072649_boards: the head of a value, the
             # value of a head, the rank of every insert from its organization's source, the status a task stands in on

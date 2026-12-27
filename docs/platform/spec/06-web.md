@@ -2466,6 +2466,8 @@ There is no timer, and a failed read keeps what is shown.
 The page "Monitors" shows the monitors of the tasks the user reads (`ui/screens/monitors/`, a calm page of §12.3c,
 ADR-796), all from `GET /v1/monitors`: at most 100 monitors, newest change first, with the hub's `total`, its number
 per state (`by_state`) and `truncated`, figures and items from one snapshot of the hub.
+The hub also answers page by page (`before`, `limit`) and for one state (`state`, 03-api.md §4.15); this page does not
+use that yet.
 The client computes no figure
 of its own (rule E-58): it shows the hub's figures, and the open hits as the number of digests the hub answers (the
 complete set of the last report, at most 50); an answer without the figures is read as `unavailable`.
