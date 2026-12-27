@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub import signals
@@ -91,8 +92,6 @@ def test_capacity_changes_the_reason_and_then_places(desk: Desk, published: Memo
     full = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 8,
-        "vm_slots_total": 8,
-        "vm_slots_free": 0,
         "pool_ready": 0,
         "memory_measured_free_mib": 0,
     }
@@ -170,8 +169,6 @@ def test_without_assigned_devices_the_reason_is_no_device(desk: Desk) -> None:
     full = {
         "vm_memory_budget_mib": 8,
         "vm_memory_used_mib": 8,
-        "vm_slots_total": 8,
-        "vm_slots_free": 0,
         "pool_ready": 0,
         "memory_measured_free_mib": 0,
     }
@@ -412,8 +409,6 @@ def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:
     one = {
         "vm_memory_budget_mib": 8192,
         "vm_memory_used_mib": 0,
-        "vm_slots_total": 8,
-        "vm_slots_free": 1,
         "pool_ready": 0,
         "memory_measured_free_mib": 8192,
     }
@@ -467,3 +462,36 @@ def test_a_round_spreads_over_the_devices_by_their_occupancy(desk: Desk, caplog:
     stored = desk.load(cool)
     assert stored is not None
     assert stored[0] == 50
+
+
+def test_a_failing_session_does_not_end_the_pass(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Three waiting sessions; the first one's row is held in the first round, the middle one's turn fails with an
+    unexpected error: the error is logged with the session and its task, the other two are placed in the same pass (the
+    first in its second round), and the failing one is not taken up again in that round."""
+    (_, first), (failing_task, failing), (_, last) = in_turn(desk, None, None, None)
+    desk.online(desk.scene.device, {**CAPACITY, "cpus": 16})
+    real = reschedule._one
+    calls: dict[str, int] = {first: 0, failing: 0, last: 0}
+
+    def flaky(connection: Any, task: Any, waiting: tuple[UUID, UUID, Any], **kwargs: Any) -> int:
+        session_id = str(waiting[0])
+        calls[session_id] += 1
+        if session_id == first and calls[session_id] == 1:
+            raise psycopg.errors.LockNotAvailable("another transaction holds the row")
+        if session_id == failing:
+            raise RuntimeError("unexpected")
+        return real(connection, task, waiting, **kwargs)
+
+    monkeypatch.setattr(reschedule, "_one", flaky)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 2
+    assert desk.session(first)["device_id"] == desk.scene.device.id
+    assert desk.session(last)["device_id"] == desk.scene.device.id
+    assert desk.session(failing)["device_id"] is None
+    assert calls == {first: 2, failing: 1, last: 1}
+    failed = [record for record in caplog.records if record.getMessage().startswith("reschedule.failed")]
+    assert [record.getMessage() for record in failed] == [f"reschedule.failed session={failing} task={failing_task}"]
+    assert failed[0].levelno == logging.ERROR
+    assert failed[0].exc_info is not None

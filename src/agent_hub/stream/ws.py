@@ -12,7 +12,7 @@ queued for a device that is not connected.
 
 **From the device**: `heartbeat {capacity, sessions, vms}` every 15 s, and the frames `run.*` of a placed run's
 stream (`agent_hub.runplace.stream`, ADR-1776: handed to the other end's socket, which sends them after its waiting
-hints, at most `DATA_BUFFER` waiting per socket); any other frame, a binary frame or a frame over `MAX_FRAME_BYTES`
+hints, one frame of each end in turn); any other frame, a binary frame or a frame over `MAX_FRAME_BYTES`
 closes the socket with 1008/1003/1009. Each heartbeat refreshes `device_presence` and
 `device.capacity`, and one that carries a load measurement adds a row to `device_load` and sets the device's load
 score (ADR-819, `agent_hub.stream.presence.heartbeat`); the session and VM lists are checked but not stored (session
@@ -45,11 +45,9 @@ from agent_hub.scheduler.core import LOAD_FULL_PCT, LOAD_KEYS
 LOG = logging.getLogger("agent_hub.stream")
 HINT_BUFFER = 256
 MAX_FRAME_BYTES = 64 * 1024
-DATA_BUFFER = 136
-"""The most frames of placed runs' streams that wait on one socket (`DeviceSocket.offer_data`): room for every frame
-the hub may hand to the socket's ends - at most `agent_hub.runplace.stream.ENDS_PER_SOCKET` ends, each with at most a
-window of data and a window of credit (`WINDOW`) and its pairing and closing frames, 4 x (2 x 16 + 2) - so a sender that
-keeps to its credit never meets a full queue; only a sender beyond its credit does, and its transfer ends."""
+REFUSAL_BUFFER = 256
+"""The most refusals of ends (`run.closed` of an end that never joined) that wait on one socket. The frames of an end
+that joined wait in its own lane, whose bound `agent_hub.runplace.stream` keeps (`LANE_FRAMES`)."""
 RUN_FRAME = '{"type":"run.'
 """The start of every frame of a placed run's stream (the device's side writes its frames compactly, type first)."""
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -58,9 +56,7 @@ UNSUPPORTED = 1003
 TOO_LARGE = 1009
 INTERNAL = 1011
 RESTART = 1012
-CAPACITY_KEYS = frozenset(
-    {"vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready"}
-)
+CAPACITY_KEYS = frozenset({"vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready"})
 OPTIONAL_CAPACITY_KEYS = frozenset(
     {
         "cpus",
@@ -69,8 +65,6 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "vms_running",
         "sessions_active",
         "work_vms_running",
-        "sessions_per_vm",
-        "vms_max",
         "macs_total",
         "macs_free",
         "macs_assigned",
@@ -101,7 +95,16 @@ inputs of the capacity warning, contracts/changes/CAPACITY-STATE.md; the load me
 contracts/changes/E-71.md; the disk figures of a work start, contracts/changes/WORK-DISK.md; the container's size of
 the free figure, contracts/changes/FREE-FIGURE.md)."""
 DROPPED_CAPACITY_KEYS = frozenset(
-    {"cpu_load_pct", "cpu_load_max_pct", "disk_container_expected_mib", "disk_work_expected_mib"}
+    {
+        "cpu_load_pct",
+        "cpu_load_max_pct",
+        "disk_container_expected_mib",
+        "disk_work_expected_mib",
+        "vm_slots_total",
+        "vm_slots_free",
+        "sessions_per_vm",
+        "vms_max",
+    }
 )
 """Counters the hub accepts and drops: they are checked as counters, then neither stored nor served nor read.
 
@@ -110,7 +113,10 @@ release before ADR-819: for the one roll-out step of ADR-819 section 9 such a de
 set and the contract once every device reports a load measurement.
 
 The two expected disk figures were sent by a runner of 2026-12-26 only and decide nothing
-(contracts/changes/DISK-FREE.md): a device that runs it stays connected."""
+(contracts/changes/DISK-FREE.md): a device that runs it stays connected.
+
+The four counts of VMs and sessions are sent by a runner before contracts/changes/VM-SLOTS.md: a device's capacity is
+its RAM, CPU and disk, never a number of VMs. They leave this set and the contract once no device sends them."""
 
 SESSION_STATES = frozenset(
     {
@@ -157,7 +163,7 @@ def _items(value: object, keys: tuple[str, str], pattern: re.Pattern[str], state
 
 
 def parse_heartbeat(text: str) -> dict[str, Any]:
-    """The capacity of a heartbeat frame (`FrameInvalid` for anything else): the five counters, optionally the further
+    """The capacity of a heartbeat frame (`FrameInvalid` for anything else): the three counters, optionally the further
     counters and settings of ADR-075 section 2 and the load measurement of ADR-819 - `cpu_use_pct` and
     `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The counters of
     `DROPPED_CAPACITY_KEYS` are accepted and left out of the result."""
@@ -201,18 +207,32 @@ class DeviceSocket:
     """The device announced `agent_hub.device.features.SELF_PULL` on this connection, kept in memory so a hint's
     delivery reads no statement (`UNCONSUMED`, `agent_hub.stream.publish`)."""
     _hints: deque[str] = field(default_factory=deque)
-    _data: deque[str] = field(default_factory=deque)
+    _refusals: deque[str] = field(default_factory=deque)
+    _lanes: deque[deque[str]] = field(default_factory=deque)
+    """The lanes with waiting stream frames, the next one to send from first. One its owner emptied is passed over, and
+    goes at the latest when the next lane is added, so a device that reads nothing gathers none."""
     _wake: asyncio.Event = field(default_factory=asyncio.Event)
 
-    def offer_data(self, text: str) -> bool:
-        """Queue a frame of a placed run's stream (`agent_hub.runplace.stream`; event-loop thread), sent after the
-        waiting hints. False when the socket is closing or `DATA_BUFFER` frames already wait: the stream then ends that
-        transfer, and nothing of it is queued beyond the receiver's credit."""
-        if self.close_code is not None or len(self._data) >= DATA_BUFFER:
+    def offer_data(self, text: str, lane: deque[str] | None = None) -> bool:
+        """Queue a frame of a placed run's stream (`agent_hub.runplace.stream`; event-loop thread) in the lane of its
+        end, which bounds and may empty it, or without one as a refusal. False when the socket is closing or
+        `REFUSAL_BUFFER` refusals wait."""
+        if self.close_code is not None or (lane is None and len(self._refusals) >= REFUSAL_BUFFER):
             return False
-        self._data.append(text)
+        chosen = self._refusals if lane is None else lane
+        chosen.append(text)
+        if not any(item is chosen for item in self._lanes):
+            self._lanes = deque(item for item in self._lanes if item)
+            self._lanes.append(chosen)
         self._wake.set()
         return True
+
+    def drop_refusals(self, start: str) -> None:
+        """Drop the waiting refusals that begin with `start` (`agent_hub.runplace.stream`; event-loop thread)."""
+        kept = [text for text in self._refusals if not text.startswith(start)]
+        if len(kept) < len(self._refusals):
+            self._refusals.clear()  # the same deque: it may stand in `_lanes`
+            self._refusals.extend(kept)
 
     def offer(self, hint_type: str, body: Mapping[str, Any]) -> None:
         """Queue a hint (event-loop thread); an overflow leaves one `reconcile`; `decertified` ends the socket."""
@@ -234,13 +254,17 @@ class DeviceSocket:
 
     async def send_loop(self) -> None:
         """Send the hints, and between them the frames of placed runs' streams, until the socket is closed by the hub:
-        every waiting hint goes before the next stream frame."""
+        every waiting hint goes before the next stream frame, and each lane sends one frame in its turn, so what waits
+        for one end never holds up another one's frame by more than one frame."""
         while True:
-            while self._hints or self._data:
+            while self._hints or self._lanes:
                 while self._hints:
                     await self.websocket.send_text(self._hints.popleft())
-                if self._data:
-                    await self.websocket.send_text(self._data.popleft())
+                if self._lanes and (lane := self._lanes.popleft()):
+                    frame = lane.popleft()
+                    if lane:
+                        self._lanes.append(lane)
+                    await self.websocket.send_text(frame)
             if self.close_code is not None:
                 return
             self._wake.clear()

@@ -1659,6 +1659,27 @@ def test_the_lease_reads_the_hub_client_and_the_desired_state(monkeypatch: pytes
     assert workvms.deps.hub_lease() is True
 
 
+def test_a_start_asks_for_another_device_only_once_the_connection_announced_the_feature(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ML-18: `Deps.asks_elsewhere` follows what the current connection announced; no runner announces `work.placed`
+    yet, so a device that can start no work VM refuses it as before."""
+    import agent_runner.sync.runtime as sync_runtime  # noqa: PLC0415
+
+    env = SimpleNamespace(db=None, wall=lambda: WALL, device_kind="platform", desired=None)
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))
+    found: list[Any] = [None]
+    monkeypatch.setattr(sync_runtime, "runtime", lambda ctx: found[0])
+    workvms = service.workvms_for(context(tmp_path))
+    assert workvms is not None
+    assert workvms.deps.asks_elsewhere() is False  # not enrolled
+    ws = SimpleNamespace(announced=("run.placed",))
+    found[0] = SimpleNamespace(ws=ws)
+    assert workvms.deps.asks_elsewhere() is False
+    ws.announced = ("run.placed", "work.placed")
+    assert workvms.deps.asks_elsewhere() is True
+
+
 def test_the_warm_pool_follows_the_device_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """ADR-1824: the work VM pool keeps entries only while the hub's device state names `warm_pool` true; a state
     without the field (an older hub) is off, and before the first device state the pool is held (None)."""

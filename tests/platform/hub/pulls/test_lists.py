@@ -666,13 +666,20 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, mon
 def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: HubDatabase, size: int) -> None:
     """ADR-1191: each statement of `see`, `write` and `refuse` at the largest list the hub takes, over the rows of 40
     lists (ten repositories): a first write, one that changes every row, one that changes none, three that replace every
-    name and one that removes all but one; with names of today's length and with the longest ones the hub takes."""
+    name and one that removes all but one; with names of today's length and with the longest ones the hub takes. Each
+    list is one the hub reads from a file (`lists.parse`).
+
+    The database is quiet before each list: `reserve` keeps `reader.LISTS_SECONDS` between two reads of a repository's
+    lists, so no list of the hub ever meets the checkpoint and the autovacuum of the one before it. Back to back they
+    are the test's own load."""
     repo = held.repo()
     others = Spec("develop", TIMES, TIME_PATH)
     spec = Spec("develop", TESTS, TEST_PATH)
+    columns = ",2026-11-20T10:00:00Z,1,1,pass,\n"
     # names no compression of the database shortens
     names = [hashlib.shake_128(str(index).encode()).hexdigest(size // 2) for index in range(lists.MAX_ROWS)]
-    many = [Row(name, RUN, AT, 1.0, 1, "pass") for name in names]
+    many = lists.parse(TESTS, TEST_HEADER + "".join(name + columns for name in names))
+    assert (len(many), many[0]) == (lists.MAX_ROWS, Row(names[0], RUN, AT, 1.0, 1, "pass"))
     later = [Row(row.entry, RUN, AT + timedelta(hours=1), 2.0, 1, "pass") for row in many]
     taken: list[float] = []
 
@@ -707,10 +714,10 @@ def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: 
                 " generate_series(1, 700) n WHERE repo_id = %s",
                 (row[0],),
             )
-    quiet(migrated_db, "hub.core_list", "hub.core_list_row")
     timed = Timed(held.writer)
     others_of = [[replace(row, entry=f"{turn}{row.entry[1:]}") for row in many] for turn in "xyz"]
     for rows in (many, later, later, *others_of, later[:1]):
+        quiet(migrated_db, "hub.core_list", "hub.core_list_row")
         with held.writer.transaction():
             lists.see(timed, repo, (spec, others), {spec: SHA}, FIXED_NOW)
             lists.see(timed, repo, (spec, others), {spec: SHA, others: SHA}, FIXED_NOW)

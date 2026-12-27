@@ -336,6 +336,14 @@ def settle(connection: Connection, now: datetime) -> int:
     return len(runs)
 
 
+def wrote(connection: Connection, run_id: UUID, commit_sha: str) -> None:
+    """Keep the commit the hub wrote for a run whose pull request is not there yet, so that the next pass knows it
+    (`writer.Proposal`)."""
+    connection.execute(
+        "UPDATE hub.measuring_run SET commit_sha = %s WHERE id = %s AND state = 'publishing'", (commit_sha, run_id)
+    )
+
+
 def published(connection: Connection, run_id: UUID, commit_sha: str, number: int, now: datetime) -> bool:
     """The hub wrote the commit and the pull request of the run; False when the run does not wait for them."""
     done = connection.execute(

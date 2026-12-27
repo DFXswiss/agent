@@ -157,7 +157,7 @@ export function deviceListRows(
       stale: monitored !== null && input !== null && staleAt(monitored, input.now),
     });
     if (!open || build === null) continue;
-    deviceChildren(build, node ?? { device: { device_id: row.id, session_limit: null } as MonitoredDevice, vms: [] });
+    deviceChildren(build, node ?? { device: { device_id: row.id } as MonitoredDevice, vms: [] });
     list.push(...build.rows.splice(0));
   }
   return list;
