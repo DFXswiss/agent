@@ -742,7 +742,8 @@ The daily backup and the organization exports
   - Action: look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending`.
     On a device with work VMs start no runner before `workvm idle --from 0` answers `result=ok` (§2.3); when `current` is as before, leave `previous` as it is.
     When the runner of `current` runs with the hub and `current` is as before, the run was ended before the stop, or the stop was sent and never confirmed; then the runner may still end.
-    So leave the drain and the file, and wait until `workvm idle --from 0` answers `result=ok`; then restart the runner (`launchctl bootout`, ask `launchctl print` until it no longer knows it, start as in §2.3 step 6) and remove the file once it runs with the hub
+    So leave the drain and the file, and wait until `workvm idle --from 0` answers `result=ok`; then end the runner with `launchctl bootout` and ask `launchctl print` until it no longer knows it.
+    Ask `workvm idle --from 0` again, because until then it could start a work VM; at `result=ok` start the runner as in §2.3 step 6, and remove the file once it runs with the hub
 - Line: `reason=switch_record` (exit 1, or 4 once the runner runs the release: phase `images`, or the same step of `all`)
   - Meaning: `<base>/.switch-pending` could not be written, before the runner was stopped for an installation of the work VM part (§2.5) or before the link moved
   - Action: the runner of `current` runs, and its drain ended; check the disk and the rights of `<base>`, then release again
@@ -751,9 +752,9 @@ The daily backup and the organization exports
   - Action: read how that run ended (its last line): when the runner of `current` runs with the hub (`agent-runner status`), check the disk and the rights of `<base>` and remove the file; else act as for that line first
 - Line: `reason=daemon_did_not_stop` (exit 3)
   - Meaning: the service manager did not confirm in time (30 s) that the runner stopped.
-    Without a line `release.switch … way_back=<old>` in the run's log it was the old runner, and nothing was switched or installed; with that line it was the new one, on the way back
+    Without a line `release.switch … way_back=<old>` in the run's log it was the old runner, and nothing was switched or installed; with that line it was the stop of the way back, of the new one if it was started
   - Action: without that line the old runner was kept or started again (with `+bootstrap` its start failed); it may still end later, so look at the device as for exit 3 below.
-    With that line `current` is still the new release, no runner was started again, the drain holds and `.switch-pending` is there: act as for `switch_unfinished`.
+    With that line `current` is still the new release (with `state=link` it may be the old one), no runner was started again, the drain holds and `.switch-pending` is there: act as for `switch_unfinished`.
     When a work VM ran that a start would end, the line is `workvm_slots_busy` with exit 3 instead
 - Line: `reason=current_not_running` (exit 3)
   - Meaning: `current` names the commit, but the daemon does not run or its store records no hub connection; or the release keeps the runner (phase `plan`, which every release runs on every device, or `switch` with `unchanged`) and the daemon of `current` does not run
@@ -783,7 +784,8 @@ The daily backup and the organization exports
   - Meaning: a work VM runs in a slot that `workvm install` of the release, or of the previous one on the way back, would take away, or in any slot while the number shrinks (§2.5), or that could not be told (`unknown`)
   - Action: with exit 1 nothing changed, with exit 4 the runner runs on: close the device, wait until its work VMs ended, then release again.
     With exit 3 the runner was told to stop and the VM still runs: wait until it ended or end it, with `workvm idle --from 0` as in §2.3.
-    Then ask `launchctl print system/swiss.dfx.agent-runner`: when the stop was never confirmed the old runner may still run; end it with `launchctl bootout` before you start one.
+    Then ask `launchctl print system/swiss.dfx.agent-runner`: when the stop was never confirmed the old runner may still run.
+    Then end it with `launchctl bootout`, ask `launchctl print` until it no longer knows it, and `workvm idle --from 0` again; start a runner only at `result=ok`.
     `<base>/.switch-pending` is there, so nothing else starts the runner.
     Without a line `release.switch … way_back=<old>` in the run's log `current` is as before: start its runner as in §2.3 step 6, remove the file once the runner has connected to the hub, and release again.
     With that line the new runner did not connect or never started: run `workvm install` of the previous release, link `current` to it and start it as in §2.3; finish as for `switch_unfinished`.
@@ -852,7 +854,7 @@ The daily backup and the organization exports
 - Line: `reason=workvm_check` (phase `all`, exit 1 or 3)
   - Meaning: the check of the work VM slots failed; the line `release.host workvm_check_output` before it holds the error
   - Action: with exit 1 nothing changed; correct what the error names in the daemon's settings, then release again.
-    With exit 3 the check failed once the runner had stopped: act as `workvm_slots_busy` says for exit 3
+    With exit 3 the check failed once the runner had been told to stop, which may be unconfirmed: act as `workvm_slots_busy` says for exit 3
 - Line: `reason=workvm_idle` (phase `all`, exit 3)
   - Meaning: the way back of an update the device started itself could not install the previous release's work VM part, and the question whether a work VM runs failed as well; the line `release.host workvm_idle_output` before it holds the error
   - Action: the runner is stopped, and `.switch-pending` is there: act as `workvm_slots_busy` says for exit 3
@@ -867,7 +869,7 @@ The daily backup and the organization exports
   - Action: the new runner runs, the update service stays as it was; do not copy the file by hand - find out what changed the download or the clone, then release again
 - Line: `reason=workvm_source` (phase `all`, exit 1 before the switch, when nothing changed, 3 or 4)
   - Meaning: a device that updates itself could not take the source of `workvm install` from the update service's own clone (§2.4), also not in three tries
-  - Action: with exit 3 the runner had stopped already: act as `workvm_slots_busy` says for exit 3.
+  - Action: with exit 3 the runner had been told to stop already, which may be unconfirmed: act as `workvm_slots_busy` says for exit 3.
     With exit 4 the new runner runs; the work VM part stays as it was, because its installation did not start; check the device's way to GitHub and its free disk, then run the release command for this device
 - Line: `reason=unexpected_<error>`
   - Meaning: a fault of the script or the device
