@@ -194,9 +194,7 @@ def new_version(
     limits.renewed_marks(connection, written, now)
 
 
-def _renewed(
-    connection: Connection, owner: UUID, record: UUID, now: datetime, stored: datetime | None = None
-) -> None:
+def _renewed(connection: Connection, owner: UUID, record: UUID, now: datetime, stored: datetime | None = None) -> None:
     """The subscription `record`, which serves its owner's own sessions, was stored again at `stored`: its blocks the
     hub kept by then end (`limits.renewed`; a block made after the store
     holds, also when the decision is made again later), and each live session that kept its order through the

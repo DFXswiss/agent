@@ -518,8 +518,7 @@ OWN_RECORD = (
 )
 """SQL over a record `c`: it serves the sessions of its owner `{owner}` as that person's own subscription."""
 FURTHER = (
-    "(SELECT f.owner_id FROM hub.credential f WHERE f.id = u.credential_id AND f.kind = 'claude_subscription'"
-    " LIMIT 1)"
+    "(SELECT f.owner_id FROM hub.credential f WHERE f.id = u.credential_id AND f.kind = 'claude_subscription' LIMIT 1)"
 )
 """Over a use `u` (`CANDIDATES`): its record when it is a further `claude_subscription`, with its owner - one probe of
 the primary key of `hub.credential` per use read, so no record is read beyond the uses a branch reads (a join the

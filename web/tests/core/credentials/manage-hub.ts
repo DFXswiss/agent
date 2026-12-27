@@ -1,8 +1,8 @@
 // The hub of an organization's subscriptions of both agent programs as its active admin manages them (ADR-1892, ADR-1882
 // as amended on 2026-12-25), on top of `orgWorld`: every record lies in one place (`rows`) with its owner, so a move
-// between the user and the organization is a change of that owner; `program_records` with the one the forms without an ID mean first; the
-// transfer jobs of `/v1/orgs/{org}/subscription-transfers` (one pending item per record, `done` or `failed`); and the
-// own login of the second program as `/v1/me/credentials/openai_subscription`.
+// between the user and the organization is a change of that owner; `program_records` with the one the forms without an
+// ID mean first; the transfer jobs of `/v1/orgs/{org}/subscription-transfers` (one pending item per record, `done` or
+// `failed`); and the own login of the second program as `/v1/me/credentials/openai_subscription`.
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { formatTime } from '../../../src/core/encoding/time';
@@ -210,8 +210,9 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
 
 export type ManageWorld = Awaited<ReturnType<typeof manageWorld>>;
 
-/** Two subscriptions of the first program and three of the second one: one without a name, which the forms without an ID
- *  mean, a named one that waits for a login, and one of the same account as the first; and the user's own of both programs. */
+/** Two subscriptions of the first program and three of the second one: one without a name, which the forms without an
+ *  ID mean, a named one that waits for a login, and one of the same account as the first; and the user's own of both
+ *  programs. */
 export async function fill(w: ManageWorld): Promise<void> {
   await w.put(SEAT, body({ name: 'My seat', email: 'seat@example.com', note: 'the review seat' }), { own: true });
   await w.put(MINE, programBody({ email: 'mine@example.com' }), { program: true, own: true, primary: true });

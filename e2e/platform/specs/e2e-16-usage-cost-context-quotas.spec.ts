@@ -134,12 +134,13 @@ test('@E2E-16 @R-6.4 @R-6.5 @R-14.4 @R-P.5 @needs-vm counters, cost basis and co
   expect(subscriptionUsage).toMatchObject({ model_access: 'subscription', model_id: CLAUDE_MODEL });
 
   // Quotas: the runner polls the owner's subscription at the usage double (next 30 s tick after the session); the
-  // hub keeps the snapshot of the owner and the settings show the bars (only the user's own rows).
+  // hub keeps the reading of the record and the settings show the bars (only the user's own rows).
   await expect.poll(async () => (await orchestrator.doubleState('usage')).ok, { timeout: 120_000 }).toBe(true);
   const snapshots = await orchestrator.hubQuery<{ window: string; used_percent: number }>(
-    `SELECT "window", used_percent::float8 AS used_percent FROM hub.quota_snapshot
-      WHERE owner_id = (SELECT owner_id FROM hub.session WHERE task_id = '${uuid(subscriptionTask)}' AND depth = 0)
-      ORDER BY "window"`,
+    `SELECT w->>'window' AS "window", (w->>'used_percent')::float8 AS used_percent
+       FROM hub.subscription_quota q CROSS JOIN LATERAL jsonb_array_elements(q.windows) w
+      WHERE q.owner_id = (SELECT owner_id FROM hub.session WHERE task_id = '${uuid(subscriptionTask)}' AND depth = 0)
+      ORDER BY 1`,
   );
   expect(snapshots).toEqual([
     { window: 'five_hour', used_percent: 37.5 },

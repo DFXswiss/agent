@@ -269,7 +269,7 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     assert {item["key"] for item in general["orders"]["least_free"] if item["rank"] == 0} == {POOL, "operator:seat-b"}
     assert general["history"]["step"] == 1800
     assert len(general["history"]["x"]) == 3
-    # with Fable the week of Fable binds the primary record
+    # with Fable the week of Fable binds the writer's own record
     fable = {item["key"]: item for item in answer["fable"]["subscriptions"]}
     assert fable[PRIMARY]["figure"]["free_percent"] == 60 * 20 / 100
     assert [item["mark"] for item in general["preview"]["lines"][0]["milestones"]] == [50, 75, 100]
@@ -417,9 +417,9 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", POOL)
     assert _needs(writer)[POOL] == {"cause": "unreadable", "blocker": "manual", "since": unread}
     assert _held(writer, query) == [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
-    # the primary record's block ends when its owner stores it again (`limits.renewed`); nothing was stored
+    # the own record's block ends when its owner stores it again (`limits.renewed`); nothing was stored
     with keys.hub.pool.connection() as connection, connection.transaction():
-        limits.renewed(connection, UUID(writer.id), keys.hub.clock())
+        limits.renewed(connection, PRIMARY, keys.hub.clock())
     assert _needs(writer)[PRIMARY] is None
     assert (_requests(writer), _held(writer, query)) == (1, [])
     assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]

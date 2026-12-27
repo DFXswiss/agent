@@ -510,9 +510,7 @@ def renewed_marks(connection: Connection, record: UUID | str, at: datetime) -> i
     return int(connection.execute(_RENEWED_MARKS, (at, ENDED_BY_VERSION, str(record), at)).rowcount)
 
 
-def renewed(
-    connection: Connection, record: UUID | str, at: datetime, *, stored: datetime | None = None
-) -> list[UUID]:
+def renewed(connection: Connection, record: UUID | str, at: datetime, *, stored: datetime | None = None) -> list[UUID]:
     """The subscription `record` changed (a new version): its blocks end (module docstring; nothing is deleted, E-66).
     With `stored`, the time of the record's write, only the blocks the hub kept by then: a block a refusal of the new
     version made after it holds (a decision made again later, `agent_hub.models.pending`). The sessions whose refusals
@@ -663,9 +661,7 @@ def _subscription(connection: Connection, seen: Observed, key: str) -> tuple[str
     return _pool(connection, seen, key)
 
 
-_OWNER_SHARED = (
-    "SELECT 1 FROM hub.principal WHERE id = (SELECT owner_id FROM hub.credential WHERE id = %s) FOR SHARE"
-)
+_OWNER_SHARED = "SELECT 1 FROM hub.principal WHERE id = (SELECT owner_id FROM hub.credential WHERE id = %s) FOR SHARE"
 """Taken before `_WRITTEN` for an own order, against the write of a new version of its record:
 `agent_hub.models.occasions.new_version` takes the owner's principal `FOR UPDATE`
 (`agent_hub.credentials.records.lock_owner`). A judgement during that write waits for it; `_WRITTEN`, a statement of its

@@ -75,9 +75,9 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.credentials.records import (
-    SUBSCRIPTION_COLUMNS,
     ORG,
     SUBSCRIPTION,
+    SUBSCRIPTION_COLUMNS,
     Identity,
     Owner,
     identity_key,

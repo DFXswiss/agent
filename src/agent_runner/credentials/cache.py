@@ -49,7 +49,7 @@ listener)` get its decrypted body for one use (`listener(owner, kind, body)`), s
 platform minted (`github.revoke`, KOR-40); a record that does not open is skipped with a fact line, and a failing
 listener changes nothing. Every record cached by `fetch` or `put` calls the listeners of `subscribe_stored(context,
 listener)`, so operations held for the owner's GitHub connection are checked again at once (KOR-25, 05-runner.md section
-12 step 3). """
+12 step 3)."""
 
 from __future__ import annotations
 

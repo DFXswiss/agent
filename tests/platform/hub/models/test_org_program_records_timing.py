@@ -31,7 +31,7 @@ import pytest
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import PROGRAM_RECORDS
-from agent_hub.models import access, limits
+from agent_hub.models import access
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys, own_record

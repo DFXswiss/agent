@@ -547,7 +547,7 @@ describe("the actions of the organization's subscriptions", () => {
     await waitFor(() => expect(screen.queryByTestId('orgprogram')).toBeNull());
   });
 
-  it('logs the one the forms without an ID mean in plainly while it has no name, every other one by its ID', async () => {
+  it('logs the one the forms without an ID mean in plainly while it has no name, any other by its ID', async () => {
     const { t, d, put } = await page();
     for (const [index, id] of [P1, P2].entries()) {
       const found = await act(id, 'login');

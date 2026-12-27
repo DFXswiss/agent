@@ -406,7 +406,7 @@ The hub is operated as exactly one process
     `400 request_invalid` for a malformed query, `org`/`wg`/`task` without `purpose`; `404 not_found` for a task the user cannot read
 - Endpoint: `GET /v1/me/quotas`
   - Right: user
-  - Request → Response: → `quota_snapshot` rows of the user; no rows = "not available" (never polled, or the polling device reported `unavailable`)
+  - Request → Response: → the windows of `subscription_quota` of the user's record a form without an ID means; no rows = "not available" (never polled, or the polling device reported `unavailable`)
 - Endpoint: `GET /v1/users/{user}/identity` **(ADR-060)**
   - Right: user
   - Request → Response: → `user_identity {user_id,pub,platform_seq,id_sig,account_code}`: the public identity of an active account with its anchor in the platform log; clients verify it (`04-crypto.md` §4.8, §5.13); `404 identity_unproven` for an unknown, disabled or unanchored account
@@ -7006,7 +7006,7 @@ runner, `limited` of `quota`, and in `operator_quota` the states `exhausted`, `b
 The limits of an
 access are the hub's own (`hub.access_limit`), made from `access_observation` and the readings.
 
-ADR-081 also adds the optional `limited:{at,until,readable}` to `quota` (stored in `hub.quota_limit`; only a runner
+ADR-081 also adds the optional `limited:{at,until,readable}` to `quota` (stored in `hub.subscription_limit`; only a runner
 before ADR-818 sends it, above), the optional
 `wait_until` and `dfx_choice` to `session_transition` (not `failed`) with the reason `model_quota_exhausted`, and the
 outbox audit action `session.model_switched` `{from_access,to_access,from_model,to_model,cause,until}` (access values

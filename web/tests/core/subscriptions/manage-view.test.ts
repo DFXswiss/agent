@@ -1,5 +1,6 @@
 // U-WEB-subscriptions (KOR-69, calm pages ADR-796): how "Manage subscriptions" presents the user's subscriptions –
-// which ones need a login, the order "needs attention first", the uses in a word each and the counts the page opens with.
+// which ones need a login, the order "needs attention first", the uses in a word each and the counts the page
+// opens with.
 import { describe, expect, it } from 'vitest';
 import type { Subscription, SubscriptionStatus } from '../../../src/core/credentials/subscriptions';
 import {

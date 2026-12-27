@@ -33,11 +33,11 @@ from tests.platform.hub.subscriptions.test_org_program_manage import (
     UNCHECKED,
     _created,
     _list,
-    _unnamed,
     _put,
     _refused,
     _sealed,
     _studio,
+    _unnamed,
 )
 
 Json = dict[str, Any]

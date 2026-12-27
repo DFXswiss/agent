@@ -22,7 +22,6 @@ import psycopg
 import pytest
 
 from agent_hub.credentials import records
-from agent_hub.models import limits
 from agent_hub.subscriptions import accounts
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase

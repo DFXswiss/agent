@@ -161,18 +161,19 @@ def test_no_sample_without_a_record_of_the_owner_or_a_reading(keys: Keys) -> Non
     )
     with meter.hub.pool.connection() as connection:
         history.record_reading(connection, UUID(writer.id), UUID(theirs))
-        # an owner without a unnamed record: nothing for the unnamed form
+        # an owner without a record for the form without an ID: nothing for it
         history.record_reading(connection, UUID(writer.id), None)
-    # a record that does not exist (the writer is measured for a further one): no reading, no sample
+    # a record that does not exist (the writer is measured for another one): no reading, no sample
     _further(meter, writer)
     _reading(meter, writer, new_id(), fetched, window("seven_day", 1))
-    # the unnamed record named as a further one: dropped like its reading
+    assert meter.rows("SELECT count(*) FROM hub.subscription_sample") == [(0,)]
+    # the record a form without an ID means, named by its ID: its reading is kept like that of every other record
     unnamed = _unnamed(meter, writer)
     _reading(meter, writer, unnamed, fetched, window("seven_day", 1))
-    assert meter.rows("SELECT count(*) FROM hub.subscription_sample") == [(0,)]
+    assert meter.rows("SELECT credential_id::text, at FROM hub.subscription_sample") == [(unnamed, parse_time(fetched))]
 
 
-def test_the_primary_record_keeps_its_samples_with_its_limit(keys: Keys) -> None:
+def test_a_reading_without_an_id_keeps_the_samples_of_its_record_with_its_limit(keys: Keys) -> None:
     meter = keys.bill.meter
     writer = meter.scene.writer
     unnamed = _unnamed(meter, writer)

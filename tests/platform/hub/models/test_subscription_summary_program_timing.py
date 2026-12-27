@@ -42,7 +42,6 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings

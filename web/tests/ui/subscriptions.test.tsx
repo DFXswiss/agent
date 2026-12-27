@@ -1844,8 +1844,8 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   };
 
   /** Night: its own mailbox, the provider's check for humans stopped the platform's login 13 hours ago; Spare: no
-   *  mailbox, its login ends soon; Own: the one of the own sessions, its owner logs it in; Auto: the platform is at work; a token
-   *  file the operator logs in again. */
+   *  mailbox, its login ends soon; Own: the one of the own sessions, its owner logs it in; Auto: the platform is at
+   *  work; a token file the operator logs in again. */
   async function needWorld(): Promise<CredWorld> {
     const t = await world();
     const since = iso(NOW - 13 * H);

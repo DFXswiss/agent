@@ -647,9 +647,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
             "_SESSIONS (limits.sessions_on)": _slowest(lambda: limits.sessions_on(connection, [own, api])),
             "_SESSIONS waiting": _slowest(lambda: limits.sessions_on(connection, [own], waiting=True)),
             "_UNDECIDED (limits.undecided)": _slowest(lambda: limits.undecided(connection, now)),
-            "limits._renewed_since": _slowest(
-                lambda: limits._renewed_since(connection, own, now - timedelta(hours=1))
-            ),
+            "limits._renewed_since": _slowest(lambda: limits._renewed_since(connection, own, now - timedelta(hours=1))),
             "limits.refused": _slowest(lambda: limits.refused(connection, own, UUID(keys.device.id), now)),
             "limits.active": _slowest(lambda: limits.active(connection, [own], now)),
             "access.program_step": _slowest(lambda: access.program_step(connection, facts)),

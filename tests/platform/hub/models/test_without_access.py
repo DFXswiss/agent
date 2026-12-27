@@ -186,7 +186,7 @@ def test_a_reading_of_an_own_subscription_asks_for_its_owners_sessions_alone(key
 
 
 def test_a_reading_of_a_subscription_asks_for_the_sessions_it_may_serve(keys: Keys) -> None:
-    meter, writer, reader = keys.bill.meter, keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    meter, reader = keys.bill.meter, keys.bill.scene.reader.id
     meter.desk.online(meter.low)
     _settings(keys, "subscription")
     # the only further subscription, refused by the runner of the session's device for a second: nothing to start

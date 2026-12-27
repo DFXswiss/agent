@@ -132,9 +132,7 @@ def measured(connection: Connection, owner: UUID, subscription: UUID | None, ref
 SAME = (
     "SELECT 1 FROM hub.subscription_account p"
     " JOIN hub.credential c ON c.id = p.credential_id AND c.kind = 'claude_subscription'"
-    " WHERE p.credential_id = "
-    + THE_RECORD
-    + " AND p.owner_id = %(owner)s AND p.account_ref = %(ref)s"
+    " WHERE p.credential_id = " + THE_RECORD + " AND p.owner_id = %(owner)s AND p.account_ref = %(ref)s"
     " AND p.source = 'upload' AND p.seen_at >= c.updated_at"
     " FOR UPDATE OF p"
 )

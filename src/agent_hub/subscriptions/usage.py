@@ -71,7 +71,7 @@ of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.
 provider family of its agent program, as in the summary; ADR-1882 amendment of 2026-12-25), `via`, `owner_id`
 (ADR-754: the owner's ID when `via` names an organization - the caller and the owner are both active members of it -,
 null when only the operator's pool makes it usable; `Shared.owner_shown`), its newest
-reading without the measuring device, the hub's `state` and `fable_state` by the rule of a further subscription
+reading without the measuring device, the hub's `state` and `fable_state` by the rule of every subscription
 (`agent_hub.models.quotas.further_usage`; not usable while no device runs sessions on it, `unopened`), `mine`: per
 running window (`five_hour`, `week`, as above) the caller's requests, tokens, sessions, `token_share` and
 `estimated_percent` (the caller's row; zero without use, `estimated_percent` null without a measured window),

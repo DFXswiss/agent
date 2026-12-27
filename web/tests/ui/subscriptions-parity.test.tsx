@@ -73,8 +73,8 @@ const RECORDS = ANSWER.general.subscriptions.filter((found) => found.source === 
 
 const a = (n: number) => `0193002d-0000-7000-8000-0000000000a${n}`;
 /** The records of the hub's fixture (`test_subscription_summary.py`) with the names of the tool's test
- *  (`tests/platform/tool/test_subsummary.py`): a1 "Main" for the own sessions, a2 "Zeta" for the pool, a3 "seat-a" for an
- *  organization (the token file "Seat-A" is that record), a4 "Look" measure only. */
+ *  (`tests/platform/tool/test_subsummary.py`): a1 "Main" for the own sessions, a2 "Zeta" for the pool, a3 "seat-a" for
+ *  an organization (the token file "Seat-A" is that record), a4 "Look" measure only. */
 const MAIN = a(1);
 const SEAT_A = a(3);
 /** The record the hub verifies but the browser cannot load now: its figures are the hub's all the same. */

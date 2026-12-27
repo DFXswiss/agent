@@ -13,7 +13,7 @@
 //   the records that do not open here were not compared, and it names them (`NotCompared`).
 // - A change of the sealed body: for the first program `changeSubscription` of `credentials/subscriptions.ts`, for the
 //   second one `changeProgram`, the same steps without a use, one retry after a concurrent write. `renameManaged`,
-//   `noteManaged` and `logoutManaged` build on it for an own subscription and an organization's of either program alike.
+//   `noteManaged` and `logoutManaged` build on it for every subscription of a person or an organization alike.
 import { newHeader, sealCredential } from '../crypto/credential';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';

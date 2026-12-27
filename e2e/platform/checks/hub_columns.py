@@ -307,6 +307,9 @@ quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_a
   fetched_at:time device_id:uuid
 subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unreadable:flag fetched_at:time
   device_id:uuid
+subscription_limit: metrics | credential_id:uuid owner_id:uuid at:time until:time readable:flag device_id:uuid
+  fetched_at:time
+subscription_own_use: credentials | credential_id:uuid owner_id:uuid kind:code since:time
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
