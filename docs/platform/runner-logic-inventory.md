@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1026 modules; 517 modules decide nothing (their line in the module table names why).
+603 items in 1027 modules; 517 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -107,7 +107,7 @@ They were counted again on 2026-12-26 by #2804 after its merge of develop at 86d
 On 2026-12-26 #2802 (ML-18, the device a placed work VM runs on) added the module line of `src/agent_runner/workvm/placed_target.py`, which names no item.
 On 2026-12-26 the module lines of `release_order.py` and `tasks.py` of `src/agent_runner/install/` (#2774, neither names an item) were added and the figures counted again from the summary and the module table, with what no count above included: 602 items, 1016 module lines, of which 513 name no item.
 They were counted again on 2026-12-26 by #2804 after its merge of develop at 633d45c, with module lines no count above included: 602 items, 1025 module lines, of which 517 name no item.
-On 2026-12-26 the item WV-52 (low, stays) and the module line of `src/agent_runner/workvm/proof.py` (the proof of the work VMs after an update) were added: 603 items, 1026 module lines, of which 517 name no item.
+On 2026-12-26 the item WV-52 (low, stays) and the module line of `src/agent_runner/workvm/proof.py` (the proof of the work VMs after an update) were added: 603 items, 1027 module lines, of which 517 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -2045,7 +2045,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, policy-check, threshold
-  - Where: `src/agent_runner/github/merge3.py` `merge_entries` (129), `_both_changed` (92), `_types` (115), `merge_text` (239), `_sync_regions` (163), `has_markers` (267), `TEXT_LIMIT` (56)
+  - Where: `src/agent_runner/github/merge3.py` `merge_entries` (129), `_both_changed` (92), `_types` (115), `merge_text` (239), `_sync_regions` (163), `has_markers` (267), `TEXT_LIMIT` (56); `src/agent_runner/github/merge_lists.py` `merge`, `FORMS` (which row of a generated list stays, ADR-3037)
   - Decides: which side wins without asking (modes, modify/delete, links, protected names, file against directory: the head), when a text merge is trusted (unique anchors, same result reversed), the 1 MiB text limit, what counts as a leftover marker.
   - Package: WP-27
 - ID: GA-52
@@ -5684,6 +5684,8 @@ covers that.
   - Items: GA-13
 - Module: `src/agent_runner/github/merge_commit.py`
   - Items: GB-01
+- Module: `src/agent_runner/github/merge_lists.py`
+  - Items: GA-51
 - Module: `src/agent_runner/github/merge_prep.py`
   - Items: GB-02, GB-03
 - Module: `src/agent_runner/github/migration_note.py`
