@@ -18,6 +18,7 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
   Without it nothing changes: the hub is not asked, and the refusal keeps its code, its message and its wait for the volume.
   When the start gets no VM on another device, its ticket and its placement are ended and the runner's own checks answer: with the true reason, or with a start here by a new ticket if the device can start again.
   - This holds for `closed`, also after a placement that never started, for `impossible`, for a wait the hub or the queue's time ends, and for a grant to this device.
+  - While the hub has not taken the end of that placement, a device that can start again refuses the start here, retryable, and names that reason.
   - A cancelled or withdrawn start, one whose VM was given up meanwhile, and one whose VM started elsewhere and was lost end as such.
 - **Deploy order: the hub first, then the runners.**
   An older hub refuses the unknown field; an older runner never sends it.

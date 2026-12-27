@@ -125,6 +125,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   When no other device gives it a VM, the device's own checks answer: the session gets the true reason, with the code and message above, or a start here by a new ticket if the device can start again.
   This holds for `closed`, also after a placement that never started, for `impossible`, for a wait the hub or the queue's time ends, and for a grant to this device.
   The time already waited for another device comes on top of the time of these checks and of that new ticket.
+  While the hub has not taken the end of a placement that never started, a device that can start again refuses the start here, retryable, and says that the earlier VM has not ended yet.
   A cancelled start, a start withdrawn for a move and one whose VM was given up meanwhile end as such, without those checks.
   A VM that started on the other device and was lost before this device learned of it ends the start retryable (`The central VM request ended.`), because the reason lies there.
   A login VM, a CI VM and a VM the hub placed on this device never ask.

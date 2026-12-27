@@ -401,6 +401,11 @@ MIRRORING = (
     " command: the mirror goes on meanwhile, and the command then starts on the workspace as it was at this call (files"
     " you change before that reach the VM with the next workvm_exec or workvm_sync)."
 )
+STILL_ENDING = (
+    "An earlier work VM on another device has not ended yet, so the new one cannot start on this device. The platform"
+    " ends it by itself; request the work VM again in a minute."
+)
+"""The message while the hub has not taken the end of a VM on another device (`WorkVms._ended_elsewhere`)."""
 SIZE_LIMIT = "This work VM size is above the limit of the device."
 """`limit_exceeded` of a size the device does not give: a requested size, or what a resource declaration needs."""
 TEST_SIZE_LIMIT = "This test VM size is above the limit of the device."
@@ -735,6 +740,12 @@ def _held_back(*, fits: bool, disk: bool, refused: Verdict | None) -> str:
     if not fits:
         return (refused.reason if refused is not None else None) or MEMORY
     return DISK if not disk else SLOT
+
+
+class HubImpossible(OperationFailed):
+    """The hub's final answer `impossible` to a work start, with the hub's sentence, as `Deps.start_request` raises it
+    (`service.HubLink`). It ends the start like every other refusal, except one this device could not take
+    (`Waiter.elsewhere`): there the device's own checks name the reason (`WorkVms._ask_hub`)."""
 
 
 class NoRoom(OperationFailed):
@@ -2154,8 +2165,8 @@ class WorkVms:
             vm = await self._elsewhere(session, start, cpus=cpus, scope=scope)
         if vm is None:
             image = await self.check_new(session, cpus=cpus, wait=wait, scope=scope)
-            if asks and workvm_id is not None:  # an implicit start keeps its ID, also after a placement that ended
-                await records.forget_placed(self.deps.db, workvm_id, "deleted")
+            if asks:
+                await self._ended_elsewhere(session, scope, workvm_id)
             vm = await start(image)
         try:
             await self.open_volume(vm, session.task_id)
@@ -2163,6 +2174,22 @@ class WorkVms:
             await self.delete(vm, reason="failed")
             raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED, cause="volume_failed") from None
         return vm
+
+    async def _ended_elsewhere(self, session: LocalSession, scope: str, workvm_id: str | None) -> None:
+        """Before a start on this device whose VM the hub could have placed on another one: a VM there that was given
+        up holds the place of the scope, or the ID the start keeps, until the hub took its end. The start is refused
+        with that reason then, retryable: the pass of the placed VMs tells the hub again (`PlacedSource.settle`). An
+        implicit start keeps its ID also after a placement that ended, whose row goes."""
+        for vm in await records.placed(self.deps.db):
+            owner = vm.task_id == session.task_id if scope == "task" else vm.session_id == session.id
+            holds = vm.state == "deleting" and scope in ("task", "session") and vm.scope == scope and owner
+            if holds or vm.id == workvm_id:
+                self.deps.log(f"runner.workvm placed_not_ended workvm_id={vm.id} placement={vm.remote_placement}")
+                raise OperationFailed(
+                    "workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message=STILL_ENDING
+                )
+        if workvm_id is not None:
+            await records.forget_placed(self.deps.db, workvm_id, "deleted")
 
     async def open_volume(self, vm: WorkVm, task_id: str) -> None:
         """Open the task volume of the VM before the task writes there (ADR-776 section 4, `workvm-job crypt`): the
@@ -2443,7 +2470,7 @@ class WorkVms:
             while self.deps.now() < deadline:
                 lacks = await self._lacks(waiter)
                 self._withdrawn_meanwhile(waiter)
-                answer = await send({**request, "action": action, **lacks})
+                answer = await self._ask_hub(waiter, {**request, "action": action, **lacks}, send)
                 state = _hub_held(waiter, answer)
                 if isinstance(answer, Mapping) and answer.get("rollout") is True:
                     deadline = self.deps.now() + limit
@@ -2487,6 +2514,19 @@ class WorkVms:
                 await self._abandon_placed(waiter)
             finally:
                 await self._end_ticket(waiter, request, send)
+
+    async def _ask_hub(
+        self, waiter: Waiter, body: dict[str, Any], send: Callable[[Mapping[str, Any]], Awaitable[Any]]
+    ) -> str | Mapping[str, Any]:
+        """The hub's answer to one request of the ticket. Its `impossible` ends the start with the hub's sentence, but
+        one this device could not take as every end without a VM (`_without_vm`)."""
+        try:
+            answer: str | Mapping[str, Any] = await send(body)
+        except HubImpossible as ended:
+            if waiter.elsewhere:
+                raise await self._without_vm(waiter, ended) from None
+            raise
+        return answer
 
     async def _without_vm(self, waiter: Waiter, ended: OperationFailed) -> Exception:
         """How a hub ticket without a VM ends its start: `ended`, but `NotPlaced` for one this device could not take, so

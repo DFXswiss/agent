@@ -2,15 +2,19 @@
 `WorkVms._elsewhere`, contracts/changes/ML-18-UNREADY-DEVICE.md): no work image, the volume of the slot homes away or
 the network boundary not holding.
 
-`HubSide` of `test_placed_source.py` stands for the hub. Only a runner whose connection announced `work.placed` asks
-(`Deps.asks_elsewhere`); without it the refusal is the one from before: its code, its message and its wait.
+`HubSide` of `test_placed_source.py` stands for the hub, asked over the runner's own link (`Link`), so each answer
+reaches the manager in the form the daemon gives it: `impossible` is raised, never returned. Only a runner whose
+connection announced `work.placed` asks (`Deps.asks_elsewhere`); without it the refusal is the one from before: its
+code, its message and its wait.
 """
 
 from __future__ import annotations
 
 import asyncio
 import dataclasses
+from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -19,8 +23,9 @@ from agent_runner.admission import CI
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.sync.http import HubRefusal
 from agent_runner.workvm import manager as manager_module
-from agent_runner.workvm import records
+from agent_runner.workvm import records, service
 from agent_runner.workvm.manager import WorkVms
 
 from .kit import CHILD, ORG, TASK, World, session
@@ -36,6 +41,9 @@ MESSAGES = {
     "boundary": manager_module.NO_BOUNDARY,
 }
 REASONS = pytest.mark.parametrize("reason", sorted(MESSAGES))
+NO_DISK = {"state": "impossible", "reason": "disk", "message": "No device can ever hold the disk of this VM."}
+WAITED = {"state": "impossible", "reason": "wait", "message": "The start waited too long for a device with room."}
+"""The two final answers `impossible` of the hub (contracts/changes/WORK-DISK.md)."""
 
 
 @pytest.fixture
@@ -61,9 +69,23 @@ def lack(world: World, reason: str) -> None:
         world.boundary = False
 
 
+class Link(service.HubLink):
+    """The runner's link to the hub, whose route is answered by `hub`."""
+
+    def __init__(self, hub: HubSide) -> None:
+        super().__init__(SimpleNamespace())
+        self.hub = hub
+
+    async def post(self, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        assert target == "/v1/device/work-start"
+        found = await self.hub.start(body)
+        return {"state": found} if isinstance(found, str) else found
+
+
 def asking(world: World, vms: WorkVms, hub: HubSide) -> None:
     """The runner knows the hub, takes placements up and announced `work.placed`."""
     wire(world, vms, hub)
+    vms.deps.start_request = Link(hub).start_request
     vms.deps.asks_elsewhere = lambda: True
 
 
@@ -129,9 +151,9 @@ def test_the_default_dependencies_ask_nobody(world: World) -> None:
 
 
 @REASONS
-@pytest.mark.parametrize("last", ["closed", "impossible", "grant"])
+@pytest.mark.parametrize("last", ["closed", NO_DISK, WAITED, "grant"], ids=["closed", "no-disk", "waited", "grant"])
 def test_a_start_the_hub_places_nowhere_else_is_refused_with_the_devices_reason(
-    world: World, reason: str, last: str
+    world: World, reason: str, last: Any
 ) -> None:
     """`closed` (the switch off, no other device), `impossible` (also the hub's end of a wait for an eligible device
     that never had room) or a grant to this device, which still cannot start: the ticket closes and the device's own
@@ -151,6 +173,36 @@ def test_a_start_the_hub_places_nowhere_else_is_refused_with_the_devices_reason(
     assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", False, MESSAGES[reason])
     assert sum(world.sleeps) == (manager_module.VOLUME_WAIT if reason == "volume" else 0)
     assert (rows(world), world.calls) == ([], [])
+
+
+@pytest.mark.parametrize(("final", "retryable"), [(NO_DISK, False), (WAITED, True)], ids=["no-disk", "waited"])
+def test_the_hubs_impossible_ends_a_start_this_device_can_take_with_the_hubs_sentence(
+    world: World, final: dict[str, str], retryable: bool
+) -> None:
+    async def body(vms: WorkVms) -> tuple[OperationFailed, HubSide]:
+        hub = HubSide(final)
+        asking(world, vms, hub)
+        return await refused(vms), hub
+
+    failed, hub = world.run(body)
+    assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", retryable, final["message"])
+    assert hub.actions == ["poll", "close"]
+    assert named(hub) == [None, None]
+
+
+def test_another_refusal_of_the_hub_is_not_taken_for_the_devices_reason(world: World) -> None:
+    """Only `impossible` says that no other device takes the start; a refused request says nothing about it."""
+    world.boundary = False
+
+    async def body(vms: WorkVms) -> tuple[OperationFailed, HubSide]:
+        hub = HubSide(HubRefusal(404, "not_found", retry_after=None))
+        asking(world, vms, hub)
+        return await refused(vms), hub
+
+    failed, hub = world.run(body)
+    assert (failed.code, failed.retryable) == ("workvm_unavailable", True)
+    assert failed.message == "Central VM admission unavailable."
+    assert hub.actions == ["poll", "close"]
 
 
 def test_a_device_that_can_start_again_names_nothing_and_takes_the_start(world: World) -> None:
@@ -205,9 +257,9 @@ def test_a_start_no_other_device_takes_in_time_is_refused_with_the_devices_reaso
 
 
 @REASONS
-@pytest.mark.parametrize("last", ["closed", "impossible"])
+@pytest.mark.parametrize("last", ["closed", NO_DISK, WAITED], ids=["closed", "no-disk", "waited"])
 def test_a_start_that_ends_after_its_placement_is_refused_with_the_devices_reason(
-    world: World, reason: str, last: str
+    world: World, reason: str, last: Any
 ) -> None:
     """The hub placed the start and then ended its ticket: the placement ends first, then the device's checks answer."""
     lack(world, reason)
@@ -256,6 +308,43 @@ def test_a_device_that_recovered_starts_the_vm_here_only_by_a_grant_of_its_own(w
     assert [asked["ticket"] for asked in hub.asked] == [first] * 3 + [second] * 3
     assert hub.cancelled == [(PLACEMENT, "stopped")]
     assert rows(world) == [("running", None, None, False)]
+
+
+@pytest.mark.parametrize("recovered", [True, False], ids=["recovered", "still-unready"])
+@pytest.mark.parametrize(("scope", "workvm_id"), [("task", None), ("run", "wvm-0000000c")], ids=["scope", "id"])
+def test_a_placement_the_hub_has_not_ended_is_named_until_it_has(
+    world: World, scope: str, workvm_id: str | None, recovered: bool
+) -> None:
+    """The hub does not take the end of the placement, so its VM still holds the task's place or the ID the start keeps.
+    A device that recovered says so, retryable, and starts the VM once the pass has ended the other one; one that did
+    not names its own reason."""
+    world.boundary = False
+
+    async def body(vms: WorkVms) -> tuple[OperationFailed, list[str]]:
+        hub = HubSide(answer("placed"), "closed", standing="grant")
+        hub.refusal = HubRefusal(503, "internal", retry_after=None)
+
+        async def back() -> None:
+            world.boundary = recovered
+
+        hub.on_poll = {2: back}
+        asking(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.obtain(session(), scope=scope, cpus=4, workvm_id=workvm_id)
+        assert rows(world) == [("deleting", "failed", PLACEMENT, True)]
+        actions = list(hub.actions)
+        hub.refusal, world.boundary = None, True
+        assert vms.deps.placed is not None
+        [ended] = await vms.deps.placed.settle(vms)
+        vm = await vms.obtain(session(), scope=scope, cpus=4, workvm_id=workvm_id)
+        assert (vm.state, vm.remote_placement) == ("running", None)
+        assert (vm.id == ended) == (workvm_id is not None)
+        return caught.value, actions
+
+    failed, actions = world.run(body)
+    assert actions == ["poll", "poll", "close"]
+    message = manager_module.STILL_ENDING if recovered else MESSAGES["boundary"]
+    assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", recovered, message)
 
 
 def test_a_vm_that_started_elsewhere_and_was_lost_ends_the_start_retryable(world: World) -> None:

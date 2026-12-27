@@ -111,6 +111,7 @@ from agent_runner.workvm.manager import (
     Deps,
     GuestGrant,
     GuestState,
+    HubImpossible,
     Identity,
     Settings,
     WorkVms,
@@ -408,12 +409,13 @@ class HubLink:
         the start, retryable (an older hub without the route answers 404). The hub's final answer `impossible`
         (contracts/changes/WORK-DISK.md) ends the start at once with the hub's message: for good with the reason `disk`
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
-        this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
-        ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16), how soon
-        to ask again (`poll_after_ms`, ML-19) or that a rollout holds the device closed (`rollout`, PR 3021) is handed
-        on with its state and these fields alone (`manager._hub_held`, `manager.poll_after`,
-        `WorkVms._central_start`), and the answer `placed` with its placement (ML-18, `placed_source`); every other
-        answer as its state."""
+        this ticket's wait); it is raised as `manager.HubImpossible`, so a start that waits for another device alone
+        tells it from every other refusal (`WorkVms._ask_hub`, ML-18). The state `grant_yield` (`manager.GRANT_YIELD`)
+        is a grant with the hub's order to give the ready agent pool's disk to the start. An answer that names why the
+        start waits (`held_back`, ML-16), how soon to ask again (`poll_after_ms`, ML-19) or that a rollout holds the
+        device closed (`rollout`, PR 3021) is handed on with its state and these fields alone (`manager._hub_held`,
+        `manager.poll_after`, `WorkVms._central_start`), and the answer `placed` with its placement (ML-18,
+        `placed_source`); every other answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -432,7 +434,7 @@ class HubLink:
             # `disk`: no device of the session can ever hold the size, asking again does not help; `wait`: the hub's
             # backstop ended this ticket's wait, a later request may find the disk free
             waited = result.get("reason") == "wait"
-            raise OperationFailed(
+            raise HubImpossible(
                 "workvm_unavailable",
                 retryable=waited,
                 retry_after=ASK_AGAIN_S if waited else None,
