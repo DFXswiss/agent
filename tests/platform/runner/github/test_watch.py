@@ -918,13 +918,13 @@ def test_the_daemon_tick_runs_the_watch(monkeypatch: pytest.MonkeyPatch) -> None
 
 RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")
 KEPT = (
-    "EN:\nThe feature.\n\n## Production impact\n\n- Running processes: the feature runs.\n"
+    "EN:\nThe feature.\n\nDE:\nDas Feature.\n\n## Production impact\n\n- Running processes: the feature runs.\n"
     "- Customers and partners: none - nobody sees a change.\n- Data changes: none - no row changes.\n"
     "- Deploy concerns: none - any order works.\n- Who has to act after the merge: nobody - no manual step.\n\n"
     "## Depends on\n\n- Companion PRs: none - it ships alone.\n"
     "- PRs touching the same files or functions: none - no other open change.\n- Merge order: any.\n"
 )
-PROSE = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+PROSE = "EN:\nThe feature.\n\nDE:\nDas Feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
 """#1184's form: both headings, prose instead of the lines of the template (ADR-702 second amendment)."""
 
 
@@ -949,7 +949,7 @@ def test_a_pull_request_text_edited_outside_the_platform_is_marked_and_told(
         assert hub.reports[-1]["text"] == []
         assert files.prompts == []
         # a person removes the sections on GitHub
-        pull.body = "EN:\nThe feature."
+        pull.body = "EN:\nThe feature.\n\nDE:\nDas Feature."
         await watch.run_once(deliverer)
         assert hub.reports[-1]["text"] == ["section_missing"]
         [(to, _id, text, line)] = files.prompts
@@ -957,6 +957,7 @@ def test_a_pull_request_text_edited_outside_the_platform_is_marked_and_told(
         assert "pull request octo-org/hello#1 breaks the binding rule" in text
         assert "comment_rules=section_missing" in text
         assert "github.update_pull_request" in text
+        assert text.endswith(f"until then {watch.TEXT_HELD}.")
         # marked again, told once per text
         await watch.run_once(deliverer)
         assert hub.reports[-1]["text"] == ["section_missing"]
@@ -977,6 +978,14 @@ def test_a_pull_request_text_edited_outside_the_platform_is_marked_and_told(
         await watch.run_once(deliverer)
         assert hub.reports[-1]["text"] == []
         assert len(files.prompts) == 3
+        # only the German block is missing: told once, and the notice names Ready, not the merge (2026-12-26)
+        pull.body = KEPT.replace("DE:\nDas Feature.\n\n", "")
+        await watch.run_once(deliverer)
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == ["summary_missing"]
+        assert len(files.prompts) == 4
+        assert "**DE:** <the same in German>" in files.prompts[-1][2]
+        assert files.prompts[-1][2].endswith(f"until then {watch.TEXT_NOT_READY}.")
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

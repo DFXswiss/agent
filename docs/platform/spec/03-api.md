@@ -579,7 +579,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `{wraps:[{scope,scope_id,epoch,recipient_id,wrap,sig}]}` → `{stored,ignored}`; `wrapped_by` = the caller (an own-identity agent: the agent); a wrap to an agent is announced on its user's channel
 - Endpoint: `GET /v1/orgs/{org}/catch-up`
   - Right: org:member
-  - Request → Response: → list of `{scope,scope_id,epoch,recipient_id}` without wrap that this caller may create (W2); for an own-identity agent the slots it may fill as its user's agent, with its user's `cred` scope (ADR-082 §9.4)
+  - Request → Response: → list of `{scope,scope_id,epoch,recipient_id}` without wrap that this caller may create (W2); for an own-identity agent the slots it may fill as its user's agent, with its user's `cred` scope (ADR-082 §9.4);
+    for a caller that reads the organization's own `cred` scope (an active admin or an admin's agent, ADR-1892) also the slots of that scope for the active admins and their agents, never for a device (KM-35), in every epoch the caller has a wrap of that a current reader made, at most 200 per answer (the newest epochs when there are more)
 - Endpoint: `GET /v1/orgs/{org}/quotas`
   - Right: org:member
   - Request → Response: → `{own:{windows:[as GET /v1/me/quotas],unreadable:{since}|null,limited:{at,until,readable}|null},operator:{granted,subscriptions:[{label,state:usable|exhausted|blocked|deferred|ignored,readable,used_percent|null,free_percent?,release_at?,resets_at,limited_at,until,fetched_at,fable?:{used_percent|null,resets_at|null,release|null}}]},platform:{available}}`:
@@ -5815,11 +5816,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`), a run's attempts in `hub.run_placement`; see 13-work-vm.md §2, §7 and §12.2a.
     **ML-18**: while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a ticket of the kind `work` is placed on the first eligible device with room by the occupancy order, the caller's own device one candidate among the others, and no session or task moves for it (`agent_hub.workplace.store`).
     Its answer is `{state: placed, placement_id, device_id, placement_state, reason}` or `waiting` (a wait without any device names the reason `ineligible` in the ticket); a closed ticket whose VM booted answers its placement, and a `close` ends its placement that has not started.
-    Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub reads nothing more for it and places nothing new.
+    Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub looks for no new placement and still settles the placements it made before.
     The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
     A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
     A `close` ends that placement too, and a closed ticket whose VM started on a placement answers that placement.
-    While the switch is off the job `workplace.switched_off` ends every running placement, so that answer names `cancelled` with the reason `switched_off`.
+    That answer names the placement's state and reason as they are: `running` while it lives, else its end (`ended`, `lost` with `device_lost` once its target's lease ran out, or `cancelled` with the reason of whoever ended it).
+    A closed ticket whose VM never started on a placement answers `closed`.
+    While the switch is off the job `workplace.switched_off` ends every placement still running, `cancelled` with the reason `switched_off`; one that ended before keeps its state and reason.
+    The job ends an unstarted placement the same way once its ticket's time lapsed 10 minutes ago or longer, and that ticket stays open: the source's next poll is judged anew.
+    A ticket the hub placed whose size the caller's class does not offer ends at that judgement with `impossible` and the reason `disk`, whether its placement still lives or ended before.
     The switch stays off until the session's calls reach a placed VM between two devices (the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint).
 - Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
@@ -7580,7 +7585,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a refusal is `rejected` `rights_denied` with `ready_target: {refused: <reason>}`, which the session reads as
     `ready_rule=<reason>` (`not_own`, `not_coordinated`, `not_open`, `stale_head`, `facts_unavailable`, `draft_hold`,
     `waits_for` - a label `waits-for:<login>` -, `earlier_open` - an earlier pull request the line `Merge order` of
-    the text names is still open (ADR-695, addendum of 2026-12-25) -, `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
+    the text names is still open (ADR-695, addendum of 2026-12-25) -, `summary_missing` - the text lacks the English or
+    the German summary block its repository requires (ADR-702, amendment of 2026-12-26) -, `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
     `replayed`); an accepted one records the hub's Ready intent, which the hub's writer carries out
     (`agent_hub.prflow.ready`), and the device writes nothing - the result still shows the draft;
     behind the switch `pull_records_outside_hub` a pull request outside the core repositories with a row of
