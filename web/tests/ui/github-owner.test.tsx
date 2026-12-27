@@ -325,6 +325,138 @@ describe('the overview', () => {
     expect(screen.getByRole('heading', { name: 'third' })).toBeInTheDocument();
   });
 
+  /** Each read of the page waits for its own answer; `{ code }` lets that read fail. */
+  async function reads(count: number, orgs: (t: TaskWorld) => readonly string[] = (t) => [t.org], spare = 0) {
+    const t = await world();
+    const each = orgs(t);
+    profile(t, each);
+    const answers = each.map((org) => {
+      const mine = Array.from({ length: count + spare }, held);
+      let asked = 0;
+      t.client.on(`GET /v1/orgs/${org}/github/invented`, async () => {
+        const answer = await mine[asked++]!.answer;
+        if (typeof answer.code === 'string') throw new HubError(answer.code, 503);
+        return answer;
+      });
+      return mine;
+    });
+    mount(t, SCREEN, PATH);
+    for (let more = 1; more < count; more += 1) frame(t);
+    for (const org of each)
+      await waitFor(() => expect(t.client.of(`GET /v1/orgs/${org}/github/invented`)).toHaveLength(count));
+    return { t, mine: answers[0]!, other: answers[1] ?? [] };
+  }
+
+  const named = (name: string) => page({ repos: [repo({ repo: `invented/${name}` })] });
+  const FAILED = { code: 'unavailable' };
+  const UNKNOWN = { code: 'not_found' };
+  const names = () => screen.queryAllByTestId('github-owner.repo').map((card) => within(card).getByRole('heading'));
+
+  it('shows the older answer that arrives after the newer read failed, and says that the newer one failed', async () => {
+    const { mine } = await reads(2);
+    await mine[1]!.give(FAILED);
+    expect(await screen.findByTestId('github-owner.failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('github-owner.repo')).toBeNull();
+    await mine[0]!.give(named('first'));
+    expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
+    expect(screen.getByTestId('github-owner.failed')).toHaveTextContent('it shows the last state');
+  });
+
+  describe.each([[[0, 1, 2]], [[0, 2, 1]], [[1, 0, 2]], [[1, 2, 0]], [[2, 0, 1]], [[2, 1, 0]]])(
+    'three reads whose answers arrive in the order %j',
+    (order) => {
+      it('shows the newer of two answers when the newest read failed', async () => {
+        const { mine } = await reads(3);
+        const answers = [named('first'), named('second'), FAILED];
+        for (const read of order) await mine[read]!.give(answers[read]!);
+        expect(await screen.findByRole('heading', { name: 'second' })).toBeInTheDocument();
+        expect(names()).toHaveLength(1);
+        expect(screen.getByTestId('github-owner.failed')).toHaveTextContent('it shows the last state');
+      });
+
+      it('never brings back an organization a newer answer no longer knows, and leaves the other one alone', async () => {
+        const { mine, other } = await reads(3, (t) => [t.org, 'other']);
+        const answers = [named('first'), UNKNOWN, FAILED];
+        for (const read of order) {
+          await mine[read]!.give(answers[read]!);
+          await other[read]!.give(named('other'));
+        }
+        const failed = await screen.findByTestId('github-owner.failed');
+        expect(await screen.findByRole('heading', { name: 'other' })).toBeInTheDocument();
+        expect(names()).toHaveLength(1);
+        expect(failed).not.toHaveTextContent('it shows the last state');
+      });
+    },
+  );
+
+  it('fills only the organization whose newest read failed, in the order of the organizations', async () => {
+    const { mine, other } = await reads(2, (t) => [t.org, 'other']);
+    await mine[1]!.give(FAILED);
+    await other[1]!.give(named('other-new'));
+    expect(await screen.findByRole('heading', { name: 'other-new' })).toBeInTheDocument();
+    await mine[0]!.give(named('mine-old'));
+    await other[0]!.give(named('other-old'));
+    await screen.findByRole('heading', { name: 'mine-old' });
+    expect(names().map((name) => name.textContent)).toEqual(['mine-old', 'other-new']);
+    expect(screen.getByTestId('github-owner.failed').querySelectorAll('p')).toHaveLength(1);
+  });
+
+  it('counts what one organization answered while another one of the same read is still asked', async () => {
+    const { mine, other } = await reads(3, (t) => [t.org, 'other']);
+    await mine[1]!.give(UNKNOWN);
+    await mine[2]!.give(FAILED);
+    await other[2]!.give(named('other'));
+    await mine[0]!.give(named('first'));
+    await other[0]!.give(named('other-old'));
+    expect(await screen.findByRole('heading', { name: 'other' })).toBeInTheDocument();
+    expect(names()).toHaveLength(1);
+  });
+
+  it('counts no answer to a read of an earlier visit', async () => {
+    const { t, mine } = await reads(2, undefined, 1);
+    t.client.on('GET /v1/orgs/other/github/invented', () => named('other'));
+    await mine[1]!.give(UNKNOWN);
+    expect(await screen.findByTestId('github-owner.none')).toBeInTheDocument();
+    profile(t, ['other']);
+    expect(await screen.findByRole('heading', { name: 'other' })).toBeInTheDocument();
+    profile(t);
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/github/invented`)).toHaveLength(3));
+    await mine[2]!.give(FAILED);
+    expect(await screen.findByTestId('github-owner.failed')).toBeInTheDocument();
+    await mine[0]!.give(named('first'));
+    expect(names()).toHaveLength(0);
+  });
+
+  it('shows nothing a former visit had read, not even an answer that waited for another organization', async () => {
+    const { t, mine, other } = await reads(1, (world) => [world.org, 'other'], 1);
+    const both = [t.org, 'other'];
+    let third = 0;
+    t.client.on('GET /v1/orgs/third/github/invented', () => {
+      third += 1;
+      return held().answer;
+    });
+    await mine[0]!.give(named('first'));
+    expect(screen.getByTestId('github-owner.loading')).toBeInTheDocument();
+    profile(t, ['third']);
+    await waitFor(() => expect(third).toBe(1));
+    profile(t, both);
+    await waitFor(() => expect(t.client.of('GET /v1/orgs/other/github/invented')).toHaveLength(2));
+    await other[1]!.give(named('other'));
+    expect(names()).toHaveLength(0);
+    await mine[1]!.give(FAILED);
+    expect(await screen.findByRole('heading', { name: 'other' })).toBeInTheDocument();
+    expect(names()).toHaveLength(1);
+  });
+
+  it('never brings back an owner the newest answer no longer knows', async () => {
+    const { mine } = await reads(2);
+    await mine[1]!.give(UNKNOWN);
+    expect(await screen.findByTestId('github-owner.none')).toBeInTheDocument();
+    await mine[0]!.give(named('first'));
+    expect(screen.getByTestId('github-owner.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('github-owner.repo')).toBeNull();
+  });
+
   it('leads from the figures of the page itself to its cards', async () => {
     const t = await world(
       page({ totals: { repos: 2, pulls: 7, ignored: 0, tests_red: 0, tests_due: 0, times_due: 0, times_slow: 0 } }),

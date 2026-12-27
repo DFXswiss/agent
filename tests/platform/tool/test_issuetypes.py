@@ -31,6 +31,9 @@ class Hub:
         self.answers = answers
         self.calls: list[tuple[str, str, Any]] = []
 
+    def unique_name(self, _org: str) -> None:
+        """No unique name: the links carry the organization's ID."""
+
     def keys(self, org: str) -> object:
         return object()
 

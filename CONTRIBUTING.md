@@ -224,7 +224,8 @@ The review does not change files.
   The scripts keep these lines.
   `github.merge_base` merges a list by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
   A conflict it leaves, or one of `git merge`, is resolved by the script of the list: `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
-  The script keeps the newer run or measurement of each row and takes rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
+  The script of the test runs keeps a row as the side that changed it has it, and the newer run when both sides did; the one of the response times keeps the newer measurement.
+  Both take rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
   It cannot tell a value measured in production, so whoever resolves `response-times.csv` checks those rows by the exception named below.
   That the static script of the issue coordinator still runs the whole `pytest` before Ready for review is no instruction to a session ([docs/issue-coordinator.md](docs/issue-coordinator.md)).
   Model lanes never execute tests themselves.
@@ -565,6 +566,8 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     A test value is entered only where the row holds no production value, and in a conflict the production value stays although the test value is newer.
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
+    Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
+    `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value as they are, unless the test VM was slower, and names it with both values.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory

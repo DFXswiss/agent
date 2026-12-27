@@ -134,6 +134,11 @@ describe('workgroup screen', () => {
     // no device to choose, also with devices assigned
     expect(screen.queryByTestId('workgroups.placement.device')).toBeNull();
     expect(screen.queryByTestId('workgroups.placement.vm')).toBeNull();
+    // saving deletes the old default for good: a warning on the dialog, not behind the (i)
+    expect(screen.getByTestId('workgroups.placement.clears')).toHaveTextContent(
+      'Careful: an old default device is still stored here. Saving removes it for good, even if you change nothing.',
+    );
+    expect(explained('workgroups.placement.info')).toBe('The platform chooses the device for every task.');
     fireEvent.click(screen.getByTestId('workgroups.placement.save'));
     await waitFor(() =>
       expect(screen.getByTestId('workgroups.placement.error')).toHaveAttribute('data-code', 'unavailable'),
@@ -146,6 +151,20 @@ describe('workgroup screen', () => {
       vm_id: null,
       vm_per_task: false,
     });
+  });
+
+  it('warns in German before saving deletes an old default device for good', async () => {
+    const { w, one } = await wgWorld();
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({ devices: [], placement: null, default_stale: true }));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`, {}, 'de');
+    const row = screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    fireEvent.click(within(opened(row)).getByTestId('workgroups.placement.open'));
+    expect(await screen.findByTestId('workgroups.placement.clears')).toHaveTextContent(
+      'Achtung: Hier ist noch ein altes Standardgerät gespeichert. Speichern entfernt es für immer, auch wenn du nichts änderst.',
+    );
+    expect(explained('workgroups.placement.info')).toBe('Die Plattform wählt das Gerät für jede Aufgabe.');
   });
 
   it('shows the placement the hub serves, also one that names a device (CONTRIBUTING, database truth)', async () => {
@@ -208,7 +227,9 @@ describe('workgroup screen', () => {
     const box = await screen.findByTestId('workgroups.placement.vm_per_task');
     expect(box).not.toBeChecked();
     expect(box).toHaveAccessibleName('Test workgroup: a VM of its own per task');
-    expect(explained('workgroups.placement.info')).toContain('The platform chooses the device');
+    // no old default is stored: nothing is lost, so nothing warns
+    expect(screen.queryByTestId('workgroups.placement.clears')).toBeNull();
+    expect(explained('workgroups.placement.info')).toBe('The platform chooses the device for every task.');
     expect(explained('workgroups.placement.vm_per_task.info')).toContain('a fresh VM of the current version');
     fireEvent.click(box);
     expect(box).toBeChecked();
@@ -440,6 +461,50 @@ describe('workgroup screen', () => {
     );
   });
 
+  it.each([
+    [
+      'en',
+      [
+        'Session 000000a1 has work git does not hold',
+        'A commit does not save files outside a repository: move them into one first, or delete them.',
+        'when the session ends, everything that is not pushed is lost for good, also the files outside a repository',
+      ],
+      'or end the session',
+    ],
+    [
+      'de',
+      [
+        'Session 000000a1 hat Arbeit, die Git nicht hält',
+        'Dateien ausserhalb eines Repositorys sichert ein Commit nicht: Lege sie vorher in ein Repository oder lösche sie.',
+        'Endet die Session, ist alles für immer verloren, was nicht gepusht ist, auch die Dateien ausserhalb eines',
+      ],
+      'oder beende die Session',
+    ],
+  ] as const)('says how to save work git does not hold and what is lost (%s)', async (locale, said, wayOut) => {
+    const { w, one } = await wgWorld();
+    const since = '2026-11-25T10:00:00.000Z';
+    const upgrade = {
+      golden_version: 'g2',
+      golden_built_at: since,
+      state: 'waiting',
+      holds: [{ reason: 'workspace_incomplete', session_id: '01930000-0000-7000-8000-0000000000a1', since }],
+      sessions: [],
+      status: 'held',
+      without_state: [],
+    };
+    const vms = [{ vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0, upgrade }];
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({
+      devices: [{ device_id: w.others.dev1.id, online: true, vms }],
+    }));
+    mount(w, at, `/o/${w.org}/workgroups`, {}, locale);
+    const hold = await screen.findByTestId('workgroups.vm-switch.hold');
+    expect(hold).toHaveAttribute('data-reason', 'workspace_incomplete');
+    for (const words of said) expect(hold).toHaveTextContent(words);
+    // the end of the session is no equal way out of unsaved work
+    expect(hold).not.toHaveTextContent(wayOut);
+  });
+
   it('says loading before the log and not found for a non-member', async () => {
     const { w } = await wgWorld();
     mount(w, at, `/o/other/workgroups`);
@@ -608,6 +673,198 @@ describe('workgroup screen', () => {
   });
 });
 
+describe('the unique name of the organization (ADR-2813)', () => {
+  const put = (org: string) => `PUT /v1/orgs/${org}/unique-name`;
+
+  async function dialog(
+    names: { unique_name: string | null; former_names: string[] },
+    locale: 'de' | 'en' = 'en',
+    loadMe: () => Promise<Readonly<Record<string, unknown>>> = vi.fn(async () => ({})),
+  ) {
+    const { w } = await wgWorld();
+    setProfile(w.store, { user_id: w.me.id, orgs: [{ org_id: w.org, ...names }] });
+    mount(w, at, `/o/${w.org}/workgroups`, { loadMe }, locale);
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.open'));
+    return { w, loadMe, input: screen.getByTestId('workgroups.unique-name.name') };
+  }
+
+  it('sets a first name, shows the address it gives and reads the profile again', async () => {
+    const { w, loadMe, input } = await dialog({ unique_name: null, former_names: [] });
+    w.client.on(put(w.org), () => ({ org_id: w.org, unique_name: 'dfx', former_names: [] }));
+    expect(screen.getByTestId('workgroups.unique-name.open')).toHaveTextContent(/^Unique name$/);
+    expect(input).toHaveValue('');
+    expect(screen.getByTestId('workgroups.unique-name.confirm')).toBeDisabled();
+    // nothing of an address, a former name or a removal while there is none
+    for (const id of ['address', 'former', 'remove'])
+      expect(screen.queryByTestId(`workgroups.unique-name.${id}`)).toBeNull();
+    // spaces alone are an empty field
+    fireEvent.change(input, { target: { value: '  ' } });
+    expect(screen.getByTestId('workgroups.unique-name.confirm')).toBeDisabled();
+    expect(screen.queryByTestId('workgroups.unique-name.address')).toBeNull();
+    fireEvent.change(input, { target: { value: 'DFX' } });
+    expect(screen.getByTestId('workgroups.unique-name.address')).toHaveTextContent(/^https:\/\/hub\.example\/o\/dfx$/);
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.unique-name')).toBeNull());
+    expect(w.client.of(put(w.org)).map((request) => request.body)).toEqual([{ unique_name: 'dfx' }]);
+    expect(loadMe).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    // the Kelvin sign, which `toLowerCase` turns into a valid `k`
+    ['another character', 'DFX\u212A', 'dfx\u212A'],
+    ['spaces around it', ' dfx ', ' dfx '],
+  ])('lowers A to Z alone and leaves %s for the hub to refuse', async (_, value, sent) => {
+    const { w, input } = await dialog({ unique_name: null, former_names: [] });
+    w.client.on(put(w.org), () => {
+      throw new HubError('params_invalid', 400);
+    });
+    fireEvent.change(input, { target: { value } });
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
+    const shown = await screen.findByTestId('workgroups.unique-name.error');
+    expect(shown).toHaveTextContent('Allowed are 2 to 40 characters');
+    expect(w.client.of(put(w.org)).map((request) => request.body)).toEqual([{ unique_name: sent }]);
+  });
+
+  it('says behind the (i) that the platform reads the name, unlike the display name', async () => {
+    await dialog({ unique_name: null, former_names: [] });
+    expect(screen.queryByTestId('workgroups.unique-name.info.text')).toBeNull();
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.info'));
+    expect(screen.getByTestId('workgroups.unique-name.info.text')).toHaveTextContent(
+      'The platform can read it, unlike the display name, which stays encrypted.',
+    );
+  });
+
+  it('changes a name, names the former ones and ends also when the profile cannot be read', async () => {
+    const failing = vi.fn(async () => {
+      throw new HubError('unavailable', 503);
+    });
+    const { w, input } = await dialog({ unique_name: 'dfx', former_names: ['dfx-old', 'dfx-first'] }, 'en', failing);
+    w.client.on(put(w.org), () => ({}));
+    expect(input).toHaveValue('dfx');
+    // unchanged, also in capitals: nothing to save
+    fireEvent.change(input, { target: { value: 'DFX' } });
+    expect(screen.getByTestId('workgroups.unique-name.confirm')).toBeDisabled();
+    expect(screen.getByTestId('workgroups.unique-name.former')).toHaveTextContent(
+      'Former names that keep leading here: dfx-old, dfx-first',
+    );
+    fireEvent.change(input, { target: { value: 'dfx-labs' } });
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.unique-name')).toBeNull());
+    expect(failing).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['en', 'params_invalid', new HubError('params_invalid', 400), 'Allowed are 2 to 40 characters'],
+    ['en', 'name_taken', new HubError('conflict', 409, { reason: 'name_taken' }), 'belongs or belonged to another'],
+    ['en', 'names_limit', new HubError('conflict', 409, { reason: 'names_limit' }), 'already had 20 different names'],
+    ['de', 'params_invalid', new HubError('params_invalid', 400), 'Erlaubt sind 2 bis 40 Zeichen'],
+    ['de', 'name_taken', new HubError('conflict', 409, { reason: 'name_taken' }), 'gehört oder gehörte einer anderen'],
+    ['de', 'names_limit', new HubError('conflict', 409, { reason: 'names_limit' }), 'schon 20 verschiedene Namen'],
+  ] as const)('says in %s why a name is refused: %s', async (locale, code, failure, text) => {
+    const { w, loadMe, input } = await dialog({ unique_name: null, former_names: [] }, locale);
+    w.client.on(put(w.org), () => {
+      throw failure;
+    });
+    fireEvent.change(input, { target: { value: 'x-' } });
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
+    const shown = await screen.findByTestId('workgroups.unique-name.error');
+    expect(shown).toHaveAttribute('data-code', code);
+    expect(shown).toHaveTextContent(text);
+    expect(loadMe).not.toHaveBeenCalled();
+    // the name typed stays, to be corrected
+    expect(input).toHaveValue('x-');
+  });
+
+  it('shows the general sentence of any other failure', async () => {
+    const { w, input } = await dialog({ unique_name: null, former_names: [] });
+    w.client.on(put(w.org), () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.change(input, { target: { value: 'dfx' } });
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
+    const shown = await screen.findByTestId('workgroups.unique-name.error');
+    expect(shown).toHaveAttribute('data-code', 'forbidden');
+    expect(shown).not.toBeEmptyDOMElement();
+  });
+
+  it('removes the name only after a confirmation of its own', async () => {
+    const { w, loadMe } = await dialog({ unique_name: 'dfx', former_names: [] }, 'de');
+    w.client.on(put(w.org), () => ({ org_id: w.org, unique_name: null, former_names: ['dfx'] }));
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.remove'));
+    expect(screen.getByTestId('workgroups.unique-name-remove')).toHaveTextContent(
+      'Links mit dem bisherigen Namen führen weiter hierher.',
+    );
+    // back to the name without a change
+    fireEvent.click(screen.getByTestId('workgroups.unique-name-remove.cancel'));
+    expect(screen.getByTestId('workgroups.unique-name.name')).toHaveValue('dfx');
+    expect(w.client.of(put(w.org))).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.remove'));
+    fireEvent.click(screen.getByTestId('workgroups.unique-name-remove.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('workgroups.unique-name-remove')).toBeNull());
+    expect(w.client.of(put(w.org)).map((request) => request.body)).toEqual([{ unique_name: null }]);
+    expect(loadMe).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId('workgroups.unique-name')).toBeNull();
+  });
+
+  it('asks for the removal without the refusal of a name before it', async () => {
+    const { w, input } = await dialog({ unique_name: 'dfx', former_names: [] });
+    w.client.on(put(w.org), () => {
+      throw new HubError('conflict', 409, { reason: 'name_taken' });
+    });
+    fireEvent.change(input, { target: { value: 'acme' } });
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
+    await screen.findByTestId('workgroups.unique-name.error');
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.remove'));
+    expect(screen.getByTestId('workgroups.unique-name-remove')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // back at the name: what was typed is still there
+    fireEvent.click(screen.getByTestId('workgroups.unique-name-remove.cancel'));
+    expect(screen.getByTestId('workgroups.unique-name.name')).toHaveValue('acme');
+  });
+
+  it('does not lead to the removal while a name is being saved', async () => {
+    const { w, input } = await dialog({ unique_name: 'dfx', former_names: [] });
+    const answer = deferred<void>();
+    w.client.on(put(w.org), async () => {
+      await answer.promise;
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.change(input, { target: { value: 'acme' } });
+    expect(screen.getByTestId('workgroups.unique-name.remove')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
+    expect(screen.getByTestId('workgroups.unique-name.remove')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.remove'));
+    expect(screen.queryByTestId('workgroups.unique-name-remove')).toBeNull();
+    // refused: the removal is offered again
+    act(() => answer.resolve());
+    await screen.findByTestId('workgroups.unique-name.error');
+    expect(screen.getByTestId('workgroups.unique-name.remove')).toBeEnabled();
+  });
+
+  it('is offered to admins only', async () => {
+    const { w } = await wgWorld({ as: 'bob' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    expect(screen.queryByTestId('workgroups.unique-name.open')).toBeNull();
+  });
+
+  it('ends for good when the admin right goes away while it is open', async () => {
+    const { w, input } = await dialog({ unique_name: 'dfx', former_names: [] });
+    fireEvent.change(input, { target: { value: 'dfx-labs' } });
+    const log = w.world.log!;
+    const me = log.state.principals.get(w.me.id)!;
+    const principals = withEntry(log.state.principals, w.me.id, { ...me, role: 'member' });
+    const demoted = new VerifiedLog(log.entries, [...log.states.slice(0, -1), log.state.with({ principals })]);
+    act(() => setLog(w.store, w.org, demoted));
+    expect(screen.queryByTestId('workgroups.unique-name')).toBeNull();
+    expect(screen.queryByTestId('workgroups.unique-name.open')).toBeNull();
+    // an admin again: the button is back, the dialog is not
+    act(() => setLog(w.store, w.org, log));
+    expect(screen.getByTestId('workgroups.unique-name.open')).toBeInTheDocument();
+    expect(screen.queryByTestId('workgroups.unique-name')).toBeNull();
+    expect(w.client.of(put(w.org))).toHaveLength(0);
+  });
+});
+
 async function switcherWorld() {
   const w = await orgWorld();
   w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
@@ -652,7 +909,12 @@ describe('org switcher', () => {
     fireEvent.click(screen.getByTestId('org-switcher.create.open'));
     expect(await screen.findByTestId('org-switcher.create.display-name')).toHaveValue('Ada');
     fireEvent.change(screen.getByTestId('org-switcher.create.display-name'), { target: { value: 'Ada L.' } });
-    expect(screen.getByTestId('org-switcher.create.platform-note')).toBeInTheDocument();
+    // the (i) explains the whole dialog: it stands beside its heading, outside the dialog's name
+    const head = within(screen.getByTestId('org-switcher.create.head'));
+    expect(screen.getByTestId('org-switcher.create')).toHaveAccessibleName('Create organization');
+    fireEvent.click(head.getByTestId('org-switcher.create.platform-note'));
+    expect(screen.getByTestId('org-switcher.create.platform-note.text')).toHaveTextContent('uses your own devices');
+    fireEvent.click(screen.getByTestId('org-switcher.create.platform-note.close'));
     expect(screen.getByTestId('org-switcher.create.confirm')).toBeDisabled();
     fireEvent.change(screen.getByTestId('org-switcher.create.name'), { target: { value: 'Acme' } });
     const posted: string[] = [];

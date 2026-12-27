@@ -100,6 +100,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_records",  # pull request records (`agent_hub.records.routes`)
         "read.org.pull_record_findings",  # pull request records (`agent_hub.records.routes`)
         "org.pull_overview",  # ADR-1516
+        "org.unique_name",  # ADR-2813
         "read.platform.github_hooks",
         "read.platform.github_budgets",
         "read.platform.github_mirror",  # ADR-2032 S1
@@ -505,6 +506,7 @@ AUDIT_ACTIONS = frozenset(
         "read.me.credentials",
         "read.me.devices",
         "read.me.invitees",
+        "read.me.open_steps",
         "read.me.pr_involvement",
         "read.me.quotas",
         "read.me.tasks.counts",

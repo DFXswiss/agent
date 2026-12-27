@@ -257,7 +257,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("event", ORG_ROWS, append_only=True),
     # how far the audit job summarised the events of `BATCHED_KINDS` of the org's scopes (ADR-063 section 4)
     TableRule("event_audit_cover", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
-    # what the terminal cleanup removed per scope (HOT-37, ADR-111 section 2): the restore checks the gaps with it
+    # what the cleanups (HOT-37, ADR-111 section 2) and the 14-day retention (ADR-3022) removed per scope: the restore
+    # checks the gaps with it
     TableRule("event_pruned", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
     # the placeholders of the events the class event-contents-2026-12 removed (owner's decision of 2026-12-15)
     TableRule("event_removed", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)", append_only=True),
@@ -540,6 +541,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_task_handling", "org_id = %(org)s"),
     # the org's list of repositories of the open pull request overview (ADR-1516 section 1)
     TableRule("core_pull_overview", "org_id = %(org)s"),
+    # every unique name the org ever had, before the current one, which refers to its row (ADR-2813)
+    TableRule("org_unique_name", ORG_ROWS, append_only=True),
+    TableRule("org_current_name", ORG_ROWS),
     # the history of the open pull requests of that list, append-only (`agent_hub.pulls.history`)
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
@@ -855,6 +859,34 @@ EXCLUDED: Mapping[str, str] = {
         " 20261225031248_subscription_usage_hour): no org's data; the job's first pass writes its row (no row: the"
         " back-fill has not started), so a restore starts without one and the restored hub fills again"
     ),
+    "token_usage_person_day": (
+        "the sums of token_usage per organization, person and day (migration 20261226115432_usage_day), derived: the"
+        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows"
+    ),
+    "token_usage_access_day": (
+        "the sums of token_usage per organization, access kind and day (migration 20261226115432_usage_day), derived as"
+        " token_usage_person_day"
+    ),
+    "subscription_usage_org_day": (
+        "the sums of subscription_usage per subscription, organization and day (migration 20261226115432_usage_day),"
+        " derived as token_usage_person_day"
+    ),
+    "subscription_usage_person_day": (
+        "the sums of subscription_usage per person, subscription, organization and day (migration"
+        " 20261226115432_usage_day), derived as token_usage_person_day"
+    ),
+    "token_usage_late": (
+        "the late rows of token_usage not in its day sums yet (migration 20261226115432_usage_day), derived: a restored"
+        " hub has no summed hour, so it has no late row either"
+    ),
+    "subscription_usage_late": (
+        "the late rows of subscription_usage not in its day sums yet (migration 20261226115432_usage_day), derived as"
+        " token_usage_late"
+    ),
+    "usage_day_fill": (
+        "the hub-wide marks of the hours in the day sums (migration 20261226115432_usage_day): no org's data; the job's"
+        " first pass writes them (no row: no hour is summed), so a restored hub sums again"
+    ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"
@@ -1060,6 +1092,15 @@ EXCLUDED: Mapping[str, str] = {
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
+    ),
+    "operation_count": (
+        "the folded number of operations per workgroup, hour and day, type, state and error code (migration"
+        " 20261226160742_operation_counts), derived from hub.operation: a restore inserts the operations, and the"
+        " triggers count them again"
+    ),
+    "operation_count_delta": (
+        "the operations' changes not folded yet (migration 20261226160742_operation_counts), derived from"
+        " hub.operation: a restore inserts the operations, and the triggers count them again as delta rows"
     ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
