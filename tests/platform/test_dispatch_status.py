@@ -315,10 +315,13 @@ def _check_run_names() -> set[str]:
 
 def _required_contexts() -> set[str]:
     """The required checks: the light jobs of `.github/pr-guard.json`, the contexts of the rulesets of staging and main
-    and the release gate's status."""
+    and the release gate's status. The ruleset of develop is left out: it requires these very statuses, since GitHub
+    counts no check run of a dispatched run (tests/platform/test_develop_merge_gate.py)."""
     guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     required = {name for names in guard["lifecycle"]["required_checks"].values() for name in names}
     for path in sorted((ROOT / "docs" / "platform" / "runbooks" / "ci-rules").glob("*.json")):
+        if path.name == "develop.json":
+            continue
         for rule in json.loads(path.read_text(encoding="utf-8"))["rules"]:
             for check in (rule.get("parameters") or {}).get("required_status_checks") or []:
                 required.add(check["context"])

@@ -10,7 +10,7 @@ on what cannot go out of date, or on rows the hub always holds:
 - the head and the base, no conflict, and that no light check of the head ran (`store.Pull.light_seen`): the reader's
   own rows, as before;
 - the clean Review 1 of exactly the head: the review columns, which the record itself writes; the pull request with the
-  results of a measuring run needs none (`measured`);
+  results of a measuring run needs none (`measured`), and one no task leads waits for none (`unled`);
 - that the pull request is no fork's: GitHub fixes the head repository when a pull request is opened, so kept facts of
   any of its heads answer it, whatever their age. Without any the hub does not know it and starts nothing;
 - that the base requires light checks: kept facts of exactly the head say whether they were missing; facts of an earlier
@@ -54,7 +54,7 @@ from agent_hub.coordinator import light
 from agent_hub.mergepolicy import inputs
 from agent_hub.records.lists import DECIDING
 
-from . import facts, measured, plan, routes
+from . import facts, measured, plan, routes, unled
 from .plan import Assessment, Intent, LightState
 from .store import Pull
 
@@ -129,12 +129,16 @@ def kept(connection: Any, pull: Pull) -> Assessment | None:
         merge_allowed=False,
         holds=("draft_hold:held",) if held else (),
     )
-    return _own(pull, found_now)
+    # the facts say that it is no fork's, also where the view does not know it yet
+    return _own(replace(pull, view=replace(pull.view, fork=False)), found_now)
 
 
 def _own(pull: Pull, found: Assessment) -> Assessment:
-    """The assessment as it is, without the reviews for the results of a measuring run (`measured`)."""
-    return measured.assessed(found) if pull.measured else found
+    """The assessment as it is, without the reviews for the results of a measuring run (`measured`) and without the
+    wait for Review 1 for a pull request no task leads (`unled`)."""
+    if pull.measured:
+        return measured.assessed(found)
+    return unled.assessed(pull.view, found) if pull.unled else found
 
 
 def settled(pull: Pull, found: Assessment) -> Assessment:

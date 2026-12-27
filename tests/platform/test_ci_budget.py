@@ -779,8 +779,11 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("base", "checks"),
     [
-        # develop has no rule file: no ruleset of develop requires a check (the correction of ADR-1921, owner order of
-        # 2026-12-21; tests/platform/test_develop_merge_gate.py keeps it so)
+        # the statuses of the dispatched runs, no job names (tests/platform/test_develop_merge_gate.py)
+        (
+            "develop",
+            ["platform-pr-check / check (workflow_dispatch)", "platform-static / static (workflow_dispatch)"],
+        ),
         ("staging", ["check", "static", "release source branch"]),
         ("main", ["check", "static", "release source branch", "release gate"]),
     ],
