@@ -26,8 +26,8 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   after it holds the record's row (`clear`), so a publication that held the record first is ended with it.
   The creation of a record under an ID that has addresses clears them in its transaction as well
   (`agent_hub.credentials.records`), so a record created under a retired ID never shows the former record's address.
-- **The owner's own address** is part of the record (`hub.credential.address`, `agent_hub.credentials.given`). A write of
-  addresses may bring it too: for a record from before that has none, or one sealed under an older epoch of the
+- **The owner's own address** is part of the record (`hub.credential.address`, `agent_hub.credentials.given`). A write
+  of addresses may bring it too: for a record from before that has none, or one sealed under an older epoch of the
   owner's credential key (`owner_due`).
 - **The platform writes them itself** (`PUT /v1/device/subscriptions/{id}/addresses`, `write_measured`): the device
   that measures the owner's subscriptions opened each record to read its quota and, as an assigned device of an
@@ -133,8 +133,9 @@ CLEAR = (
     " SELECT record_id, org_id, 'login', %(now)s FROM hub.subscription_address_head"
     " WHERE record_id = %(record)s AND reason <> 'login' ORDER BY org_id"
 )
-"""A new account or a removed record (module docstring): a row without address for every organization that holds one, in one statement over the record's rows of `hub.subscription_address_head` (a range of its primary
-key), by organization as `INSERT`, so its trigger locks the rows of the head in the same order as a write.
+"""A new account or a removed record (module docstring): a row without address for every organization that holds one,
+in one statement over the record's rows of `hub.subscription_address_head` (a range of its primary key), by
+organization as `INSERT`, so its trigger locks the rows of the head in the same order as a write.
 A row that is cleared already is left, so a repeated clear appends nothing."""
 
 
@@ -236,7 +237,8 @@ def addresses_of(connection: Connection, records: Sequence[Held], orgs: Sequence
     when it read the row (`version`, for information only: the records of the same answer are read in another statement
     and may be older, so a write names the version in the signed header of the record its writer opened, never this
     one), the owner's own address (`Held.owner`), the current sealed addresses (`sealed`, which the writer opens and
-    compares with the record) and the organizations whose address is due: none stored, or sealed under an older epoch."""
+    compares with the record) and the organizations whose address is due: none stored, or sealed under an older
+    epoch."""
     held = current(connection, (record.id for record in records), orgs)
     epochs = _epochs(connection, orgs)
     found = []
@@ -298,7 +300,13 @@ def held_by(connection: Connection, device: UUID, orgs: Sequence[str]) -> list[s
 
 
 def reached(
-    connection: Connection, owner: UUID, device: UUID, *, org: bool, platform: PlatformState | None, pooled: bool = False
+    connection: Connection,
+    owner: UUID,
+    device: UUID,
+    *,
+    org: bool,
+    platform: PlatformState | None,
+    pooled: bool = False,
 ) -> list[str]:
     """The targets of a device's write for a record of `owner`: those of `reach` the device acts in (`held_by`)."""
     return held_by(connection, device, reach(connection, owner, org=org, pooled=pooled, platform=platform))

@@ -409,7 +409,11 @@ hint. A hub of 52 and one of 48 cut one more token each (`tests/platform/hub/dev
 
 Since `ci.measuring` (ADR-2852) a device with a CI area announces one more, so the largest valid announcement is 58
 tokens and 60 still leaves room for two. A hub of 56, 52 or 48 cuts one more token each, `vnc`, `terminal` and
-`subscriptions`, only of a fully configured central executor, which hosts no such VM."""
+`subscriptions`, only of a fully configured central executor, which hosts no such VM.
+
+Since `subscriptions.addresses` (ADR-1892 section 6e) `agent_runner.sync.ws.FEATURES` holds 42, so the largest valid
+announcement is 59 tokens and 60 still leaves room for one. A hub of 56, 52 or 48 cuts one more token each, again only
+of a fully configured central executor (`tests/platform/hub/device/test_features.py` names them)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

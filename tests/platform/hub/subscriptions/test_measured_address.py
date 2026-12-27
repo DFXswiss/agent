@@ -2,39 +2,54 @@
 measures a subscription's owner stores the address itself - `GET /v1/device/subscription-addresses`, `PUT
 /v1/device/subscriptions/{id}/addresses` (`agent_hub.subscriptions.addresses.measured_addresses`, `write_measured`) - so
 no address waits for a visit of the owner or an admin. Shown here: which device may, which organizations it reaches,
-that a login's clear is due again, and that a client that knows no address never ends the one the provider named."""
+that a cleared address is due again, and that the device stores the owner's own address of a record from before."""
 
 from __future__ import annotations
 
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import addresses
+from agent_hub.subscriptions.jobs import name_unaddressed
+from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.subscriptions.test_org_owned import _created, _first_key, _online
 from tests.platform.hub.subscriptions.test_subscription_address import (
-    _epoch,
     _reasons,
     _record,
     _released,
     _sealed,
     _shared,
     _sig,
-    _write,
     _wrote,
 )
 
 
+@pytest.fixture(autouse=True)
+def _own_addresses_only(hub_config: Any, owner: Any) -> None:
+    """These tests are about the addresses: the database completes none (`subscription_addresses`)."""
+    del hub_config  # it installs them
+    scenes.without_fixtures(owner)
+
+
+def _cleared(studio: Studio, record: str) -> None:
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        addresses.clear(connection, UUID(record), studio.hub.clock())
+
+
 def _measuring(desk: Any) -> tuple[Studio, str]:
-    """An organization's subscription and its one online device, which the hub elects to measure it."""
+    """An organization's subscription no address of the organization is stored of, and its one online device, which the
+    hub elects to measure it."""
     studio = Studio(desk)
     _first_key(studio)
     ours = _created(studio)
+    _cleared(studio, ours)
     _released(studio, ours, studio.org)
     _online(studio, studio.scene.device)
     return studio, ours
@@ -52,9 +67,17 @@ def _entry(studio: Studio, record: str) -> dict[str, Any]:
 
 
 def _stored(
-    studio: Studio, record: str, *items: dict[str, Any], version: int = 1, sig: str = "", by: Actor | None = None
+    studio: Studio,
+    record: str,
+    *items: dict[str, Any],
+    version: int = 1,
+    sig: str = "",
+    by: Actor | None = None,
+    own: dict[str, Any] | None = None,
 ) -> Any:
-    body = {"version": version, "sig": sig or _sig(studio, record), "addresses": list(items)}
+    body: dict[str, Any] = {"version": version, "sig": sig or _sig(studio, record), "addresses": list(items)}
+    if own is not None:
+        body["address"] = own
     client = studio.desk.client(by or studio.scene.device)
     return client.put(f"/v1/device/subscriptions/{record}/addresses", json=body)
 
@@ -62,7 +85,7 @@ def _stored(
 def test_the_measuring_device_stores_the_address_and_every_member_reads_it(desk: Any) -> None:
     studio, ours = _measuring(desk)
     scene = studio.scene
-    assert _shared(scene.reader, ours) == {"sealed": None, "missing": "admins"}
+    assert _shared(scene.reader, ours) is None
     entry = _entry(studio, ours)
     assert (entry["kind"], entry["version"], entry["sealed"], entry["due"]) == (
         "claude_subscription",
@@ -72,17 +95,15 @@ def test_the_measuring_device_stores_the_address_and_every_member_reads_it(desk:
     )
     item = _sealed(studio, ours)
     _wrote(_stored(studio, ours, item))
-    assert _shared(scene.reader, ours) == {"sealed": item, "missing": None}
+    assert _shared(scene.reader, ours) == {"sealed": item}
     entry = _entry(studio, ours)
     assert (entry["sealed"], entry["due"]) == ([item], [])
     # a repeat stores nothing; the row names the device as its writer
     _wrote(_stored(studio, ours, item), written=0, unchanged=1)
-    assert studio.rows("SELECT author_id FROM hub.subscription_address WHERE record_id = %s", ours) == [
-        (UUID(str(scene.device.id)),)
-    ]
-    # a login ends the address: due again at once
-    with studio.hub.pool.connection() as connection, connection.transaction():
-        addresses.clear_for_login(connection, UUID(ours), studio.hub.clock())
+    last = "SELECT author_id FROM hub.subscription_address WHERE record_id = %s ORDER BY id DESC LIMIT 1"
+    assert studio.rows(last, ours) == [(UUID(str(scene.device.id)),)]
+    # a cleared address is due again at once
+    _cleared(studio, ours)
     assert _entry(studio, ours)["due"] == [studio.org]
 
 
@@ -103,25 +124,31 @@ def test_only_the_device_that_measures_the_owner_reads_and_writes(desk: Any) -> 
     elsewhere = _stored(studio, ours, {**item, "org_id": str(uuid7())})
     assert elsewhere.status_code == 400, elsewhere.text
     assert elsewhere.json()["detail"]["pointers"] == ["/addresses/0/org_id"]
-    assert _reasons(studio, ours) == []
+    assert _reasons(studio, ours) == [("written",), ("login",)]
 
 
-def test_an_absent_address_stays_due_for_the_device_and_a_client_never_ends_the_providers(desk: Any) -> None:
+def test_the_measuring_device_stores_the_owners_address_of_a_record_from_before(desk: Any, owner: Any) -> None:
+    # a record stored before the rule carries the mark of the migration instead of its address: due for the device's
+    # next round, named by the hourly job until then, and never without an address again afterwards
     studio, ours = _measuring(desk)
-    scene = studio.scene
-    absent = {"org_id": studio.org, "epoch": _epoch(studio), "sealed": None}
-    _wrote(_stored(studio, ours, absent))
-    assert _shared(scene.reader, ours) == {"sealed": None, "missing": "absent"}
-    # no client has anything to write for this version, the device asks the provider again
-    listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions?records=sealed").json()["addresses"]
-    assert [found["due"] for found in listed if found["id"] == ours] == [[]]
-    assert _entry(studio, ours)["due"] == [studio.org]
-    item = _sealed(studio, ours, "holder@example.com")
-    _wrote(_stored(studio, ours, item))
-    # an older client opened the same version, whose record names no address: the stored one stays
-    _wrote(_write(scene.admin, ours, absent, sig=_sig(studio, ours)), written=0, unchanged=1)
-    assert _shared(scene.reader, ours) == {"sealed": item, "missing": None}
-    assert _reasons(studio, ours) == [("absent",), ("written",)]
+    scenes.legacy(owner, ours)
+    entry = _entry(studio, ours)
+    assert (entry["address"], entry["owner_due"]) == (None, True)
+    assert name_unaddressed(studio.hub.app.state.hub) == 1
+    own = scenes.own_address()
+    item = _sealed(studio, ours)
+    wrong = _stored(studio, ours, item, own={**own, "epoch": 2})
+    assert (wrong.status_code, wrong.json()["detail"]) == (400, {"pointers": ["/address/epoch"]}), wrong.text
+    _wrote(_stored(studio, ours, item, own=own), written=2)
+    _wrote(_stored(studio, ours, own=own), written=0, unchanged=1)
+    entry = _entry(studio, ours)
+    assert (entry["address"], entry["owner_due"]) == (own, False)
+    assert name_unaddressed(studio.hub.app.state.hub) == 0
+    state = "SELECT address_legacy, address_epoch FROM hub.credential WHERE id = %s"
+    assert studio.rows(state, ours) == [(False, 1)]
+    for back in ("address = NULL, address_epoch = NULL", "address = NULL, address_epoch = NULL, address_legacy = true"):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            studio.execute(f"UPDATE hub.credential SET {back} WHERE id = %s", ours)
 
 
 class _Platform:
@@ -136,7 +163,7 @@ class _Platform:
 
 def test_a_pooled_record_reaches_every_organization_the_pool_is_granted_to(desk: Any) -> None:
     # the operator's pool in an organization the operator is no member of: before section 6d nobody could store its
-    # address there (`outside`)
+    # address there
     studio = Studio(desk)
     operator = str(uuid7())
     pooled, private = _record(studio, operator, "user"), _record(studio, operator, "user", "openai_subscription")
@@ -176,8 +203,8 @@ def test_a_pooled_record_reaches_every_organization_the_pool_is_granted_to(desk:
     assert error.value.detail == {"pointers": ["/addresses/0/org_id"]}
     assert write(pooled).written == 1
     with studio.hub.pool.connection() as connection:
-        [shown] = addresses.annotate(connection, [addresses.Wanted(pooled, operator, (studio.org,))])
-    assert shown == {"sealed": item, "missing": None}
+        [shown] = addresses.annotate(connection, [addresses.Wanted(pooled, (studio.org,))])
+    assert shown == {"sealed": item}
     # a device that is no longer assigned in the organization neither reads its address nor writes or ends one there,
     # although it still measures the owner
     with studio.hub.pool.connection() as connection, connection.transaction():

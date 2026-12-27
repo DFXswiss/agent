@@ -610,7 +610,7 @@ def test_an_admins_request_stays_with_a_device_of_the_organizations_key(desk: An
         assert requests_store.active_for_device(connection, UUID(device.id), studio.hub.clock(), root) == []
 
 
-LOGIN_FEATURES = ["github.ways", "subscriptions", "subscriptions.parallel"]
+LOGIN_FEATURES = ["github.ways", "subscriptions", "subscriptions.addresses", "subscriptions.parallel"]
 
 
 def _login_devices(caller: Actor, org: str, purpose: str = "subscription_login") -> Json:

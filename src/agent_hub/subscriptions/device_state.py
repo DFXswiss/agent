@@ -1,11 +1,11 @@
 """The section `subscriptions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-090; ADR-027 section 4
-`<area>/device_state.py:SECTION`): `{api: 10, shared, duplicates, outcomes, addresses}`. `api` tells the runner that this hub
-accepts `quota.subscription_id` and the subscription endpoints of section 6.1 (1), `usage.subscription_id` (2, ADR-103),
-`quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them only to such a
-hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub decides the model access of every session
-(6, ADR-818 section 5: `sessions[].access`, `child_access` of a registration answer; it accepts the outbox items
-`access_observation` and `access_refused` and `child_model` of a registration), and that it accepts the renewal of the
-second agent program's subscription login without a request (7, the owner decision of 2026-12-14: `PUT
+`<area>/device_state.py:SECTION`): `{api: 10, shared, duplicates, outcomes, addresses}`. `api` tells the runner that
+this hub accepts `quota.subscription_id` and the subscription endpoints of section 6.1 (1), `usage.subscription_id`
+(2, ADR-103), `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them
+only to such a hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub decides the model access
+of every session (6, ADR-818 section 5: `sessions[].access`, `child_access` of a registration answer; it accepts the
+outbox items `access_observation` and `access_refused` and `child_model` of a registration), and that it accepts the
+renewal of the second agent program's subscription login without a request (7, the owner decision of 2026-12-14: `PUT
 /v1/device/credentials/{owner}/openai_subscription` with `renewal: true`, `agent_hub.credentials.renewal`), so a runner
 renews such a login only towards such a hub, and that it accepts `quota.family` (8, the readings of that login's quota),
 and that it lists an organization's subscriptions of the second agent program by their ID, takes the renewal of a

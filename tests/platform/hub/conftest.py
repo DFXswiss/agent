@@ -492,8 +492,6 @@ def migrated_db(hub_db: HubDatabase) -> HubDatabase:
     """`hub_db` with every migration applied: a copy of the process's migrated template (applying the migrations
     for each test cost about 0.3 s of every hub test)."""
     copy_template(hub_db, migrated_template(hub_db.admin_params))
-    with hub_db.connect(hub_db.owner_role, autocommit=True) as connection:
-        connection.execute(subscription_addresses.FIXTURES)  # one round trip
     return hub_db
 
 
@@ -645,7 +643,10 @@ def switches() -> Switches | None:
 
 @pytest.fixture
 def hub_config(migrated_db: HubDatabase, switches: Switches | None) -> HubConfig:
-    """The hub configuration for the migrated test database."""
+    """The hub configuration for the migrated test database, which completes the addresses of the subscriptions a test
+    writes itself (`subscription_addresses`)."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as connection:
+        connection.execute(subscription_addresses.FIXTURES)  # one round trip
     config = load_config(hub_environ(migrated_db))
     return config if switches is None else dataclasses.replace(config, features=switches)
 

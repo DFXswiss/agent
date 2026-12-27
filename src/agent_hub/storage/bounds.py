@@ -492,8 +492,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_address": (
             "record",
-            "the sealed addresses of a subscription per organization, appended by a writer only where one is missing"
-            " or another and by a person's login with a new account, append-only (ADR-1892 section 6c)",
+            "the sealed addresses of a subscription per organization, appended with the record's creation and"
+            " login and by a writer where one is due, append-only (ADR-1892 sections 6c and 6e)",
         ),
         "subscription_address_head": (
             "latest",

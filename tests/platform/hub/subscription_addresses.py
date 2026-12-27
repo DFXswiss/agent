@@ -4,8 +4,8 @@ sealed address of its account and names none in an organization that holds no ad
 Hundreds of tests write a subscription as a mere scene, in a statement of their own or through a route. They get the
 addresses every real writer sends from here:
 
-- `FIXTURES`: triggers in the test database (`migrated_db`) that complete a row a test inserts itself - the owner's
-  address of the record, and an address for each organization a use, the ownership or a use figure names.
+- `FIXTURES`: triggers in the test database of a hub (`hub_config`) that complete a row a test inserts itself - the
+  owner's address of the record, and an address for each organization a use, the ownership or a use figure names.
 - `addressed`: the test client completes the body of a subscription write that names none.
 
 A test of the rule itself takes both away: `without_fixtures` and `extensions={"addressed": False}`; its records are
@@ -32,20 +32,22 @@ BEGIN
 END $$;
 CREATE TRIGGER a_fixture_address BEFORE INSERT ON hub.credential
   FOR EACH ROW EXECUTE FUNCTION hub.fixture_address();
-CREATE FUNCTION hub.fixture_shown() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION hub.fixture_shown() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
   IF TG_TABLE_NAME = 'credential' THEN
-    INSERT INTO hub.subscription_address_head (record_id, org_id, history_id, epoch, sealed, reason, written_at)
-      SELECT n.id, n.owner_id, 0, 1, n.address, 'written', n.updated_at FROM new_rows n
-      WHERE n.owner_kind = 'org' AND n.address = repeat('A', 496) ON CONFLICT DO NOTHING;
+    INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)
+      SELECT n.id, n.owner_id, 1, n.address, 'written', n.owner_id, n.updated_at FROM new_rows n
+      WHERE n.owner_kind = 'org' AND n.address = repeat('A', 496);
   ELSIF TG_TABLE_NAME = 'subscription_use' THEN
-    INSERT INTO hub.subscription_address_head (record_id, org_id, history_id, epoch, sealed, reason, written_at)
-      SELECT n.credential_id, o.id, 0, 1, repeat('A', 496), 'written', n.set_at FROM new_rows n
-      JOIN hub.org o ON n.pool OR n.orgs ? o.id::text ON CONFLICT DO NOTHING;
+    INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)
+      SELECT n.credential_id, o.id, 1, repeat('A', 496), 'written', n.owner_id, n.set_at FROM new_rows n
+      JOIN hub.org o ON n.pool OR n.orgs ? o.id::text WHERE NOT EXISTS (SELECT 1 FROM hub.subscription_address_head h
+      WHERE h.record_id = n.credential_id AND h.org_id = o.id);
   ELSE
-    INSERT INTO hub.subscription_address_head (record_id, org_id, history_id, epoch, sealed, reason, written_at)
-      SELECT DISTINCT n.credential_id, n.org_id, 0, 1, repeat('A', 496), 'written', '2026-01-01Z'::timestamptz
-      FROM new_rows n ON CONFLICT DO NOTHING;
+    INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)
+      SELECT DISTINCT n.credential_id, n.org_id, 1, repeat('A', 496), 'written', n.owner_id, '2026-01-01Z'::timestamptz
+      FROM new_rows n WHERE NOT EXISTS (SELECT 1 FROM hub.subscription_address_head h
+      WHERE h.record_id = n.credential_id AND h.org_id = n.org_id);
   END IF;
   RETURN NULL;
 END $$;
@@ -70,6 +72,17 @@ _ITEM = re.compile(rf"/v1/orgs/{_ID}/subscription-transfers/{_ID}/items/{_ID}")
 def without_fixtures(connection: psycopg.Connection[Any]) -> None:
     """Take the triggers away (module docstring); `connection` as the owner or the superuser."""
     connection.execute(REMOVE)
+
+
+def legacy(owner: psycopg.Connection[Any], record: object) -> None:
+    """The record as the migration left the ones of before: marked, without an address; `owner` owns the table."""
+    with owner.transaction():
+        owner.execute("ALTER TABLE hub.credential DISABLE TRIGGER credential_address")
+        owner.execute(
+            "UPDATE hub.credential SET address = NULL, address_epoch = NULL, address_legacy = true WHERE id = %s",
+            (record,),
+        )
+        owner.execute("ALTER TABLE hub.credential ENABLE ALWAYS TRIGGER credential_address")
 
 
 def own_address(epoch: int = 1) -> dict[str, Any]:

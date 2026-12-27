@@ -140,7 +140,9 @@ LOGIN_BODY = {"kind": "openai_subscription"}
 
 
 def program_device(desk: Desk, device: Actor) -> None:
-    """The device's runner announced `login.program`: it runs the second program's login."""
+    """The device's runner announced `login.program`: it runs the second program's login and stores the address of its
+    account with it."""
+    desk.addressing(device)
     desk.world.rows(
         "UPDATE hub.device SET features = array_append(features, 'login.program') WHERE id = %s RETURNING id", device.id
     )

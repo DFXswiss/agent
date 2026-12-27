@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscription is titled with its address, sealed for the organization's members).
 Amended again 2026-12-23 (section 6c): the address travels sealed in the record's addresses instead of an event, which replaces the event, the writers, the checks and the reads of section 6b.
 Amended 2026-12-27 (section 6d): the measuring device stores the address, and a subscription is listed only with the outcome of its measurement; it ends Limit 1 and Limit 2 of section 6c.
+Amended again 2026-12-27 (section 6e): a subscription cannot be stored without its address; it replaces what sections 6c and 6d say of a missing one.
 Amended 2026-12-24 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section 1: the store admits several subscriptions of the second program per organization).
 Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
 The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
@@ -307,6 +308,8 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
 
 ### 6d. Amended 2026-12-27: every subscription shows its address and the outcome of its measurement
 
+Section 6e, decided later the same day, makes the address a part of the record's creation; what this section says of a row without an address no longer holds.
+
 The owner decided on 2026-12-27 that every subscription shows its e-mail address without exception and that no subscription exists without a measurement.
 It holds for both agent programs and for every record of an owner alike, in every answer, in the agent tool and on every page.
 
@@ -325,7 +328,7 @@ It holds for both agent programs and for every record of an owner alike, in ever
   Another organization of the same person or of the pool keeps its addresses to its own devices and clients.
 - A client never ends an address the device stored for the version the client opened; the owner's and the admins' clients read a stored address where their opened record names none.
 - The AI value overview and its settings carry the `address` of each subscription as well: an admin's own list does not hold every record that served the organization.
-- What stays without an address, each with its sentence: a setup token whose provider refuses the profile (`absent`; a login with the account names it), and a row of an organization whose own devices keep the platform out, until a client stores it.
+- Where an organization's own devices keep the platform out, a client stores the address; until then the organization does not see the row (section 6e).
 
 **A subscription is listed only with the outcome of its measurement.**
 
@@ -346,6 +349,44 @@ It holds for both agent programs and for every record of an owner alike, in ever
   It is a field of its own and no level of `subscriptions.api`, because the levels above 6 end while the switch `multi_agent` is off and this holds for both programs.
   A runner that does not know it reports readings only, and its owner's records without one show `no_device`; a hub that does not send it gets neither failures nor addresses.
 - Consequence for a rotation of `OCK`: it names every record of the organization, so a rotation started within the first seconds of a new record is refused with `version_conflict` and is started again.
+
+### 6e. Amended 2026-12-27 (second amendment): no subscription without its address
+
+The owner decided on 2026-12-27 that a subscription without its stored e-mail address is technically impossible, for both agent programs and every way a subscription comes into being.
+This section replaces every sentence of sections 6c and 6d that names a missing address, its reasons or a later step that stores it.
+
+**The address is part of the record.**
+
+- `hub.credential` holds `address` and `address_epoch` beside the sealed record: the address sealed under the owner's credential key (`CK` of a person, `OCK` of an organization), the key the writer seals the record itself with.
+  So every writer that can create a record can seal its address, and no key is given to anyone new.
+  The key is derived for this one use and the additional data binds owner, epoch and record (04-crypto.md section 4.4d); the hub stores a text of a fixed length and learns nothing.
+- A CHECK constraint refuses a record of either subscription kind without it, whichever code writes it.
+  Only records from before the migration are marked `address_legacy`; a trigger refuses the mark on every other record except to the table's owner, who restores a backup, and a stored address ends it for good.
+- A write that creates a record, stores a login or moves a record to another owner names `address`; without it the hub answers `400 request_invalid` with the pointer `/address` and the reason `address_required`, and stores nothing.
+  Renewals and re-seals are the same account and keep the stored one.
+- The clients ask for the account's address before they create a record, and a device refuses a login whose account names none.
+  The hub cannot read whether the sealed text is the account's address; the writers, which open it, check that.
+
+**The members read it from the same step.**
+
+- The same request carries `addresses`, one per organization, sealed under its member-readable scope key as in section 6c, and the hub stores them in the transaction of the record.
+  They are required for the owning organization and for every organization the write newly releases the record to.
+- An organization sees a record of another owner only from the moment its address is stored for that organization.
+  This holds for the lists, the counts, the usage and the served subscriptions of a session alike, so no reader ever meets a row without its address.
+- A login with a new account replaces the addresses in its own transaction; in an organization the device holds no key of, the row is out of sight until an address is stored there.
+- The answers name `address` as the sealed address alone: the field `missing`, its reasons, their texts and every label in place of an address are gone.
+
+**Records from before.**
+
+- Every record from before starts with the mark, also one whose addresses are stored for organizations, because only a holder of the owner's key can seal `address`; the measuring device does so for every marked record in its first round.
+  Where the record names no address the device asks the provider with the record's own login.
+- A marked record the provider names no address for needs a new login: it asks its owner to act like every other login that ended (`need`, cause `address_unknown`), and the job `subscriptions.addresses` logs its ID and the count of all of them, never an address.
+
+**Rejected.**
+
+- A check in the routes alone: a later writer could forget it.
+- An address the hub can read: it would end KM-36, by which the hub never sees the address.
+- A login that is stored first and gets its address by the measuring device: that is the gap this section removes.
 
 ### 7. Performance
 
@@ -410,41 +451,3 @@ Found on 2026-12-23 (#2192, Review 2), open:
   Until the owner decides, the safe order is: an admin who stays runs `agent-platform subscriptions org-rotate --org <org>` before the admin who made the current epoch is removed or demoted, so that the new epoch is made and wrapped by an admin who stays (a rotation by the admin who leaves would sign the new epoch with that admin's key again).
   The symptom of the wrong order is `org_key_missing` for every remaining admin; the tool's hint for it (`errors.NEXT_FOR_REASON`) and the web's text `credentials.orgkas.key-missing` name this case.
 - Options for the decision: a rule for `cred` wraps like `epoch_holders` (accept the wrap of a former admin for an epoch it was a reader of, bounded like the rule of a former reader in ADR-418), or a recovery path that deletes the unreadable records and starts a new epoch; both change the key model (KM-35, the shared vectors) and are left to a change of their own.
-
-### 6e. Amended 2026-12-27 (second amendment): no subscription without its address
-
-The owner decided on 2026-12-27 that a subscription without its stored e-mail address is technically impossible, for both agent programs and every way a subscription comes into being.
-This section replaces every sentence of sections 6c and 6d that names a missing address, its reasons or a later step that stores it.
-
-**The address is part of the record.**
-
-- `hub.credential` holds `address` and `address_epoch` beside the sealed record: the address sealed under the owner's credential key (`CK` of a person, `OCK` of an organization), the key the writer seals the record itself with.
-  So every writer that can create a record can seal its address, and no key is given to anyone new.
-  The key is derived for this one use and the additional data binds owner, epoch and record (04-crypto.md section 4.4d); the hub stores a text of a fixed length and learns nothing.
-- A CHECK constraint refuses a record of either subscription kind without it, whichever code writes it.
-  Only records from before the migration are marked `address_legacy`; a trigger refuses the mark on every other record, and a stored address ends it for good.
-- A write that creates a record, stores a login or moves a record to another owner names `address`; without it the hub answers `400 request_invalid` with the pointer `/address` and the reason `address_required`, and stores nothing.
-  Renewals and re-seals are the same account and keep the stored one.
-- The clients ask for the account's address before they create a record, and a device refuses a login whose account names none.
-  The hub cannot read whether the sealed text is the account's address; the writers, which open it, check that.
-
-**The members read it from the same step.**
-
-- The same request carries `addresses`, one per organization, sealed under its member-readable scope key as in section 6c, and the hub stores them in the transaction of the record.
-  They are required for the owning organization and for every organization the write newly releases the record to.
-- An organization sees a record of another owner only from the moment its address is stored for that organization.
-  This holds for the lists, the counts, the usage and the served subscriptions of a session alike, so no reader ever meets a row without its address.
-- A login with a new account replaces the addresses in its own transaction; in an organization the device holds no key of, the row is out of sight until an address is stored there.
-- The answers name `address` as the sealed address alone: the field `missing`, its reasons, their texts and every label in place of an address are gone.
-
-**Records from before.**
-
-- Every record from before starts with the mark, also one whose addresses are stored for organizations, because only a holder of the owner's key can seal `address`; the measuring device does so for every marked record in its first round.
-  Where the record names no address the device asks the provider with the record's own login.
-- A marked record the provider names no address for needs a new login: it asks its owner to act like every other login that ended (`need`, cause `address_unknown`), and the job `subscriptions.outcomes` logs its ID.
-
-**Rejected.**
-
-- A check in the routes alone: a later writer could forget it.
-- An address the hub can read: it would end KM-36, by which the hub never sees the address.
-- A login that is stored first and gets its address by the measuring device: that is the gap this section removes.

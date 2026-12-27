@@ -9,6 +9,7 @@ import re
 import secrets
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -35,6 +36,7 @@ from agent_hub.log.entries import entry_hash
 from agent_hub.push import store as push_store
 from agent_hub.push.webpush import Subscription
 from agent_hub.storage.history import ARCHIVES_RESTORED_BY
+from tests.platform.hub import subscription_addresses
 from tests.platform.hub.backup.support import (
     Estate,
     Json,
@@ -477,6 +479,23 @@ def test_the_newest_export_wins_for_a_changed_row(estate: Estate, target: HubDat
     with target.admin() as admin:
         cursor = admin.execute("SELECT received_through = '2026-11-22T00:00:00Z' FROM hub.metric_rollup_cursor")
         assert cursor.fetchall() == [(True,)]
+
+
+def test_a_restore_brings_a_subscription_back_with_its_address_or_its_mark(
+    estate: Estate, owner: Any, target: HubDatabase
+) -> None:
+    """ADR-1892 section 6e: a record keeps its sealed address, and one stored before the rule keeps the mark it has
+    instead, which the hub's own role never sets."""
+    kept = "SELECT id::text, address, address_epoch, address_legacy FROM hub.credential WHERE kind = %s ORDER BY 1"
+    before = owner.execute(kept, ("claude_subscription",)).fetchall()
+    assert before != []
+    assert all((epoch, marked) == (1, False) for _record, _address, epoch, marked in before)
+    subscription_addresses.legacy(owner, before[0][0])
+    marked = owner.execute(kept, ("claude_subscription",)).fetchall()
+    assert marked[0] == (before[0][0], None, None, True)
+    assert run(target, [estate.export(), estate.export(estate.other_org)]).startswith("restored ")
+    with target.admin() as admin:
+        assert admin.execute(kept, ("claude_subscription",)).fetchall() == marked
 
 
 RECORD = UUID("01930028-0000-7000-8000-0000000007e1")

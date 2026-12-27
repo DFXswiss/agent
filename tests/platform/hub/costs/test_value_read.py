@@ -27,6 +27,7 @@ from tests.platform.hub.costs.support import OPUS, SONNET, Costs
 from tests.platform.hub.costs.value_support import Value, even, month_cost
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.seeding import seeding
+from tests.platform.hub.subscription_addresses import SEALED
 
 H = timedelta(hours=1)
 
@@ -221,16 +222,18 @@ def test_the_admin_tells_the_subscriptions_apart(ai: Value) -> None:
     body = ai.read(period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
     rows = {row["subscription_id"]: (row["owner_id"], row["pool"], row["counted_by"]) for row in body["subscriptions"]}
     assert rows == {own: (ai.scene.writer.id, False, "use"), pooled: (None, False, "served")}
-    told = {row["subscription_id"]: row["address"] for row in body["subscriptions"]}
-    assert told == {
-        own: {"sealed": None, "missing": "owner"},
-        pooled: {"sealed": None, "missing": "outside"},  # its owner is no member of the organization
-    }
+    told = {row["subscription_id"]: row["address"]["sealed"]["sealed"] for row in body["subscriptions"]}
+    assert told == {own: SEALED, pooled: SEALED}  # also the one whose owner is no member of the organization
     sealed = ai.address(pooled)
     page = ai.read(part="subscriptions", period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
     told = {row["subscription_id"]: row["address"] for row in page["subscriptions"]}
-    assert told[pooled] == {"sealed": {"org_id": ai.org, "epoch": 1, "sealed": sealed}, "missing": None}
+    assert told[pooled] == {"sealed": {"org_id": ai.org, "epoch": 1, "sealed": sealed}}
     assert "view_only_not_counted" in body["assumptions"]
+    # a record without an address in the organization is no row; its use and its price stay in the sums
+    ai.hidden(pooled)
+    left = ai.read(period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
+    assert [row["subscription_id"] for row in left["subscriptions"]] == [own]
+    assert left["subscription"] == body["subscription"]
 
 
 def _counted(ai: Value, params: dict[str, str]) -> dict[str, tuple[str, str | None, bool]]:

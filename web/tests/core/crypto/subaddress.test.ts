@@ -18,6 +18,14 @@ const VECTOR =
   'IGxhM0o8yvUKf8csbnIhD9hKTY79bMWJt6zh4B7gwvOthn8VL7857MXY3uQ7kdJC3C7vgOrFfUUKy4vLmRK94KQzXSiSvQoLJFp-' +
   'Rd1TBsGl_8o6FHjmDzgxctwaT-yXy0JJrlJ4zjB-6Rolu5Vd5yNz2vgvGlJDmgbgU4ntu17nyJCH-VjMGHvYfWr_rGQTbbU53OrB' +
   'Pfy9RbrEavn6p9LmkzH1ho2GEWYqApB0MVw5XXK24ZVEVcntRIJxERhjmFCIg8DQ0WUnAazdXvmuEBw5khddn12Fx-oEklUO';
+const OWNER = '01930002-0000-7000-8000-000000000005';
+const OWNER_BINDING = { ownerId: OWNER, epoch: 2, recordId: RECORD };
+const OWNER_VECTOR =
+  'AAAAAAAAAAAAAAAARafhoNfrFV7RrIJcj-GVeYkNCQ4RNkBnXD5iZ0_MR3Ek4K41X387dLRVcIdnk2gT8BwWleRRsx6R6rj0O6vt' +
+  'puwDOiSzomKdg147SzAWbvZvSbq5ue71M-v8vAk4petNvc3t0I0Yn36sKesGbQMLT_s9mrJ92rGqEhaAlgQxi1KsvJLUQKC36GBz' +
+  'Mucgg3kTYoJPNifI7rL4vWO-5C1BTUTDM4FyLhhp6RK6OlgHfX8xo1xXTkFtZVl_qL1U0ydFoUcVSxOEUbznD_9KabvmI1MUdQBQ' +
+  'tT6C5wyv5Gl6kOitn6Is1uREnxt8ihXxdbBUGmH9-HB5eG7UpvjWjd8VnapPCLt2zNws9KZvN_OrQS-zAJfwBw2-oGvmJucHCwwY' +
+  'v_sE8MUY31kSGVGYnRLjt8aXjujaUuCfmJ_8BuhSJPRdbAyv7KqgRhJzxRsFYBlOXJpvFqI3xXty9_H6-JDHS8QJv87OzTbt';
 
 const key = () => Secret.of(Uint8Array.from({ length: 32 }, (_, index) => index));
 const other = () => Secret.of(Uint8Array.from({ length: 32 }, (_, index) => index + 1));
@@ -27,6 +35,17 @@ describe('subscription address', () => {
     expect(VECTOR.length).toBe(sa.SEALED_CHARS);
     expect(await sa.openAddress(key(), BINDING, VECTOR)).toBe('team@example.com');
     expect(await sa.sealAddress(key(), BINDING, 'team@example.com', new Uint8Array(12))).toBe(VECTOR);
+  });
+
+  it("opens and seals the owner's address of a record, for nobody else", async () => {
+    expect(await sa.openOwnerAddress(key(), OWNER_BINDING, OWNER_VECTOR)).toBe('team@example.com');
+    expect(await sa.sealOwnerAddress(key(), OWNER_BINDING, 'team@example.com', new Uint8Array(12))).toBe(OWNER_VECTOR);
+    for (const wrong of [{ ownerId: RECORD }, { epoch: 3 }, { recordId: OWNER }]) {
+      const binding = { ...OWNER_BINDING, ...wrong };
+      expect(await codeOf(() => sa.openOwnerAddress(key(), binding, OWNER_VECTOR))).toBe('decrypt_failed');
+    }
+    const members = { orgId: OWNER, epoch: 2, recordId: RECORD };
+    expect(await codeOf(() => sa.openAddress(key(), members, OWNER_VECTOR))).toBe('decrypt_failed');
   });
 
   it('gives every address one length', async () => {

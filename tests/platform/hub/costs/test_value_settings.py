@@ -24,6 +24,7 @@ from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.costs.support import Costs
 from tests.platform.hub.costs.value_support import Value
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.subscription_addresses import SEALED
 
 H = timedelta(hours=1)
 
@@ -83,7 +84,7 @@ def test_the_settings_keep_their_history(ai: Value, records: tuple[str, str, str
             "set_at": format_time(now),
             "set_by": ai.scene.admin.id,
             "owner_id": ai.scene.writer.id,
-            "address": {"sealed": {"org_id": ai.org, "epoch": 1, "sealed": sealed}, "missing": None},
+            "address": {"sealed": {"org_id": ai.org, "epoch": 1, "sealed": sealed}},
         }
     ]
     assert _audit(ai) == [{"prices": 1, "assignments": 1, "tiers": "max_20x"}]
@@ -235,12 +236,11 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
     owners = {row["subscription_id"]: (row["tier"], row["owner_id"]) for row in body["assignments"]}
     assert owners == {named: ("pro", ai.scene.writer.id), serving: ("max_5x", None)}
     assert [row["subscription_id"] for row in body["assignments"]] == sorted(owners)
-    # nobody stored an address yet: each row says why there is none, also the one whose owner is no member (any more)
-    told = {row["subscription_id"]: row["address"] for row in body["assignments"]}
-    assert told == {
-        named: {"sealed": None, "missing": "owner"},
-        serving: {"sealed": None, "missing": "outside"},
-    }
+    # each row names its address, also the one whose owner is no member (any more); without one there is no row
+    told = {row["subscription_id"]: row["address"]["sealed"]["sealed"] for row in body["assignments"]}
+    assert told == {named: SEALED, serving: SEALED}
+    ai.hidden(serving)
+    assert [row["subscription_id"] for row in ai.stored().json()["assignments"]] == [named]
     assert written["assignments"][0]["owner_id"] is not None
     # a read (03-api.md section 1): a member who is no admin is refused, anyone else learns nothing of the organization
     response = ai.stored(ai.scene.writer, contract=False)

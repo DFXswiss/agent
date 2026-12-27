@@ -14,11 +14,13 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
+from uuid import UUID
 
 import httpx
 
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.subaddress import SEALED_BYTES
+from agent_hub.subscriptions import addresses
 from tests.platform.hub.costs.support import Costs
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.subscriptions import outcome_support
@@ -101,6 +103,11 @@ class Value:
             self.costs.now(),
         )
         return sealed
+
+    def hidden(self, record: str) -> None:
+        """The record's address in every organization ended."""
+        with self.costs.hub.pool.connection() as connection, connection.transaction():
+            addresses.clear(connection, UUID(record), self.costs.now())
 
     def use(self, record: str, *orgs: str, pool: bool = False) -> None:
         """The record's use mirror names `orgs` (and the operator's pool with `pool`)."""
