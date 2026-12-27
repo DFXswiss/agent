@@ -199,22 +199,23 @@ reviews (ADR-1191)."""
 _LEADS = (
     "SELECT h.repo_id, h.number, p.created_at, l.id IS NOT NULL, l.state, l.kept ->> 'head', l.kept ->> 'step',"
     " l.kept ->> 'wait_reason', l.kept -> 'order' ->> 'kind', l.kept -> 'order' ->> 'at',"
-    " l.kept -> 'order' ->> 'delivered_at'"
+    " l.kept -> 'order' ->> 'delivered_at', l.task_state"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::integer[]) AS h(repo_id, number)"
     " JOIN hub.core_pull p ON p.repo_id = h.repo_id AND p.number = h.number"
-    " LEFT JOIN LATERAL (SELECT t.id, m.state, CASE WHEN m.driver_state ->> 'repo' = r.full_name"
+    " LEFT JOIN LATERAL (SELECT t.id, t.state AS task_state, m.state, CASE WHEN m.driver_state ->> 'repo' = r.full_name"
     " AND m.driver_state ->> 'number' = ct.number::text THEN m.driver_state"
     f" ELSE m.driver_state -> '{coordinator.OTHERS}' -> (r.full_name || '#' || ct.number) END AS kept"
     " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id JOIN hub.task t ON t.id = ct.task_id"
-    f" LEFT JOIN hub.task_mode m ON m.task_id = t.id AND m.mode = '{coordinator.MODE}'"
+    f" LEFT JOIN hub.task_mode m ON m.task_id = t.id AND m.mode = '{coordinator.MODE}'{coordinator.UNHANDED}"
     " WHERE ct.repo_id = h.repo_id AND ct.number = h.number AND t.state <> 'closed' AND "
     + coordinator._TASK_LINK
     + " ORDER BY coalesce(m.state = 'on', false) DESC, coalesce(t.id = p.responsible_task, false) DESC, t.id DESC"
     " LIMIT 1) l ON true"
 )
 """When each of the pull requests was opened and whether an open task leads it, by the links and in the order the
-coordinator picks it (`coordinator.store._TASK_LINK`, `SOLE`), with that task's mode and the state it keeps of the pull
-request (`coordinator.store.key_of`)."""
+coordinator picks it (`coordinator.store._TASK_LINK`, `SOLE`), with that task's own state, its mode and the state it
+keeps of the pull request (`coordinator.store.key_of`). A task that handed the pull request back runs it itself and
+counts as one without the mode (`UNHANDED`), behind any task that drives it."""
 _LEFT = (
     "SELECT l.org_id, l.repo_id, l.number, r.full_name, l.head_sha, l.workflows, m.id, m.owner,"
     " l.state, l.description, l.target_url, l.run_id, l.tries, l.next_at"
@@ -344,6 +345,8 @@ class Lead:
     job: str | None = None
     ordered_at: datetime | None = None
     delivered_at: datetime | None = None
+    busy: bool = False
+    """A session of the task works now (`hub.task.state`)."""
 
 
 @dataclass(frozen=True)
@@ -460,9 +463,11 @@ def waiting(head: Head, now: datetime, page: str) -> Entry | None:
 
 def _silent(head: Head) -> str:
     """The true words of a head that should have no entry but has one, which GitHub cannot delete."""
+    if head.person:
+        return PERSON  # also while its task works: the entry never changes with each turn
     if head.review1 == "defects":
         return "not started: Review 1 found a merge blocker"
-    return "not started: " + ("conflict with the base branch" if head.conflict else "Review 1 is not ordered yet")
+    return "not started: " + ("conflict with the base branch" if head.conflict else "no clean Review 1 yet")
 
 
 def _reviewing(head: Head, lead: Lead) -> str | None:
@@ -478,8 +483,13 @@ def _reviewing(head: Head, lead: Lead) -> str | None:
 
 
 def _works(head: Head, lead: Lead) -> bool:
-    """The task works on the head, or the hub judges a new head only with its next pass."""
-    return lead.head not in (None, head.sha) or lead.wait in WORKING or lead.step in WORK_STEPS
+    """The task works on the head, or the hub judges a new head only with its next pass. The coordinator names the wait
+    for a person also while a session works and keeps the step of the last job, so there the session decides."""
+    if lead.head not in (None, head.sha):
+        return True
+    if lead.wait in ASKS:
+        return lead.busy
+    return lead.wait in WORKING or lead.step in WORK_STEPS
 
 
 def _awaited(head: Head, now: datetime) -> str | None:
@@ -603,13 +613,8 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
         start=None if row[17] is None else Start(row[17], row[18], tuple(row[19] or ())),
         other_start=None if other is None or other.ran_nothing(len(workflows)) else other.ran_at,
         other_ran=frozenset(str(path).rsplit("/", 1)[-1] for path in row[27] or ()),
-        person=any(_names_person(str(label)) for label in row[8] or ()),
+        person=holds.waits_for(row[8] or ()),
     )
-
-
-def _names_person(label: str) -> bool:
-    """The label is `waits-for:<login>`, as `automerge.holds.FACTS` reads it."""
-    return label.lower().startswith(holds.LABEL) and label[len(holds.LABEL) :].strip() != ""
 
 
 def _left(row: Sequence[Any]) -> Head | None:
@@ -671,6 +676,7 @@ def _led(connection: Any, heads: Sequence[Head]) -> list[Head]:
             job=row[8],
             ordered_at=None if row[9] is None else parse_time(row[9]),
             delivered_at=None if row[10] is None else parse_time(row[10]),
+            busy=row[11] == "working",
         )
     return [replace(head, lead=found.get((head.repo_id, head.number))) for head in heads]
 
