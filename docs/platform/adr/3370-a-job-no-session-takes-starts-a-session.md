@@ -29,6 +29,8 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    A hub that was down tells it once, not once for each interval it missed.
 2. **A resting session is replaced.**
    A main session that is `idle` or `suspended` and has not taken its job one hour (`TAKE_WAIT`) after the order, or after it came to rest if that is later, ends as `stopped` with the reason `stalled`.
+   It came to rest when its newest turn ended; a resume that fails does not restart the hour.
+   A session the hub itself started for the job rests as long as point 6 says when that is longer: up to two hours.
    In the same transaction the hub starts the task's next main session, on another device where one can take it, else on the same one.
    Another device is one the failover may move the session to: from an organization's own device never a DFX device ([ADR-087](087-device-failure.md) section 3).
    One hour is the bound of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) for the next prompt to a session that did not react (`REPEAT_AFTER`).
@@ -38,6 +40,9 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
      Each of them ends by an event of its own.
    - Its device is below the minimum runner version for less than two hours (`outdated.GRACE`, [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md) section 3).
      The hub lists such a device no job until its runner is updated, and then the session takes the job in place.
+   - Its device went offline or connected less than 15 minutes ago (`DELIVERY_BOUND`).
+     A runner that restarts, also for its update, fetches the job by itself soon after it connected.
+     A connection that keeps breaking holds the session at most two hours and 15 minutes longer.
    - No device can take a new session.
      The placement is decided before anything ends, and the next pass decides anew.
 4. **Never two sessions.**

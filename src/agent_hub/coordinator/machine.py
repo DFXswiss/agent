@@ -382,7 +382,8 @@ REST_DOUBLINGS = 3
 """How often the idle bound of such a job doubles (`_idle`): 15, 30, 60 and then every 120 minutes (`FIX_WAIT`)."""
 TAKE_WAIT = 4 * DELIVERY_BOUND
 """How long a session may rest beside its undelivered job before the hub replaces it (`untaken.replaced`): one hour, the
-time ADR-1517 leaves between two orders of a head, by which the device was told of the job three times."""
+time ADR-1517 leaves between two orders of a head, by which the device was told of the job three times. A session the
+hub started for the job rests at least as long as `start_wait` says, up to two hours."""
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
 it give the job `fix_checks`."""

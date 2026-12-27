@@ -18,6 +18,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.failover import outdated
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.coordinator.test_coordinator import (
@@ -146,10 +147,9 @@ def test_a_session_on_an_own_device_never_moves_to_a_dfx_device(ops: Ops, online
         "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", str(ops.scene.other_device.id)
     )
     later = now + HOUR
-    _online(ops, later)
-    if online:
-        ops.desk.measure(ops.device, 60, 60, at=later)
-    else:
+    ops.desk.online(ops.device, seen=later, load=(60, 60))
+    ops.desk.online(ops.scene.other_device, seen=later)
+    if not online:
         ops.desk.offline(ops.device)
     _sweep(ops, later)
     sessions = _main_sessions(ops, task)
@@ -177,6 +177,61 @@ def test_a_session_on_a_device_being_updated_stays_for_the_grace(ops: Ops) -> No
     old, new = _main_sessions(ops, task)
     assert (old[:2], new[1]) == ((session, "stopped"), "requested")
     assert _device(ops, new[0]) == str(ops.scene.other_device.id)
+
+
+def _connected(ops: Ops, at: datetime) -> None:
+    """The device of the session connected at `at`."""
+    _online(ops, at)
+    ops.desk.execute("UPDATE hub.device_presence SET connected_at = %s WHERE device_id = %s", at, str(ops.device.id))
+
+
+def test_a_session_whose_runner_was_just_updated_takes_the_job_in_place(ops: Ops) -> None:
+    """The runner is updated 70 minutes after the order: neither its restart nor the first minutes of its new connection
+    replace the session, which only then can take the job. When it still does not, it is replaced."""
+    task, session, now = _ordered(ops)
+    device = str(ops.device.id)
+    [(version,)] = ops.desk.rows("SELECT runner_version FROM hub.device WHERE id = %s", device)
+    ops.desk.execute("UPDATE hub.device SET runner_version = NULL, runner_below_since = %s WHERE id = %s", now, device)
+    restart = now + timedelta(minutes=70)
+    _online(ops, restart)
+    ops.desk.execute("UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s", restart, device)
+    _sweep(ops, restart + timedelta(minutes=1))
+    assert _main_sessions(ops, task) == [(session, "idle", None)]
+    ops.desk.execute(
+        "UPDATE hub.device SET runner_version = %s, runner_below_since = NULL WHERE id = %s", version, device
+    )
+    connected = restart + timedelta(minutes=2)
+    _connected(ops, connected)
+    _sweep(ops, connected + timedelta(seconds=30))
+    assert _main_sessions(ops, task) == [(session, "idle", None)]
+    later = connected + timedelta(minutes=16)
+    _online(ops, later)
+    _sweep(ops, later)
+    assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+
+
+def test_a_device_whose_connection_keeps_breaking_holds_no_job_for_good(ops: Ops) -> None:
+    task, session, now = _ordered(ops)
+    last = now + machine.TAKE_WAIT + outdated.GRACE + DELIVERY_BOUND
+    for at in (now + HOUR, now + HOUR * 2, last):
+        _connected(ops, at)
+        _sweep(ops, at)
+        assert _main_sessions(ops, task) == [(session, "idle", None)]
+    after = last + timedelta(minutes=1)
+    _connected(ops, after)
+    _sweep(ops, after)
+    assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+
+
+def test_a_resume_that_fails_does_not_restart_the_hour(ops: Ops) -> None:
+    task, session, now = _ordered(ops)
+    for minute in (20, 50):
+        _ended(ops, session, "resuming", now + timedelta(minutes=minute))
+        _ended(ops, session, "suspended", now + timedelta(minutes=minute, seconds=5))
+    later = now + HOUR
+    _online(ops, later)
+    _sweep(ops, later)
+    assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
 
 
 def test_the_new_session_takes_the_job(ops: Ops) -> None:
