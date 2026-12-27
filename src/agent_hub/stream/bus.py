@@ -16,8 +16,9 @@ Every hub process runs one `Bus` with one dedicated autocommit connection that l
 
 Messages carry identifiers, metadata and items that are signed or encrypted end to end; never plaintext content.
 Sending is asynchronous: `send` and `send_events` queue the text, a sender thread issues `pg_notify` in order over the
-hub's pool. Its transactions write nothing, so their commits wait for no disk; and since no transaction that stores an
-event notifies in a hub process, none of these holds the server's one lock of notifying commits while its own commit
+hub's pool. Its transactions store nothing and a notification does not survive a crash of the database anyway, so their
+commits do not wait for the disk (`synchronous_commit` off for each alone, `NOTIFY_ALL`); and since no transaction that
+stores an event notifies in a hub process, none holds the server's one lock of notifying commits while its own commit
 goes to the disk (ADR-1191, #3300).
 When the listening connection breaks, the bus reconnects (backoff 0.2 s doubling to 5 s) and reports the gap
 (`on_gap`): notifications sent meanwhile are lost, so the process resyncs every local receiver.
@@ -53,7 +54,9 @@ READY_TIMEOUT_SECONDS = 30.0
 WAKE = ""  # the empty message: wakes listeners (stop), ignored by every process
 _AUDIENCE_KINDS = frozenset({"org", "user", "device", "all"})
 NOTIFY_ALL = (
-    "SELECT pg_notify(m.channel, m.text) FROM (SELECT channel, text FROM unnest(%b::text[], %b::text[])"
+    "SELECT pg_notify(m.channel, m.text)"
+    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s,"
+    " (SELECT channel, text FROM unnest(%b::text[], %b::text[])"
     " WITH ORDINALITY AS q(channel, text, n) ORDER BY n) AS m"
 )
 """The messages of one batch of the sender (at most 100), each with its channel, in one statement, in their order: one
