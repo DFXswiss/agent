@@ -6,7 +6,7 @@ registered identity of the creator, L3) and the platform log against the configu
 is cached per process, one per org at its head (`OrgLogs`): the hash chain fixes every entry up to the head, so a cached
 log can never disagree with the stored one (also not for an append that was rolled back). Certifications in the
 platform log never disappear, so a cached membership log stays valid while the platform log grows. The hub verifies the
-stored membership logs once before it serves, the longest first and within a limit of time (`warm_org_logs`).
+stored membership logs once before it serves, the longest first and within limits of time and memory (`warm_org_logs`).
 
 The verified platform state is cached per process at the newest heads (`PlatformStates`). A request whose stored head
 is further on verifies only the entries after the newest kept state before it, each on top of that state with every
@@ -29,13 +29,14 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import sys
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Hashable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -46,7 +47,8 @@ from agent_hub.crypto.errors import CryptoError, fail
 from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.log.platform import PlatformState, apply_platform
-from agent_hub.log.verify import VerifiedLog, verify_log
+from agent_hub.log.state import OrgState
+from agent_hub.log.verify import VerifiedLog, apply, verify_log
 
 Connection = psycopg.Connection[Any]
 Pool = ConnectionPool[Connection]
@@ -56,15 +58,23 @@ PLATFORM_KEPT = 4
 """Verified platform states kept per process: the newest heads, so that a request that read the head before an append
 committed still finds its own head."""
 WARM_SECONDS = 5.0
-"""How long the verification of the membership logs may hold the start of the hub up (`warm_org_logs`), checked between
-two logs."""
+"""How long the verification of the membership logs may hold the start of the hub up (`warm_org_logs`), checked before
+every log and after every entry."""
 WARM_ORGS = 5000
 """The organizations whose logs it verifies at most."""
-WARM_WEIGHT = 10_000_000
-"""The sum of the squared lengths of the logs it verifies at most, so that a start never fills the memory: a verified
-log keeps the state after each entry, and each of those names every key epoch before it. Of key rotations alone, the
-worst case, a log of 1,000 entries held 20 MiB and one of 5,000 held 452 MiB, so this is about 200 MiB, or one log of
-3,162 entries (measured 2026-12-27, #3155)."""
+WARM_BYTES = 200 * 2**20
+"""The memory of the logs it verifies at most, so that a start never fills it: a verified log keeps the state after each
+entry, and each state its own copy of every mapping the entry changed. How large those are depends on the members, the
+workgroups and the key epochs, not on the number of entries alone, so it is counted entry by entry (`_grown`)."""
+WARM_PER_TEXT = 5
+"""The memory of a decoded entry per byte of its text, rounded up."""
+WARM_PER_STATE = 1000
+"""The bytes of one state without its mappings, rounded up."""
+WARM_FETCH = 100
+"""The entries it reads at a time, so that the text of a long log is never in the memory as a whole."""
+WARM_LIMITS: LiteralString = "SET LOCAL lock_timeout = '10ms'; SET LOCAL statement_timeout = '90ms'"
+"""The longest one of its statements waits for a lock and runs (as `agent_hub.device.rehearsal`), so that the database
+never holds the start of the hub up beyond `WARM_SECONDS`; both end with the transaction."""
 monotonic = time.monotonic
 """The clock of its limit (the tests set their own)."""
 
@@ -340,26 +350,25 @@ def warm_org_logs(pool: Pool, root_key: bytes, *, limit: float = WARM_SECONDS) -
     """Verify the stored membership logs once before the hub serves, the longest first, so that no first request after a
     start verifies a whole one (ADR-1191; after `warm_platform_state` in the lifespan of `agent_hub.app`).
 
-    Every log is read in a transaction of its own, none starts after `limit` seconds, and one that would take the
-    memory of this step over its bound (`WARM_WEIGHT`) is left out: the first request that needs such a log verifies
-    it, as before this step existed. A log that does not verify or cannot be decoded is left to the requests too, and
-    holds no other log back. Any other error never stops the start: it is logged."""
+    Every log is read in a transaction of its own. The step ends after `limit` seconds, also within a log, and a log
+    that takes its memory over the bound (`WARM_BYTES`) is given up and let go: the first request that needs a log left
+    out verifies it, as before this step existed. A log that does not verify, cannot be decoded or cannot be read in
+    time (`WARM_LIMITS`) is left to the requests too, and holds no other log back. Any other error never stops the
+    start: it is logged."""
     end = monotonic() + limit
     try:
         with pool.connection() as connection:
             with connection.transaction():
+                connection.execute(WARM_LIMITS)
                 platform = platform_state(connection, root_key)
                 orgs = [_org(record) for record in connection.execute(_LONGEST_FIRST, (WARM_ORGS,))]
-            done = weight = 0
+            done = used = 0
             for org in orgs:
                 if monotonic() >= end:
                     break
-                own = (org.head_seq + 1) ** 2
-                if weight + own > WARM_WEIGHT:
-                    continue
-                weight += own
-                with contextlib.suppress(StoredLogInvalid, ValueError, RecursionError), connection.transaction():
-                    verified_log(connection, org, platform)
+                with contextlib.suppress(*_LEFT_TO_REQUESTS), connection.transaction():
+                    connection.execute(WARM_LIMITS)
+                    used += _verified_within(connection, org, platform, WARM_BYTES - used, end)
                     done += 1
         if done < len(orgs):
             LOG.warning("membership logs: %d of %d verified before the hub serves", done, len(orgs))
@@ -367,6 +376,63 @@ def warm_org_logs(pool: Pool, root_key: bytes, *, limit: float = WARM_SECONDS) -
         return
     except Exception:
         LOG.warning("membership logs: not verified before the hub serves; the requests verify them", exc_info=True)
+
+
+class _LeftOut(Exception):
+    """A log that would take `warm_org_logs` over its memory or its time."""
+
+
+_LEFT_TO_REQUESTS = (
+    _LeftOut,
+    StoredLogInvalid,
+    CryptoError,
+    ValueError,
+    RecursionError,
+    psycopg.errors.LockNotAvailable,
+    psycopg.errors.QueryCanceled,
+)
+"""What leaves one log to the requests and lets `warm_org_logs` go on with the next."""
+
+
+def _verified_within(connection: Connection, org: OrgRow, platform: PlatformState | None, room: int, end: float) -> int:
+    """`verified_log` entry by entry, given up (`_LeftOut`) once the log takes more than `room` bytes or the clock
+    reaches `end`; the bytes it takes (0 for a log kept already)."""
+    if ORG_LOGS.get(org.id, org.head_seq, org.head_hash) is not None:
+        return 0
+    founder = identity_keys(connection, org.created_by)
+    if founder is None:
+        raise StoredLogInvalid(NO_FOUNDER)
+    bodies: list[dict[str, Any]] = []
+    states: list[OrgState] = []
+    used = 0
+    with connection.cursor(name="warm_org_log") as rows:
+        rows.itersize = WARM_FETCH
+        rows.execute(_ENTRIES_TO, (org.id, org.head_seq))
+        for row in rows:
+            before = states[-1] if states else None
+            bodies.append(cast(dict[str, Any], json.loads(row[0])))
+            states.append(apply(before, bodies[-1], founder=founder[1], platform=platform))
+            used += len(row[0]) * WARM_PER_TEXT + _grown(before, states[-1])
+            if used > room or monotonic() >= end:
+                raise _LeftOut
+    if not states:
+        raise StoredLogInvalid("a stored membership log is empty")
+    _keep(org, VerifiedLog(tuple(bodies), tuple(states)))
+    return used
+
+
+def _grown(before: OrgState | None, after: OrgState) -> int:
+    """The bytes the state `after` takes beside the state `before`: every mapping the two do not share."""
+    known = {} if before is None else vars(before)
+    return WARM_PER_STATE + sum(
+        sys.getsizeof(value)
+        for name, value in vars(after).items()
+        if isinstance(value, (dict, frozenset)) and value is not known.get(name)
+    )
+
+
+_ENTRIES_TO = "SELECT entry_text FROM hub.membership_entry WHERE org_id = %s AND seq <= %s ORDER BY seq"
+"""The entries of one organization up to a head (`_verified_within`)."""
 
 
 def entries(connection: Connection, org_id: UUID, after: int = -1, limit: int | None = None) -> list[dict[str, Any]]:
@@ -438,6 +504,11 @@ def _verified(org: OrgRow, founder: str, stored: list[dict[str, Any]], platform:
         log = verify_log(stored, founder, platform=platform)
     except CryptoError:
         raise StoredLogInvalid("a stored membership log does not verify") from None
+    return _keep(org, log)
+
+
+def _keep(org: OrgRow, log: VerifiedLog) -> VerifiedLog:
+    """Keep a verified log whose head is the row's (`OrgLogs`)."""
     if log.head.seq != org.head_seq or log.head.hash != org.head_hash:
         raise StoredLogInvalid("the stored head of an org does not match its log")
     ORG_LOGS.put(org.id, log)

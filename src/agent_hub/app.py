@@ -261,7 +261,7 @@ async def _pools(given: Pool | None, config: HubConfig, clock: Clock) -> tuple[P
 
 async def _logs_verified(pool: Pool, config: HubConfig) -> None:
     """The stored logs are verified here, before the hub serves, not in the first request that needs one (ADR-1300): the
-    whole platform log, then the membership logs, the longest first and within a limit of time."""
+    whole platform log, then the membership logs, the longest first and within limits of time and memory."""
     await asyncio.to_thread(org_logs.warm_platform_state, pool, config.platform_root_key)
     await asyncio.to_thread(org_logs.warm_org_logs, pool, config.platform_root_key)
 
