@@ -879,11 +879,13 @@ def test_a_disk_that_does_not_answer_never_holds_the_vm_of_a_run_that_ended(
     assert any("end_not_kept" in line for line in scene[DEVICE_B].world.logs)
 
 
-def test_a_result_taken_before_the_runs_were_looked_at_is_never_offered_again(
-    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("looked", ["before", "after", "late"])
+def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, looked: str
 ) -> None:
-    """The restart came between the sealed result and the removal of the run's record. Red before: the next runner took
-    the run up again once the source had its result, and settled it a second time."""
+    """The restart came between the sealed result and the removal of the run's record; the next runner looks at the runs
+    before or after the source took the result, or the time to take it is over by then. Red before: it took the run up
+    again and settled it a second time, and so did a runner after one more restart."""
     monkeypatch.setattr(placed_target, "STOP_S", 0.05)
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     forgetting = asyncio.Event()
@@ -898,33 +900,58 @@ def test_a_result_taken_before_the_runs_were_looked_at_is_never_offered_again(
     async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
         await forgetting.wait()
         await stop(first)
+        if looked == "late":
+            async with first.runs.store.db.connection() as conn:
+                await conn.execute("UPDATE runner.placed_result SET keep_until = %s", (START - timedelta(days=1),))
         second = following()
+        offer, offers = second._offer, asyncio.Event()
+
+        async def waits(*args: Any, **kwargs: Any) -> None:
+            await offers.wait()
+            await offer(*args, **kwargs)
+
+        second._offer = waits  # type: ignore[method-assign]
         assert len(await second.runs.keep.placed()) == 1
-        result = await run
+        await until(lambda: second.resumed is not None and second.resumed.done())
+        if looked == "before":
+            await judged(second)
+            await until(lambda: second.taking is not None and second.taking.done())
+        offers.set()
+        result = None if looked == "late" else await run
         await until(lambda: second.before and not second.kept)
-        await judged(second)
+        if looked != "before":
+            assert await second.runs.keep.placed() == []  # so one more restart finds nothing to go on with
+            await judged(second)
         assert second.taking is not None
         await second.taking
         assert await second.runs.keep.placed() == []
         assert all(task.done() for task in second.tasks.values())
-        return result
+        assert rows(scene[DEVICE_B], "SELECT count(*) FROM runner.placed_result") == [(0,)]
+        return result or {}
 
-    assert carried(scene, hub, then, prepare=prepare)["state"] == "passed"
-    assert not any("taken_up" in line for line in scene[DEVICE_B].world.logs)
+    assert carried(scene, hub, then, prepare=prepare).get("state") == (None if looked == "late" else "passed")
+    assert sum("runplace ran " in line for line in scene[DEVICE_B].world.logs) == 1
 
 
 def test_a_late_write_never_brings_a_forgotten_record_back(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Red before: the write went on after its caller had given it up, and the next runner found the record."""
+    """Red before: the write went on after its caller had given it up, and the next runner found the record, later only
+    when the runner died before it removed the record again."""
     world = scene[DEVICE_B].world
     folder = runkeep.Folder(directory=world.tmp / "run-files", log=world.logs.append)
     write, writing, goes = runkeep._write, threading.Event(), threading.Event()
+    remove = runkeep._remove
+    named: list[bool] = []
 
     def slow(*args: Any) -> None:
         writing.set()
         assert goes.wait(20)
         write(*args)
+
+    def removes(*args: Any) -> None:
+        named.append(folder.path(TASK, OP, runkeep.PLACED).exists())
+        remove(*args)
 
     async def main() -> None:
         assert await folder.put(runkeep.PLACED, TASK, OP, {})
@@ -933,12 +960,29 @@ def test_a_late_write_never_brings_a_forgotten_record_back(
         late = asyncio.ensure_future(folder.put(runkeep.PLACED, TASK, OP, {}))
         await until(writing.is_set)
         await folder.forget(TASK, OP)
+        monkeypatch.setattr(runkeep, "_remove", removes)
         goes.set()
         assert not await late
+        assert named == [False]  # the record had no name again, not even until this removal
         assert not await folder.put(runkeep.PLACED, TASK, OP, {})  # nor does one that only begins now
         assert await folder.placed() == []
 
     asyncio.run(main())
+
+
+def test_a_record_that_cannot_be_removed_is_logged_and_never_written_again(scene: dict[str, Device]) -> None:
+    world = scene[DEVICE_B].world
+    folder = runkeep.Folder(directory=world.tmp / "kept-runs", log=world.logs.append)
+
+    async def main() -> None:
+        folder.directory.write_bytes(b"")  # no directory, so the removal fails
+        await folder.forget(TASK, OP)
+        folder.directory.unlink()
+        assert not await folder.put(runkeep.PLACED, TASK, OP, {})
+        assert await folder.placed() == []
+
+    asyncio.run(main())
+    assert any("keep_failed kind=placed" in line for line in world.logs)
 
 
 def test_the_end_of_a_run_is_never_written_into_the_time_of_the_deletion(scene: dict[str, Device]) -> None:

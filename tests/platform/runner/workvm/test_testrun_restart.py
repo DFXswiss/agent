@@ -639,7 +639,7 @@ def test_a_runner_that_stops_never_writes_the_end_of_the_output_twice_at_once(
     beside: list[bool] = []
 
     def slow(target: Path, task_id: str, data: bytes) -> None:
-        if not target.name.endswith(runkeep.TAIL):
+        if not target.name.endswith(runkeep.TAIL + runkeep.PART):
             write(target, task_id, data)
             return
         beside.append(bool(writing))

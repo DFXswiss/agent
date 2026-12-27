@@ -759,6 +759,12 @@ class Target:
             )
 
     async def _drop(self, placement: str) -> None:
+        """Delete the kept result and its files. A record a restart left of its run goes first: without the result it
+        would look like a run to go on with after one more restart (`_take_up`)."""
+        if self.runs.keep is not None:
+            for task_id, attempt in await self.runs.keep.placed():
+                if attempt == placement:
+                    await self.runs.keep.forget(task_id, attempt)
         async with self.runs.store.db.connection() as conn:
             await conn.execute("DELETE FROM runner.placed_result WHERE placement_id = %s", (placement,))
         await bulkio.run(_remove_parts, resultfiles.directory(self.scratch), placement)
@@ -770,7 +776,14 @@ class Target:
         time passed is deleted (module docstring, step 5)."""
         now = self.runs.store.now()
         async with self.runs.store.db.connection() as conn:
-            await conn.execute("DELETE FROM runner.placed_result WHERE keep_until < %s", (now,))
+            cursor = await conn.execute(
+                "SELECT placement_id::text FROM runner.placed_result WHERE keep_until < %s", (now,)
+            )
+            passed = [str(row[0]) for row in await cursor.fetchall()]
+        for placement in passed:
+            self.before.add(placement)
+            await self._drop(placement)
+        async with self.runs.store.db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT placement_id::text, sealed, sig, outcome FROM runner.placed_result ORDER BY kept_at"
             )
