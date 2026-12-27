@@ -325,10 +325,13 @@ describe('a repository', () => {
     const filter = screen.getByTestId('calm.filter.chip');
     expect(filter).toHaveTextContent('Counts on the GitHub overview as: in review');
     for (const id of ['release', 'ignored']) expect(screen.queryByTestId(`repos.repo.${id}`)).toBeNull();
+    // the count of the summary leaves the ignored ones out, this list does not: never both
+    expect(await screen.findByTestId('repos.repo.facts')).not.toHaveTextContent('Open');
     // without the count, the switches are back
     fireEvent.click(filter);
     await waitFor(() => expect(queries.at(-1)!.get('counted_as')).toBeNull());
     expect(screen.getByTestId('repos.repo.ignored')).toBeInTheDocument();
+    expect(screen.getByTestId('repos.repo.facts')).toHaveTextContent('Open');
   });
 
   it('drops the failure of a first page a newer read replaced', async () => {
@@ -451,16 +454,12 @@ describe('a repository', () => {
     });
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     await screen.findAllByTestId('repos.pull');
-    // the new filter's first page is still on its way when "Load more" is clicked on the old list
+    // while the new filter's first page is on its way, neither the old rows nor a way to more of them stand under it
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(held.first).toBeDefined());
-    // the old list's cursor belongs to the old filter: in either order of the answers it would mix the two lists
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /load more/i }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(further).toHaveLength(0);
-    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1', '2']);
+    expect(screen.queryAllByTestId('repos.pull')).toEqual([]);
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+    expect(screen.getByTestId('repos.repo.empty')).toHaveTextContent('Reading');
     await act(async () => {
       held.first!();
       await new Promise((resolve) => setTimeout(resolve, 0));

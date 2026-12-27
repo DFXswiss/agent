@@ -235,9 +235,12 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
                 >
                   {t('repos.repo.github')}
                 </a>
-                <span>
-                  {t('repos.column.open')} {formatNumber(row.counts.open, locale)}
-                </span>
+                {/* it counts without the ignored ones, a list of `counted` holds them too: beside it, it would contradict */}
+                {countedAs === undefined && (
+                  <span>
+                    {t('repos.column.open')} {formatNumber(row.counts.open, locale)}
+                  </span>
+                )}
                 <span>
                   {t('repos.column.issues')}{' '}
                   {row.counts.open_issues === null
