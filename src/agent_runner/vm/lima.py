@@ -157,8 +157,22 @@ async def blocking[T](call: Callable[..., T], /, *args: Any, **keywords: Any) ->
 
 
 _cut_off: set[str] = set()
-"""The instances `cut_off` ends: no start of this process brings one up again (`Lima.start`). Never emptied: the process
-ends."""
+"""The instances `cut_off` ends: no start of this process brings one up again, also none asked for later (`Lima.start`).
+Never emptied: the process ends."""
+
+
+_ends: dict[str, int] = {}
+"""Per instance how often it was ended by force or deleted (`Lima.halt`, `Lima.delete`), counted before the call."""
+
+
+def ends(name: str) -> int:
+    """How often the instance was ended so far. A caller that hands a start to a thread reads it first and gives it to
+    `Lima.start`: an end that comes before the thread begins then counts as well."""
+    return _ends.get(name, 0)
+
+
+def _ended_since(name: str, before: int) -> bool:
+    return name in _cut_off or ends(name) != before
 
 
 def cut_off(lima: Lima, name: str) -> None:
@@ -458,60 +472,93 @@ class Lima:
             argv += ["--disk", str(disk_gib)]
         self._call("create", [*argv, template])
 
-    def start(self, name: str, *, params: Mapping[str, str] | None = None, timeout: float | None = None) -> None:
+    def start(
+        self,
+        name: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+        ended: int | None = None,
+    ) -> None:
         """Start (and wait until ready); `params` become `--set '.param.KEY="VALUE"'` before boot (05 section 3.2).
 
         At most one start per CPU of the host runs at once (`starts_at_once`, `start_gate`, every `Lima` of the device
         shares it). A start that failed because Lima's host agent came up too late or
         ended during the start (`start_reason`, the failures of a device under load) is stopped (`stop -f`) and tried
         again after a pause, `START_ATTEMPTS` times in all; the last failure keeps its reason (`LimaError.reason`) and
-        the number of attempts (`LimaError.attempts`). An instance the end of the daemon cuts off (`cut_off`) is not
-        started any more (`lima_cut_off`)."""
+        the number of attempts (`LimaError.attempts`).
+
+        An instance that is ended by force or deleted (`halt`, `delete`, `cut_off`) after this start was asked for never
+        stays up: this start makes no further attempt, and after an attempt that was under way, whatever it answered,
+        the instance is ended again (`lima_cut_off`). `ended` is `ends` at the time the start was asked for (default:
+        now). A later start of the instance is another one and goes ahead."""
         argv = ["start", "-y"]
         for key, value in sorted((params or {}).items()):
             if not _PARAM_RE.fullmatch(key) or not _PARAM_VALUE_RE.fullmatch(value):
                 raise LimaError("lima_param_invalid", "start")
             argv += ["--set", f'.param.{key}="{value}"']
         own = self._own(name, "start")
+        before = ends(own) if ended is None else ended
         attempt = 0
         while True:  # every attempt returns, raises or pauses for the next one: the last one never pauses
             attempt += 1
             with self.start_gate:
-                if own in _cut_off:
-                    raise LimaError("lima_cut_off", "start")
                 # `limactl start NAME` of a missing instance would create one from template:default (it mounts the
                 # host's home): refuse it - checked right before every attempt, after the wait for the gate, since the
                 # instance may have been deleted meanwhile (a cancelled start whose thread still waited; review of
                 # HOT-42)
                 self._require(name, "start")
+                if _ended_since(own, before):
+                    raise LimaError("lima_cut_off", "start")
+                failed: LimaError | None = None
                 try:
                     self._call("start", [*argv, own], timeout=timeout)
-                    if own not in _cut_off:
-                        return
-                    self.halt(own)
-                    continue  # refused above
                 except LimaError as exc:
-                    exc.attempts = attempt
-                    if exc.reason not in TRANSIENT_REASONS or attempt == START_ATTEMPTS:
-                        raise
-                    with contextlib.suppress(LimaError):  # the host agent that came up late, before the next try
-                        self._call("stop", ["stop", "-f", own])
+                    failed = exc
+                if _ended_since(own, before):  # the end may have come before the instance ran
+                    self._end_again(own)
+                    raise LimaError("lima_cut_off", "start") from failed
+                if failed is None:
+                    return
+                failed.attempts = attempt
+                if failed.reason not in TRANSIENT_REASONS or attempt == START_ATTEMPTS:
+                    raise failed
+                with contextlib.suppress(LimaError):  # the host agent that came up late, before the next try
+                    self._call("stop", ["stop", "-f", own])
             self.pause(START_PAUSE_S * attempt)
+
+    def _end_again(self, own: str) -> None:
+        """End what a start brought up after the instance was ended; a stop Lima refuses is tried again, as a start."""
+        for attempt in range(1, START_ATTEMPTS + 1):
+            try:
+                self._call("stop", ["stop", "-f", own])
+                return
+            except LimaNotFound:  # deleted: nothing runs
+                return
+            except LimaError:
+                if attempt < START_ATTEMPTS:
+                    self.pause(START_PAUSE_S * attempt)
 
     def stop(self, name: str) -> None:
         self._call("stop", ["stop", self._own(name, "stop")])
 
     def halt(self, name: str) -> None:
-        """`stop -f`: end the instance's processes at once, without its guest's shutdown; its disk stays."""
-        self._call("stop", ["stop", "-f", self._own(name, "stop")])
+        """`stop -f`: end the instance's processes at once, without its guest's shutdown; its disk stays. A start asked
+        for before it does not bring the instance up again (`start`)."""
+        own = self._own(name, "stop")
+        _ends[own] = ends(own) + 1  # first: a start that runs now then sees it, whichever of the two ends first
+        self._call("stop", ["stop", "-f", own])
 
     def delete(self, name: str, *, missing_ok: bool = True) -> bool:
         """`delete -f`; returns False when the instance did not exist (`LimaNotFound` unless `missing_ok`).
 
-        The leftover of an interrupted clone that Lima refuses to delete is removed here (module docstring).
+        The leftover of an interrupted clone that Lima refuses to delete is removed here (module docstring). A start
+        asked for before it does not bring the instance up again (`start`).
         """
+        own = self._own(name, "delete")
+        _ends[own] = ends(own) + 1  # before the call, as in `halt`
         try:
-            result = self._call("delete", ["delete", "-f", self._own(name, "delete")])
+            result = self._call("delete", ["delete", "-f", own])
         except LimaError as exc:
             if _NOT_DELETED not in exc.detail:
                 raise

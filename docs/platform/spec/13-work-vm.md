@@ -963,8 +963,12 @@ refused address-independently; private ranges are in the table.
   - When a step before the forced end fails (the store is away), the forced end follows all the same, under the VM's lock, so it never meets a VM that was started again.
     A pool entry whose deletion Lima refuses is stopped by force, and the sweep deletes it.
   - An ending that the daemon's stop cuts off still hands over its `limactl stop -f`, and the daemon's end waits for that call within its time limit (log `runner.workvm boundary_cut_off instance=<name>`).
-    The slot pass then sets the row `stopped` with its disk.
-  - When the pool entries or the live VMs cannot be read, the VMs the other read named end all the same.
+    The reconciliation at the next start of the daemon then sets the row of a session's VM `stopped` with its disk and deletes the others.
+  - Every other work VM that Lima lists on the device as running, or possibly running, is ended by force as well and keeps its disk (log `runner.workvm boundary_rest slot=<slot> instance=<name> ended=true|false`).
+    That is one whose row or pool entry could not be read or taken out, one whose deletion failed, and one without a row.
+    The next round tries again what Lima refuses.
+  - A start that was asked for before the forced end or the deletion of its VM never leaves it running (`Lima.start`): it makes no further attempt, and after an attempt under way it ends the VM again.
+  - Limit: when the process of the daemon ends before these calls do (its time limit at the stop, a crash), a VM may run on until the first round of the next daemon.
 - A stopped VM does not start while the boundary does not hold: the call or request is refused with the reason and the sentence that the VM is kept with its files.
   It starts again with its disk on the next call once the boundary holds (§7).
   The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files.
@@ -1112,8 +1116,11 @@ machine-id at first boot (cloud-init new instance-id).
   work VM could not start yet: " and that sentence (§6.1).
   A VM that does not start and may hold unsaved work stays stopped with its disk: the call or request is refused (`workvm_unavailable` or `unavailable`) with a sentence that says so and that `workvm.release` gives it and its files up.
   Without that it goes as every stopped VM does: after `decisions.idle.workvm_keep_stopped_s` since its last stop (a failed start does not renew it), when the disk is short and no VM without unsaved work is left, or with its session.
-  When neither `limactl stop` nor the end by force is confirmed after a failed start and Lima names the instance as running or cannot list its slot, the row is `stopping`, not `stopped`, so its slot stays taken and the guard and the slot pass go on with it.
-  An instance Lima does not name (the volume went away) leaves the row `stopped`; should it run after all, the next slot pass that finds it running makes the row `stopping`.
+  When neither `limactl stop` nor the end by force is confirmed after a failed start, the row is `stopping`, not `stopped`, so its slot stays taken and the guard and the slot pass go on with it, also when Lima does not name the instance (the volume went away).
+  The next request or call of its session asks for that end again: once it is confirmed the VM starts as any stopped one, else the answer is `workvm_unavailable` and its files stay.
+  Only Lima's status `Stopped` confirms an end: a VM listed `Broken` (one of its two processes is gone) is ended by force first, and it is `stopping` while that fails.
+  A `stopped` VM whose instance runs after all is ended by force at once and stays `stopped`: another VM may hold its slot.
+  The cleanup of a failed start leaves the VM alone when another call started it again meanwhile.
   One that held nothing unsaved at its stop, or whose instance is gone, is deleted (`failed`) and a new one obtained -
   unless Lima's start failed for a reason of a busy device (its host agent came up too late or ended during the start,
   already tried three times by `Lima.start`): then the VM stays stopped with its disk and the call or request is

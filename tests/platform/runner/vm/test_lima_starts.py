@@ -154,6 +154,74 @@ def test_a_start_does_not_bring_up_an_instance_the_end_of_the_daemon_cut_off(
     assert answers.ops() == ["start -y", "stop -f", "stop -f"]
 
 
+class Ended(Answers):
+    """Ends the instance (`halt` or `delete`) while Lima answers the first call of `during`."""
+
+    def __init__(self, during: str, by: str, *starts: tuple[int, str]) -> None:
+        super().__init__(*starts)
+        self.during, self.by = during, by
+        self.home = made(self, [])
+
+    def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        found = super().__call__(argv, timeout)
+        if argv[0] == self.during:
+            self.during = ""
+            getattr(self.home, self.by)("wp-test-a")
+        return found
+
+
+REFUSED = 'level=fatal msg="disk locked"'
+
+
+@pytest.mark.parametrize("by", ["halt", "delete"])
+@pytest.mark.parametrize("answer", [(0, ""), (1, KILLED), (1, REFUSED), (124, "limactl: timed out")])
+def test_an_instance_ended_during_its_start_is_ended_again_whatever_the_start_answers(
+    by: str, answer: tuple[int, str]
+) -> None:
+    """Review 2 of #3189: after a last or another failure of the start nothing ended the instance, though its guest may
+    have come up after the forced stop."""
+    answers = Ended("start", by, answer)
+    with pytest.raises(LimaError, match="lima_cut_off"):
+        answers.home.start("wp-test-a")
+    assert answers.ops() == ["start -y", {"halt": "stop -f", "delete": "delete -f"}[by], "stop -f"]
+
+
+def test_an_instance_ended_right_before_its_start_is_not_started() -> None:
+    answers = Ended("list", "halt", (0, ""))
+    with pytest.raises(LimaError, match="lima_cut_off"):
+        answers.home.start("wp-test-a")
+    assert answers.ops() == ["stop -f"]
+
+
+def test_an_end_counts_from_the_time_the_start_was_asked_for_and_a_later_start_goes_ahead() -> None:
+    """The start may wait for a thread: an end in that time holds for it. The next start is not refused."""
+    answers = Answers((0, ""))
+    home = made(answers, [])
+    before = lima.ends("wp-test-a")
+    home.halt("wp-test-a")
+    with pytest.raises(LimaError, match="lima_cut_off"):
+        home.start("wp-test-a", ended=before)
+    home.start("wp-test-a", ended=lima.ends("wp-test-a"))
+    assert answers.ops() == ["stop -f", "start -y"]
+
+
+def test_the_end_of_an_ended_instance_is_tried_again() -> None:
+    class Refusing(Ended):
+        refusals = 2
+
+        def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            found = super().__call__(argv, timeout)
+            if argv[0] == "stop" and self.starts == [] and self.refusals:
+                self.refusals -= 1
+                return subprocess.CompletedProcess(list(argv), 1, "", "stop refused")
+            return found
+
+    answers = Refusing("start", "delete", (0, ""))
+    with pytest.raises(LimaError, match="lima_cut_off"):
+        answers.home.start("wp-test-a")
+    assert answers.ops() == ["start -y", "delete -f", "stop -f", "stop -f", "stop -f"]
+
+
 def test_reasons_are_closed_values_without_paths() -> None:
     assert lima.start_reason(SLOW) == "hostagent_slow"
     assert lima.start_reason(KILLED) == "hostagent_exited"

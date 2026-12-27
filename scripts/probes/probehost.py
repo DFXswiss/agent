@@ -93,8 +93,15 @@ class TimedLima(lima.Lima):
         super().clone(source, name, sets=sets)
         self.marks.set("cloned")
 
-    def start(self, name: str, *, params: Mapping[str, str] | None = None, timeout: float | None = None) -> None:
-        super().start(name, params=params, timeout=timeout)
+    def start(
+        self,
+        name: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+        ended: int | None = None,
+    ) -> None:
+        super().start(name, params=params, timeout=timeout, ended=ended)
         self.marks.set("started")
 
 
