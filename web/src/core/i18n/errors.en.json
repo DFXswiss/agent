@@ -366,7 +366,7 @@
   },
   "label_forbidden": {
     "title": "The label ci is set only after Review 1",
-    "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 comment names its current head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
+    "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 counts for its current head, also one kept from an earlier head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
     "action": "Leave ci out of the labels; a person sets it on GitHub when needed."
   },
   "last_admin": {

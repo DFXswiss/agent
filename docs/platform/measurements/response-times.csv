@@ -577,7 +577,7 @@ GET /v1/device/tasks/{task},10.6,2026-12-27T05:58:21.593Z,
 
 GET /v1/device/tasks/{task}/ci,5.8,2026-12-27T05:58:27.821Z,
 
-PUT /v1/device/tasks/{task}/modes/{mode},3.5,2026-12-26T09:29:16.344Z,
+PUT /v1/device/tasks/{task}/modes/{mode},8.7,2026-12-27T12:58:29.488Z,
 
 PUT /v1/device/tasks/{task}/modes/{mode}/driver,2.7,2026-12-26T10:55:59.026Z,
 
@@ -1305,7 +1305,7 @@ PUT /v1/tasks/{task}/model,28.0,2026-12-26T09:31:08.361Z,
 
 POST /v1/tasks/{task}/model-consent,7.0,2026-12-26T10:21:00.747Z,
 
-DELETE /v1/tasks/{task}/modes/{mode},73.9,2026-12-26T14:01:31.829Z,
+DELETE /v1/tasks/{task}/modes/{mode},38.0,2026-12-27T12:58:39.518Z,
 
 PUT /v1/tasks/{task}/modes/{mode},6.2,2026-12-26T11:12:09.893Z,
 
