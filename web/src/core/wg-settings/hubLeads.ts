@@ -1,5 +1,5 @@
-// Whether the hub leads the pull requests of a workgroup (owner order of 2026-12-28; it replaces the feature switch
-// `hub_leads_pulls`; the twin of the agent tool's command of the same setting): on, the hub switches the working mode
+// Whether the hub leads the pull requests of a workgroup (owner order of 2026-12-28; a setting of the workgroup, the
+// twin of the agent tool's command of the same setting): on, the hub switches the working mode
 // `coordinator` on for the task of every open pull request of the workgroup and leads it to the merge; off, it
 // switches the mode on for none. Without a row the setting is off (`set_at` null).
 //

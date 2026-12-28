@@ -884,7 +884,7 @@ A task in the working mode `coordinator` has the same budget: its light jobs sta
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
 A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person.
-The one exception, while the switch `hub_leads_pulls` is on: a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
+The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the job `vitest` of `platform-web` runs them as well.
 On `develop` every head keeps its own light run, also in a burst of merges, and no merge waits for one; the budget counts per push, so it holds for each head.
 The release PR takes both results from its current head.

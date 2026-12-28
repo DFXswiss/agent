@@ -1,7 +1,6 @@
 """`wg hub-leads` (owner order of 2026-12-28): whether the hub leads the pull requests of a workgroup, a setting of the
-workgroup that replaces the feature switch `hub_leads_pulls`, off by default - shown, set on and off, every refusal of
-the hub, every answer of another form, and the search in German and English, against the hub double of
-`fakes/hubleads.py`."""
+workgroup, off by default - shown, set on and off, every refusal of the hub, every answer of another form, and the
+search in German and English, against the hub double of `fakes/hubleads.py`."""
 
 from __future__ import annotations
 
@@ -70,7 +69,9 @@ def test_on_and_off_together_are_refused(tool: Tool, hub: HubFake, account: User
     assert bodies(hub, "PUT", wg) == []
 
 
-@pytest.mark.parametrize("wg", ["x", "", "01234567-89ab-4def-8123-456789abcdef", "0193F5A2-7C3B-7D4E-8F5A-6B7C8D9E0F1A"])
+@pytest.mark.parametrize(
+    "wg", ["x", "", "01234567-89ab-4def-8123-456789abcdef", "0193F5A2-7C3B-7D4E-8F5A-6B7C8D9E0F1A"]
+)
 def test_an_invalid_id_is_refused_before_any_request(tool: Tool, hub: HubFake, wg: str) -> None:
     for extra in ((), ("--on",), ("--off",)):
         seen = len(hub.requests)
@@ -194,4 +195,5 @@ def test_the_command_is_documented() -> None:
     assert doc.then == "agent-platform pr list --wg <wg_id>"
     guide = (Path(__file__).parents[3] / "src" / "agent_platform" / "guide.md").read_text(encoding="utf-8")
     assert "agent-platform wg hub-leads --wg <wg_id>" in guide
-    assert "replaces the hub's former switch `hub_leads_pulls`" in guide
+    assert "It is a setting of each workgroup, off by default" in guide
+    assert "Off: the hub switches no working mode on by itself" in guide

@@ -916,7 +916,8 @@ def test_a_chain_names_each_branch_once() -> None:
 
 def test_a_light_run_only_its_time_limit_ended_is_started_once_more_while_the_hub_leads() -> None:
     """ADR-1661, amended 2026-12-24 (while the hub leads, `hub.wg_hub_leads`): one `ci_recover` of its own per head
-    and cycle, also where the other retries are a person's (DFXswiss/agent); then the wait for it, then the fix as before."""
+    and cycle, also where the other retries are a person's (DFXswiss/agent); then the wait for it, then the fix as
+    before."""
     current = view(repo="DFXswiss/agent")
     limited = assessment(light="failed", light_timed_out=True)
     leading = Done(leads=True, records=True)

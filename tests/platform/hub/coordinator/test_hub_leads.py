@@ -38,11 +38,17 @@ def _put(ops: Ops, enabled: bool, *, actor: Any = None, **options: Any) -> tuple
 
 
 def _rows(ops: Ops) -> list[tuple[Any, ...]]:
-    return ops.desk.rows("SELECT wg_id::text, org_id::text, enabled, set_by::text FROM hub.wg_hub_leads")
+    rows: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT wg_id::text, org_id::text, enabled, set_by::text FROM hub.wg_hub_leads"
+    )
+    return rows
 
 
 def _modes(ops: Ops, task: str) -> list[tuple[Any, ...]]:
-    return ops.desk.rows("SELECT mode, state, way FROM hub.task_mode WHERE task_id = %s ORDER BY mode", task)
+    rows: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT mode, state, way FROM hub.task_mode WHERE task_id = %s ORDER BY mode", task
+    )
+    return rows
 
 
 def _enrol(ops: Ops) -> int:

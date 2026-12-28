@@ -123,7 +123,7 @@ describe('the card “Hub leads pull requests”', () => {
     const s = await taskWorld();
     s.client.on(`GET /v1/workgroups/${s.wg}/hub-leads`, () => ({ enabled: 'yes' }));
     settingsPage(s);
-    expect((await screen.findAllByTestId('wg-settings.hub-leads.failed')).length).toBeGreaterThan(1);
+    await waitFor(() => expect(screen.getAllByTestId('wg-settings.hub-leads.failed')).toHaveLength(2));
   });
 
   it('says when a change is refused and keeps the state the hub holds', async () => {

@@ -1358,7 +1358,9 @@ agent-platform wg hub-leads --wg <wg_id>               # whether the hub leads t
 ```
 
 `wg hub-leads` answers `enabled`, and `set_by` and `set_at`, both null while nobody ever set it.
-It is a setting of the workgroup (owner order of 2026-12-28) and replaces the hub's former switch `hub_leads_pulls`: while it is on, the hub leads every open pull request of the workgroup's tasks and switches the working mode `coordinator` on for a task whose open pull request nobody leads; while it is off, as by default, the hub leads only the tasks that have that mode, as before.
+It is a setting of each workgroup, off by default (owner order of 2026-12-28).
+On: the hub leads every open pull request of the workgroup's tasks; it switches the working mode `coordinator` on by itself for a task whose open pull request nobody leads, and orders the jobs of those pull requests itself.
+Off: the hub switches no working mode on by itself; a task has `coordinator` only when a person chooses it, and a mode the hub switched on before stays until a person switches it off.
 Only an admin of the organization sets it; the hub refuses everyone else and an archived workgroup with `forbidden`, and an agent that acts as a platform session with `mode_needs_instruction`.
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.

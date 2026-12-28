@@ -205,8 +205,8 @@ fix's new head drops the write and records its own. A claimed write
 whose outcome was never recorded is ended `unclear:no_outcome` after `CLAIM_WAIT` (`_settled`). A new head starts a
 new state and drops every write of the old one, claimed or not; the history of the mode's row keeps them.
 
-**The hub leads** (addendum of 2026-12-24, the owner's order; `Facts.leads`, the workgroup's setting `hubleads`; off, every
-decision is the one above):
+**The hub leads** (addendum of 2026-12-24, the owner's order; `Facts.leads`, the workgroup's setting `hubleads`; off,
+every decision is the one above):
 
 - The first job of a finished head is `review_1`, at once (ADR-3486): no job comes before it, and no test run, check or
   test VM holds it. Only the head's own author does: the main session while its turn runs and it wrote this pull request

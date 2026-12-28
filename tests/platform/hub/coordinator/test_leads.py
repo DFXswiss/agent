@@ -44,7 +44,6 @@ from tests.platform.hub.coordinator.test_coordinator import (
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
-
 pytestmark = pytest.mark.usefixtures("leads")
 
 

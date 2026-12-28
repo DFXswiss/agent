@@ -740,10 +740,11 @@ This amends the addendum "The hub leads every pull request": what it says for th
   It is refused on an archived workgroup, and for an agent that acts as a session (`403 mode_needs_instruction`).
 - **Who reads it.**
   Each reader reads the setting of the workgroup of the task or the pull request it decides:
-  - the coordinator (`agent_hub.coordinator.store.leads`), also in the jobs of the open pull requests and of the supervision that call its step;
-  - its enrolment (`coordinator.enrol`), which takes only tasks of a workgroup whose setting is on;
+  - the coordinator's step, which reads it once per decision with the mode's row (`agent_hub.coordinator.store.STEP_ROW`), also in the jobs of the open pull requests and of the supervision that call its step;
+  - its enrolment (`coordinator.enrol`), which takes only tasks of a workgroup whose setting is on and reads nothing more while no workgroup has it on;
   - the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) for the second start of a light run that only its time limit ended, by the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led;
-  - auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)), which leaves a conflict to the coordinator only where the hub leads.
+  - auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)), which leaves a conflict to the coordinator only where the setting of the workgroup of the pull request's responsible task is on (`coordinator.store.leading`); a pull request without a responsible task gets no such check, so auto-fix orders it as before.
+  - Every reader puts the condition (`agent_hub.coordinator.hubleads.on`) into a statement it runs anyway; only auto-fix runs `leading` also while the setting is off, one statement that finds no row.
 - **On and off.**
   On, the addendum "The hub leads every pull request" holds for the tasks of the workgroup.
   Off, the hub switches no mode on there, and every decision is the one of the sections before that addendum.

@@ -8,8 +8,8 @@ The setting is behind no feature switch.
 
 ## API
 
-- `GET /v1/workgroups/{wg}/hub-leads` (`wg:read`, new, `api/INDEX.json`, owner ADR-1417): `{enabled, set_by, set_at}`; without a row `enabled` is false and `set_by` and `set_at` are null.
-- `PUT /v1/workgroups/{wg}/hub-leads` (`org:admin`, new): the body `{enabled}` (a boolean, no other field) and the same answer as the `GET`.
+- `GET /v1/workgroups/{wg}/hub-leads` (`wg:read`, new, `api/INDEX.json`, owner ADR-1417; `api/workgroup-hub-leads.request.json`, `api/workgroup-hub-leads.response.json`): `{enabled, set_by, set_at}`; without a row `enabled` is false and `set_by` and `set_at` are null.
+- `PUT /v1/workgroups/{wg}/hub-leads` (`org:admin`, new; `api/workgroup-hub-leads-put.request.json`, `api/workgroup-hub-leads-put.response.json`): the body `{enabled}` (a boolean, no other field) and the same answer as the `GET`.
 - The `PUT` is refused on an archived workgroup (`403 forbidden`) and for an agent that acts as a session (`403 mode_needs_instruction`); the same value again changes nothing and is recorded as an `unchanged` repeat (`agent_hub.audit.recorder.unchanged`).
 - `GET /v1/config`: `features.hub_leads_pulls` is removed (`api/config.response.json`); a client of before reads an absent switch as off.
 
@@ -22,8 +22,13 @@ The setting is behind no feature switch.
 ## Hub
 
 - The table `hub.wg_hub_leads` (`wg_id` primary key, `org_id`, `enabled`, `set_by`, `set_at`) keeps one row per workgroup; switching off keeps the row (rule E-66), and its row history keeps every change, as for `hub.auto_merge_release`.
-- Each reader reads the setting of the workgroup of the task or the pull request it decides: the coordinator (`agent_hub.coordinator.store.leads`) and the jobs of the open pull requests and of the supervision that call its step, its enrolment (`coordinator.enrol`), the pull request flow (the second start of a light run that only its time limit ended) and auto-fix.
-- The pull request flow reads the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led.
+- The table comes with hub migration `20261228084800_wg_hub_leads`; the condition every reader puts into a statement it runs anyway is `agent_hub.coordinator.hubleads.on`.
+- Each reader reads the setting of the workgroup of the task or the pull request it decides:
+  - the coordinator's step (`agent_hub.coordinator.store.STEP_ROW`, once per decision) and the jobs of the open pull requests and of the supervision that call it;
+  - its enrolment (`coordinator.enrol`);
+  - the pull request flow (the second start of a light run that only its time limit ended);
+  - auto-fix (`coordinator.store.leading`).
+- The pull request flow and auto-fix read the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led.
 - The way `hub` of `common.json#/$defs/mode_way` stays: it names a mode the hub switched on itself, now in a workgroup whose setting is on.
 
 ## Clients

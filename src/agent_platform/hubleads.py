@@ -1,5 +1,6 @@
 """Whether the hub leads the pull requests of a workgroup (owner order of 2026-12-28): a setting of the workgroup, off
-by default, that replaces the hub's feature switch `hub_leads_pulls`.
+by default. On, the hub leads every open pull request of the workgroup's tasks and switches the working mode
+`coordinator` on by itself where nobody leads one; off, it switches no mode on by itself.
 
 - `wg hub-leads --wg <wg>`: the setting as the hub keeps it (`GET /v1/workgroups/{wg}/hub-leads`, members of the
   workgroup).

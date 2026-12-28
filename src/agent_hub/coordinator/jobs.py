@@ -5,9 +5,9 @@ one decision (ADR-1191 section 3). A new job is told to the device of the task's
 commit (the hint `notice_now`, ADR-1316 P4); the device fetches it with `GET /v1/device/notices`. A job no session can
 take starts a main session (`store.wake`), whose placement hints go out after the same commit. A task whose
 decision fails is logged with its ID and its transaction rolled back; the pass goes on with the next task. Each pass
-first switches the mode on for the tasks whose open pull requests nobody leads in the workgroups where the hub leads them
-(`enrol`, the workgroup's setting `agent_hub.coordinator.hubleads`), so the same pass decides them; each decision reads
-that setting of its task's workgroup with the mode's row (`store.STEP_ROW`).
+first switches the mode on for the tasks whose open pull requests nobody leads in the workgroups where the hub leads
+them (`enrol`, the workgroup's setting `agent_hub.coordinator.hubleads`), so the same pass decides them; each decision
+reads that setting of its task's workgroup with the mode's row (`store.STEP_ROW`).
 
 A task whose pull request changed does not wait for the next pass: right after the hub built the facts of the change and
 decided on them, `step_pull` takes the same step for the tasks of exactly that pull request (ADR-3487).

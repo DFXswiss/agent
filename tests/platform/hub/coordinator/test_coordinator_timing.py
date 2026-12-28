@@ -691,6 +691,21 @@ OPERATIONS = 1_000
 """Ended operations of the measured task."""
 
 
+def _leading(pool: HubPool, task_id: UUID, pull_id: UUID, led: bool) -> None:
+    """Whether auto-fix leaves the pull request's conflict to the machine (`store.leading`), as `led` says: one
+    statement (`store._LEADING`), which finds no row while the workgroup of the task leads no longer."""
+    with transaction(pool) as connection:
+        assert store.leading(connection, task_id, pull_id) is led
+
+
+def _step_row(pool: HubPool, task_id: UUID, leads: bool) -> None:
+    """The mode's row of a decision with the setting of the task's workgroup (`store.STEP_ROW`), as `leads` says."""
+    with transaction(pool) as connection:
+        row = connection.execute(store.STEP_ROW, (task_id, store.MODE)).fetchone()
+    assert row is not None
+    assert row[7] is leads
+
+
 def _read_links(pool: HubPool, task_id: UUID) -> None:
     """The read of what a review works on (ADR-3364): no link of the task has such a role, so it passes them all."""
     with transaction(pool) as connection:
@@ -778,20 +793,6 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
     pool, task_id, repo_id = ops.hub.pool, UUID(task), UUID(repo)
     built = {"check_details": {"time_limit": list(range(1, RED_OF_HEAD + 1)), "helpers": []}}
 
-    def leading() -> None:
-        with transaction(pool) as connection:
-            assert store.leading(connection, task_id, pull_id)
-
-    def led_not() -> None:
-        with transaction(pool) as connection:
-            assert not store.leading(connection, task_id, pull_id)
-
-    def step_row(leads: bool) -> None:
-        with transaction(pool) as connection:
-            row = connection.execute(store.STEP_ROW, (task_id, store.MODE)).fetchone()
-        assert row is not None
-        assert row[7] is leads
-
     def limited() -> None:
         with transaction(pool) as connection:
             assert len(time_limited(connection, repo_id, HEAD, "develop", built)) == RED_OF_HEAD
@@ -821,19 +822,19 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
     _timed(
         (
             ("checking", checking, unchanged),
-            ("leading", leading, unchanged),
+            ("leading", partial(_leading, pool, task_id, pull_id, True), unchanged),
             ("time_limited", limited, unchanged),
             ("repairing", repairing, unchanged),
             ("working_of and work_on", worked, unchanged),
             ("the links of what the task's reviews read", partial(_read_links, pool, task_id), unchanged),
             ("the task's pull request (_PULL, one task alone)", pulls, unchanged),
-            ("the mode's row with the setting (STEP_ROW)", partial(step_row, True), unchanged),
+            ("the mode's row with the setting (STEP_ROW)", partial(_step_row, pool, task_id, True), unchanged),
         )
     )
     lead(ops.desk, enabled=False)
     _timed(
         (
-            ("leading (the workgroup leads no longer)", led_not, unchanged),
-            ("STEP_ROW (the workgroup leads no longer)", partial(step_row, False), unchanged),
+            ("leading (the workgroup leads no longer)", partial(_leading, pool, task_id, pull_id, False), unchanged),
+            ("STEP_ROW (the workgroup leads no longer)", partial(_step_row, pool, task_id, False), unchanged),
         )
     )
