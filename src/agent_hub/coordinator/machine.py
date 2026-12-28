@@ -906,11 +906,12 @@ class Order:
     """The job reached a session whose turn on other work ran already (`store.delivered`): the session hands it over and
     goes on with that work, so the job does not turn it to this pull request (`store.Touch.mid`)."""
     requests: tuple[int, ...] = ()
-    """The requests for changes the job `changes_requested` came for (`Facts.requests`)."""
+    """The requests for changes the job `changes_requested` came for (`Facts.requests`) as far as they stand; stored
+    also when none does any more, since a job without the field is one of before the IDs (`State.of`)."""
 
     def json(self) -> dict[str, Any]:
         return {
-            **({"requests": list(self.requests)} if self.requests else {}),
+            **({"requests": list(self.requests)} if self.requests or self.reason == CHANGES_REQUESTED else {}),
             **({"parked": True} if self.parked else {}),
             **({"waited": True} if self.waited else {}),
             **({"mid": True} if self.mid else {}),
@@ -1293,10 +1294,11 @@ class State:
         if value.get("changes_asked") is True and not changes:
             # stored before the requests had their IDs: it says only that one was ordered, not that a session got it
             changes = (UNNAMED,)
-            if given is not None and given.reason == CHANGES_REQUESTED:
-                given = replace(given, requests=(UNNAMED,))
-                if given.delivered_at is None and not (given.rested or given.reoffered):
-                    changes = ()
+        if given is not None and given.reason == CHANGES_REQUESTED and order.get("requests") is None:
+            # the job is that old as well, also in a state stored since: it came for the requests said to be ordered
+            given = replace(given, requests=changes or (UNNAMED,))
+            if given.delivered_at is None and not (given.rested or given.reoffered):
+                changes = ()
         return State(
             reran=runs_of(value.get("reran")),  # a state stored before ADR-1467 has neither
             stale=int(value.get("stale") or 0),

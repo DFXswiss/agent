@@ -12,6 +12,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.automerge import conditions
@@ -235,6 +236,23 @@ def test_a_second_request_beside_one_without_an_id_gets_its_own_job() -> None:
     assert order_of(step(two, State.of(old), MINUTE)).requests == (12,)
 
 
+@pytest.mark.parametrize("changes", [[machine.UNNAMED], [11]])
+def test_a_job_of_before_the_ids_stored_again_since_keeps_its_request(changes: list[int]) -> None:
+    """Review 1 of #3677: the code of #3652 stored such a state without `changes_asked`, its job still without the
+    requests. Red without the repair: the job counted as taken back and the head ended at the person."""
+    hold = ended(machine.CHANGES_REQUESTED)
+    asked = step(hold, DONE)
+    for state, booked in ((asked, ()), (delivered(asked), (11,))):
+        old = {**state.json(NOW), "changes": changes}
+        old["order"] = {name: value for name, value in old["order"].items() if name != "requests"}
+        kept = step(hold, State.of(old), MINUTE)
+        assert (kept.step, order_of(kept).id) == ("asked", order_of(asked).id)
+        assert (order_of(kept).requests, kept.changes) == ((11,), booked)
+        # ordered again since, a session got it before
+        again = State.of({**old, "order": {**old["order"], "delivered_at": None, "rested": 1}})
+        assert step(hold, again, MINUTE).changes == (11,)
+
+
 def test_a_request_taken_back_while_the_turn_runs_is_forgotten() -> None:
     """Review 2 of #3673. Red before: nothing is decided while the turn runs, so the marker stayed and the next request
     without an ID was a person's step at once."""
@@ -378,10 +396,24 @@ def test_the_read_of_a_hold_stays_below_100_ms(
 ) -> None:
     """`finish.hold_of`, its statements per pass and finished pull request, in every one of `CALLS` calls: beside
     `LINKS` task links and as many pull requests of the repository, with 1,000 links of the measured pull request, 20
-    named earlier ones and 1,000 merge orders of the workgroup."""
+    named earlier ones, 1,000 merge orders of the workgroup, and a link that names a check among 500 of the head and
+    20,000 of other heads (`finish._CHECKS`, read only then)."""
     task, session, repo = rows.finished(ops, admin=False, after_pulls=list(range(1001, 1021)))
     rows.link(ops, task, session, repo)
     rows.ordered(ops, task)
+    owner.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 1, %s, 'on', %s, %s, now())",
+        (ops.desk.wg, rows.TAG, Jsonb({"checks": ["check-7"]}), ops.scene.writer.id),
+    )
+    green = (
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) SELECT gen_random_uuid(), %s, %s, {head}, 'check_run', 'CI', 'check-' || n, 'completed',"
+        " 'success', n, now() FROM generate_series(1, %s) n"
+    )
+    [(head,)] = ops.desk.rows("SELECT head_sha FROM hub.core_pull WHERE number = %s", NUMBER)
+    owner.execute(green.format(head=f"'{head}'"), (ops.desk.org, repo, 500))
+    owner.execute(green.format(head="lpad(to_hex(n), 40, '0')"), (ops.desk.org, repo, 20_000))
     many = (
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
         " SELECT gen_random_uuid(), %s, %s, {number}, gen_random_uuid(), 'title', now() - interval '1 day'"
@@ -404,7 +436,8 @@ def test_the_read_of_a_hold_stays_below_100_ms(
         (ops.desk.org, ops.desk.wg, ops.scene.writer.id, ops.scene.writer.id),
     )
     tables = ("core_pull_task", "core_repo", "core_pull", "core_pull_facts", "pr_link", "pr_involvement")
-    quiet(migrated_db, *(f"hub.{table}" for table in (*tables, "auto_merge_order", "task")))
+    more = ("auto_merge_order", "task", "pr_link_auto_merge", "core_check")
+    quiet(migrated_db, *(f"hub.{table}" for table in (*tables, *more)))
     [(kept,)] = ops.desk.rows("SELECT facts FROM hub.core_pull_facts WHERE number = %s", NUMBER)
 
     def read() -> None:
