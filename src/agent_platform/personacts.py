@@ -17,9 +17,10 @@ The tool never calls GitHub, signs no act and decides nothing (KONZEPT E-58):
   again.
 - **The order** (`give`): the act with the account, the base, the head and every open condition the page names
   (`POST /v1/orgs/{org}/person-acts` with `request` null), for a merge also its method: the one named, else the one the
-  hub proposes; one that only a rule of the base excludes is a condition more (`METHOD_RULED`): GitHub judges it. It is a step of the person: the hub shows them exactly this act, their browser signs it with the
-  confirmation, and only then the same request goes through. A local agent and the hosted orchestrator ask alike; an
-  agent acting as a session is refused (`mode_needs_instruction`).
+  hub proposes; one that only a rule of the base excludes is a condition more (`METHOD_RULED`): GitHub judges it. It is
+  a step of the person: the hub shows them exactly this act, their browser signs it with the confirmation, and only
+  then the same request goes through. A local agent and the hosted orchestrator ask alike; an agent acting as a session
+  is refused (`mode_needs_instruction`).
 - **The outcome.** The tool reads the page until the act ended. A merge or a Ready that GitHub took is `verified` once
   the hub's own read of the pull request shows it.
 """

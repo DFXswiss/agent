@@ -914,11 +914,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: → `{repo, number, state, draft, base, head, head_sha, node_id, right, acts, release_wg, newest, outside}` / `{act, repo, number, base, head_sha, node_id, method, run_id, workflow, branch, failed_only, passed_over, request, account_id}` → `{act}`: what a person may do on GitHub through their own account, also past the platform's conditions (`agent_hub.personacts.store`).
     The hub reads its own tables only; `404 not_found` for a pull request the organization does not hold and the caller did not name; read audit `read.org.person_acts`.
     `outside` is null for a pull request the hub keeps.
-    For one the caller named (`POST /v1/orgs/{org}/person-pulls`) it is `{outcome, waiting, asked_at, read_at, methods, method}`: `outcome` `read`, `unread` (GitHub did not answer), `unknown` (GitHub shows the platform or this person no such pull request) or null before the first read, `waiting` while a read is due,
-    `methods` the merge methods allowed there and `method` the proposed one, null while they are not known.
+    For one the caller named (`POST /v1/orgs/{org}/person-pulls`) it is `{outcome, waiting, asked_at, read_at, methods, method, ruled}`: `outcome` `read`, `unread` (GitHub did not answer), `unknown` (GitHub shows the platform or this person no such pull request) or null before the first read, `waiting` while a read is due,
+    `methods` the merge methods the repository's settings allow and `method` the proposed one, null while they are not known, and `ruled` those of `methods` a rule of the base excludes.
     Unless the outcome is `read`, `state`, `draft`, `base`, `head`, `head_sha` and `node_id` are null and `acts` is empty; `right` is then the one of that read.
     Everything of it is stored by the job `personacts.pulls`, the acts included; the request computes none (E-101).
-    While GitHub did not name the caller's account to the central executor (`right.reason` `account_unconfirmed`), nothing is read and the outcome is null for every pull request alike.
+    While GitHub did not name the caller's account to the central executor for the token of their present `github` record (`right.reason` `account_unconfirmed`), nothing is read and the outcome is null for every pull request alike.
     `right` is `{account_id, role, read_at, reason}`: the right GitHub gives the caller's account in the repository as the hub read it at most 15 minutes ago; `role` null with `reason` `account_unknown` (no account named), `account_unconfirmed` (above) or `right_unread` while the hub knows none.
     `acts` names `merge`, `ready`, `approve`, `close` and `reopen`, each with `refusal` and `conditions`.
     `refusal` is what GitHub would refuse too, and nothing lifts it:
@@ -926,6 +926,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `own_pull` (nobody approves their own pull request), `account_unknown`, `right_unread` or `right_missing` (GitHub asks `read` for an approval, `triage` for closing and reopening, `write` for the rest; the author needs no role to mark ready, close and reopen).
     `conditions` (at most 80) are the platform's own codes that hold the act, and `github_blocked` and `github_behind`, which GitHub judges at the write.
     In a repository the hub does not keep these are `draft`, `frozen`, GitHub's two and `github_unread`, when GitHub said no word on its rules.
+    A merge there whose `method` is one of `ruled` also has the condition `method_ruled`; `acts` does not list it, because it depends on the method the person chooses.
     `merge` of a release of DFXswiss/agent has the refusal `release_approval_required`: it goes with `act` of the release approval, in the workgroup `release_wg` (null where the caller may not write in it).
     `newest` are the newest 10 acts on the pull request `{id, act, person_id, head_sha, passed_over, role, created_at, state, outcome, outcome_at}`, `state` `waiting`, `done` or `failed`; an act without an outcome for 16 minutes is `failed` with `act_unanswered`.
     The `POST` also takes `rerun` (`run_id`, with `failed_only` true its failed jobs alone) and `dispatch` (`workflow`, `branch`), which name no pull request; a pull request act pins `base` and `head_sha`, a merge names its `method`, and a merge and `ready` may name `node_id`, which an agent's person then signs; every field that is not of the act is left out or null (`400 request_invalid`).
@@ -4366,7 +4367,8 @@ Every field that is not of the act is null; `failed_only` is there only as `true
 `POST /v1/device-requests` never takes it (`400 header_invalid`): it comes only as `request` of `POST /v1/orgs/{org}/person-acts` or of `act` of a release approval, sealed to the preferred device of the purpose `person_act`.
 It goes to a valid central executor only, under the rules of `github.release_review` with the feature `github.person_act`, and only a request the person's own identity signed is carried out, never one of an agent or a session.
 For an act an agent asked for, the person's browser signs it with the step confirmation (`request` of `POST /v1/me/step-confirmations/{confirmation_id}/confirm`).
-Before its one write the central executor names the account of the record it opened and asks the hub (`POST /v1/device/requests/{id}/person-act`); it writes only the act the hub names, which must equal the sealed one, and reads nothing at GitHub.
+Before its one write the central executor names the account and the signature of the record it opened and asks the hub (`POST /v1/device/requests/{id}/person-act`); it writes only the act the hub names, which must equal the sealed one, and reads nothing of a repository at GitHub.
+While GitHub named no account for this record, it has GitHub name it first (`POST /v1/device/requests/{id}/github-account`).
 The hub gives one permission per request, so a write whose answer was lost (`act_unclear`) is never repeated.
 The central executor answers once, `done` with the `outcome`, the GitHub `login` and `final`, and posts the same outcome beside the sealed response:
 `done`, `act_not_connected`, `act_no_access` (GitHub gives the account no right), `act_refused` (GitHub refused it, for example for a required check), `act_stale` (the pull request or its conditions moved), `act_invalid` or `act_unclear`.
@@ -6449,15 +6451,18 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     - `approved` and `no_access`: the GitHub account IDs whose newest opinion approves exactly the released commit, those that may push to the repository and those that may not; no audit row of its own
 - Endpoint: `POST /v1/device/requests/{id}/person-act` **(new, ADR-3726)**
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.person_act` (`403 forbidden` otherwise)
-  - Request → Response: `{account_id}` → `{state, reason, act, node_id}`: whether it may write the act now, judged again from the hub's database alone for the account of the record it opened, which takes the place of the named one (`hub.github_account.confirmed_at`)
+  - Request → Response: `{account_id, record_sig?}` → `{state, reason, act, node_id}`: whether it may write the act now, judged again from the hub's database alone for the account and the record it opened; `record_sig` is the signature of that record.
+    An executor from before `record_sig` leaves it out: the account it names takes the place of the named one (`hub.github_account.confirmed_at`), and it gets no permission outside the kept repositories
     - `state` `write`: exactly one write of `act`, recorded in `hub.person_act.written_at` before the answer; `node_id` is the pull request's GraphQL ID while it is a draft that a merge or `ready` marks ready first
     - `state` `ended`: nothing is written any more, for `reason`: `read_awaited` (the read of a pull request outside the kept repositories is older than 30 seconds and is made anew; the executor asks again),
-      `written` (the one permission was given), `replaced`, `conditions_changed`, `account_changed` (another account than the act was ordered for), a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
+      `account_unconfirmed` (GitHub named no account for exactly this record; the executor has it named and asks again),
+      `written` (the one permission was given), `replaced`, `conditions_changed`, `account_changed` (another account than the act was ordered for, or GitHub named another one for this record than the executor does), a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
       For a release also `cancelled`, `expired`, the fact that moved (`stale_head`, `stale_base`, `stale_tree`) or what the merge executor refuses before its own merge (`release_unapproved`, `release_untrusted`, `release_expired`, `release_stale`, `review_facts_missing`)
     - no audit row of its own
 - Endpoint: `POST /v1/device/requests/{id}/github-account` **(new, ADR-3819)**
-  - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `credential.check` (`403 forbidden` otherwise)
-  - Request → Response: `{account_id}` → `{}`: the account GitHub named for the token of the requester's own record; it becomes the person's account and is proven (`hub.github_account.proven_account`), and the audit row `request.write` commits with it.
+  - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `credential.check` or `github.person_act` (`403 forbidden` otherwise)
+  - Request → Response: `{account_id, record_sig}` → `{}`: the account GitHub named for the token of the requester's own record, and the signature of that record; it becomes the person's account and is proven for this record (`hub.github_account.proof_account`, `proof_sig`), and the audit row `request.write` commits with it.
+    `409 conflict` reason `credential_changed` when that record is not the person's present one any more: nothing changes.
     What the person named within 15 minutes before and was not read for this account shows `outside.waiting` true and is read again by the job `personacts.pulls`
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:session

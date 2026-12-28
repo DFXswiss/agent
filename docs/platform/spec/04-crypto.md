@@ -2455,7 +2455,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: routing of device requests
 - Data: Device request kind `github.person_act` (ADR-3726): who asked for which act, the repository, pull request, base and head, run or workflow and branch, the conditions the person passed over, the GitHub account and the role GitHub gives it, when, and the outcome; the request's body and the answer are HPKE end to end, and the account's token never reaches the hub
   - Purpose: judging the act and its conditions, the one permission to write, audit `pr.person_act`
-- Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge, the author's account number, the role of the person's account, the allowed merge methods, and when it was asked and read; never a title, a text or a file name
+- Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge, the author's account number, the role of the person's account, the allowed merge methods and those a rule excludes, and when it was asked and read; never a title, a text or a file name
   - Purpose: judging that person's act there; shown to that person alone
 - Data: An act on GitHub an agent asks its person for (`act` and `envelope` of `hub.step_confirmation`, ADR-3819): the act as the person sees it, and the HPKE request the person signed for it
   - Purpose: the person confirms exactly this act; the envelope is never answered

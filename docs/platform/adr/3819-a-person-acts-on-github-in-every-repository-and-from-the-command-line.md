@@ -28,7 +28,7 @@ Rule E-102 names no list of repositories and no kind of client, so the three go.
 3. The API serves what the job stored, with the time and the outcome of the read (`outside`): `read`, `unread` when GitHub did not answer, or `unknown`.
    `unknown` stands for a pull request that does not exist, a repository the connection does not reach and a private one the account may not read, so nobody learns that a private repository exists.
    The job also stores the acts with what holds them, and what time alone changes: a right older than 15 minutes, a freeze, a read nobody made.
-   The page computes none of it (rule E-101).
+   The page computes none of it (rule E-101), nor whether a read is still awaited.
 4. The row belongs to the person who named it: nobody else sees it, and no act of another person is judged from it.
 5. The act pins base and head from that read, and GitHub judges the write.
    No condition of the platform exists there but the organization's merge freeze.
@@ -45,14 +45,23 @@ So neither a named number (`PUT /v1/me/github-account`) nor the number in the re
 
 1. Only GitHub's own answer counts.
    The person's client sends the device request `credential.check` with the kind `github` to the central executor.
-   It opens the person's record, asks GitHub with that token whose it is (`GET /user`), and hands the number to the hub (`POST /v1/device/requests/{id}/github-account`).
-2. For a repository the hub does not keep, nothing is read and nothing that was read is shown before that (`account_unconfirmed`).
+   It opens the person's record, asks GitHub with that token whose it is (`GET /user`), and hands the number and the signature of that record to the hub (`POST /v1/device/requests/{id}/github-account`).
+2. The proof holds for exactly that record.
+   The hub keeps the signature with the account (`hub.github_account.proof_sig`) and compares it with the person's present `github` record each time it asks for the proof.
+   So a disconnect, another record in its place and every new version of it end the proof with their own commit, whichever way they are written.
+   A new version also comes from the platform itself, when the person's keys rotate or a renewed token is stored; the account is then proven anew.
+3. An answer about an earlier record is refused (`409 conflict` `credential_changed`) and changes nothing.
+   The hub holds the present record while it stores the proof, so a disconnect at the same moment comes after it and ends it.
+4. For a repository the hub does not keep, nothing is read and nothing that was read is shown without the proof (`account_unconfirmed`).
    Until then every pull request answers alike, whether it exists or not.
-3. Another account named later, or another one the executor opens at a write, ends the proof, and what was read for the old account is no longer shown.
+5. Another account named later ends the proof, and what was read for the old account is no longer shown.
    What the person named within 15 minutes before the new proof is read again; the job marks it, so the proof writes only the account and its audit row, in one commit.
-4. The page and the command line start the check by themselves, once, when the hub asks for it.
-   A person the hub confirmed before this decision is checked once more.
-5. The rollout of a release merged on GitHub without a merge grant asks for the same proof.
+6. Before a write the central executor names the record it opened with its account, in every repository (`POST /v1/device/requests/{id}/person-act`).
+   Without a proof of exactly this record the hub gives no permission; the executor then asks GitHub whose token it is, hands that over and asks the hub again.
+   When GitHub names another account than the record does, the act ends before any permission to write (`act_not_connected`).
+7. The page and the command line start the check by themselves, once, when the hub asks for it.
+   A person whose account was proven before the proof named a record is checked once more.
+8. The rollout of a release merged on GitHub without a merge grant asks for the same proof.
    ADR-3726 took the number of the person's own record there, which that person could have written.
 
 ### The base and the head at the write
@@ -69,10 +78,15 @@ GitHub offers no merge that names its base, so no check of the platform can clos
 
 ### The merge method
 
-The hub reads the allowed methods with the pull request: those of the repository and of the rules of the base.
-It proposes one in the order of its own merges: a merge commit, then squash, then what is allowed.
-Another method is refused before anything is sent (`409 conflict` `method_not_allowed`), and the answer names the allowed ones (`allowed_methods`).
-While the methods are not known, for example with a merge queue, GitHub judges the method.
+The hub reads the merge methods with the pull request, and tells two things apart.
+
+- A method the repository's settings switch off: GitHub refuses it to everybody.
+  So does the platform, before anything is sent (`409 conflict` `method_not_allowed`), and the answer names the allowed ones (`allowed_methods`).
+- A method a rule of the base excludes, or every one where a merge queue merges: GitHub lets whoever may pass the rule use it.
+  The merge then has the condition `method_ruled`, which the person passes over like every other one, and GitHub judges it (rule E-102).
+
+It proposes one in the order of its own merges, first among those no rule excludes: a merge commit, then squash, then what is allowed.
+While the methods are not known, GitHub judges the method.
 
 ### The one draft
 
@@ -89,6 +103,7 @@ A run without a failed job is refused (`nothing_failed`).
 In a repository the hub does not keep, the person names the run, and the hub knows neither the run nor the right.
 The act passes over the one condition `run_unread`, and GitHub judges it at the write.
 The answer is the same whether the repository or the run exists.
+The page of such a pull request takes the run's number and offers all its jobs or the failed ones alone.
 `dispatch` stays with the kept repositories.
 
 ### The command line
@@ -97,6 +112,7 @@ The answer is the same whether the repository or the run exists.
    The route is an entry of `agents.scope.ORCHESTRATOR_EXCEPTIONS` (ADR-1750 gap G1), so both need the person's step confirmation of exactly that request.
 2. The confirmation stores and shows the whole act: the GitHub account that writes, repository, pull request, base, head, node ID, method and every condition passed over.
    The agent names the account with its request, and another account by the time of the order writes nothing (`account_changed`).
+   It takes the account from the person's own record, and refuses the act before anybody is asked when no own account is connected (`account_unknown`).
 3. The person confirms it in the browser with a fresh passkey assertion, and the browser seals and signs `github.person_act` for exactly the act it shows.
    The hub keeps that request with the confirmation, takes it when the agent repeats its request, and never answers it to the agent.
 4. So the central executor's check does not change: it takes only a request the person's own identity signed.
@@ -117,6 +133,8 @@ There is no feature switch.
 | --- | --- |
 | Somebody names another person's account to see its repositories | GitHub names the account of the token; before that nothing is read or shown |
 | A person writes a foreign number into their own record | the number in the record plays no part, only GitHub's answer does |
+| A proof that outlives its record | it holds for the signature of the present record alone, and a late answer about another one is refused |
+| A record whose token belongs to another account than its number | the executor names the record before a write, and the hub permits only the account GitHub named for it |
 | A forged confirmation | needs the person's passkey and the signature of the person's identity |
 | A replayed request | one request ID, one use of a confirmation, one permission to write |
 | Another repository, head or base | the executor compares the sealed act with the one the hub names |
@@ -142,7 +160,9 @@ The names of the repository, base and head of such a pull request are stored in 
   The order reserves these bases; github.com stays the way for them.
 - The one read of the central executor for the proof is a check of a credential, as `credential.check` makes for every other kind, and no read of a repository (rule E-93).
 - The migration comes before the hub, the hub before the central executor.
-  Until the central executor is updated it answers the proof `failed`, so no repository outside the kept ones opens, and it refuses a re-run of the failed jobs alone (`act_invalid`, nothing written).
+  Until the central executor is updated it answers the proof `failed`, so no repository outside the kept ones opens and nothing is written there, and it refuses a re-run of the failed jobs alone (`act_invalid`, nothing written).
+  In a kept repository an executor that names no record writes as ADR-3726 decided, by the number the record holds.
+  An updated executor with an older hub writes nothing (`act_invalid`).
 
 ## Alternatives
 

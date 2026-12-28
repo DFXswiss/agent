@@ -776,7 +776,10 @@ def ask(
         return _ended("written")
     asked = Asked(**{name: act[name] for name in Asked.__dataclass_fields__})
     scope = Scope(act["person_id"], act["org_id"], now, switches)
-    held = _older(connection, scope, asked, account) if record is None else _unproven(connection, scope, account, record)
+    if record is None:
+        held = _older(connection, scope, asked, account)
+    else:
+        held = _unproven(connection, scope, account, record)
     if held is not None:
         return _ended(held)
     if asked.act in PULL_ACTS:

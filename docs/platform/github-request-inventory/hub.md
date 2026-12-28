@@ -584,6 +584,7 @@ Notes to the formulas:
 25. H-117 reads only pull requests that a person with a proven account named (ADR-3819).
     It reads once per named read, once per write whose read is over 30 s old, and again while GitHub computes.
     Each read brings the pages of H-116 and the merge methods with it.
+    The repository's settings and the rules of the base are judged apart from the same answers, so no request is sent twice for it.
     A read GitHub does not answer is made once more at once, but not after a throttle.
 
 ### Figures in the repository

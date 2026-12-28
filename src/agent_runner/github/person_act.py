@@ -27,10 +27,10 @@ neither the hub nor the body alone and writes only when every check holds, in th
 
 Then it writes the act (`_write`): the merge with the pinned `sha`, a draft marked ready first, which must be the pull
 request of the act by GitHub's own answer before anything is merged. GitHub judges the account's right at that write,
-so nobody gains one. No read of a pull request goes before it and none after it (rule E-93). GitHub pins the head of a merge and an
-approval only: Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when
-GitHub refuses its merge. No merge pins the branch it goes into: the hub compares it before it lets the merge be
-written, and a draft once more with GitHub's answer to Ready.
+so nobody gains one. No read of a pull request goes before it and none after it (rule E-93). GitHub pins the head of a
+merge and an approval only: Ready, a close and a reopening take the pull request as it stands then, and a draft stays
+ready when GitHub refuses its merge. No merge pins the branch it goes into: the hub compares it before it lets the merge
+be written, and a draft once more with GitHub's answer to Ready.
 
 **One write.** The hub gives one permission per request and never a second one, so a lost answer (`act_unclear`) is
 never followed by a blind repeat: the hub's own facts show what came of it.
