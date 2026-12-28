@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import io
 import logging
 import shutil
 import subprocess
@@ -20,6 +21,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 HEADER = "endpoint,duration_ms,measured_at,ignored_until\n"
 OLD, NEW = "2026-12-24T08:00:00.000Z", "2026-12-24T12:00:00.000Z"
+MIDDLE = "2026-12-24T10:00:00.000Z"
 
 
 def load(name: str) -> ModuleType:
@@ -876,12 +878,78 @@ def test_the_volume_scenes_enter_the_slowest_request_of_every_route_they_answere
     assert file.read_text("utf-8") == f"{HEADER}GET /a,120.0,{NEW},\nGET /b,1.0,{NEW},\nGET /c,300.0,{OLD},\n"
     said = capsys.readouterr()
     kept = "production value kept: GET /c: 300.0 ms, test VM 9.0 ms"
-    assert said.out == f"{kept}\n{slow}\n{fast}\n{request(NEW, '/c', '9.0')}\n{gone}\n"
+    # the slowest request of /a with the time of its newest one, up to which its row was judged
+    assert said.out == f"{kept}\n{request(NEW, '/a', '120.0')}\n{fast}\n{request(NEW, '/c', '9.0')}\n{gone}\n"
     assert "over 100 ms: GET /a: 1 of 3 requests, the slowest 120.0 ms" in said.err
     assert "left out, no route of the hub: GET /gone" in said.err
     assert ("the scenes failed (pytest ended with 1)" in said.err) == bool(code)
     volume = file.with_name(measure.times.VOLUME_VALUES).read_text("utf-8")
     assert volume == f"{values}GET /a,120.0,{NEW}\n"
+
+
+def test_a_request_the_hub_flags_over_the_bound_puts_its_row_over_it_also_rounded_to_100_ms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The hub writes 100.04 ms as `ms=100.0 budget=over`: the row is over the bound, in the list, in
+    `volume-values.csv` and fed again from standard output; `ms=100.0 budget=ok` stays within it."""
+    file = tmp_path / "times.csv"
+    file.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\n", "utf-8")
+    values = "endpoint,duration_ms,measured_at\n"
+    file.with_name(measure.times.PRODUCTION).write_text(values, "utf-8")
+    flagged = request(NEW, "/a", "100.0").replace("budget=ok", "budget=over")
+    log = [request(OLD, "/a", "100.0"), flagged, request(NEW, "/b", "100.0")]
+
+    def run_test(test: list[str], postgres: str, log_file: Path, options: tuple[str, ...] = ()) -> int:
+        log_file.write_text("\n".join(log) + "\n", "utf-8")
+        return 1
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a", "GET /b"})
+    assert measure.main(["--volume", "--file", str(file)]) == 1
+    rows = f"{HEADER}GET /a,{measure.times.OVER_ROUNDED},{NEW},\nGET /b,100.0,{NEW},\n"
+    assert file.read_text("utf-8") == rows
+    volume = file.with_name(measure.times.VOLUME_VALUES).read_text("utf-8")
+    assert volume == f"{values}GET /a,100.01,{NEW}\n"
+    said = capsys.readouterr()
+    assert said.out == f"{flagged}\n{request(NEW, '/b', '100.0')}\n"
+    assert "over 100 ms: GET /a: 1 of 2 requests, the slowest 100.01 ms" in said.err
+    assert "GET /b:" not in said.err
+    again = tmp_path / "again" / "times.csv"
+    again.parent.mkdir()
+    again.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\n", "utf-8")
+    again.with_name(measure.times.PRODUCTION).write_text(values, "utf-8")
+    assert measure.times.main(["--keep-production", "--file", str(again)], io.StringIO(said.out)) == 0
+    assert again.read_text("utf-8") == rows
+
+
+def test_the_lines_of_the_volume_scenes_fed_again_give_the_rows_the_run_entered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Standard output carries the end of the window the run judged: fed again with `--keep-production` into the list
+    as it was, a slow request older than the row still replaces it, as the run's own entry did."""
+    held = f"{HEADER}GET /a,7.5,{MIDDLE},\n"
+    values = "endpoint,duration_ms,measured_at\n"
+    file, again = tmp_path / "times.csv", tmp_path / "again" / "times.csv"
+    again.parent.mkdir()
+    for each in (file, again):
+        each.write_text(held, "utf-8")
+        each.with_name(measure.times.PRODUCTION).write_text(values, "utf-8")
+
+    def run_test(test: list[str], postgres: str, log: Path, options: tuple[str, ...] = ()) -> int:
+        log.write_text(f"{request(OLD, '/a', '250.0')}\n{request(NEW, '/a', '3.0')}\n", "utf-8")
+        return 1
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["--volume", "--file", str(file)]) == 1
+    entered = f"{HEADER}GET /a,250.0,{NEW},\n"
+    assert file.read_text("utf-8") == entered
+    out = capsys.readouterr().out
+    assert out == f"{request(NEW, '/a', '250.0')}\n"
+    assert measure.times.main(["--keep-production", "--file", str(again)], io.StringIO(out)) == 0
+    assert again.read_text("utf-8") == entered
 
 
 def test_the_scenes_run_as_one_pytest_of_the_tests_marked_volume_with_the_recorder(

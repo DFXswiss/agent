@@ -37,8 +37,9 @@ that file, so the small database of a later single measurement never replaces a 
 of a request or of a job (`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request, statement, step
 of a job or lock hold that its own report names over its bound (`tests/platform/hub/volume/overrun.py`); the run then
 ends with 1 and names each of them, after the rows were entered. Standard output ends with the line of each route's
-slowest request, which `python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file
-of the run (without `volume-values.csv`, which only the run's own checkout writes). A scene builds millions of rows:
+slowest request, with the time of its newest request in front (`slowest`), which
+`python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file of the run as the same
+row (without `volume-values.csv`, which only the run's own checkout writes). A scene builds millions of rows:
 run it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test marked `volume`).
 """
 
@@ -57,6 +58,7 @@ import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path("tests", "platform", "hub")
@@ -284,13 +286,21 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
 
 
 def slowest(lines: Sequence[str]) -> list[str]:
-    """The line of the slowest request of every endpoint in `lines`, sorted by endpoint; of two as slow the first."""
+    """The line of the slowest request of every endpoint in `lines`, sorted by endpoint; of two as slow the first. It
+    carries the timestamp of the endpoint's newest request, the end of the window the run judged, as the row the run
+    entered does (`response_times.py`, `fed`): fed again, the line gives that row, never an older one."""
     found: dict[str, tuple[float, str]] = {}
+    last: dict[str, tuple[Any, str]] = {}
     for line in lines:
-        row = times.measurement(line)
-        if row is not None and (row.endpoint not in found or float(row.duration_ms) > found[row.endpoint][0]):
-            found[row.endpoint] = (float(row.duration_ms), line)
-    return [found[name][1] for name in sorted(found)]
+        row, parts = times.measurement(line), times.LINE.match(line)
+        if row is None or parts is None:
+            continue
+        name, at, rest = row.endpoint, parts.group("at"), line[parts.end("at") :]
+        if name not in found or float(row.duration_ms) > found[name][0]:
+            found[name] = (float(row.duration_ms), rest)
+        if name not in last or times.newer(row, last[name][0]):
+            last[name] = (row, at)
+    return [last[name][1] + found[name][1] for name in sorted(found)]
 
 
 def measure_volume(scenes: Sequence[str], file: Path) -> int:

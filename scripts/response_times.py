@@ -19,7 +19,8 @@ other than `Z` is turned into UTC. The person or session that operates the hub f
 
 Every `hub.request` line counts, and the bound holds for every single request (ADR-1191): the slowest request of the fed
 log decides an endpoint (`<method> <route>`), never its newest line alone. Its row gets that duration and the time of
-the endpoint's newest line in the log, up to which it was judged. An endpoint whose newest line is not newer than its
+the endpoint's newest line in the log, up to which it was judged. A line the hub flags `budget=over` with `ms=100.0`
+(it writes one decimal) counts as `OVER_ROUNDED`, over the bound. An endpoint whose newest line is not newer than its
 row keeps the row, except that the slower one of two logs that end with the same request stays; a measured route the
 file does not hold yet is added. So feeding the same log twice, in any order of its lines, or an older one, changes
 nothing (a time in the future, from a wrong clock, counts as older). What is no route of the hub, such as `(unmatched)`
@@ -143,6 +144,11 @@ LINE = re.compile(
     r"^(?P<at>\S+)\s.*?\bhub\.request\s+method=(?P<method>\S+)\s+route=(?P<route>\S+)\s.*?\bms=(?P<ms>\S+)"
 )
 """A timestamped `hub.request` line: its timestamp, method, route and duration in ms."""
+OVER = re.compile(r"\sbudget=over(?:\s|$)")
+"""The hub's own flag of a request over the bound, which also marks one its duration rounds down to `BOUND_MS`."""
+OVER_ROUNDED = "100.01"
+"""The duration of a flagged request written as `BOUND_MS`: the hub writes one decimal, so it took more than 100.0 and
+less than 100.05 ms, and this value in between keeps its row over the bound."""
 REQUEST = re.compile(r"\bhub\.request\s")
 """Any `hub.request` line, also one that `LINE` does not take (it is counted as skipped)."""
 FRACTION = re.compile(r"\.(\d+)")
@@ -349,13 +355,16 @@ def duration(text: str) -> str | None:
 
 
 def measurement(line: str) -> Row | None:
-    """The measurement of a timestamped `hub.request` line, else None."""
+    """The measurement of a timestamped `hub.request` line, else None. A request the hub flags over the bound
+    (`budget=over`) is over it here too, also when its written duration rounds down to the bound (`OVER_ROUNDED`)."""
     found = LINE.match(line)
     if found is None:
         return None
     moment, ms = timestamp(found.group("at")), duration(found.group("ms"))
     if moment is None or ms is None:
         return None
+    if float(ms) == BOUND_MS and OVER.search(line):
+        ms = OVER_ROUNDED
     # `NEVER` is no duration in the file, so a whole `0` gets the decimal the hub writes
     return Row(f"{found.group('method')} {found.group('route')}", "0.0" if ms == NEVER else ms, moment)
 
