@@ -1033,21 +1033,25 @@ def test_a_check_after_the_address_keeps_the_time_of_the_address() -> None:
     assert (code, seen, read) == ("C#S", [(1.0, True)], [1.0])
 
 
-@pytest.mark.timing  # the turn is given up within a bound after `mail_turn_hold` (CONTRIBUTING: `timing`)
 def test_the_mailbox_turn_ends_only_a_while_after_the_mail_was_read() -> None:
     """Logins that share a mailbox: the next one sends its address only `mail_turn_hold` after this one read its mail,
-    so the mail this one took was received before the next one's window starts (ADR-100 section 2)."""
+    so the mail this one took was received before the next one's window starts (ADR-100 section 2). The hour of the
+    hold passes on the loop's clock, which the test sets forward: still held after half of it, free after all of it."""
     box = Scripted([page("challenge"), page("check_email"), page("code", code="C#S")])
+    hold = 3600.0
 
-    async def main() -> tuple[str, bool, bool]:
+    async def main() -> tuple[str, list[bool]]:
+        loop = asyncio.get_running_loop()
+        real, ahead = loop.time, 0.0
+        loop.time = lambda: real() + ahead  # type: ignore[method-assign]
         driver = Driver(
             box,
             PLAN,
             url="https://x.example/oauth/authorize",
-            opts=dataclasses.replace(FAST, mail_turn_hold=0.05),
+            opts=dataclasses.replace(FAST, mail_turn_hold=hold),
             progress=lambda _s: asyncio.sleep(0),
             human=lambda _b, _p: owner(),
-            end=asyncio.get_running_loop().time() + 1.0,
+            end=loop.time() + 60.0,
             clock=lambda: 1.0,
         )
 
@@ -1059,11 +1063,14 @@ def test_the_mailbox_turn_ends_only_a_while_after_the_mail_was_read() -> None:
 
         driver._mail = mail  # type: ignore[method-assign,assignment]
         code = await driver.run()
-        held = driver.lock.locked()
-        await asyncio.sleep(0.5)
-        return code, held, driver.lock.locked()
+        held = [driver.lock.locked()]
+        for ahead in (hold / 2, hold):
+            for _pass in range(3):  # a timer that is due runs within the loop's next passes
+                await asyncio.sleep(0)
+            held.append(driver.lock.locked())
+        return code, held
 
-    assert asyncio.run(main()) == ("C#S", True, False)
+    assert asyncio.run(main()) == ("C#S", [True, True, False])
 
 
 # --- the code of the mail ------------------------------------------------------------------------------------------
