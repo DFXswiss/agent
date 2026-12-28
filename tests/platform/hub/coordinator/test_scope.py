@@ -252,6 +252,24 @@ def test_with_the_records_deciding_the_scope_comes_from_the_records(ops: Ops) ->
     assert on[0].scopable  # the clean Review 1 record makes the head scopable
 
 
+def test_a_scope_names_a_bounded_number_of_earlier_records_the_newest_first(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More earlier review records with merge blockers than a scope names (`scope.FINDINGS_MAX`): it names the newest
+    ones, and a clean record between them takes no place."""
+    monkeypatch.setattr(scope, "FINDINGS_MAX", 2)
+    task, session, repo, now = _observed(ops)
+    ids, since = (task, session, repo), now - timedelta(minutes=50)
+    _oldest, middle, newest = (
+        _record(ops, ids, 2, digit * 40, blockers=1, at=now - timedelta(minutes=minutes))
+        for digit, minutes in (("c", 40), ("d", 30), ("e", 20))
+    )
+    _record(ops, ids, 1, "e" * 40, blockers=0, at=now - timedelta(minutes=10))
+    with ops.hub.pool.connection() as connection:
+        found = scope.record_findings(connection, UUID(repo), NUMBER, HEAD, since)
+    assert found == (machine.Found(newest, 2, "e" * 40, 1), machine.Found(middle, 2, "d" * 40, 1))
+
+
 def test_a_scope_of_records_names_the_record_and_its_findings(app: GitHubApp, github: GitHub) -> None:
     """A scope judged for a candidate of the records names the reviewed Review 1 record and the earlier records with
     merge blockers, and no comment (`machine.Scope.record_id`, `machine.Scope.records`); a `full` one too."""
