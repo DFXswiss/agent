@@ -1,7 +1,11 @@
-// U-WEB-chart-full-width (CONTRIBUTING.md "Every chart fills the full width", ADR-3757): at every viewport width every
-// chart of the web client fills the full width of the content area it stands in - the page's content column, or the
-// content width of a card or section that spans it -; two charts never stand side by side, several stand one below the
-// other, each in the full width. No exception by page, breakpoint or feature.
+// U-WEB-chart-full-width (CONTRIBUTING.md "Every chart fills the full width",
+// docs/platform/adr/3757-every-chart-fills-the-full-width.md): at every viewport width every chart of the web client
+// fills the full width of the content area it stands in - the page's content column, the content width of a card or
+// section that spans it, or the content width of the dialog or drawer it stands in -; two charts never stand side by
+// side, several stand one below the other, each in the full width. No exception by page, breakpoint or feature. A chart
+// never stands inside a grid that has more than one column at any breakpoint, also not when it spans every column
+// (`col-span-full`, `lg:col-span-2`): it stands outside such a grid. The topic timeline (`TimelineScreen.tsx`) is no
+// chart under this rule and is not read (it renders no `<Chart>` or `<LineChart>`).
 //
 // The guard reads the parsed tree of every file of `web/src` (the TypeScript parser) and names, with its file and line,
 // every use of `<Chart>` or `<LineChart>` - or of a component of the same file that renders one, also through further
@@ -9,7 +13,8 @@
 // a prop that takes it), in an element of the same file that puts it beside other content:
 //
 // - a grid of more than one column: `grid-cols-<n>` with n > 1, `grid-cols-[…]` with more than one track (also
-//   `repeat(auto-fit, …)`), `grid-flow-col`;
+//   `repeat(auto-fit, …)`), `grid-flow-col` - whatever the element between them spans (`col-span-full`, a span over
+//   every column), since a span exempts nothing;
 // - columns: `columns-<n>` with n > 1, `columns-<size>`, `columns-[…]`;
 // - a row: `flex-row` or `flex-row-reverse`, `inline-flex`, or `flex` without a `flex-col` of no variant or of the same
 //   variant, once the row holds the chart beside a sibling (an element, text or an expression that renders JSX) or
@@ -23,10 +28,10 @@
 // `className` or `class`, also in a template, a condition or a constant string of the same file. Each offending
 // element is named once per kind, however many charts it holds.
 //
-// It leaves to the review (REVIEW.md "Every chart fills the full width"): a wrapper in another file (a page that puts a
+// It leaves to the review: a wrapper in another file (a page that puts a
 // chart component of another file into a grid, as the costs overview did), a class that comes from a prop, a function
 // or another file, a width computed in `calc(…)` or a style from a variable, a column that comes from CSS outside the
-// classes, and a dialog or sheet narrower than the page (its content area is the dialog). The shared charts
+// classes, and whether a chart in a dialog or drawer fills the dialog's content width. The shared charts
 // themselves (`ui/charts`, `ui/calm/LineChart.tsx`) lay out their own parts and are not read.
 //
 // The fixtures at the end prove that each form yields exactly one finding and that what only looks alike passes.
@@ -472,6 +477,19 @@ describe('every chart fills the full width (ADR-3757)', () => {
         'a grid of several columns',
       ],
       ['<div className="grid lg:grid-flow-col"><Chart id="a" {...props} /></div>', 'a grid that adds columns'],
+      // a span over every column exempts nothing: the chart stands outside such a grid
+      [
+        '<div className="grid gap-4 lg:grid-cols-2"><p>a</p><p>b</p><div className="col-span-full"><Chart id="a" {...props} /></div></div>',
+        'a grid of several columns (lg:grid-cols-2)',
+      ],
+      [
+        '<section className="grid md:grid-cols-2"><div className="md:col-span-2 w-full"><LineChart title="t" series={[]} xLabels={[]} /></div><p>text</p></section>',
+        'a grid of several columns (md:grid-cols-2)',
+      ],
+      [
+        '<div className="grid grid-cols-1 sm:grid-cols-2 [&>*]:col-span-full"><Chart id="a" {...props} /></div>',
+        'a grid of several columns (sm:grid-cols-2)',
+      ],
       // columns
       ['<div className="md:columns-2"><Chart id="a" {...props} /></div>', 'columns (md:columns-2)'],
       // a row: from a breakpoint, plain `flex`, `inline-flex`, a class of a constant in a template
