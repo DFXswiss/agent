@@ -4575,6 +4575,7 @@ row a reader does not see.
     The window is that of the capacity charts (as `GET /v1/monitoring/capacity`, steps of 300, 1800, 7200 or 21600 s, at most 360 points), one point per step, `ts` its start.
     `load_pct` is the load figure of the runner devices (`load_use`; each measurement's rounded up to a whole percent as `load_use.pct` is, then averaged exactly) averaged over the step per device and weighted by its CPU cores over the devices with a figure and known cores (`measured`, with their `cores`).
     `free_pct`, the platform's free capacity, is 100 less `load_pct`, read as stored with the step (`hub.fleet_platform_step.free_pct`, KONZEPT E-101); the head figure `free` reads the same column.
+    `load_pct` has one decimal place, a half rounded up (28.25 reads 28.3; to the even digit before contracts/changes/FLEET-FREE-CAPACITY.md), and `free_pct` is 100 less that rounded figure.
     Both are null while no such device was measured (hub migration `20261228174450_fleet_step_free` filled `free_pct` in the steps stored before it); `devices` counts every runner device with a measurement in the step, so a device without a figure is told and never makes the line null.
     `core_hours` is the work the platform carried: the CPU core-hours the sessions and work VMs measured in the step (the term of the runner usage, ADR-477), null when none measured CPU.
     The request reads only the steps the hub's background pass stored (`hub.fleet_platform_step`, job `monitoring.fleet_steps`); a step that starts at or after `computed_through` or before the back-fill reached it is `computed: false` with null figures and 0 counts.
@@ -4584,7 +4585,7 @@ row a reader does not see.
   - Request → Response: `?range=` as above → `{device_id,range,from,to,step,computed_through,points:[{ts,computed,measurements,figures,cpu_pct,memory_pct,disk_pct,load_pct,free_pct?,free_cpu_pct?,free_memory_pct?,free_disk_pct?}]}` (`agent_hub.platform.fleet_series`).
     Every figure comes from the device's load measurements (`hub.device_load`): `cpu_pct` and `memory_pct` the averaged CPU and memory use of the whole device, `disk_pct` the averaged use of the room a new VM may be promised on its disk (100 less the disk share of the free figure), `load_pct` the averaged load figure.
     Each measurement's load figure is rounded up to a whole percent as `load_use.pct` of `GET /v1/platform/fleet` is (a steady free figure of 0.399 reads 61 in both).
-    `cpu_pct` and `memory_pct` are null without a measurement, `disk_pct` and `load_pct` without a figure.
+    `cpu_pct` and `memory_pct` are null without a measurement, `disk_pct` and `load_pct` without a figure; each is rounded as `load_pct` of the platform's series, a half up.
     `free_pct`, `free_cpu_pct`, `free_memory_pct` and `free_disk_pct` are 100 less these figures, read as stored with the step (`hub.fleet_device_step`, KONZEPT E-101); they are null where those are; the migration that added them filled the steps stored before it.
     The request reads only the stored steps (`hub.fleet_device_step`); a device that is no runner device of the fleet (removed or unknown, or a central executor's host) is `404 not_found`; every read is in the audit (`read.platform.fleet_device_series`).
 - Endpoint: `PUT /v1/platform/devices/{device}/pause`

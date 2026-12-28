@@ -923,10 +923,11 @@ def _summary(
     }
 
 
-def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict[str, Any]:
+def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]], *, usable: bool = True) -> dict[str, Any]:
     """`summary` counted from the lists of an answer that cut none of them: they hold every device and VM of the
     platform then, so each figure is the database's count by the same rules (`_summary`; `memory_alarmed` is its
-    fresh alarm, `active_of` its active work, `group_of` its group) without reading them a second time."""
+    fresh alarm, `active_of` its active work, `group_of` its group) without reading them a second time. Without
+    `usable` the usable devices are neither counted nor named: only a build counts them (`figures_after`)."""
     groups = dict.fromkeys(GROUPS, 0)
     tests = dict.fromkeys(TEST_KINDS, 0)
     active_tests = dict.fromkeys(TEST_KINDS, 0)
@@ -942,7 +943,7 @@ def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict
         # FLEET-STATE: each device in exactly one state, so the four add up to `devices`
         "states": fleet_state.counts_of(devices),
         "capacity_low": fleet_state.capacity_low_of(devices),
-        "usable": fleet_state.usable_of(devices),
+        **({"usable": fleet_state.usable_of(devices)} if usable else {}),
         "vms": len(vms),
         "memory_alarms": memory_alarmed(vms),
         "active_vms": sum(device["active"]["vms"] for device in devices),
@@ -1326,7 +1327,7 @@ def figures_after(
     before = [*devices, *(row for row, _ in changed)]
     now = [row for _, row in changed]
     stored = {name: value for name, value in figures["summary"].items() if name != "usable"}
-    summary = _less(stored, _less(summary_of(before, vms), summary_of(now, [])))
+    summary = _less(stored, _less(summary_of(before, vms, usable=False), summary_of(now, [], usable=False)))
     hardware = _less(figures["hardware_total"], hardware_total(devices))
     for name, count in _COUNTED_BY.items():
         hardware[name] = hardware[name] if hardware[count] else None

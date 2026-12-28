@@ -13,6 +13,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1158,17 +1159,27 @@ def test_the_release_before_never_reads_an_answer_with_the_usable_devices(
 
 def test_no_request_counts_the_usable_devices(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """KONZEPT E-101, Review 2 of #3811, point 1: `summary.usable` is what a build stored. After an operator's change
-    the request neither counts it anew nor serves the count from before; the next build stores the new one."""
+    the request neither counts it anew nor serves the count from before; the next build stores the new one. Nor does it
+    count the usable devices only to drop them (Review 2 of #3854): `usable_of` never runs while no build does."""
     reader = admin(watch)
     before = read(reader)["summary"]
     settled(reader)
+    counted: list[int] = []
+    usable_of = fleet_state.usable_of
+
+    def counting(devices: Iterable[Mapping[str, Any]]) -> int:
+        counted.append(usable_of(devices))
+        return counted[-1]
+
     with monkeypatch.context() as patch:
         patch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+        patch.setattr(fleet_state, "usable_of", counting)
         assert reader.browser.get(ROUTE).json()["summary"]["usable"] == before["usable"]
         closed(watch, reader, watch.own.id)
         for path in (ROUTE, f"{ROUTE}?part=summary", f"{ROUTE}?limit=1", f"{ROUTE}?part=overview&limit=1"):
             summary = reader.browser.get(path).json()["summary"]
             assert (summary["paused"], "usable" in summary) == (before["paused"] + 1, False), path
+            assert counted == [], path
     after = read(reader)["summary"]
     assert (after["paused"], after["usable"]) == (before["paused"] + 1, before["usable"] - 1)
 

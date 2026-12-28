@@ -16,6 +16,8 @@ Additive change (ADR-027 section 3).
 - `api/platform-fleet-series.response.json`: every point gains the optional `free_pct`, 100 less `load_pct`.
 - `api/platform-fleet-device-series.response.json`: every point gains the optional `free_pct`, `free_cpu_pct`, `free_memory_pct` and `free_disk_pct`, 100 less `load_pct`, `cpu_pct`, `memory_pct` and `disk_pct`.
 - The free figures of both series are stored with their step and a request only reads them (KONZEPT E-101, hub migration `20261228174450_fleet_step_free`).
+- The rounding of the figures of the use in both series changes at a tie: `load_pct`, `cpu_pct`, `memory_pct` and `disk_pct` now round a half up, where they took it to the even digit before.
+  So 28.25 % in use reads 28.3, not 28.2, and its free counterpart 71.7: the two add up to 100, since the database rounds the use the same way before it takes it from 100.
 - Every free figure is null while its figure of the use is null; every figure of the use stays for older clients.
   The migration fills them in every stored step a range can show, so the charts keep their whole history; the older steps, which no range shows, take theirs from the background pass.
 - The stored answer has the form 3 (`fleet_store.FORM`, entered with LISTS-ADMIN): a hub of a release before it reads the form 2 only, so it never meets a summary with `usable`, from which it cannot subtract a changed device.

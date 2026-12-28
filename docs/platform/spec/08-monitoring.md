@@ -1309,6 +1309,7 @@ The overview shows per device its state, its free capacity, its last contact, it
 The charts read only stored steps: the job `monitoring.fleet_steps` (every 300 s, `agent_hub.platform.fleet_steps`) sums each runner device's load measurements per step of 300, 1800, 7200 and 21600 s (`hub.fleet_device_step`) and the platform's per step (`hub.fleet_platform_step`).
 A platform step holds the load figure averaged per device and weighted by its CPU cores, how many devices were measured, and the CPU core-hours the sessions and work VMs measured (the runner usage's term, ADR-477).
 Each measurement's load figure is rounded up to a whole percent before it is added, as the device table rounds it (`agent_hub.scheduler.load.use_pct`), and the step averages those exactly, so table and chart agree.
+The averages of both charts show one decimal place, a half of the use rounded up (28.25 % in use reads 28.3, 71.7 % free), so use and free share add up to 100.
 Each pass recomputes the last hour, catches up at most six hours after a standstill and back-fills one 21600-s step backwards, down to the oldest measurement or the start of the rollups' 90 days; a step it has not computed is served as such, never as zero.
 Work a 5-minute rollup takes in later reaches its steps too.
 The rollup pass marks every 21600-s step but the current one whose rollups of sessions and work VMs it wrote (`hub.fleet_work_mark`), last in the transaction in which it writes them and prunes their raw samples, so the mark lasts when the samples are gone.

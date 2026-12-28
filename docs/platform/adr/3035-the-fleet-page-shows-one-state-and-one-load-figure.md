@@ -134,8 +134,10 @@ The pages of the fleet state what is still free, not how much is in use (contrac
   The older steps, which no range shows, take theirs through the redo of point 6.
 - `summary.usable` is the count of the newest build and is never counted in a request either: after an operator's change the answer leaves it out until the next build.
   The stored count would contradict the rows laid over it ("10 of 9 devices usable" after a retirement).
+  Nor does a request count them to subtract them (Review 2 of #3854).
 - The figure of the platform always shows its one decimal place ("38.0% free"); a device's figure is a whole percent.
 - The background build of the stored answer reads it, so no request gains a statement.
+- The averages of the use in both series round a half up, as the database does for the free figures, no longer to the even digit: 28.25 % in use reads 28.3 instead of 28.2, and 71.7 % free (Review 2 of #3854).
 - A step that ended more than 15 minutes before the build is no current measurement: the hub sends null and the page says so in words, never 0 % free.
 - Whether a device is usable follows from its state alone, as every state on the page: `online`, or `restricted` by `capacity_low` alone, since a low capacity is a warning and closes no device.
   A device whose starts keep failing still counts: failed starts are no reason of a state (08-monitoring.md section 1.2), though the scheduler passes it over while another device can take the work.
