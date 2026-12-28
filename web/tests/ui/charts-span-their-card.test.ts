@@ -299,14 +299,24 @@ const texts = (list: readonly Alt[]): Alt<string>[] => {
   return found.length > 0 ? found : [sure('')];
 };
 
+/** What makes two alternatives the same: an object or array literal itself, else its value and its conditions. */
+const same = ({ value, when }: Alt): unknown =>
+  typeof value === 'object'
+    ? value
+    : `${typeof value} ${value} ${JSON.stringify([...when].sort(([a], [b]) => a.localeCompare(b)))}`;
+
 /** Every text the parts may give: each alternative of a part with each alternative of the others whose conditions agree
- *  with it (`cn(open && 'w-0', open && 'flex-1')` gives `w-0 flex-1` or nothing), joined by `separator`. */
-function joined(parts: readonly (readonly Alt<string>[])[], separator: string): Alt<string>[] {
+ *  with it (`cn(open && 'w-0', open && 'flex-1')` gives `w-0 flex-1` or nothing), joined by `separator`; `tight` leaves
+ *  it out beside an empty text, as `cn` and `clsx` do. */
+function joined(parts: readonly (readonly Alt<string>[])[], separator: string, tight = false): Alt<string>[] {
   const [first = texts([]), ...rest] = parts;
   let done = [...first];
   for (const part of rest) {
     done = done.flatMap((head) =>
-      under(part, head.when).map((tail) => ({ value: head.value + separator + tail.value, when: tail.when })),
+      under(part, head.when).map((tail) => {
+        const glue = tight && (head.value === '' || tail.value === '') ? '' : separator;
+        return { value: head.value + glue + tail.value, when: tail.when };
+      }),
     );
     if (done.length > ALTERNATIVES) throw new Unjudged();
   }
@@ -318,8 +328,9 @@ function joined(parts: readonly (readonly Alt<string>[])[], separator: string): 
  *  nothing (`''`), either side of `||` and `??`, the property of an object literal or the element of an array literal it
  *  reads (`W.sm`, `W['sm']`, `W[1]`; each for another index such as `W[size]`), and every text a template or a `+` with
  *  a text may give; none for what it cannot know (a prop, a call, arithmetic, a `let`). With `classes` (a `className`)
- *  any other expression gives the texts of its parts joined by a space (`cn('w-0', open && 'flex-1')`, `[…].join(' ')`),
- *  so that each class string it may give is judged on its own.
+ *  the forms that join their parts for certain (`joins`) give each joint text (`cn('w-0', open && 'flex-1')`), and any
+ *  other form gives each part on its own, all of them joined by a space, or nothing, so a class it may not give excuses
+ *  nothing and a class after a space in a part stays one where the part is glued to more text.
  *  With `classes` an expression always gives at least one alternative, and the conditions of its alternatives together
  *  cover every case: what it cannot read (`undefined`, a prop) gives an empty class, and so does a property or element
  *  read unless it is for certain there (`present`) and a function that may end without a value (`returns`), so an arm
@@ -345,14 +356,16 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
         return key === null ? texts([]) : texts(optional([sure(key)], check));
       }),
       ' ',
+      true,
     );
   if (ts.isObjectLiteralExpression(plain) || (ts.isArrayLiteralExpression(plain) && !classes)) return [sure(plain)];
   if (depth >= DEPTH) throw new Unjudged();
   const next = (child: ts.Expression) => values(child, budget, classes, depth + 1);
   // what is read by following a reference loses its conditions: they agree or clash only within one expression
   const away = (child: ts.Expression) => next(child).map(({ value }) => sure(value));
+  // the alternatives of all lists, each text under the same conditions once
   const either = (...lists: Alt[][]): Alt[] => {
-    const all = lists.flat();
+    const all = [...new Map(lists.flat().map((alt) => [same(alt), alt])).values()];
     if (all.length > ALTERNATIVES) throw new Unjudged();
     return all;
   };
@@ -402,15 +415,44 @@ function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: 
     }
   }
   if (!classes) return [];
-  // every other form (a call, an array, a tagged template, a spread, `await`, a comma …): its parts; of a property or
-  // element read only what it is read from
-  const parts: Alt<string>[][] = [];
-  const read = (child: ts.Node) => {
-    parts.push(texts(next(child as ts.Expression)));
-  };
-  if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) read(plain.expression);
-  else ts.forEachChild(plain, read);
-  return joined(parts, ' ');
+  const read = (part: ts.Node) => texts(next(part as ts.Expression));
+  const joint = joins(plain);
+  if (joint !== undefined) return joined(joint.parts.map(read), joint.separator, joint.tight);
+  // every other form (an unknown call, a method, an array, a tagged template, a spread, `await`, a comma …): each part
+  // on its own, all of them joined, or nothing, since the form need not give them; of a property or element read only
+  // what it is read from
+  const parts: ts.Node[] = [];
+  if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) parts.push(plain.expression);
+  else ts.forEachChild(plain, (part) => void parts.push(part));
+  const each = parts.map(read);
+  return either(...each, joined(each, ' ', true), [sure('')]);
+}
+
+/** How a form joins all its parts for certain into one class string (`joined`): the arguments of `cn(…)` or `clsx(…)`
+ *  tightly by a space where the file does not declare that name itself, and the elements of an array literal written in
+ *  place without a spread by the literal separator of its `.join(…)` (a comma without one); undefined for any other
+ *  form, which is read part by part, so that no part of the expression is left out. */
+function joins(node: ts.Expression): { parts: readonly ts.Node[]; separator: string; tight: boolean } | undefined {
+  if (!ts.isCallExpression(node)) return undefined;
+  const callee = unwrap(node.expression);
+  if (ts.isIdentifier(callee) && (callee.text === 'cn' || callee.text === 'clsx'))
+    return declared(node.getSourceFile(), callee.text)
+      ? undefined
+      : { parts: node.arguments, separator: ' ', tight: true };
+  const array = ts.isPropertyAccessExpression(callee) && callee.name.text === 'join' ? unwrap(callee.expression) : null;
+  if (array === null || !ts.isArrayLiteralExpression(array) || array.elements.some(ts.isSpreadElement))
+    return undefined;
+  const [first, ...more] = node.arguments;
+  const separator = first === undefined ? ',' : more.length > 0 ? null : literalText(unwrap(first));
+  return separator === null ? undefined : { parts: array.elements, separator, tight: false };
+}
+
+/** Whether `node` or a node inside it declares `name`: a variable or a parameter (also in a pattern), or a function
+ *  declaration; an import does not. */
+function declared(node: ts.Node, name: string): boolean {
+  if ((ts.isVariableDeclaration(node) || ts.isParameter(node)) && declares(node.name, name)) return true;
+  if (ts.isFunctionDeclaration(node) && node.name?.text === name) return true;
+  return ts.forEachChild(node, (child) => declared(child, name) || undefined) === true;
 }
 
 /** What stands for a value a function may end without (a `return;`, or no `return` as its last statement). */
@@ -460,12 +502,14 @@ const literals = (node: ts.Expression, budget: Budget, depth = 0) =>
 const objects = (node: ts.Expression, budget: Budget, depth = 0): ts.ObjectLiteralExpression[] =>
   literals(node, budget, depth).filter(ts.isObjectLiteralExpression);
 
-/** The elements of an array literal: the one at a literal index, else each (also where a spread moves them), with the
- *  elements of an array spread into it each on its own. */
+/** The elements of an array literal: the one at a literal index before the first spread, else each, with the elements
+ *  of an array spread into it each on its own; each element is a step of the budget. */
 function items(array: ts.ArrayLiteralExpression, index: string | null, budget: Budget, depth: number): ts.Expression[] {
-  const each = index === null || array.elements.some(ts.isSpreadElement);
+  const first = array.elements.findIndex(ts.isSpreadElement);
+  const placed = index !== null && (first < 0 || Number(index) < first);
   return array.elements.flatMap((item, at) => {
-    if (ts.isOmittedExpression(item) || (!each && String(at) !== index)) return [];
+    spend(budget);
+    if (ts.isOmittedExpression(item) || (placed && String(at) !== index)) return [];
     if (!ts.isSpreadElement(item)) return [item];
     if (depth >= DEPTH) throw new Unjudged();
     const inner = literals(item.expression, budget, depth + 1).filter(ts.isArrayLiteralExpression);
@@ -854,6 +898,56 @@ describe('every chart spans its card (ADR-3670)', () => {
         "const R = ['w-0', 'flex-1'];\nconst W = [...R];\n<div className={W[0]}><Chart id=\"t\" /></div>",
         'a fixed width (w-0)',
       ],
+      [
+        "const look = (o: boolean) => {\n  if (o) return;\n  return 'flex-1';\n};\n<div className={cn('w-0', look(open))}><Chart id=\"t\" /></div>",
+        'a fixed width (w-0)',
+      ],
+      ["const W = [, 'flex-1'];\n<div className={cn('w-0', W[0])}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      // a growth class excuses only where it is for certain there: what a form the guard does not know (a call, a
+      // method, a read of what it cannot hold) gives is each of its parts on its own, or nothing
+      [
+        "const look = () => ['p-2', 'flex-1'];\n<div className={cn('w-0', look()[0])}><Chart id=\"t\" /></div>",
+        'a fixed width (w-0)',
+      ],
+      ["const W = ['flex-1'];\n<div className={cn('w-0', W.length)}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      // a join leaves no part out: the separator of `.join`, a `cn` the file declares itself, a spread, an unreadable
+      // separator and an extra argument
+      ["<div className={['p-2', 'flex'].join(' w-32 ')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      [
+        "const cn = (..._: string[]) => 'w-32';\n<div className={cn('p-2')}><Chart id=\"t\" /></div>",
+        'a fixed width (w-32)',
+      ],
+      [
+        "function A({ cn }) { return <div className={cn('w-0', 'flex-1')}><Chart id=\"t\" /></div>; }",
+        'a fixed width (w-0)',
+      ],
+      [
+        "function cn(...xs: string[]) { return xs[0]; }\n<div className={cn('w-0', 'flex-1')}><Chart id=\"t\" /></div>",
+        'a fixed width (w-0)',
+      ],
+      ["<div className={[...['p-2', 'flex']].join(' w-32 ')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      ["<div className={['w-0', 'p-2'].join(sep)}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      ["<div className={['p-2', 'flex'].join(' ', 'w-32')}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      // `cn` and a class object put no space beside an empty part; a form the guard does not know gives each part on
+      // its own (`w-0` without its growth) and all of them joined (`w-32` after a space where the text is glued on)
+      ["<div className={cn('w-', open && 'p-2') + '32'}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      ["<div className={cn({ 'w-': grow, p: open }) + '32'}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      ["const G = () => ['w-0', 'flex-1'];\n<div className={G()[0]}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      ["<div className={`pre-${ext('p-2', 'w-32')}`}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      // an array of a thousand spreads of a thousand elements: each element is a step of the budget
+      [
+        [
+          `const R = [${'200, '.repeat(1000)}];`,
+          `const W = [${'...R, '.repeat(1000)}];`,
+          '<Chart id="t" height={W[i]} />',
+        ].join('\n'),
+        'is given a height the guard cannot judge',
+      ],
+      // twenty thousand holes before one element: only the step per element ends it
+      [
+        `const W = [${', '.repeat(20_000)}200];\n<Chart id="t" height={W[i]} />`,
+        'is given a height the guard cannot judge',
+      ],
       // constants that read each other end at the depth the guard reads
       ['const A = B.x;\nconst B = A.y;\n<Chart id="t" height={A} />', 'is given a height the guard cannot judge'],
       ['const SIZES = { compact: 40, wide: 200 };\n<Chart id="t" height={SIZES[size]} />', 'height of 40 px'],
@@ -911,11 +1005,17 @@ describe('every chart spans its card (ADR-3670)', () => {
       "<div className={grow ? 'w-0 flex-1' : 'w-full'}><Chart id=\"t\" {...props} /></div>",
       // parts under the same condition, also negated, go together
       "<div className={cn(open && 'w-0', open && 'flex-1')}><Chart id=\"t\" /></div>",
+      "<div className={clsx(open && 'w-0', open && 'flex-1')}><Chart id=\"t\" /></div>",
+      // `.join` joins by its separator, a comma without one (`w-0,p-2` is no width class)
+      "<div className={['w-0', 'flex-1'].join(' ')}><Chart id=\"t\" /></div>",
+      "<div className={['w-0', 'p-2'].join()}><Chart id=\"t\" /></div>",
       "<div className={cn(!open ? 'w-full' : 'w-0', open && 'flex-1')}><Chart id=\"t\" /></div>",
       "<div className={cn({ 'h-32': tall, 'max-w-3xl': wide })}><Chart id=\"t\" {...props} /></div>",
       "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W.lg}><Chart id=\"t\" /></div>",
       "const W = { sm: 'w-32', lg: 'w-full' };\n<div className={W['lg']}><Chart id=\"t\" /></div>",
       "const W = ['w-32', 'w-full'];\n<div className={W[1]}><Chart id=\"t\" /></div>",
+      // an element before the first spread keeps its place
+      "const W = ['w-full', ...['w-32']];\n<div className={W[0]}><Chart id=\"t\" /></div>",
       // a later property of the same name replaces the one spread in before it, also for a height
       "const BASE = { lg: 'w-32' };\nconst W = { ...BASE, lg: 'w-full' };\n<div className={W.lg}><Chart id=\"t\" /></div>",
       "const BASE = { lg: 'w-32' };\nconst W = { ...BASE, lg: 'w-full' };\n<div className={W['lg']}><Chart id=\"t\" /></div>",
