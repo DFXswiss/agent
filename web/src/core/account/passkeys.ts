@@ -1,5 +1,6 @@
 // The passkeys of the signed-in user (06-web.md section 3.6, 04-crypto.md section 5.6, 03-api.md section 4.1): the list
-// of `GET /v1/me`, adding a passkey (a fresh assertion of an existing passkey, signed `register/begin {add:true,
+// of `GET /v1/me` (every passkey, to confirm with) and its pages of `GET /v1/me/passkeys` (what the settings show),
+// adding a passkey (a fresh assertion of an existing passkey, signed `register/begin {add:true,
 // assertion}`, `create()` with PRF, `register/finish`; the caller then signs in restricted to the new credential and
 // uploads its slot), removing one (`DELETE
 // /v1/passkeys/{id}`, refused for the last with `last_passkey`), and whether a recovery code exists at all (the
@@ -9,6 +10,8 @@ import { parseTime } from '../encoding/time';
 import { fail } from '../crypto/errors';
 import type { Identity } from '../crypto/keys';
 import { isUnsetRecoverySlot } from '../crypto/recovery';
+import type { SignedClient } from '../net/signedFetch';
+import { type ListPage, pageTotal, readHubPage } from '../org/pages';
 import { creationOptions } from '../passkey/options';
 import { attestationJson } from '../passkey/response';
 import { isRecord } from '../registry';
@@ -54,6 +57,21 @@ export function passkeysOf(profile: Readonly<Record<string, unknown>> | null): P
   const items = profile?.passkeys;
   if (!Array.isArray(items)) return [];
   return items.map(row).filter((item): item is PasskeyRow => item !== null);
+}
+
+/** One page of the account's passkeys, newest first, with the hub's number of them (`GET /v1/me/passkeys`). */
+export async function loadPasskeys(
+  client: Pick<SignedClient, 'request'>,
+  before: string | null,
+  limit: number,
+): Promise<ListPage<PasskeyRow>> {
+  const page = await readHubPage(client, '/v1/me/passkeys', 'passkeys', before, limit);
+  return {
+    rows: page.items.map(row).filter((item): item is PasskeyRow => item !== null),
+    nextBefore: page.nextBefore,
+    truncated: page.truncated,
+    ...pageTotal(page.body),
+  };
 }
 
 /** Where `create()` should look for the new passkey. */

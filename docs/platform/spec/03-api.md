@@ -726,10 +726,12 @@ The platform never writes an allowed-signers list: the line of a retired approva
 
 - Endpoint: `GET /v1/workgroups/{wg}`
   - Right: wg:read
-  - Request → Response: → `{wg_id,org_id,is_default,epoch,devices:[{device_id,kind,online,capacity,assigned_via:"workgroup"|"org",vms:[{vm_id,state,sessions,golden_version?,upgrade?}]}],members:[{user_id,access}],placement:{device_id,vm_id}|null,effective_placement:{device_id,vm_id}|null,default_stale:bool,vm_per_task?:bool,session_vm_cpus?:int}` (`vms`:
+  - Request → Response: `?outdated` → `{wg_id,org_id,is_default,epoch,outdated_total?,devices:[{device_id,kind,online,capacity,assigned_via:"workgroup"|"org",vms:[{vm_id,state,sessions,golden_version?,upgrade?}]}],members:[{user_id,access}],placement:{device_id,vm_id}|null,effective_placement:{device_id,vm_id}|null,default_stale:bool,vm_per_task?:bool,session_vm_cpus?:int}` (`vms`:
     the workgroup's live VMs on the device with their occupying sessions, ADR-075; `placement`, `effective_placement` and `default_stale` as in `GET /v1/workgroups/{wg}/placement`;
     `vm_per_task`: a test workgroup whose every task runs in a fresh VM of its own, ADR-112;
     `session_vm_cpus`: the size of the workgroup's session VM in packages of 1 CPU core and 2 GiB RAM, `13-work-vm.md` §2) – `members` and `my_access` (of `GET /v1/orgs/{org}`) carry the effective access, so every admin appears with `read` unless it has explicit access (ADR-058); no marker, a client derives the source from the verified log
+    `outdated` (1 to 50, `400 request_invalid` at `/outdated` otherwise) gives what a row of the list of workgroups shows (contracts/changes/LISTS-ADMIN.md): `outdated_total`, the workgroup's outdated VMs, `devices` only those of the first ones with these VMs alone, and no `members`;
+    each `upgrade` then holds at most as many `holds`, `sessions` and `without_state`, with `holds_total`, `sessions_total` and `without_state_total`.
 - Endpoint: `GET /v1/workgroups/{wg}/placement` / `PUT …/placement`
   - Right: wg:read / wg:write
   - Request → Response: → / `{device_id:uuid|null,vm_id:string|null,vm_per_task?:bool,session_vm_cpus?:int}` → `{placement:{device_id,vm_id}|null,effective_placement:null,default_stale:bool,vm_per_task:bool,session_vm_cpus:int}`: a workgroup has no default device (rule E-78, ADR-075 §6 as changed):
@@ -757,6 +759,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read / org:admin
   - Request → Response: → `{enabled, set_by, set_at}` / `{enabled:bool}` → the same: whether the hub leads the pull requests of the workgroup (`hub.wg_hub_leads`; without a row `enabled` false and the rest null).
     Only an admin of its organization switches it, not on an archived workgroup (`403 forbidden`), never an agent that acts as a session (`403 mode_needs_instruction`); the same value again changes nothing (an `unchanged` repeat without a row `workgroup.hub_leads`); audit `workgroup.hub_leads {enabled}`; read audit `read.workgroup.hub_leads`
+    The change never waits for an append to the organization's log, which holds the row of `hub.org`: a refusal and the same value again lock nothing, and only a new value takes the global audit lock, under which it reads the admin right, the archived state and the stored value again before it writes (`agent_hub.coordinator.hubleads.put`).
 - Endpoint: `GET /v1/workgroups/{wg}/merge-orders` / `POST …/merge-orders` / `POST …/merge-orders/{order}/end` **(ADR-1433)**
   - Right: wg:read / org:admin / org:admin
   - Request → Response: → `{orders:[merge_order], cut}` / `{person_id, repo, base?, until?}` → `merge_order` / → `merge_order`: the merge orders of a person (`hub.auto_merge_order`, `objects.json#/$defs/merge_order`); the hub merges every covered pull request once the mechanical conditions of auto-merge hold, without a class.
@@ -3731,7 +3734,7 @@ With `part` (`subscriptions`, `shared`) and optional `before` and `limit` one pa
 With `part=subscriptions` the page also names `own_addresses` of its rows; with `part=shared`, and with `limit`, `shared` comes by ID and `groups:[{via,total}]` counts the shared subscriptions per organization and for the operator's pool (`pool`), whatever `via` says.
 With `limit` or `part` the rows can be chosen: `need=1`, `state` (`usable`, `exhausted`, `unknown`) and `sort` (`attention`: what waits for a person first; `created`: newest first) for `subscriptions`, `via` (an organization's ID or `pool`) for `shared`, `provider` for both; the totals count the chosen rows.
 Any of them without `limit` or `part`, beside the other list or with another value is `400 request_invalid`.
-So is `list=one` (below) beside `limit` or `part`, with the pointer `/list`: the one list is whole.
+With `list=one` (below) the same parameters page and choose the one list of both providers; with `sort` and without `need` and `state` the answer also names `waiting_total`, how many of all rows have a need with a blocker (contracts/changes/LISTS-SUBSCRIPTIONS.md), and `unlisted`, the IDs of the stored subscriptions no list shows yet (ADR-1892 §6d and §6e).
 Of the owner only `owner_id` of an organization share; no name, no address, nothing of other people but the measured percentage.
 With `list=one` (PR-3381, ADR-1882 as amended on 2026-12-27; another value `400 request_invalid` `/list`) `subscriptions` is the one list: every subscription of the caller, of both providers (the second one's while `multi_agent` is on) whose first measurement has an outcome (ADR-1892 §6d), newest change first, each with the same fields:
 `{id,kind,provider,owner_id,primary,version,epoch,created_at,updated_at,use:{pool,orgs},reading,state,fable_state,duplicate,need,failure:{cause,at}\|null,limits:[{kind,at,until,model}]}`.
@@ -3739,7 +3742,7 @@ A value the provider cannot have, or the hub cannot judge for it, is `null` and 
 `failure` is why the newest measurement gave no reading, `null` when it gave one.
 `use` is the plaintext mirror of the sealed use; `limits` are the limits that hold now, at most 20, newest first (`GET /v1/subscriptions/{id}/limits` has the history).
 Without `list` the answer is the one above, field by field |
-| `GET /v1/me/subscriptions/summary` | user | `?names[&since&until&step[&ahead]][&variant=general\|fable][&order][&list=one]` → `{at,general,fable,order?,history_page?}`,
+| `GET /v1/me/subscriptions/summary` | user | `?names[&since&until&step[&ahead]][&variant=general\|fable][&order][&list=one][&holds]` → `{at,general,fable,order?,history_page?}`,
 the figures are ordered and their answer is fetched (SUB-SUMMARY-ORDER, ADR-2721 point 10): a request without a kept `order` leaves one and answers at once with `order:{id,state:waiting\|working}`, `general` and `fable` null,
 and the client asks again with `order=<id>` and its other parameters unchanged until the answer holds the figures and no `order`;
 an order the hub does not keep (another user's, from before a restart, or one whose answer was made more than 60 seconds ago or is not among the 64 newest) leaves a new one, and so does the oldest of a user's orders not begun once there are more than eight; the figures are those of the time the work of the order begins, never older than the request, and a span without `until` ends then;
@@ -3796,12 +3799,14 @@ While the switch is off the field is absent.
 The answer holds figures only, never the samples, so it stays below the 8 MiB the signed clients accept for 200 own subscriptions and up to 5000 subscriptions of other owners (about 1.1 KB an item; ADR-788: those are never cut, a caller above 5000 is logged, `shared.SHARED_ANSWER`) (the paging `cursor` of the removed raw history is not needed).
 With `limit` (1 to 200, contracts/changes/LISTS-ADMIN.md) each variant holds at most that many `subscriptions`, `orders` names the listed ones only, and each total of `sections` its first `limit` parts, the least free first and what is left out last; every figure, `total` too, stays the one of all subscriptions.
 `sort` is `least_free` (default) or `usable_again`; `before`, only together with `variant`, is the `next_before` of that variant; `owner_requests.subscriptions` and the organizations of the urgency holds are cut at `limit` as well, the longest waiting requests first; their `count` and `orgs_total` are not.
+`holds` (1 to 200, contracts/changes/LISTS-SUBSCRIPTIONS.md) bounds the organizations of `urgency_holds` alone and goes before `limit` there: `orgs_total` is the exact number of all, `next_before` the `before` with which `part=urgency_holds` goes on after the last one (null when these are all).
+Every other list and figure of the answer stays whole; with `part` it is refused.
 The keys of each reason of `held` in `preview` and `ahead` are cut at `limit` in the order of the rows, their `count` stays the number of all.
 With `part` the answer is one page of one list, `{at,general:null,fable:null,part,entries,next_before,total}`, ordered and fetched with `order` like every summary: `owner_requests` (keys, the longest waiting first), `urgency_holds` (organizations, the most held first),
 `parts` with `variant` and `section` (`workspace`, `view`), optionally `provider` (the parts of that total, the least free first), or `subscriptions` with `variant`, optionally `provider` and `sort` (each subscription with its figure).
 Malformed query: `400 request_invalid` with the pointer |
-| `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&subscription][&session][&task][&order]` →
-`{period,since?,until?,order?,subscriptions:[{subscription_id,owner_id,primary,provider,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session?:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
+| `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&subscription][&session][&task][&by_session][&people][&order]` →
+`{period,since?,until?,order?,subscriptions_total?,subscriptions_unused?,subscriptions:[{subscription_id,owner_id,primary,provider,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session?:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
 who used how much of which subscription, of every agent program (KOR-75, ADR-103, ADR-1882 amendment of 2026-12-27).
 Each entry names its `provider` like every list of subscriptions (SUB-PROVIDER).
 Each subscription is listed once; who holds, may use and used it is read in one snapshot, so a transfer meanwhile changes nothing.
@@ -3810,6 +3815,10 @@ One of another owner, also one of the workspace, is listed under the owner of th
 `by_session` (ADR-103 §5): the person's sessions on the subscription in the span, the latest use first, at most 500 (`by_session_truncated: true` when cut); `readable` with `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, so the client may open the task's title; times exact to five minutes.
 It is listed only for a request with `subscription`, `session` or `task` (ADR-103 §8, SUB-USAGE-SESSIONS): the sessions of every subscription together do not fit into 100 ms (ADR-1191).
 `subscription` (a UUID, `400 request_invalid` otherwise) keeps that subscription's entry alone, with `people` and `people_total` over it.
+`by_session` (1 to 500, only with one of these three, `400 request_invalid` at `/by_session` otherwise) lists at most that many sessions of each person; `sessions` stays the number of all (contracts/changes/LISTS-SUBSCRIPTIONS.md).
+`people` (1 to 100, only without these three, `400 request_invalid` at `/people` otherwise) gives what a page of the first people shows (contracts/changes/LISTS-ADMIN.md): only that many people, each with at most ten of its `subscriptions` and `subscriptions_total`, `subscriptions` empty,
+and `subscriptions_total` and `subscriptions_unused`, the entries of the whole answer and those nobody used; every figure stays that of all.
+A person's subscription of another owner then carries the sealed `address` of its entry, which the answer does not hold (ADR-1892 §6e).
 `session`/`task` (UUIDs, `400 request_invalid` otherwise) keep only that session's or that task's sessions in `by_session` and leave out every person and subscription without such use; the figures stay those of the whole span.
 `order` (ADR-103 §9, SUB-USAGE-ORDER; `new` or an order's ID, `400 request_invalid` otherwise): the hub makes the figures after the request.
 `order=new` is answered at once with `order:{id,state}` (`state` `waiting` or `working`) and `subscriptions`, `people` and `people_total` null; the client asks again with that ID and its other parameters unchanged until the answer holds the figures, and an ID the hub does not keep or that was left for other parameters leaves a new order, which the answer names.
@@ -3889,6 +3898,7 @@ With `limit` (1 to 200, contracts/changes/LISTS-ADMIN.md) a page of that size an
 Read log `read.subscription.limits` |
 | `PUT /v1/subscriptions/{id}` | user | `{record,expected_version,use?:{pool,orgs},address?:{epoch,sealed},addresses?:[{org_id,epoch,sealed}]}` (0 = create) → `{version}` (`use`: the plaintext mirror of the sealed use, ADR-090 §3; absent: the mirror stays): an own further subscription sealed under the caller's `CK`, author the caller or its own-identity agent; a new record is never primary;
 `address` (the account's address sealed under the owner's credential key, 04-crypto.md §4.4d) is required for a new record, and `addresses` for the owning organization of a new one and every organization `use` newly names (ADR-1892 §6e): a missing one is `400 request_invalid` at `/address` or `/addresses` with `detail.reason` `address_required`, and nothing is stored;
+the optional `expected_sig` is the signature of the stored record the caller opened: another record of the same version is `409 version_conflict` like another version;
 the primary record is `403 forbidden` (it is written through `PUT /v1/me/credentials/{kind}`); at most 200 records per user of each agent program, the primary one included (`size_exceeded`; 40 until 2026-12-04).
 While the switch `org_subscriptions` is on (ADR-1892) an active admin writes a subscription of the organization the same way, sealed under the organization's current credential epoch, and creates one with `org_id`.
 All of this holds for `openai_subscription` records alike, a person's and an organization's, `use` included (ADR-1882 as amended on 2026-12-27); an organization's primary one is written here too, and a new one of an organization needs the switch `org_program_subscriptions` (`400 request_invalid`, `/record/header/kind`).
@@ -3896,6 +3906,7 @@ A record of the second program an organization owns without `use` and without a 
 One of the first program is then measured only, because a runner from before 2026-12-27 refuses a body that names no use; the clients seal and name the organization's use in a new or moved one, and `PUT /v1/device/subscriptions/{id}` mirrors it for a new record of a runner that announced `model.program_personal`.
 An organization holds at most 200 subscriptions of each agent program, the primary one included, counted apart (`size_exceeded` with `detail.reason` `first_program_full` or `second_program_full`, the program that is full) |
 | `DELETE /v1/subscriptions/{id}` | user | → `{kind}`, the kind of the removed record (one that is gone already is `404 not_found`): deletes the live rows of an own subscription record (also the primary one) and its reading; their metadata and readings stay in `row_history`, never `ct` (E-66).
+With the query parameters `version` and `sig` (both or neither, else `400 request_invalid`), the version of the signed header and the signature of the record the caller opened, only that record goes: any other state of it is `409 version_conflict` with `detail.expected`, judged under the owner's lock, and nothing is deleted.
 An active admin deletes every subscription of the organization, its primary `openai_subscription` record included, also while `multi_agent` or `org_program_subscriptions` is off; so does a person the own one (PR-3381) |
 | `PUT /v1/subscriptions/{id}/addresses` **(ADR-1892 §6c)** | user | `{version,sig,address?,addresses:[{org_id,epoch,sealed}]}` (at most 50, empty only with `address`) → `{written,unchanged}`: the e-mail address of a subscription record sealed for the members of each named organization (04-crypto.md §4.4d), appended to `hub.subscription_address` in one statement.
 The record is a `claude_subscription` or a login of the second program; the newest row of a record and organization is its current address.
@@ -3931,7 +3942,8 @@ With `limit` (1 to 200, contracts/changes/LISTS-ADMIN.md) at most that many rows
 With `part` (`subscriptions`, `program_records`) and optional `before` and `limit` one page of that list with `next_before` and `total`, with `records=sealed` also `records` and `addresses` of the page's rows alone; the numbers are exact.
 With `limit` or `part` the rows can be chosen by `need=1` and `state` (`usable`, `exhausted`, `unknown`) and ordered by `sort` (`attention`: what waits for a person first; `waiting`: the longest waiting first); `rotation_due`, `owner_requests` and `unchecked` stay those of all, the `kas` item comes last and is left out by a filter.
 Any of the three without `limit` or `part` or with another value is `400 request_invalid`.
-So is `list=one` beside `limit` or `part`, with the pointer `/list`: the one list is whole.
+With `list=one` the same parameters page and choose the one list, whose one part is `subscriptions` (contracts/changes/LISTS-SUBSCRIPTIONS.md).
+With `limit` it then also names `primary_held` (the organization holds its primary subscription of the second program, listed or not), with `sort` and without a filter `waiting_total` (the rows with a need that names a blocker) and `unlisted` (the IDs of the stored subscriptions no list shows yet), and with `records=sealed` the `records` and `addresses` of the listed rows alone.
 Anybody else, an unknown or a malformed organization `404 not_found`; read log `read.org.subscriptions` |
 | `POST /v1/orgs/{org}/subscription-transfers` **(ADR-1892)** | org:admin | `{id,direction,filter,subscriptions}` → `{transfer,items}`: records a job that moves the caller's own further subscriptions to the organization (`to_org`) or, as the rollback, the organization's subscriptions the caller moved there back to the caller (`to_user`); it moves nothing itself.
 A record the caller may not move that way is `400 request_invalid` at `/subscriptions`; a repeat of a stored job (the same direction, filter and records) is answered with it, also one that runs at the same time, another job under the same ID `409 id_conflict`.
@@ -4043,7 +4055,7 @@ the same decision again changes nothing; another decision of a decided one `409 
 - Endpoint: `GET /v1/me/push-subscriptions`
   - Right: user
   - Request → Response: `?limit=&endpoint_sha256=` (both optional) → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint.
-    With a parameter at most `limit` of them (1-20, default 20), `total` (every subscription of the caller, at most 20) and `own`: the row whose endpoint has the SHA-256 `endpoint_sha256`, also when it is not among the shown ones, else null (`contracts/changes/LISTS-ACCOUNT.md`)
+    With a parameter the newest `limit` of them (1-20, default 20), newest first, `total` (every subscription of the caller, at most 20) and `own`: the row whose endpoint has the SHA-256 `endpoint_sha256`, also when it is not among the shown ones, else null (`contracts/changes/LISTS-ACCOUNT.md`)
 - Endpoint: `POST /v1/me/push-subscriptions`
   - Right: user
   - Request → Response: `{endpoint,keys:{p256dh,auth},lang}` → `{subscription_id}`; upsert by endpoint (the same browser keeps its ID and moves to the user signed in); `https` on a known push service only, keys a P-256 point and a 16-byte secret, else `400 request_invalid`; at most 20 per user, the one stored least recently gives way
@@ -4224,7 +4236,7 @@ and status only and not retried; the notification stays in the app.
   - Right: user (device must be in `GET /v1/me/devices`)
   - Request → Response: `{envelope,org_id?,slot?}` (`04-crypto.md` §4.5) → `{request_id,state}`; `header.user` = the user or the user's own-identity agent (signed with its key; the request belongs to the user; follow-ups compare through the user; the device's response names the requester, ADR-082);
     `org_id` (KOR-47): a `github.connect` for a company account of that organization, only by its active admins (`403 forbidden` otherwise, or for another kind);
-    `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side;
+    `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` and `program.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side;
     the one exception is `telegram.link` (ADR-706 §3): one open request per user on any device - its slot is the user, so a new link replaces an open one also on another device,
     and it goes only to the device of the newest main session with a device of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise)
 - Endpoint: `GET /v1/device-requests/{id}`
@@ -4367,7 +4379,7 @@ Follow-up requests
     `context_share` is the share of the context window the session's newest request used (null without usage or a window, `agent_hub.consumption.totals.context_share`); `vm_id` is the VM the session row names;
     `summary` counts, over every entity the member sees and before the session cap, the devices with `capacity_low`, the VMs and work VMs whose fresh memory sample raised an alarm, and the entries assigned to no listed device or VM (`agent_hub.monitoring.read`); `cpu_state` (CPU-HEALTH: `ok`, `tight`, `full` or null) as in 08-monitoring.md §6;
     the devices a platform operator retired (`retired` of the org's device list, ADR-1006) are left out
-  - One page of a device or a VM (contracts/changes/LISTS-ADMIN.md): `?org=&part=device&device=<id>` gives the VMs on that device, newest first, without their sessions; `?org=&part=vm&vm=<id>` gives the sessions on that VM, the most recently active first, with their work VMs.
+  - One page of a device or a VM (contracts/changes/LISTS-ADMIN.md): `?org=&part=device&device=<id>` gives that device with its newest sample and the VMs on it, newest first, without their sessions; `?org=&part=vm&vm=<id>` gives the sessions on that VM, the most recently active first, with at most `limit` work VMs of each.
     `before`, `limit`, `total` (exact) and `next_before` as below; a device that is not in the organization's list and a VM the member does not see are `404 not_found`.
   - One page of the unassigned entries: `?org=&part=unassigned&before=&limit=` → `{devices:[],vms,sessions,workvms,truncated,total,next_before}`.
     Its entries are the VMs of an unlisted device, newest first, then the sessions without a listed VM, the most recently active first; `limit` (default 50, max 200) counts them.
@@ -4377,7 +4389,8 @@ Follow-up requests
     The order follows live values, so between two pages an entry that moves up (a session that becomes active) can be on neither page and one that moves down (a session whose listed VM is deleted) on both: a client keeps one row per ID and reads the first page again for the present order.
     `summary`, `sessions_total` and `devices_truncated` are left out; `before` or `limit` without `part`, and another `part`, are `400 request_invalid`.
   - Monitoring scope: `summary.memory_alarms` (here and in `GET /v1/platform/fleet`) counts VMs and is no figure of a device, and every device figure is a value of its physical host only (08-monitoring.md §1.2).
-  - Numbers per device and VM (contracts/changes/LISTS-ADMIN.md): each device carries `vms_total` and `sessions_total`, each VM `sessions_total`: the VMs of the answer on it and the visible sessions on them, counted without the session cap and in the snapshot of the lists; each session carries `workvms_total`, its work VMs in the answer.
+  - Numbers per device and VM (contracts/changes/LISTS-ADMIN.md): each device carries `vms_total` and `sessions_total`, each VM `sessions_total`: the VMs of the answer on it and the visible sessions on them, counted without the session cap and in the snapshot of the lists; each session carries `workvms_total`, all its work VMs, also those `part=vm` left out.
+    The device of `part=device` carries no `sessions_total`.
 - Endpoint: `GET /v1/monitoring/series`
   - Right: as overview for the entity
   - Request → Response: `?entity_kind=&entity_id=&metric=` and either `&range=` (`15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `90d`: the hub answers the window of the range that ends with the bucket holding its clock, `agent_hub.monitoring.read.RANGES`) or `&from=&to=&step=` (`step` ≥ 15 s raw within 7 h, ≥ 300 s from rollups) → `{points:[[ts,value]],from,to,step,rollup}`;
@@ -4430,7 +4443,11 @@ Follow-up requests
 - Endpoint: `GET /v1/orgs/{org}/audit`
   - Right: org:admin (all), org:member (rows of wgs with wg:read and own actions)
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&target=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
-    a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; indexes of migration `0084_audit_time_window`);
+    a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; found by the UTC day through the index `audit_org_day`);
+    a request reads a bounded part of the audit whatever its filters (`agent_hub.audit.walk`), so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on, and `next_before` null is the end;
+    for an admin a page of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
+    a workgroup, a task, a session, an actor or a person the organization does not know is looked for among the organization's own rows, so its pages may be empty with `next_before` set, for one of another organization as for an unknown one;
+    a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization;
     `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (the indexes of migration `20261218203702_audit_target_action`);
     with `target` a request reads at most 250 of the target's newest rows, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
     a page (`before` or `limit`) of `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, also names `total`, every row of that history the reader may read;
@@ -4440,6 +4457,7 @@ Follow-up requests
     Such a request reads the newest 250 rows of the task, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
     `total` is absent when the task has 250 rows or more and these hold at most 200 of those asked for: a client then shows no number.
     For a reader who is no admin only the rows this reader may read count as rows of the task, for the 250 as well: a task the reader cannot read answers like an unknown one, apart from the reader's own actions.
+    Such a task is looked for among the reader's own actions and the rows of the readable workgroups, a bounded part per request: `total` is absent while the search is not at its end.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
@@ -4498,7 +4516,7 @@ row a reader does not see.
   - Right: platform:admin
   - Request → Response:
     →
-    `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,load_use?,status?,name_hint?,host_name?,latest,stale,cpu_share,group_counts,active:{sessions,vms},vm_queue}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,task_id,assignment,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,paused,states?:{online,paused,restricted,offline},vms,memory_alarms,active_vms,active_sessions},hardware_total:{devices,cpus,cpus_devices,memory_total_mib,memory_devices,pool_ready},work_state:{queued,waiting_for_vm,queues_unknown,vms},images,assignment_cap,hub_starts?,ci_pulls:[{vm_id,session_id,sha,repo,number}],built_at?,outdated?,devices_truncated?,vms_truncated?,orgs_truncated?}`
+    `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,load_use?,free_shares?:{cpu,memory,disk},status?,name_hint?,host_name?,latest,stale,cpu_share,group_counts,active:{sessions,vms},vm_queue}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,task_id,assignment,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,paused,states?:{online,paused,restricted,offline},vms,memory_alarms,active_vms,active_sessions,usable?},free?:{pct,ts,devices,measured,cores}|null,hardware_total:{devices,cpus,cpus_devices,memory_total_mib,memory_devices,pool_ready},work_state:{queued,waiting_for_vm,queues_unknown,vms},images,assignment_cap,hub_starts?,ci_pulls:[{vm_id,session_id,sha,repo,number}],built_at?,outdated?,devices_truncated?,vms_truncated?,orgs_truncated?}`
     (`group` of a VM: `broken`, `stopped` for a stopping or stopped one, else its kind; `group_counts` the device's listed VMs per group; `cpu_share` the `cpu_ratio` of the device's newest sample over its CPUs and a VM's `memory_share` the `mem_used_bytes` of its newest sample over its `size.memory_bytes`, each null without both or above 100 % (`agent_hub.monitoring.read.share`);
     every sample with the figures of `GET /v1/monitoring/overview`; `summary` counted over the whole platform before any cap; `agent_hub.platform.fleet`):
     every device that is not removed - a retired device is removed, ADR-1006 - (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min;
@@ -4517,8 +4535,15 @@ row a reader does not see.
     `summary.capacity_low` counts the devices whose `capacity_low` is true, whatever their state, and `summary.test_vms_total` the test VMs of both kinds together (contracts/changes/FLEET-SUMMARY-TOTALS.md); both over the whole platform before any cap, a device beyond the bound of the list from the same row as its state.
     In an answer that cuts the device list, the hub classifies each device beyond the limit exactly like a listed one, with every reason (`agent_hub.platform.fleet.unlisted_states`, ADR-3035 point 2).
     It reads those devices' rows page by page of at most `DEVICES_MAX` keys, each page in the bounded parts of the device read, so every statement stays as bounded as the device read of the answer.
-    One load figure per device: `load_use:{pct,binding,measured_at,fresh}` or null, `pct` = 100 less the free figure the hub stored with the newest load measurement (`load.free`, ADR-2020 D-2020-15), rounded up to a whole percent, `binding` the resource that binds it (`cpu`, `memory`, `disk`).
+    One figure of the free capacity per device: `load_use:{pct,free_pct?,binding,measured_at,fresh}` or null, `pct`, the use, = 100 less the free figure the hub stored with the newest load measurement (`load.free`, ADR-2020 D-2020-15), rounded up to a whole percent, `binding` the resource that binds it (`cpu`, `memory`, `disk`).
     `load_use` is null while the device never reported a measurement or the measurement has no free figure: a device that reports no disk figures or no container size has none, and the hub never falls back to the CPU and memory alone.
+    What is free (contracts/changes/FLEET-FREE-CAPACITY.md): `load_use.free_pct` = 100 less `load_use.pct`, so it is the stored free figure rounded down to a whole percent.
+    `free_shares` holds the free parts 0 to 1 of the CPU, memory and disk of the device, each 1 less the share of the use the row carries (`cpu_share`, else the CPU of `load`; `mem_share`; `disk_share`), null without that share (`agent_hub.platform.fleet.free_shares`).
+    `free` is the free capacity of the whole platform: `pct` with one decimal place, the start `ts` of its step, the `devices` that reported in it, those `measured` and their `cores`.
+    It is the newest computed 300-s step of `GET /v1/platform/fleet/series`, with the same `free_pct` (`agent_hub.platform.fleet_series.newest_free`), so the figure and the end of the chart are one value.
+    `free.pct` is null while no device was measured in that step, and `free` is null while no step is computed or the newest one ended more than 15 minutes before the build: never 0 or 100 % in place of a measurement.
+    The background build reads `free`; no request computes it.
+    `summary.usable` counts, over the whole platform before any cap, the devices that take new work: those `online`, and those `restricted` by `capacity_low` alone, which is a warning (`agent_hub.platform.fleet_state.usable`).
     `hardware_total` sums the hardware of the listed devices, after the cap (`agent_hub.platform.fleet.hardware_total`): `devices` the listed devices, `cpus` the logical CPUs (`capacity.cpus`) of the `cpus_devices` that reported a count above zero, `memory_total_mib` the installed RAM (`capacity.memory_total_mib`) of the `memory_devices` that reported it.
     `hardware_total` also sums the disk (contracts/changes/FLEET-HARDWARE.md): `disk_total_bytes`, the volume sizes (`disk_limit_bytes` of the newest sample), and `disk_free_bytes`, the free space, both over the `disk_devices`, the listed devices that are online, whose newest sample is not stale and whose `disk_free_bytes` is not null; an offline device or an old sample adds nothing to them.
     Every device carries `disk_free_bytes`, its newest sample's `disk_limit_bytes` less its `disk_used_bytes`, null exactly when that sample's `disk_share` is null (`agent_hub.platform.fleet.disk_free`).
@@ -4559,22 +4584,29 @@ row a reader does not see.
     `vms` takes `device`, `group`, `state` and `q` (the ID of the VM, its session or its task).
     `?part=summary` gives the figures without a list, with `devices_total`, `vms_total` and `low_total`, the devices low on capacity.
     `?part=queue&device=[&kind=]` gives the starts that wait on the device for a VM (`08-monitoring.md` §4.2), the longest waiting first: `{part,queue:{ts,stale,stale_at,counts}|null,entries,next_before,total}`, read from the device's newest report with the same right; `total` counts the starts it named (at most 100), `counts` all that wait.
+    `?part=overview[&state=][&kind=][&sort=][&dir=]` gives what the first page of the overview shows: every figure of the whole answer, the first `limit` devices with the one `state` (`offline`, `paused`, `restricted`, `online`) and their `total`, and the first `limit` devices that central work starts wait for, the oldest wait first (`waiting`, `waiting_total`); it names no VM.
+    `?part=device&device=[&state=]` gives what the page of one device shows: every figure of the whole answer, the device, and of each group of its VMs the first `limit` in that `state`; `groups` names per group their `total` in that state and whether a VM of the group needs `attention`, whatever its state (set aside, or its newest memory sample raised an alarm).
+    Neither has a `before`; a device that is not listed gives no device and no VM.
+    `sort` also takes `status`, the one state in its precedence, and `load`, the one load figure, for `devices` and `overview`.
+    `name_number` of a device is its number among the listed devices of the same name the hub knows (`host_name`, else `name_hint`), the oldest enrolment first, and null while its name is its own, so a part of the list tells two of one name apart as the whole list does.
     A parameter its part does not take is `400 request_invalid` at that parameter.
 - Endpoint: `GET /v1/platform/fleet/series`
   - Right: platform:admin
-  - Request → Response: `?range=` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`; missing or other `400 request_invalid` at `/range`) → `{range,from,to,step,computed_through,points:[{ts,computed,load_pct,devices,measured,cores,core_hours}]}` (contracts/changes/FLEET-STATE.md, ADR-3035, `agent_hub.platform.fleet_series`).
+  - Request → Response: `?range=` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`; missing or other `400 request_invalid` at `/range`) → `{range,from,to,step,computed_through,points:[{ts,computed,load_pct,free_pct?,devices,measured,cores,core_hours}]}` (contracts/changes/FLEET-STATE.md, ADR-3035, `agent_hub.platform.fleet_series`).
     The window is that of the capacity charts (as `GET /v1/monitoring/capacity`, steps of 300, 1800, 7200 or 21600 s, at most 360 points), one point per step, `ts` its start.
     `load_pct` is the load figure of the runner devices (`load_use`; each measurement's rounded up to a whole percent as `load_use.pct` is, then averaged exactly) averaged over the step per device and weighted by its CPU cores over the devices with a figure and known cores (`measured`, with their `cores`).
-    It is null only while no such device was measured; `devices` counts every runner device with a measurement in the step, so a device without a figure is told and never makes the line null.
+    `free_pct`, the platform's free capacity, is 100 less `load_pct` (`agent_hub.platform.fleet_series.free_pct`, the one definition the head figure `free` uses as well).
+    Both are null only while no such device was measured; `devices` counts every runner device with a measurement in the step, so a device without a figure is told and never makes the line null.
     `core_hours` is the work the platform carried: the CPU core-hours the sessions and work VMs measured in the step (the term of the runner usage, ADR-477), null when none measured CPU.
     The request reads only the steps the hub's background pass stored (`hub.fleet_platform_step`, job `monitoring.fleet_steps`); a step that starts at or after `computed_through` or before the back-fill reached it is `computed: false` with null figures and 0 counts.
     The central executors' hosts, also one removed since, are no devices here; every read is in the audit (`read.platform.fleet_series`).
 - Endpoint: `GET /v1/platform/fleet/{device}/series`
   - Right: platform:admin
-  - Request → Response: `?range=` as above → `{device_id,range,from,to,step,computed_through,points:[{ts,computed,measurements,figures,cpu_pct,memory_pct,disk_pct,load_pct}]}` (`agent_hub.platform.fleet_series`).
+  - Request → Response: `?range=` as above → `{device_id,range,from,to,step,computed_through,points:[{ts,computed,measurements,figures,cpu_pct,memory_pct,disk_pct,load_pct,free_pct?,free_cpu_pct?,free_memory_pct?,free_disk_pct?}]}` (`agent_hub.platform.fleet_series`).
     Every figure comes from the device's load measurements (`hub.device_load`): `cpu_pct` and `memory_pct` the averaged CPU and memory use of the whole device, `disk_pct` the averaged use of the room a new VM may be promised on its disk (100 less the disk share of the free figure), `load_pct` the averaged load figure.
     Each measurement's load figure is rounded up to a whole percent as `load_use.pct` of `GET /v1/platform/fleet` is (a steady free figure of 0.399 reads 61 in both).
     `cpu_pct` and `memory_pct` are null without a measurement, `disk_pct` and `load_pct` without a figure.
+    `free_pct`, `free_cpu_pct`, `free_memory_pct` and `free_disk_pct` are 100 less these figures, null exactly where they are.
     The request reads only the stored steps (`hub.fleet_device_step`); a device that is no runner device of the fleet (removed or unknown, or a central executor's host) is `404 not_found`; every read is in the audit (`read.platform.fleet_device_series`).
 - Endpoint: `PUT /v1/platform/devices/{device}/pause`
   - Right: platform:operator
@@ -5562,15 +5594,19 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     Defaults: `resource` `core`, `hours` 24, `top` 10; another value is `400 request_invalid` (read resource `platform.github_capacity_breakdown`; the agent tool's `github capacity --identity <id>` prints it)
 - Method and path: `GET /v1/platform/github-quota?range=<1h|5h|24h|7d|30d|90d>&after=<identity>&to=<time>` **(new, the owner's order of 2026-12-27)**
   - Auth, right: browser, `platform:admin`
-  - Answer: `{range, from, to, step, resource, held, scarcest, times, lines:[{identity, kind, app, account, now, held, values}], next_after}`: the share of the hourly `core` quota left over time, one line per GitHub identity with a report in the window (`agent_hub.github_budgets.quota`, read resource `platform.github_quota`).
+  - Answer: `{range, from, to, step, resource, held, scarcest, free, times, lines:[{identity, kind, app, account, now, held, values}], next_after}`: the share of the hourly `core` quota left over time, one line per GitHub identity with a report in the window (`agent_hub.github_budgets.quota`, read resource `platform.github_quota`).
     `values` is the lowest share left in each step of `times`, in percent; null in a step without a live word of GitHub, and 0 only when nothing was left (a smaller share than 0.1 % reads as 0.1).
     The steps are 60 seconds for `1h`, 300 for `5h` and `24h` (from `hub.github_budget_count`), 3600 for `7d`, 7200 for `30d` and 21600 for `90d` (from `hub.github_budget_hour`).
     A minute has the lowest share of the words whose window had not ended, so an idle executor's word of an ended window names no consumption; in an hour without a live minute of the identity each step takes the lowest share the hub's own clients saw in the hour (`hub_share_min`), and without a word of theirs it is null while an idle executor repeats such a word.
     An hour names the lowest share left in it, also when GitHub changed the limit within the hour.
     `now` is `{limit, remaining, percent, reset_at}` of the executors' merged view or of the hub's own newest word, whichever shows more used, or null, `scarcest` the identity with the smallest current share before rounding, `held` the requests held for the quota in the window, all lanes, the hub's own included.
+    `free` is `{limit, remaining, percent, usable, live, reset_at}` of all identities with a live word together, or null while none has one.
+    `limit` and `remaining` are the sums over those identities, `percent` the free share of them (rounded as `values`), `live` their number and `reset_at` the reset of the scarcest one.
+    `usable` counts those with something left and not below the floor under which a read is held (`view.floors`).
     A page has at most 16 identities in their order, those with a live word or a held request in the window; `next_after` is the `after` of the next page and null on the last one, so none is left out.
-    `held` and `scarcest` are those of all identities on every page, so a client adds and compares nothing.
-    The hub keeps both outside the request (`hub.github_held_total`, `hub.github_quota_scarcest`), so `held` follows a report within seconds and `scarcest` within ten, and `scarcest` is null from the reset of its window to the next pass of the job `github_budgets.quota`.
+    `held`, `scarcest` and `free` are those of all identities on every page, so a client adds and compares nothing.
+    The hub keeps them outside the request (`hub.github_held_total`, `hub.github_quota_scarcest`), so `held` follows a report within seconds and the other two within ten.
+    `scarcest` is null from the reset of its window to the next pass of the job `github_budgets.quota`; `free` lasts to that pass and is null once no pass wrote it for 60 seconds.
     The web client and the agent tool read every page and show the lines together.
     The next page is asked for with the `to` of the first one, so every page has the same window also when a step begins between them; a `to` that is no end of a step, lies ahead or is older than an hour (or a step, when that is longer) is `400 request_invalid`.
     `kind` is `installation`, `app`, `account` or `key`; `app` is the slug of the App and `account` the login of the GitHub account, both from the hub's own tables and null when it does not know them; nothing is read at GitHub.
@@ -5842,7 +5878,7 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
   - Auth, right: browser, `wg:read` (read resource `workgroup.deploy_targets`)
   - Request → Response: → `{targets:[target], more, total?}`, newest first, retired ones included; `limit` 1 to 50 (default 20), `before` the ID of the last target of the previous page
   - `total` `true`: the first page also names how many targets the workgroup has, retired ones included; 201 means more than 200
-  - `people` 1 to 20: `ask` of each target holds at most that many people, and `ask_total` says how many it asks (contracts/changes/LISTS-REST.md)
+  - `people` 1 to 20: `ask` of each target holds at most that many people, and `ask_total` says how many it asks (contracts/changes/LISTS-REST.md), a number the hub keeps when `ask` is written and does not count on reading (KONZEPT E-101, migration `20261228124942_deploy_target_ask_total`)
 - Endpoint: `GET /v1/deploy-targets/{id}`
   - Auth, right: browser, `wg:read` of the target's workgroup (read resource `deploy_target`)
   - Request → Response: → `{target}`, also a retired one
@@ -6351,7 +6387,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → envelope / `{envelope,outcome?}` → `{}`; `outcome` only with the final response to a `github.release_review` or a `github.person_act` (§4.10), each with its own codes, `400 request_invalid` at `/outcome` otherwise
 - Endpoint: `POST /v1/device/requests/{id}/picture` **(ADR-100 amendment of 2026-12-12)**
   - Right: device addressed
-  - Request → Response: `{envelope}` → `{}`: the picture of a check for humans of a `claude.login` root (another kind or a follow-up `403 forbidden`, an ended request `403`), a response envelope sealed to the requester with `seq` = its frame (1-100) and `final` false (`400 header_invalid` otherwise);
+  - Request → Response: `{envelope}` → `{}`: the picture of a check for humans of a `claude.login` or `program.login` root (another kind or a follow-up `403 forbidden`, an ended request `403`), a response envelope sealed to the requester with `seq` = its frame (1-100) and `final` false (`400 header_invalid` otherwise);
     the hub never stores it: it relays the newest one per request in the unlogged `hub.request_picture` (an older or equal frame is answered and dropped) until the next response after that frame's `verify`, the request's end or, at the latest, the next `requests.expire` pass after its expiry; no audit row, no stream frame (the `verify` response that follows tells the browsers)
 - Endpoint: `POST /v1/device/requests/{id}/release-review` **(ADR-1821 section 7)**
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.release_review` (`403 forbidden` otherwise)
@@ -6568,6 +6604,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
   - Request → Response: body `{placement_id, event, reason?, resumed_at?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `stopped`: it had stopped the VM and keeps the disk, `ending`: it can serve the VM no more and asks for the end, `ended`: it deleted the VM) → `{state, kept_until?}`: the placement's state after the report.
     A live placement whose source no longer holds it (its session ends, its task closed, or before the start its ticket's time lapsed) ends `cancelled` on this report; a report of a placement that ended answers its state, and the target deletes the VM.
+    A placement that does not run yet does not start on a target whose runner fell below version 141 or is unknown (`agent_hub.device.runner_version.KEPT_DISK_VERSION`), whatever the target received before.
+    Every report of it but `refused` and `ended`, also `started`, ends a first start `cancelled` with the reason `withdrawn` and gives its ticket back.
+    Every report of such a resume but `ended` puts it back to `stopped` with the reason `device_outdated` and its first `kept_until`.
     A report of a stopped placement answers `stopped`: the target ends the VM and keeps its disk; `ended` then says that the disk is gone and ends the placement.
     `refused` of a resume (a placement with `kept_until`, below) puts it back to `stopped`, never to another device.
     `stopped` of a running placement (contracts/changes/ML-18-KEPT-OVER-RESTART.md) holds it as `stop` of its source does, `kept_until` counted from the report; for one that does not run yet it is `400 request_invalid`.
@@ -6589,6 +6628,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `stop` of a running placement: `stopped`, and `kept_until` is now plus the target's `decisions.idle.workvm_keep_stopped_s` (24 hours by default); a repeated stop, and one of a resume whose VM does not run yet, keep the first `kept_until`.
     `resume` of a stopped placement: `placed` on the same target with `kept_until` still set until the VM runs; the target's physical check decides about the room, and the source polls its closed work start for `running`.
     A refusal, a lease that ran out before the VM ran (`device_lost`), or a VM that does not run 5 minutes after the resume (`start_timeout`, also while the target reports) answers that poll `stopped` with the reason.
+    So does a target whose runner fell below version 141 or is unknown before the VM ran (`device_outdated`).
     The first `kept_until` stays then; the poll does not carry it, only the answer of a stop or a resume and the target's `work_placements` do.
     At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one whose runner is below version 141 or unknown, or without `work.placed`.
     `resumed_at` is the time of the newest resume and never repeats; the source names the last one it knows, none before the first.

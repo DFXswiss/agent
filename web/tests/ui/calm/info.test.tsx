@@ -136,7 +136,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
     'workgroups.placement.vm_per_task.info',
     'workgroups.placement.vm_per_task_note',
   ],
-  ['src/ui/screens/workgroups/WorkgroupsScreen.tsx', 'workgroups.vm-switch.dialog.info', 'workgroups.vm-switch.how'],
+  ['src/ui/screens/workgroups/VmSwitchDialog.tsx', 'workgroups.vm-switch.dialog.info', 'workgroups.vm-switch.how'],
   ['src/ui/screens/topic-settings/TopicSettingsScreen.tsx', 'topicconfig.key.info', 'topicconfig.key.info'],
   ['src/ui/screens/topic-settings/TopicSettingsScreen.tsx', 'topicconfig.key.prefix.info', 'topicconfig.key.rule'],
   ['src/ui/screens/topic-settings/BoardsSection.tsx', 'topicconfig.boards.info', 'topicconfig.boards.computed.info'],

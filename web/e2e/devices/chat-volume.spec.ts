@@ -309,8 +309,11 @@ async function mixed(page: Page, baseURL: string, label: string): Promise<void> 
   };
   await burst(page, `${label} mixed`, post, done, newest, false);
   // the last tool call (the chat shows the newest first) opens with the facts of its input and the line count of its
-  // result, nothing to clip
+  // result, nothing to clip. The scrolling of `usable` brought older rows and the window left the newest ones: the way
+  // back to them comes first
+  await page.getByTestId('chat.latest').click();
   const last = page.getByTestId('chat.tool').first();
+  await expect(last.getByTestId('chat.tool.summary')).toHaveText(`Bash cat ${TOOLS}`);
   await last.locator('summary').click();
   await expect(last.getByTestId('chat.tool.input')).toHaveText(
     `{"command":"cat","command_lines":1,"description":"cat ${TOOLS}"}`,

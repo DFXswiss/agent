@@ -51,7 +51,7 @@ from typing import Any, cast
 from urllib.parse import urlencode
 
 from agent_platform import customfields, labels, tickets, weblinks
-from agent_platform.account import Account
+from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.community import RETRY_FALLBACK_S
 from agent_platform.customfields import folded, invalid
@@ -324,13 +324,23 @@ class Known:
 
     def imported(self, task: str) -> bool:
         """Whether the task came from an import: its audit row `task.create` says `imported` (asked only for the few
-        tasks `orphans` considers)."""
-        query = urlencode({"task": task, "action": "task.create", "limit": "1"})
-        answer = self.account.call("GET", f"/v1/orgs/{segment(self.org)}/audit?{query}")
-        return any(
-            row.get("action") == "task.create" and isinstance(row.get("detail"), dict) and row["detail"].get("imported")
-            for row in rows_of(answer, "rows")
-        )
+        tasks `orphans` considers). A page may hold no row and still name the next one (`agent_hub.audit.walk`), so it
+        reads on along `next_before` until the row is found or the hub names none; a cursor that is no text or repeats
+        is `response_invalid`, never a "no" (the import would create the task a second time)."""
+        query = {"task": task, "action": "task.create", "limit": "1"}
+        seen: set[str] = set()
+        while True:
+            answer = self.account.call("GET", f"/v1/orgs/{segment(self.org)}/audit?{urlencode(query)}")
+            for row in rows_of(answer, "rows"):
+                if row.get("action") == "task.create":
+                    return isinstance(row.get("detail"), dict) and bool(row["detail"].get("imported"))
+            cursor = answer.get("next_before")
+            if cursor is None:
+                return False
+            if not isinstance(cursor, str) or cursor in seen:
+                raise unverified("response_invalid")
+            seen.add(cursor)
+            query["before"] = cursor
 
 
 def _reason(error: PlatformError) -> str:

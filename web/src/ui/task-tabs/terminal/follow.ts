@@ -12,30 +12,49 @@
 // - `FullScreen`: whether the protocol page lies over the whole window (`ProtocolPage` of the task page); the status
 //   line then names what the first Esc does there.
 import { createContext, type RefObject, useLayoutEffect, useRef, useState } from 'react';
+import { lineBelowFirst } from '../../lists/ends';
 
 /** Whether the protocol page lies over the whole window (module comment). */
 export const FullScreen = createContext(false);
 
 /** A line of the protocol and its distance from the top of the scroll box. */
-interface Anchor {
+interface Line {
   readonly key: string;
   readonly offset: number;
+}
+
+/** The first line in view; when it is the first of all, the session's header, also the line in view `gap` rows below. */
+interface Anchor extends Line {
+  readonly below: (Line & { readonly gap: number }) | null;
 }
 
 const rowsOf = (node: Element): HTMLElement[] => [...node.querySelectorAll<HTMLElement>('[data-key]')];
 
 /** The first line whose bottom is below the top edge of `node`, with its distance from that edge. */
 function firstInView(node: Element): Anchor | null {
-  const edge = node.getBoundingClientRect().top;
-  const row = rowsOf(node).find((item) => item.getBoundingClientRect().bottom > edge);
-  return row === undefined ? null : { key: row.dataset.key!, offset: row.getBoundingClientRect().top - edge };
+  const { top: edge, bottom } = node.getBoundingClientRect();
+  const rows = rowsOf(node);
+  const row = rows.find((item) => item.getBoundingClientRect().bottom > edge);
+  if (row === undefined) return null;
+  const line = (item: HTMLElement): Line => ({
+    key: item.dataset.key!,
+    offset: item.getBoundingClientRect().top - edge,
+  });
+  const gap = row === rows[0] ? lineBelowFirst(rows, edge, bottom) : -1;
+  return { ...line(row), below: gap < 0 ? null : { ...line(rows[gap]!), gap } };
 }
 
-/** Scrolls `node` so that the line of `anchor` is again at its distance from the top edge (when it is still shown). */
+/** Scrolls `node` so that the line of `anchor` is again at its distance from the top edge (when it is still shown): the
+ *  line below the header once older lines came in between the two. */
 function keep(node: Element, anchor: Anchor): void {
-  const row = rowsOf(node).find((item) => item.dataset.key === anchor.key);
-  if (row === undefined) return;
-  node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset;
+  const rows = rowsOf(node);
+  const at = rows.findIndex((item) => item.dataset.key === anchor.key);
+  if (at < 0) return;
+  const { below } = anchor;
+  const parted = below === null ? -1 : rows.findIndex((item) => item.dataset.key === below.key);
+  const [row, offset] =
+    below !== null && parted - at > below.gap ? [rows[parted]!, below.offset] : [rows[at]!, anchor.offset];
+  node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - offset;
 }
 
 /** The protocol counts as "at the end" within this many CSS pixels. */

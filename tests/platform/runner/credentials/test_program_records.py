@@ -567,6 +567,44 @@ def test_the_platforms_own_login_never_replaces_another_account(store_dsn: str, 
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("owner", [ALICE, ORG_A])
+@pytest.mark.parametrize("primary", [True, False])
+def test_a_login_bound_to_a_version_is_written_over_that_version_alone(
+    store_dsn: str, owner: str, primary: bool
+) -> None:
+    """`started`: a newer version of the same account, another record in the place of the primary one and a deleted
+    record all refuse the login."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(owner)
+        same = login("fresh", account_id="account-one", email="one@example.com")
+
+        async def store(started: int) -> int:
+            return await program_records.store_login(
+                env.context, owner, record, same, None, same_account=True, started=started
+            )
+
+        record = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=primary, version=2)
+        with pytest.raises(CredentialUnavailable) as caught:
+            await store(1)
+        assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
+        assert await store(2) == 3
+        del hub.served[record]
+        env.hub.records.pop((owner, PROGRAM_KIND), None)
+        with pytest.raises(CredentialUnavailable) as caught:
+            await store(3)
+        assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
+        if primary:  # another record at the same version
+            other = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=True, version=3)
+            with pytest.raises(CredentialUnavailable) as caught:
+                await store(3)
+            assert (caught.value.reason, caught.value.code) == ("refused", "version_conflict")
+            assert hub.served[other].record["header"]["version"] == 3
+        assert record not in hub.served
+
+    run(store_dsn, body)
+
+
 def test_an_unreadable_primary_record_is_replaced_only_by_a_person(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         own = hub.add(login("one"), owner=ALICE, kind=PROGRAM_KIND, primary=True)

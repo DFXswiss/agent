@@ -19,7 +19,7 @@ import '../../../core/i18n/lazy/calm';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { withAddress } from '../../../core/calm/query';
+import { SORT_KEY, withAddress } from '../../../core/calm/query';
 import { type Listed, listMilestones, milestoneErrorCode } from '../../../core/milestones/api';
 import type { Counts } from '../../../core/milestones/model';
 import { creatableScopes } from '../../../core/milestones/rights';
@@ -57,6 +57,9 @@ import { PAGE, PageHead } from '../../calm/Page';
 
 /** The open milestones the overview shows: one read of ten (C3). */
 export const OVERVIEW_READ = 10;
+
+/** The order the page makes itself, once it holds the whole list. */
+const BY_TITLE = 'title';
 
 const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
@@ -573,7 +576,7 @@ export function MilestonesAllScreen() {
       // the hub's order: open ones by target, ended ones the newest change first
       { id: 'target', label: t('milestone.sort.target'), compare: asGiven },
       {
-        id: 'title',
+        id: BY_TITLE,
         label: t('milestone.sort.title'),
         // the hub's order until the whole list is read
         compare: whole ? byText<Row>((row) => name(row.listed.profile), locale) : asGiven,
@@ -582,6 +585,10 @@ export function MilestonesAllScreen() {
     [t, name, locale, whole],
   );
   useWholeList(sorts, { hasMore: !whole, loading: all.loading, failed: all.code !== null, loadMore: all.more });
+  // the chosen order waits for the whole list: the page says so, as the whiteboard does (a failed read says itself)
+  const [sort] = useQueryParam(SORT_KEY);
+  const waits = sort === BY_TITLE && all.ready && !whole && all.code === null;
+  const moreFailed = all.ready && all.code !== null;
   const noneOpen = status === null ? 'milestone.overview.empty' : 'calm.list.none';
   // a first page that could not be read is the shared error page (06-web.md section 12.6); a further page
   // (asked for by scrolling) keeps the rows read so far with its failure above them
@@ -608,8 +615,8 @@ export function MilestonesAllScreen() {
       failed={all.code !== null}
       onLoadMore={all.more}
       // the scope of the list (one task's milestones) and a further page that could not be read: the rows read so far
-      // stay, the failure stands above them
-      {...((taskValue !== '' || (all.ready && all.code !== null)) && {
+      // stay, the failure stands above them; so does the notice of an order that waits for the rest
+      {...((taskValue !== '' || moreFailed || waits) && {
         intro: (
           <>
             {taskValue !== '' && (
@@ -627,7 +634,12 @@ export function MilestonesAllScreen() {
                 </Link>
               </p>
             )}
-            {all.ready && all.code !== null && <Failure code={all.code} testId="milestones.all.more-error" />}
+            {moreFailed && <Failure code={all.code!} testId="milestones.all.more-error" />}
+            {waits && (
+              <p className="text-sm text-gray-600" role="status" data-testid="milestones.all.whole">
+                {t('milestone.all.whole')}
+              </p>
+            )}
           </>
         ),
       })}

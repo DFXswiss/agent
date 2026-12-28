@@ -652,6 +652,8 @@ Where it does not today, that is a bug.
 Every page of agent.dfx.swiss loads within 100 ms.
 A page opened inside the app shows its content within 100 ms in the volume gate, and every request it waits for answers within 50 ms at the hub; the definition, the cold load and the measurement of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
 The volume gate measures and reports these times, and no test fails on them ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+The list of the page times, [`docs/platform/measurements/page-times.csv`](docs/platform/measurements/page-times.csv), judges them for every page of `HELD`: the in-app visit at 100 ms on the desktop and 400 ms on the phone, and the slowest request of the visit at 50 ms at the hub.
+`python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its bound.
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
 
@@ -681,6 +683,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
     `python scripts/measure_response_time.py --volume` measures the routes of the volume scenes at a volume like production's, each by its slowest request, and keeps a production value over 100 ms as `--keep-production` does (the test marked `volume` below).
+  - A figure of the hub that no endpoint row gives, such as a statement of a job or routes at a backlog, has a row `WORK <name>` when [`measured-work.csv`](docs/platform/measurements/measured-work.csv) names it with the test that measures it; `python scripts/measure_response_time.py "WORK <name>"` runs that test and enters its slowest figure (`tests/platform/hub/measured.py`).
   - `python3 -I scripts/response_times_check.py` names every endpoint that is due; the release gate runs it for `staging` -> `main` as its item `response times`.
   - `python3 scripts/response_times.py --ignore "<endpoint>" <time>` ignores a row until then, `--unignore "<endpoint>"` takes that back.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.

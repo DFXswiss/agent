@@ -11,10 +11,16 @@
 // (ADR-106 section 3a). Only devices that can run the login are offered (`loginDevices`, never one whose login program
 // is missing; 2026-12-07), with the cause when none can. The second program's login (`program.login`, the owner's order
 // of 2026-12-27: both log in alike) runs through the same flow; it differs only in how a person confirms: at the
-// address with the code shown here (`Confirm`), so nothing is pasted back, and its login names the account itself.
+// address with the code shown here (`Confirm`), so nothing is pasted back, and its login names the account itself; a
+// record that holds a mailbox gets a device that keeps it (`primaryProgramDevices`).
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { isEmail } from '../../../../core/credentials/records';
-import { loginDevices, type Program, startPrimaryProgramLogin } from '../../../../core/credentials/subscriptions';
+import {
+  loginDevices,
+  primaryProgramDevices,
+  type Program,
+  startPrimaryProgramLogin,
+} from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
@@ -57,6 +63,8 @@ interface Flow {
   readonly done: string;
   /** Its login of the relay names no account: the person names the address first (ADR-1892 section 6e). */
   readonly asksEmail: boolean;
+  /** The devices it may run on, the preselected one among them. */
+  readonly devices: (context: TasksContext, program: Program) => ReturnType<typeof loginDevices>;
   readonly send: typeof startLogin;
 }
 
@@ -69,6 +77,7 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     manual: 'credentials.claude.mode.manual',
     done: 'credentials.claude.done',
     asksEmail: true,
+    devices: loginDevices,
     send: startLogin,
   },
   openai: {
@@ -79,6 +88,7 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     manual: 'credentials.program-login.mode.manual',
     done: 'credentials.program-login.done',
     asksEmail: false,
+    devices: primaryProgramDevices,
     send: startPrimaryProgramLogin,
   },
 };
@@ -327,7 +337,7 @@ export function LoginFlow({
   const id = testIdOf(program);
   const flow = FLOWS[program];
   // the picker reads the devices again when this changes
-  const load = useCallback((context: TasksContext) => loginDevices(context, program), [program]);
+  const load = useCallback((context: TasksContext) => FLOWS[program].devices(context, program), [program]);
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
   const [mode, setMode] = useState<LoginMode>(automatic ? 'automatic' : 'manual');
   const [email, setEmail] = useState('');

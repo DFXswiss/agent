@@ -1,6 +1,7 @@
 {
   "heading.one": "1 Anweisung wartet",
   "heading.other": "{count} Anweisungen warten",
+  "heading.uncounted": "Wartende Anweisungen",
   "you": "Du",
   "you.via-agent": "Du (über deinen Agenten)",
   "via-agent": "{name} (über den eigenen Agenten)",

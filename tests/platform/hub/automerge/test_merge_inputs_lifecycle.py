@@ -25,6 +25,7 @@ from agent_hub.merging.policy import Pinned
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_decision import setting
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, built, scene
+from tests.platform.hub.measured import measured as figure
 from tests.platform.hub.seeding import seeding
 
 __all__ = ["scene"]
@@ -322,8 +323,10 @@ def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scen
     assert len(following) == 1
     assert (following[0].repo_id, following[0].number) not in taken
     assert waits.count == MANY + 1
-    # the figures are reported, never judged: the 100 ms rule is the measurement's alone (ADR-3753)
-    print(f"due urgent {elapsed * 1000:.2f} ms, due skip {took * 1000:.2f} ms, waiting {measured * 1000:.2f} ms")
+    # the figures are reported, never judged: the 100 ms rule is the measurement's alone (ADR-3753), row
+    # `WORK hubfacts.due_and_waiting` of the response times
+    for what, seconds in (("due urgent", elapsed), ("due skip", took), ("waiting", measured)):
+        figure("hubfacts.due_and_waiting", seconds, what)
 
 
 def test_a_live_merge_request_makes_its_pull_request_due(scene: Scene) -> None:

@@ -17,6 +17,7 @@ from agent_hub.community import crypto as reference
 from agent_platform import community
 from agent_platform import communityfmt as fmt
 from agent_platform.account import Account
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
@@ -330,6 +331,30 @@ def test_rate_limit_and_kept_posts(tool: Tool, hub: HubFake, account: User) -> N
     hub.hooks[route] = lambda body, request: (409, {"error": "id_conflict"})
     assert fails(tool, "community", "post", "--text", "again")["hub_error"] == "id_conflict"
     assert "kept" not in local(tool)
+
+
+@pytest.mark.parametrize("code", ["hub_unreachable", "hub_timeout"])
+def test_a_post_without_an_answer_is_kept_and_sent_again(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    """The hub stored the post and its answer did not come: the sealed message is kept, so the same text again is the
+    same message (`replayed`), never a second one."""
+    holder(tool)
+    real = Account.call
+
+    def lost(self: Account, method: str, path: str, body: Any = None) -> dict[str, Any]:
+        answer = real(self, method, path, body)
+        if (method, path) == ("POST", "/v1/community/messages"):
+            raise PlatformError(code)
+        return answer
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Account, "call", lost)
+        assert fails(tool, "community", "post", "--text", "once")["error"] == code
+    kept = local(tool)["kept"]
+    again = ok(tool, "community", "post", "--text", "once")
+    assert (again["id"], again["replayed"]) == (kept["message"]["header"]["id"], True)
+    assert len(state(hub).messages) == 1
 
 
 def test_moderation(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

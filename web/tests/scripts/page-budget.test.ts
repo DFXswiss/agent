@@ -11,6 +11,7 @@ import {
   HUB_BUDGET_MS,
   overruns,
   PAGE_BUDGET_MS,
+  pageTimeLine,
   violations,
 } from '../../e2e/volume/page-budget.ts';
 import { WEB_DIR } from '../helpers';
@@ -79,5 +80,22 @@ describe('the page budget', () => {
         { name: '/v1/b', hubMs: null },
       ]),
     ).toEqual(['/v1/b names no hub time']);
+  });
+
+  it('writes the line of a visit for the list of the page times, with its times as measured (ADR-3753)', () => {
+    const at = new Date('2026-12-28T16:00:00.123Z');
+    const read = [
+      { name: '/v1/a', hubMs: 7 },
+      { name: '/v1/b', hubMs: 61 },
+    ];
+    expect(pageTimeLine(at, 'volume-mobile', 'route:/community', 412, read)).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume-mobile route:/community visit=412 hub=61',
+    );
+    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', null, [])).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=- hub=-',
+    );
+    expect(pageTimeLine(at, 'volume', 'route:/o/:org/topics', 0, [{ name: '/v1/a', hubMs: null }, ...read])).toBe(
+      'PAGE-TIME 2026-12-28T16:00:00.123Z volume route:/o/:org/topics visit=0 hub=-',
+    );
   });
 });

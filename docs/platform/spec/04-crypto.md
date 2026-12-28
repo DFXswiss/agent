@@ -2528,7 +2528,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: membership, reader and signature checks, conversations, unread counts, notifications, audit; the text and the message key are never seen
 - Data: Deploy approvals (ADR-849): per approval passkey its credential ID, the P-256 public key, its user, the sign counter, `created_at` and `retired_at` (`hub.approval_passkey`, no name);
   for an approval with a sign-in passkey the hub stores nothing more about the passkey than the sign-in already does (`hub.passkey`);
-  per deploy target its organization and workgroup, the device's Ed25519 key line, the device's and the reader's X25519 public keys, the people to ask, version, the record's epoch, who created, changed and retired it and when, and the time of its newest audited refusal (`hub.deploy_target`);
+  per deploy target its organization and workgroup, the device's Ed25519 key line, the device's and the reader's X25519 public keys, the people to ask and how many they are, version, the record's epoch, who created, changed and retired it and when, and the time of its newest audited refusal (`hub.deploy_target`);
   its record stays sealed under the workgroup key (§4.4b);
   per mailbox entry the target, its organization and workgroup, `seq`, `id`, kind, the request ID, a signature's key fingerprint, a proposal's `not_after`, a status's `meta.deployed`, the person who stored a signature, the receive time and the sealed entry (`hub.deploy_entry`, §4.4c);
   the nonces of the device's requests for 600 seconds and the audit rows `deploy.target`, `deploy.entry` and `deploy.auth_refused`.

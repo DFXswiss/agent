@@ -1,7 +1,8 @@
 // U-WEB-ui-members (ADR-086 sections 1 and 2, KOR-36): the inviter's invitation list at volume – the hub's status of
-// each invitation, read page by page and checked against the verified log, rendered as a window of at most `MAX_ROWS`
-// rows of the card table; rows of hub pages not read yet wait for "Load more".
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+// each invitation, checked against the verified log: the members page asks for the ten newest and names the hub's total
+// in its one link, the list page reads the hub's pages while the reader scrolls.
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../src/core/encoding/time';
 import { createI18n } from '../../src/core/i18n';
@@ -9,10 +10,10 @@ import type { Invite, OrgState, Principal } from '../../src/core/log/state';
 import type { InviteRow } from '../../src/core/org/invites';
 import { I18nProvider } from '../../src/ui/i18n';
 import { InviteStatuses } from '../../src/ui/screens/members/InviteSection';
-import { MAX_ROWS } from '../../src/ui/screens/members/lists';
+import { useInviteStatuses } from '../../src/ui/screens/members/invite-list';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { FakeClient } from '../core/tasks/world';
-import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
+import { type Directory, EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { appStandIn } from './app-stand-in';
 
 const ORG_ID = 'org-1';
@@ -65,26 +66,30 @@ function paged(client: FakeClient, rows: InviteRow[], size: number, extra: objec
     const before = new URLSearchParams(String(target).split('?')[1]).get('before');
     const start = before === null ? 0 : Number(before);
     const end = start + size;
-    return { invites: rows.slice(start, end), next_before: end < rows.length ? String(end) : null, ...extra };
+    return {
+      invites: rows.slice(start, end),
+      next_before: end < rows.length ? String(end) : null,
+      total: rows.length,
+      ...extra,
+    };
   });
 }
+
+const DIRECTORY: Directory = {
+  ...EMPTY_DIRECTORY,
+  orgName: 'Org',
+  members: new Map([['bob', 'Bob']]),
+  sources: new Map([['bob', { source: 'own', by: null }]]),
+};
 
 function show(client: FakeClient, state: OrgState = logState()) {
   const app = { store: {}, tasks: { client, now: () => NOW }, config: {} };
   return render(
     <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
-        <InviteStatuses
-          org={ORG_ID}
-          version={0}
-          state={state}
-          directory={{
-            ...EMPTY_DIRECTORY,
-            orgName: 'Org',
-            members: new Map([['bob', 'Bob']]),
-            sources: new Map([['bob', { source: 'own', by: null }]]),
-          }}
-        />
+        <MemoryRouter>
+          <InviteStatuses org={ORG_ID} version={0} state={state} directory={DIRECTORY} allTo="/all" />
+        </MemoryRouter>
       </I18nProvider>
     </AppEnvProvider>,
   );
@@ -92,91 +97,63 @@ function show(client: FakeClient, state: OrgState = logState()) {
 
 const rows = () => screen.queryByTestId('members.invites.rows')?.querySelectorAll('tbody > tr[data-status]') ?? [];
 
+/** The hook of the list page over the same client (the page itself: `members.test.tsx`). */
+function Listed({ state }: { readonly state: OrgState }) {
+  const { list, entries } = useInviteStatuses({ org: ORG_ID, state, version: 0, directory: DIRECTORY });
+  return (
+    <button data-testid="listed" onClick={list.paging.loadMore}>
+      {`${entries.length} ${list.more}`}
+    </button>
+  );
+}
+
 describe('the inviter’s invitation list at volume', () => {
   // jsdom has no layout
   beforeAll(() => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it('windows 600 invitations and shows older ones only after their hub page was read', async () => {
+  it('asks for the ten newest and names the total of the hub in its one link', async () => {
     const client = new FakeClient();
     // newest first; the accepted ones are the oldest rows of the hub's list
     const all = [...Array.from({ length: COUNT }, (_, n) => hint(id(COUNT - 1 - n))), ACC_B, ACC_A];
     all[0] = hint(id(COUNT - 1), { status: 'opened', opened_at: '2026-11-24T11:00:00.000Z' });
     all[1] = hint(id(COUNT - 2), { status: 'registered' });
-    paged(client, all, 100);
+    paged(client, all, 10);
     show(client);
-    // the first hub page names 100 invitations: nothing older is shown yet
-    await waitFor(() => expect(rows()).toHaveLength(100));
+    await waitFor(() => expect(rows()).toHaveLength(10));
+    expect(client.of(`GET /v1/orgs/${ORG_ID}/invites`).map((call) => call.target)).toEqual([
+      `/v1/orgs/${ORG_ID}/invites?kind=user&state=current&limit=10`,
+    ]);
     expect(rows()[0]).toHaveAttribute('data-status', 'opened');
     expect(rows()[1]).toHaveAttribute('data-status', 'registered');
     expect(rows()[2]).toHaveAttribute('data-testid', 'members.invites.item');
     expect(screen.queryByTestId('members.invites.empty')).toBeNull();
-    fireEvent.click(screen.getByTestId('members.invites.load-more'));
-    await waitFor(() => expect(rows()).toHaveLength(MAX_ROWS));
-    // read to the end: at most `MAX_ROWS` rows stand in the window at any time
-    for (let i = 0; i < 10 && screen.queryByTestId('members.invites.load-more') !== null; i += 1) {
-      const button = screen.getByTestId('members.invites.load-more');
-      await waitFor(() => expect(button).not.toBeDisabled());
-      fireEvent.click(button);
-      await waitFor(() =>
-        expect(screen.queryByTestId('members.invites.load-more')?.hasAttribute('disabled') ?? false).toBe(false),
-      );
-      expect(rows().length).toBeLessThanOrEqual(MAX_ROWS);
-    }
-    // the window moves to the end: the accepted ones follow at their place, named by the member who joined
-    for (let i = 0; i < 20 && screen.queryByTestId('members.invites.below') !== null; i += 1)
-      fireEvent.click(screen.getByTestId('members.invites.below'));
-    const accepted = await screen.findAllByTestId('members.invites.accepted');
-    // as the prototype words them: the member who joined in the title (where the page knows it), the status one word
-    expect(accepted.map((row) => within(row).getByTestId('members.invites.for').textContent)).toEqual([
-      'Invitation without a name',
-      'Invitation for Bob',
-    ]);
-    expect(accepted.map((row) => within(row).getByTestId('members.invites.status').textContent)).toEqual([
-      'Accepted',
-      'Accepted',
-    ]);
-    expect(rows().length).toBeLessThanOrEqual(MAX_ROWS);
-    expect(screen.getByTestId('members.invites.above')).toHaveTextContent(`${COUNT + 2 - MAX_ROWS} invitations above`);
+    const link = screen.getByTestId('members.invites-list.show-all');
+    expect(link).toHaveAttribute('href', '/all');
+    expect(link).toHaveAttribute('data-total', String(COUNT + 2));
   });
 
-  it('offers "Load more" while the read pages name no invitation of the log, and says when the hub cut its list', async () => {
+  it('leads to the whole list while the log confirms none of the read ones, and says when the hub cut it', async () => {
     const client = new FakeClient();
-    // the newest page names only invitations the log does not know (device invitations of another kind, forged)
-    paged(client, [hint('forged'), hint(id(5)), ACC_A], 1, { truncated: true });
+    // the newest page names only an invitation the log does not know (a forged one)
+    paged(client, [hint('forged'), hint(id(5)), ACC_A], 1, { truncated: true, total: undefined });
     show(client);
-    const more = await screen.findByTestId('members.invites.load-more');
+    const link = await screen.findByTestId('members.invites-list.show-all');
+    expect(link).not.toHaveAttribute('data-total');
     expect(screen.getByTestId('members.invites.truncated')).toBeInTheDocument();
     expect(screen.queryByTestId('members.invites.empty')).toBeNull();
-    fireEvent.click(more);
-    await waitFor(() => expect(rows()).toHaveLength(1));
-    expect(rows()[0]).toHaveAttribute('data-status', 'open');
+    expect(rows()).toHaveLength(0);
   });
 
-  it('orders the invitations by title, status and expiry, an accepted one without an expiry last', async () => {
+  it('shows the invitations in the order of the hub, without an order of these ten', async () => {
     const client = new FakeClient();
     paged(client, [hint(id(5), { status: 'opened' }), hint(id(4), { status: 'registered' }), ACC_A], 100);
-    const state = logState();
-    // the expiry is the signed entry's: the registered one ends first
-    const sooner = { ...state.invites.get(id(4))!, expires: formatTime(NOW + 1_800_000) };
-    show(client, { ...state, invites: new Map(state.invites).set(id(4), sooner) } as unknown as OrgState);
+    show(client);
     const statuses = () => [...rows()].map((row) => row.getAttribute('data-status'));
     await waitFor(() => expect(statuses()).toEqual(['opened', 'registered', 'accepted']));
-    const orderBy = (column: string) =>
-      fireEvent.click(
-        screen.getAllByTestId('members.invites.rows.sort').find((head) => head.getAttribute('data-column') === column)!,
-      );
-    // Accepted, Account created, Link opened
-    orderBy('status');
-    expect(statuses()).toEqual(['accepted', 'registered', 'opened']);
-    orderBy('expires');
-    expect(statuses()).toEqual(['opened', 'registered', 'accepted']);
-    orderBy('expires');
-    expect(statuses()).toEqual(['registered', 'opened', 'accepted']);
-    // "Invitation for Bob" before the ones without a name
-    orderBy('invitation');
-    expect(statuses()[0]).toBe('accepted');
+    // the orders by title, status and expiry are the list page's, once it is read whole
+    expect(screen.queryByTestId('members.invites.rows.sort')).toBeNull();
   });
 
   it('says "no open invitations" when every listed one is accepted and keeps the rows after a failed revocation', async () => {
@@ -194,5 +171,22 @@ describe('the inviter’s invitation list at volume', () => {
     await act(async () => fireEvent.click(revoke));
     expect(await screen.findByTestId('members.invites.error')).toBeInTheDocument();
     expect(screen.getAllByTestId('members.invites.item')).toHaveLength(1);
+  });
+
+  it('shows older ones only after their hub page was read', async () => {
+    const client = new FakeClient();
+    const all = [...Array.from({ length: 150 }, (_, n) => hint(id(149 - n))), ACC_B, ACC_A];
+    paged(client, all, 100);
+    const app = { store: {}, tasks: { client, now: () => NOW }, config: {} };
+    render(
+      <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <Listed state={logState()} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent('100 true'));
+    fireEvent.click(screen.getByTestId('listed'));
+    await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent('152 false'));
   });
 });

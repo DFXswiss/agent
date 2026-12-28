@@ -722,7 +722,7 @@ deploy_entry: deploys | target_id:uuid seq:number id:uuid org_id:uuid wg_id:uuid
   fingerprint:code not_after:time deployed:code by_user:uuid entry:json@ciphertext received_at:time
 deploy_target: deploys | id:uuid org_id:uuid wg_id:uuid device_sig:clear device_kem:bytes reader_kem:bytes ask:uuids
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes created_by:uuid created_at:time
-  updated_by:uuid updated_at:time retired_by:uuid retired_at:time refused_at:time
+  updated_by:uuid updated_at:time retired_by:uuid retired_at:time refused_at:time ask_total:number
 device_decision: metrics | id:uuid device_id:uuid device_kind:code field:code value:clear updated_at:time
   updated_by:uuid
 device_decision_carry: metrics | device_id:uuid value:flag requested_at:time decided_at:time
@@ -816,7 +816,8 @@ github_hub_word: metrics | identity:code resource:code rate_limit:number remaini
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
 github_owner_word: webhooks | device_id:uuid owner:code open_changes:number received_at:time
 github_quota_identity: metrics | resource:code identity:code last_hour:time
-github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time
+github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time rate_limit:number
+  remaining:number free_percent:number usable:number live:number
 github_quota_wait: metrics | identity:code resource:code lane:code waits:number longest_s:number first_at:time
   last_at:time
 github_task_hour: metrics | identity:code resource:code hour:time task_id:uuid calls:number

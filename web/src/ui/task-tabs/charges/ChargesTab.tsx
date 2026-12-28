@@ -69,7 +69,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
       if (before === null && asked === newest.current) {
         setTotal(page.totalMicroUsd!);
         setPeople(page.people);
-        setCounts({ sessions: page.total, people: page.peopleTotal });
+        setCounts({ sessions: page.sessionsTotal, people: page.peopleTotal });
       }
       return page;
     },

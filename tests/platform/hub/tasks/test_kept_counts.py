@@ -32,6 +32,7 @@ from agent_hub.tasks import days, kept, people, read
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measured import measured
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import kept_previous as previous
 from tests.platform.hub.tasks import query_cost_scene as large
@@ -1666,10 +1667,11 @@ def test_every_counter_request_answers_with_a_backlog_of_marks_inside_and_outsid
     snapshot = at_hub.snapshot()
     routes = [item for item in snapshot.routes if "/tasks/counts" in item.route]
     assert {item.route for item in routes} >= {"/v1/orgs/{org}/tasks/counts", "/v1/me/tasks/counts"}, routes
+    # each counter route's slowest request and the longest statement: the row `WORK tasks.counts_backlog` judges them
     for item in routes:
-        print(f"{item.route}: {item.count} requests, slowest {item.largest * 1000:.1f} ms, {item.over} over 100 ms")
+        measured("tasks.counts_backlog", item.largest, f"{item.route}, {item.count} requests, {item.over} over 100 ms")
     longest = max(snapshot.statements, key=lambda each: each.largest)
-    print(f"longest statement {longest.largest * 1000:.1f} ms ({longest.owner}: {longest.shape.text[:120]})")
+    measured("tasks.counts_backlog", longest.largest, f"longest statement, {longest.owner}: {longest.shape.text[:120]}")
 
 
 FAR = 100_000_000
