@@ -2,8 +2,10 @@
 
 `POST /v1/orgs`, `GET /v1/orgs/{org}`, `GET /v1/orgs/{org}/log`, `POST /v1/orgs/{org}/log` and, for admins,
 `GET /v1/orgs/{org}/access` (the accounts and access of the members, `agent_hub.orgs.access`, read-logged as
-`read.org.access`) and `PUT /v1/orgs/{org}/unique-name` (the name links carry in place of the ID, ADR-2813,
-`agent_hub.orgs.unique_name`; its frame `org` tells the org's browsers to read `GET /v1/me` again).
+`read.org.access`), `GET /v1/orgs/{org}/access/{user}/entries` (one kind of a member's access page by page,
+`agent_hub.orgs.access_entries`) and `PUT /v1/orgs/{org}/unique-name` (the name links carry in place of the ID,
+ADR-2813, `agent_hub.orgs.unique_name`; its frame `org` tells the org's browsers to read `GET /v1/me` again).
+`GET /v1/orgs/{org}/members/count` tells every member how many members there are (`agent_hub.orgs.member_count`).
 
 A request that creates a workgroup - the genesis of `POST /v1/orgs`, a `wg_create` of `POST /v1/orgs/{org}/log` - names
 the size of its session VM (`session_vm_cpus`, `agent_hub.workgroups.session_vm`), stored in the same transaction.
@@ -32,8 +34,10 @@ from agent_hub.agents.identity import actor
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.scope import session_paired, steps_confirmable
 from agent_hub.auth.keys import Principal
+from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.events import chosen, ordered
 from agent_hub.events.notify import announce
 from agent_hub.features import STEP_CONFIRMATION
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -41,7 +45,7 @@ from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
 from agent_hub.models import candidate_rows
 from agent_hub.notifications.rules import publish_rows, publish_rows_async
-from agent_hub.orgs import access, access_totals, appoint, logs, rights, unique_name
+from agent_hub.orgs import access, access_entries, access_totals, appoint, logs, member_count, rights, unique_name
 from agent_hub.orgs.append import (
     Appender,
     AppendResult,
@@ -288,7 +292,28 @@ async def get_log(
     return await asyncio.to_thread(log_page, context, org_id, user_id(principal), after_seq, size)
 
 
-def access_page(context: HubContext, org_id: UUID, user: UUID, after: UUID | None, limit: int) -> dict[str, Any]:
+@router.get("/v1/orgs/{org}/members/count", auth="browser", right="org:member", read_resource="org.members_count")
+async def get_member_count(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    org_id = _org_id(org)
+
+    def count() -> dict[str, Any]:
+        with transaction(context.pool) as connection:
+            return member_count.read(connection, org_id, user_id(principal))
+
+    return await asyncio.to_thread(count)
+
+
+def access_page(
+    context: HubContext,
+    org_id: UUID,
+    user: UUID,
+    after: UUID | None,
+    limit: int,
+    *,
+    members: Sequence[UUID] | None = None,
+    detail: bool = True,
+    counted: bool = False,
+) -> dict[str, Any]:
     """The body of `GET /v1/orgs/{org}/access` (`agent_hub.orgs.access`): the right and every read from one snapshot,
     so a member removed or demoted meanwhile is either read with the right or refused, never half. The first page first
     asks the hub's job for the organization's totals (`access_totals.request`), in a transaction of its own, so the
@@ -302,7 +327,17 @@ def access_page(context: HubContext, org_id: UUID, user: UUID, after: UUID | Non
         with connection.transaction():
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
-            return access.overview(connection, org_id, user, now, after=after, limit=limit)
+            return access.overview(
+                connection,
+                org_id,
+                user,
+                now,
+                after=after,
+                limit=limit,
+                chosen=members,
+                detail=detail,
+                counted_all=counted,
+            )
 
 
 def _after(text: str | None) -> UUID | None:
@@ -316,12 +351,81 @@ def _after(text: str | None) -> UUID | None:
 
 @router.get("/v1/orgs/{org}/access", auth="browser", right="org:admin", read_resource="org.access")
 async def get_access(
-    context: Context, principal: CurrentPrincipal, org: str, after: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    after: str | None = None,
+    limit: str | None = None,
+    members: str | None = None,
+    detail: str | None = None,
 ) -> dict[str, Any]:
+    """`members`: only these members, without `after` and `limit`; `detail=false`: their figures without the items,
+    a page of at most `access.FIGURES_MAX` (`agent_hub.orgs.access`). A request for a page or for named members also
+    gets `total`."""
     org_id = _org_id(org)
     start = _after(after)
-    size = _page(limit, access.PAGE_DEFAULT, 1, access.PAGE_MAX)
-    return await asyncio.to_thread(access_page, context, org_id, user_id(principal), start, size)
+    if detail is None:
+        size = _page(limit, access.PAGE_DEFAULT, 1, access.PAGE_MAX)
+    else:
+        size = _page(limit, access.FIGURES_MAX, 1, access.FIGURES_MAX)
+    shown = chosen.ids(members, "/members")
+    if shown is not None and (after is not None or limit is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/members"]})
+    if detail not in (None, "false"):
+        raise HubError("request_invalid", detail={"pointers": ["/detail"]})
+    return await asyncio.to_thread(
+        access_page,
+        context,
+        org_id,
+        user_id(principal),
+        start,
+        size,
+        members=shown,
+        detail=detail is None,
+        counted=(after, limit, members) != (None, None, None),
+    )
+
+
+def access_entries_page(
+    context: HubContext, org_id: UUID, viewer: UUID, user: UUID, *, kind: str, after: int | None, limit: int
+) -> dict[str, Any]:
+    """The body of `GET /v1/orgs/{org}/access/{user}/entries` (`agent_hub.orgs.access_entries`): the right and every
+    read from one snapshot, as `access_page`."""
+    now = context.clock()
+
+    def work(connection: Any) -> dict[str, Any]:
+        rights.require(connection, viewer, rights.ORG_ADMIN, org_id=org_id)
+        return access_entries.page(connection, org_id, viewer, user, now, kind=kind, after=after, limit=limit)
+
+    return snapshot.read(context.pool, work)
+
+
+@router.get(
+    "/v1/orgs/{org}/access/{user}/entries", auth="browser", right="org:admin", read_resource="org.access_entries"
+)
+async def get_access_entries(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    user: str,
+    *,
+    kind: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
+    """One kind of the member's access (`kind`: `passkey`, `agent` or `session`), page by page."""
+    org_id, member = _org_id(org), _org_id(user)
+    return await asyncio.to_thread(
+        access_entries_page,
+        context,
+        org_id,
+        user_id(principal),
+        member,
+        kind=access_entries.kind_of(kind),
+        after=access_entries.place_of(before),
+        limit=ordered.size(limit),
+    )
 
 
 def _put_unique_name(

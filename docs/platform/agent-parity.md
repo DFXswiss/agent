@@ -718,7 +718,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: members-access
   - Screen: screens/members (accounts and access for admins: passkeys, agent pairings, valid browser sessions; ADR-1811)
-  - Command: `member access --org`
+  - Command: `member access --org --user`
   - State: done
 - Action: members-invite
   - Screen: screens/members
@@ -916,7 +916,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task create --handling`, `task capture --handling`, `task start --handling`, `task handling --task --handling`, `task show --task`, `task list --wg|--org`
   - State: done
 - Action: org-task-handling
-  - Screen: screens/task-handling (the page "Task handling": the organization's orchestrator, executor and single-session models and the preselected handling, with DFX's defaults and where each applies; an admin edits, a member reads; behind the switch `task_handling`; ADR-1012 section 4)
+  - Screen: screens/task-handling (the page "Task handling": the organization's orchestrator, executor and single-session models, the preselected handling and the preselected working modes, with DFX's defaults and where each applies; an admin edits, a member reads; behind the switch `task_handling`; ADR-1012 section 4)
   - Command: `org task-handling --org`, `org task-handling --org --set`
   - State: done
 - Action: task-view
@@ -1310,7 +1310,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task create --mode --auto-merge`
   - State: done
 - Action: task-modes-coordinator-default
-  - Screen: screens/home, screens/tasks (while the hub has `coordinator_default` on, the field "Arbeitsweisen" starts with `coordinator` ticked, which the person may untick, and the tool's task create names it unless told not to; ADR-1417 addendum "The chosen default")
+  - Screen: screens/home, screens/tasks (while the organization's setting `default_modes` names it, the field "Arbeitsweisen" starts with `coordinator` ticked, which the person may untick, and the tool's task create names it unless told not to; ADR-1417 addendum "The default is a setting")
   - Command: `task create --no-coordinator`
   - State: done
 - Action: task-mode-on
@@ -1762,6 +1762,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: step-confirmations-confirm
 - Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
   - Actions: step-confirmations-decline
+- Route: `GET /v1/me/passkeys`
+  - Actions: passkey-list
 - Route: `GET /v1/me/approval-passkeys`
   - Actions: release-keys-list, deploy-approve
 - Route: `POST /v1/me/approval-passkeys/register/begin`
@@ -2114,6 +2116,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: org-list, members-list
 - Route: `GET /v1/orgs/{org}/access`
   - Actions: members-access
+- Route: `GET /v1/orgs/{org}/access/{user}/entries`
+  - Actions: members-access
+- Route: `GET /v1/orgs/{org}/members/count`
+  - Actions: members-list
 - Route: `GET /v1/orgs/{org}/support`
   - Actions: support-release-list
 - Route: `POST /v1/orgs/{org}/log`

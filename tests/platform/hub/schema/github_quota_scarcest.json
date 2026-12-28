@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["resource", "text"],
+    ["identity", "text"],
+    ["reset_at", "timestamp with time zone"],
+    ["written_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["resource"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the identity with the smallest current share left (ADR-1914, 20261227150750_github_quota_shares)"
+    ],
+    "primary_key": [
+      "ADR-1914"
+    ]
+  }
+}

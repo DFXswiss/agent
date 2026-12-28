@@ -7475,6 +7475,10 @@
         "open_total": {
           "$ref": "../common.json#/$defs/count",
           "description": "every open task: the sum of the ten situations (HOME-TOTALS, rule E-58: the hub computes it, clients show it)"
+        },
+        "needs_decision_mine_tasks": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the tasks of needs_decision_mine, without the open deploy requests it also counts: the number of the list category=needs_decision&mine=1 (LISTS-WAITING-TASKS); absent from an older hub"
         }
       },
       "required": [
@@ -7771,7 +7775,7 @@
     },
     "task_count_people": {
       "type": "object",
-      "description": "The open tasks (status todo or inProgress) per responsible person (only in an answer to a request with people=1; agent_hub.tasks.people): the task's person, else the person who opened it, an agent read as its user - every task has one, so there is no entry without a person. open counts the person's open tasks that match every other filter of the request, active those of them whose agent works now (state starting or working). The most open tasks first, then the person's ID; at most 200 people, complete false when there are more.",
+      "description": "The open tasks (status todo or inProgress) per responsible person (only in an answer to a request with people=1; agent_hub.tasks.people): the task's person, else the person who opened it, an agent read as its user - every task has one, so there is no entry without a person. open counts the person's open tasks that match every other filter of the request, active those of them whose agent works now (state starting or working). The most open tasks first, then the person's ID; at most 200 people, complete false when there are more. With members (GET /v1/orgs/{org}/tasks/counts) one entry for each person it names, open 0 for one without an open task, and complete true; without it every open is at least 1.",
       "properties": {
         "items": {
           "type": "array",
@@ -7784,7 +7788,7 @@
               },
               "open": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 0
               },
               "active": {
                 "$ref": "../common.json#/$defs/count"
@@ -9445,6 +9449,22 @@
         },
         "tasks_truncated": {
           "type": "boolean"
+        },
+        "next_before": {
+          "$ref": "../common.json#/$defs/next_before",
+          "description": "only in the answer of the workgroup route to a request with before or limit: the before of the next page, null at the end; never inside a place of GET /v1/me/pr-involvement, whose page is that of all places"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "only in the answer to a request with before or limit: the tasks that took part, each once, whatever the page; null: more than the hub counts (LISTS-TOOK-PART)"
         }
       },
       "required": [
@@ -13792,7 +13812,7 @@
           "$ref": "../common.json#/$defs/time"
         },
         "hold": {
-          "description": "why the hub does not merge the head, and who can (contracts/changes/PULL-RECORDS-MERGE-HELD.md): reason the first open condition or why the merge executor took no request, merged_by person, or hub once what the reason names no longer holds, at the time of the hub's build that says so; null while nothing holds it, it is not open or the hub merges nothing outside the core repositories; absent from an older hub",
+          "description": "why the hub does not merge the head, and who can (contracts/changes/PULL-RECORDS-MERGE-HELD.md): reason the first open condition or why the merge executor took no request, merged_by person, or hub once nothing is open any more, at the time of the hub's build that says so; null while nothing holds it, it is not open or the hub merges nothing outside the core repositories; absent from an older hub",
           "anyOf": [
             {
               "type": "object",

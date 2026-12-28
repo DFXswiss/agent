@@ -13,6 +13,7 @@ Amended by the addendum of 2026-12-24 ("An early stop no job continues"): a task
 Amended by [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) (2026-12-27): while the hub leads, Review 1 of a finished head is the first job, and the jobs of a task's pull requests are given in parallel; the bound of one job at a time holds per pull request.
 Amended by the addendum of 2026-12-27 ("A session leaves the mode on"): a session never switches the mode off while its task has an open pull request.
 Amended on 2026-12-27 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): Review 2 waits for the light checks of the head, and missing rows of the heavy runs give the job `fix_checks` only after a Review 1 without a defect.
+Amended on 2026-12-28 by the same decision: light checks that are queued or run are never `checks_held`, rows nobody has judged yet are waited for, and `fix_checks` stays the job of its head while the checks are pending again.
 Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a head the hub carried a review record over to gets no review job of that run, also after a conflict in nothing but CSV files.
 Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, a conflict, fix or `ask` job nobody works on is ordered again without an end, so `asked` is no last step.
 Amended on 2026-12-27 by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): an unconfirmed job is told again at growing intervals, a resting session that never takes it is replaced after one hour, and a start that ended without taking it is repeated.
@@ -104,10 +105,12 @@ The steps, in the order of today's process:
     No result within `REVIEW_WAIT`, or an invalid record posted after the job, gives the job once more; the second time it asks the person (`no_verdict`).
 - Step: `fixing`
   - The hub: a review comment of the head reports defects (job `fix_review`; a Review 2 record or one a person posted), or a check of the head failed (job `fix_checks`); each counts a round.
+    While the checks of the head are pending again, that job stays, so the same red check gives no second one and no second round.
     No new head within `FIX_WAIT` after the job asks the person (`no_push`).
     Amended by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) decision 9: the job `ask` asks nobody, and `no_push` waits while work on the pull request goes on.
 - Step: `checks`
   - The hub: both reviews of the head are clean - since ADR-3478 Review 1 alone - and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
+    While the hub leads, that question ends once the checks of the head ended, also with rows of its heavy runs still open.
     The checks of the head are those auto-merge judges (`hub.core_pull_facts`, ADR-1316 P5), taken only while auto-merge itself may decide on them (`hubfacts.fresh`).
     `fix_checks` comes only for a red check of the head (`red_checks`, the A38 verdicts left out), `closing` only when every check ran and passed (`checks`) and the light checks of the trusted lifecycle have a run (`light_missing` false); everything else waits.
     The raw rollup `hub.core_pull.ci`, which counts the cancellers' skipped runs, never decides.
@@ -329,7 +332,7 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 - A step that waits without a job names why on the state (`wait_reason`, `wait_code`, `wait_read`), as `start` does since section 2's reason of `start`, and each new reason or code is audited once as `task.mode_driver {mode, step, reason, read_code?, read_*?}`; a changed time or count of the same failed read is kept on the state and writes no row.
   The row of a new step or job carries no reason: the reason is a row of its own after it, so every entry into a step still counts as that step in the measurement.
 - `checks`: auto-merge's read reason of facts the hub may not decide on (`read_failed`, `read_throttled`, `not_read_yet`, with the failed read), else `light_missing` while a light workflow of the lifecycle has no run on the head.
-  Else `checks_held` when no check of the head is red yet the checks are not green (a failed A38 verdict status, a skipped or neutral run, the gate's hold), else `checks_pending`.
+  Else `checks_held` when no check of the head is red yet the checks are not green (a failed A38 verdict status, a skipped or neutral run, the gate's hold) and none has yet to end, else `checks_pending`.
 - `conflict`: `auto_fix` while auto-fix (ADR-1088) orders the fix, `conflict_list` while the hub's list of the files of both sides is not built (ADR-1469).
 - After the job `rerun`, or while the hub re-runs the head itself (ADR-1661): `rerun_pending` while the re-run has not shown (ADR-1467).
 - `turn_open` while the session's turn runs during such a wait: the machine decides nothing then (section 3), so the reason before may no longer hold; once the turn ended the step names its own reason again.
@@ -373,6 +376,7 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
 The owner's order of 2026-12-21 in the task "Coordinator mode end to end", the later decision the owner decisions of 2026-12-16 left open: "Turn the mode on for every task by default".
 It amends [E-32](../KONZEPT.md#e-32) for this one mode ("auch nicht über eine Voreinstellung", recorded there as the addendum of 2026-12-21): `coordinator` may be preselected.
 No mode is on by itself still (ADR-098 section 2): the default is a choice the creating person sees and makes, never one the hub makes.
+Amended 2026-12-27 by the addendum "The default is a setting" below: a setting of the organization, empty by default, takes the place of the switch `coordinator_default`, which is gone.
 
 - Behind the feature switch `coordinator_default` (`src/agent_hub/features.json`, contracts/changes/COORDINATOR-DEFAULT.md); the hub only publishes it in `GET /v1/config`.
 - While it is on, the field "Working modes" of a new task in the web client starts with `coordinator` ticked whenever the hub's catalogue offers it (`web/src/ui/composer/Composer.tsx`, `defaultModes`).
@@ -641,7 +645,7 @@ That held for a task without a pull request, and for a draft with changes whose 
   Before that job the turn was the person's own instruction, so the case is decided like that of any other task, with the same legitimate waits and the same bound of continuations.
   The moved-target answer stays with the mode here: a moved base is the machine's own step.
 - **The next job waits for the continuation.**
-  While a case of the resting session is undecided, or its continuation is ordered and its turn has not begun, the machine counts the turn as not ended (`store.continuing`, `agent_hub.earlystop.store.pending`), for at most `DELIVERY_BOUND` after the report.
+  While a case of the resting session is undecided, or its continuation is ordered and its turn has not begun, the machine counts the turn as not ended for the pull request it is on ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md); `store.continuing`, `agent_hub.earlystop.store.pending`), for at most `DELIVERY_BOUND` after the report.
   A device takes a job before a continuation, so without this wait the review of an unfinished head came first.
   A hand-back, an urgent job (a conflict, Review 2) and a job ordered before the person's instruction do not wait for the end of a turn; for the same time the hub lists the device none of them (`agent_hub.notices.coordinator.listed`).
   A job held so gets no hint of its own once the case is final: the device finds it with its next read of the notices.
@@ -686,6 +690,36 @@ This addendum follows an order of the orchestrator in the task of DFXswiss/agent
 - Every other mode stays as it was.
 - No switch: the rule holds with the deployment of the hub.
 - Rejected: a refusal that asks a person, because sessions ask nothing ([ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md)).
+
+## Addendum 2026-12-27: The default is a setting
+
+The owner's order of 2026-12-27: `coordinator` is no default of a new task until the mode is proven, and such a choice is a setting, not code.
+It takes back the order of 2026-12-21 in the addendum "The chosen default" and amends its first four points and its last two; what that addendum says about sending, refusing and existing tasks stays.
+
+- **The setting.**
+  `default_modes` of the organization's setting of task handling ([ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) section 4) names the working modes the clients preselect for a new task.
+  It is empty by default (`agent_hub.handling.settings.DEFAULT_MODES`) and takes only `coordinator`, the one mode [E-32](../KONZEPT.md#e-32) lets anybody preselect.
+  Hub migration `20261227204500_org_default_modes` adds the column with that rule, so every organization starts without a preselected mode.
+  Hub migration `20261228012000_org_default_modes_flat` narrows the rule to the two flat lists, because the first one let a nested list through.
+- **Who changes it, and where.**
+  An admin of the organization, on the page "Task handling" or with `org task-handling --set default_modes=coordinator` (`none` empties it), through `PUT /v1/orgs/{org}/task-handling`; every member reads it.
+  It applies to the next new task, without a deployment, and is audited `org.task_handling`.
+- **Who reads it.**
+  The composer of the web client reads it with the preselected handling, in one request (`useHandling`), and ticks `coordinator` where the setting names it and the catalogue offers it.
+  `task create` of the agent tool reads it for the organization of the workgroup and names the mode, unless `--no-coordinator` is given, which wins and asks the hub nothing (`handling.default_modes`).
+  The hub itself chooses no mode by it (ADR-098 section 2).
+- **A failed read never fails the creation.**
+  The task is created with the modes given.
+  The tool names it as `warning` `default_modes_unread` with the read's error code and one line on stderr; the composer says it below the choice of the handling.
+- **The switch `coordinator_default` is gone.**
+  Nothing but the two clients read it, and both read the setting now.
+  A client of before finds no such switch and preselects nothing, which is the setting's default.
+- No new switch: the setting belongs to task handling and is there while `task_handling` is on; off, no mode is preselected.
+- Unchanged: the modes of existing tasks, and `hub_leads_pulls` of the addendum "The hub leads every pull request", by which the hub switches the mode on for the task of an open pull request.
+- Rejected:
+  - a setting of the hub for all organizations: the hub has no such setting a person changes on a page, and the defaults of a new task are the organization's already;
+  - a setting of the workgroup: these are sealed events the hub cannot read or check, and a second place would decide what "Task handling" decides for the same form;
+  - a table and a route of its own: one more request before each new task for one value.
 
 ## Later
 

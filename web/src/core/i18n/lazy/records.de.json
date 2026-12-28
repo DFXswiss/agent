@@ -39,7 +39,7 @@
   "hold.title": "Merge",
   "hold.person": "Eine Person merget ihn",
   "hold.hub": "Der Hub merget ihn, sobald nichts mehr fehlt",
-  "hold.reason.not_admin": "nicht von einem Admin: von selbst merget der Hub nur Pull Requests eines Admins",
+  "hold.reason.not_admin": "der Hub konnte nicht bestätigen, dass ihn ein Task eines Admins erstellt hat, und nur solche merget er von selbst",
   "hold.reason.person": "der Hub darf diese Änderung nicht von selbst mergen",
   "hold.reason.asked": "der Hub hat den Merge dieses Stands einmal verlangt, und dieser Auftrag endete ohne Merge",
   "hold.reason.no_checks": "dieser Stand hat keine Checks, und ohne Check gilt nichts als grün",

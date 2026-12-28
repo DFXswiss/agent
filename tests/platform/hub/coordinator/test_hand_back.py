@@ -397,8 +397,8 @@ def test_a_pull_request_with_a_change_keeps_the_mode_s_turn_rules_beside_an_empt
 
 def test_an_undelivered_hand_back_becomes_overdue_once_and_is_told_again(ops: Ops, core_org: CoreOrg) -> None:
     """Round 4 of #2144 (Review 1 at cfea41f): a hand-back not confirmed within `DELIVERY_BOUND` becomes `overdue`
-    once (ADR-1417 addendum "No silent stall"): one `undelivered` row, the device told again, the job still listed; it
-    holds the machine's next job as every undelivered job does, until it is delivered and its turn ran."""
+    once (ADR-1417 addendum "No silent stall"): one `undelivered` row, the device told again, the job still listed. It
+    holds no job of the machine (ADR-3486): the first one of another pull request stands beside it in one prompt."""
     core_org(ops.scene.org)
     task, session = _on(ops)
     _take_part(ops, task, session, "pushed", ELSEWHERE)
@@ -421,13 +421,14 @@ def test_an_undelivered_hand_back_becomes_overdue_once_and_is_told_again(ops: Op
     assert _sweep(ops, later + timedelta(minutes=1)) == 0  # once
     assert len(undelivered()) == 1
     assert [item["id"] for item in _hand_backs(ops)] == [job["id"]]  # still listed
-    # a pull request the machine drives: its first job waits behind the undelivered hand-back
+    # a pull request the machine drives: its first job joins the undelivered hand-back
     repo = _repo(ops)
     _take_part(ops, task, session, "created", PULL, tag=OTHER)
     _read(ops, repo)
     _sweep(ops, later + timedelta(minutes=2))
-    assert [item["id"] for item in _jobs(ops)] == [job["id"]]
-    assert _post(ops, job["id"], session).status_code == 200
+    [both] = _jobs(ops)
+    assert (both["id"], len(both["covers"])) == (job["id"], 2)
+    assert _post(ops, job["id"], session).status_code == 200  # the hand-back alone
     _turn(ops, session)
     _sweep(ops, later + timedelta(minutes=3))
     [review] = _jobs(ops)

@@ -160,6 +160,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261226213000_fleet_steps), kept by decision (E-66); every read is bounded by one step length and a"
             " window of at most 360 steps",
         ),
+        "fleet_work_mark": (
+            "record",
+            "one row per 21600-s step whose work a rollup pass changed, its marks counted up and marked done, kept by"
+            " decision (E-66), never deleted: at most four rows a day (20261228004001_fleet_work_mark); a read takes at"
+            " most eight open rows by the index fleet_work_mark_open",
+        ),
         "runner_usage_entity": (
             "entity",
             "one row per session or work VM that measured CPU (monitoring rollup pass, 20261215032233_runner_usage),"
@@ -640,7 +646,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),
-        "org_task_handling": ("entity", "at most one per org: its role models and preselected handling (ADR-1012)"),
+        "org_task_handling": (
+            "entity",
+            "at most one per org: its role models, handling and modes of a new task (ADR-1012)",
+        ),
         "device": ("entity", "one per device"),
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),
@@ -1254,6 +1263,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " the ledger compares",
         ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
+        "github_hub_word": ("latest", "one row per GitHub identity and resource the hub's own clients use (ADR-1914)"),
+        "github_quota_identity": ("latest", "one row per GitHub identity and resource with an hour (ADR-1914)"),
+        "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
+        "github_held_total": (
+            "record",
+            "the held GitHub requests of all identities: one row per resource and hour or minute with one - at most 24"
+            " and 1 440 rows a day per resource, whatever the number of identities, kept (ADR-1914, E-66)",
+        ),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
         "github_budget_count": (

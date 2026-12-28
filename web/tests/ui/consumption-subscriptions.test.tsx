@@ -215,6 +215,34 @@ describe('the subscriptions of every session', () => {
     expect(line(MAIN)).not.toHaveTextContent('Name not known yet');
   });
 
+  it.each(['claude', 'openai'])(
+    'names a subscription of %s the reader gave away by the address its entry carries, or why there is none',
+    async (provider) => {
+      const UNSTORED = '0190f000-0000-7000-8000-000000000604';
+      const SILENT = '0190f000-0000-7000-8000-000000000605';
+      await world((w) =>
+        body(
+          {
+            access: 'subscription',
+            current: null,
+            served: [
+              { ...served(OTHER, w.me.id, 10, 0.4), provider },
+              { ...served(UNSTORED, w.me.id, 10, 0.3), provider },
+              // an older hub sends no address with the entry
+              { ...served(SILENT, w.me.id, 10, 0.3), provider, address: undefined },
+            ],
+            unattributed_tokens: 0,
+          },
+          undefined,
+        ),
+      );
+      await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com: 10 tokens'));
+      expect(line(MAIN)).toHaveTextContent(`Address not stored yet (subscription ${UNSTORED})`);
+      expect(line(MAIN)).toHaveTextContent(`Subscription ${SILENT} is no longer in your list`);
+      expect(line(MAIN).textContent.match(/no longer in your list/g)).toHaveLength(1);
+    },
+  );
+
   it('names an own record it cannot read by that fact and a session that never started', async () => {
     const t = await credWorld();
     setPhase(t.store, 'unlocked');
@@ -349,7 +377,7 @@ describe('reading the answer', () => {
     expect(sessionSubscriptions(undefined)).toBeNull();
     expect(sessionSubscriptions(good)).toMatchObject({ access: 'subscription', current: null, unattributedTokens: 1 });
     const current = { subscription_id: SUB, owner_id: STRANGER, primary: false };
-    expect(sessionSubscriptions({ ...good, current })?.current).toBe(SUB);
+    expect(sessionSubscriptions({ ...good, current })?.current).toEqual({ subscriptionId: SUB, ownerId: STRANGER });
     expect(sessionSubscriptions(good)?.served[0]).toMatchObject({ subscriptionId: SUB, ownerId: STRANGER, tokens: 1 });
     // the provider as the hub names it; an older hub names none
     const named = { ...good, served: [{ ...good.served[0], provider: 'openai' }] };

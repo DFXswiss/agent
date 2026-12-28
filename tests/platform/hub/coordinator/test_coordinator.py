@@ -961,8 +961,9 @@ def test_the_wake_leaves_a_held_or_closed_task(ops: Ops) -> None:
     with transaction(ops.hub.pool) as connection:
         row = lock_task(connection, task)
         assert row is not None
-        config = ops.hub.app.state.hub.config
-        kept = store.wake(connection, row, state, later, online_seconds=config.device_online_seconds, effects=Effects())
+        online = ops.hub.app.state.hub.config.device_online_seconds
+        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects()}
+        kept = store.wake(connection, row, state, later, **started)
     assert kept == state  # a closed task: nothing starts
     assert len(_main_sessions(ops, task)) == 1
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
@@ -993,8 +994,9 @@ def test_the_wake_reads_the_session_again_under_its_locks(ops: Ops) -> None:
     with transaction(ops.hub.pool) as connection:
         row = lock_task(connection, task)
         assert row is not None
-        config = ops.hub.app.state.hub.config
-        kept = store.wake(connection, row, state, later, online_seconds=config.device_online_seconds, effects=Effects())
+        online = ops.hub.app.state.hub.config.device_online_seconds
+        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects()}
+        kept = store.wake(connection, row, state, later, **started)
     assert kept == state  # the person's session is the newest: nothing starts
     assert [found[0] for found in _main_sessions(ops, task)] == [session, newer]
 
@@ -1363,23 +1365,25 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     _ended(ops, started[0], "stopped", now)
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", second)  # the newest closes
     events.clear()
-    _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(seconds=1))
+    at = now + timedelta(minutes=31)  # that start counted for the older one's job as well (`store._shared`)
+    _sweep(ops, at)
     # the newest one's `closed` and the start for the older one's job, which no session took: both read first, the start
     # next, every row after it
-    assert events == ["read", "read", "start", "audit closed", "audit review_1"]
+    assert events == ["read", "read", "start", "audit closed", *["audit review_1"] * 2]
     assert _state(ops, task).step == "closed"
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     review1 = {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD, "number": NUMBER}
-    assert hub[-2:] == [{"mode": "coordinator", "step": "closed"}, {**review1, "reason": "session_ended"}]
+    late = [{**review1, "reason": reason} for reason in ("undelivered", "session_ended")]
+    assert hub[-3:] == [{"mode": "coordinator", "step": "closed"}, *late]
     # the older one closes: decided `closed` with its number, its state kept; a later pass reads it no more
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", repo)
-    _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(minutes=1))
+    _sweep(ops, at + timedelta(minutes=1))
     kept = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
     assert (kept.step, kept.order) == ("closed", None)
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     assert hub[-1] == {"mode": "coordinator", "step": "closed", "number": NUMBER}
     events.clear()
-    assert _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(minutes=2)) == 0
+    assert _sweep(ops, at + timedelta(minutes=2)) == 0
     assert "audit closed" not in events
     assert events.count("read") == 1  # the newest one's facts only: a kept `closed` one is not read again
 
@@ -2395,8 +2399,15 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
     assert store.checks_of(found(False, "pending"), triage) == "pending"
     assert store.checks_of(found(True, "failure"), triage) == "failure"
     assert store.checks_of({**found(False, "success"), "light_missing": True}, triage) == "pending"
-    nothing = cast(Any, None)
-    assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == (machine.CHECKS_PENDING, None, ())
+    unjudged = found(False, "success")
+    unjudged["light_alone"]["rows"] = "pending"
+    assert store.checks_of(unjudged, triage) == "pending"  # nobody judged the rows: no job for them
+    nothing, pending = cast(Any, None), (machine.CHECKS_PENDING, None, ())
+    assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == pending
+    # the gate holds a head already while a check of it runs; only without one nothing turns it green
+    gated = found(False, "failure")
+    assert store.wait_of(nothing, UUID(int=1), gated, triage) == (machine.CHECKS_HELD, None, ())
+    assert store.wait_of(nothing, UUID(int=1), {**gated, "checks_running": True}, triage) == pending
 
 
 def test_the_light_checks_are_those_of_the_repository_for_an_own_branch_with_the_switch() -> None:

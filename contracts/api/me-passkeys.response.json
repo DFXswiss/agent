@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-passkeys.response.json",
+  "title": "GET /v1/me/passkeys response",
+  "description": "Body of a successful response to GET /v1/me/passkeys (03-api.md section 4.1, LISTS-ADMIN): one page of the caller's active passkeys, the newest first.",
+  "type": "object",
+  "properties": {
+    "passkeys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "credential_id": {
+            "$ref": "../common.json#/$defs/credential_id"
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prf_seen": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "credential_id",
+          "created_at",
+          "last_used_at",
+          "prf_seen"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "every active passkey of the user, exact"
+    }
+  },
+  "required": [
+    "passkeys",
+    "next_before",
+    "total"
+  ],
+  "additionalProperties": false
+}
