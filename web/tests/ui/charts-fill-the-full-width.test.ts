@@ -13,7 +13,7 @@
 // a prop that takes it), in an element of the same file that puts it beside other content:
 //
 // - a grid of more than one column: `grid-cols-<n>` with n > 1, `grid-cols-[…]` with more than one track (also
-//   `repeat(auto-fit, …)`), `grid-cols-subgrid`, `grid-flow-col`, `auto-cols-…`, the style `gridTemplateColumns` with
+//   `repeat(auto-fit, …)`, and `repeat(<n>, …)` counting n times the tracks of its list), `grid-cols-subgrid`, `grid-flow-col`, `auto-cols-…`, the style `gridTemplateColumns` with
 //   more than one track - whatever the element between them spans (`col-span-full`, a span over every column), since a
 //   span exempts nothing;
 // - columns: `columns-<n>` with n > 1, `columns-<size>`, `columns-[…]`, the style `columnCount`, `columnWidth` or
@@ -22,7 +22,8 @@
 //   same variant (`inline-flex flex-col` is a column), once the row holds the chart beside a sibling (an element, text,
 //   or an expression - one that renders JSX or a plain one such as `{note}` -, but a comment, white space, `null`,
 //   `undefined` or a boolean) or holds it repeated by a callback (`map`); a child of a wrapping row (`flex-wrap`) that
-//   takes the whole line (`basis-full`, `w-full`) is no part of the row;
+//   takes the whole line (`basis-full`, `w-full`) is no part of the row, as long as the row wraps at every width (a
+//   `flex-nowrap` of any variant, or a `flex-row` of a variant, voids that);
 // - a cell of a table: `<td>`, `<th>`, `role="cell"`, `role="gridcell"`;
 // - a fractional width: `w-<a>/<b>` or `basis-<a>/<b>` below one, `w-[<n>%]`, `basis-[<n>%]` or `max-w-[<n>%]` below
 //   100 %, and the style `width`, `flexBasis` or `maxWidth` in percent below 100;
@@ -245,7 +246,8 @@ function tokens(element: ts.JsxOpeningLikeElement, consts: ReadonlyMap<string, t
 }
 
 /** The number of tracks of an arbitrary grid template (`minmax(0,1fr)_20rem`): the parts at the top level, a
- *  `repeat(<n>, …)` counting n and a `repeat(auto-fit|auto-fill, …)` counting as several. */
+ *  `repeat(<n>, <tracks>)` counting n times the tracks of its list (`repeat(1,1fr_1fr)` is two) and a
+ *  `repeat(auto-fit|auto-fill, …)` counting as several. */
 function tracks(template: string): number {
   const parts: string[] = [];
   let depth = 0;
@@ -260,10 +262,11 @@ function tracks(template: string): number {
   }
   if (current !== '') parts.push(current);
   return parts.reduce((sum, part) => {
-    const repeat = /^repeat\(([^,]+),/.exec(part);
+    const repeat = /^repeat\(([^,]+),(.*)\)$/.exec(part);
     if (repeat === null) return sum + 1;
-    const count = Number(repeat[1]);
-    return sum + (Number.isInteger(count) ? count : 2);
+    const count = Number(repeat[1]!.replace(/_/g, '').trim());
+    if (!Number.isInteger(count)) return sum + 2;
+    return sum + count * Math.max(1, tracks(repeat[2]!));
   }, 0);
 }
 
@@ -449,11 +452,17 @@ function placeOffences(
       element === null || child === null
         ? []
         : flatChildren(element.children).filter((other) => other !== child && content(other));
-    // a child that takes the whole line of a wrapping row is no part of the row
+    // a child that takes the whole line of a wrapping row is no part of the row; the row must wrap at every width, so
+    // a `flex-nowrap` of any variant, or a `flex-row` of a variant, voids it from that variant on
+    const wraps =
+      classes.some((token) => token.variant === '' && token.base === 'flex-wrap') &&
+      !classes.some(
+        (token) => token.base === 'flex-nowrap' || (token.variant !== '' && /^flex-row(?:-reverse)?$/.test(token.base)),
+      );
     const ownLine =
       child !== null &&
       (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child)) &&
-      classes.some((token) => token.variant === '' && token.base === 'flex-wrap') &&
+      wraps &&
       tokens(ts.isJsxElement(child) ? child.openingElement : child, consts).some(
         (token) => token.variant === '' && (token.base === 'basis-full' || token.base === 'w-full'),
       );
@@ -772,6 +781,20 @@ describe('every chart fills the full width (ADR-3757)', () => {
         '<div className="inline-flex flex-col gap-2"><Chart id="a" {...props} /><p>text</p></div>',
         'a width that does not stretch (inline-flex)',
       ],
+      // a wrapping row that stops wrapping from a breakpoint: from `md` the two full-width wrappers share a line
+      [
+        '<div className="flex flex-wrap md:flex-nowrap gap-4"><div className="w-full min-w-0"><Chart id="a" {...props} /></div><div className="w-full min-w-0"><Chart id="b" {...props} /></div></div>',
+        'a row beside other content (flex)',
+      ],
+      // a repetition of a list of several tracks, in a class and in a style
+      [
+        '<div className="grid grid-cols-[repeat(1,1fr_1fr)]"><Chart id="a" {...props} /></div>',
+        'a grid of several columns',
+      ],
+      [
+        "<div style={{ display: 'grid', gridTemplateColumns: 'repeat(1, 1fr 1fr)' }}><Chart id=\"a\" {...props} /></div>",
+        'several columns (gridTemplateColumns: repeat(1, 1fr 1fr))',
+      ],
       // a fixed flex basis
       ['<div className="basis-64"><Chart id="a" {...props} /></div>', 'a width that does not stretch (basis-64)'],
       [
@@ -808,6 +831,9 @@ describe('every chart fills the full width (ADR-3757)', () => {
       '<div className="grid grid-cols-1 gap-4"><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
       '<div className="grid grid-cols-[minmax(0,1fr)]"><Chart id="a" {...props} /><p>text</p></div>',
       '<div className="grid grid-cols-[repeat(1,minmax(0,1fr))]"><Chart id="a" {...props} /></div>',
+      "<div style={{ display: 'grid', gridTemplateColumns: 'repeat(1, minmax(0, 1fr))' }}><Chart id=\"a\" {...props} /></div>",
+      // a row that wraps at every width, each chart's wrapper taking a whole line
+      '<div className="flex flex-wrap gap-4"><div className="w-full min-w-0"><Chart id="a" {...props} /></div><div className="w-full min-w-0"><Chart id="b" {...props} /></div></div>',
       '<div className="flex flex-col gap-4"><Chart id="a" {...props} /><Chart id="b" {...props} /></div>',
       '<section className="flex min-w-0 flex-col">{ids.map((id) => <Chart key={id} id={id} />)}</section>',
       '<div className="lg:flex-col"><Chart id="a" {...props} /><p>text</p></div>',

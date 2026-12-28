@@ -1,6 +1,6 @@
 // The landing pages the calm-page guard lets exceed C2 (ADR-796 section 8 point 6, `e2e/volume/calm.ts`): each names a
 // view the volume suite measures - a route the web client registers, or such a route under the feature switch a spec
-// measures it with - and its decision, and for it the guard skips C2 only, at both sizes.
+// measures it with - and its decision, and for it the guard skips C2 only, at the sizes the entry accepts.
 import { describe, expect, it } from 'vitest';
 import { C2_ACCEPTED, CALM, problemsOf } from '../../e2e/volume/calm.ts';
 import { covered, discovered } from '../../e2e/volume/completeness.ts';
