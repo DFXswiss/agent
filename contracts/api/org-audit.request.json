@@ -36,6 +36,11 @@
       "pattern": "^[ -~]{1,128}$",
       "description": "only rows whose target_id equals it (ADR-1660, owner decision of 2026-12-18); combinable with every other filter; present only while the hub's switch merge_requests is on; a request reads at most 250 of the target's newest rows, so a page may hold fewer rows than limit, even none, with next_before set where the next page goes on (next_before null is still the end)"
     },
+    "total": {
+      "type": "string",
+      "const": "true",
+      "description": "the first page of the rows of `task` with their `total`, from the newest 250 rows of the task, to which every other filter applies; not with `before` or `target` (LISTS-ADMIN)"
+    },
     "from": {
       "$ref": "../common.json#/$defs/time",
       "description": "only rows at or after this time (inclusive; the hub applies it, rule E-58)"

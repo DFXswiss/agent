@@ -314,6 +314,56 @@ def test_the_summary_is_the_sum_of_the_sessions_and_work_vms(scene: Scene) -> No
     assert "truncated" not in body
 
 
+@pytest.mark.parametrize("folded", [True, False])
+def test_the_first_rows_and_the_pages_are_those_of_the_whole_answer(watch: Watch, folded: bool) -> None:
+    """LISTS-HUB-PARTS: `limit` cuts both breakdowns and counts them, and never touches the summary; the two routes
+    behind it name the same rows page by page - with the figures folded and while they are still live."""
+    scene = build(watch)
+    later = "wvm-0a1b2c3e"
+    # the main session used it first, the subagent last: it is the subagent's
+    add_samples(scene, "workvm", later, scene.start, [(1.0, 100)] * 2, session_id=scene.main)
+    add_samples(scene, "workvm", later, scene.start + timedelta(seconds=300), [(1.0, 300)], session_id=scene.child)
+    assert scene.roll(timedelta(hours=8) if folded else timedelta(0)) == (5 if folded else 0)
+    whole = scene.body()
+    assert [(row["workvm_id"], row["session_id"]) for row in whole["workvms"]] == [
+        (later, scene.child),
+        (WORKVM, scene.main),
+    ]
+    path = f"/v1/tasks/{scene.task}/consumption"
+
+    def get(query: str) -> dict[str, Any]:
+        response = scene.watch.admin.browser.get(f"{path}{query}")
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    for limit in (1, 2, 5, 200):
+        cut = get(f"?limit={limit}")
+        assert (cut.pop("sessions_total"), cut.pop("workvms_total")) == (5, 2)
+        assert (cut.pop("sessions"), cut.pop("workvms")) == (whole["sessions"][:limit], whole["workvms"][:limit])
+        assert same(cut.pop("total"), whole["total"])
+        assert cut == {key: value for key, value in whole.items() if key not in ("sessions", "workvms", "total")}
+    for key, count in (("sessions", 5), ("workvms", 2)):
+        for limit in (1, 2, 200):
+            rows, before = [], ""
+            while True:
+                page = get(f"/{key}?limit={limit}{before}")
+                assert page["total"] == count
+                rows += page[key]
+                if page["next_before"] is None:
+                    break
+                before = f"&before={page['next_before']}"
+            assert rows == whole[key]
+
+
+def test_a_task_that_consumed_nothing_has_empty_pages(watch: Watch) -> None:
+    task = add_task(watch)
+    for key in ("sessions", "workvms"):
+        response = watch.admin.browser.get(f"/v1/tasks/{task}/consumption/{key}")
+        assert (response.status_code, response.json()) == (200, {key: [], "next_before": None, "total": 0})
+    body = watch.admin.browser.get(f"/v1/tasks/{task}/consumption?limit=10").json()
+    assert (body["sessions"], body["workvms"], body["sessions_total"], body["workvms_total"]) == ([], [], 0, 0)
+
+
 def test_a_stopped_work_vm_adds_no_runtime(watch: Watch) -> None:
     """The runner samples a stopped work VM for its sizes (13-work-vm.md section 10): those samples are no runtime -
     neither in the bucket where it stopped, nor in later buckets, nor in `measured_at`, live or folded."""

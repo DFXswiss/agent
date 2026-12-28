@@ -23,6 +23,7 @@ import { START_DEVICE_CAPACITY } from '../../src/core/monitoring/start-switch';
 import { DEVICE_CAPACITY_CHARTS, START_NET_FREE, WORK_MANAGEMENT, WORKSPACE_USAGE } from '../../src/core/work/features';
 import { preloadScreens } from '../../src/ui/lazy/screen';
 import { quotaName } from '../../src/ui/subscriptions/GitHubQuotaChart';
+import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { StartScreen } from '../../src/ui/screens/home/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -1284,10 +1285,12 @@ const EMPTY_INSTALLATION = quotaLine('installation:31', [40, 0], {
 });
 const HALF_ACCOUNT = quotaLine('account:7', [null, 50], { account: 'Example-User' });
 const quotaOf = (lines: readonly unknown[], scarcest: string | null, held = 1234) => ({
+  to: new Date(NOW + 300_000).toISOString(),
   times: [NOW / 1000 - 300, NOW / 1000],
   lines,
   scarcest,
   held,
+  next_after: null,
 });
 
 describe('the chart "GitHub quota" of "Model availability" (the owner\'s order of 2026-12-27)', () => {
@@ -1387,6 +1390,29 @@ describe('the chart "GitHub quota" of "Model availability" (the owner\'s order o
     fireEvent.click(screen.getByTestId('subscriptions.github.reload'));
     expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^50% free$/);
     expect(screen.queryByTestId('subscriptions.github.failed')).toBeNull();
+  });
+
+  it('takes the figures of an earlier read away when a later one is denied, until one succeeds', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    const intervals = vi.spyOn(globalThis, 'setInterval');
+    let denied = false;
+    t.client.on(QUOTA, () => {
+      if (denied) throw new HubError('forbidden', 403);
+      return quotaOf([EMPTY_INSTALLATION], 'installation:31');
+    });
+    start(t);
+    expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^0% free$/);
+    denied = true;
+    const refreshes = intervals.mock.calls.filter(([, delay]) => delay === REFRESH_MS);
+    intervals.mockRestore();
+    await act(async () => refreshes.forEach(([tick]) => (tick as () => void)()));
+    expect(await screen.findByTestId('subscriptions.github.failed')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.queryByTestId('subscriptions.github.now')).toBeNull();
+    expect(within(screen.getByTestId('subscriptions.github')).queryByTestId('uplot')).toBeNull();
+    denied = false;
+    fireEvent.click(screen.getByTestId('subscriptions.github.reload'));
+    expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^0% free$/);
   });
 
   it('gives more than four identities a colour each', async () => {

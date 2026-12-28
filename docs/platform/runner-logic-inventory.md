@@ -508,7 +508,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit, local-state, schedule
-  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (663), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (185), `REFUSED_MODEL` (181); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
+  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (663), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (189), `REFUSED_MODEL` (185); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
   - Decides: at every renewal run, also for suspended sessions, that a session fails with `model_not_allowed` and its guest session is stopped when its gateway answered `400` for a model the device's catalog classes as another family, when its binding names another family than its access, or when its bound model is of the other family; a start or resume with such a binding is refused the same way.
   - Package: WP-21
 - ID: EB-01
@@ -1042,14 +1042,14 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, fallback, local-state, policy-check
-  - Where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (166); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
+  - Where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (202); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
   - Decides: the owner's model when the device's catalog allows it for the access kind, else silently the kind's default; the allowed models, context limits and provider allow-list given to the gateway.
   - Package: WP-21
 - ID: MQ-31
   - Risk: high
   - Verdict: moves
   - Kind: estimate
-  - Where: `src/agent_runner/model/usage.py` `usage_item` (154), `COST_BASIS` (85); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+  - Where: `src/agent_runner/model/usage.py` `usage_item` (158), `COST_BASIS` (89); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (112)
   - Decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.
   - Package: WP-21
 - ID: MQ-33
@@ -4882,6 +4882,8 @@ covers that.
   - Items: GU-12
 - Module: `src/agent_guest/api_routes/orchestrator_mcp.py`
   - Items: none - forwards to tool
+- Module: `src/agent_guest/answers.py`
+  - Items: none - recognizes the form and the events of a provider's answer; decides nothing
 - Module: `src/agent_guest/antigravity_runtime.py`
   - Items: none - drives the third agent program over ACP with the hub's model and tool lists (rule E-76); checks each location of a permission request against the guest policy (like GU-04)
 - Module: `src/agent_guest/apisock.py`
@@ -6911,7 +6913,7 @@ covers that.
   - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
   - `MARGIN` (transport): how long the source waits beyond the call's own timeout for the next record of its answer before it counts the stream as broken
   - `IDLE_SECONDS` (transport): how long the source keeps the calls stream open after the last call answered, so the calls of one tool call share a stream and an idle session holds no place of a device socket
-  - `START_SECONDS` (transport): how long the source waits for the stream and for the start of a long-lived process (the screencast, the relay of a job's SSH agent) before the start counts as failed; it is never repeated
+  - `START_SECONDS` (transport): how long the source waits for the stream and for the start of a long-lived process (the screencast, the relay of a job's SSH agent, the connection of a person to the browser's screen) before the start counts as failed; it is never repeated
   - `END_SECONDS` (transport): how long a process that was killed waits for its end over the stream before it counts as ended
   - `WINDOW_BYTES`, `PIECE_BYTES` (format): the bytes of one direction of a long-lived process that may be on their way, so a slow reader holds no other call and no memory beyond it
   - `OPEN_PROCESSES` (physics): the processes one placement runs at once on the target, a bound of the device's own processes (ADR-820 section 3); beyond it the start is refused visibly (`process_limit`)

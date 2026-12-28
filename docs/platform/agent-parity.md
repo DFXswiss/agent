@@ -718,7 +718,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: members-access
   - Screen: screens/members (accounts and access for admins: passkeys, agent pairings, valid browser sessions; ADR-1811)
-  - Command: `member access --org`
+  - Command: `member access --org --user`
   - State: done
 - Action: members-invite
   - Screen: screens/members
@@ -1762,6 +1762,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: step-confirmations-confirm
 - Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
   - Actions: step-confirmations-decline
+- Route: `GET /v1/me/passkeys`
+  - Actions: passkey-list
 - Route: `GET /v1/me/approval-passkeys`
   - Actions: release-keys-list, deploy-approve
 - Route: `POST /v1/me/approval-passkeys/register/begin`
@@ -2114,6 +2116,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: org-list, members-list
 - Route: `GET /v1/orgs/{org}/access`
   - Actions: members-access
+- Route: `GET /v1/orgs/{org}/access/{user}/entries`
+  - Actions: members-access
+- Route: `GET /v1/orgs/{org}/members/count`
+  - Actions: members-list
 - Route: `GET /v1/orgs/{org}/support`
   - Actions: support-release-list
 - Route: `POST /v1/orgs/{org}/log`

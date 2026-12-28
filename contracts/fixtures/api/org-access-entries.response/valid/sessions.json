@@ -1,0 +1,14 @@
+{
+  "user_id": "019b76a3-b980-77c2-8fed-5568f16a1a1e",
+  "kind": "session",
+  "restricted": [],
+  "entries": [
+    {
+      "passkey": 2,
+      "started_at": "2026-11-21T12:00:00.000Z",
+      "expires_at": "2026-11-22T12:00:00.000Z"
+    }
+  ],
+  "next_before": null,
+  "total": 1
+}

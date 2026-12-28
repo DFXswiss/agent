@@ -15,6 +15,9 @@ A work VM the hub placed on another device (`WorkVm.remote_placement`, migration
 of this device: `live` and every figure of the device's slots, memory and disk leave it out, `placed` names only such
 VMs, `every` both kinds; the lookups of one VM or of a scope (`get`, `for_scope`, `for_session`) find both.
 `runner.workvm_placement_end` keeps the end of a placement that has no such row until the hub took it.
+On the device that runs it, the row names the placement in `placement` (migration
+`20261227194730_workvm_kept_placement`), so the disk of a stopped one is found again after a restart. The row of its
+session's device keeps in `remote_resumed_at` the newest resume the hub named (the same migration).
 
 All queries take the daemon's `psycopg_pool.AsyncConnectionPool` (`db`). Column names in `update` are keyword names
 of the code, never input.
@@ -44,12 +47,13 @@ COLUMNS = (
     " requested_by::text AS requested_by, implicit, org_id::text AS org_id,"
     " wg_id::text AS wg_id, owner_id::text AS owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at,"
     " last_used_at, stopped_at, triggered_by::text AS triggered_by, remote_placement::text AS remote_placement,"
-    " remote_target::text AS remote_target, remote_ticket"
+    " remote_target::text AS remote_target, remote_ticket, placement::text AS placement, remote_resumed_at"
 )
 INSERT = (
     "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, implicit, org_id, wg_id,"
     " owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at, last_used_at, stopped_at, triggered_by,"
-    f" remote_placement, remote_target, remote_ticket, remote_key) VALUES ({', '.join(['%s'] * 25)})"
+    f" remote_placement, remote_target, remote_ticket, remote_key, remote_resumed_at)"
+    f" VALUES ({', '.join(['%s'] * 26)})"
     f" RETURNING {COLUMNS}"
 )
 """One row of `_values`."""
@@ -94,6 +98,11 @@ class WorkVm:
     """The device that holds a placed VM."""
     remote_ticket: str | None = None
     """The ticket of the start of a placed VM: its polls answer the placement (`placed_source`)."""
+    placement: str | None = None
+    """The placement of a VM the hub placed on this device (scope `placed`, `placed_target`)."""
+    remote_resumed_at: str | None = None
+    """The newest resume the hub named for a placed VM, None before the first one: what its stops and resumes name
+    (`placed_source`)."""
 
 
 async def _rows(db: Any, query: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
@@ -135,6 +144,17 @@ async def live(db: Any, *states: str) -> list[WorkVm]:
 async def placed(db: Any, *states: str) -> list[WorkVm]:
     """The sessions' work VMs on other devices, as `live`."""
     return await _not_deleted(db, "remote_placement IS NOT NULL", states)
+
+
+async def at_placement(db: Any, placement: str) -> WorkVm | None:
+    """The newest VM on this device of a placement the hub made here, not deleted (`placed_target`)."""
+    rows = await _rows(
+        db,
+        f"SELECT {COLUMNS} FROM runner.workvm WHERE placement = %s AND state <> 'deleted'"
+        " ORDER BY created_at DESC, id LIMIT 1",
+        (placement,),
+    )
+    return WorkVm(**rows[0]) if rows else None
 
 
 async def every(db: Any, *states: str) -> list[WorkVm]:
@@ -203,6 +223,7 @@ def _values(vm: WorkVm, remote_key: bytes | None = None) -> tuple[Any, ...]:
         vm.remote_target,
         vm.remote_ticket,
         remote_key,
+        vm.remote_resumed_at,
     )
 
 

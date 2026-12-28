@@ -390,7 +390,7 @@ BASE_STEP = (
     "1b. Before you change anything, compare with the base branch: read its checks with github.get_checks (ref the"
     " base branch). When the same check is red there too, the failure is not this change's: fix nothing of it here;"
     " wait once for the base's checks with github.get_checks and wait_seconds 1800, and when they are green then, go"
-    " on as below; when the base stays red, say so and end your turn. A run or an endpoint of the two lists is never"
+    " on as below; when the base stays red, say so and end this job. A run or an endpoint of the two lists is never"
     " waited for: ignore its row through the script of the list as your rules say, name it in the pull request's text"
     " and push. When that check is green on the base now (the"
     " base was red at this head's merge base and is green now), bring the base in with github.merge_base, commit with"
@@ -439,7 +439,7 @@ LIGHT_STEP = (
 RERUN_STEPS = (
     "2. Change nothing, push nothing and read no logs: the hub reads the result of the re-run and gives a fix job only"
     " when a check of this head fails again.",
-    "3. A refused re-run (for example a run still going or too old): say so with the refusal and end your turn.",
+    "3. A refused re-run (for example a run still going or too old): say so with the refusal and end this job.",
 )
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
@@ -451,7 +451,7 @@ PLATFORM_FIX_STEP = (
 """The last step of a fix job of a repository whose light checks the platform runs (`light.PLATFORM`)."""
 PLATFORM_RERUN_STEP = (
     "1. Do not re-run this run: the platform runs this repository's light checks itself (agent/*) and no runner takes"
-    " its GitHub jobs. Report the failed check and end your turn; the hub then gives the fix job."
+    " its GitHub jobs. Report the failed check and end this job; the hub then gives the fix job."
 )
 """The one step of a `rerun` job ordered for such a repository before the hub knew it (`light.PLATFORM`)."""
 REVIEWING_STEP = (
@@ -546,7 +546,7 @@ def _conflict(order: Order, call: str) -> list[str]:
             "1. GitHub's last answer for this head was a merge conflict, and it has not reported for"
             f" {minutes} minutes whether the head merges into its base now, so the hub orders no review: call"
             f" github.merge_base with {call}.{MERGE_SELF} {DIRTY}. When it answers up_to_date, change nothing, say so"
-            " and end your turn."
+            " and end this job."
         )
         return [first, CLEAN.replace("3. ", "2. ", 1), CLEAN_COMMIT.replace("4. ", "3. ", 1)]
     if order.paths is None:

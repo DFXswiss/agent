@@ -367,19 +367,24 @@ def _left_to_a_person(row: Any, repo: str) -> bool:
     build or of the newest read, a head the hub asked for before, a pull request the assessment never lets the hub merge
     unattended (no admin's, in no class, a pair of branches off the profile's path) and one of `BY_A_PERSON`. The build
     is judged as of its own time, so its age says nothing; without its facts only the first two and the admin count. A
-    file of the profile that did not read decides no pair of branches yet."""
+    file of the profile that did not read decides no pair of branches and no allowed base yet, but a head of a fork and
+    a protected path stay with a person whatever it says."""
     read = row[10] if isinstance(row[10], Mapping) else {}
     if row[16] == row[1] or released(str(row[3] or "")) or released(str(read.get("base_ref") or "")):
         return True
     fresh = (*row[:5], None, row[6], row[6], *row[8:])
     try:
-        if row[6] is None or facts_of(fresh, row[6]) is None:
+        facts = None if row[6] is None else facts_of(fresh, row[6])
+        if facts is None:
             return row[14] is not True
         found, codes = judged(fresh, repo, row[6])
-    except (KeyError, TypeError, ValueError):  # the build of another version of the hub: its facts do not read here
+    except (
+        Exception
+    ):  # the build of another version of the hub may fail in any way to read here: the page still answers
+        LOG.warning("records.outside_merge facts of row=%s do not read", row[8], exc_info=True)
         return row[14] is not True
     if any(rule.code == "stage" and rule.outcome == "unknown" for rule in found.rules):
-        return row[14] is not True
+        return row[14] is not True or facts.fork or facts.protected
     return found.authorization != "unattended" or not merge_contract.BY_A_PERSON.isdisjoint(codes)
 
 

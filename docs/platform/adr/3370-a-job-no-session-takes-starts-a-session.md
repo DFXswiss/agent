@@ -64,7 +64,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    The old session's device gets the hint `reconcile` and uploads its last checkpoint.
 6. **A start that did not help is repeated.**
    When the session started for a job ended without taking it, the next one starts 30, 60 and then every 120 minutes after that end.
-   With several jobs of the task the longest of their waits holds for all of them ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
+   With several jobs of the task the longest of their waits holds for all of them, but a job ordered after that end waits only its own ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
    The first start keeps ADR-1517's 10 minutes after the end of the session (`GUARD_AFTER`).
 7. The job `hand_back` follows the same rules.
 
