@@ -4987,6 +4987,9 @@
    "/properties/notes/maxItems": "page",
    "/properties/total/anyOf/0/maximum": "answer"
   },
+  "contracts/audit/pr.merge_held.json": {
+   "/properties/number/maximum": "integer"
+  },
   "contracts/audit/pr.unattended.json": {
    "/properties/number/maximum": "integer"
   },
