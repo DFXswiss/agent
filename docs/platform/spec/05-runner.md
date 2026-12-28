@@ -6319,6 +6319,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   it on exactly that access and model (`subagents.controller.child_desired`, `model.ordered`): it probes nothing,
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
+  For a child of another agent program than the first one the answer also names `child_program {agent_program, program}` (03-api.md §8.3), which the runner keeps the same way until the device state lists the child (`model.orders.remember_program`, `sessions.desired.with_program`) and passes to the guest's start.
+  The runner announces that with the feature `child.program`; the hub leaves such a child on its parent's device only then (ADR-1027 §6).
   The runner judges a given `model_id` by its form only (the formal check, `params_invalid`); whether the model may
   run the hub decides alone at the registration - outside the task's pin `params_invalid`, without a pin outside the
   catalog of every access kind `model_not_allowed` (check H4b, ADR-1882 amendments of 2026-12-21 and 2026-12-22,

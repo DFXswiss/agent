@@ -95,6 +95,9 @@ def test_the_state_entry_names_a_model_of_the_family_or_its_default() -> None:
     assert programs.session_model("openai", None) == "gpt-5.2-codex"
     assert programs.session_model("google", None) is None
     assert programs.session_model("no-such-family", None) is None
+    # of several named models the first one of the family's list: the request, the setting for subagents, the task
+    assert programs.session_model("openai", "gpt-6.3-astra", None, "gpt-5.2-codex") == "gpt-6.3-astra"
+    assert programs.session_model("openai", None, "claude-sonnet-5-5", "gpt-6.3-astra") == "gpt-6.3-astra"
     tools = programs.PROGRAM_TOOLS["antigravity-cli"]
     assert entry["permitted_kinds"] == list(tools.permitted_kinds)
     assert entry["disabled_tools"] == list(tools.disabled_tools)

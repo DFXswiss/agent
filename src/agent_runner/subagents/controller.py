@@ -124,7 +124,7 @@ from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import child_model, desired_of, listed
 from agent_runner.sessions import records
-from agent_runner.sessions.desired import Desired, desired_sessions, workgroup_cpus
+from agent_runner.sessions.desired import Desired, Program, desired_sessions, with_program, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
@@ -307,6 +307,22 @@ def listed_model(env: Any, desired: Desired) -> Desired:
     return desired
 
 
+def child_program(env: Any, child: str) -> tuple[str, Program] | None:
+    """The agent program of a child this device starts, with the hub's decision for it (ADR-1027): what its registration
+    answer named (`child_program`, `orders.remembered_program`), else - once the device state lists the child, which
+    drops the remembered one - its entry (`agent_program`, `program`); None for the first program and for an entry that
+    is malformed."""
+    named = orders.remembered_program(env.context, child)
+    entry = listed(env, child) if named is None else None
+    if entry is None:
+        return named
+    with contextlib.suppress(ValueError):
+        for found in desired_sessions({"sessions": [entry]}):
+            if found.agent_program is not None and found.program is not None:
+                return found.agent_program, found.program
+    return None
+
+
 @dataclass(frozen=True)
 class ChildSpec:
     """What the platform asked for: the operation, the parent, purpose and prompt. Not the parent's VM: the child is
@@ -426,6 +442,8 @@ class Subagents:
             # no model of the registration answer is remembered, and the request names none: the model of the
             # child's entry when the device state lists it, never silently the parent's (`listed_model`)
             desired = listed_model(self.env, desired)
+        # the agent program the hub named for the child, with its model (ADR-1027); none: the first program
+        desired = with_program(desired, child_program(self.env, child))
         if ctx.resumed and order is None and decided is None:
             # the daemon restarted before the start: what the registration answer named is gone with its memory, and
             # the child's entry of the device state names it (`_named_again`)
