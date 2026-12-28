@@ -31,7 +31,7 @@ from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import OLD_HELPER, PLATFORM_DEVICE, RELEASE_IT, CallFailed, WorkVms
 
 from .kit import World, session
-from .test_placed_source import HubSide, party_knowing, recorded, wire
+from .test_placed_source import ID, HubSide, party_knowing, recorded, wire
 from .test_ssh_jobs import Relays
 
 ITEM = "0193000c-0000-7000-8000-0000000000a1"
@@ -357,7 +357,7 @@ def test_no_item_is_opened_for_a_vm_on_a_device_that_is_not_proven_an_own_one(
         return await refused(vms, vault=VAULT)
 
     assert world.run(body) == ("forbidden", PLATFORM_DEVICE + RELEASE_IT)
-    assert (placed, world.started, world.shell_calls) == ([], [], [])
+    assert (placed, world.started, world.shell_calls) == ([], [], [(ID, "crypt")])  # only the task volume was opened
     assert f"vault_refused session_id={session().id} error=rights_denied" in "\n".join(world.logs)
 
 
@@ -382,7 +382,8 @@ def test_no_ssh_key_is_opened_for_a_vm_on_a_device_that_is_not_proven_an_own_one
         return await refused(vms, ssh_keys=[ITEM])
 
     assert world.run(body) == ("forbidden", PLATFORM_DEVICE + RELEASE_IT)
-    assert (opened, relays.started, world.started, world.shell_calls) == ([], [], [], [])
+    assert (opened, relays.started, world.started) == ([], [], [])
+    assert world.shell_calls == [(ID, "crypt")]  # only the task volume was opened
     assert f"ssh_refused session_id={session().id} error=platform_device" in "\n".join(world.logs)
 
 

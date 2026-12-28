@@ -304,6 +304,7 @@ rejected for every other item.
   The refusal is `forbidden` for `workvm_exec`; a test run ends `error`, `vault_refused`, unstarted.
   The hub places a work VM of a session on an own device only on own devices of that organization (`agent_hub.workplace.store.eligible`), which are the boundaries of the organization [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) section 1 names; each of them is judged alike.
   Reason for both: a work VM is placed before it is known whether a later command names an item, so without the hub's rule the same command would work or fail by the place of its VM, and without the device's check a wrong placement would hand the value over.
+  Text typed into a browser VM is protected by the hub's choice of the target alone, not by the runner's check, which judges only vault items and SSH keys.
   Rejected: binding the VM to the session's own device (against E-92), the device's check alone, and the hub's choice alone.
 - **Audit.**
   Every use is the hub's `vault.use` (the tool, the task, the session, a refusal's reason), never content;
