@@ -1517,3 +1517,55 @@ def test_the_build_loop_keeps_one_commit_of_one_image_once(
         _decide(desk, connection, {RULE_ID: store.Read(HEAD), other: store.Read(HEAD)})
         states = sorted(build.state for build in store.newest(connection, [RULE_ID, other]).values())
         assert states == [loop.JUDGE, loop.WAITING]
+
+
+# -- the switch `central_builds` (`store` module docstring, The switch) ------------------------------------------------
+
+
+def _build_in(state: str, executor: Actor, *, rule_id: str = RULE_ID, number: int = 0) -> loop.Build:
+    return loop.Build(
+        f"01a27e33-0000-7000-8000-00000000d{number:03d}", rule_id, 1, "api-beta", "example-org/api", HEAD, state,
+        executor=None if state == loop.WAITING else executor.id,
+    )  # fmt: skip
+
+
+def test_an_unfinished_build_is_found_by_the_newest_row_of_its_rule_through_the_index(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    """Off, only a running build counts; on, a waiting one too; a removed rule's build counts as well. The one
+    statement on the builds reads the index of the rule, whatever the history holds."""
+    with records(executor) as connection:
+        assert not store.unfinished(connection, ordering=True)  # a rule without a build
+        for removed in (False, True):
+            wired[:] = [item(removed=removed)]
+            for number, state in enumerate(loop.STATES):
+                store.append(connection, _build_in(state, executor, number=number), desk.hub.clock())
+                assert store.unfinished(connection, ordering=False) == (state in loop.RUNNING), state
+                assert store.unfinished(connection, ordering=True) == (state not in loop.ENDED), state
+        wired[:] = []
+        assert not store.unfinished(connection, ordering=True)  # no rule at all
+        for setting in ("enable_seqscan", "enable_bitmapscan"):  # the table of this test is small
+            connection.execute(f"SET LOCAL {setting} = off")
+        plan = "\n".join(row[0] for row in connection.execute(f"EXPLAIN {store.NEWEST}", ([RULE_ID],)).fetchall())
+        assert "Index Scan using central_build_rule on central_build" in plan, plan
+        assert "Sort" not in plan, plan
+
+
+def test_a_pass_that_orders_nothing_leaves_a_waiting_build_beside_a_running_one(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    """`decide` without `ordering`: the running build is decided, the waiting one stays, though the executor that
+    holds its records serves; the next pass with `ordering` starts it."""
+    other = "01a27e33-0000-7000-8000-0000000000f1"
+    wired.append(item(rule_id=other, label="api-other"))
+    with records(executor, *BOTH) as connection:
+        now = desk.hub.clock()
+        running = replace(_build_in(loop.JUDGE, executor), reason=loop.UNREACHABLE)
+        store.append(connection, running, now)
+        waiting = replace(_build_in(loop.WAITING, executor, rule_id=other, number=1), head=NEWER)
+        store.append(connection, waiting, now)
+        changes = store.decide(connection, root_public(), {}, now, ONLINE_SECONDS, ordering=False)
+        kept = store.newest(connection, [RULE_ID, other])
+        assert (changes.rows, kept[RULE_ID].retries, kept[other]) == (1, 1, waiting)
+        assert store.decide(connection, root_public(), {}, now, ONLINE_SECONDS).rows == 1
+        assert store.newest(connection, [other])[other].state == loop.JUDGE

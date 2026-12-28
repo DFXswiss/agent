@@ -33,7 +33,7 @@ from agent_runner.relay import secrets, tasks
 from agent_runner.sync import ws
 from agent_runner.sync.http import HubTransportError
 
-from . import test_credsocket
+from . import test_builds, test_credsocket
 from .test_archive import tls_material
 
 REPO, HEAD = "example-org/api", "a" * 40
@@ -380,8 +380,8 @@ def test_the_pass_reports_each_attempt_once(tmp_path: Path, monkeypatch: pytest.
         return next(outcomes)
 
     monkeypatch.setattr(builds.Steps, "run", run)
-    judge = {"build_id": "b1", "step": "judge", "attempt": 0}
-    desired = {"central": {"builds": [judge, {"build_id": "b2", "step": None, "attempt": 0}]}}
+    judge = {"build_id": "b1", "state": "judge", "step": "judge", "attempt": 0}
+    desired = {"central": {"builds": [judge, {"build_id": "b2", "state": "placing", "step": None, "attempt": 0}]}}
     (tmp_path / buildrun.SPOOL).mkdir()
     (tmp_path / buildrun.SPOOL / "gone.head").write_bytes(b"x")
     _step(context, desired)  # the hub was not reached
@@ -390,12 +390,42 @@ def test_the_pass_reports_each_attempt_once(tmp_path: Path, monkeypatch: pytest.
     _step(context, desired)
     _step(context, desired)  # reported once
     assert hub.posted == [{"build_id": "b1", "step": "judge", "outcome": "build", "reason": None}]
-    publish = {"build_id": "b1", "step": "publish", "attempt": 0}
+    publish = {"build_id": "b1", "state": "publish", "step": "publish", "attempt": 0}
     _step(context, {"central": {"builds": [publish]}})
     retry = {**judge, "attempt": 1}
     _step(context, {"central": {"builds": [retry]}})
     assert hub.posted[-1] == {"build_id": "b1", "step": "judge", "outcome": "unreachable", "reason": None}
     assert len(hub.posted) == 2  # the waiting step reported nothing
+
+
+def test_the_executor_reports_the_upload_and_then_the_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub orders one step, `publish`, in the states `upload` and `publish` with the same attempt: each is carried
+    out and reported once by one daemon, and again for another placement of the build."""
+    hub = Hub()
+    context = _context(tmp_path, monkeypatch, hub)
+    context.config.platform_root_key = _root_context().config.platform_root_key
+    registry = test_builds.Registry()
+    monkeypatch.setattr(
+        buildrun, "records_of", lambda found, build: (lambda rule: test_builds.Reads(), lambda rule: registry)
+    )
+    spool = tmp_path / buildrun.SPOOL
+    spool.mkdir()
+    order = {**_judge(test_builds.BUILD_ID, 0), "state": "upload", "step": "publish", "placement": 1}
+    _step(context, {"central": {"builds": [order]}})
+    assert hub.posted == []  # the device still uploads
+    size, sha = test_builds._image(spool)
+    order.update({"size": size, "sha256": sha})
+    for _ in range(2):
+        _step(context, {"central": {"builds": [order]}})
+    assert _reported(hub) == [("received", None)]
+    for _ in range(2):
+        _step(context, {"central": {"builds": [{**order, "state": "publish"}]}})
+    assert _reported(hub) == [("received", None), ("published", None)]
+    assert registry.calls == [("publish", HEAD, "beta", True)]
+    _step(context, {"central": {"builds": [{**order, "placement": 2}]}})  # lost, built again and uploaded again
+    assert _reported(hub)[2:] == [("received", None)]
 
 
 def test_the_report_of_an_external_image_names_its_digest_and_tag(
@@ -410,7 +440,7 @@ def test_the_report_of_an_external_image_names_its_digest_and_tag(
         return "published", None
 
     monkeypatch.setattr(builds.Steps, "run", run)
-    _step(context, {"central": {"builds": [{"build_id": "b1", "step": "publish", "attempt": 0}]}})
+    _step(context, {"central": {"builds": [{"build_id": "b1", "state": "publish", "step": "publish", "attempt": 0}]}})
     assert hub.posted == [
         {
             "build_id": "b1",
@@ -438,7 +468,7 @@ def test_the_pass_serves_the_channel_with_its_orders(tmp_path: Path, monkeypatch
     context.log = SimpleNamespace(write=lines.append, flush=lambda: None)
     known = operations.DeviceKeys(b"k" * 32, b"s" * 32)
     monkeypatch.setattr(buildrun, "device_keys", lambda found: lambda name: known if name == "dev" else None)
-    order = {"build_id": "b1", "step": None, "attempt": 0, "placement": 1}
+    order = {"build_id": "b1", "state": "building", "step": None, "attempt": 0, "placement": 1}
     _step(context, {"central": {"builds": [order]}})
     kept = buildrun.state_of(context)
     try:

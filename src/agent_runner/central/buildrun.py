@@ -13,8 +13,8 @@
 - **The pass** (`builds_step`, reconcile step 74): while this installation acts as a central executor
   (`agent_runner.central.role.acting`), every order of `central.builds` that names a step is carried out once per
   state, placement and attempt the hub names (`reported_as`) and reported to `POST /v1/device/central-builds/steps`; a
-  step whose image archive is not complete yet waits for it and reports nothing. Then the spool keeps only the files of the builds still
-  ordered, and `seams.keep` forgets the others.
+  step whose image archive is not complete yet waits for it and reports nothing. Then the spool keeps only the files
+  of the builds still ordered, and `seams.keep` forgets the others.
 - **The reads at GitHub** (`AppReads`): an installation token of the rule's App (`github_app` record), narrowed at
   GitHub to the rule's repository and the permission Contents read (`agent_runner.github.app.mint`), kept in memory for
   one step only; the branch's head, GitHub's comparison and the head's tarball. Each request counts in the daemon's

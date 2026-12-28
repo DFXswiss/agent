@@ -3,6 +3,8 @@ device's reports, the job of the loop and the fields of the desired state, throu
 
 from __future__ import annotations
 
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -18,11 +20,11 @@ from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
 
-from .test_store import CHANNEL, HEAD, RULE_ID, SESSION_ID, _fixed_task, item
+from .test_store import CHANNEL, EXTERNAL_RULE, HEAD, NEWER, RULE_ID, SESSION_ID, _builder, _fixed_task, _room, item
 
 STEPS, REPORTS = "/v1/device/central-builds/steps", "/v1/device/central-builds/reports"
-STATE = "/v1/device/state"
-builds_off = pytest.mark.parametrize("switches", [feature_switches.without(CENTRAL_BUILDS)], ids=["central-builds-off"])
+OFF = feature_switches.without(CENTRAL_BUILDS)
+builds_off = pytest.mark.parametrize("switches", [OFF], ids=["central-builds-off"])
 """A test hub with every feature on but `central_builds`."""
 
 
@@ -125,87 +127,6 @@ def test_the_device_reports_a_refused_vm_with_its_placement(desk: Desk, executor
     assert [tuple(row) for row in rows] == [("building", None, runner.id), ("placing", "refused", runner.id)]
 
 
-def test_an_upload_whose_archives_are_gone_ends_the_build(desk: Desk, executor: Actor) -> None:
-    """A build that was ordered nowhere for a while (the switch `central_builds` off and on again) lost its archives:
-    the executor's `image_missing` ends its `upload`, so the rule's next head is built."""
-    runner: Actor = desk.fleet.platform_device()[0]
-    build = _waiting(desk, executor, state=loop.UPLOAD, device=runner.id)
-    body = {"build_id": build, "step": "publish", "outcome": "error", "reason": "image_missing"}
-    assert desk.client(executor).post(STEPS, json=body).json() == {"state": "error"}
-    with desk.hub.pool.connection() as connection:
-        ended = store.newest(connection, [RULE_ID])[RULE_ID]
-    assert (ended.running, ended.reason) == (False, "image_missing")
-
-
-def _unread(*_args: Any, **_options: Any) -> Any:
-    raise AssertionError("no build is read while the switch is off")
-
-
-@builds_off
-def test_a_hub_with_the_switch_off_orders_no_build(
-    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Off: a build of before is ordered nowhere and no build is read for a desired state; the executor still reads
-    the rules, both report routes do not exist, and the build's row stays as it was."""
-    runner: Actor = desk.fleet.platform_device()[0]
-    features(desk, runner, store.DEVICE_FEATURE)
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        _fixed_task(connection)
-    build = _waiting(desk, executor, state=loop.BUILDING, device=runner.id)
-    with monkeypatch.context() as patched:
-        patched.setattr(store, "newest", _unread)
-        section = central_state(desk, executor)
-        assert (section["builds"], section["build_rules"]) == ([], [item()])
-        patched.setattr(store, "views", _unread)  # the device's part reads no rule either
-        assert desk.client(runner).get(STATE).json()["central_builds"] == []
-        assert "central_builds" not in desk.client(desk.fleet.platform_device()[0]).get(STATE).json()
-    step = {"build_id": build, "step": "judge", "outcome": "build"}
-    unknown = {"contract": False}
-    assert desk.client(executor).post(STEPS, json=step, extensions=unknown).status_code == 404
-    started = {"build_id": build, "outcome": "started"}
-    assert desk.client(runner).post(REPORTS, json=started, extensions=unknown).status_code == 404
-    with desk.hub.pool.connection() as connection:
-        kept = store.newest(connection, [RULE_ID])[RULE_ID]
-    assert (kept.id, kept.state, kept.device) == (build, loop.BUILDING, runner.id)
-
-
-@builds_off
-def test_the_job_does_nothing_while_the_switch_is_off(
-    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Off: a pass reads no rule and no head, writes no row and tells nobody, also with a build it would end on."""
-    app = App()
-    told: list[UUID] = []
-    monkeypatch.setitem(jobs._state, "heads", jobs.Heads(app))  # type: ignore[arg-type]
-    monkeypatch.setattr(jobs, "hint", lambda device, kind: told.append(device))
-    monkeypatch.setattr(store, "to_read", _unread)
-    monkeypatch.setattr(store, "decide", _unread)
-    build = _waiting(desk, executor, state=loop.PLACING)
-
-    class Context:
-        pool = desk.hub.pool
-        config = desk.hub.config
-        clock = staticmethod(desk.hub.clock)
-
-    assert jobs.run(Context()) == 0
-    assert (app.paths, told) == ([], [])
-    with desk.hub.pool.connection() as connection:
-        kept = store.newest(connection, [RULE_ID])[RULE_ID]
-    assert (kept.id, kept.state) == (build, loop.PLACING)
-
-
-@pytest.mark.parametrize(
-    ("switches", "units"), [(None, 1), (feature_switches.without(CENTRAL_BUILDS), 0)], ids=["on", "off"]
-)
-def test_a_build_counts_on_its_device_only_while_the_hub_orders_builds(desk: Desk, executor: Actor, units: int) -> None:
-    """The occupancy of the placements (`occupancy.bind`, bound by the app): on, the build is a work unit of its
-    device; off it runs nowhere, so it takes no room."""
-    runner: Actor = desk.fleet.platform_device()[0]
-    _waiting(desk, executor, state=loop.BUILDING, device=runner.id)
-    with desk.hub.pool.connection() as connection:
-        assert occupancy.counts(connection, [runner.id], locked=False) == {runner.id: units}
-
-
 class App:
     """The read-only App of the job: the head of a branch, or GitHub's refusal."""
 
@@ -267,10 +188,10 @@ def test_the_job_runs_one_pass(desk: Desk, executor: Actor, monkeypatch: pytest.
     assert told == []  # nobody's orders changed
     # a pass that changed an executor's orders tells it to read its desired state
     changed = store.Changes(rows=2, told={executor.id})
-    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds: changed)
+    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds, *, ordering: changed)
     assert jobs.run(Context()) == 2
     assert told == [UUID(executor.id)]
-    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds: store.Changes())
+    monkeypatch.setattr(store, "decide", lambda connection, root, heads, now, seconds, *, ordering: store.Changes())
     assert jobs.run(Context()) == 0  # nothing written, nobody told
     assert told == [UUID(executor.id)]
     monkeypatch.setattr(seams, "rules", lambda connection: [])
@@ -313,3 +234,215 @@ def test_the_heads_of_one_process_are_made_once(desk: Desk, monkeypatch: pytest.
     first = jobs.heads_of(Context())
     assert first.app is None
     assert jobs.heads_of(Context()) is first
+
+
+# -- the switch `central_builds` (ADR-538 section 4c point 12): off, no new build is ordered and a running one is finished
+
+
+def _passes(desk: Desk, monkeypatch: pytest.MonkeyPatch, app: App) -> tuple[Any, list[UUID]]:
+    """The context of the job's passes on the test hub, whose heads `app` answers, and the devices the passes told."""
+    told: list[UUID] = []
+    monkeypatch.setattr(jobs, "hint", lambda device, kind: told.append(device))
+    monkeypatch.setitem(jobs._state, "heads", jobs.Heads(app))  # type: ignore[arg-type]
+    return SimpleNamespace(pool=desk.hub.pool, config=desk.hub.config, clock=desk.hub.clock), told
+
+
+def _kept(desk: Desk) -> loop.Build:
+    with desk.hub.pool.connection() as connection:
+        return store.newest(connection, [RULE_ID])[RULE_ID]
+
+
+def _offline(desk: Desk, device: Actor) -> None:
+    desk.fleet.execute("UPDATE hub.device_presence SET disconnected_at = now() WHERE device_id = %s", device.id)
+
+
+def _unread(*_args: Any, **_options: Any) -> Any:
+    raise AssertionError("read or decided although no build runs")
+
+
+@builds_off
+@pytest.mark.parametrize("external", [False, True], ids=["branch", "external"])
+def test_a_running_build_is_finished_while_the_switch_is_off(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch, external: bool
+) -> None:
+    """Off, from every running state to the next: the orders stand in both desired states, both routes take the
+    reports, the job places the build, the image's digest is listed - and no branch head is read."""
+    if external:
+        monkeypatch.setattr(seams, "rules", lambda connection: [{**item(), "rule": EXTERNAL_RULE}])
+    runner = _builder(desk)
+    _room(monkeypatch, runner)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        _fixed_task(connection)
+    app = App()
+    context, told = _passes(desk, monkeypatch, app)
+    build = _waiting(desk, executor)
+    steps, device = desk.client(executor), desk.client(runner)
+
+    def ordered() -> tuple[str, str | None]:
+        """The executor's one order, after a pass that has nothing to decide of it."""
+        assert jobs.run(context) == 0
+        [order] = central_state(desk, executor)["builds"]
+        assert order["build_id"] == build
+        return order["state"], order["step"]
+
+    def on_device() -> list[tuple[str, str]]:
+        orders = device.get("/v1/device/state").json()["central_builds"]
+        return [(order["build_id"], order["state"]) for order in orders]
+
+    def step(name: str, outcome: str, **more: str) -> dict[str, str]:
+        answer = steps.post(STEPS, json={"build_id": build, "step": name, "outcome": outcome, **more})
+        assert answer.status_code == 200, answer.text
+        return dict(answer.json())
+
+    assert ordered() == ("judge", "judge")
+    assert step("judge", "build") == {"state": "fetch"}
+    assert ordered() == ("fetch", "fetch")
+    assert step("fetch", "fetched") == {"state": "placing"}
+    assert jobs.run(context) == 1  # placed
+    assert set(told) == {UUID(executor.id), UUID(runner.id)}
+    assert ordered() == ("building", None)
+    assert on_device() == [(build, "building")]
+    with desk.hub.pool.connection() as connection:
+        assert occupancy.counts(connection, [runner.id], locked=False) == {runner.id: 1}
+    assert device.post(REPORTS, json={"build_id": build, "outcome": "started"}).json() == {"state": "building"}
+    built = {"build_id": build, "outcome": "built", "size": 3, "sha256": "c" * 64}
+    assert device.post(REPORTS, json=built).json() == {"state": "upload"}
+    assert ordered() == ("upload", "publish")
+    assert on_device() == [(build, "upload")]  # the device keeps its archive until the executor has it
+    assert step("publish", "received") == {"state": "publish"}
+    assert ordered() == ("publish", "publish")
+    assert on_device() == []
+    image = {"digest": "sha256:" + "d" * 64, "tag": "0.28.3-a2732768-r1"} if external else {}
+    assert step("publish", "published", **image) == {"state": "published"}
+    with desk.hub.pool.connection() as connection:
+        listed = store.published(connection)["published"]
+    assert [(found["digest"], found["tag"]) for found in listed] == ([tuple(image.values())] if external else [])
+    assert jobs.run(context) == 0
+    assert central_state(desk, executor)["builds"] == []
+    assert app.paths == []
+
+
+@builds_off
+@pytest.mark.parametrize("state", sorted(loop.RUNNING))
+def test_a_lost_executor_ends_a_running_build_while_the_switch_is_off(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    runner = _builder(desk)
+    context, _told = _passes(desk, monkeypatch, App())
+    _waiting(desk, executor, state=state, device=runner.id if state in loop.ON_DEVICE else None)
+    _offline(desk, executor)
+    assert jobs.run(context) == 1
+    assert (_kept(desk).state, _kept(desk).reason) == (loop.ERROR, loop.EXECUTOR_LOST)
+    assert jobs.run(context) == 0
+
+
+@builds_off
+@pytest.mark.parametrize("state", sorted(loop.ON_DEVICE))
+def test_a_build_of_a_lost_device_is_placed_again_while_the_switch_is_off(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    lost, second = _builder(desk), _builder(desk)
+    _room(monkeypatch, second)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        _fixed_task(connection)
+    context, _told = _passes(desk, monkeypatch, App())
+    build = _waiting(desk, executor, state=state, device=lost.id)
+    _offline(desk, lost)
+    assert jobs.run(context) == 2  # `placing` with the reason `lost`, then placed
+    kept = _kept(desk)
+    assert (kept.id, kept.state, kept.device, kept.placements) == (build, loop.BUILDING, second.id, 2)
+
+
+@builds_off
+def test_an_unanswered_step_is_ordered_again_while_the_switch_is_off(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context, _told = _passes(desk, monkeypatch, App())
+    build = _waiting(desk, executor)
+    body = {"build_id": build, "step": "judge", "outcome": "unreachable"}
+    assert desk.client(executor).post(STEPS, json=body).json() == {"state": "judge"}
+    assert jobs.run(context) == 1
+    [order] = central_state(desk, executor)["builds"]
+    assert (order["step"], order["attempt"]) == ("judge", 1)
+
+
+@builds_off
+@pytest.mark.parametrize("removed", [False, True])
+def test_a_waiting_build_stays_waiting_while_the_switch_is_off(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch, removed: bool
+) -> None:
+    """Nothing runs: a pass asks only that, reads no head, decides nothing and writes no row."""
+    app = App()
+    context, told = _passes(desk, monkeypatch, app)
+    build = _waiting(desk, executor, state=loop.WAITING)
+    if removed:
+        monkeypatch.setattr(seams, "rules", lambda connection: [item(2, removed=True)])
+    monkeypatch.setattr(store, "to_read", _unread)
+    monkeypatch.setattr(store, "decide", _unread)
+    assert jobs.run(context) == 0
+    assert (_kept(desk).id, _kept(desk).state) == (build, loop.WAITING)
+    assert (app.paths, told, central_state(desk, executor)["builds"]) == ([], [], [])
+
+
+def test_switched_on_again_the_current_head_is_judged_and_a_waiting_build_starts(
+    desk: Desk, executor: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(seams, "rules", lambda connection: [{**item(), "rule": EXTERNAL_RULE}])
+    app = App(*[{"commit": {"sha": sha}} for sha in (HEAD, HEAD, NEWER)])
+    context, told = _passes(desk, monkeypatch, app)
+    on = context.config
+    assert jobs.run(context) == 2  # no executor serves it: the build waits and shows why
+    waiting = _kept(desk)
+    assert (waiting.head, waiting.state, waiting.reason) == (HEAD, loop.WAITING, store.NO_SOCKET_EXECUTOR)
+    features(desk, executor, store.FEATURE, store.SOCKET_FEATURE)
+    context.config = replace(on, features=OFF)
+    assert jobs.run(context) == 0  # an executor would serve it now, but nothing new is ordered
+    assert (_kept(desk), len(app.paths), told) == (waiting, 1, [])
+    context.config = on
+    assert jobs.run(context) == 1  # the same head: the waiting build starts
+    started = _kept(desk)
+    assert (started.id, started.state, started.executor) == (waiting.id, loop.JUDGE, executor.id)
+    body = {"build_id": started.id, "step": "judge", "outcome": "head_moved"}
+    assert desk.client(executor).post(STEPS, json=body).json() == {"state": "superseded"}
+    context.config = replace(on, features=OFF)
+    assert jobs.run(context) == 0  # the head that replaced it is built only once the switch is on
+    context.config = on
+    assert jobs.run(context) == 2
+    assert (_kept(desk).head, _kept(desk).state) == (NEWER, loop.JUDGE)
+
+
+@pytest.mark.parametrize(
+    ("state", "lost", "ended"),
+    [
+        (loop.JUDGE, True, (loop.ERROR, loop.EXECUTOR_LOST)),
+        (loop.JUDGE, False, (loop.JUDGE, None)),
+        (loop.PLACING, False, (loop.SUPERSEDED, store.RULE_REMOVED)),
+        (loop.WAITING, False, (loop.SUPERSEDED, store.RULE_REMOVED)),
+    ],
+)
+def test_without_a_rule_in_force_the_kept_builds_are_still_decided(  # noqa: PLR0917 - fixtures and the case
+    desk: Desk,
+    executor: Actor,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    lost: bool,
+    ended: tuple[str, str | None],
+) -> None:
+    """The one rule was removed while its build was kept: no head is read, and the pass decides the build as ever."""
+    app = App()
+    context, _told = _passes(desk, monkeypatch, app)
+    _waiting(desk, executor, state=state)
+    monkeypatch.setattr(seams, "rules", lambda connection: [item(2, removed=True)])
+    if lost:
+        _offline(desk, executor)
+    assert jobs.run(context) == (0 if ended[0] == state else 1)
+    assert (_kept(desk).state, _kept(desk).reason) == ended
+    assert app.paths == []
+
+
+@pytest.mark.parametrize("switches", [None, OFF], ids=["on", "off"])
+def test_a_build_counts_on_its_device_in_both_positions_of_the_switch(desk: Desk, executor: Actor) -> None:
+    runner: Actor = desk.fleet.platform_device()[0]
+    _waiting(desk, executor, state=loop.BUILDING, device=runner.id)
+    with desk.hub.pool.connection() as connection:
+        assert occupancy.counts(connection, [runner.id], locked=False) == {runner.id: 1}
