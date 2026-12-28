@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, readied, review_columns
+from agent_hub.automerge import hubdecide, hubfacts, ignores, readied, review_columns, standing
 from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.merging import requests
 from agent_hub.pulls import derive, handoff
@@ -30,7 +30,7 @@ from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, PU
 from tests.platform.hub.automerge.test_hubfacts_told import told_scene
 from tests.platform.hub.automerge.test_hubfacts_unchanged import NEXT, OWN, Lane, red
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _many, _row
-from tests.platform.hub.automerge.test_mirrored import AUTHOR, HUMAN, PERSON, STATES, Scene, State, at, listed
+from tests.platform.hub.automerge.test_mirrored import AUTHOR, HUMAN, MERGE, PERSON, STATES, Scene, State, at, listed
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.ghmirror import test_checks as checks
 
@@ -180,6 +180,37 @@ def test_the_first_merge_commit_with_a_failed_check_builds_everything_again(unme
     assert (facts["draft"], facts["red_checks"]) == (False, True)
 
 
+def failed_on_the_merge_commit(draft: Readied) -> None:
+    """GitHub's merge commit stays the same, and a check of it fails after the build of the draft."""
+    failed = checks.run(9, "completed", 6, conclusion="failure", name="test", sha=MERGE)
+    draft.stored.deliver(("check_run", failed))
+    draft.github.world.lists[f"/repos/{REPO}/commits/{MERGE}/check-runs"] = [failed["check_run"]]
+
+
+def test_a_check_that_fails_on_the_same_merge_commit_is_never_missed(draft: Readied) -> None:
+    """Review 2 of #3487. Red before: only another merge commit was asked for its checks."""
+    remembered = readied.DRAFTS.of(draft.key)
+    assert remembered is not None
+    assert remembered.merge == MERGE
+    draft.out_of_draft()
+    failed_on_the_merge_commit(draft)
+    assert draft.build() > 1
+    facts, now, *_rest = draft.kept()
+    assert now == draft.scene.clock()
+    assert (facts["draft"], facts["red_checks"]) == (False, True)
+
+
+def test_a_build_that_judged_an_ignored_row_is_built_again(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #3487: the task the row names may close, and no delivery says so. Red before: it was remembered."""
+    monkeypatch.setattr(ignores, "judged", lambda _built: True)
+    draft = Readied(stored, monkeypatch)
+    built = draft.kept()[1]
+    assert readied.DRAFTS.of(draft.key) is None
+    draft.out_of_draft()
+    assert draft.build() > 1
+    assert built < draft.kept()[1]
+
+
 def kept_fact(path: str, value: str) -> Callable[[Readied], object]:
     return lambda draft: draft.scene.execute(
         "UPDATE hub.core_pull_facts SET facts = jsonb_set(facts, %s::text[], %s::jsonb)", path, value
@@ -196,10 +227,13 @@ BEFORE: dict[str, Callable[[Readied], object]] = {
     "a person's hold": kept_fact("{draft_hold}", '"held"'),
     "a fact that did not read": kept_fact("{light_unread}", "true"),
     "a fork": kept_fact("{fork}", "true"),
+    "rows nobody judged": kept_fact("{light_alone}", '{"rows": "pending"}'),
 }
 AFTER: dict[str, Callable[[Readied], object]] = {
     "a check beside it": change_then_another,
     "a push to the base": lambda draft: draft.branch("develop", NEXT),
+    "a push to the default branch": lambda draft: draft.branch("main", NEXT),
+    "a rule": lambda _draft: standing.said("repository_ruleset", b"{}"),
     "no note": lambda _draft: TOLD.clear(),
     "a restart": lambda _draft: hubfacts.reset(),
     "aged facts": lambda draft: draft.scene.clock.advance(hubfacts.REBUILD_S + 1),
@@ -364,7 +398,7 @@ def test_a_renewal_of_another_build_leaves_the_remembered_draft() -> None:
     drafts, key, now = readied.Drafts(), (uuid4(), 1), datetime.now().astimezone()
     drafts.renewed(key, now, now)
     assert drafts.of(key) is None
-    one = readied.Drafted("", "", "develop", NEXT, None, now)
+    one = readied.Drafted("", "", "develop", (("develop", NEXT),), frozenset(), None, now)
     drafts.keep(key, one)
     later = now + timedelta(seconds=9)
     drafts.renewed(key, later, later)
@@ -392,7 +426,7 @@ def test_a_read_that_fails_builds_or_ends_the_pass(draft: Readied, monkeypatch: 
 def test_the_memory_of_the_drafts_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(readied, "DRAFTED_MAX", 2)
     drafts, repo, now = readied.Drafts(), uuid4(), datetime.now().astimezone()
-    one = readied.Drafted("", "", "develop", NEXT, None, now)
+    one = readied.Drafted("", "", "develop", (("develop", NEXT),), frozenset(), None, now)
     for number in range(3):
         drafts.keep((repo, number), one)
     assert [drafts.of((repo, number)) for number in range(3)] == [None, one, one]

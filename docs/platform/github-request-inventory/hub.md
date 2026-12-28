@@ -335,7 +335,7 @@ Notes:
    Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.
    A due pull whose inputs did not change is not built at all and sends no request (`agent_hub.automerge.unchanged`, measured in `test_hubfacts_unchanged.py`), except once in `WHOLE_S` 3600 s.
    Amended on 2026-12-27 (#3487): a Ready that changed nothing but the draft keeps the facts with one read of the pull (H-14) in place of a build (`agent_hub.automerge.readied`, measured in `test_readied.py`).
-   Only a merge state `unstable` adds the checks of the head, and a new merge commit the checks and workflow runs of the old and the new one.
+   Only a merge state `unstable` adds the checks of the head; the checks and workflow runs of the old and the new merge commit, also of an unchanged one, are asked where the hub's own rows do not prove them.
    While GitHub names no merge state for a pull that is no draft, every build and every such Ready reads it again after each of `MERGEABLE_WAITS`; before, only `pulls.ready` did.
    Still without one, the pull is built again up to 4 times (`told.AGAIN_S`).
    A delivered GitHub review, and while the comments decide an edited or deleted comment, makes the pull due at once (`handoff.OUTDATED`): one build more when the reader's read then changes the row too.

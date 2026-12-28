@@ -2760,7 +2760,9 @@ def _remember(
     if built is not None and not _unread(built) and not ignores.judged(built):
         seen = _seen(context, read, job, built, asks, finished=finished)
     unchanged.UNCHANGED.keep((job.pull.repo_id, job.pull.number), seen)
-    drafted = None if built is None or _unread(built) else _drafted(context, read, job, built)
+    drafted = None
+    if built is not None and not _unread(built) and not ignores.judged(built):
+        drafted = _drafted(context, read, job, built)
     readied.DRAFTS.keep((job.pull.repo_id, job.pull.number), drafted)
 
 
@@ -2771,14 +2773,29 @@ def _merge_of(pull: Mapping[str, Any]) -> str | None:
 
 
 def _drafted(context: Any, read: AppRead, job: _Job, built: Built) -> readied.Drafted | None:
-    """What the build of a draft was built from, for its Ready (`readied`); None for one that is no draft or whose base
-    has no proven tip."""
-    pull = _obj(read.known(f"/repos/{job.pull.full_name}/pulls/{job.pull.number}"))
-    tip = job.tips.get(built.base_ref)
-    if built.facts.get("draft") is not True or not pull or tip is None:
+    """What the build of a draft was built from, for its Ready (`readied`); None for one that is no draft, whose base or
+    default branch has no proven tip, or while no answer about the repository stands."""
+    repo = job.pull.full_name
+    pull = _obj(read.known(f"/repos/{repo}/pulls/{job.pull.number}"))
+    default = _obj(_obj(pull.get("base")).get("repo")).get("default_branch")
+    if not isinstance(default, str):
+        default = _obj(read.known(f"/repos/{repo}")).get("default_branch")
+    tips = {name: job.tips.get(name) for name in (built.base_ref, str(default))}
+    proven = tuple((name, tip) for name, tip in tips.items() if tip is not None)
+    stood = standing.STANDING.stood(repo, built.base_ref, job.at)
+    if built.facts.get("draft") is not True or not pull or len(proven) != len(tips) or not stood:
         return None
     return readied.Drafted(
-        _inputs(context, job), readied.digest(pull), built.base_ref, tip, _merge_of(pull), built_at=job.at
+        _inputs(context, job), readied.digest(pull), built.base_ref, proven, stood, _merge_of(pull), built_at=job.at
+    )
+
+
+def _grounds(context: Any, job: _Job, drafted: readied.Drafted) -> bool:
+    """Whether all the build of the draft stood on beside the pull request is the same now (`readied.Drafted`)."""
+    return (
+        all(job.tips.get(branch) == tip for branch, tip in drafted.tips)
+        and standing.STANDING.stood(job.pull.full_name, drafted.base, job.at) == drafted.stood
+        and drafted.inputs == _inputs(context, job)
     )
 
 
@@ -2839,7 +2856,7 @@ async def _ready_answer(read: AppRead, job: _Job, drafted: readied.Drafted) -> t
     if pull.get("draft") is not False or uncomputed(pull) or readied.digest(pull) != drafted.pull:
         return None
     merge = _merge_of(pull)
-    if merge != drafted.merge and not await _alone(read, repo, number, (drafted.merge, merge)):
+    if not await _alone(read, repo, number, dict.fromkeys((drafted.merge, merge))):  # also of the same one: a new check
         return None
     unstable = pull.get("mergeable_state") == "unstable"
     lists = await check_lists(read, repo, str(_obj(pull.get("head")).get("sha"))) if unstable else None
@@ -2855,12 +2872,7 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
 
     pull, key = job.pull, (job.pull.repo_id, job.pull.number)
     times, drafted = TOLD.readied_of(key), readied.DRAFTS.of(key)
-    if (
-        times is None
-        or drafted is None
-        or job.tips.get(drafted.base) != drafted.tip
-        or drafted.inputs != _inputs(context, job)
-    ):
+    if times is None or drafted is None or not _grounds(context, job, drafted):
         return False
     aged = job.at - timedelta(seconds=REBUILD_S)
     with transaction(context.pool) as connection:

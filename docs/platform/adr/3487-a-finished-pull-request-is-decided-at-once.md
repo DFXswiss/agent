@@ -35,10 +35,13 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    - they knew the state right before the Ready, and no delivery that changes a fact was handed to the pull reader between the build and the Ready or since the Ready.
      Every such delivery moves `hub.core_pull.changed_at` in the transaction that hands it over;
    - GitHub's own answer says the same as at the build of the draft, beside the draft and the merge state;
-   - the inputs from the hub's own tables and the proven tip of the base are the same;
-   - the build is at most `REBUILD_S` old and no read of it failed;
-   - nobody holds the draft, and the head is neither a fork's nor a release's;
-   - GitHub's merge commit is the same, or neither the old nor the new one has a check or a run of its own.
+   - the inputs from the hub's own tables, the proven tips of the base and of the default branch, and the standing answers about the repository and the rules of the base are the same;
+   - the build is at most `REBUILD_S` old, no read of it failed, and it judged no ignored row, because the task such a row names may close;
+   - nobody holds the draft, the rows of its heavy runs are judged, and the head is neither a fork's nor a release's;
+   - neither the old nor the new merge commit of GitHub, also when they are the same, has a check or a run of its own.
+
+   Amended on 2026-12-28 after Review 2 of #3487: the default branch, the standing answers, the ignored and unjudged rows and the checks of an unchanged merge commit were missing in this list.
+   A Ready could keep a green result that a whole build would have turned red.
 
    The facts keep the time of their build, so they age as before.
    A pull request that goes back to draft is always built.
@@ -69,7 +72,7 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
 - A green check needs no new trigger: its delivery already begins `pulls.ready`, and the decision and the step now follow that build.
 - `agent/light-checks` stays outside of this: it is the hub's own status, made from the checks whose deliveries begin the build.
 - A Ready costs one read in place of a build, and up to three more while GitHub computes.
-  Two cases add reads: a merge state `unstable` asks the checks of the head, and another merge commit asks the checks of both.
+  Two cases add reads: a merge state `unstable` asks the checks of the head, and the checks of GitHub's old and new merge commit are asked where the hub's own rows do not prove them.
 - The reader's builds may wait up to 3 seconds for the merge state of one pull request.
 - The memory of the drafts lives in the process: after a restart the next Ready is followed by a whole build, as before.
 - A review or a check whose delivery has not arrived is seen when it arrives, as for any fresh facts.
