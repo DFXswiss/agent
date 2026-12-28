@@ -8,7 +8,7 @@ import '../../../../core/i18n/lazy/mainagent';
 import { useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { PAGE_SIZE } from '../../../../core/agents/people';
-import { WINDOW } from '../../../../core/attention/view';
+import { STEP, WINDOW } from '../../../../core/attention/view';
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
 import { asGiven, byText, useWholeList } from '../../../calm/orders';
 import { useNow } from '../../../countdown/useNow';
@@ -66,8 +66,10 @@ function PersonAgents(props: Omit<AgentsProps, 'now'>) {
       sorts={sorts}
       ready={items.length > 0 || list.status === 'ready'}
       empty={<AgentsWaiting status={list.status} />}
-      page={PAGE_SIZE}
-      maxRows={2 * WINDOW}
+      // at most `WINDOW` rows in the DOM, moved by `STEP`, as on the page of every person: a window of two pages of the
+      // hub grew by a whole one on a wide screen and held 150 rows
+      page={STEP}
+      maxRows={WINDOW}
       hasMore={further.hasMore}
       loading={further.loading}
       failed={further.failed}

@@ -1198,7 +1198,7 @@ const SUB_PAGES: Readonly<
   '/o/:org/repos/:owner/:name': {
     landing: '/o/:org/repos',
     module: 'src/ui/screens/repos/RepoScreen.tsx',
-    own: 'the page of one repository: its facts and its first ten pull requests',
+    own: 'the page of one repository: its facts and its first five pull requests',
   },
   '/o/:org/repos/:owner/:name/pulls': {
     landing: '/o/:org/repos/:owner/:name',
