@@ -16,9 +16,9 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
   transport error, a malformed answer) purges nothing (False). A list or a listed record that could not be read now is
   read again with the next reconcile (`cache.read_failed`). A list that names another primary record of the first
-  program than the one cached under its owner, and no longer names that one, proves it gone, as in `held_at_hub`: the new
-  one is read in its place, also at a lower version (this device missed the `404` between them). That holds on every
-  device, whether it may renew the login or not, and for every login, also one without a refresh token.
+  program than the one cached under its owner, and no longer names that one, proves it gone, as in `held_at_hub`: the
+  new one is read in its place, also at a lower version (this device missed the `404` between them). That holds on
+  every device, whether it may renew the login or not, and for every login, also one without a refresh token.
 - `held_at_hub(context, owner, id)`: the proof a pending renewal needs before it goes (`quota.renewal`,
   `quota.program_renewal`). A refused write and a `404` by ID prove no deletion: the hub answers both also to a device
   that lost the owner's key, for a record it still holds. A list does: the hub gives it only to a device that may read
@@ -339,7 +339,7 @@ async def sync_listed(
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
             cache.read_failed(context, owner, exc)
-    if kind == KIND and primary and not proof:  # who asks for a proof reads the primary record itself (`quota.renewal`)
+    if kind == KIND and primary and not proof:  # a proof's caller reads the primary record itself (`quota.renewal`)
         await _primary_replaced(context, owner, listed)
     return listed, primary
 
