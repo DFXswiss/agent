@@ -97,7 +97,8 @@ another VM and comes back, review no. 14) is resumed the same way: its conversat
 by the staged ones first. ``restore`` and ``resume_claude_session_id`` together are ``request_invalid``.
 
 A ``suspended`` session is started again by a new ``POST /v1/sessions`` with the same ID (resume, normally with
-``resume_claude_session_id``): same user and directories, a new token and harness file.
+``resume_claude_session_id``): same user and directories, a new token and harness file. It continues the conversation
+the guest itself recorded last; the one the request names counts only when the guest recorded none.
 
 The session notice (KOR-33, ADR-072 section 7): Claude Code keeps the system prompt of a conversation in its
 transcript and ignores ``--append-system-prompt-file`` on ``--resume``, so the harness file reaches the model only
@@ -592,6 +593,13 @@ class _End:
     """The failure the unit's end itself names; None: only that the agent ended."""
     rests: bool
     """Whether an ``idle`` session rests instead of failing (``rests_at_limit``)."""
+    early: bool
+    """The agent ended within ``START_WINDOW_SECONDS``."""
+
+    def cause(self, starting: bool = False) -> str:
+        """The reason of the failure, the same for every program: what the unit's end names, else a start that failed
+        for an early end or one while the session was still ``starting``."""
+        return self.reason or ("agent_start_failed" if self.early or starting else "agent_exited")
 
 
 @dataclass(eq=False)
@@ -666,11 +674,6 @@ class _CodexRunning:
     handed: list[tuple[str, str]] = field(default_factory=list)
     """Registered prompts this worker did not run because a reload told it to stop: for the next worker
     (``_hand_over``)."""
-
-    def end_reason(self) -> str:
-        """The reason of an end the unit does not name: a terminal left at once is a start that failed."""
-        early = self.left_after is not None and self.left_after < START_WINDOW_SECONDS
-        return "agent_start_failed" if early else "agent_exited"
 
 
 @dataclass
@@ -1075,7 +1078,9 @@ class SessionManager:
                 self.sealer.put(existing.id, fscrypt.decode_key(data["fs_key"]))
             except OSError:
                 raise SessionError("sandbox_failed") from None
-        resume = data.get("resume_claude_session_id") or existing.claude_session_id
+        # the sandbox's own conversation first: the request names the one the runner read last, which is older when the
+        # person began a new one just before the suspend
+        resume = existing.claude_session_id or data.get("resume_claude_session_id")
         if staged is not None:
             resume = data["restore"]["claude_session_id"]
         elif _agent(data) == "codex" and not self._codex_resumes(replace(existing, claude_session_id=resume)):
@@ -1404,7 +1409,7 @@ class SessionManager:
             running.thread.join(self.leave_seconds)
         if self._codex.get(session_id) is running:
             how = self._how_ended(session_id, running.started_at, 0, elapsed)
-            self.fail_running(session_id, how.reason or running.end_reason(), how.details)
+            self.fail_running(session_id, how.cause(), how.details)
 
     def _codex_worker(self, session_id: str, running: _CodexRunning) -> None:
         failed = False
@@ -1588,9 +1593,7 @@ class SessionManager:
                 if session.state == "idle" and how.rests:
                     self._rest(session)
                 else:
-                    starting = session.state == "agent_starting"
-                    reason = "agent_start_failed" if starting else running.end_reason()
-                    self._fail(session, how.reason or reason, how.details)
+                    self._fail(session, how.cause(session.state == "agent_starting"), how.details)
         if failed and not running.stop.is_set():
             # a worker that was told to stop (a stop, or a reload whose next unit has the same name) leaves the unit
             # to the one that stopped it
@@ -2184,8 +2187,7 @@ class SessionManager:
                 if session.state == "idle" and how.rests:
                     self._rest(session)
                 else:
-                    early = elapsed < START_WINDOW_SECONDS
-                    self._fail(session, how.reason or ("agent_start_failed" if early else "agent_exited"), how.details)
+                    self._fail(session, how.cause(), how.details)
                 ended = True
         if ended:
             # The pane ended; the unit may outlive it (a killed tmux server): stop it, close what is left.
@@ -2216,7 +2218,7 @@ class SessionManager:
             # a short VM also within the start window: the start did not fail, so the checkpoint is not to blame
             # (`agent_start_failed` marks a restored checkpoint as a start failure)
             reason = "agent_exited" if vm_short else "oom"
-        return _End(details, reason, rests)
+        return _End(details, reason, rests, elapsed < START_WINDOW_SECONDS)
 
     def _rest(self, session: Session) -> None:
         """(Under the lock.) No turn ran when the unit reached its lifetime: the session rests as after the runner's

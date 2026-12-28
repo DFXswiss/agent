@@ -954,7 +954,7 @@ def test_an_interrupt_and_a_stop_reach_a_session_whose_prompt_is_held(moved: Mov
 def test_a_program_that_ends_while_a_prompt_is_held_fails_the_session(moved: Moved) -> None:
     moved.orch.import_state(SESSION, STATE)
     moved.submit(FOLLOW_UP, "Go on.")
-    moved.held()
+    moved.held().started -= sessions.START_WINDOW_SECONDS
     moved.launcher.processes[-1].transport.close()
     wait_for(lambda: state_of(moved.context) == "failed")
     assert records(moved.context, "session.state")[-1]["reason"] == "agent_exited"
