@@ -26,8 +26,8 @@ The decision is [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-reposi
   RA-01 to RA-12 are the packages of the specification.
   The number is a name and not the order: RA-08 is deployed before RA-05, and RA-11 and RA-12 come last.
 - **Proposed tables.**
-  The columns, types and defaults are those of section 2 of the specification.
-  This document names only the ones that take over a value of today.
+  Section 2 of the specification alone defines their columns, types, defaults and checks.
+  This document only names the table or column that takes over a value of today.
 
 ### The three moments of every item
 
@@ -83,32 +83,22 @@ No feature switch exists for any step, and none is missing.
 Items 2 to 6 and 8 go into one row per record in `hub.org_repository_rule`.
 The hub reads the row in the statement that decides, so no copy and no publication is needed.
 
-| Column | Type | NULL | Default | Holds |
-|---|---|---|---|---|
-| `repository_id` | `uuid` | no | none | primary key, foreign key to `hub.org_repository (id)` |
-| `org_id` | `uuid` | no | none | the organization |
-| `protected_branches` | `text[]` | no | `'{}'` | patterns, at most 100 |
-| `pr_draft_default` | `boolean` | no | `true` | a pull request starts as draft |
-| `unsigned_commits` | `boolean` | no | `false` | a commit may be unsigned |
-| `passed_verdicts` | `integer` | no | `0` | verdicts a merge needs |
-| `verdict_profile` | `text` | yes | `'review'` | profile whose verdicts count, empty: an admin has to choose |
-| `checks_green` | `boolean` | no | `false` | a merge needs green checks |
-| `github_approvals` | `integer` | no | `0` | approvals a merge needs |
-| `separate_duties` | `boolean` | no | `false` | the author does not merge |
-| `fixed_task_id` | `uuid` | yes | none | ID of a task |
-| `auto_merge` | `boolean` | no | `true` | the hub merges by itself |
-| `merge_identity_id` | `uuid` | yes | none | merge account, ID of a credential |
-| `differences` | `jsonb` | no | `'[]'` | what the workgroups brought and whether it stops merging |
-| `undecided` | `text[]` | no | `'{}'` | rules an admin has to choose |
-| `effective_at` | `timestamptz` | yes | none | empty: a proposal that decides nothing |
-| `set_by` | `uuid` | yes | none | the admin who set it, empty: computed by the hub |
-| `set_at` | `timestamptz` | no | none | when |
+Section 2.10 of the specification defines the table; this list only says which item goes into which column.
+
+| Item | Column |
+|---|---|
+| 2 | `protected_branches` |
+| 3 | `pr_draft_default` |
+| 4 | `unsigned_commits` |
+| 5 | `passed_verdicts`, `verdict_profile`, `checks_green`, `github_approvals`, `separate_duties` |
+| 6 | `fixed_task_id` |
+| 8 | `auto_merge`, `merge_identity_id` |
 
 - An admin of the organization sets a rule, no session does.
   Today any person with `wg:write` publishes items 1 to 6.
 - `hub.core_merge_rule` (`M/20261227090552_core_merge_rule.sql:21`) is the precedent: a rule per organization, repository and base branch, set by an admin with `PUT /v1/orgs/{org}/merge-rules`.
   It is no item of this list, because it never was per workgroup; only its key changes from the name to the record (item 18).
-- A record without a row in force has the defaults above, which are today's.
+- A record without a row in force has the defaults of section 2.10, which are today's.
 
 ### Which value is strict
 
@@ -126,8 +116,8 @@ The strictest value wins, and the proposal names every difference.
 | `separate_duties` | `true` | `true` when one says so |
 | `auto_merge` | `false` | `false` when one says so |
 | `verdict_profile` | no order | admin chooses |
-| `fixed_tasks` | no order | admin chooses |
-| merge account | no order | admin chooses |
+| `fixed_task_id` | no order | admin chooses |
+| `merge_identity_id` | no order | admin chooses |
 | merge grants, merge orders | permissions, no order | every open row is kept |
 
 - **A stricter value can hold merges.**
@@ -178,7 +168,7 @@ Common to all of them today:
 - **Target.**
   The assignment at organization level, and no rule: several workgroups with the same repository are no conflict.
 - **Table.**
-  `hub.workgroup_repository`: `id uuid` as primary key, `wg_id uuid`, `repository_id uuid`, `org_id uuid`, `origin text` with the values `admin`, `request` and `cutover`, `assigned_by uuid NULL`, `assigned_at timestamptz`, `removed_by uuid NULL`, `removed_at timestamptz NULL`.
+  `hub.workgroup_repository`, defined in section 2.5 of the specification.
   A workgroup has at most one active row per repository, and a removed assignment stays as a row.
 - **Migration.**
   See "The cutover of the list" below.
@@ -328,7 +318,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.installation_reach` (`M/20261222193000_pr_link_pull.sql:90-95`) is the only clear list of what the installations reach.
   It holds names without GitHub IDs, one row per organization, and the hub reads at most 1000 repositories (`MAX_INSTALLED`, `H/github_access.py`).
   RA-01 therefore reads the installations itself and stores the ID of each repository.
-- The proposal is kept in `hub.repository_cutover_proposal`, one row per workgroup and name, with `repository_id uuid NULL`, the reasons `from_connection`, `from_list` and `from_use`, and `excluded_by uuid NULL` with `excluded_at timestamptz NULL` for what an admin took out.
+- The proposal is kept in `hub.repository_cutover_proposal`, one row per workgroup and name, with the reason of each entry and with what an admin took out (section 2.9 of the specification).
   The state of a workgroup's list is derived and not stored.
 - A name of a list without a record is not assigned, and the admins see it as unresolved.
 
@@ -367,7 +357,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Yes.
   The order names person, repository and base already, so the workgroup adds nothing but a narrower effect.
 - **Target.**
-  The same table with `repository_id uuid`, and `wg_id` no longer read.
+  The same table with `repository_id`; `wg_id` stays as the place of origin and no longer decides.
 - **Migration.**
   Every open order is kept.
   An order that covered one workgroup's pull requests covers all pull requests of the repository afterwards, so the proposal lists each one with this widening, and an admin can end it.
@@ -388,7 +378,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Yes: the grant is per workgroup.
   The right to set one lies with a merge manager, not with every admin.
 - **Target.**
-  The same table with `repository_id uuid`, and `wg_id` no longer read.
+  The same table with `repository_id`; `wg_id` stays as the place of origin and no longer decides.
   The person needs the grant and the reach of the repository.
 - **Migration.**
   Every open grant is kept, and the same person, repository and base in two workgroups become one grant with the later end.
@@ -409,7 +399,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Its reader needs the reach of the repository, no longer the workgroup of the request.
   A merge an admin asks for in person needs no assignment.
 - **Migration.**
-  Every row gets `repository_id uuid NULL` from its name.
+  Every row gets `repository_id` from its name.
   The executor decides once more before it merges, so an assignment removed in between stops the merge.
 - **Package.**
   RA-06.
@@ -422,7 +412,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Does the description hold?**
   Yes: with two workgroups the same pull request has two settings and two states, and the first merge request wins.
 - **Target.**
-  One setting and one state per pull request in the new table `hub.repository_pull_merge`, keyed by `repository_id uuid` and `number integer`.
+  One setting and one state per pull request in the new table `hub.repository_pull_merge`, keyed by `repository_id` and `number` (section 2.15 of the specification).
 - **Migration.**
   "Off" on any link becomes "off" of the pull request.
   "On" stays only when no link says "off".
@@ -441,7 +431,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Only in part: the request names no repository.
   The whole release process serves one repository, a constant in the code (`H/release/text.py:36`).
 - **Target.**
-  `hub.release_request`, `hub.release_fact`, `hub.release_overview` and `hub.release_exception` get `repository_id uuid NULL`; approvals follow their request.
+  `hub.release_request`, `hub.release_fact`, `hub.release_overview` and `hub.release_exception` get `repository_id`; approvals follow their request.
   The reach of the repository decides who sees them.
   Who may approve, and with which passkey, stays as it is; the release grant follows item 10 and the deploy target item 16.
 - **Migration.**
@@ -504,8 +494,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   An assignment alone allows no rollout, and a release needs the assignment of the target's repository.
   From RA-09 on an admin creates a target.
 - **Table.**
-  `hub.deploy_target` gets `repository_id uuid NULL`.
-  A new table `hub.deploy_target_release` holds one sealed copy of the target per released workgroup: `id uuid` as primary key, `target_id uuid`, `org_id uuid`, `wg_id uuid`, `epoch integer`, `sealed text`, `released_by uuid NULL`, `released_at timestamptz`, `removed_by uuid NULL`, `removed_at timestamptz NULL`.
+  `hub.deploy_target` gets `repository_id`.
+  A new table `hub.deploy_target_release` holds one sealed copy of the target per released workgroup (section 2.13 of the specification).
   Each copy is sealed with the key of its workgroup.
   No copy is ever sealed with the key of the organization, because every member of the organization holds that key.
 - **Migration.**
@@ -530,7 +520,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   With two workgroups the last push decides who may merge.
 - **Target.**
   `wg_id` stops deciding, and the assignment decides.
-  The row names the repository by `repository_id uuid`.
+  The row names the repository by `repository_id`.
 - **Package.**
   RA-06.
 
@@ -546,7 +536,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   `hub.core_repo.github_id bigint NULL` exists only for listed repositories, and the reader still matches by name (`H/pulls/sync.py:143-147`).
 - **Target.**
   `hub.org_repository` with one row per organization and GitHub ID, and `hub.org_repository_name` for old and present names.
-  The tables of the first two lines get `repository_id uuid NULL`, and so does `hub.core_repo`.
+  The tables of the first two lines get `repository_id`, and so does `hub.core_repo`.
 - **Migration.**
   RA-01 creates the records from the installations and joins `hub.core_repo`; RA-06 fills the column of the other tables from today's name.
   A row whose name has no record keeps `repository_id` empty and is shown to admins only.
@@ -614,7 +604,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   They were not described; they are additions of this inventory.
 - **Target.**
   Notes and to-dos stay with their workgroup, for assigned repositories only.
-  The review claim gets `repository_id uuid NULL` and `number integer NULL`, and an open claim is unique per repository, number, head and run with the two marks of its kind (`defects`, `blocks_merge`).
+  The review claim gets `repository_id` and `number` (section 2.14 of the specification), and an open claim is unique per repository, number, head and run with the two marks of its kind (`defects`, `blocks_merge`).
 - **Migration.**
   None: a claim lives for one review.
 - **Package.**
@@ -877,7 +867,7 @@ The reader is the person, or for a session the workgroup of its task, also when 
   The route serves the operator of the platform or a platform device.
   It keeps its right, and names of repositories are left out where the caller is no admin of the organization.
 
-The filter is applied inside the statement that reads, with the prepared reach, never on the finished page.
+The filter is applied inside the statement that reads, never on the finished page; it uses the prepared reach while that is current, and the live assignments otherwise (section 3.3 of the specification).
 Otherwise the length of a page or its cursor tells how much was left out.
 Each filtered statement stays within 100 ms ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
 
@@ -1087,8 +1077,9 @@ Each entry names what leaves, who gets it today, the target rule and the package
 1. **Audit.**
    Rows such as `pr.*`, `pr.parity` and `org.merge_rule` carry repository, number and head in the clear.
    An admin reads all rows, a member their own rows and those of workgroups they read (`H/audit/query.py:270-337`).
-   Target: the filter Row, with a new column `repository_id uuid NULL` on new rows; an old row without it that names a repository in its detail is shown to admins and to its actor only.
+   Target: the filter Row, with a new column `repository_id` on new rows; an old row without it that names a repository in its detail is shown to admins and to its actor only.
    A row out of reach is left out whole, not only its detail, because its action, its time and the count of the list would still tell of the repository.
+   Leaving rows out changes no row, so the chain stays provable (section 6.3 of the specification).
    Rows about all coordinated repositories are booked to the organization and no longer to the default workgroup.
    Package: RA-07.
 2. **Stored deliveries of GitHub's webhooks.**
@@ -1185,8 +1176,8 @@ Each entry names what leaves, who gets it today, the target rule and the package
     The export of one organization holds the audit rows of all organizations, because the audit is one chain (`H/backup/tables.py:834`).
     A backup of all organizations writes them once, into a file of its own (`H/backup/export.py:17-31`).
     Only an operator with the command line makes one.
-    Target: the file for one organization holds an audit row of another one only as `seq`, `prev_hash` and `hash`, so the chain stays provable and names nothing.
-    The file of all organizations stays complete.
+    Target: the file for one organization holds its own audit rows completely and every other audit row only as `seq` and `hash`, so the chain stays provable and names nothing (section 6.3 of the specification).
+    The hub-wide file and the complete backup keep every row, for operators only.
     Package: RA-07.
 22. **The tools of a session.**
     `get_task` with checks, `github.list_repositories`, `pull.note`, `pull.note_list` and the reads of GitHub reach the model of a session.
@@ -1206,7 +1197,7 @@ Each entry names what leaves, who gets it today, the target rule and the package
 25. **Support persons.**
     A support release opens a workgroup with `wg:read` to persons who are no members (`H/orgs/rights.py:104-118`).
     Target: such a person sees the repositories of the released workgroup in its own views while the release lasts, and nothing on the routes of the organization.
-    A view of one workgroup or task takes that workgroup as the subject, so the prepared reach needs no row for them.
+    The released workgroup is the subject of these views, so support persons are no class of their own and have no row in the prepared reach (section 3.3 of the specification).
     Package: RA-07.
 26. **Direct messages and the community.**
     Free text of people, sealed.
@@ -1256,7 +1247,7 @@ The specification carries them out; where it goes further, its section 12 names 
 9. The open review claim becomes unique per repository, number, head, run and kind.
 10. The runner asks the hub before it mints a token (RA-05), wide tokens are narrowed (RA-11), and the minting on devices ends with RA-12.
 11. The access decision comes before the hub's copy and before the runner's cache.
-12. Support persons see the repositories of the released workgroup in its own views only.
+12. Support persons see the repositories of the released workgroup in its own views only; that workgroup is the subject, and the prepared reach has no class for them.
 13. The old series of open pull requests is shown to admins only.
 14. `hub.deploy_target_release` holds one copy of a target per released workgroup, sealed with that workgroup's key and never with the key of the organization.
 15. An audit row out of the reader's reach is left out whole.
