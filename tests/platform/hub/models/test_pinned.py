@@ -67,6 +67,7 @@ CODEX_KEY = {"agent_program": "codex-app-server", "provider_family": "openai", "
 CODEX_LOGIN = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
 CLAUDE_KEY = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
+CLAUDE_LOGIN = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
 RELAY_FAILED = {"trigger": "start", "reason": "combination_unavailable", "detail": "relay"}
 
 
@@ -142,9 +143,9 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
     desk, scene = _desk(keys), keys.bill.scene
     _obeying(keys)
     found = _workgroup(keys)
-    # the migrated default (ADR-1027 section 5): the first program with the creator's current access
+    # the migrated default (ADR-1027 section 5): the hub chooses the program with the creator's current access
     assert found["agent_default"] == {
-        "agent_program": "claude-code",
+        "agent_program": "auto",
         "provider_family": None,
         "access_kind": None,
         "model_id": None,
@@ -229,12 +230,14 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     """ADR-1027 section 5 (the reading of owner requirement 7): no member loses the access they run on today - each
     new task stores its creator's current access by the rules of ADR-818 section 2, and keeps it."""
     desk, scene = _desk(keys), keys.bill.scene
-    hub, wg, org = keys.hub, UUID(scene.wg), UUID(desk.org)
+    hub, wg, org = keys.hub, UUID(scene.wg), desk.org
     writer, reader = scene.writer, scene.reader
 
     def current(user: str) -> Combination:
         with hub.pool.connection() as connection:
-            return defaults.current_access(connection, UUID(user), org, hub.config.platform_root_key)
+            found, model = defaults.for_creator(connection, wg, UUID(user), hub.config.platform_root_key)
+        assert model is None
+        return found
 
     platform = Combination("claude-code", "openrouter", "platform")
     # nothing at all: `auto` starts on the subscription step
@@ -243,14 +246,15 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     _dfx(keys)
     assert current(writer.id) == platform
     # ... unless the organization's subscriptions serve it (the one rule releases one for it)
-    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: ["a release"])
+    released = _further(keys, reader.id, 20)
     assert current(writer.id) == ALLOWED[0]
-    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: [])
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", released)
+    assert current(writer.id) == platform
 
     class Granted:
         @staticmethod
         def operator_subscribed(found: str) -> bool:
-            return found == str(org)
+            return found == org
 
     # the grant of the operator's pool alone serves nobody: no subscription in the pool, no release (ADR-538)
     monkeypatch.setattr(defaults, "platform_state", lambda *_args: Granted())
@@ -646,7 +650,8 @@ def test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay(
     connection: Any = SimpleNamespace(execute=lambda *_args: SimpleNamespace(fetchone=lambda: row))
     facts = access_module.facts_of(connection, session, T0, b"")
     assert facts is not None
-    assert facts.pinned == Combination(*pin)
+    assert facts.pinned is not None
+    assert (facts.pinned.program, facts.pinned.family, facts.pinned.kind) == pin
     assert facts.logs is logs
     assert facts.unavailable == (combinations.PROFILE if profile else None)
     assert (facts.relay_record, facts.relay_served) == (not logs, not logs)
@@ -725,7 +730,7 @@ def test_a_relayed_family_without_a_record_of_its_kind_fails_with_credential(key
 def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str], kind: str
 ) -> None:
-    """A task pinned to the second program's family walks the one own step of its pinned kind (`program_step`): the
+    """A task pinned to the second program's family walks the one own step of its pinned kind (`own_step`): the
     owner's record `openai_<kind>` in `hub.credential`, which every device holding the owner's `CK` opens. Without it
     `credential`; with it the order names the pinned kind from the own record - no central executor, no relay, no
     record of the central store is asked, and nothing else (a Claude record, the organization's subscription, DFX
@@ -785,25 +790,23 @@ def test_the_second_programs_family_keeps_its_access_once_the_task_read_producti
 
         read = dataclasses.replace(facts, logs=True)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
-        kept = access_module._program_order(connection, read, reader)
-        assert kept is not None
+        kept = access_module._walked(connection, read, reader, None, None)
         assert (kept.kind, kept.source) == (body["access_kind"], "own")
         assert not access_module._logs_bar(read)
 
-        def never(*_args: Any) -> Any:
+        def never(*_args: Any, **_names: Any) -> Any:
             raise AssertionError("no record is read once the task has read production logs")
 
-        # a family outside the closed list fails closed exactly as before the amendment
+        # a family outside the closed list fails closed exactly as before the amendment, also for the hosted
+        # orchestrator, whose walk takes the organization's subscriptions alone (`pooled`)
         monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
-        monkeypatch.setattr(access_module, "program_step", never)
-        monkeypatch.setattr(access_module, "org_program_step", never)
+        monkeypatch.setattr(access_module, "own_step", never)
+        monkeypatch.setattr(access_module, "_program_reads", never)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
         assert access_module._logs_bar(read)
-        assert access_module._program_order(connection, read, reader) == Order(reason=access_module.QUOTA)
-        # no step was read (`Reader.program`), so the former access is judged fail closed (`Reader._former_program`)
-        assert reader.program == {}
-        # the first program's session is not this rule's (its walk keeps its own, `walk` with `logs`)
-        assert access_module._program_order(connection, dataclasses.replace(read, pinned=None), reader) is None
+        for hosted in (None, read.org):
+            assert access_module._walked(connection, read, reader, hosted, None) == Order(reason=access_module.QUOTA)
+        assert reader.seen == {}  # no step was read
 
 
 def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -> None:
@@ -1050,7 +1053,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     # no other that runs it no device is named and the child waits (rule E-92: never a full device, `placement.Waits`)
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
-    keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
+    keys.execute("UPDATE hub.device SET features = features || ARRAY['capacity.move', 'child.program']")
     # both placement branches ask the batched room (`with_room`) once: only the issuer's device has room, in order
     monkeypatch.setattr(
         child_placement,
@@ -1307,7 +1310,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     # a subagent on another device: only a device that runs the program, else it stays with its parent
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
-    keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
+    keys.execute("UPDATE hub.device SET features = features || ARRAY['capacity.move', 'child.program']")
     # both placement branches ask the batched room (`with_room`) once: only the issuer's device has room, in order
     monkeypatch.setattr(
         child_placement,

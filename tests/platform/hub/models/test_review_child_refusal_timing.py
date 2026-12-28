@@ -16,7 +16,7 @@ from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGEN
 from agent_hub.scheduler import jobs
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
+from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review_child_timing import (
     BOUND,
     ROOM,
@@ -46,7 +46,7 @@ def test_the_refusal_of_a_child_and_the_sweep_answer_within_100_ms_at_production
     _pooled(keys)
     features = [MODEL_ACCESS_ORDER, SUBAGENT_RETRY]
     _obeying(keys, SUBAGENT_RETRY, CAPACITY_MOVE, RUNTIME)
-    task, session = desk.started()
+    task, session = desk.started(program=CLAUDE_LOGIN)  # a review of its own program is one of a first-program task
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")

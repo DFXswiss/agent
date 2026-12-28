@@ -150,6 +150,41 @@ describe('the parent picker', () => {
     expect(candidates()[0]).toHaveTextContent('#50 Release 1');
   });
 
+  it('finds the task titled exactly so on a further page, although eight others match before it', async () => {
+    const { t, row } = await world();
+    const epic = (n: number, title: string) =>
+      task(
+        t,
+        `0190f000-0000-7000-8000-00000000d2${String(n).padStart(2, '0')}`,
+        { issue_type: 'epic', number: 60 + n },
+        title,
+      );
+    const others = Array.from({ length: 9 }, (_, n) => epic(n, `Release 1${n}`));
+    const exact = epic(9, 'Release 1');
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) =>
+      new URL(target, 'https://x').searchParams.get('before') === null
+        ? { tasks: others, next_before: 'c1' }
+        : { tasks: [exact], next_before: 'c2' },
+    );
+    const reads = () => t.client.of(`GET /v1/workgroups/${t.wg}/tasks`);
+    mountWork(t, <ParentField row={row} writer />);
+    await openPicker();
+    await act(async () => undefined);
+    expect(candidates()).toHaveLength(8);
+    expect(reads()).toHaveLength(1);
+    fireEvent.change(search(), { target: { value: 'release 1' } });
+    await waitFor(() => expect(candidates()[0]).toHaveTextContent('#69 Release 1'));
+    expect(candidates()).toHaveLength(8);
+    // once it is found no further page is read
+    await act(async () => undefined);
+    expect(reads()).toHaveLength(2);
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => ({ task: { ...row, parent_id: exact.task_id } }));
+    fireEvent.click(candidates()[0]!);
+    await waitFor(() =>
+      expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ parent_id: exact.task_id }),
+    );
+  });
+
   it('finds the parent by number through the hub', async () => {
     const { t, row } = await world();
     mountWork(t, <ParentField row={row} writer />);
@@ -195,7 +230,7 @@ describe('the parent picker', () => {
     fireEvent.click(change());
     await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('could not be read'));
     expect(screen.getByTestId('task.parent.status')).toHaveTextContent(/^$/);
-    expect(screen.getByTestId('task.parent.further')).toBeInTheDocument();
+    expect(screen.getByTestId('task.parent.scan.retry')).toBeInTheDocument();
   });
 
   it('reads the pages of a query of its own when the query changes, never with the cursor of the earlier one', async () => {
@@ -206,7 +241,10 @@ describe('the parent picker', () => {
     const first = held<unknown>();
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
       const asked = new URL(target, 'https://x').searchParams;
-      if (!asked.get('query')!.includes('own_type')) return first.promise;
+      // the further page of the earlier query, which the picker reads by itself, never answers
+      if (!asked.get('query')!.includes('own_type')) {
+        return asked.get('before') === null ? first.promise : new Promise(() => undefined);
+      }
       return { tasks: [{ ...epic1, task_id: 'own-std-task', issue_type: 'story' }], next_before: null };
     });
     mountWork(t, <ParentField row={row} writer />);
@@ -222,13 +260,16 @@ describe('the parent picker', () => {
         ],
       }),
     );
-    await waitFor(() => expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(2));
+    const ofNew = () =>
+      t.client
+        .of(`GET /v1/workgroups/${t.wg}/tasks`)
+        .map((call) => new URL(call.target, 'https://x').searchParams)
+        .filter((asked) => asked.get('query')!.includes('own_type'));
+    await waitFor(() => expect(ofNew()).toHaveLength(1));
     // the new query starts at its first page: one task read, all of it, nothing of the earlier query's page
     await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('Every task one level above'));
     expect(candidates().map((item) => item.getAttribute('data-task'))).toEqual(['own-std-task']);
-    for (const call of t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)) {
-      expect(new URL(call.target, 'https://x').searchParams.get('before')).toBeNull();
-    }
+    expect(ofNew().map((asked) => asked.get('before'))).toEqual([null]);
   });
 
   it('says a failed first page of a changed query, with none of the tasks of the earlier query', async () => {
@@ -382,7 +423,7 @@ describe('the parent picker', () => {
     );
   });
 
-  it('reads further pages on request, bounded, and says a failed read', async () => {
+  it('reads further pages by itself while few tasks match, bounded, and says a failed read', async () => {
     const { t, row, epic1 } = await world();
     let page = 0;
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
@@ -390,53 +431,43 @@ describe('the parent picker', () => {
       if (page === 2) throw new HubError('unavailable', 503);
       return { tasks: [{ ...epic1, task_id: `e-${page}` }], next_before: `c${page}` };
     });
+    const reads = () => t.client.of(`GET /v1/workgroups/${t.wg}/tasks`);
+    const cursor = (index: number) => new URL(reads()[index]!.target, 'https://x').searchParams.get('before');
     mountWork(t, <ParentField row={row} writer />);
     fireEvent.click(change());
-    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('1 tasks one level above'));
-    const further = () => screen.getByTestId('task.parent.further');
-    further().focus();
-    fireEvent.click(further());
-    // while the page is read the button stays, focusable and ignoring activation (never disabled, never the body)
-    expect(further()).toHaveAttribute('aria-disabled', 'true');
-    expect(further()).not.toBeDisabled();
-    expect(further()).toHaveFocus();
-    fireEvent.click(further());
+    // the second page is read without a control and fails: said with "Try again", and nothing is read meanwhile
     await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('could not be read'));
-    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(2);
-    expect(further()).toHaveFocus();
-    fireEvent.click(further());
-    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('2 tasks one level above'));
-    expect(further()).toHaveFocus();
-    // the cursor of the page before
-    expect(
-      new URL(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).at(-1)!.target, 'https://x').searchParams.get('before'),
-    ).toBe('c1');
-    for (let more = 2; more < PARENT_PAGES; more += 1) {
-      fireEvent.click(screen.getByTestId('task.parent.further'));
-      await waitFor(() =>
-        expect(screen.getByTestId('task.parent.scan')).toHaveTextContent(`${more + 1} tasks one level above`),
-      );
-    }
-    // the bound: no further page, and the focus the button had is on the search field
-    expect(screen.queryByTestId('task.parent.further')).toBeNull();
+    expect(candidates().map((item) => item.getAttribute('data-task'))).toEqual(['e-1']);
+    expect(reads()).toHaveLength(2);
+    const retry = screen.getByTestId('task.parent.scan.retry');
+    retry.focus();
+    fireEvent.click(retry);
+    // the button goes while the page is read again: the focus waits on the search field, never the body
+    expect(search()).toHaveFocus();
+    // the pages after it by themselves again, up to the bound
+    await waitFor(() =>
+      expect(screen.getByTestId('task.parent.scan')).toHaveTextContent(`${PARENT_PAGES} tasks one level above`),
+    );
+    await act(async () => undefined);
+    expect(reads()).toHaveLength(PARENT_PAGES + 1);
+    // the failed page is asked for with the cursor of the page before it
+    expect([cursor(1), cursor(2)]).toEqual(['c1', 'c1']);
+    expect(screen.queryByTestId('task.parent.scan.retry')).toBeNull();
     expect(search()).toHaveFocus();
   });
 
-  it('gives the focus of "Search further" to the search field once the last page is read', async () => {
+  it('reads no further page while the tasks read fill the picker', async () => {
     const { t, row, epic1 } = await world();
-    let page = 0;
-    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
-      page += 1;
-      return { tasks: [{ ...epic1, task_id: `e-${page}` }], next_before: page === 1 ? 'c1' : null };
-    });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({
+      tasks: Array.from({ length: 8 }, (_, index) => ({ ...epic1, task_id: `e-${index}` })),
+      next_before: 'c1',
+    }));
     mountWork(t, <ParentField row={row} writer />);
     fireEvent.click(change());
-    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('1 tasks one level above'));
-    screen.getByTestId('task.parent.further').focus();
-    fireEvent.click(screen.getByTestId('task.parent.further'));
-    await waitFor(() => expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('Every task one level above'));
-    expect(screen.queryByTestId('task.parent.further')).toBeNull();
-    expect(search()).toHaveFocus();
+    await waitFor(() => expect(candidates()).toHaveLength(8));
+    expect(screen.getByTestId('task.parent.scan')).toHaveTextContent('8 tasks one level above');
+    await act(async () => undefined);
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(1);
   });
 
   it('removes the parent of a standard task, never of a sub-task, and closes on Escape and Cancel', async () => {

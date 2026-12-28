@@ -72,6 +72,7 @@ API_PROPERTIES = [
     "--property=InaccessiblePaths=-/run/systemd/transient",
 ]
 UNIT_PROPERTIES = [
+    "--property=KillMode=mixed",
     "--property=Restart=always",
     "--property=RestartSec=1s",
     "--property=StartLimitIntervalSec=0",

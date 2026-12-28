@@ -382,7 +382,8 @@ ticket from before the switch went off is answered); no route (`404`); no stream
 can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
 run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
 V7, V23, V66 of docs/platform/hub-call-inventory.md) are no condition for `stg` or `prd` since the amendment of
-2026-12-27 of ADR-1776."""
+2026-12-27 of ADR-1776. In `dev` the switch goes on first, as the means of that run, by the owner's order of
+2026-12-26; `stg` and `prd` need the passed run."""
 WORK_VM_ANYWHERE = "work_vm_anywhere"
 """A work VM and a browser VM start on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md,
 second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
@@ -398,7 +399,8 @@ every stopped one with its kept disk, and an unstarted one whose source fell sil
 runs no statement); the reports, the cancel and the target's `work_placements` are served meanwhile - so switching off
 never strands a live placement. The session's calls reach a placed VM between two devices, and the runners announce
 `work.placed` (contracts/changes/ML-18-ANNOUNCED.md). Its environments are in `src/agent_hub/features.json`; the
-acceptance run on `dev` with three devices is the condition for switching it on."""
+acceptance run on `dev` with three devices is the condition for switching it on. In `dev` the switch goes on first, as
+the means of that run, by the owner's order of 2026-12-26; `stg` and `prd` need the passed run."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
 route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the
@@ -636,16 +638,6 @@ went stale. All twelve request paths that count the occupancy have their own tim
 `tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes are
 marked `timing` and run in the heavy test runs of their directories (`tests/platform/heavy-suites.json`), whose last
 results docs/platform/test-results.csv holds; figures of some of them stand in docs/platform/hub-call-inventory."""
-HUB_LEADS_PULLS = "hub_leads_pulls"
-"""The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
-of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,
-`coordinator.sweep` switches the mode `coordinator` on for the responsible task of every such pull request
-(`agent_hub.coordinator.enrol`), and the machine orders Review 1 of a finished head and a conflict at once
-(auto-fix leaves it to the machine), orders Review 2 while the session's turn still runs, names
-a reason for every wait and an error after two minutes without one (`agent_hub.coordinator.machine`, "The hub leads");
-the flow starts a light run that only its time limit ended once more (`agent_hub.prflow.plan`). Off, a task is led only
-when a person chose the mode, and every decision is as before; the modes the hub switched on stay on until a person
-switches them off."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -729,7 +721,6 @@ FEATURES = (
     HUB_SELF_MERGE,
     PR_OUTCOMES_BOOK,
     CENTRAL_IMAGES,
-    HUB_LEADS_PULLS,
     ORG_KAS,
     ORG_PROGRAM_SUBSCRIPTIONS,
 )

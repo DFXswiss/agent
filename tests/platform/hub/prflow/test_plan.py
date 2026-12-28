@@ -11,7 +11,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.coordinator import light
+from agent_hub.coordinator import light, machine
 from agent_hub.prflow import measured, store, unled
 from agent_hub.prflow import plan as planner
 from agent_hub.prflow.events import View, fold, parse
@@ -69,6 +69,27 @@ def kinds(
 
 def test_review_1_is_ordered_first() -> None:
     assert kinds(view(), assessment(review1="missing", light="missing", review2="missing")) == ["review_1", "status"]
+
+
+@pytest.mark.parametrize("review1", ["missing", "invalid"])
+def test_a_head_without_a_change_gets_no_review_1_until_it_has_one(review1: Any) -> None:
+    """Red before: a head that added nothing to its base got an order for a Review 1 the coordinator never gives. What
+    was recorded meanwhile holds back no later order: neither at a new head nor at the same one once it has a change."""
+    empty = assessment(review1=review1, light="missing", review2="missing", ready_allowed=False, merge_allowed=False)
+    empty = replace(empty, unchanged=True)
+    waiting = plan(view(), empty, FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in waiting.intents] == ["status"]
+    assert waiting.explanation == planner.NO_CHANGE == machine.NO_CHANGE_YET
+    done = Done(keys=frozenset(intent.key for intent in waiting.intents), status=planner.NO_CHANGE, status_writes=1)
+    changed = replace(empty, unchanged=False)
+    pushed = view(head_sha=OLD), replace(changed, head_sha=OLD)
+    for current, found in ((view(), changed), pushed):
+        assert kinds(current, found, done=done) == ["review_1", "status"]
+        assert plan(current, found, FULL, done, now=NOW, budget=10).explanation == f"review1_{review1}"
+    # what comes before the reviews still does, and a review that is there counts whatever the count says
+    assert kinds(view(conflict=True), empty) == ["conflict", "status"]
+    assert kinds(view(), assessment(review1="defects", unchanged=True)) == ["fix_review", "status"]
+    assert kinds(view(), assessment(light="missing", unchanged=True)) == ["ci_dispatch", "status"]
 
 
 def test_review_1_defects_are_fixed_before_anything_else() -> None:
@@ -915,8 +936,9 @@ def test_a_chain_names_each_branch_once() -> None:
 
 
 def test_a_light_run_only_its_time_limit_ended_is_started_once_more_while_the_hub_leads() -> None:
-    """ADR-1661, amended 2026-12-24 (switch `hub_leads_pulls`): one `ci_recover` of its own per head and cycle, also
-    where the other retries are a person's (DFXswiss/agent); then the wait for it, then the fix as before."""
+    """ADR-1661, amended 2026-12-24 (while the hub leads, `hub.wg_hub_leads`): one `ci_recover` of its own per head
+    and cycle, also where the other retries are a person's (DFXswiss/agent); then the wait for it, then the fix as
+    before."""
     current = view(repo="DFXswiss/agent")
     limited = assessment(light="failed", light_timed_out=True)
     leading = Done(leads=True, records=True)

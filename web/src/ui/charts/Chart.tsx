@@ -1,7 +1,8 @@
-// One chart of the monitoring screen (06-web.md section 9.1): the uPlot chart (lazy chunk) on wide screens, a sparkline
-// on phones (section 12.1), "No data" (or the page's own sentence, `empty`) for a series without values, and the "Data
-// table" toggle with the accessible table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three
-// show it. A page may keep the toggle out of sight until it has the keyboard focus (`quietTable`).
+// One chart of the monitoring screen (06-web.md section 9.1): the uPlot chart (lazy chunk) on wide screens, below the
+// wide breakpoint the drawing across the content width of the card with its value and time range (`Sparkline`, section
+// 12.1, ADR-3670), "No data" (or the page's own sentence, `empty`) for a series without values, and the "Data table"
+// toggle with the accessible table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three show
+// it. A page may keep the toggle out of sight until it has the keyboard focus (`quietTable`).
 import '../../core/i18n/lazy/monitoring';
 import { lazy, type ReactNode, Suspense, useEffect, useId, useState } from 'react';
 import { hasData } from '../../core/monitoring/series';
@@ -18,8 +19,8 @@ export const loadChartCode = () => import('./UPlotChart');
 
 const UPlotChart = lazy(loadChartCode);
 
-/** Starts loading the chart's chunk when a page with a chart opens on a wide screen (a phone draws a sparkline and
- *  never needs it), beside its data reads (`loadChartCode`); a chunk that fails to load is the chart's matter
+/** Starts loading the chart's chunk when a page with a chart opens on a wide screen (below the wide breakpoint the
+ *  drawing needs no chart library), beside its data reads (`loadChartCode`); a chunk that fails to load is the chart's matter
  *  (`ChunkBoundary`), never the page's. */
 export function useChartCode(): void {
   const wide = useWide();
@@ -54,7 +55,9 @@ export function Chart({
    *  net free (ADR-1189). */
   readonly quietTable?: boolean;
   /** A card with less room around and between its parts (a chart beside others at the top of a page, the platform
-   *  overview); the control "Data table" keeps its full touch target. */
+   *  overview); the control "Data table" keeps its full touch target. Below the wide breakpoint its drawing is lower, it has
+   *  less room above and below, and it names the value of its line beside the value range (`Sparkline`); so the
+   *  platform overview keeps the height of C2 on a phone (ADR-3670). */
   readonly compact?: boolean;
   /** The sentence in place of the drawing when no series has a value (the capacity chart names why its total is
    *  missing); absent, "No data in this time range". */
@@ -67,7 +70,7 @@ export function Chart({
   const empty = !hasData(props.data);
   return (
     <section
-      className={`flex flex-col rounded-lg border border-gray-200 ${compact ? 'gap-1 p-3' : 'gap-2 p-4'}`}
+      className={`flex flex-col rounded-lg border border-gray-200 ${compact ? 'gap-1 px-3 py-2 md:py-3' : 'gap-2 p-4'}`}
       aria-labelledby={titleId}
       data-testid="monitoring.chart"
       data-chart={props.id}
@@ -96,13 +99,13 @@ export function Chart({
           {emptyText?.text ?? t('monitoring.chart.empty')}
         </p>
       ) : wide ? (
-        <ChunkBoundary fallback={<Sparkline {...props} emptyLabel={t('monitoring.value.none')} />}>
+        <ChunkBoundary fallback={<Sparkline {...props} compact={compact} emptyLabel={t('monitoring.value.none')} />}>
           <Suspense fallback={<p className="text-sm text-gray-600">{t('monitoring.chart.loading')}</p>}>
             <UPlotChart {...props} />
           </Suspense>
         </ChunkBoundary>
       ) : (
-        <Sparkline {...props} emptyLabel={t('monitoring.value.none')} />
+        <Sparkline {...props} compact={compact} emptyLabel={t('monitoring.value.none')} />
       )}
       {table && <DataTable {...props} timeLabel={t('monitoring.chart.time')} />}
     </section>

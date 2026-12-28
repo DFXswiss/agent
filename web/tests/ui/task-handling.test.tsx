@@ -60,6 +60,15 @@ const agents =
     },
     agent_combinations: [agentRow(CLAUDE_SUB), agentRow(CODEX_KEY), agentRow(AGY_SUB)],
   });
+/** The hub's models with their families (ADR-1027): the first program's, then one of the second and of the third. */
+const FAMILY_MODELS = {
+  ...MODELS,
+  models: [
+    ...MODELS.models.map((item) => ({ ...item, provider_family: 'claude' })),
+    { ...MODELS.models[0]!, provider_family: 'openai', model_id: 'gpt-5.2-codex', label: 'gpt-5.2-codex' },
+    { ...MODELS.models[0]!, provider_family: 'google', model_id: 'gemini-4-neon', label: 'gemini-4-neon' },
+  ],
+};
 const ROLE_LINE =
   "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.";
 const PROGRAM_LINE = 'Without a chosen model: the default model of the agent program.';
@@ -98,12 +107,13 @@ describe('the form "New task"', () => {
       locale?: 'en' | 'de';
       /** The workgroup answer (with `multi_agent` on: its agent default and rows). */
       workgroup?: () => unknown;
+      models?: unknown;
     } = {},
   ) {
     const t = await taskWorld();
     if (options.config !== null) setConfig(t.store, options.config ?? ON);
     t.client.on('GET /v1/modes', () => ({ modes: [] }));
-    t.client.on(`GET /v1/orgs/${t.org}/models`, () => MODELS);
+    t.client.on(`GET /v1/orgs/${t.org}/models`, () => options.models ?? MODELS);
     t.client.on(`GET /v1/orgs/${t.org}/task-handling`, options.handling ?? (() => setting()));
     t.client.on(`GET /v1/workgroups/${t.wg}`, options.workgroup ?? (() => ({ devices: [{}] })));
     t.client.on('POST /v1/tasks', (body) =>
@@ -194,13 +204,29 @@ describe('the form "New task"', () => {
     // the rows of the first and the second program, and "your current access" for the default of the third
     expect((await options()).some((text) => text.includes('Antigravity'))).toBe(false);
     expect((await options()).some((text) => text.includes('Codex'))).toBe(true);
-    // no combination is sent, but the hub takes the first program without the other default's model: the role model
+    // no combination is sent, and the hub chooses the program without the other default's model: the role model
     expect(explained('composer.model.info')).toContain(ROLE_LINE);
     prompt('Coordinate the release');
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(posted(t)).toHaveLength(1));
     expect(posted(t)[0]).toMatchObject({ handling: 'orchestrator' });
-    // no combination: the hub gives the task the first program instead of refusing the third at /agent_program
+    // no combination: the hub chooses the first or the second program instead of refusing the third at /agent_program
+    expect(posted(t)[0]).not.toHaveProperty('agent_program');
+  });
+
+  it('offers an orchestrator task the models of both programs while its workgroup default is the third', async () => {
+    const { t } = await composer({ config: MULTI, workgroup: agents(AGY_SUB), models: FAMILY_MODELS });
+    fireEvent.click(await screen.findByTestId('composer.handling.orchestrator'));
+    const select = () => screen.getByTestId('composer.model');
+    await waitFor(() => expect(within(select()).queryByRole('option', { name: 'gpt-5.2-codex' })).not.toBeNull());
+    expect(within(select()).queryByRole('option', { name: 'Opus 5.5' })).not.toBeNull();
+    expect(within(select()).queryByRole('option', { name: 'gemini-4-neon' })).toBeNull();
+    // the model goes alone: it decides the program
+    fireEvent.change(select(), { target: { value: 'gpt-5.2-codex' } });
+    prompt('Coordinate the release');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(posted(t)).toHaveLength(1));
+    expect(posted(t)[0]).toMatchObject({ handling: 'orchestrator', model_id: 'gpt-5.2-codex' });
     expect(posted(t)[0]).not.toHaveProperty('agent_program');
   });
 
@@ -1132,6 +1158,7 @@ describe('the task overview', () => {
     const t = await overview();
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     fireEvent.click(await screen.findByTestId('table.columns'));
+    fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: 'Handling' } });
     const item = screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === 'handling')!;
     expect(item).toHaveTextContent('Handling');
     fireEvent.click(within(item).getByTestId('table.columns.toggle'));
@@ -1181,7 +1208,8 @@ describe('the task overview', () => {
     expect(screen.queryByTestId('tasks.filter.handling')).toBeNull();
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     fireEvent.click(await screen.findByTestId('table.columns'));
-    expect(screen.getAllByTestId('table.columns.item').some((node) => node.dataset.column === 'handling')).toBe(false);
+    fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: 'Handling' } });
+    expect(screen.getByTestId('table.columns.picker.none')).toBeInTheDocument();
   });
 });
 

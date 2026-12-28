@@ -404,6 +404,17 @@ describe('a move that needs a resolution', () => {
     expect(t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes('resolution'))).toBe(true);
   });
 
+  it('shows ten of more resolutions and finds the others by a search', async () => {
+    await asked(() => ({ resolutions: Array.from({ length: 12 }, (_, n) => ({ resolution_id: `r${n + 1}` })) }));
+    expect(await screen.findAllByTestId('task.status.resolution.option')).toHaveLength(10);
+    fireEvent.change(screen.getByTestId('task.status.resolution.picker.search'), {
+      target: { value: 'Resolution 12' },
+    });
+    expect(screen.getAllByTestId('task.status.resolution.option').map((item) => item.getAttribute('value'))).toEqual([
+      'r12',
+    ]);
+  });
+
   it('closes on Cancel and on Escape, the focus back on the button', async () => {
     await asked(() => ({ resolutions: [{ resolution_id: 'r1' }] }));
     await screen.findAllByTestId('task.status.resolution.option');

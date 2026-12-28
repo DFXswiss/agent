@@ -139,7 +139,7 @@ describe('runtime and reachability', () => {
         0,
       ),
     );
-    const child = sessionSheet(screen.getAllByTestId('sessions.node')[1]!);
+    const child = sessionSheet(screen.getAllByTestId('sessions.node').find((item) => item.dataset.session === 'old')!);
     expect(within(child).queryByTestId('session.runtime')).toBeNull(); // no runtime from the hub (an older hub)
     expect(within(child).queryByTestId('session.device.reachable')).toBeNull();
   });
@@ -170,6 +170,7 @@ describe('runtime and reachability', () => {
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     expect(await screen.findByTestId('task.runtime')).toHaveTextContent(formatDuration(3723));
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
+    // the newest first: the child, then the main session
     const nodes = await screen.findAllByTestId('sessions.node');
     const facts = nodes.map((node) => {
       const sheet = sessionSheet(node);
@@ -181,8 +182,8 @@ describe('runtime and reachability', () => {
       return found;
     });
     expect(facts).toEqual([
-      [`Runtime ${formatDuration(3717)}`, 'review'],
       [`Runtime ${formatDuration(1800)}`, 'merge'],
+      [`Runtime ${formatDuration(3717)}`, 'review'],
     ]);
   });
 

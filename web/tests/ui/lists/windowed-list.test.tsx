@@ -125,6 +125,54 @@ describe('a newest-first list', () => {
     expect(screen.getByTestId('list.status')).toHaveTextContent('Showing entries 1–4 of 22');
   });
 
+  describe('with rows a person works in (kept)', () => {
+    const keep = (...ids: string[]) => {
+      const kept = new Set(ids);
+      return (item: Item) => kept.has(item.id);
+    };
+
+    it('renders those beside its window and no others, however long the list is', () => {
+      const items = newestFirst(5000);
+      const kept = keep('k4999', 'k10');
+      const view = mount({ items, kept });
+      expect(texts()).toEqual(['t4999', 't4998', 't4997', 't4996', 't10']);
+      expect(rows()[4]).toHaveAttribute('aria-posinset', '4990');
+      readOn('list');
+      readOn('list');
+      const window = ['t4997', 't4996', 't4995', 't4994', 't4993', 't4992'];
+      expect(texts()).toEqual(['t4999', ...window, 't10']);
+      // on through the list and back: never more than the window's six and the two
+      for (let step = 0; step < 20; step += 1) {
+        readOn('list');
+        expect(texts()).toHaveLength(8);
+      }
+      for (let step = 0; step < 20; step += 1) readBack('list');
+      expect(texts()).toEqual(['t4999', ...window, 't10']);
+      // a new order takes neither of them away
+      view.update({ items: [...items].reverse(), kept });
+      expect(texts()).toHaveLength(8);
+      expect(texts()).toEqual(expect.arrayContaining(['t4999', 't10']));
+      view.update({ items, kept });
+      expect(texts()).toHaveLength(8);
+      view.update({ items });
+      expect(texts()).toHaveLength(6);
+      expect(texts()).not.toContain('t10');
+      expect(screen.getByTestId('list')).toHaveAttribute('data-mode', 'anchored');
+    });
+
+    it('leaves the window where it is when the kept row with the focus gets another place', () => {
+      const items = newestFirst(5000);
+      const kept = keep('k4998');
+      const view = mount({ items, kept });
+      act(() => rows()[1]!.focus());
+      const moved = [...items.filter((item) => item.id !== 'k4998'), items[1]!];
+      view.update({ items: moved, kept });
+      expect(texts()).toEqual(['t4999', 't4997', 't4996', 't4995', 't4998']);
+      expect(document.activeElement).toBe(rows()[4]);
+      expect(screen.getByTestId('list')).toHaveAttribute('data-mode', 'follow');
+    });
+  });
+
   it('offers "Jump to the newest" at the newest end only, and returns to the default size', () => {
     mount({ items: newestFirst(20), as: 'ol', rowHeight: 'lg', rowClassName: 'extra', size: undefined as never });
     expect(screen.getByTestId('list').tagName).toBe('OL');
@@ -1191,6 +1239,29 @@ describe('focus when the focused row leaves the list (review KOR-35)', () => {
     spy.mockRestore();
     expect(document.activeElement).toBe(document.body); // not moved to the next row
     outside.remove();
+  });
+});
+
+describe('a window that stands without a row (`frame`)', () => {
+  const renderWindow = (shown: readonly Item[]) => <input data-testid="head" data-rows={shown.length} />;
+
+  it('keeps what the window draws when the last row goes, with its focus and its state', () => {
+    const view = mount({ items: newestFirst(2), renderWindow, frame: true, empty: <p data-testid="none" /> });
+    const head = screen.getByTestId<HTMLInputElement>('head');
+    fireEvent.change(head, { target: { value: 'typed' } });
+    act(() => head.focus());
+    view.update({ items: [], renderWindow, frame: true, empty: <p data-testid="none" /> });
+    expect(screen.getByTestId('head')).toBe(head);
+    expect(head).toHaveValue('typed');
+    expect(head).toHaveFocus();
+    expect(head).toHaveAttribute('data-rows', '0');
+    expect(screen.queryByTestId('none')).toBeNull();
+  });
+
+  it('gives way to the empty text without it', () => {
+    mount({ items: [], renderWindow, empty: <p data-testid="none" /> });
+    expect(screen.getByTestId('none')).toBeInTheDocument();
+    expect(screen.queryByTestId('head')).toBeNull();
   });
 });
 

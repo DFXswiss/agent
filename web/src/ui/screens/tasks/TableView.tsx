@@ -5,7 +5,8 @@
 //
 // - Sort by every column, ascending or descending (a click on the header: ascending, descending, none). Activity,
 //   creation and urgency descending are the hub's orders (the parent puts them into the list key, `hubOrder`); every
-//   other order sorts the loaded rows, with "Load all" (the bounded scan of ADR-086, with the count of loaded tasks).
+//   other order sorts the loaded rows, so the table then reads the further pages by itself, one at a time, and says how
+//   many tasks it has read. While grouped it does the same, because the groups count every row.
 // - Filter per column: status, urgency, person and topic go to the hub (the dashboard's ticket filters); GitHub
 //   organisation and repository are the dashboard's GitHub filters (one control each, the dashboard hides its own while
 //   the column is shown); the title's header is the dashboard's search (the search field above is hidden while the
@@ -54,7 +55,7 @@ import { HANDLING_COLUMN, taskHandlingOn } from '../../../core/tasks/handling';
 import { STATE_COLUMN, WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
 import { WorkStateLabel } from './WorkStateLabel';
 import type { Label } from '../../../core/tasks/labels';
-import { PAGE_SIZE, titles } from '../../../core/tasks/list';
+import { loadTasks, PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
   clientFiltered,
   loadOverview,
@@ -124,15 +125,23 @@ import { useDirectories } from './hooks';
 import { useRangeMode } from './useRangeMode';
 import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
-import type { RowProps } from '../../lists/WindowedList';
-import { scanPages, useSearchScan } from './scan';
+import { type RowProps, WindowedList, type WindowRenderContext } from '../../lists/WindowedList';
+import { useSearchScan } from './scan';
 import { SortArrow } from '../../calm/ResponsiveTable';
 import { TimeLabel } from '../../calm/TimeLabel';
-import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
+import {
+  arranged,
+  entryKey,
+  groupEntries,
+  type GroupEntry,
+  type GroupProps,
+  GroupHeader,
+  shownGroups,
+  UnresolvedOpeners,
+} from './Grouping';
 import { HandlingSelect } from './HandlingFilter';
 import { useOpenerPulls } from './usePeopleCounts';
 import { PERSON } from '../../../core/tasks/people';
-import { RowWindowNav, useRowWindow } from './RowWindow';
 import { ScanStatus } from './TaskTable';
 import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from './tickets';
 import { type TicketFilterValues } from './TicketFilters';
@@ -140,7 +149,7 @@ import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
-/** Rows rendered at a time; "Show more" renders the next ones (no loaded row is ever cut off). */
+/** The most rows rendered at a time; the window moves while the reader scrolls (no loaded row is ever cut off). */
 export const TABLE_ROWS = 200;
 /** Pixels "Narrower" and "Wider" change a column by. */
 export const WIDTH_STEP = 40;
@@ -227,6 +236,7 @@ function selectUnknown(rows: readonly TaskRow[]): (state: StoreState) => Readonl
 const NO_KEYS: ReadonlyMap<string, readonly string[]> = new Map();
 /** The groups of no grouping. */
 const noGroupKeys = () => NO_KEYS;
+const NO_COLLAPSED: readonly string[] = [];
 
 /** The browser filter of a label filter (tasks with every one of the labels; none without labels). */
 export const labelFilters = (labels: readonly string[]): ColumnFilter[] =>
@@ -331,7 +341,92 @@ export function retitle(
   return title.trim() === '' ? others : { ...others, [column]: title };
 }
 
-/** Show, hide, move, size and rename the columns. */
+/** One column of the `ColumnChooser` (a row of its `Picker`). */
+interface ColumnChoice {
+  readonly column: string;
+  readonly config: TableConfig;
+  readonly names: Names;
+  readonly onConfig: (config: TableConfig) => void;
+}
+
+const choiceKey = (item: ColumnChoice) => item.column;
+/** Both names of a column: a rename never takes the row out of a search while the person types. */
+const choiceText = ({ column, names }: ColumnChoice) => `${names.column(column)} ${names.base(column)}`;
+/** The name of a column the table shows, for the line of the chosen ones. */
+const choiceShown = ({ column, config, names }: ColumnChoice): string | null =>
+  config.columns.includes(column) ? names.column(column) : null;
+
+function ColumnChoiceRow({ item: { column, config, names, onConfig } }: RowProps<ColumnChoice>) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid="table.columns.item" data-column={column}>
+      <label className="flex min-h-11 min-w-40 flex-1 items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="h-5 w-5"
+          checked={config.columns.includes(column)}
+          onChange={() => onConfig({ ...config, columns: toggleColumn(config.columns, column) })}
+          data-testid="table.columns.toggle"
+        />
+        {names.column(column)}
+      </label>
+      {config.columns.includes(column) && (
+        <>
+          <button
+            type="button"
+            className={SMALL}
+            aria-label={t('ticketing.table.move-left', { name: names.column(column) })}
+            onClick={() => onConfig({ ...config, columns: moveColumn(config.columns, column, -1) })}
+            data-testid="table.columns.left"
+          >
+            {t('ticketing.table.left')}
+          </button>
+          <button
+            type="button"
+            className={SMALL}
+            aria-label={t('ticketing.table.move-right', { name: names.column(column) })}
+            onClick={() => onConfig({ ...config, columns: moveColumn(config.columns, column, 1) })}
+            data-testid="table.columns.right"
+          >
+            {t('ticketing.table.right')}
+          </button>
+          <input
+            className={`${INPUT} max-w-40`}
+            value={config.titles[column] ?? ''}
+            placeholder={names.base(column)}
+            aria-label={t('ticketing.table.rename', { name: names.base(column) })}
+            // cut by code points as the contract counts them (`maxLength` would count UTF-16 units)
+            onChange={(event) =>
+              onConfig({
+                ...config,
+                titles: retitle(config.titles, column, cutCodePoints(event.target.value, COLUMN_TITLE_MAX)),
+              })
+            }
+            data-testid="table.columns.title"
+          />
+          {(['narrower', 'wider'] as const).map((change) => (
+            <button
+              key={change}
+              type="button"
+              className={SMALL}
+              aria-label={t(`ticketing.table.${change}-named`, { name: names.column(column) })}
+              onClick={() => {
+                const now = config.widths[column] ?? WIDTH_DEFAULT;
+                const next = clampWidth(now + (change === 'wider' ? WIDTH_STEP : -WIDTH_STEP));
+                onConfig({ ...config, widths: { ...config.widths, [column]: next } });
+              }}
+              data-testid={`table.columns.${change}`}
+            >
+              {t(`ticketing.table.${change}`)}
+            </button>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Show, hide, move, size and rename the columns: a `Picker` of at most ten at a time, a search narrows them. */
 function ColumnChooser({
   available,
   config,
@@ -357,82 +452,17 @@ function ColumnChooser({
         {t('ticketing.table.columns')}
       </button>
       {open && (
-        <ul className="flex flex-col gap-1 rounded border border-gray-200 p-2" data-testid="table.columns.list">
-          {available.map((column) => {
-            const shown = config.columns.includes(column);
-            return (
-              <li
-                key={column}
-                className="flex flex-wrap items-center gap-2"
-                data-testid="table.columns.item"
-                data-column={column}
-              >
-                <label className="flex min-h-11 min-w-40 flex-1 items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    className="h-5 w-5"
-                    checked={shown}
-                    onChange={() => onConfig({ ...config, columns: toggleColumn(config.columns, column) })}
-                    data-testid="table.columns.toggle"
-                  />
-                  {names.column(column)}
-                </label>
-                {shown && (
-                  <>
-                    <button
-                      type="button"
-                      className={SMALL}
-                      aria-label={t('ticketing.table.move-left', { name: names.column(column) })}
-                      onClick={() => onConfig({ ...config, columns: moveColumn(config.columns, column, -1) })}
-                      data-testid="table.columns.left"
-                    >
-                      {t('ticketing.table.left')}
-                    </button>
-                    <button
-                      type="button"
-                      className={SMALL}
-                      aria-label={t('ticketing.table.move-right', { name: names.column(column) })}
-                      onClick={() => onConfig({ ...config, columns: moveColumn(config.columns, column, 1) })}
-                      data-testid="table.columns.right"
-                    >
-                      {t('ticketing.table.right')}
-                    </button>
-                    <input
-                      className={`${INPUT} max-w-40`}
-                      value={config.titles[column] ?? ''}
-                      placeholder={names.base(column)}
-                      aria-label={t('ticketing.table.rename', { name: names.base(column) })}
-                      // cut by code points as the contract counts them (`maxLength` would count UTF-16 units)
-                      onChange={(event) =>
-                        onConfig({
-                          ...config,
-                          titles: retitle(config.titles, column, cutCodePoints(event.target.value, COLUMN_TITLE_MAX)),
-                        })
-                      }
-                      data-testid="table.columns.title"
-                    />
-                    {(['narrower', 'wider'] as const).map((change) => (
-                      <button
-                        key={change}
-                        type="button"
-                        className={SMALL}
-                        aria-label={t(`ticketing.table.${change}-named`, { name: names.column(column) })}
-                        onClick={() => {
-                          const now = config.widths[column] ?? WIDTH_DEFAULT;
-                          const next = clampWidth(now + (change === 'wider' ? WIDTH_STEP : -WIDTH_STEP));
-                          onConfig({ ...config, widths: { ...config.widths, [column]: next } });
-                        }}
-                        data-testid={`table.columns.${change}`}
-                      >
-                        {t(`ticketing.table.${change}`)}
-                      </button>
-                    ))}
-                  </>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <div className="flex flex-col gap-1 rounded border border-gray-200 p-2" data-testid="table.columns.list">
+          <Picker
+            items={available.map((column): ColumnChoice => ({ column, config, names, onConfig }))}
+            getKey={choiceKey}
+            text={choiceText}
+            Row={ColumnChoiceRow}
+            testId="table.columns.picker"
+            label={t('ticketing.table.columns')}
+            chosen={choiceShown}
+          />
+        </div>
       )}
     </div>
   );
@@ -1050,8 +1080,8 @@ export function TableView(props: TableViewProps) {
   );
   const filtersKey = JSON.stringify(filters);
   const wgsKey = JSON.stringify(wgs);
-  // the same array while the workgroups are the same: a filter change reloads no workgroup (and keeps the pages "Load
-  // all" read)
+  // the same array while the workgroups are the same: a filter change reloads no workgroup (and keeps the pages
+  // read so far)
   const listWgs = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
   const query = useMemo(
     () => ({
@@ -1100,15 +1130,6 @@ export function TableView(props: TableViewProps) {
   }, [app, view.merged]);
   const filtering = clientFiltered(query);
   const scan = useSearchScan(app.tasks, query, view, filtering);
-  const [loadingAll, setLoadingAll] = useState(false);
-  // "Load all" stops when the table leaves the page: no further page, no state of an unmounted view
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
   const defs = useMemo(
     () => new Map(fields.map((field): [string, FieldDef] => [fieldColumn(field.id), field])),
     [fields],
@@ -1178,7 +1199,7 @@ export function TableView(props: TableViewProps) {
     [columns, names, cells, view.rows, inTopic],
   );
   // every loaded row that passes "Only not unique" (the tool's set, the same as the list's) – none is ever cut; the
-  // page renders a window of `TABLE_ROWS` of them at a time (`useRowWindow`)
+  // page renders a window of at most `TABLE_ROWS` of them at a time
   const filtered = useMemo(
     () => (notUnique ? sorted.filter((row) => doubled.has(row.task_id)) : sorted),
     [sorted, notUnique, doubled],
@@ -1203,11 +1224,22 @@ export function TableView(props: TableViewProps) {
   const unresolved = group === null ? [] : ungrouped(filtered, keyOf);
   // the entries in the order shown – one per group and task (a task with two labels is two entries), collapsed groups
   // have none – and the window of them rendered
-  const entries = (
-    groups === null ? [{ key: '', rows: filtered }] : groups.filter((item) => !group!.collapsed.includes(item.key))
-  ).flatMap((item) => item.rows.map((row) => `${item.key}|${row.task_id}`));
-  const at = useRowWindow(entries.length, TABLE_ROWS);
-  const rendered = new Set(entries.slice(at.first, at.end));
+  const entries = groupEntries(
+    groups ?? [{ key: '', rows: filtered }],
+    group?.collapsed ?? NO_COLLAPSED,
+    (row) => row.task_id,
+  );
+  /** The group whose header has the focus: no move of the window takes it away. */
+  const [held, setHeld] = useState<string | null>(null);
+  // the browser's sort, and the groups (they count every row, ADR-455 section 5a), want every page: the table reads
+  // them by itself, one at a time, until the last one or a failure (06-web.md section 12.4)
+  const clientSort = sort !== null && hubOrder(sort) === null;
+  const reading = view.busy || scan.loading;
+  const wanted =
+    (clientSort || group !== null) && view.status === 'ready' && view.code === null && !reading ? view.binding : null;
+  useEffect(() => {
+    if (wanted !== null) void loadTasks(app.tasks, wanted, query.state, true);
+  }, [app, wanted, query.state]);
   // the workgroups the dashboard offers, named as its select names them (the choices of the workgroup column's filter)
   const workgroupChoices = props.workgroupOptions;
   // the columns offered: the built-ins, the topic's fields that are not archived, and every column the table has – a
@@ -1244,16 +1276,8 @@ export function TableView(props: TableViewProps) {
           : null;
     onConfig({ ...config, sort: next });
   };
-  const loadAll = async () => {
-    setLoadingAll(true);
-    try {
-      await scanPages(app.tasks, query, Number.MAX_SAFE_INTEGER, () => !mounted.current);
-    } finally {
-      if (mounted.current) setLoadingAll(false);
-    }
-  };
   /** One row of the table: its cells, each with its editor where the user may write the task. */
-  const renderRow = (row: TaskRow) => {
+  const renderRow = ({ group: of, row }: GroupEntry<TaskRow>) => {
     const values = cells.get(row.task_id)!;
     const writer = canWrite(row);
     return (
@@ -1262,6 +1286,7 @@ export function TableView(props: TableViewProps) {
         // the design's row: a 1 px line between rows, the quiet hover tint of the list's rows
         className="border-b border-gray-200 align-top last:border-b-0 hover:bg-gray-50"
         data-testid="table.row"
+        data-key={`${of}|${row.task_id}`}
         data-task={row.task_id}
       >
         {columns.map((column, index) => {
@@ -1353,10 +1378,129 @@ export function TableView(props: TableViewProps) {
       </tr>
     );
   };
-  const clientSort = sort !== null && hubOrder(sort) === null;
   const total = columns.reduce((sum, column) => sum + width(column), 0);
+  // positioned: visually hidden labels of an editor (`sr-only`, absolute) stay inside the scrolling frame
+  // the design's card around the table (radius 12, a 1 px line, the surface), as the list's card table
+  const renderTable = (shown: readonly GroupEntry<TaskRow>[], { positions }: WindowRenderContext) => (
+    <div
+      className="relative w-full overflow-x-auto rounded-lg border border-gray-200 bg-white"
+      data-testid="table.frame"
+    >
+      <table className="table-fixed border-collapse text-sm" style={{ width: total }} data-testid="table.grid">
+        <colgroup>
+          {columns.map((column) => (
+            <col key={column} style={{ width: width(column) }} />
+          ))}
+        </colgroup>
+        {/* the design's table head: on the card's surface, no tinted row, a 1 px line below, the small secondary text */}
+        <thead className="bg-white">
+          <tr>
+            {columns.map((column) => {
+              const direction = sort?.column === column ? sort.direction : null;
+              return (
+                <th
+                  key={column}
+                  scope="col"
+                  className="relative border-b border-gray-200 px-2 text-left text-xs font-medium text-gray-600"
+                  aria-sort={direction === null ? 'none' : direction === 'asc' ? 'ascending' : 'descending'}
+                  data-testid="table.header"
+                  data-column={column}
+                >
+                  <button
+                    type="button"
+                    // the head of the design's tables (`ResponsiveTable`): the sorted column in the darker text, the
+                    // shared arrow beside its name
+                    className={`flex min-h-11 w-full items-center gap-1 truncate rounded text-left hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700${
+                      direction === null ? '' : ' text-gray-900'
+                    }`}
+                    onClick={() => cycleSort(column)}
+                    data-testid="table.sort"
+                  >
+                    <span className="truncate">{names.column(column)}</span>
+                    <SortArrow direction={direction} />
+                  </button>
+                  <Resizer
+                    width={width(column)}
+                    onWidth={(next) => onConfig({ ...config, widths: { ...config.widths, [column]: next } })}
+                  />
+                </th>
+              );
+            })}
+          </tr>
+          <tr>
+            {columns.map((column) => (
+              <td key={column} className="border-b border-gray-200 px-1 py-1 align-top">
+                <ColumnFilterInput
+                  column={column}
+                  config={config}
+                  onConfig={onConfig}
+                  tickets={props.tickets}
+                  onTickets={props.onTickets}
+                  names={names}
+                  people={people}
+                  topics={[...topicsBy.values()].flat()}
+                  labels={[...props.labels.values()].flat()}
+                  labelFilter={props.labelFilter}
+                  onLabelFilter={props.onLabelFilter}
+                  workgroups={workgroupChoices}
+                  search={search}
+                  onSearch={props.onSearch}
+                  workgroupValues={props.workgroupFilter}
+                  onWorkgroups={props.onWorkgroupFilter}
+                />
+                {duplicates.has(column) && (
+                  <label className="flex min-h-11 items-center gap-1 text-xs">
+                    <input
+                      type="checkbox"
+                      className="h-5 w-5"
+                      checked={notUnique}
+                      onChange={(event) => onConfig({ ...config, notUnique: event.target.checked })}
+                      data-testid="table.filter.duplicates"
+                    />
+                    {t('ticketing.table.duplicates')}
+                  </label>
+                )}
+              </td>
+            ))}
+          </tr>
+        </thead>
+        {groups === null ? (
+          <tbody>{shown.map(renderRow)}</tbody>
+        ) : (
+          shownGroups(groups, shown, {
+            atStart: positions.includes(1),
+            atEnd: positions.includes(entries.length),
+            held,
+          }).map(({ key, rows: members }) => (
+            <tbody key={key} data-testid="table.group" data-group={key}>
+              <tr className="border-b border-gray-200 bg-gray-50">
+                <th
+                  scope="colgroup"
+                  colSpan={columns.length}
+                  className="px-1 text-left"
+                  onFocus={() => setHeld(key)}
+                  onBlur={() => setHeld(null)}
+                >
+                  <GroupHeader
+                    group={key}
+                    name={group!.name(key)}
+                    count={members.length}
+                    collapsed={group!.collapsed.includes(key)}
+                    onToggle={() => group!.onToggle(key)}
+                    person={group!.people?.counts.get(key) ?? null}
+                    shown={openRows(members)}
+                  />
+                </th>
+              </tr>
+              {shown.filter((entry) => entry.group === key).map(renderRow)}
+            </tbody>
+          ))
+        )}
+      </table>
+    </div>
+  );
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid="table" aria-busy={view.busy || scan.loading}>
+    <div className="flex min-w-0 flex-col gap-2" data-testid="table" aria-busy={reading}>
       <ColumnChooser available={available} config={config} names={names} onConfig={onConfig} />
       <QueryLocked count={view.locked ?? 0} />
       {(notUnique || editingUnique) && scannedAll === false && (
@@ -1382,156 +1526,40 @@ export function TableView(props: TableViewProps) {
         </p>
       )}
       <UnresolvedOpeners rows={unresolved} />
-      {/* positioned: visually hidden labels of an editor (`sr-only`, absolute) stay inside the scrolling frame */}
-      {/* the design's card around the table (radius 12, a 1 px line, the surface), as the list's card table */}
-      <div
-        className="relative w-full overflow-x-auto rounded-lg border border-gray-200 bg-white"
-        data-testid="table.frame"
-      >
-        <table className="table-fixed border-collapse text-sm" style={{ width: total }} data-testid="table.grid">
-          <colgroup>
-            {columns.map((column) => (
-              <col key={column} style={{ width: width(column) }} />
-            ))}
-          </colgroup>
-          {/* the design's table head: on the card's surface, no tinted row, a 1 px line below, the small secondary text */}
-          <thead className="bg-white">
-            <tr>
-              {columns.map((column) => {
-                const direction = sort?.column === column ? sort.direction : null;
-                return (
-                  <th
-                    key={column}
-                    scope="col"
-                    className="relative border-b border-gray-200 px-2 text-left text-xs font-medium text-gray-600"
-                    aria-sort={direction === null ? 'none' : direction === 'asc' ? 'ascending' : 'descending'}
-                    data-testid="table.header"
-                    data-column={column}
-                  >
-                    <button
-                      type="button"
-                      // the head of the design's tables (`ResponsiveTable`): the sorted column in the darker text, the
-                      // shared arrow beside its name
-                      className={`flex min-h-11 w-full items-center gap-1 truncate rounded text-left hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700${
-                        direction === null ? '' : ' text-gray-900'
-                      }`}
-                      onClick={() => cycleSort(column)}
-                      data-testid="table.sort"
-                    >
-                      <span className="truncate">{names.column(column)}</span>
-                      <SortArrow direction={direction} />
-                    </button>
-                    <Resizer
-                      width={width(column)}
-                      onWidth={(next) => onConfig({ ...config, widths: { ...config.widths, [column]: next } })}
-                    />
-                  </th>
-                );
-              })}
-            </tr>
-            <tr>
-              {columns.map((column) => (
-                <td key={column} className="border-b border-gray-200 px-1 py-1 align-top">
-                  <ColumnFilterInput
-                    column={column}
-                    config={config}
-                    onConfig={onConfig}
-                    tickets={props.tickets}
-                    onTickets={props.onTickets}
-                    names={names}
-                    people={people}
-                    topics={[...topicsBy.values()].flat()}
-                    labels={[...props.labels.values()].flat()}
-                    labelFilter={props.labelFilter}
-                    onLabelFilter={props.onLabelFilter}
-                    workgroups={workgroupChoices}
-                    search={search}
-                    onSearch={props.onSearch}
-                    workgroupValues={props.workgroupFilter}
-                    onWorkgroups={props.onWorkgroupFilter}
-                  />
-                  {duplicates.has(column) && (
-                    <label className="flex min-h-11 items-center gap-1 text-xs">
-                      <input
-                        type="checkbox"
-                        className="h-5 w-5"
-                        checked={notUnique}
-                        onChange={(event) => onConfig({ ...config, notUnique: event.target.checked })}
-                        data-testid="table.filter.duplicates"
-                      />
-                      {t('ticketing.table.duplicates')}
-                    </label>
-                  )}
-                </td>
-              ))}
-            </tr>
-          </thead>
-          {groups === null ? (
-            <tbody>{filtered.filter((row) => rendered.has(`|${row.task_id}`)).map((row) => renderRow(row))}</tbody>
-          ) : (
-            groups.map(({ key, rows: members }) => {
-              const collapsed = group!.collapsed.includes(key);
-              return (
-                <tbody key={key} data-testid="table.group" data-group={key}>
-                  <tr className="border-b border-gray-200 bg-gray-50">
-                    <th scope="colgroup" colSpan={columns.length} className="px-1 text-left">
-                      <GroupHeader
-                        group={key}
-                        name={group!.name(key)}
-                        count={members.length}
-                        collapsed={collapsed}
-                        onToggle={() => group!.onToggle(key)}
-                        person={group!.people?.counts.get(key) ?? null}
-                        shown={openRows(members)}
-                      />
-                    </th>
-                  </tr>
-                  {!collapsed &&
-                    members.filter((row) => rendered.has(`${key}|${row.task_id}`)).map((row) => renderRow(row))}
-                </tbody>
-              );
-            })
-          )}
-        </table>
-      </div>
+      {/* above the rows: nothing stands below a table that reads on by itself */}
       {/* also when "Only not unique" leaves no row: the empty text offers the reset, as in the list */}
       {view.status === 'ready' && view.code === null && filtered.length === 0 && !scan.loading && (
         <div data-testid="table.empty">{props.empty}</div>
       )}
-      <RowWindowNav at={at} size={TABLE_ROWS} testId="table" />
-      <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700">
-        {/* the loaded count once: while a browser filter searches, the search status below names it */}
-        {!filtering && (
-          <span data-testid="table.count">
-            {t('ticketing.table.count', { loaded: formatNumber(view.merged.length, locale) })}
-          </span>
-        )}
-        {!filtering && view.binding !== null && (
-          <button
-            type="button"
-            className={BUTTON}
-            disabled={view.busy}
-            onClick={() => void loadOverviewMore(app.tasks, query)}
-            data-testid="table.more"
-          >
-            {t('ticketing.table.more', { count: PAGE_SIZE })}
-          </button>
-        )}
-        {/* the browser's sort, and the groups (their counts are over the loaded rows, ADR-455 section 5a), want every
-            page: also in a hub order while grouped */}
-        {(clientSort || groups !== null) && view.binding !== null && (
-          <button
-            type="button"
-            className={BUTTON}
-            disabled={loadingAll}
-            onClick={() => void loadAll()}
-            data-testid="table.load-all"
-          >
-            {t(clientSort ? 'ticketing.table.load-all' : 'ticketing.table.load-all-groups')}
-          </button>
-        )}
-      </div>
+      {/* the loaded count once: while a browser filter searches, the search status names it */}
+      {!filtering && (
+        <p className="text-sm text-gray-700" data-testid="table.count">
+          {t('ticketing.table.count', { loaded: formatNumber(view.merged.length, locale) })}
+        </p>
+      )}
       {filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
+      <WindowedList
+        listId="tasks.overview"
+        items={entries}
+        loaded={view.merged.length}
+        getKey={entryKey}
+        Row={NoRow}
+        newest="start"
+        page={PAGE_SIZE}
+        maxRows={TABLE_ROWS}
+        testId="table.rows"
+        // the head holds the filters: it stands also when they leave no row
+        frame
+        // while every group is collapsed there is no row to read on for
+        hasMore={view.binding !== null && (entries.length > 0 || groups === null || groups.length === 0)}
+        loading={reading}
+        failed={view.code !== null}
+        onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+        renderWindow={renderTable}
+      />
     </div>
   );
 }
+
+/** The shared window draws no row itself: the table does (`renderWindow`). */
+const NoRow = () => null;

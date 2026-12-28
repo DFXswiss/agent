@@ -19,14 +19,20 @@ import pytest
 
 from agent_hub.agents import combinations, review2_fallback, review_child
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM_RECORDS, SUBAGENT_RETRY
+from agent_hub.device.features import (
+    CAPACITY_MOVE,
+    MODEL_ACCESS_ORDER,
+    PROGRAM_PERSONAL,
+    PROGRAM_RECORDS,
+    SUBAGENT_RETRY,
+)
 from agent_hub.models import access, limits
 from agent_hub.scheduler import load, settings
 from agent_hub.sessions import child_retry
 from agent_hub.subscriptions import shared, summary, verdict
 from agent_hub.usage import binding
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _current, _decide, _log, _refused
+from tests.platform.hub.models.test_access import T0, _current, _decide, _log, _refused, _settings, org_credential
 from tests.platform.hub.models.test_admin_private_access import (
     LIMIT,
     ON,
@@ -73,14 +79,8 @@ def bound(keys: Keys) -> Iterator[None]:
 
 
 def _further(keys: Keys, org: str | None = None) -> str:
-    """A further subscription of the second program of the organization (`is_primary` false)."""
-    record = new_id()
-    keys.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, 'org', %s, false)",
-        record, org or _desk(keys).org, KIND, b"ct", bytes(64), T0, T0,
-    )  # fmt: skip
-    return record
+    """A further subscription of the second program of the organization (`is_primary` false), signed by an admin."""
+    return org_credential(keys, org or _desk(keys).org, KIND)
 
 
 def _announce(keys: Keys, *devices: Any) -> None:
@@ -246,6 +246,53 @@ def test_a_record_that_needs_a_login_is_passed_over_for_the_other(
     assert _reasons(keys) == []
 
 
+@pytest.mark.parametrize("forged", [False, True], ids=["writer-no-admin", "forged"])
+def test_a_primary_record_the_verdict_refuses_is_passed_over_for_the_further_one(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, forged: bool
+) -> None:
+    """The reviewer's request asks the verdict of the walk (`review_child._verified`). A primary record whose writer is
+    no active admin of the organization - it left, or never was one -, or whose signature a stranger made, serves no
+    session: alone it falls back with `credential`, as if the organization held none. Beside a valid further one the
+    reviewer runs on that one and needs the device feature, with and without a clock."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    scene, org = keys.bill.scene, _desk(keys).org
+    org_credential(keys, org, KIND, primary=True, author=scene.admin if forged else scene.reader, forged=forged)
+    _holds_key(keys)
+    _announce(keys, keys.issuer)
+
+    def decided(now: datetime | None) -> Any:
+        with keys.hub.pool.connection() as connection:
+            return review_child.decide(
+                connection,
+                task_id=UUID(str(task)),
+                owner=UUID(scene.writer.id),
+                held=None,
+                profile=review_child.PROFILE,
+                model=ASTRA,
+                features=keys.hub.config.features,
+                org=UUID(org),
+                now=now,
+            )
+
+    now = keys.hub.clock()
+    for at in (now, None):
+        refused = decided(at)
+        assert isinstance(refused, review2_fallback.Fallback)
+        assert refused.reason == review2_fallback.CREDENTIAL
+    assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
+    assert _reasons(keys) == [review2_fallback.CREDENTIAL]
+    further = _further(keys)
+    for at in (now, None):
+        found = decided(at)
+        assert isinstance(found, combinations.Combination)
+        assert found.needs == PROGRAM_RECORDS
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "shared", further)
+    assert _reasons(keys) == [review2_fallback.CREDENTIAL]
+
+
 def test_every_record_needing_a_login_falls_back_with_credential(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """No subscription is there to wait for, so the reason is the one of a missing record; as soon as one of them is
     only used up, it is `quota`."""
@@ -332,7 +379,7 @@ def test_a_session_on_a_device_without_the_feature_waits_for_the_primary_record(
     _mark(keys, primary)
     _again(keys, session)
     _waits(keys, session, primary)  # never the further one, which is free
-    assert _log(keys, session)[-1][8] == []
+    assert [(item["key"], item["reason"]) for item in _log(keys, session)[-1][8]] == [(primary, access.USED_UP)]
 
 
 @pytest.mark.parametrize("opens", [True, False])
@@ -548,7 +595,7 @@ def test_records_without_a_reading_share_the_sessions(keys: Keys) -> None:
     assert _order(keys, session)[:3] == ("subscription", "shared", further)
 
 
-def test_a_deferred_record_is_passed_over_and_serves_when_nothing_else_is_free(keys: Keys) -> None:
+def test_a_deferred_record_is_passed_over_and_waited_for_when_nothing_else_is_free(keys: Keys) -> None:
     _session, primary, further = _sessions(keys)
     _reading(keys, primary, 5)
     _reading(keys, further, 80)
@@ -557,11 +604,11 @@ def test_a_deferred_record_is_passed_over_and_serves_when_nothing_else_is_free(k
     assert _order(keys, session)[:3] == ("subscription", "shared", further)
     logged = {item["key"]: item["reason"] for item in _log(keys, session)[-1][8]}
     assert logged == {primary: access.DEFERRED, further: None}
-    # an organization's only record serves while it is deferred: several do too, the one with the most left first
-    _mark(keys, further, limits.DEFERRED)
+    # a deferral holds for every new placement, as for the first program's subscriptions: with all of them deferred a
+    # new session waits for the one whose deferral ends first
+    _mark(keys, further, limits.DEFERRED, until=timedelta(hours=2))
     _task, session = _desk(keys).started()
-    assert _order(keys, session)[:3] == ("subscription", "shared", primary)
-    assert _current(keys, session)[4] is None
+    _waits(keys, session, primary)
 
 
 def test_a_record_on_probation_takes_one_session_at_a_time(keys: Keys) -> None:
@@ -584,7 +631,8 @@ def test_a_record_on_probation_takes_one_session_at_a_time(keys: Keys) -> None:
 
 
 def test_a_session_refused_with_429_leaves_its_record_for_the_other(keys: Keys) -> None:
-    """The session alone leaves the record (`limits.rate_limited`); refused on both, it runs on, as on a single one."""
+    """The session alone leaves the record (`limits.rate_limited`); refused on both, it waits until the first of the two
+    marks ends, as a session of the first program does."""
     session, primary, further = _sessions(keys)
     now = _desk(keys).hub.clock()
     _refused(keys, session, primary, now - timedelta(seconds=30))
@@ -594,21 +642,34 @@ def test_a_session_refused_with_429_leaves_its_record_for_the_other(keys: Keys) 
     assert logged == {primary: access.RATE_LIMITED, further: None}
     _refused(keys, session, further, now - timedelta(seconds=20))
     _again(keys, session)
-    assert _current(keys, session)[4] is None
-    assert _order(keys, session)[1] == "shared"
+    assert _current(keys, session)[1:4] == ("subscription", "shared", primary)
+    assert _current(keys, session)[4] is not None
 
 
-def test_with_every_record_used_up_the_owners_own_login_serves_and_then_the_earliest_release(keys: Keys) -> None:
-    """Today's order stays: the organization's records first, then the owner's own login. Without one the session waits
-    for the record that is free first."""
+@pytest.mark.parametrize("crossing", [False, True])
+def test_with_every_record_used_up_the_session_waits_for_the_earliest_release_or_takes_the_own_login(
+    keys: Keys, crossing: bool
+) -> None:
+    """Without an own login of its owner the session waits for the record that is free first; with one it runs on that,
+    whether its owner lets it cross or not. With the own one used up as well it waits for the earliest release of the
+    subscriptions it may take: with the crossing the organization's, without it the own one alone."""
     session, primary, further = _sessions(keys)
+    _settings(keys, own_to_dfx=crossing)
     _mark(keys, primary, until=timedelta(hours=5))
     _mark(keys, further, until=timedelta(hours=2))
     _again(keys, session)
     _waits(keys, session, further)
-    _record(keys, keys.bill.scene.writer.id, KIND)
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, KIND)
     _again(keys, session)
     assert _order(keys, session)[:2] == ("subscription", "own")
+    _mark(keys, limits.own_key(writer, "openai"), until=timedelta(hours=3))
+    _again(keys, session)
+    if crossing:
+        _waits(keys, session, further)
+    else:
+        assert _current(keys, session)[1:4] == ("subscription", "own", None)
+        assert _current(keys, session)[4] is not None
 
 
 def test_the_log_tells_a_record_that_refuses_the_model_from_a_used_up_one(keys: Keys) -> None:
@@ -642,8 +703,10 @@ def test_no_record_serves_a_device_without_the_organizations_key(keys: Keys) -> 
     session, _primary, _further_id = _sessions(keys)
     _record(keys, keys.bill.scene.writer.id, KIND)
     keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND recipient_id = %s", keys.device.id)
+    _settings(keys, own_to_dfx=True)
     _again(keys, session)
     assert _order(keys, session)[:2] == ("subscription", "own")
+    assert {item["reason"] for item in _log(keys, session)[-1][8]} == {access.NOT_ELIGIBLE}
 
 
 # --- the views ---
@@ -653,10 +716,8 @@ def test_a_member_sees_every_record_of_the_organization(keys: Keys) -> None:
     primary, further = _org_record(keys), _further(keys)
     with keys.hub.pool.connection() as connection:
         found = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
-    assert [(str(item.id), item.opened) for item in found if item.kind == "openai_subscription"] == [
-        (primary, True),
-        (further, False),
-    ]
+    opened = {str(item.id): item.opened for item in found if item.kind == KIND}
+    assert opened == {primary: True, further: False}
 
 
 def test_a_list_shows_a_record_no_device_opens_as_not_usable(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -684,6 +745,63 @@ def test_a_list_shows_a_record_no_device_opens_as_not_usable(keys: Keys, monkeyp
     assert states() == (None, closed, None, "exhausted")
     _announce(keys, keys.device)
     assert states() == (None, {**closed, "usable": True}, None, "usable")
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_persons_released_login_is_listed_and_opened_by_a_device_that_checks_its_use(keys: Keys, named: bool) -> None:
+    """Owner order of 2026-12-27: a member's further login of the second program released for the organization is listed
+    to the others like one of the first program, and not usable until a device of the organization announced that it
+    opens such a record under its sealed use (`model.program_personal`); one released for another organization is
+    listed to nobody here."""
+    record, writer, reader = new_id(), keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    org = _desk(keys).org
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, 'user', %s, false)",
+        record, writer, KIND, b"ct", bytes(64), T0, T0,
+    )  # fmt: skip
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        record, writer, json.dumps([org if named else new_id()]), T0,
+    )  # fmt: skip
+
+    def listed(user: str) -> dict[str, tuple[str | None, bool]]:
+        with keys.hub.pool.connection() as connection:
+            found = shared.usable_by(connection, UUID(user), None)
+        return {str(item.id): (item.kind, item.opened) for item in found if item.kind == KIND}
+
+    expected = {record: (KIND, False)} if named else {}
+    assert (listed(reader), listed(writer)) == (expected, {})
+    _announce(keys, keys.device)  # keeping the organization's records by ID opens no person's
+    assert listed(reader) == expected
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, keys.device.id
+    )
+    assert listed(reader) == ({record: (KIND, True)} if named else {})
+
+
+def test_a_record_whose_use_was_taken_back_serves_nobody(keys: Keys) -> None:
+    """The release rule of the first program holds for the organization's logins of the second one: with the empty use a
+    record is measured only - listed to nobody and in no decision, the primary one too, whatever a device opens."""
+    session, primary, further = _sessions(keys)
+    org = _desk(keys).org
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", primary)
+    _again(keys, session)
+    assert _order(keys, session)[:3] == ("subscription", "shared", further)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", further)
+    _again(keys, session)
+    assert _current(keys, session)[3] not in (primary, further)
+    with keys.hub.pool.connection() as connection:
+        found = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
+        assert [item for item in found if item.kind == KIND] == []
+        assert shared.org_further(connection, org, KIND) == ()
+        assert access.org_record(connection, UUID(org), KIND) is None
+    assert not _program_offered(keys, org)
+
+
+def test_both_readers_of_the_use_ask_the_same_question() -> None:
+    """`review2_fallback` holds its own copy of the rule, since `shared` imports what reaches that package."""
+    assert review2_fallback.SERVES_OWNER == shared.SERVES_OWNER
 
 
 def test_a_task_with_a_further_record_alone_starts_the_preferred_model_only_once_a_device_opens_it(
@@ -797,16 +915,3 @@ def test_the_further_records_count_toward_the_volume_bound(keys: Keys) -> None:
         assert shared.admin_further(connection, private, [keys.org], KIND) == {}
         assert shared.admin_further(connection, private, [], KIND) == {}
         assert UUID(further) in shared.org_further(connection, keys.org, KIND)
-
-
-def test_the_steps_without_a_decision_place_nothing(keys: Keys) -> None:
-    """`org_program_steps` without a reader (a look): the records in their order, no lock and no log."""
-    session, primary, further = _sessions(keys)
-    hub = keys.hub
-    with hub.pool.connection() as connection:
-        facts = access.facts_of(connection, session, hub.clock(), hub.config.platform_root_key)
-        assert facts is not None
-        assert facts.takes_further
-        found = list(access.org_program_steps(connection, facts))
-    assert {step.key for step in found} == {primary, further}
-    assert all(step.state == access.FREE for step in found)

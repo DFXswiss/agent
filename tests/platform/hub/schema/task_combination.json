@@ -4,7 +4,8 @@
     ["agent_program", "text"],
     ["provider_family", "text"],
     ["access_kind", "text"],
-    ["created_at", "timestamp with time zone"]
+    ["created_at", "timestamp with time zone"],
+    ["by_hub", "boolean"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
@@ -12,7 +13,8 @@
   ],
   "notes": {
     "columns": [
-      "the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations)"
+      "the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations) and whether the hub",
+      "chose its program (migration 20261227164828_combination_chosen_by_hub)"
     ],
     "triggers": [
       "and the combination of a task that never changes, before every update (ADR-1027, migration",

@@ -188,14 +188,14 @@ function MessageRow({ item }: RowProps<Item>) {
   );
 }
 
-/** The route's organization and other person, the names, and the loaded conversation. */
-function useConversation(of?: { readonly org: string; readonly member: string }) {
+/** The route's organization and other person, the names, and the loaded conversation, `limit` messages a page. */
+function useConversation(of?: { readonly org: string; readonly member: string }, limit?: number) {
   const params = useParams() as { readonly org: string; readonly member: string };
   const { org, member } = of ?? params;
   const { t } = useI18n();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const thread = useThread(org, member, state !== null && userId !== null);
+  const thread = useThread(org, member, state !== null && userId !== null, limit);
   const name = personName(t, directory, member);
   const ownName = userId === null ? '' : personName(t, directory, userId);
   // the other person may receive messages while both are active user members (ADR-1050 section 2)
@@ -330,10 +330,10 @@ export function ConversationPane({
   readonly org: string;
   readonly member: string;
 }) {
-  const { org, member, me, name, ownName, writable, known, thread } = useConversation({
-    org: shownOrg,
-    member: shownMember,
-  });
+  const { org, member, me, name, ownName, writable, known, thread } = useConversation(
+    { org: shownOrg, member: shownMember },
+    MESSAGES_SHOWN,
+  );
   const { t, locale } = useI18n();
   const [replyTo, setReplyTo] = useState<DirectMessage | null>(null);
   const { load, reload } = thread;

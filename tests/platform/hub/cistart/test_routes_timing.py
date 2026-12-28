@@ -192,7 +192,7 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
     def taken() -> Any:
         hub.clock.advance(1)
         answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
-        assert ok(answer) == {"state": "taken"}
+        assert ok(answer) == {"state": "taken", "automatic": False}
 
     def superseded_end() -> Any:
         hub.clock.advance(1)

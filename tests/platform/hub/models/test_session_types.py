@@ -39,6 +39,7 @@ from tests.platform.hub.models.test_access import (
     _read,
     _session,
     _task,
+    org_credential,
 )
 from tests.platform.hub.models.test_pinned import (
     CLAUDE_KEY,
@@ -83,7 +84,8 @@ def _requested(named: dict[str, str]) -> pinning.Requested:
 def test_a_window_of_the_agent_tool_runs_on_either_program(keys: Keys, named: dict[str, str]) -> None:
     """A window (`start`, E-56, ADR-544) takes the program its request names and a workgroup default of it; the third
     program has no terminal - naming it is `409 combination_unavailable` with the reason `terminal_window`, an unknown
-    program `400` at `/agent_program` -, and a default of the third program gives it the first program."""
+    program `400` at `/agent_program` -, and a default of the third program gives it the creator's
+    current access: without any, the first program."""
     opened = _window(keys, **named)
     assert opened.status_code == 200, opened.text
     assert _program(opened.json()["task"]["combination"]) == named
@@ -237,13 +239,15 @@ EITHER = pytest.mark.parametrize("second", [False, True], ids=["first", "second"
 USED_UP = window("five_hour", 100, format_time(LATER))
 
 
-def _subscription(keys: Keys, second: bool, used: float | None = None, resets: datetime = LATER) -> str:
+def _subscription(
+    keys: Keys, second: bool, used: float | None = None, resets: datetime = LATER, *, forged: bool = False
+) -> str:
     """A subscription of either program that serves the scene's organization on its device, its five-hour window `used`
-    percent full until `resets` (None: never read)."""
+    percent full until `resets` (None: never read); `forged`: signed with a stranger's key."""
     windows = [window("five_hour", used or 0, format_time(resets)), window("seven_day", 0, format_time(LATER))]
     if not second:
-        return _further(keys, keys.bill.scene.writer.id, windows=None if used is None else windows)
-    record = _org_record(keys)
+        return _further(keys, keys.bill.scene.writer.id, windows=None if used is None else windows, forged=forged)
+    record = org_credential(keys, _desk(keys).org, "openai_subscription", primary=True, forged=forged)
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
     _holds_key(keys)
     if used is not None:
@@ -296,7 +300,7 @@ def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_or
 ) -> None:
     """The release is the one the platform names for a subscription (`quotas.subscription_state`): the last of its
     used-up windows and of its limit, also while the runner of every device refused it. An unknown one comes after every
-    known one; with equal ones, and with nothing to wait for, the first program stays."""
+    known one, and a subscription that waits for no release after that."""
     sooner = _subscription(keys, second, 100, T0 + timedelta(hours=1))
     later = _subscription(keys, not second, 100, T0 + timedelta(hours=2))
     assert _hosted(keys) == CHOSEN[second]
@@ -314,11 +318,35 @@ def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_or
         sooner,
     )
     assert _hosted(keys) == CHOSEN[not second]
-    keys.execute("UPDATE hub.subscription_quota SET windows = %s", json.dumps([USED_UP]))
-    assert _hosted(keys) == CHOSEN[False]
-    for record in (sooner, later):
-        _limit(keys, record, "blocked", session)
-    assert _hosted(keys) == CHOSEN[False]
+    _limit(keys, later, "blocked", session)
+    assert _hosted(keys) == CHOSEN[second]
+
+
+@EITHER
+@pytest.mark.parametrize("state", ["free", "used up", "blocked"])
+def test_a_tie_between_the_programs_favours_neither(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, second: bool, state: str
+) -> None:
+    """Equal subscriptions of the two programs go to the one with the fewest placements, then to the smallest ID of the
+    record, whether they are free, released at the same time or both refused. The IDs grow with their time, so the
+    program whose subscription is older differs between the two cases."""
+    of = {_subscription(keys, kind, 100 if state == "used up" else None): kind for kind in (second, not second)}
+    if state == "blocked":
+        session = _session(keys)
+        for record in of:
+            _limit(keys, record, "blocked", session)
+    placed = dict.fromkeys(of, 0)
+
+    def placements(_connection: Any, _session: Any, asked: Sequence[str], _since: Any) -> dict[str, access.Live]:
+        return {key: access.Live(placed[key], None) for key in asked}
+
+    monkeypatch.setattr(access, "placements", placements)
+    smaller, larger = sorted(of)
+    assert _hosted(keys) == CHOSEN[of[smaller]]
+    placed[smaller] = 1
+    assert _hosted(keys) == CHOSEN[of[larger]]
+    placed[larger] = 2
+    assert _hosted(keys) == CHOSEN[of[smaller]]
 
 
 @EITHER
@@ -344,6 +372,15 @@ def test_a_freer_subscription_that_cannot_serve_now_yields_to_the_other_program(
     else:
         for device in (keys.device, keys.issuer) if why == "runner_refused" else (keys.device,):
             _limit(keys, freer, why, session, until=LATER, device_id=device.id)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
+def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Keys, second: bool) -> None:
+    """The walk places no session on a record of either program that another key signed, so it does not count here."""
+    _subscription(keys, second, 0, forged=True)
+    assert _hosted(keys) == (None, None)
+    _subscription(keys, not second, 60)
     assert _hosted(keys) == CHOSEN[not second]
 
 

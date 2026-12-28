@@ -40,6 +40,7 @@ import type { TaskTabProps } from '../../registries/task-tabs';
 import { useOrgView } from '../../screens/tasks/hooks';
 import { useCombinationText } from '../../composer/AgentChoice';
 import { useAppEnv } from '../../shell/context';
+import { taskPages } from '../../task-pages';
 import { ComposerMentions, useComposer } from '../chat/ChatComposer';
 import { ModelAccessCard } from '../chat/ModelAccessCard';
 import { PromptQueue } from '../chat/PromptQueue';
@@ -176,11 +177,23 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   // a waiting prompt is drawn as Claude Code's queued message, not in the conversation
+  // (only the first ones are read: a prompt behind them waits as well, unless it was withdrawn)
   const waiting = useMemo(() => new Set(queue?.prompts.map((prompt) => prompt.eventId) ?? []), [queue]);
+  const behind = queue?.next ?? null;
+  const left = useMemo(() => new Set(queue?.withdrawals.map((item) => item.eventId) ?? []), [queue]);
   const shown = useMemo(
     () =>
-      waiting.size === 0 ? items : items.filter((item) => item.eventId === undefined || !waiting.has(item.eventId)),
-    [items, waiting],
+      waiting.size === 0
+        ? items
+        : items.filter(
+            (item) =>
+              item.eventId === undefined ||
+              !(
+                waiting.has(item.eventId) ||
+                (behind !== null && item.kind === 'prompt' && item.seq > behind && !left.has(item.eventId))
+              ),
+          ),
+    [items, waiting, behind, left],
   );
   const texts = useMemo(() => promptTexts(items), [items]);
   // a withdrawn prompt starts no turn; the spinner counts from the start of the running turn
@@ -229,6 +242,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
               )}
               <Timeline
                 listId="task.chat"
+                pages={taskPages(task.org_id, task.task_id)}
                 look="claude"
                 working={working}
                 withdrawn={withdrawn}

@@ -5,16 +5,21 @@
 // button, and it closes when the focus leaves it. Its job is a field's value, not a move of work: its choices are radio
 // items with the one the field holds checked, and choosing that one writes nothing. The button stays focusable while a
 // write waits and then opens nothing (a disabled control would drop the focus). A native select is not used: its arrow
-// keys change the value - and so would write - on every step.
+// keys change the value - and so would write - on every step. More than ten choices: the first ten and a search.
 import { type ReactNode, type RefObject, useId, useState } from 'react';
-import { KeyboardMenu } from '../../../work/DragDrop';
+import { KeyboardMenu, useMenuSearch } from '../../../work/DragDrop';
 
 export interface Choice {
   readonly id: string;
   readonly label: ReactNode;
+  /** The words of the label, which the search of a menu with more than ten choices looks through. */
+  readonly text: string;
   /** The choice the field holds now: marked, and choosing it changes nothing. */
   readonly current?: boolean;
 }
+
+const NONE: readonly Choice[] = [];
+const textOf = (choice: Choice): string => choice.text;
 
 export function ChoiceMenu({
   value,
@@ -42,8 +47,10 @@ export function ChoiceMenu({
   const menuId = useId();
   // the menu takes the focus again once the choices are read
   const count = 'list' in choices ? choices.list.length : -1;
+  const { shown, search, clear } = useMenuSearch('list' in choices ? choices.list : NONE, textOf);
   const close = (focus: boolean) => {
     setOpen(false);
+    clear();
     if (focus) buttonRef.current?.focus();
   };
   return (
@@ -79,11 +86,12 @@ export function ChoiceMenu({
           button={buttonRef}
           onClose={close}
           focusKey={String(count)}
+          search={search}
           className="absolute left-0 top-full z-40 mt-1 flex max-h-80 min-w-[12rem] max-w-[calc(100vw-2rem)] flex-col overflow-y-auto rounded-lg border border-theme-border bg-theme-surface py-1 shadow-lg"
           testId={`${testId}.menu`}
         >
           {'list' in choices ? (
-            choices.list.map((choice) => (
+            shown.map((choice) => (
               <li key={choice.id} role="none">
                 <button
                   type="button"

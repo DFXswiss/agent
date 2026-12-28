@@ -1,85 +1,109 @@
-// Tab "Children" of the session detail (06-web.md sections 5.3 and 5.5, ADR-088): the subagent sessions below this
-// session as a tree (any depth of the task's session tree; a level is indented up to `INDENT_LEVELS` levels below
-// this session, deeper ones keep that indentation), each with its label ("Subagent 1.2"), state, device, model
-// and the purpose the parent requested (`subagent.request` parameters of the child's `origin_operation_id`,
-// decrypted in the browser; unverifiable ones are shown with their code). Every node opens the child's own detail
-// with its chat.
+// Tab "Children" of the session detail (06-web.md sections 5.3 and 5.5, ADR-088): the ten newest sessions this session
+// started itself (`GET /v1/tasks/{task}/sessions?parent=<session>&limit=10`), each with its name ("Subagent 1.2"),
+// state, device, model, how many sessions it started in turn (the hub's number) and the purpose the parent requested
+// (`subagent.request` parameters of the child's `origin_operation_id`, decrypted in the browser; unverifiable ones are
+// shown with their code). Every one opens its own detail, whose tab "Children" shows the next level; "Show all {n}"
+// with the hub's number leads to the list page of the task's sessions with this session's own.
 import '../../../../core/i18n/lazy/children';
-import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { OPERATION_KINDS } from '../../../../core/operations/load';
-import { INDENT_LEVELS, type SessionNode, selectSessionIndex } from '../../../../core/sessions/tree';
 import type { SessionEntry } from '../../../../core/store/slices/tasks';
-import { pullOnce } from '../../../../core/tasks/pull';
-import { useStore } from '../../../hooks/useStore';
+import { SESSIONS_FIRST, TASK_SESSIONS_COUNTED } from '../../../../core/tasks/sessions';
+import { Overview, OverviewList } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
-import { useAppEnv } from '../../../shell/context';
-import { SessionFacts, SessionState } from '../../../task-tabs/sessions/SessionsTab';
+import type { RowProps } from '../../../lists/WindowedList';
+import {
+  SessionFacts,
+  type SessionItem,
+  sessionKey,
+  sessionName,
+  sessionsPath,
+  SessionState,
+  startedText,
+  useSessionItems,
+} from '../../../task-tabs/sessions/SessionsTab';
 import { originOf, Purpose } from './Purpose';
 
 export { originOf } from './Purpose';
 
-/** The list of a node's children: indented while `level` (levels below the tab's session) is below `INDENT_LEVELS`. */
-const childList = (level: number): string =>
-  level < INDENT_LEVELS ? 'ml-4 flex flex-col gap-2 border-l-2 border-gray-200 pl-4' : 'flex flex-col gap-2';
-
-function Child({ org, node, level }: { readonly org: string; readonly node: SessionNode; readonly level: number }) {
-  const { t } = useI18n();
+function Child({ item }: RowProps<SessionItem>) {
+  const { t, locale } = useI18n();
+  const { node, org, handle, started } = item;
   const row = node.entry.row;
   const origin = originOf(node.entry);
   return (
-    <li
-      className="flex flex-col gap-1"
-      data-testid="session.child"
-      data-session={row.session_id}
-      data-depth={node.depth}
-    >
+    <div className="flex min-w-0 flex-col gap-1">
       <Link
         className="flex min-h-11 flex-wrap items-center gap-2 rounded px-2 py-1 hover:bg-gray-50"
         to={`/o/${encodeURIComponent(org)}/s/${encodeURIComponent(row.session_id)}`}
         data-testid="session.child.link"
       >
-        <span className="font-medium">{t('task.chat.subagent', { path: node.path.join('.') })}</span>
+        <span className="font-medium">{sessionName(t, node, handle)}</span>
         <SessionState state={row.state} />
         <SessionFacts node={node} />
       </Link>
+      {started !== null && started > 0 && (
+        <p className="px-2 text-xs text-gray-600" data-testid="session.child.started" data-count={started}>
+          {startedText(t, started, locale)}
+        </p>
+      )}
       {origin !== null && (
         <div className="px-2">
           <Purpose wg={row.wg_id} operation={origin} child={row.session_id} />
         </div>
       )}
-      {node.children.length > 0 && (
-        <ul className={childList(level)} data-testid="session.children.list">
-          {node.children.map((child) => (
-            <Child key={child.entry.row.session_id} org={org} node={child} level={level + 1} />
-          ))}
-        </ul>
-      )}
-    </li>
+    </div>
   );
 }
 
+const attributes = (item: SessionItem) => ({
+  'data-testid': 'session.child',
+  'data-session': sessionKey(item),
+  'data-depth': item.node.depth,
+});
+
 export function ChildrenTab({ entry }: { readonly entry: SessionEntry }) {
-  const { app } = useAppEnv();
-  const { t } = useI18n();
-  const { org_id: org, wg_id: wg, task_id: task, session_id: session } = entry.row;
-  const select = useMemo(() => selectSessionIndex(task), [task]);
-  const node = useStore(select, app.store).get(session);
-  useEffect(() => {
-    pullOnce(app.tasks, org, wg, { kinds: OPERATION_KINDS, task }).catch(() => 0);
-  }, [app, org, wg, task]);
-  const children = node?.children ?? [];
-  if (children.length === 0)
-    return (
-      <p className="text-sm text-gray-600" data-testid="session.children.empty">
-        {t('children.empty')}
-      </p>
-    );
+  const { t, error } = useI18n();
+  const { org_id: org, task_id: task, session_id: session } = entry.row;
+  const { live, items } = useSessionItems(org, task, SESSIONS_FIRST, null, session);
+  const { list, total } = live;
   return (
-    <ul className="flex flex-col gap-2" aria-label={t('children.label')} data-testid="session.children">
-      {children.map((child) => (
-        <Child key={child.entry.row.session_id} org={org} node={child} level={1} />
-      ))}
-    </ul>
+    <div className="flex min-w-0 flex-col gap-4">
+      {list.code !== null && (
+        <p role="alert" className="text-sm text-red-800" data-testid="session.children.failed">
+          {t('task.sessions.failed', { reason: error(list.code).title })}
+        </p>
+      )}
+      {items.length === 0 && list.rows === null && list.code === null && (
+        <p className="text-sm text-gray-600" data-testid="session.children.loading">
+          {t('task.sessions.loading')}
+        </p>
+      )}
+      {items.length === 0 && list.rows !== null && (
+        <p className="text-sm text-gray-600" data-testid="session.children.empty">
+          {t('children.empty')}
+        </p>
+      )}
+      {items.length > 0 && (
+        <Overview
+          total={total}
+          bound={TASK_SESSIONS_COUNTED}
+          more={list.more}
+          limit={SESSIONS_FIRST}
+          allTo={sessionsPath(org, task)}
+          filters={{ parent: session }}
+          testId="session.children.overview"
+        >
+          <OverviewList<SessionItem>
+            items={items}
+            getKey={sessionKey}
+            Row={Child}
+            label={t('children.label')}
+            limit={SESSIONS_FIRST}
+            rowAttributes={attributes}
+            testId="session.children"
+          />
+        </Overview>
+      )}
+    </div>
   );
 }
