@@ -18,8 +18,10 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -249,6 +251,7 @@ def test_a_tracer_that_does_not_end_is_killed(tmp_path: Path, monkeypatch: pytes
     (programs / "bpftrace").chmod(0o755)
     monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
+    monkeypatch.setattr(vm, "LINES_SECONDS", 0)
     monkeypatch.setattr(vm, "END_SECONDS", 0.1)
     with pytest.raises(vm.subprocess.TimeoutExpired), vm.tracing(tmp_path / "trace", 20):
         pass
@@ -265,6 +268,7 @@ def test_a_tracer_that_ended_early_is_no_measurement(
     (programs / "bpftrace").chmod(0o755)
     monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
+    monkeypatch.setattr(vm, "LINES_SECONDS", 0)
     result = small(monkeypatch, tmp_path)
     assert vm.main() == 2
     assert "no result: Failed: bpftrace ended with 3" in (said := capsys.readouterr().err)
@@ -282,6 +286,7 @@ def test_a_tracer_that_fails_while_it_ends_is_no_measurement(
     (programs / "bpftrace").chmod(0o755)
     monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
+    monkeypatch.setattr(vm, "LINES_SECONDS", 0)
     result = small(monkeypatch, tmp_path)
     assert vm.main() == 2
     assert "no result: Failed: bpftrace ended with 4: cannot read the map" in capsys.readouterr().err
@@ -309,6 +314,16 @@ def test_a_cluster_that_does_not_start_is_stopped_and_removed(
     assert list(tmp_path.glob("disk-measure-pg*")) == []
 
 
+@pytest.fixture
+def stoppable() -> Iterator[None]:
+    """A measurement told to stop ignores later signals to the end of its process, here the one of the tests."""
+    before = {number: signal.getsignal(number) for number in vm.STOPS}
+    yield
+    for number, handler in before.items():
+        signal.signal(number, handler)
+
+
+@pytest.mark.usefixtures("stoppable")
 @pytest.mark.parametrize("during", ["initdb", "stop", "measurement", "initdb stop", "measurement cleanup stop"])
 def test_signals_at_any_moment_leave_no_cluster_behind(
     during: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -337,17 +352,113 @@ def test_signals_at_any_moment_leave_no_cluster_behind(
 
     monkeypatch.setattr(vm.Cluster, "run", run)
     monkeypatch.setattr(vm.Cluster, "own", lambda *_: None)
-    before = {number: signal.signal(number, vm.stop) for number in vm.STOPS}
-    try:
-        with pytest.raises(SystemExit) as raised:
-            measured()
-    finally:
-        for number, handler in before.items():
-            signal.signal(number, handler)
+    with pytest.raises(SystemExit) as raised:
+        measured()
     assert raised.value.code == 2
     body = [] if "initdb" in during else ["measured", "cleaned"]
     assert calls == ["initdb", "start", "psql", *body, "stop"]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("stoppable")
+@pytest.mark.parametrize("during", ["initdb", "initdb stop", "pgbench", "pgbench stop", "stop"])
+def test_a_measurement_told_to_stop_removes_its_cluster(
+    during: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def run(_: object, program: str, *more: str) -> str:
+        name = more[-1] if program.endswith("pg_ctl") else Path(program).name
+        if name in during.split():
+            for number in (signal.SIGTERM, signal.SIGINT):
+                os.kill(os.getpid(), number)
+        calls.append(name)
+        return "on"
+
+    monkeypatch.setattr(vm.Cluster, "run", run)
+    monkeypatch.setattr(vm.Cluster, "own", lambda *_: None)
+    monkeypatch.setattr(vm.shutil, "which", lambda _: None)
+    small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path / 'pg'}", "--seconds=1")
+    with pytest.raises(SystemExit) as ended:
+        vm.main()
+    assert ended.value.code == 2
+    measured = ["pgbench"] if during == "stop" else []
+    assert calls == ["initdb", "start", "psql", *["psql"] * len(vm.SETTINGS), *measured, "stop"]
+    assert list((tmp_path / "pg").iterdir()) == []
+    assert vm.multiprocessing.active_children() == []
+
+
+@pytest.mark.usefixtures("stoppable")
+@pytest.mark.parametrize("starting", ["tracer", "worker"])
+def test_a_signal_while_a_process_starts_leaves_none_behind(
+    starting: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    (programs / "bpftrace").write_text(BPFTRACE, encoding="utf-8")
+    (programs / "bpftrace").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("PROGRAM", str(tmp_path / "program"))
+    monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
+    tracers: list[subprocess.Popen[bytes]] = []
+
+    class Tracer(subprocess.Popen):  # type: ignore[type-arg]
+        def __init__(self, *args: Any, **more: Any) -> None:
+            super().__init__(*args, **more)
+            tracers.append(self)
+            if starting == "tracer":
+                os.kill(os.getpid(), signal.SIGTERM)
+
+    class Worker(vm.multiprocessing.Process):  # type: ignore[name-defined, misc]
+        def start(self) -> None:
+            super().start()
+            if starting == "worker":
+                os.kill(os.getpid(), signal.SIGTERM)
+
+    monkeypatch.setattr(vm.subprocess, "Popen", Tracer)
+    monkeypatch.setattr(vm.multiprocessing, "Process", Worker)
+    small(monkeypatch, tmp_path, "--seconds=30")
+    began = time.monotonic()
+    with pytest.raises(SystemExit) as ended:
+        vm.main()
+    assert ended.value.code == 2
+    assert time.monotonic() - began < 20
+    # the stand-in may be told before it has set its trap
+    assert [tracer.returncode for tracer in tracers] in ([0], [-signal.SIGINT])
+    assert vm.multiprocessing.active_children() == []
+    assert list((tmp_path / "files").iterdir()) == []
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
+def test_the_started_script_ends_at_a_signal(number: signal.Signals, tmp_path: Path) -> None:
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "bpftrace").write_text(BPFTRACE, encoding="utf-8")
+    (tmp_path / "bin" / "bpftrace").chmod(0o755)
+    places = [f"--{name}={tmp_path}" for name in ("volume", "root", "boot")]
+    argv = [sys.executable, str(ROOT / "scripts" / "measure_vm_disk.py"), *places, f"--out={tmp_path / 'out'}"]
+    path = f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"
+    environment = {**os.environ, "PATH": path, "PROGRAM": str(tmp_path / "program")}
+    with subprocess.Popen(argv, env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as script:
+        until = time.monotonic() + 30
+        while not (tmp_path / "program").exists() and time.monotonic() < until:
+            time.sleep(0.01)
+        script.send_signal(number)
+        _, said = script.communicate(timeout=30)
+    assert (script.returncode, said) == (2, b"")
+
+
+def test_a_line_the_tracer_prints_late_is_not_lost(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    late = f"until [ -e {tmp_path / 'measured'} ]; do sleep 0.01; done; sleep 0.2; echo disk 1 2 253:0 1 8192 -"
+    program = f"#!/bin/bash\ntrap 'exit 0' INT\n{late}\nwhile :; do sleep 0.05; done\n"
+    (programs / "bpftrace").write_text(program, encoding="utf-8")
+    (programs / "bpftrace").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
+    with vm.tracing(tmp_path / "trace", 20):
+        (tmp_path / "measured").touch()
+    assert [event["bytes"] for event in vm.traced(tmp_path / "trace")[0]] == [8192]
 
 
 def test_a_program_a_signal_ended_before_it_began_runs_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -451,6 +562,7 @@ def test_an_idle_measurement_traces_every_layer_and_writes_the_load_beside_it(
     monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("PROGRAM", str(tmp_path / "program"))
     monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
+    monkeypatch.setattr(vm, "LINES_SECONDS", 0)
     monkeypatch.setattr(vm, "inside", lambda device: device == "7:0")
     loads: list[tuple[Path, int]] = []
     process = vm.multiprocessing.Process
@@ -581,8 +693,8 @@ def test_the_real_tracer_reads_the_requests_of_a_flush(monkeypatch: pytest.Monke
     # the kernel may skip a probe on a busy disk, which the trace has to say; any other line is an error of bpftrace
     assert [line for line in rest if not line.startswith(("@requests[", "@commits[", "@lost["))] == []
     ended = [event["device"] for event in events if event["kind"] in ("disk", "layer")]
-    for device in set(ended):
-        assert sum(counted(rest, device, kind) for kind in range(256)) == ended.count(device)
+    for device in set(ended):  # another program may write until the tracer ends, which prints no more lines then
+        assert sum(counted(rest, device, kind) for kind in range(256)) >= ended.count(device)
 
 
 @REAL_TRACER
@@ -595,7 +707,10 @@ def test_the_real_tracer_follows_a_request_of_a_disk_that(
     fault: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(vm, "TRACE", vm.TRACE.replace("LIMIT", "0"))
-    subprocess.run(["modprobe", "scsi_debug", "dev_size_mb=8", "delay=0"], check=True)
+    if Path("/sys/module/scsi_debug").exists():
+        pytest.skip("somebody uses scsi_debug here, and the disk of this test would end theirs")
+    # it fails when the module is there after all, so that the end removes only a disk of this test
+    subprocess.run(["modprobe", "--first-time", "scsi_debug", "dev_size_mb=8", "delay=0"], check=True)
     try:
         subprocess.run(["udevadm", "settle"], check=True)
         model = next(path for path in Path("/sys/block").glob("*/device/model") if "scsi_debug" in path.read_text())
@@ -621,10 +736,12 @@ def test_the_real_tracer_follows_a_request_of_a_disk_that(
         subprocess.run(["modprobe", "-r", "scsi_debug"], check=True)
     events, rest = vm.traced(tmp_path / "trace")
     assert counted(rest, device, 0) == 100
-    assert not [line for line in rest if line.startswith("@lost")]
-    answers = [event for event in events if event["device"] == device and event["kind"] == "disk"]
+    assert not [line for line in rest if line.startswith(f"@lost[{device.replace(':', ', ')}]")]
+    # the system asks a new disk for its name, which is no read
+    events = [event for event in events if event["device"] == device and event["flags"].startswith("R")]
+    answers = [event for event in events if event["kind"] == "disk"]
     assert [event["bytes"] for event in answers] == [8192] * 100
-    waits = [event for event in events if event["device"] == device and event["kind"] == "queue"]
+    waits = [event for event in events if event["kind"] == "queue"]
     assert {event["bytes"] for event in waits} == {8192}
     assert all(wait["ended"] <= later["began"] for wait, later in itertools.pairwise(waits))
     if fault == "0x8000":

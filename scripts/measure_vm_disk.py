@@ -69,8 +69,10 @@ LOAD_BLOCKS = 512
 POSTGRES = Path("/usr/lib/postgresql/16/bin")
 ATTACH_SECONDS = 8.0
 """The probes of `bpftrace` are attached by then."""
+LINES_SECONDS = 1.0
+"""`bpftrace` has printed the lines of the measurement by then: told to end, it drops those that still wait."""
 END_SECONDS = 60.0
-"""`bpftrace` has written its last lines by then."""
+"""`bpftrace` has written its figures and ended by then."""
 LOST = re.compile(r"@lost\[(\d+), (\d+)\]: (\d+)|Lost (\d+) events")
 STOPS = (signal.SIGTERM, signal.SIGINT)
 SETTINGS = ("fsync", "synchronous_commit", "full_page_writes", "wal_sync_method", "shared_buffers", "max_wal_size")
@@ -142,6 +144,9 @@ END
 """
 
 
+Released = Callable[[], contextlib.AbstractContextManager[None]]
+
+
 class Failed(Exception):
     """A part of the measurement did not run, so its figures would be no result."""
 
@@ -209,7 +214,8 @@ def load(directory: Path, seconds: float, mib_per_second: int) -> None:
 
 
 @contextlib.contextmanager
-def tracing(out: Path, limit_ms: int) -> Any:
+def tracing(out: Path, limit_ms: int, released: Released = contextlib.nullcontext) -> Any:
+    """The trace runs beside the body. Signals are held outside `released`, so none can leave the tracer behind."""
     if shutil.which("bpftrace") is None:
         yield
         return
@@ -218,9 +224,12 @@ def tracing(out: Path, limit_ms: int) -> Any:
     with out.open("wb") as file:
         tracer = subprocess.Popen(["bpftrace", "-q", "-e", program], stdout=file, stderr=file, env=environment)
         try:
-            time.sleep(ATTACH_SECONDS)
+            with released():
+                time.sleep(ATTACH_SECONDS)
             running(tracer, out)
             yield
+            with released():
+                time.sleep(LINES_SECONDS)
             running(tracer, out)
         finally:
             tracer.send_signal(signal.SIGINT)
@@ -308,9 +317,10 @@ def stop(*_: object) -> None:
 
 
 @contextlib.contextmanager
-def held() -> Iterator[Callable[[], contextlib.AbstractContextManager[None]]]:
-    """SIGTERM and SIGINT wait for the end of the body: a program stopped in the middle of making or removing a cluster
-    would leave a part of it behind. Only below `with released():` they end the program at once."""
+def held() -> Iterator[Released]:
+    """SIGTERM and SIGINT wait for the end of the body: a program stopped in the middle of making or removing a cluster,
+    or of starting a process, would leave a part of it behind. Only below `with released():` they end the program at
+    once."""
     came: list[int] = []
 
     def hold(number: int, _: object) -> None:
@@ -337,7 +347,7 @@ def held() -> Iterator[Callable[[], contextlib.AbstractContextManager[None]]]:
         for number, handler in before.items():
             signal.signal(number, handler)
         if came:
-            signal.raise_signal(came[0])
+            stop()
 
 
 class Cluster:
@@ -434,27 +444,32 @@ def steal() -> int:
 
 def work(target: Callable[..., None], *args: object) -> None:
     """The body of a worker: told to stop, it still removes its file."""
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    for number in STOPS:
+        signal.signal(number, stop)
     target(*args)
 
 
 @contextlib.contextmanager
-def working(workers: dict[str, multiprocessing.Process]) -> Iterator[None]:
+def working(workers: dict[str, multiprocessing.Process], released: Released) -> Iterator[None]:
     """All of them run beside the body and have ended after it, whatever fails. One that failed measured nothing, or
-    left the others without the load."""
+    left the others without the load. Signals are held but for the body and the wait for the end."""
     started = []
     try:
         for worker in workers.values():
             worker.start()
             started.append(worker)
-        yield
-        for worker in started:
-            worker.join()
+        with released():
+            yield
+            for worker in started:
+                worker.join()
     except BaseException:
         for worker in started:
             worker.terminate()
         for worker in started:
-            worker.join()
+            worker.join(1)
+            while worker.is_alive():  # it was told before it listened
+                worker.terminate()
+                worker.join(1)
         raise
     failed = [f"{name} ended with {worker.exitcode}" for name, worker in workers.items() if worker.exitcode]
     if failed:
@@ -471,8 +486,7 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
     with (
         held() as released,
         cluster or contextlib.nullcontext(),
-        released(),
-        tracing(trace_file, options.trace_ms),
+        tracing(trace_file, options.trace_ms, released),
     ):
         settings = {key: cluster.sql(f"SHOW {key}") for key in SETTINGS} if cluster else {}
         started, stolen = time.clock_gettime_ns(time.CLOCK_BOOTTIME), steal()
@@ -483,7 +497,7 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
         workers["pause"] = multiprocessing.Process(target=work, args=(pauses, seconds, out / f"{name}.pause.json"))
         if options.load:
             workers["load"] = multiprocessing.Process(target=work, args=(load, options.load_dir, seconds, options.load))
-        with working(workers):
+        with working(workers, released):
             if cluster:
                 inserts = cluster.inserts(seconds, options.rate)
         stolen = steal() - stolen
@@ -584,7 +598,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    # told to stop, it still stops its workers, its tracer and its cluster
-    for stopping in STOPS:
-        signal.signal(stopping, stop)
     sys.exit(main())
