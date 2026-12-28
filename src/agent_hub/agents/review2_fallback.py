@@ -312,7 +312,9 @@ organization and whether it holds a further record: the links of each over the i
 task by its primary key, then at most four index probes per task."""
 
 
-def _unstartable(connection: Connection, rows: Iterable[tuple[Any, str, bool]], program: str) -> list[Any]:
+def _unstartable(
+    connection: Connection, rows: Iterable[tuple[Any, str, bool]], program: str, *, jit_off: bool = False
+) -> list[Any]:
     """The items among `rows` that cannot start the preferred model of `program` - `(item, organization, whether that
     one holds a further record)`, each without a primary and an own record (`NO_ACCESS`): a further record serves only
     while the runner of a device of its organization takes such records (`shared.taking_further`), and so does one a
@@ -321,20 +323,20 @@ def _unstartable(connection: Connection, rows: Iterable[tuple[Any, str, bool]], 
     record is used up or needs a login, and whether the hub's verdict verifies one the organization holds itself are
     decided by the request (`review_child._access`), which then falls back with its own reason. One statement for the
     organizations of all of them that hold a further record, and one for the others (`_released_to`); none without a
-    row."""
+    row. `jit_off` as in `shared.released_in`."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     found = list(rows)
     served = shared.taking_further(connection, {org for _item, org, further in found if further})
-    served |= _released_to(connection, {org for _item, org, _further in found} - served, program)
+    served |= _released_to(connection, {org for _item, org, _further in found} - served, program, jit_off=jit_off)
     return [item for item, org, _further in found if org not in served]
 
 
-def _released_to(connection: Connection, orgs: set[str], program: str) -> set[str]:
+def _released_to(connection: Connection, orgs: set[str], program: str, *, jit_off: bool) -> set[str]:
     """Those of `orgs` a reviewer of `program` can start in on a subscription a person released for them, by name or
     through the operator's pool, as `review_child._access` counts it: the hub's verdict verifies it and a device of the
     organization opens it, of the pool alone a platform device (`shared.Release.only_pooled`). One statement while no
-    device of `orgs` opens such a record, none without an organization."""
+    device of `orgs` opens such a record, none without an organization. `jit_off` as in `shared.released_in`."""
     from agent_hub.agents import review_child  # noqa: PLC0415 - the review child imports this module
     from agent_hub.device.features import PROGRAM_PERSONAL  # noqa: PLC0415 - as `shared` in `_unstartable`
     from agent_hub.subscriptions import shared, verdict  # noqa: PLC0415 - the same
@@ -344,7 +346,7 @@ def _released_to(connection: Connection, orgs: set[str], program: str) -> set[st
     if not opening or kind is None:
         return set()
     platform = review_child._platform(connection)
-    lent = shared.lent(connection, sorted(opening), platform, kind)
+    lent = shared.lent(connection, sorted(opening), platform, kind, jit_off=jit_off)
     if not lent:
         return set()
     judged = verdict.of_records(connection, [(item.id, item.owner) for item in lent], platform, kinds=(kind,))
@@ -427,7 +429,8 @@ def of_tasks_and_models(
     """`of_tasks` and `task_models` of `tasks` in one statement (`OF_TASKS_LIVE`), for the device state, whose request
     so reads the fallbacks and the live read of its tasks with the statement it ran for the fallbacks alone (ADR-1191;
     `_unstartable` adds its own only where a task is without a primary and an own record); while no preferred model is
-    in effect, `of_tasks` alone."""
+    in effect, `of_tasks` alone. The state's transaction runs without JIT compilation already
+    (`agent_hub.device.routes.STATE_SNAPSHOT`), so no read here sets it again in a savepoint of its own."""
     wanted = sorted({str(task) for task in tasks})
     if not wanted:
         return {}, {}
@@ -453,7 +456,7 @@ def of_tasks_and_models(
             if further is not None:
                 without[index].append((task, str(row[5]), bool(further)))
     for (preferred, program, model), found in zip(effect, without, strict=True):
-        for task in _unstartable(connection, found, program):
+        for task in _unstartable(connection, found, program, jit_off=True):
             models.setdefault(task, {})[preferred] = model
     return fallbacks, models
 
