@@ -670,7 +670,9 @@ const stateTileTone = (state: HubState, count: number | null): Tone =>
  *  chosen order, at every size, as the table's own bound (`ResponsiveTable`'s `limit`), so no further row is rendered.
  *  Below `md` each row is a card of its lines, and ten of them made the page higher than a phone's landing page (§12.3c
  *  C2); from `md` on ten rows with the charts open made it 1 572 px high in the volume gate, over the 1 385 px of C2,
- *  and five keep it within (ADR-3035). The page holds the hub's ten, so the search, the filters and an order chosen
+ *  and five kept it within while the charts stood side by side (ADR-3035); one below the other (ADR-3757) the page is
+ *  above C2 on the desktop, an accepted exception by ADR-3757 point 9 (`C2_ACCEPTED`), and five keep it as low as the
+ *  rows can. The page holds the hub's ten, so the search, the filters and an order chosen
  *  work on all of them before the five are taken. */
 export const LANDING_ROWS = 5;
 

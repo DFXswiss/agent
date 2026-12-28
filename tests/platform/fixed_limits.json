@@ -5653,6 +5653,7 @@
    "/$defs/body_metrics/properties/samples/maxItems": "answer",
    "/$defs/body_operator_quota/properties/subscriptions/maxItems": "answer",
    "/$defs/body_quota/anyOf/0/properties/windows/maxItems": "answer",
+   "/$defs/body_quota/anyOf/2/properties/unopened/maximum": "integer",
    "/$defs/body_runtime/oneOf/0/properties/cpus/maximum": "integer",
    "/$defs/body_runtime/oneOf/0/properties/disk_gib/maximum": "integer",
    "/$defs/body_runtime/oneOf/0/properties/memory_mib/maximum": "integer",
@@ -5988,6 +5989,9 @@
    "/properties/tasks/maxItems": "page",
    "/properties/total/maximum": "integer",
    "/properties/totals/properties/unpriced/maxItems": "answer"
+  },
+  "contracts/api/device-renewal-claims-post.request.json": {
+   "/properties/version/maximum": "integer"
   },
   "contracts/api/device-renewal-handovers-post.request.json": {
    "/properties/items/maxItems": "answer"
