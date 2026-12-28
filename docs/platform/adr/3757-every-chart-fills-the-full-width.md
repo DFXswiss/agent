@@ -51,7 +51,11 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
    4. a table cell or a table column shared with other content: a chart inside a `<td>`, `<th>` or a cell of a card table (`ResponsiveTable`) that does not span every column of its table as a row of its own; a chart in a cell from 861 px on is such a placement;
    5. a fraction or percentage of the width below the full: `w-1/2`, `w-1/3`, `w-2/3`, `w-<a>/<b>` with a below b, `basis-1/2` and every `basis-<a>/<b>` below 1, `w-[50%]` and every width or basis below `100%` in a class or a style, and `calc(…)` that subtracts from the full;
    6. a maximum width that keeps a chart below the full width of its content area (`max-w-…` of any size, `max-w-[…]`, `maxWidth` in a style), except the page's own maximum width of its content column;
-   7. a width that does not stretch: a fixed width (ADR-3670 point 13), `w-fit`, `w-min`, `w-max`, `inline-block`, `float-left` or `float-right`, and a flex or grid parent that does not stretch the chart's element (`items-start`, `items-center`, `items-end`, `self-start`, `self-center`, `self-end`, `justify-self-…` other than `stretch`, `mx-auto` with a width below the full).
+   7. a width that does not stretch: a fixed width (ADR-3670 point 13), `w-fit`, `w-min`, `w-max`, `inline-block`, `float-left` or `float-right`, `mx-auto` with a width below the full, a `justify-self-…` other than `stretch` in a grid,
+      and in a flex column (`flex-col`) or a grid an alignment that does not stretch the chart's element (`items-start`, `items-center`, `items-end`, `self-start`, `self-center`, `self-end`);
+      in a flex row these alignments only align vertically and narrow nothing, so they are no finding there, and the phone row of `ResponsiveTable` with its full-width cell `line` stays allowed;
+   8. a margin or a padding between the chart and its content area, also an indentation such as `ml-4 sm:ml-8 pl-4`, with or without a variant, in a class or a style (`margin`, `padding`, `marginLeft`, `paddingInline` and the like);
+      the only allowed ones are the card's inset and the page's padding of point 3, and a chart in an indented row of a chat (such as a test run card with its memory timeline in a subagent's row of the chat, `web/src/ui/task-tabs/chat/Timeline.tsx`) falls under this point.
    Grids and flex rows that hold no chart stay allowed, also on the same page: figures, tiles, lists and cards without a chart may stand side by side.
 7. **What stays allowed.**
    The chart's own parts are no content beside it:
