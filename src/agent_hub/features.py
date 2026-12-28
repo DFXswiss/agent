@@ -291,11 +291,10 @@ a limit per program" points 5 to 7. The owner lifted the condition of point 7 fo
 section); `features.json` holds the current values. Where it was never on, an organization holds at most 222 records, so
 that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
-"""The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
-column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
-the free space of the volume the VMs write to, and the disk sums in the total row. The hub only publishes the switch:
-it serves `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch, and off the web shows the table
-as before. No route is behind it."""
+"""Once the real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md).
+`GET /v1/config` still names it and `features.json` holds its values, but nothing reads it any more: the hub serves
+the physical RAM of the sample, `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch says, and
+the fleet page shows them whatever it says (06-web.md section 7.6). No route is behind it."""
 HEAD_READ_INSTALLATION = "head_read_installation"
 """An organization authorizes one more installation of the same App, on another GitHub account, for the branch head
 read of the central builds alone (ADR-1778 section 9, `agent_hub.dfx_app.provider`, "Head read installation"): the
