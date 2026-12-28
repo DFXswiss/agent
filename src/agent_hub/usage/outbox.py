@@ -55,8 +55,8 @@ With `family` (a subscription login of the second agent program, owner decision 
 an owner without such a record drops it silently) - windows, or `unreadable` for `unavailable: true` - and touches
 neither the first program's windows, its limit nor its samples. It keeps its own sample for the course of "My
 subscriptions", under that record (`agent_hub.subscriptions.history.record_program_reading`, `record_family_reading`).
-The hub decides from it under the keys of the record (`agent_hub.models.outbox.quota_read`,
-`agent_hub.models.access.program_step`). An item with `subscription_id` but without `family` never is a reading of
+The hub decides from it under the keys of the record (`agent_hub.models.outbox.quota_read`, the access decision of
+`agent_hub.models.access`). An item with `subscription_id` but without `family` never is a reading of
 such a login: the device that renews it reports its need that way, a person's as an organization's
 (`agent_runner.quota.program_renewal`). The reading
 belongs to the feature `multi_agent` (condition 3 of the owner decision of 2026-12-14, as the second program's kinds in
