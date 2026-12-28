@@ -2949,6 +2949,9 @@
   "src/agent_hub/automerge/rules/text_read.py": {
    "LISTING_MAX": "external"
   },
+  "src/agent_hub/notices/pull.py": {
+   "ROW_MAX": "size"
+  },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
   },
@@ -3041,8 +3044,10 @@
    "SEEN_LIMIT": "answer"
   },
   "src/agent_hub/prflow/cistatus.py": {
+   "DESCRIPTION_MAX": "external",
    "LIMITED": "external",
-   "RETRY_MAX": "time"
+   "RETRY_MAX": "time",
+   "SAID_MAX": "size"
   },
   "src/agent_hub/prflow/dispatch.py": {
    "LIMIT": "page"
