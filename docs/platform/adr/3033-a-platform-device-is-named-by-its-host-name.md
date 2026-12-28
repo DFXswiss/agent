@@ -35,7 +35,7 @@ It amends the naming of devices without a label in [06-web.md](../spec/06-web.md
    A rename in the short moment between that read and the write is not excluded, as with the first label before.
    A device labelled by its hardware name reads by its host name on the screens instead (point 5), so no write is needed for it, and no write can race with a person's rename.
    A computer without a model proposes its host name as its hardware name, so when the hardware name is the host name (equal but for case and surrounding space, or the full host name whose first label it is) the first label is the host name alone, and the fleet page shows that name once and not again as hardware.
-   The web client and `agent-platform device list` do the same (E-91), and the web also runs it when an admin opens `/platform/fleet`.
+   The web client and `agent-platform device list` do the same (E-91), and the web also runs it when an admin opens the full device list `/platform/fleet/all` (until 2026-12-27 any page of the fleet overview): the job reads an organization's whole device list, which a landing page does not ask for (ADR-796).
 5. **The fleet page names the device by it.**
    A platform device whose label is missing or only hardware reads by the hub's host name, at the first visit and without any write; a label that names more than hardware reads as before.
    "· no. n" remains only for names that are truly equal, and the search and the order by name use the shown name.
@@ -48,7 +48,7 @@ It amends the naming of devices without a label in [06-web.md](../spec/06-web.md
 ## Consequences
 
 - After the release of the hub and the runner, each platform device names its host name with its next connect, and the fleet page shows it with the next build of the stored answer.
-- The first admin who opens an organization or the fleet page afterwards labels the devices of that organization that have no label yet; no command per device is needed.
+- The first admin who opens the organization's device page or the full device list of the fleet afterwards (until 2026-12-27 any page of the organization) labels the devices of that organization that have no label yet; no command per device is needed.
 - A device already labelled by its hardware name keeps that label; the screens name it by its host name, and a person may rename it.
 - A host name changed on the device shows with its next connect; a label is never changed by it.
 - This change keeps no host name for organizations' own devices, which the platform does not operate; the hardware name of such a computer without a model may still be its host name, as before.

@@ -1757,8 +1757,12 @@ class OwnNames:
         its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
         `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
         `status` and `code`), another owner's record by the address the hub returns with the entry (else with its row of
-        the list; `foreign_label`), never by its owner's name."""
-        own = entry["owner_id"] == self.account.user_id
+        the list; `foreign_label`), never by its owner's name. Whether it is the user's own is what the hub says (`own`
+        of `subscriptions usage`): `owner_id` is the owner at the use, also after the user gave the subscription away.
+        An entry without `own` (a session's) goes by `owner_id`, and one the user holds no longer by the address it
+        carries."""
+        said = entry.get("own")
+        own = said if isinstance(said, bool) else entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
         # the sealed address is opened below, never shown
         shown = {
@@ -1774,15 +1778,19 @@ class OwnNames:
         if own:
             if found:
                 return {**shown, **subaddresses.own_title({"id": entry["subscription_id"], **found})}
-            return {**shown, **subaddresses.missing("gone", str(entry["subscription_id"]))}
+            title = self.carried(entry) if "address" in entry else self.title(str(entry["subscription_id"]))
+            return {**shown, **title}
         if "address" not in entry:
             # an answer without the address of its rows (`subscriptions usage`): the row of the list names it
             return {**foreign_label(shown), **self.title(str(entry["subscription_id"]))}
+        return {**foreign_label(shown), **self.carried(entry)}
+
+    def carried(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """The title by the address the hub returned with `entry`, else the reason it gives."""
         owner = entry.get("owner_id")
-        title = subaddresses.named(
+        return subaddresses.named(
             self.opener, str(entry["subscription_id"]), entry["address"], owner if isinstance(owner, str) else None
         )
-        return {**foreign_label(shown), **title}
 
 
 TITLE_DETAIL = "{title} ({detail})"
@@ -1846,6 +1854,10 @@ def _served_valid(block: dict[str, Any]) -> bool:
     )
 
 
+def _record_and_owner(entry: dict[str, Any]) -> tuple[str, str]:
+    return str(entry["subscription_id"]), str(entry["owner_id"])
+
+
 def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
     it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
@@ -1856,10 +1868,11 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     if not isinstance(block, dict) or not _served_valid(block):
         raise unverified("response_invalid")
     current = block.get("current")
-    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6c)
-    carried = {str(item["subscription_id"]): item["address"] for item in block["served"] if "address" in item}
-    if current is not None and "address" not in current and str(current["subscription_id"]) in carried:
-        current = {**current, "address": carried[str(current["subscription_id"])]}
+    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6c); found by its owner as
+    # well, since a record that was transferred during the session has one entry per owner
+    carried = {_record_and_owner(item): item["address"] for item in block["served"] if "address" in item}
+    if current is not None and "address" not in current and _record_and_owner(current) in carried:
+        current = {**current, "address": carried[_record_and_owner(current)]}
     shown = {
         "access": block.get("access"),
         "now": "none" if current is None else names.named({"provider": None, **current}),

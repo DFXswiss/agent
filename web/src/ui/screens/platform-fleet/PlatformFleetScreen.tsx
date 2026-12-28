@@ -165,10 +165,11 @@ const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const FLEET = '/platform/fleet';
 
-/** Verifies the log of one of the admin's orgs, reads its names once and labels its devices without a label once
- *  (`device-names.ts`, ADR-3033; a static import of this lazy screen, since the release build admits no unchecked
- *  `import()`; a failure is tried at the next open) (renders nothing). */
-function NameSource({ org }: { readonly org: string }) {
+/** Verifies the log of one of the admin's orgs and reads its names once; with `label` (the full list alone) it also
+ *  labels its devices without a label once (`device-names.ts`, ADR-3033; a static import of this lazy screen, since the
+ *  release build admits no unchecked `import()`; a failure is tried at the next open): that job reads the org's whole
+ *  device list, which no other page of the overview asks for (ADR-796) (renders nothing). */
+function NameSource({ org, label }: { readonly org: string; readonly label: boolean }) {
   const { app } = useAppEnv();
   const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
   useEffect(() => {
@@ -177,8 +178,8 @@ function NameSource({ org }: { readonly org: string }) {
       return;
     }
     pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
-    void labelUnnamedDevicesOnce(app.tasks, org);
-  }, [app, org, verified]);
+    if (label) void labelUnnamedDevicesOnce(app.tasks, org);
+  }, [app, org, verified, label]);
   return null;
 }
 
@@ -225,14 +226,15 @@ function Gate({ admin }: { readonly admin: false | null }) {
 }
 
 /** What stands above the content of every page: the names being read, the "live" mark, a failed read (the sentence;
- *  its code is a detail on request) and, until the first read, "Loading". */
-function Status({ page }: { readonly page: FleetPage }) {
+ *  its code is a detail on request) and, until the first read, "Loading". `label`: the page also labels the devices
+ *  without a label (`NameSource`). */
+function Status({ page, label = false }: { readonly page: FleetPage; readonly label?: boolean }) {
   const { t } = useI18n();
   const { fleet, code } = page;
   return (
     <>
       {page.orgs.map((org) => (
-        <NameSource key={org} org={org} />
+        <NameSource key={org} org={org} label={label} />
       ))}
       <LiveLine fleet={fleet} />
       {code !== null && (
@@ -805,17 +807,12 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   // Reset where the prototype shows it: while a filter or an order is chosen
   const filtered = state !== null || search !== '' || kind !== '' || sort !== null;
   const states = counts.states;
-  // the number of "Show all": the hub's devices while no search, state or kind narrows them (an order alone changes no
-  // count); with one, the matches only where the page knows them exactly - it holds every device of the hub, or the
-  // state alone is chosen and the hub counts that state - and else no number, never the count of the cut list
+  // the number of "Show all", always one the hub counted (CONTRIBUTING.md: the client computes no count): its devices
+  // while no search, state or kind narrows them (an order alone changes no count); with the state alone, the hub's
+  // count of that state (`summary.states`); with a search or a kind, or from an older hub without the states, no
+  // number - whether the hub cut the list or not, never the length of the page's own rows
   const narrowed = state !== null || search.trim() !== '' || kind !== '';
-  const matches = !narrowed
-    ? null
-    : fleet.devices_truncated !== true
-      ? rows.length
-      : search.trim() === '' && kind === '' && state !== null
-        ? (states?.[state] ?? null)
-        : null;
+  const matches = search.trim() === '' && kind === '' && state !== null ? (states?.[state] ?? null) : null;
   // "Show all" while the full list holds more than the page shows: more rows than `LANDING_ROWS`, or more devices (or
   // matches) at the hub than the page holds; else the plain way to the full list, which every fleet keeps for its
   // filter "needs attention" and its orders by hardware (Review 2 of #3035)
@@ -1334,7 +1331,7 @@ export function PlatformFleetAllScreen() {
       ready={fleet !== null}
       intro={
         <>
-          <Status page={page} />
+          <Status page={page} label />
           {fleet !== null && <Truncated fleet={fleet} />}
         </>
       }

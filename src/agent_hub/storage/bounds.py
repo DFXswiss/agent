@@ -352,6 +352,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row: how far the pass of the fleet's steps and its back-fill reached (20261226213000_fleet_steps)",
         ),
+        "fleet_work_mark": (
+            "latest",
+            "one row per 21600-s step whose work a rollup pass changed, its marks counted up and marked done, never"
+            " deleted: at most four rows a day (20261228004001_fleet_work_mark)",
+        ),
         "subscription_usage_hour_fill": (
             "latest",
             "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",
@@ -640,7 +645,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),
-        "org_task_handling": ("entity", "at most one per org: its role models and preselected handling (ADR-1012)"),
+        "org_task_handling": (
+            "entity",
+            "at most one per org: its role models, handling and modes of a new task (ADR-1012)",
+        ),
         "device": ("entity", "one per device"),
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),

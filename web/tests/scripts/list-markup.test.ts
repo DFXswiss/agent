@@ -160,8 +160,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/settings/sections/vault/VaultPolicy.tsx': {
     count: 2,
     reason:
-      'the workgroups of one policy in words (at most 50, MAX_POLICY_WGS of the hub) and the nine tools (closed list, ' +
-      'TOOLS)',
+      'the first ten workgroups of one policy in words (OVERVIEW_LIMIT; the rest on the list page of the item) and the ' +
+      'nine tools (closed list, TOOLS)',
   },
   'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven item kinds (closed list, KINDS)' },
   'src/ui/settings/sections/vault/VaultReveal.tsx': {
@@ -203,10 +203,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "the GitHub suggestions (the user's GitHub accounts and the workgroup's repository list, at most 500 by its " +
       'schema) and the four urgencies; the person and the topic are PickerSelects',
-  },
-  'src/ui/screens/tasks/CaptureForm.tsx': {
-    count: 1,
-    reason: 'the custom fields of the chosen topic (at most 50 per topic, ADR-455 section 2)',
   },
   // Jira-like tickets (ADR-455)
   'src/ui/screens/tasks/fieldkit.tsx': {
@@ -548,10 +544,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'native <option>s behind "More filters and counts": the situations (closed list) and the orders (closed list) ' +
-      '- the organizations are a PickerSelect, the workgroups and the task states are the filter ' +
+      'native <option>s behind "More filters and counts": the orders (closed list) ' +
+      '- the organizations and the situations are PickerSelects, the workgroups and the task states are the filter ' +
       'card (TasksFilterCard), the labels a Picker (LabelFilter), the three modes of the view switch a ToggleGroup; ' +
       'and the filters of columns the list does not show, each named in words with what clears it (a handful)',
   },
@@ -589,16 +585,20 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // the AI value overview (ADR-1164): its tasks, people, models and subscriptions are OverviewLists and WindowedLists
   'src/ui/screens/costs/value/parts.tsx': {
-    count: 1,
-    reason: 'the assumptions of one answer as sentences (a closed list of 18 codes, at most eleven of the method)',
+    count: 2,
+    reason:
+      'the assumptions of one answer as sentences (a closed list of 18 codes, at most eleven of the method), and one ' +
+      'table of tiers per provider (the closed list of the agent programs, two)',
   },
-  'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx': {
-    count: 1,
-    reason: 'the price field of every subscription tier (a closed list of six tiers)',
+  'src/ui/screens/costs/value/prices.tsx': {
+    count: 2,
+    reason:
+      'one group of price fields per provider (the closed list of the agent programs, two), and in it a field per ' +
+      'plan of it (closed lists of six and eight)',
   },
   'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': {
     count: 1,
-    reason: 'the tiers a subscription can be given (a closed list of six tiers)',
+    reason: "the tiers a subscription can be given (its provider's plans, closed lists of six and eight)",
   },
   'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
     count: 1,
@@ -843,7 +843,10 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   'src/ui/composer/HandlingChoice.tsx': { count: 1, reason: 'the three ways a task is handled' },
   'src/ui/pulls/AutoMerge.tsx': { count: 1, reason: 'the three settings of auto-merge' },
   'src/ui/screens/audit/AuditView.tsx': { count: 1, reason: 'the four periods, "all" included' },
-  'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': { count: 1, reason: 'the six tiers and "none"' },
+  'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': {
+    count: 1,
+    reason: 'the plans of one provider (six or eight) and "none"',
+  },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the seven expiries at most (EXPIRY_HOURS)' },
   'src/ui/screens/members/AccessPicker.tsx': { count: 1, reason: 'the access to one workgroup: none, read, write' },
   'src/ui/screens/members/AdmitSection.tsx': { count: 1, reason: 'the two roles' },
@@ -867,6 +870,10 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'the five states with "all" and the three orders',
   },
+  'src/ui/screens/task-handling/TaskHandlingScreen.tsx': {
+    count: 1,
+    reason: 'the preselected working modes: none or the coordinator',
+  },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task' },
   'src/ui/screens/task/TaskLinks.tsx': { count: 1, reason: 'the five kinds of a link' },
   'src/ui/screens/tasks/FieldsDialog.tsx': {
@@ -876,8 +883,8 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/tasks/HandlingFilter.tsx': { count: 1, reason: 'the three ways a task is handled with "any"' },
   'src/ui/screens/tasks/LabelsDialog.tsx': { count: 1, reason: 'the eight colours of a label and "none"' },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 2,
-    reason: 'the nine situations with "all" and the nine orders',
+    count: 1,
+    reason: 'the nine orders',
   },
   'src/ui/screens/tasks/TableView.tsx': { count: 1, reason: 'the filter of a yes / no field: any, yes, no, empty' },
   'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the six states of a task with "all"' },

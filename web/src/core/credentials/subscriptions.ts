@@ -476,8 +476,8 @@ function withNeed(item: Subscription, found: NeedFound): Subscription {
  *  of `shown` (an earlier read) for the listed records that are still to come; one that cannot be read is a row of its
  *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
  *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
- *  that login is opened and without a verdict (`needCode`), and `all` says that every record is read. The figures are
- *  asked for only while `live`. */
+ *  that login is opened and without a verdict (`needCode`), and `all` says that every record is read and only such a
+ *  need may still come. The figures are asked for only while `live`. */
 export async function loadSubscriptions(
   context: RequestsContext,
   onPart: (rows: readonly Subscription[], all: boolean) => void = () => undefined,
@@ -509,20 +509,21 @@ export async function loadSubscriptions(
     }
     return answer === null ? null : (await entryFrom(context, meta, answer, keys, incomplete)).item;
   };
+  const waiting = listed.filter((meta) => meta.need_code === NEED_LOADING);
   const needs = new Map<string, NeedFound>();
   let left = listed.length;
   /** Sets the row `id` with the need read for it so far. */
   const keep = (id: string, item: Subscription | null) => {
     const found = needs.get(id);
     known.set(id, item !== null && found !== undefined ? withNeed(item, found) : item);
-    onPart(rows(), left === 0);
+    // without a need to wait for, the read ends with its last record and says itself that the list is whole
+    onPart(rows(), left === 0 && waiting.length > 0);
   };
   const records = inTurn(listed, RECORD_READS, async (meta) => {
     const item = await read(meta);
     left -= 1;
     keep(meta.id, item);
   });
-  const waiting = listed.filter((meta) => meta.need_code === NEED_LOADING);
   await Promise.all([
     records,
     ...waiting.map(async ({ id }) => {

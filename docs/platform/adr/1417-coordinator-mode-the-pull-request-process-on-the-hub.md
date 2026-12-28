@@ -372,6 +372,7 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
 The owner's order of 2026-12-21 in the task "Coordinator mode end to end", the later decision the owner decisions of 2026-12-16 left open: "Turn the mode on for every task by default".
 It amends [E-32](../KONZEPT.md#e-32) for this one mode ("auch nicht über eine Voreinstellung", recorded there as the addendum of 2026-12-21): `coordinator` may be preselected.
 No mode is on by itself still (ADR-098 section 2): the default is a choice the creating person sees and makes, never one the hub makes.
+Amended 2026-12-27 by the addendum "The default is a setting" below: a setting of the organization, empty by default, takes the place of the switch `coordinator_default`, which is gone.
 
 - Behind the feature switch `coordinator_default` (`src/agent_hub/features.json`, contracts/changes/COORDINATOR-DEFAULT.md); the hub only publishes it in `GET /v1/config`.
 - While it is on, the field "Working modes" of a new task in the web client starts with `coordinator` ticked whenever the hub's catalogue offers it (`web/src/ui/composer/Composer.tsx`, `defaultModes`).
@@ -640,7 +641,7 @@ That held for a task without a pull request, and for a draft with changes whose 
   Before that job the turn was the person's own instruction, so the case is decided like that of any other task, with the same legitimate waits and the same bound of continuations.
   The moved-target answer stays with the mode here: a moved base is the machine's own step.
 - **The next job waits for the continuation.**
-  While a case of the resting session is undecided, or its continuation is ordered and its turn has not begun, the machine counts the turn as not ended (`store.continuing`, `agent_hub.earlystop.store.pending`), for at most `DELIVERY_BOUND` after the report.
+  While a case of the resting session is undecided, or its continuation is ordered and its turn has not begun, the machine counts the turn as not ended for the pull request it is on ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md); `store.continuing`, `agent_hub.earlystop.store.pending`), for at most `DELIVERY_BOUND` after the report.
   A device takes a job before a continuation, so without this wait the review of an unfinished head came first.
   A hand-back, an urgent job (a conflict, Review 2) and a job ordered before the person's instruction do not wait for the end of a turn; for the same time the hub lists the device none of them (`agent_hub.notices.coordinator.listed`).
   A job held so gets no hint of its own once the case is final: the device finds it with its next read of the notices.
@@ -685,6 +686,36 @@ This addendum follows an order of the orchestrator in the task of DFXswiss/agent
 - Every other mode stays as it was.
 - No switch: the rule holds with the deployment of the hub.
 - Rejected: a refusal that asks a person, because sessions ask nothing ([ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md)).
+
+## Addendum 2026-12-27: The default is a setting
+
+The owner's order of 2026-12-27: `coordinator` is no default of a new task until the mode is proven, and such a choice is a setting, not code.
+It takes back the order of 2026-12-21 in the addendum "The chosen default" and amends its first four points and its last two; what that addendum says about sending, refusing and existing tasks stays.
+
+- **The setting.**
+  `default_modes` of the organization's setting of task handling ([ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) section 4) names the working modes the clients preselect for a new task.
+  It is empty by default (`agent_hub.handling.settings.DEFAULT_MODES`) and takes only `coordinator`, the one mode [E-32](../KONZEPT.md#e-32) lets anybody preselect.
+  Hub migration `20261227204500_org_default_modes` adds the column with that rule, so every organization starts without a preselected mode.
+  Hub migration `20261228012000_org_default_modes_flat` narrows the rule to the two flat lists, because the first one let a nested list through.
+- **Who changes it, and where.**
+  An admin of the organization, on the page "Task handling" or with `org task-handling --set default_modes=coordinator` (`none` empties it), through `PUT /v1/orgs/{org}/task-handling`; every member reads it.
+  It applies to the next new task, without a deployment, and is audited `org.task_handling`.
+- **Who reads it.**
+  The composer of the web client reads it with the preselected handling, in one request (`useHandling`), and ticks `coordinator` where the setting names it and the catalogue offers it.
+  `task create` of the agent tool reads it for the organization of the workgroup and names the mode, unless `--no-coordinator` is given, which wins and asks the hub nothing (`handling.default_modes`).
+  The hub itself chooses no mode by it (ADR-098 section 2).
+- **A failed read never fails the creation.**
+  The task is created with the modes given.
+  The tool names it as `warning` `default_modes_unread` with the read's error code and one line on stderr; the composer says it below the choice of the handling.
+- **The switch `coordinator_default` is gone.**
+  Nothing but the two clients read it, and both read the setting now.
+  A client of before finds no such switch and preselects nothing, which is the setting's default.
+- No new switch: the setting belongs to task handling and is there while `task_handling` is on; off, no mode is preselected.
+- Unchanged: the modes of existing tasks, and `hub_leads_pulls` of the addendum "The hub leads every pull request", by which the hub switches the mode on for the task of an open pull request.
+- Rejected:
+  - a setting of the hub for all organizations: the hub has no such setting a person changes on a page, and the defaults of a new task are the organization's already;
+  - a setting of the workgroup: these are sealed events the hub cannot read or check, and a second place would decide what "Task handling" decides for the same form;
+  - a table and a route of its own: one more request before each new task for one value.
 
 ## Later
 

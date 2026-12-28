@@ -1,9 +1,10 @@
 // The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
 // period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its owner from
-// the organization's member list, as the operator's pool or as a record without an owner in the organization, the ID
-// on request only (no part of it is shown; its tier and creation tell two of one owner apart) - its provider, its stored tier, when its record was created, its active days and cost, and why
-// it is counted. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the
+// the organization's member list, by the organization when it holds the record itself, as the operator's pool or as a
+// record without an owner in the organization, the ID on request only (no part of it is shown; its tier and creation
+// tell two of one owner apart) - its provider, its stored tier, when its record was created, its active days and cost,
+// and why it is counted. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the
 // admin chooses it, the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the
 // stored settings and the answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin
 // only: every other member is told so, asks for no settings and finds the sums per tier on the assumptions page. The
@@ -12,7 +13,7 @@ import '../../../../core/i18n/lazy/value';
 import { createContext, useContext, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { exactTime } from '../../../../core/calm/time';
-import { saveValueSettings, type Tier, TIERS, type ValueSubscription } from '../../../../core/costs/value';
+import { saveValueSettings, type Tier, type ValueSubscription } from '../../../../core/costs/value';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { providerName } from '../../../../core/subscriptions/subscriptions';
 import { FullListPage } from '../../../calm/FullListPage';
@@ -70,7 +71,8 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
           data-testid="value.subscription.tier"
         >
           <option value={NONE}>{tierName(t, null)}</option>
-          {TIERS.map((value) => (
+          {/* the plans of the record's provider: the hub refuses any other */}
+          {item.offeredTiers.map((value) => (
             <option key={value} value={value}>
               {tierName(t, value)}
             </option>
@@ -91,8 +93,13 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   );
 }
 
+/** The page keyed by its organization: what was saved or refused for one is not shown for the next. */
 export function ValueSubscriptionsScreen() {
   const { org } = useParams() as { org: string };
+  return <OrgSubscriptions key={org} org={org} />;
+}
+
+function OrgSubscriptions({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const reason = useReason();
