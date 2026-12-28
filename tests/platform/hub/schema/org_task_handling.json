@@ -14,7 +14,7 @@
     "columns": [
       "the organization's role models and preselected handling (ADR-1012 section 4, migration",
       "20261212092241_task_handling): model IDs and a code, no row = DFX's defaults; the preselected working modes",
-      "(ADR-1417, migration 20261227204500_org_default_modes)"
+      "(ADR-1417, migrations 20261227204500_org_default_modes and 20261228012000_org_default_modes_flat)"
     ]
   }
 }
