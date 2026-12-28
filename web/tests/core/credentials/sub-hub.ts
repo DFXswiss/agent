@@ -171,13 +171,18 @@ export class SubHub {
     const failure = this.failPut.shift();
     if (failure !== undefined) throw failure;
     const header = (body.record as Sealed).header as Record<string, unknown>;
-    const sent = body as unknown as AddressedWrite & { use?: { orgs: string[] } };
-    // a new record names its account and every organization of its use; a stored one those the use newly names
+    const sent = body as unknown as AddressedWrite & { use?: { orgs: string[]; own?: boolean } };
+    // a new record names its account and every organization of its use; a stored one those the use newly names - the
+    // user itself, the use for the own sessions, is no organization (ADR-1882), and a write that says it gives them
+    // names it
     const use = sent.use?.orgs ?? [];
+    const me = this.t.me.id;
+    if (sent.use?.own === true && !use.includes(me))
+      throw new HubError('request_invalid', 400, { pointers: ['/use/own'] });
     checkAddresses(
       sent,
       row === undefined,
-      use.filter((org) => row?.uses?.includes(org) !== true),
+      use.filter((org) => org !== me && row?.uses?.includes(org) !== true),
     );
     const address = sent.address ?? row?.address ?? null;
     const version = header.version as number;

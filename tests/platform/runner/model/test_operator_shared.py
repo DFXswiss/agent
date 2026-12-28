@@ -112,6 +112,29 @@ def test_a_shared_entry_serves_only_the_organizations_the_hub_releases_it_for() 
     assert shared_pool().ended("file", ORG)
 
 
+def test_the_own_sessions_of_a_person_are_served_by_that_persons_stated_use_alone() -> None:
+    """ADR-1882, "Built: the own sessions as a use": the row names the owner and so does the sealed use. No organization
+    is served by it, no other person, and no record without a stated use."""
+    pool, mine, theirs = shared_pool(), operator.own(ALICE), operator.own(BOB)
+    add_shared(pool, "sub-a", orgs=(ALICE,), released=(ALICE,))
+    assert pool.allowed("sub-a", mine)
+    assert not any(pool.allowed("sub-a", served) for served in (theirs, ORG, None))
+    assert (pool.ended("sub-a", mine), pool.ended("sub-a", theirs)) == (False, True)
+    assert (pool.releases_nothing(mine), pool.releases_nothing(ORG)) == (False, True)
+    # the row alone or the sealed use alone serves nothing
+    add_shared(pool, "sub-b", orgs=(ORG,), released=(ALICE, ORG))
+    add_shared(pool, "sub-c", orgs=(ALICE, ORG), released=(ORG,))
+    assert [pool.allowed(name, mine) for name in ("sub-b", "sub-c")] == [False, False]
+    # another person's ID in a use gives that person nothing, and the operator's pool no own session
+    add_shared(pool, "sub-d", orgs=(BOB,), released=(BOB,), pool_flag=True)
+    pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {ORG: True}))
+    assert not pool.allowed("sub-d", theirs)
+    for owner in (ALICE, ORG):  # a body without a use
+        stated = operator._use(owner, 1, None)
+        assert stated is not None
+        assert not operator.sealed_allows(None, stated, operator.own(owner))
+
+
 def test_the_shared_rows_of_the_desired_state_and_a_sealed_use_are_checked() -> None:
     record = "01930099-0000-7000-8000-0000000000c1"
     rows = [

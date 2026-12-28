@@ -16,8 +16,9 @@
 - `org_models(connection, org, user, *, now, window, platform, catalog)`: `GET /v1/orgs/{org}/models` - the caller's
   default (`user_settings`), every model of the catalog in catalog order with its label, retirement day, limits and list
   prices and, per access, whether it offers the model now and why not:
-  * `subscription` (the caller's own primary `claude_subscription` record, not a duplicate of an organization's
-    subscription, HOT-39) and `operator` (the organization's pool as the runner serves it: the further subscriptions the
+  * `subscription` (the caller's own marked `claude_subscription` record, not a duplicate of an organization's
+    subscription, HOT-39, and every other one the caller uses for the own sessions while a device of the organization
+    takes those, `_mine`) and `operator` (the organization's pool as the runner serves it: the further subscriptions the
     one rule of list and placement releases for the organization, ADR-788, `shared_with`; for an admin's private
     organization also those of the organizations its owner is an active admin of, as the decision places its sessions,
     ADR-1907): `not_offered` when the catalog does not allow the model for `subscription`, `no_access` without the
@@ -312,9 +313,43 @@ def _own(
     return _quota_entry("subscription", [] if release is None else [_release(release, now)], release is None)
 
 
-def _operator(entries: list[dict[str, Any]], model: str, now: datetime) -> dict[str, Any]:
+def _any_own(
+    connection: Connection, accesses: Mapping[str, Any], model: str, now: datetime, *, program: str | None = None
+) -> dict[str, Any]:
+    """The access `subscription` over every record of the caller's own sessions, as the decision takes the best of them
+    (`access.best_own`): offered while one is usable for the model, else used up until the earliest known release."""
+    marked = _own(connection, accesses["user"], model, now, accesses["marked"], program=program)
+    further = _operator(accesses["mine"], model, now, "subscription")
+    if marked["available"] or further["reason"] == NO_ACCESS:
+        return marked
+    if further["available"] or marked["reason"] == NO_ACCESS:
+        return further
+    known = [parse_time(entry["until"]) for entry in (marked, further) if entry["until"] is not None]
+    return _entry("subscription", available=False, reason=QUOTA, until=min(known) if known else None)
+
+
+def _mine(
+    connection: Connection, org: UUID, user: UUID, kind: str, *, platform: PlatformState | None, now: datetime
+) -> list[dict[str, Any]]:
+    """The records of `kind` the caller uses for the own sessions besides the marked one (`shared.own_used`), as the
+    entries of a pool (`_entries`): only those the hub's verdict verifies, and none while no device of `org` runs a
+    session on one (`shared.own_startable`, asked only when there is one)."""
+    owners = {release.id: release.owner for release in shared_rule.own_used(connection, [user], (kind,))}
+    if not owners or not shared_rule.own_startable(connection, org):
+        return []
+    return _entries(connection, _verified(connection, owners, platform, kind), now)
+
+
+def _own_accesses(marked: bool, refused: bool, mine: list[dict[str, Any]]) -> dict[str, Any]:
+    """The own subscriptions as the crossing rules read them (`_crossing`): an own access while one of them is neither
+    blocked nor in need of a login, `refused` while the caller has only such ones."""
+    serving = marked or any(entry["state"] != limits.BLOCKED for entry in mine)
+    return {"marked": marked, "mine": mine, "subscription": serving, "refused": not serving and (refused or bool(mine))}
+
+
+def _operator(entries: list[dict[str, Any]], model: str, now: datetime, kind: str = "operator") -> dict[str, Any]:
     if not entries:
-        return _entry("operator", available=False, reason=NO_ACCESS)
+        return _entry(kind, available=False, reason=NO_ACCESS)
     family = quotas.model_family(model)
     usable, releases = False, []
     for entry in entries:
@@ -331,7 +366,7 @@ def _operator(entries: list[dict[str, Any]], model: str, now: datetime) -> dict[
             usable = True
         else:
             releases.append(_release(found, now))
-    return _quota_entry("operator", releases, usable)
+    return _quota_entry(kind, releases, usable)
 
 
 SHARED_WITH = (
@@ -474,7 +509,7 @@ def _family_model(
         if kind not in accesses or CATALOG_KIND[kind] not in item.kinds:
             found.append(_entry(kind, available=False, reason=NOT_OFFERED))
         elif kind == "subscription":
-            found.append(_own(connection, accesses["user"], item.model_id, now, accesses[kind], program=family))
+            found.append(_any_own(connection, accesses, item.model_id, now, program=family))
         elif kind == "operator":
             found.append(_operator(accesses[kind], item.model_id, now))
         else:
@@ -519,15 +554,16 @@ def _family_access(
     api_key = rows[combinations.API_KEY]
     if api_key.relayed:
         return {combinations.API_KEY: relay.has_record(connection, user, api_key, root_key)}
-    held = access.has_record(connection, user, access.record_kind("subscription", family))
+    kind = access.record_kind("subscription", family)
+    held = access.has_record(connection, user, kind)
     if held:
         opens = {feature for feature in shared_rule.OPENS if shared_rule.takes_further(connection, org, feature)}
         held = not own_duplicate(connection, user, family, opens=opens)
     refused = held and _own_refused(connection, user, now, family)
+    mine = _mine(connection, org, user, kind, platform=platform, now=now)
     return {
         "user": user,
-        "refused": refused,
-        "subscription": held and not refused,
+        **_own_accesses(held and not refused, refused, mine),
         "operator": _family_pool(connection, org, admin, family, platform=platform, now=now),
         "api_key": access.has_record(connection, user, api_key.credential_kind),
     }
@@ -607,7 +643,7 @@ def _model(
         if model not in catalog.allowed[CATALOG_KIND[kind]]:
             found.append(_entry(kind, available=False, reason=NOT_OFFERED))
         elif kind == "subscription":
-            found.append(_own(connection, accesses["user"], model, now, accesses["subscription"]))
+            found.append(_any_own(connection, accesses, model, now))
         elif kind == "operator":
             found.append(_operator(accesses["operator"], model, now))
         else:
@@ -662,15 +698,15 @@ def org_models(
     pool = shared_with(connection, org, platform, now, admin)
     held = access.has_record(connection, user, "claude_subscription") and not own_duplicate(connection, user)
     refused = held and _own_refused(connection, user, now)
+    mine = _mine(connection, org, user, access.record_kind("subscription", None), platform=platform, now=now)
     accesses = {
-        "refused": refused,
         "preference": "auto" if settings is None else settings[0],
         "own_to_dfx": False if settings is None else settings[2],
         "operator_to_platform": True if settings is None else settings[3],
         "user": user,
         # a refused or login-required own subscription is no own access, as for the decision (`access.walk`): it bars
         # no DFX access by the crossing rules and offers nothing
-        "subscription": held and not refused,
+        **_own_accesses(held and not refused, refused, mine),
         "operator": pool,
         "api_key": access.has_record(connection, user, "anthropic_api_key"),
         "platform": quotas.platform_available(connection, org, now, window),

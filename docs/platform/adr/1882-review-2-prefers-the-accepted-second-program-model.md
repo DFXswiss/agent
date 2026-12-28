@@ -23,6 +23,7 @@ Amended a second time on 2026-12-27 by the owner's order that both programs' sub
 Amended a third time on 2026-12-27 by the owner's order of equal rights (section "Amendment of 2026-12-27: one login for both programs"): every login command, option and flow of the first program exists for the second one, the automatic login and the own mailbox included.
 Amended on 2026-12-28 by the owner's decision that no subscription is a primary one (section "Built: every subscription of a person takes a use (2026-12-28)"): the owner chooses the use of every own subscription, and the record stored first loses its mark with that choice.
 Amended on 2026-12-28 by the same decision (section "Built: the clients name the own sessions in a use (2026-12-28)"): a use that names the person itself is the one for the own sessions, and no client shows it as an organization or loses it.
+Amended on 2026-12-28 by the same decision (section "Built: the own sessions as a use (2026-12-28)"): any number of a person's records can serve the own sessions, beside the organizations and the pool.
 Amended on 2026-12-28 by the same order (section "Amendment of 2026-12-28: one account, one record for both programs"): the check after a login and the marks of a second login of one account hold for both programs.
 Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
@@ -977,7 +978,7 @@ Two people with one subscription each could therefore not lend it, while a secon
    A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
 
 The login of the sync service does not find its record by its ID yet.
-Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
+Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
 
 ### Built: the clients name the own sessions in a use (2026-12-28)
 
@@ -998,6 +999,39 @@ The web form "Use" showed the person as an organization without a name, the card
    No session of the organization is the person's own, so a record that named the person alone would serve nobody there.
    Back at the person the use of that organization alone ends as before, also beside the own sessions, which only a client from before leaves in the use of a moved record.
    Such a client seals the use as it is: one of the own sessions alone then serves nobody in the organization until an admin chooses its use.
+
+### Built: the own sessions as a use (2026-12-28)
+
+Defect: only the marked record served the own sessions everywhere.
+A person with several subscriptions could not say that a second one serves the own sessions as well, and a record whose use was chosen served them only in the organizations its use names.
+
+1. The own sessions are a use like an organization: the sealed `use.orgs` of a person's record names the person itself, exactly as the use of an organization's record names that organization, and the hub's mirror (`hub.subscription_use`) does the same.
+   Any number of a person's records of either program can have it, beside organizations and the pool; no migration and no new form of the record is needed.
+2. Such a record serves every session of its owner, in whatever organization, and nobody else's: no reading of the rule for organizations asks for a person's ID, and `agent_hub.subscriptions.shared.own_used` reads the owner's records alone.
+   The check for a doubled account takes the person's ID for no organization (`agent_hub.subscriptions.accounts`).
+3. `PUT /v1/subscriptions/{id}` takes `use.own` true with the write that adds this use.
+   `400 request_invalid` at `/use/own` answers it without the owner in `orgs` or for a record of an organization.
+   The field exists for the order of deployment: a hub from before refuses it, so it never ends the mark of a record it could not serve afterwards.
+4. The marked record goes on serving the own sessions without any choice.
+   The access decision takes the best of the marked record and the others (`agent_hub.models.access.best_own`): the one the session runs on while it is free, else the one with more free quota, else the one that is free again first.
+   Among each other the others are chosen like the subscriptions of an organization, by the same reads and the same rules.
+   A record that is blocked or needs a login bars nothing while another one serves, and the order never passes from the own records to an organization's while one of them is only used up, as before.
+5. The order of such a record has the form every runner knows for a further subscription (`shared` with its ID); its limits, readings and needs are kept by its ID.
+   The session shows it as the own subscription, and the hold by urgency does not apply to it.
+6. A runner that opens such a record announces `subscriptions.own`, and only then the hub lists the owner among `orgs` of its row and orders it (`shared.TAKES_OWN`).
+   A session served by the central relay needs the announcement of every central executor that may serve it.
+   The runner checks what it checks for an organization: the row names the owner, and the sealed use of a record of exactly that person does (`agent_runner.model.operator.own`).
+   A record without a sealed use never serves the own sessions.
+7. The web says `use.own` true with the write that gives the use again to a record that lost it, and on no other one.
+   What the clients show and keep, and what ends with a move to an organization, the section above says.
+8. The placement counts these records as own ones on the devices that open them (`agent_hub.scheduler.reach`), and on every other device judges the session as before.
+
+Order of deployment: an older runner, or a relay with an older executor, is never ordered such a record, and the owner's marked record and the organizations' serve there as before.
+An older hub refuses `use.own` and changes nothing.
+An older client never sends the field, and a write of it that carries the use along (a new name, a new note) keeps it.
+Only a client older than those of the section above shows the person as an organization without a name, and a new use with such a tool ends this use.
+
+Still open here: the choice in the web form "Use" and in the agent tool; the reviewer's and the agent's choice of a program, which still ask for the marked record alone.
 
 ### Built: one list and one shape
 
