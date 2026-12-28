@@ -11,6 +11,7 @@ import {
   type BoardEntry,
   neutralLabel,
   projectBoard,
+  projectVersions,
   TEXT_MAX,
   validText,
 } from '../../../src/core/whiteboards/project';
@@ -42,6 +43,36 @@ describe('validText', () => {
     expect(validText('x'.repeat(TEXT_MAX))).toBe(true);
     expect(validText('x'.repeat(TEXT_MAX + 1))).toBe(false);
     expect(validText('😀'.repeat(TEXT_MAX))).toBe(true);
+  });
+});
+
+describe('projectVersions', () => {
+  it('names every version read of one entry, also before its creating event', async () => {
+    const w = await boardWorld();
+    const board = orgBoard(w.org);
+    const [a, b] = [await entryId('a'), await entryId('b')];
+    const versions = () => projectVersions(w.store.getState().events[w.org], board, a);
+    expect(versions()).toEqual([]);
+    await deliver(w, board, [
+      await boardEvent(w, board, 'whiteboard.edit', a, { text: 'Two', base_event_id: BASE }),
+      await boardEvent(w, board, 'whiteboard.entry', b, { level: 'org', text: 'Other' }),
+      // not readable as an edit
+      await boardEvent(w, board, 'whiteboard.edit', a, { text: '', base_event_id: BASE }),
+      await boardEvent(w, board, 'whiteboard.edit', a, { text: 'Three', base_event_id: BASE }),
+      // ignored like the hub: a second creating event and what follows a delete
+      await boardEvent(w, board, 'whiteboard.entry', a, { level: 'org', text: 'Again' }),
+      await boardEvent(w, board, 'whiteboard.delete', a, { base_event_id: BASE }),
+      await boardEvent(w, board, 'whiteboard.edit', a, { text: 'late', base_event_id: BASE }),
+    ]);
+    expect(versions().map((v) => [v.seq, v.kind, v.text, v.base])).toEqual([
+      [1, 'whiteboard.edit', 'Two', BASE],
+      [4, 'whiteboard.edit', 'Three', BASE],
+      [6, 'whiteboard.delete', null, BASE],
+    ]);
+    const other = projectVersions(w.store.getState().events[w.org], board, b);
+    expect(other.map((v) => [v.kind, v.text, v.base])).toEqual([['whiteboard.entry', 'Other', null]]);
+    // the events of another board of the scope are not its versions
+    expect(projectVersions(w.store.getState().events[w.org], taskBoard(w.org, w.wg, TASK), a)).toEqual([]);
   });
 });
 

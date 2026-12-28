@@ -114,13 +114,11 @@ describe('the milestones of a task', () => {
     t.client.on(`GET ${listPath(t)}`, (_body, target) => (target.includes('state=ended') ? ended : open));
     details(t);
     await waitFor(() => expect(screen.getAllByTestId('task.details.milestone')).toHaveLength(3));
-    expect(
-      reads(t)
-        .map((call) => call.target)
-        .sort(),
-    ).toEqual(
-      [`${listPath(t)}?state=open&task=${TASK}&limit=10`, `${listPath(t)}?state=ended&task=${TASK}&limit=10`].sort(),
-    );
+    // of the ended ones only as many as the two open ones leave of the ten
+    expect(reads(t).map((call) => call.target)).toEqual([
+      `${listPath(t)}?state=open&task=${TASK}&limit=10`,
+      `${listPath(t)}?state=ended&task=${TASK}&limit=8`,
+    ]);
     const links = screen.getAllByTestId('task.details.milestone.link');
     expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
       ['Title e1', `/o/${t.org}/milestones/${M1}`],
@@ -140,14 +138,15 @@ describe('the milestones of a task', () => {
       (_, index) => `0190f000-0000-7000-8000-0000000002${String(index).padStart(2, '0')}`,
     );
     const open = { ...NONE, items: ids.map((id) => milestoneRow(t, { id })), counts: COUNTS(14), profiles: {} };
-    const ended = { ...NONE, items: [milestoneRow(t, { id: M3, state: 'reached', reasons: [] })], counts: COUNTS(14) };
-    t.client.on(`GET ${listPath(t)}`, (_body, target) => (target.includes('state=ended') ? ended : open));
+    t.client.on(`GET ${listPath(t)}`, () => open);
     details(t);
     const all = await screen.findByTestId('task.details.milestones.all');
     expect(all).toHaveTextContent('Show all 14 milestones of this task');
     expect(all).toHaveAttribute('href', allOfTask(t));
     expect(all).toHaveAttribute('data-total', '14');
     expect(screen.getAllByTestId('task.details.milestone')).toHaveLength(10);
+    // the open ones fill the ten: no ended one is read
+    expect(reads(t)).toHaveLength(1);
     expect(screen.getAllByTestId('task.details.milestone.link')[0]).toHaveTextContent('Milestone');
   });
 
@@ -159,7 +158,7 @@ describe('the milestones of a task', () => {
       next_cursor: null,
     }));
     details(t);
-    await waitFor(() => expect(reads(t)).toHaveLength(2));
+    await waitFor(() => expect(reads(t)).toHaveLength(1));
     expect(screen.queryByTestId('task.details.milestones')).toBeNull();
     const u = await milestoneWorld();
     setConfig(u.store, config(false));

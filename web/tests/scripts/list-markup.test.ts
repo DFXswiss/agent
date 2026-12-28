@@ -87,12 +87,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
   'src/ui/composer/ModeChoice.tsx': {
     count: 2,
-    reason: 'the working modes of the catalogue and the modes one needs (at most 64, ADR-098)',
+    reason: 'the working modes of the catalogue (a closed list of the code, contracts/modes) and the modes one needs',
   },
-  'src/ui/modes/ModeChips.tsx': { count: 1, reason: 'the working modes that are on for a task (at most 64, ADR-098)' },
+  'src/ui/modes/ModeChips.tsx': {
+    count: 1,
+    reason: 'the working modes that are on for a task (of the closed catalogue of the code, contracts/modes)',
+  },
   'src/ui/screens/task/TaskModes.tsx': {
     count: 1,
-    reason: 'the working modes that are on for a task (at most 64, ADR-098)',
+    reason: 'the working modes that are on for a task (the closed catalogue of the code, contracts/modes)',
   },
   'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
   'src/ui/composer/OrderTodos.tsx': {
@@ -210,10 +213,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the labels of one task (at most 20); the options of a choice field are a PickerSelect or a Picker',
   },
   'src/ui/screens/tasks/FieldsDialog.tsx': {
-    count: 5,
+    count: 3,
     reason:
-      'the fields of one topic (at most 50) with their options (at most 50 per field), the six field types (closed ' +
-      'list, twice) and the two bounds of a number',
+      'the six field types (closed list, twice) and the two bounds of a number; the fields of a topic and the options ' +
+      'of a field are searchable Pickers',
   },
   'src/ui/screens/tasks/LabelsDialog.tsx': {
     count: 1,
@@ -224,26 +227,25 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: "the options of the query field's completion, at most OPTIONS_MAX (20) of core/query/complete.ts",
   },
   'src/ui/screens/tasks/TableView.tsx': {
-    count: 11,
+    count: 10,
     reason:
-      'a real table of every loaded row, a sliding window of TABLE_ROWS (200) of them rendered at a time ' +
-      '(RowWindow.tsx: "Previous 200" and "Next 200" move it, never more than 200 rows): the ' +
-      'columns to choose (the twelve built-ins and the fields of one ' +
-      'topic, at most 50), the narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown ' +
-      'columns, the two bounds of a range, the hints of one value (at most three), the rows, and grouped ' +
-      '(ADR-455 section 5a) the groups of those rows (one <tbody> each) with their rows',
+      'the table view of the Tasks page, whose rows are the window of the shared WindowedList (TABLE_ROWS): the ' +
+      'narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown columns, the two bounds of a ' +
+      'range, the hints of one value (at most three), the rows of the window, and grouped (ADR-455 section 5a) the ' +
+      'groups of those rows (one <tbody> each) with their rows; the columns to choose, the options of a column filter ' +
+      'and of a cell editor are the shared pickers (ten at a time)',
   },
   'src/ui/screens/task/TaskCustomFields.tsx': {
     count: 3,
     reason:
-      'the fields of the task topic (at most 50), the values of fields of an earlier topic of the task and the hints ' +
-      'of one value (at most three)',
+      'the first ten custom fields of a task (OVERVIEW_LIMIT, in two groups: of its topic and of an earlier one; every ' +
+      'one is on the list page task.custom-fields) and the hints of one value (at most three)',
   },
   'src/ui/screens/task/TaskLinks.tsx': {
     count: 2,
     reason:
-      'the five link kinds (closed list) and at most CANDIDATES (8) tasks to pick; the links themselves are a ' +
-      'WindowedList (task.links)',
+      'the five link kinds (closed list) and at most CANDIDATES (8) tasks to pick; the links themselves are an ' +
+      'OverviewList of the newest ten and the list page of the task (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   // the task page in two columns (work management, WM-08)
@@ -254,7 +256,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/task/work/ChoiceMenu.tsx': {
     count: 1,
-    reason: 'the types a topic offers (at most 105, the hub bound of a topic list: five built-in and own types)',
+    reason: 'the first ten choices of a field (OVERVIEW_LIMIT, useMenuSearch), a search finds the others',
   },
   'src/ui/screens/task/work/DetailColumn.tsx': {
     count: 1,
@@ -263,10 +265,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/task/work/ParentField.tsx': {
     count: 1,
     reason: 'the candidates of the parent picker: at most eight of the bounded pages the hub answers',
-  },
-  'src/ui/screens/task/work/StatusButton.tsx': {
-    count: 1,
-    reason: 'the live resolutions of the organization (at most 20, the hub bound)',
   },
   'src/ui/screens/task/work/TaskChildren.tsx': {
     count: 1,
@@ -299,29 +297,26 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'VMs: at most three)',
   },
   'src/ui/browser/BrowserTab.tsx': {
-    count: 2,
-    reason:
-      'its own window of the action record (RECORD_ROWS = 20 rows, older pages on request) and the three ' +
-      'bandwidth choices (closed list)',
-  },
-  'src/ui/task-tabs/people.tsx': {
     count: 1,
-    reason:
-      'consumption per person (KOR-46): one row per member who caused charges in the 30 days or the task, at most ' +
-      "the contract's 10 000 (the org's membership, complete by design like GET /v1/orgs/{org})",
+    reason: 'the three bandwidth choices (closed list)',
   },
   'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the supported locales (closed list)' },
   'src/ui/chat-items/operation/Card.tsx': {
-    count: 4,
+    count: 2,
     reason:
-      'facts of one operation; one GitHub page of issues or pull requests and one page of comments (per_page at most ' +
-      '100) and the labels of one entry (at most 100, runner github/issues.py)',
+      'the facts of one operation (a handful) and the first ten labels of one entry (OVERVIEW_LIMIT, the rest at ' +
+      'GitHub); its issues, pull requests and comments are OverviewLists, whole on their list page operation.result',
+  },
+  'src/ui/claude-items/file-group.tsx': {
+    count: 1,
+    reason: 'the newest ten files of one run of file changes (OVERVIEW_LIMIT), the rest on their list page',
   },
   'src/ui/claude-items/parts/Operation.tsx': {
     count: 3,
     reason:
-      'the Claude Code form of the operation card (ADR-105 addendum): the labels of one entry (at most 100), one ' +
-      'GitHub page of issues or pull requests (per_page at most 100) and the facts of one operation',
+      'the Claude Code form of the operation card (ADR-105 addendum): the first ten labels of one entry, the first ' +
+      'ten issues or pull requests of a result (OVERVIEW_LIMIT, whole on their list page operation.result) and the ' +
+      'facts of one operation (a handful)',
   },
   'src/ui/claude-items/parts/File.tsx': {
     count: 2,
@@ -405,6 +400,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the fixed start steps of a session (core/tasks/countdown STEPS, seven)',
   },
+  'src/ui/whiteboard/Board.tsx': { count: 1, reason: 'the ten newest notes of a board beside other content' },
   'src/ui/whiteboard/LineDiff.tsx': {
     count: 1,
     reason: 'lines of a clipped diff (useClipped: at most 20 000 characters at a time)',
@@ -413,9 +409,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/work/DragDrop.tsx': {
     count: 2,
     reason:
-      'the six dots of the drag handle and the targets of "Move to …" (the targets of one place: the three ' +
-      'categories of a status, the columns of a board, at most ten; the moves of the status button, the ' +
-      'transitions of a workflow, at most 200 live ones, a few from one status)',
+      'the six dots of the drag handle and the first ten targets of "Move to …" (OVERVIEW_LIMIT, useMenuSearch), a ' +
+      'search finds the others',
   },
   'src/ui/work/KeyText.tsx': {
     count: 1,
@@ -451,9 +446,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the timeline of a topic, each list bounded: the first ten epics, and the first ten children of an epic opened ' +
       'on request (the hub page of TIMELINE_SHOWN; every other one is on the full list ' +
-      '/o/:org/topics/:topic/timeline/all); the three figures of the summary; the marks of the axis (at most 53, the ' +
-      'Mondays of 364 days); the links of a page of ten rows, as marks and as their arrows; and the days of the period ' +
-      'as drop targets while a handle is lifted (at most 364, never shown as a list)',
+      '/o/:org/topics/:topic/timeline/all); the three figures of the summary. No entries: the marks of the axis (one per ' +
+      'Monday or month of the period), the links between the ten rows as marks and as their arrows, and the days of the ' +
+      'period as unseen drop targets while a handle is lifted',
   },
   // the backlog and the sprints of a topic (ADR-906 sections 4 and 10, WM-21)
   'src/ui/screens/backlog/BacklogScreen.tsx': {
@@ -552,15 +547,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/tasks/TaskTable.tsx': {
     count: 5,
     reason:
-      'the task states (closed list), and the grouped list of the dashboard (ADR-455 section 5a): the groups and ' +
-      'their rows: every loaded row counted, a sliding window of MAX_ROWS (200) of them rendered at a time ' +
-      '(RowWindow.tsx: "Previous 200" and "Next 200", a collapsed group none); "Load more" pages as the windowed list ' +
-      'does; the four fixed board columns and the board cards from ' +
-      'the shared WindowedList window (at most LIST_MAX_ROWS)',
+      'the task states (closed list), the grouped list of the dashboard (ADR-455 section 5a) - the groups and their ' +
+      'rows of the shared WindowedList window (MAX_ROWS), a collapsed group none -, the five fixed board columns and ' +
+      'the board cards from the shared WindowedList window (LIST_MAX_ROWS)',
   },
   'src/ui/task-tabs/operations/OperationsTab.tsx': {
     count: 1,
-    reason: 'transitions of one operation (at most 100, hub operations/read.py)',
+    reason:
+      'the steps of one operation: received, decided, executing and ended, at most 4, as no step leads back ' +
+      '(hub outbox/handlers_operation.py, `ALLOWED_FROM`)',
   },
   // the cost monitoring (ADR-1010): its people, tasks and models are OverviewLists and WindowedLists
   'src/ui/screens/costs/parts.tsx': {
@@ -610,6 +605,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the text and mention pieces of one prompt (a mention names at most 20 people)',
   },
+  'src/ui/task-tabs/chat/PromptQueue.tsx': {
+    count: 1,
+    reason: 'the first ten waiting instructions of a task (calm pages C3); every one is on the list page task.queue',
+  },
   'src/ui/task-tabs/chat/Mentions.tsx': {
     count: 1,
     reason: 'the people the mention picker shows: at most eight, a search narrows them',
@@ -624,10 +623,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'text and link pieces of one text (a piece per URL; chat texts at most 20 000 characters at a time, HOT-05; a ' +
       'whiteboard entry at most 64 KiB)',
-  },
-  'src/ui/screens/community/MutedUsers.tsx': {
-    count: 1,
-    reason: 'users a moderator muted, each an explicit moderator action (shown to moderators only, on request)',
   },
   'src/ui/pulls/LinkForm.tsx': {
     count: 1,
@@ -697,10 +692,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/pulls/parts.tsx': {
     count: 1,
     reason: 'the workgroups the user reads as the level bar (navigation, like the phone menu Workgroups.tsx)',
-  },
-  'src/ui/screens/session/children/ChildrenTab.tsx': {
-    count: 2,
-    reason: 'subagents of one session: at most 10 per task and depth 2 (hub operations/limits.py)',
   },
   'src/ui/screens/starts/StartsScreen.tsx': {
     count: 1,

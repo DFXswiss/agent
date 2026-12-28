@@ -1,12 +1,14 @@
 // The milestones a task belongs to, on its tab "Details" (ADR-1049 section 9, rule E-61): only the way to them - the
 // titles of its open and its ended milestones as links to their pages, at most ten (C3), from the hub's lists for the
-// task (`GET …/milestones?task=`: the milestones that hold the task or one of its pull requests), the open ones first.
+// task (`GET …/milestones?task=`: the milestones that hold the task or one of its pull requests), the open ones first;
+// of the ended ones only as many are read as the open ones leave of the ten.
 // "Show all {n}" leads to the full list of the task's milestones (`/o/:org/milestones/all?task=`), `{n}` the hub's
 // `counts.all` of that query; the page counts nothing itself. Their states and figures are shown in the one place of
 // milestones. Nothing while the hub has the feature off, while the task belongs to none, or when the reads fail.
 import '../../core/i18n/lazy/milestone';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
+import type { MilestonePage } from '../../core/milestones/api';
 import { milestonesOn } from '../../core/work/features';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { useStore } from '../hooks/useStore';
@@ -22,16 +24,36 @@ export function TaskMilestones({ org, task }: { readonly org: string; readonly t
   return on ? <Links org={org} task={task} /> : null;
 }
 
-function Links({ org, task }: { readonly org: string; readonly task: string }) {
+interface TaskRef {
+  readonly org: string;
+  readonly task: string;
+}
+
+function Links({ org, task }: TaskRef) {
+  // each read is keyed by its query: the same query reads once per opening of the tab
+  const open = useMilestoneList(org, { state: 'open', task, limit: OVERVIEW_LIMIT }).value;
+  if (open === null || open.counts.all === 0) return null;
+  const room = OVERVIEW_LIMIT - open.items.length;
+  if (room <= 0 || open.counts.ended === 0) return <Titles org={org} task={task} open={open} ended={[]} />;
+  return <WithEnded org={org} task={task} open={open} room={room} />;
+}
+
+/** The open milestones with as many ended ones after them as there is room for. */
+function WithEnded({ open, room, ...of }: TaskRef & { readonly open: MilestonePage; readonly room: number }) {
+  const ended = useMilestoneList(of.org, { state: 'ended', task: of.task, limit: room }).value;
+  return ended === null ? null : <Titles {...of} open={open} ended={ended.items} />;
+}
+
+function Titles({
+  org,
+  task,
+  open,
+  ended,
+}: TaskRef & { readonly open: MilestonePage; readonly ended: MilestonePage['items'] }) {
   const { t, locale } = useI18n();
   const name = useMilestoneName();
-  // each read is keyed by its query: the same query reads once per opening of the tab
-  const open = useMilestoneList(org, { state: 'open', task, limit: OVERVIEW_LIMIT });
-  const ended = useMilestoneList(org, { state: 'ended', task, limit: OVERVIEW_LIMIT });
-  if (open.value === null || ended.value === null) return null;
-  const all = open.value.counts.all;
-  if (all === 0) return null;
-  const items = [...open.value.items, ...ended.value.items].slice(0, OVERVIEW_LIMIT);
+  const all = open.counts.all;
+  const items = [...open.items, ...ended].slice(0, OVERVIEW_LIMIT);
   return (
     <section className="flex min-w-0 flex-col gap-1" data-testid="task.details.milestones">
       <h2 className="text-sm text-gray-600">{t('milestone.task-details.heading')}</h2>
