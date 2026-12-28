@@ -18,6 +18,7 @@ import { orgKeys } from '../credentials/orgkeys';
 import {
   changeSubscription,
   type Edit,
+  emailOf,
   entryFrom,
   type FirstNumbers,
   listedProvider,
@@ -36,7 +37,6 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type RequestsContext, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
-import { programEmail } from './addresses';
 import { orgFirst, orgList, sealedRecords } from './onelist';
 
 /** Where the user ends a login of the second provider there (the platform cannot; `PROGRAM_REVOKE_AT` of the
@@ -46,16 +46,23 @@ export const PROGRAM_REVOKE_URL = 'https://chatgpt.com/';
 /** Where a login ends at its provider. */
 export const revokeUrl = (provider: Program): string => (provider === 'openai' ? PROGRAM_REVOKE_URL : REVOKE_URL);
 
-/** What tells two logins of the second provider apart: its address in lower case and the account it names. */
+/** Whether a login of the provider names its account, which shows two of one account: the second provider's. */
+const namesAccount = (provider: Program): boolean => provider === 'openai';
+
+/** What tells two logins of one provider apart: the address in lower case and the account the login names. A login of
+ *  the first provider names no account and its token no address, so its stored address alone tells. */
 export interface ProgramAccount {
   readonly email: string | null;
   readonly account: string | null;
 }
 
-export const accountOf = (body: unknown): ProgramAccount => ({
-  email: programEmail(body)?.toLowerCase() ?? null,
-  account: isRecord(body) && typeof body.account_id === 'string' ? body.account_id : null,
-});
+export function accountOf(body: unknown, provider: Program): ProgramAccount {
+  const found = isRecord(body) ? body : {};
+  return {
+    email: emailOf(provider, found)?.toLowerCase() ?? null,
+    account: namesAccount(provider) && typeof found.account_id === 'string' ? found.account_id : null,
+  };
+}
 
 /** Whether two logins are of one account, which has one quota (ADR-1882, "One account, one record"): the same address,
  *  and no two different accounts. The account alone says nothing: the members of a team share it, each with a quota of
@@ -119,8 +126,8 @@ export async function loadOrgManaged(context: RequestsContext, org: string, firs
     const answer = { owner_id: org, record: row.record };
     const { item, body: opened } = await entryFrom(context, row, answer, keys, incomplete, org);
     let sameAs: string | null = null;
-    if (row.provider === 'openai' && opened !== null) {
-      const account = accountOf(opened);
+    if (row.provider !== null && namesAccount(row.provider) && opened !== null) {
+      const account = accountOf(opened, row.provider);
       sameAs = accounts.find((known) => sameAccount(known.account, account))?.title ?? null;
       if (item.email !== null) accounts.push({ title: item.name ?? item.email, account });
     }
@@ -154,10 +161,12 @@ export const logoutManaged = (context: RequestsContext, item: Managed): Promise<
  *  the other record's. */
 const refusedLogin: Edit = (body) => wordsOnly(body);
 
-/** A subscription of the organization whose account is unknown here, since its record does not open, and why: it may be
- *  of the compared account. */
+/** A subscription of the organization that was not compared, and why: its record does not open here, or one of the two
+ *  logins names no address (`no_address`, a move only). It may be of the compared account. */
 export interface NotCompared {
   readonly id: string;
+  /** The provider of the compared login, known without opening the record. */
+  readonly provider: Program;
   readonly code: string;
 }
 
@@ -183,7 +192,9 @@ export async function refuseSameAccount(
 ): Promise<AccountCheck> {
   const body = await orgList(context, org);
   if (!isRecord(body) || !Array.isArray(body.subscriptions)) throw new HubError('unavailable', 200);
-  const rows = orgRows(body).filter((row) => row.provider === 'openai');
+  const rows = orgRows(body).flatMap(({ provider, ...row }) =>
+    provider !== null && namesAccount(provider) ? [{ ...row, provider }] : [],
+  );
   const own = rows.find((row) => (id === null ? row.primary : row.id === id));
   const keys = await orgKeys(context, org);
   const logins = [];
@@ -194,12 +205,12 @@ export async function refuseSameAccount(
       opened = await openSubscription(context, row.id, { owner_id: org, record: row.record }, keys, org);
     } catch (error) {
       if (row === own) throw error;
-      notCompared.push({ id: row.id, code: requestErrorCode(error) });
+      notCompared.push({ id: row.id, provider: row.provider, code: requestErrorCode(error) });
       continue;
     }
     // one that holds no login has no account to compare
     if (opened.body.token === undefined) continue;
-    const account = accountOf(opened.body);
+    const account = accountOf(opened.body, row.provider);
     const { version, ts } = opened.header as { version: number; ts: string };
     const title = typeof opened.body.name === 'string' ? opened.body.name : account.email;
     logins.push({ row, version, ts, account, title });

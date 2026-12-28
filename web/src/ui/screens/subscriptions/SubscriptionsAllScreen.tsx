@@ -21,7 +21,7 @@
 // figures come first, the records are opened behind them (within 100 ms). An older hub may take up to a minute for them:
 // there the records are opened at once and stand without figures until those are there (`UnfiguredList.tsx`), also one
 // that is new since the figures shown: it stands in the one list, in every order as a row without a figure.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { searchMatches } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
@@ -55,6 +55,7 @@ import { useAppEnv } from '../../shell/context';
 import { AddressNotes, AddressOutcomes, notesById } from '../../subscriptions/AddressOutcomes';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { useSubscriptionsRead } from '../../subscriptions/NetFree';
+import { OrgProgramLogin } from '../../subscriptions/OrgProgramLogin';
 import type { OnLogin } from '../../subscriptions/ProviderList';
 import {
   noMatch,
@@ -112,7 +113,7 @@ function useListPage() {
   const [round, setRound] = useState(0);
   const onLogin = useCallback<OnLogin>(
     (row) => {
-      // these log in on "Model access" (`startLoginPath`: the own subscription's login opens there at once)
+      // the one of the own sessions logs in on "Model access" (`startLoginPath`: its login opens there at once)
       if (onAccessPage(row)) {
         void navigate(startLoginPath(row));
       } else {
@@ -172,11 +173,45 @@ function useListPage() {
 
 type ListState = ReturnType<typeof useListPage>;
 
+interface LoginProps {
+  readonly login: NonNullable<ListState['login']>;
+  readonly onDone: () => void;
+  readonly onClose: () => void;
+}
+
+/** The login of a subscription of each provider this version knows. */
+const LOGINS: Readonly<Record<string, ((props: LoginProps) => ReactNode) | undefined>> = {
+  claude: ({ login, onDone, onClose }) => (
+    <SubscriptionLogin
+      // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
+      input={{
+        subscriptionId: login.key,
+        mode: login.mailbox ? 'automatic' : 'manual',
+        ...(login.mailbox && { ownMailbox: true }),
+      }}
+      onDone={onDone}
+      onClose={onClose}
+    />
+  ),
+  // by its ID: the plain login fills the user's primary record
+  openai: ({ login, onDone, onClose }) => (
+    <OrgProgramLogin target={{ subscriptionId: login.key }} onDone={onDone} onClose={onClose} />
+  ),
+};
+
 /** The login that runs on the page: of one subscription at a time, opened by its row or by `?login=<id>`. */
 function LoginSection({ state }: { readonly state: ListState }) {
   const { fullName } = useTexts();
   const { login } = state;
-  if (login === null) return null;
+  // no login of a provider this version does not know or the hub does not name
+  const Login = LOGINS[login?.provider ?? ''];
+  if (login === null || Login === undefined) return null;
+  // every click is a new login
+  const key = `${login.key}:${state.round}`;
+  const done = () => {
+    state.closeLogin();
+    state.reload();
+  };
   return (
     <section
       className="flex flex-col gap-1"
@@ -185,20 +220,7 @@ function LoginSection({ state }: { readonly state: ListState }) {
       data-mode={login.mailbox ? 'automatic' : 'manual'}
     >
       <h2 className="font-semibold [overflow-wrap:anywhere]">{fullName(login)}</h2>
-      <SubscriptionLogin
-        key={`${login.key}:${state.round}`}
-        // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
-        input={{
-          subscriptionId: login.key,
-          mode: login.mailbox ? 'automatic' : 'manual',
-          ...(login.mailbox && { ownMailbox: true }),
-        }}
-        onDone={() => {
-          state.closeLogin();
-          state.reload();
-        }}
-        onClose={state.closeLogin}
-      />
+      <Login key={key} login={login} onDone={done} onClose={state.closeLogin} />
     </section>
   );
 }

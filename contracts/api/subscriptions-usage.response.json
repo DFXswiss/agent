@@ -40,7 +40,7 @@
             "$ref": "#/$defs/subscription_usage"
           },
           "minItems": 0,
-          "maxItems": 6200
+          "maxItems": 6400
         },
         { "type": "null" }
       ]
@@ -116,7 +116,7 @@
           "type": "array",
           "items": { "$ref": "#/$defs/person_subscription" },
           "minItems": 1,
-          "maxItems": 6200
+          "maxItems": 6400
         },
         "subscriptions_total": {
           "$ref": "#/$defs/count",

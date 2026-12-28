@@ -61,13 +61,14 @@ def _later(meter: Meter, record: str) -> None:
     )
 
 
-def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None:
+@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter, kind: str) -> None:
     """`still_shown` says of every subscription and organization what the list (`usable_by`) says, in each state the
-    rule knows, before and after a membership, a release or the grant of the pool ended."""
+    rule knows, before and after a membership, a release or the grant of the pool ended, for either program."""
     writer, reader, admin, org = meter.scene.writer, meter.scene.reader, meter.scene.admin, meter.desk.org
     stranger, elsewhere = meter.scene.stranger, new_id()
     log = _platform(meter, operator=admin)
-    records = [_record(meter, reader, primary=True), _record(meter, reader, primary=False)]
+    records = [_record(meter, reader, primary=True, kind=kind), _record(meter, reader, primary=False, kind=kind)]
     uses: tuple[tuple[Actor, bool, list[str]], ...] = (
         (writer, True, [org]),
         (reader, False, [org]),
@@ -79,13 +80,21 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None
         (stranger, True, [org]),
     )
     for owner, pool, orgs in uses:
-        records.append(_record(meter, owner, primary=False))
+        records.append(_record(meter, owner, primary=False, kind=kind))
         _use(meter, records[-1], owner, pool=pool, orgs=orgs)
-    records.append(_record(meter, admin, primary=False))
+    records.append(_record(meter, admin, primary=False, kind=kind))
     meter.execute(
-        "UPDATE hub.credential SET owner_id = %s, owner_kind = 'org', kind = 'openai_subscription' WHERE id = %s",
+        "UPDATE hub.credential SET owner_id = %s, owner_kind = 'org' WHERE id = %s",
         org,
         records[-1],
+    )
+    # its use names the organization, as the client or the database writes it
+    meter.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+        " VALUES (%s, %s, false, jsonb_build_array(%s::text), now()) ON CONFLICT (credential_id) DO NOTHING",
+        records[-1],
+        org,
+        org,
     )
     pairs = [(UUID(record), place) for record in records for place in (org, elsewhere)]
 

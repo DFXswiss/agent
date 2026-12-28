@@ -8,6 +8,7 @@ import { mount } from './calm/harness';
 const items = (count: number) =>
   Array.from({ length: count }, (_, index) => ({
     id: `0190f000-0000-7000-8000-${String(index).padStart(12, '0')}`,
+    provider: 'openai' as const,
     code: 'decrypt_failed',
   }));
 

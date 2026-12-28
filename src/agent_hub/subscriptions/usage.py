@@ -118,7 +118,7 @@ from agent_hub.models.quotas import unopened
 from agent_hub.orgs import rights
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
-from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, Shared, usable_by, without_device
+from agent_hub.subscriptions.shared import KINDS, LOG, SHARED_ANSWER, Shared, usable_by, without_device
 from agent_hub.subscriptions.store import family_records, owner_records, provider_of, readings_for, readings_of
 from agent_hub.subscriptions.usagehours import LISTED_SPANS, SPAN_PARTS, USED_SPANS, hour_of, whole_from
 
@@ -228,10 +228,10 @@ that entry alone (`USES`): the present holder when it held the subscription at s
 the owners at the use, which a transfer keeps (`orgowned.MIRRORS`), the first by ID; none without such use. That owner
 may be the caller, who gave the subscription away since: it is another owner's now, so its entry is never an own
 one."""
-MAX_ANSWER = MAX_SUBSCRIPTIONS + SHARED_ANSWER + 1000
-"""The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS`), the workspace's
-up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the answer is
-logged (`subscriptions_usage_over_answer`), never cut: what a member may see is shown, as the list does."""
+MAX_ANSWER = MAX_SUBSCRIPTIONS * len(KINDS) + SHARED_ANSWER + 1000
+"""The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS` of each program), the
+workspace's up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the
+answer is logged (`subscriptions_usage_over_answer`), never cut: what a member may see is shown, as the list does."""
 MAX_SESSIONS = 100
 """The most sessions of the caller one shared subscription names (the newest use first; `tasks_truncated` when the
 bound left some out)."""

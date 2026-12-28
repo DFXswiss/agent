@@ -77,7 +77,7 @@ from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, own_usage
 from agent_hub.subscriptions import need
 from agent_hub.subscriptions.accounts import duplicate_owners
-from agent_hub.subscriptions.shared import released_in
+from agent_hub.subscriptions.shared import released_in, walk_kinds
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -296,9 +296,11 @@ def rows_for(
     if identities is not None and not identities:
         return []
     readings = _further_readings(connection, "owner_id = %s", user)
-    duplicate = bool(duplicate_owners(connection, [user]))
     needs = need.of_owner(connection, user)
     records = owner_records(connection, user) if identities is None else identities
+    # one read per program the user holds a primary record of (a primary one alone is a duplicate, `accounts`)
+    held_primary = sorted({identity.kind for identity in records if identity.primary})
+    duplicate = {kind for kind in held_primary if duplicate_owners(connection, [user], kind)}
     # the limits the hub keeps centrally (ADR-818 section 6): a further record's by its ID, the primary record's by the
     # owner's key (`limits.own_key`, ended by `limits.renewed`)
     own = limits.own_key(user)
@@ -323,7 +325,7 @@ def rows_for(
             fable = further_state(windows, now, limit, fable=True)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
         wanted = need_of(needs.get(identity.id), reading, blocked)
-        found.append({**row, "duplicate": duplicate and identity.primary, "need": wanted})
+        found.append({**row, "duplicate": identity.primary and identity.kind in duplicate, "need": wanted})
     return found
 
 
@@ -437,7 +439,7 @@ def family_reading(connection: Connection, owner: UUID | str, family: str) -> di
 
 @dataclass(frozen=True)
 class FamilyRecord:
-    """The owner's own subscription login of a further program's family (`family_records`): the family, the stored
+    """An own subscription login of the owner of a further program's family (`family_records`): the family, the stored
     record, its newest reading as `rows_for` names a reading (None before the first one) and the stored need of the
     measuring device (`agent_hub.subscriptions.need`, None without one)."""
 
@@ -453,17 +455,17 @@ FAMILY_RECORDS = (
     + ", q.windows, q.unreadable, q.fetched_at, q.device_id, n.cause, n.blocker, n.since FROM hub.credential c"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
     " LEFT JOIN hub.subscription_need n ON n.credential_id = c.id"
-    " WHERE c.owner_id = %s AND c.kind = ANY(%s) AND c.is_primary ORDER BY c.kind"
+    " WHERE c.owner_id = %s AND c.kind = ANY(%s) ORDER BY c.kind, c.is_primary DESC, c.id"
 )
 """Every own subscription login of a further program's family of the owner with its newest reading and its stored
-need, in one read (`family_records`): one record per kind and owner (`credential_owner_primary`)."""
+need, in one read (`family_records`), of each kind the primary one first, by the index `credential_owner_kinds`."""
 
 
 def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
-    """The owner's own subscription logins of the further programs' families (`FAMILY_KINDS`), by kind, each with its
-    newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`, `windows`) and its stored
-    need: the rows of
-    "My subscriptions" of the second agent program (`agent_hub.subscriptions.summary.program_rows`)."""
+    """The owner's own subscription logins of the further programs' families (`FAMILY_KINDS`), the primary one and the
+    further ones, by kind, each with its newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`,
+    `unreadable`, `windows`) and its stored need: the rows of "My subscriptions" of the second agent program
+    (`agent_hub.subscriptions.summary.program_rows`)."""
     width = len(IDENTITY_COLUMNS.split(","))
     found = []
     for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES))).fetchall():
@@ -503,7 +505,13 @@ def set_use(
 
 
 def shared_for(
-    connection: Connection, device: UUID, orgs: list[str], platform: PlatformState | None, *, jit_off: bool = False
+    connection: Connection,
+    device: UUID,
+    orgs: list[str],
+    platform: PlatformState | None,
+    *,
+    kinds: Sequence[str] | None = None,
+    jit_off: bool = False,
 ) -> list[dict[str, Any]]:
     """The further subscriptions the device may be asked to use (ADR-788): the rule of `shared.released_in` over the
     organizations the device serves - the operator's pool only with `platform`, the verified platform state, which the
@@ -511,12 +519,22 @@ def shared_for(
     and only those whose owner's credential key the device holds (a user's `CK`, or an organization's key for a
     subscription the organization owns, ADR-1892; the rule of `eligibility.eligible_owners` for every owner at once);
     ordered by record ID. The runner uses one for a session only when `orgs` names the session's organization and the
-    sealed `use` allows it as well. `jit_off` as in `shared.released_in`."""
-    releases = released_in(connection, orgs, platform, jit_off=jit_off)
+    sealed `use` allows it as well. `kinds`: the programs whose releases the device reads (None:
+    `shared.walk_kinds`) - with those of the second one (a device that announced `model.program_personal`) each row
+    names its `kind`, so the runner opens it as a record of that program; an older runner takes every row for one
+    of the first program and gets no other, in the former form. `jit_off` as in `shared.released_in`."""
+    asked = walk_kinds() if kinds is None else tuple(kinds)
+    releases = released_in(connection, orgs, platform, kinds=asked, jit_off=jit_off)
+    named = asked != walk_kinds()
     owners = {release.owner for release in releases}
     holding = org_key_owners(connection, device, owners) | eligible_users(connection, device) if owners else set()
     found = [
-        {"subscription_id": str(release.id), "owner_id": str(release.owner), "orgs": release.orgs()}
+        {
+            "subscription_id": str(release.id),
+            "owner_id": str(release.owner),
+            "orgs": release.orgs(),
+            **({"kind": release.kind} if named else {}),
+        }
         for release in releases
         if release.owner in holding
     ]
