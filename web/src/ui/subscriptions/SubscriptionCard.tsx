@@ -54,6 +54,38 @@ interface Labels {
  *  also one with spaces around it, and neither is a change that is stored as `seen` (it is stored trimmed). */
 const edited = (value: string, seen: string): boolean => value !== seen && value.trim() !== seen;
 
+/** A write of the card that failed: `what` was to be done, of a save the labels that are not stored. */
+interface Failure {
+  readonly code: string;
+  readonly what: 'logout' | 'remove' | Partial<Labels>;
+}
+
+/** What failed and why, so a late failure below a form opened after it says which write it was. */
+function CardFailure({ code, what }: Failure) {
+  const { t } = useI18n();
+  const reason = useRefusal()(code);
+  const text = () => {
+    if (what === 'logout') return t('subscription-login.logout-failed', { reason });
+    if (what === 'remove') return t('subscription-login.remove-failed', { reason });
+    const labels = [
+      ...(what.name === undefined ? [] : [t('subscription-login.save-failed.name', { value: what.name })]),
+      ...(what.note === undefined
+        ? []
+        : [
+            what.note === ''
+              ? t('subscription-login.save-failed.no-note')
+              : t('subscription-login.save-failed.note', { value: what.note }),
+          ]),
+    ];
+    return t('subscription-login.save-failed.of', { what: labels.join(', '), reason });
+  };
+  return (
+    <p role="alert" className="[overflow-wrap:anywhere]" data-testid="subcard.failed" data-code={code}>
+      {text()}
+    </p>
+  );
+}
+
 /** Whether the subscription `id` has an open form now. */
 export type OnOpen = (id: string, open: boolean) => void;
 
@@ -158,7 +190,6 @@ export function SubscriptionCard({
   const { t, error } = useI18n();
   const names = useTexts();
   const reason = useReason();
-  const refusal = useRefusal();
   const adminOf = useAdminOrgs();
   const { id, owned } = item;
   const [open, setOpen] = useState<Open>('none');
@@ -203,41 +234,66 @@ export function SubscriptionCard({
     setNote(labels.note);
     setOpen('edit');
   };
-  const [failure, setFailure] = useState<string | null>(null);
+  // the ones since the last write was started: a save that waited for another one leaves that one's failure
+  const [failures, setFailures] = useState<readonly Failure[]>([]);
   const [revoke, setRevoke] = useState(false);
-  const run = async (work: () => Promise<void>, after: () => void = () => setOpen('none')) => {
-    setFailure(null);
+  const run = async (
+    what: () => Failure['what'],
+    work: () => Promise<void>,
+    after: () => void = () => setOpen('none'),
+  ) => {
+    setFailures([]);
     try {
       await work();
       after();
       onChanged();
     } catch (error) {
-      setFailure(failureCode(error));
+      const failed = { code: failureCode(error), what: what() };
+      setFailures((before) => [...before, failed]);
     }
+  };
+  // the saves of the card run one after the other, in the order they were sent: an older one never writes over a later
+  // one. The form that sent the running or waiting one sends no second one
+  const saves = useRef<Promise<void>>(Promise.resolve());
+  const [saving, setSaving] = useState<number | null>(null);
+  const inTurn = (save: () => Promise<void>): Promise<void> => {
+    const turn = saves.current.then(save);
+    saves.current = turn.catch(() => undefined);
+    return turn;
   };
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
     const shown = () => lastForm.current === form;
+    let unsaved: Partial<Labels> = {
+      ...(edited(name, seen.name) && { name: name.trim() }),
+      ...(edited(note, seen.note) && { note: note.trim() }),
+    };
     const save = async () => {
-      const renamed = edited(name, seen.name);
-      if (renamed) {
-        await renameManaged(app.tasks, item, name);
-        wrote({ name: name.trim() }, shown());
+      const { name: newName, note: newNote } = unsaved;
+      if (newName !== undefined) {
+        await renameManaged(app.tasks, item, newName);
+        wrote({ name: newName }, shown());
+        unsaved = newNote === undefined ? {} : { note: newNote };
       }
-      if (!edited(note, seen.note)) return;
+      if (newNote === undefined) return;
       try {
-        await noteManaged(app.tasks, item, note);
+        await noteManaged(app.tasks, item, newNote);
       } catch (error) {
         // the new name is written all the same, so the list is read again below the open form
-        if (renamed) onChanged();
+        if (newName !== undefined) onChanged();
         throw error;
       }
-      wrote({ note: note.trim() }, shown());
+      wrote({ note: newNote }, shown());
     };
-    void run(save, () => {
-      // closes its own form alone, neither a later one nor another form opened meanwhile
-      if (shown()) setOpen((now) => (now === 'edit' ? 'none' : now));
-    });
+    setSaving(form);
+    void run(
+      () => unsaved,
+      () => inTurn(save).finally(() => setSaving((now) => (now === form ? null : now))),
+      () => {
+        // closes its own form alone, neither a later one nor another form opened meanwhile
+        if (shown()) setOpen((now) => (now === 'edit' ? 'none' : now));
+      },
+    );
   };
   // a new name has to be one; one nobody changed stays as it is, also none (the subscription is titled by its address)
   const named = !edited(name, seen.name) || isLabel(name.trim(), 64);
@@ -267,6 +323,7 @@ export function SubscriptionCard({
     t('subscription-login.logout'),
     () =>
       void run(
+        () => 'logout',
         () => logoutManaged(app.tasks, item),
         () => setRevoke(true),
       ),
@@ -413,7 +470,7 @@ export function SubscriptionCard({
             onChange={(event) => setNote(event.target.value)}
             data-testid="subcard.note"
           />
-          <button type="submit" className={PRIMARY} disabled={!named} data-testid="subcard.save">
+          <button type="submit" className={PRIMARY} disabled={!named || saving === form} data-testid="subcard.save">
             {t('subscription-login.save')}
           </button>
           <button type="button" className={BUTTON} onClick={() => setOpen('none')} data-testid="subcard.cancel">
@@ -458,7 +515,10 @@ export function SubscriptionCard({
             type="button"
             className={PRIMARY}
             onClick={() =>
-              void run(() => removeSubscription(app.tasks, item.id, owned === undefined && item.provider === 'openai'))
+              void run(
+                () => 'remove',
+                () => removeSubscription(app.tasks, item.id, owned === undefined && item.provider === 'openai'),
+              )
             }
             data-testid="subcard.remove.yes"
           >
@@ -469,11 +529,9 @@ export function SubscriptionCard({
           </button>
         </div>
       )}
-      {failure !== null && (
-        <p role="alert" data-testid="subcard.failed" data-code={failure}>
-          {t('subscription-login.save-failed', { reason: refusal(failure) })}
-        </p>
-      )}
+      {failures.map((failure, index) => (
+        <CardFailure key={index} {...failure} />
+      ))}
     </article>
   );
 }

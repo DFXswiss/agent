@@ -924,6 +924,86 @@ describe("the actions of the organization's subscriptions", () => {
     expect(await w.opened(id)).toMatchObject({ name: 'New', note: 'typed later' });
   });
 
+  it.each(LABELLED)('runs the saves of a card one after the other ($provider)', async ({ id }) => {
+    const w = await page();
+    const found = await act(id, 'edit');
+    let release: () => void = () => undefined;
+    w.hub.heldGet.set(id, new Promise<void>((resolve) => (release = resolve)));
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'the older note' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    // the form that sent it sends no second one, a form opened after it does
+    expect(found.getByTestId('subcard.save')).toBeDisabled();
+    fireEvent.click(found.getByTestId('subcard.cancel'));
+    await act(id, 'edit');
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'the later note' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    expect(found.getByTestId('subcard.save')).toBeDisabled();
+    release();
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    expect(await w.opened(id)).toMatchObject({ name: 'New', note: 'the later note' });
+    // the name and the note of the first save, then the note of the second one, none of them repeated
+    expect(w.hub.puts.filter((put) => put.id === id)).toHaveLength(3);
+    expect(screen.queryByTestId('subcard.failed')).toBeNull();
+  });
+
+  /** What the page says of a save whose name and note are not stored, and of one that was to remove the note. */
+  const NOT_SAVED = {
+    en: ['Not saved (name “New”, note “typed first”): ', 'Not saved (the removal of the note): '],
+    de: [
+      'Nicht gespeichert (Bezeichnung „New“, Notiz „typed first“): ',
+      'Nicht gespeichert (das Entfernen der Notiz): ',
+    ],
+  } as const;
+
+  it.each(
+    LABELLED.flatMap((seat) => [
+      { ...seat, locale: 'en' as const },
+      { ...seat, locale: 'de' as const },
+    ]),
+  )('says below a later form which save failed ($provider, $locale)', async ({ id, name, locale }) => {
+    const w = await manageWorld();
+    await fill(w);
+    mount(w.t, PAGES, '/subscriptions/manage', locale);
+    const found = await act(id, 'edit');
+    let release: () => void = () => undefined;
+    w.hub.heldGet.set(id, new Promise<void>((resolve) => (release = resolve)));
+    // the name of the first save fails, then the note of the second one
+    w.hub.failPut = [new HubError('forbidden', 403), new HubError('unavailable', 503)];
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: 'typed first' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    fireEvent.click(found.getByTestId('subcard.cancel'));
+    await act(id, 'edit');
+    expect(found.getByTestId('subcard.name')).toHaveValue(name);
+    fireEvent.change(found.getByTestId('subcard.note'), { target: { value: '' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    release();
+    await waitFor(() => expect(found.getAllByTestId('subcard.failed')).toHaveLength(2));
+    const [first, second] = found.getAllByTestId('subcard.failed');
+    expect(first).toHaveAttribute('data-code', 'forbidden');
+    expect(first).toHaveTextContent(NOT_SAVED[locale][0].trim());
+    expect(second).toHaveAttribute('data-code', 'unavailable');
+    expect(second).toHaveTextContent(NOT_SAVED[locale][1].trim());
+    // the later form is still open and saves again
+    expect(found.getByTestId('subcard.note')).toHaveValue('');
+    fireEvent.click(found.getByTestId('subcard.save'));
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    expect(screen.queryByTestId('subcard.failed')).toBeNull();
+    expect(await w.opened(id)).not.toHaveProperty('note');
+  });
+
+  it.each(LABELLED)('names a logout and a removal that failed ($provider)', async ({ id }) => {
+    const w = await page();
+    w.hub.failPut = [new HubError('forbidden', 403)];
+    const found = await act(id, 'logout');
+    expect(await found.findByTestId('subcard.failed')).toHaveTextContent(/^The logout failed: /);
+    w.hub.failDelete = new HubError('forbidden', 403);
+    await act(id, 'remove');
+    fireEvent.click(found.getByTestId('subcard.remove.yes'));
+    await waitFor(() => expect(found.getByTestId('subcard.failed')).toHaveTextContent(/^The removal failed: /));
+  });
+
   it.each(LABELLED)('leaves a label with spaces as it is unless the person edits it ($provider)', async (seat) => {
     const { id, own } = seat;
     /** The labels stored after one field of the form is changed to `value`. */

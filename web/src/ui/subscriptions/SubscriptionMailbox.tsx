@@ -2,7 +2,7 @@
 // anew, it is never shown), remove it, and check it on a device that runs logins side by side
 // (`mailbox.check {subscription_id}`: IMAP login and LIST with the subscription's own mailbox). A device whose login
 // program is missing takes no such check: without another device the failure names that cause (`login_cli_missing`).
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { checkProgress, startCheck } from '../../core/credentials/login';
 import {
   type Mailbox,
@@ -71,12 +71,20 @@ export function SubscriptionMailbox({
   const [failure, setFailure] = useState<string | null>(null);
   const [check, setCheck] = useState<PreparedRequest | null>(null);
   const mailbox = mailboxOf(draft);
+  // a write goes on when the form is closed, and then closes none opened after it
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const write = async (value: Mailbox | null) => {
     setFailure(null);
     try {
       await setSubscriptionMailbox(app.tasks, id, value, org);
       onChanged();
-      onClose();
+      if (shown.current) onClose();
     } catch (error) {
       setFailure(requestErrorCode(error));
     }

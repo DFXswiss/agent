@@ -4806,7 +4806,9 @@ A subscription with an open form stays among the rows of the landing page until 
 In the full list it stays as well when a read changes its name, its state, its use or its place in the order: it passes the search and the filters "State" and "Use", and while a form is open the list shows every row.
 "Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
 A name that was written stays written when the note could not be saved; the form then compares with that name.
-A save whose form was closed goes on and changes no form opened after it.
+A save whose form was closed goes on and changes no form opened after it; the same holds for a mailbox that is stored.
+The saves of one subscription's name and note run one after the other, so an older one never writes over a later one; while its save runs or waits, a form sends no second one.
+A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
 The form "Use" closes when the record cannot be read again and does not come back by itself; the row, "Not checked yet" until then, has its actions again once the record is read.
 German addresses the person as "du" and says "Session".
 
