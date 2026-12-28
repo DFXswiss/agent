@@ -408,9 +408,11 @@ def test_stop_without_a_protocol_yet(manager: sessions.SessionManager, context: 
     assert state_of(context) == "stopped"
 
 
-def test_a_piped_session_found_running_after_a_restart_fails(
-    manager: sessions.SessionManager, context: ControlContext, fake_system: Any
+def test_a_piped_session_without_a_recorded_start_fails_after_a_restart(
+    manager: sessions.SessionManager, context: ControlContext
 ) -> None:
+    """The third program's always, and one of the second whose start an older guest did not record: nothing says how to
+    start its unit again (`test_codex_session_kinds` holds the sessions of the second program that go on)."""
     created(manager)
     session = context.state.session(SESSION)
     assert session is not None

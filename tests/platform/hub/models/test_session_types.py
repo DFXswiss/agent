@@ -299,7 +299,7 @@ def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_or
 ) -> None:
     """The release is the one the platform names for a subscription (`quotas.subscription_state`): the last of its
     used-up windows and of its limit, also while the runner of every device refused it. An unknown one comes after every
-    known one; with equal ones, and with nothing to wait for, the first program stays."""
+    known one, and a subscription that waits for no release after that."""
     sooner = _subscription(keys, second, 100, T0 + timedelta(hours=1))
     later = _subscription(keys, not second, 100, T0 + timedelta(hours=2))
     assert _hosted(keys) == CHOSEN[second]
@@ -317,11 +317,35 @@ def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_or
         sooner,
     )
     assert _hosted(keys) == CHOSEN[not second]
-    keys.execute("UPDATE hub.subscription_quota SET windows = %s", json.dumps([USED_UP]))
-    assert _hosted(keys) == CHOSEN[False]
-    for record in (sooner, later):
-        _limit(keys, record, "blocked", session)
-    assert _hosted(keys) == CHOSEN[False]
+    _limit(keys, later, "blocked", session)
+    assert _hosted(keys) == CHOSEN[second]
+
+
+@EITHER
+@pytest.mark.parametrize("state", ["free", "used up", "blocked"])
+def test_a_tie_between_the_programs_favours_neither(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, second: bool, state: str
+) -> None:
+    """Equal subscriptions of the two programs go to the one with the fewest placements, then to the smallest ID of the
+    record, whether they are free, released at the same time or both refused. The IDs grow with their time, so the
+    program whose subscription is older differs between the two cases."""
+    of = {_subscription(keys, kind, 100 if state == "used up" else None): kind for kind in (second, not second)}
+    if state == "blocked":
+        session = _session(keys)
+        for record in of:
+            _limit(keys, record, "blocked", session)
+    placed = dict.fromkeys(of, 0)
+
+    def placements(_connection: Any, _session: Any, asked: Sequence[str], _since: Any) -> dict[str, access.Live]:
+        return {key: access.Live(placed[key], None) for key in asked}
+
+    monkeypatch.setattr(access, "placements", placements)
+    smaller, larger = sorted(of)
+    assert _hosted(keys) == CHOSEN[of[smaller]]
+    placed[smaller] = 1
+    assert _hosted(keys) == CHOSEN[of[larger]]
+    placed[larger] = 2
+    assert _hosted(keys) == CHOSEN[of[smaller]]
 
 
 @EITHER
