@@ -237,6 +237,13 @@ DEFAULT_BASES = ("develop",)
 MIGRATIONS = "agent/migrations"
 CLASSES_PATH = ".github/auto-merge.json"
 PROTECTED_KEY = "protected_paths"
+WORKFLOWS = "changes_workflows"
+"""The fact whether the head may change a file below `WORKFLOWS_DIR` against its base (`changes_workflows`): from the
+file list the build reads anyway (`changed_files`, the old path of a rename and a removed file included), true for a
+list that may be cut or does not read. The merge executor reads it of exactly the pinned head right before a write, so
+the writer asks GitHub for the permission `workflows` exactly then (`agent_hub.merging.policy.Pinned.workflows`,
+ADR-1759 section 3)."""
+WORKFLOWS_DIR = ".github/workflows/"
 RULE_MODULES = ("gate", "guard", "guard_config", "migrations", "policy", "text")
 """The rule modules that read through the backbone (`agent_hub.automerge.rules.__init__`, the interface)."""
 MERGE_GATE: Mapping[str, str] = MappingProxyType({})
@@ -1269,6 +1276,12 @@ def paths_of(files: list[dict[str, Any]] | None) -> list[str] | None:
     return found
 
 
+def changes_workflows(changed: list[str] | None) -> bool:
+    """The fact `WORKFLOWS` of `paths_of`: whether a path - also the old one of a rename - lies below `WORKFLOWS_DIR`;
+    True for a list that may be cut or does not read (None)."""
+    return changed is None or any(path.startswith(WORKFLOWS_DIR) for path in changed)
+
+
 def _word(value: object) -> str:
     if not isinstance(value, str) or not value or len(value) > 32 or not all(c.islower() or c == "_" for c in value):
         raise GitHubAppError("invalid_answer")
@@ -1930,6 +1943,7 @@ async def build(
     facts.update(await release_hold.fact(read, repo, number, pull, head, base=base_ref, facts=facts, now=now))
     wording, facts[SUMMARY_BOTH] = await rules["text"].wording(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
+    facts[WORKFLOWS] = changes_workflows(changed)
     facts["head_at"] = await head_time(read, repo, head, _obj(pull.get("head")).get("ref"), now)
     migration_files = await rules["migrations"].files(read, repo, base_ref, changed)
     facts.update(

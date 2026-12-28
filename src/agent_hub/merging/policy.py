@@ -37,7 +37,12 @@ the head and waits for new facts, as a refusal of the head always counted (`agen
 @dataclass(frozen=True)
 class Pinned:
     """A request as the executor hands it to the assessor and the writer: its pinned target, who asked (`person`: a
-    person under a grant, else the hub's own path of `origin`) and its attempts so far."""
+    person under a grant, else the hub's own path of `origin`) and its attempts so far. `workflows`: whether the
+    pinned head may change a file below `.github/workflows/` against its base, from the kept facts of exactly that head
+    (`agent_hub.automerge.hubfacts.WORKFLOWS`, read by the executor right before a write, `executor.scoped`); True
+    unless those facts say no - an unknown or cut file list, facts of another head or none at all count as a change -
+    so the writer asks for the operation `merge.workflows` then and for `merge` only when the facts rule a workflow file
+    out (ADR-1759 section 3)."""
 
     id: str
     repo: str
@@ -49,6 +54,7 @@ class Pinned:
     origin: str = "api"
     person: bool = True
     org: str = ""
+    workflows: bool = True
 
 
 OUTSIDE = "records_outside"
@@ -62,6 +68,12 @@ failed, so the executor keeps the request queued and assesses it again once the 
 makes them due first (`agent_hub.automerge.hubfacts.due`) - instead of refusing it (incident of 2026-12-22: agent#2035
 was refused three times for it and then merged by hand)."""
 APPROVALS_MISSING = "approvals_missing"
+WORKFLOWS_REFUSED = "workflows_permission_missing"
+"""The code and the reason of a merge that changes a workflow file and lacks the permission `workflows` (ADR-1759
+section 3): GitHub refused it for that permission (`merging.github_writer.workflows_refusal`), or the provider gives
+no token of `merge.workflows` because the organization's installation does not grant it (`permission_missing`). It
+refuses exactly the head and ends the request at once - never put back and tried again without end - so a person sees
+what is missing (`agent_hub.automerge.store.HEAD_REFUSALS`)."""
 NOT_MERGEABLE = "not_mergeable"
 """The rule of the assessment that fails while GitHub does not report the head as cleanly mergeable: also while only the
 approving review is missing (`agent_hub.automerge.release_hold`)."""

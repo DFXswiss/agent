@@ -5,20 +5,28 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   provider (`merging.policy.TokenSource`) for a token limited to exactly the request's repository and
   exactly the operation's permissions, for the organization that asked (the request's `org`; a provider that holds
   another organization's installation refuses) - `READ` (`pull_requests` and `metadata` read) for the reads, `WRITE`
-  (`contents` and `pull_requests` write, `metadata` read) for the merge and the merge queue's mutations - never an
-  installation-wide token, also not as a fallback. A provider that cannot give exactly that raises `TokenUnavailable`,
-  which is `WriterError` with its code: nothing is written. A `401` drops that token at the provider and asks once
-  more. No token reaches a device, a session, a work VM, a log line or an answer.
+  (`contents` and `pull_requests` write, `metadata` read, the operation `merge`) for the merge and the merge queue's
+  mutations of a head whose kept facts rule out a change below `.github/workflows/`, and `WORKFLOWS` (the same and
+  `workflows` write, the operation `merge.workflows`) for every other head (`scope_of`, `Pinned.workflows`: an unknown
+  or cut file list counts as a change; ADR-1759 section 3) - never an installation-wide token, also not as a
+  fallback. GitHub refuses a GitHub App's merge that changes a workflow file without `workflows`, so the wider token is
+  asked for exactly then and the smaller one for every other merge. A provider that cannot give exactly that raises
+  `TokenUnavailable`, which is `WriterError` with its code: nothing is written; only a `merge.workflows` the
+  organization's installation does not grant while it grants `merge` (`WORKFLOWS_TOKEN_REFUSALS`, `_granted`) is the
+  merge's refusal `refused` with `policy.WORKFLOWS_REFUSED` instead, since no later attempt gets that token either.
+  A `401` drops that token at the provider and asks once more. No token reaches a device, a session, a work VM, a log line or an answer.
 - **The merge.** `PUT /repos/{repo}/pulls/{number}/merge` with `sha` the pinned head and the assessment's method:
   GitHub merges only that head (`409` for a moved head), so the hub never merges what it did not assess. `200` with a
-  merge commit is `merged`; a refusal (`403`, `404`, `405`, `409`, `422`) is `refused` with `http_<status>`; a timeout,
+  merge commit is `merged`; a refusal (`403`, `404`, `405`, `409`, `422`) is `refused` with `http_<status>`, one that
+  names the missing permission `workflows` (`workflows_refusal`) with `policy.WORKFLOWS_REFUSED`; a timeout,
   a transport error, a `5xx` or a `403` of GitHub's rate limit (`RATE_LIMITED`) is `unclear`, which the executor never
   writes again blindly. The token is taken before the write: a token the provider does not give raises `WriterError`,
   nothing was written, and the executor puts the request back without an attempt.
 - **A base with a merge queue** (ADR-1471): GitHub refuses the direct merge (`405` naming the merge queue); the writer
   then enqueues the pull request with its pinned head (GraphQL `enqueuePullRequest`, `expectedHeadOid`), which is
   `enqueued`; an error of the mutation is `enqueued` too when GitHub's own read then shows the pull request in the
-  queue (`queued`), and `refused` (`queue_refused`) when it shows it is not there. Once the mutation was sent, an answer
+  queue (`queued`), and `refused` (`queue_refused`, or `policy.WORKFLOWS_REFUSED` when the error names the missing
+  permission `workflows`) when it shows it is not there. Once the mutation was sent, an answer
   that did not come (a timeout, a `5xx`, the rate limit, a read that failed) is `enqueued` with the code `unclear`:
   GitHub may hold it, so the executor looks at it as at every enqueued request. `queued` reads whether the pull request
   waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that before it ends an
@@ -51,14 +59,34 @@ from typing import Any
 import httpx
 
 from agent_hub.github_budgets import hub_meter
-from agent_hub.merging.policy import ANSWER_SECONDS, Pinned, TokenSource, TokenUnavailable, Written
+from agent_hub.merging.policy import (
+    ANSWER_SECONDS,
+    WORKFLOWS_REFUSED,
+    Pinned,
+    TokenSource,
+    TokenUnavailable,
+    Written,
+)
 from agent_hub.pulls.github_app import API_URL, API_VERSION, TIMEOUT_SECONDS
 
 USER_AGENT = "agent-hub-merge"
 READ: Mapping[str, str] = MappingProxyType({"metadata": "read", "pull_requests": "read"})
 """The permissions of the writer's reads (`merged_at`, the merge queue's state)."""
 WRITE: Mapping[str, str] = MappingProxyType({"contents": "write", "metadata": "read", "pull_requests": "write"})
-"""The permissions of the merge and of the merge queue's mutations (`enqueuePullRequest`, `dequeuePullRequest`)."""
+"""The permissions of the merge and of the merge queue's mutations (`enqueuePullRequest`, `dequeuePullRequest`) of a
+head whose kept facts rule out a change of a workflow file: the operation `merge` of `dfx_app.json`."""
+WORKFLOWS: Mapping[str, str] = MappingProxyType({**WRITE, "workflows": "write"})
+"""The same for every other head (`scope_of`): the operation `merge.workflows` of `dfx_app.json` (ADR-1759 section 3),
+without which GitHub refuses a GitHub App's merge that changes a file below `.github/workflows/`."""
+WORKFLOWS_TOKEN_REFUSALS = frozenset({"token_permission_missing", "token_not_granted", "token_scope_refused"})
+"""The writer's codes of a token the source refuses for good for its scope: the shared provider's `permission_missing`
+(the installation lacks a permission of the operation) and GitHub's `not_granted`, and `scope_refused` of the
+organization's own installation (`github_access.InstallationTokens`), which names no permission. For `WORKFLOWS` such a
+refusal is the merge's `policy.WORKFLOWS_REFUSED` when a token of `WRITE` is given (`AppWriter._granted`): then the
+permission `workflows` is the one missing."""
+_WORKFLOWS_WORDS = re.compile(r"without\s+`?workflows?`?\s+permission", re.IGNORECASE)
+"""GitHub's words of a refusal for the missing permission `workflows`, in REST and GraphQL alike: "refusing to allow a
+GitHub App to create or update workflow `.github/workflows/<name>` without `workflows` permission"."""
 BASE_MOVED = "base branch was modified"
 """The words of GitHub's refusal of a merge whose base moved meanwhile: a second try may pass, so it is unclear."""
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -171,6 +199,15 @@ class AppWriter:
         except TokenUnavailable as refused:
             raise WriterError(f"token_{refused.code}") from None
         return token, getattr(self._tokens, "meter_identity", None)
+
+    def _granted(self, request: Pinned, scope: Mapping[str, str]) -> bool:
+        """Whether the token source gives a token of `scope` for the request: after a definite refusal of `WORKFLOWS`,
+        a given `WRITE` names the permission `workflows` as the one the installation lacks (`_merge`)."""
+        try:
+            self._token(request, scope)
+        except WriterError:
+            return False
+        return True
 
     def _call(
         self, method: str, path: str, request: Pinned, scope: Mapping[str, str], **options: Any
@@ -314,7 +351,7 @@ class AppWriter:
             pull = self._pull(request)
             if pull is None or pull[1] is None:
                 return True
-            done = self._graphql(_DEQUEUE, {"id": pull[0]}, request, WRITE)
+            done = self._graphql(_DEQUEUE, {"id": pull[0]}, request, scope_of(request))
             if not done.get("errors"):
                 return True
             again = self._pull(request)
@@ -333,13 +370,19 @@ class AppWriter:
         return self._merge(request, method)
 
     def _merge(self, request: Pinned, method: str) -> Written:
-        self._token(request, WRITE)  # a token not given raises before anything is written (module docstring)
+        scope = scope_of(request)
+        try:
+            self._token(request, scope)  # a token not given raises before anything is written (module docstring)
+        except WriterError as refused:
+            if scope is WORKFLOWS and refused.code in WORKFLOWS_TOKEN_REFUSALS and self._granted(request, WRITE):
+                return Written("refused", code=WORKFLOWS_REFUSED)  # the installation lacks it: no attempt gets it
+            raise
         try:
             answer = self._call(
                 "PUT",
                 f"/repos/{request.repo}/pulls/{request.number}/merge",
                 request,
-                WRITE,
+                scope,
                 json={"sha": request.head_sha, "merge_method": method},
             )
         except (httpx.TimeoutException, httpx.TransportError):
@@ -349,12 +392,15 @@ class AppWriter:
             sha = _json_or_empty(answer).get("sha")
             ok = isinstance(sha, str) and SHA.fullmatch(sha) is not None
             return Written("merged", merge_sha=str(sha)) if ok else Written("unclear", code="invalid_answer")
-        if status == 405 and QUEUE in str(_json_or_empty(answer).get("message", "")).lower():
+        message = str(_json_or_empty(answer).get("message", ""))
+        if status == 405 and QUEUE in message.lower():
             return self._enqueue(request)
         if status == 403 and _rate_limited(answer):
             return Written("unclear", code="rate_limited")
-        if status in (405, 409) and BASE_MOVED in str(_json_or_empty(answer).get("message", "")).lower():
+        if status in (405, 409) and BASE_MOVED in message.lower():
             return Written("unclear", code="base_moved")
+        if status in REFUSED and workflows_refusal(message):
+            return Written("refused", code=WORKFLOWS_REFUSED)
         return Written("refused" if status in REFUSED else "unclear", code=f"http_{status}")
 
     def _enqueue(self, request: Pinned) -> Written:
@@ -368,14 +414,31 @@ class AppWriter:
 
     def _send(self, request: Pinned, ident: str) -> Written:
         """The enqueue mutation of a pull request that is not in the queue yet (`_enqueue`)."""
+        errors: object = None
         try:
-            done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha}, request, WRITE)
-            again = self._pull(request) if done.get("errors") else (ident, "sent")
+            done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha}, request, scope_of(request))
+            errors = done.get("errors")
+            again = self._pull(request) if errors else (ident, "sent")
         except WriterError:
             return Written("enqueued", code="unclear")  # sent: GitHub may hold it (module docstring)
         if again is not None and again[1] is not None:
             return Written("enqueued")
-        return Written("refused", code="queue_refused")
+        named = isinstance(errors, list) and any(
+            isinstance(item, dict) and workflows_refusal(item.get("message")) for item in errors
+        )
+        return Written("refused", code=WORKFLOWS_REFUSED if named else "queue_refused")
+
+
+def scope_of(request: Pinned) -> Mapping[str, str]:
+    """The permissions of the merge and the merge queue's mutations of `request` (module docstring, "Tokens"):
+    `WORKFLOWS` unless the kept facts of its pinned head rule out a change below `.github/workflows/`
+    (`Pinned.workflows`), else `WRITE`."""
+    return WORKFLOWS if request.workflows else WRITE
+
+
+def workflows_refusal(message: object) -> bool:
+    """Whether GitHub's `message` refuses a write for the missing permission `workflows` (`_WORKFLOWS_WORDS`)."""
+    return isinstance(message, str) and _WORKFLOWS_WORDS.search(message) is not None
 
 
 def _rate_limited(answer: httpx.Response) -> bool:

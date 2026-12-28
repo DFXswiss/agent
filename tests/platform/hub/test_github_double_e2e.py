@@ -113,8 +113,17 @@ def _list(writer: psycopg.Connection[Any], org: str, clock: FixedClock) -> None:
 
 
 def _pinned(org: str, repo: str, head: str) -> Pinned:
+    # the double's pull request changes no workflow file: the smaller token of `merge` (ADR-1759 section 3)
     return Pinned(
-        id=str(uuid7()), repo=repo, number=1, base="develop", head_sha=head, policy_version="v", attempts=0, org=org
+        id=str(uuid7()),
+        repo=repo,
+        number=1,
+        base="develop",
+        head_sha=head,
+        policy_version="v",
+        attempts=0,
+        org=org,
+        workflows=False,
     )
 
 

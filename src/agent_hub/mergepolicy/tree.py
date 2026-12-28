@@ -138,6 +138,7 @@ PLACES: Mapping[str, str] = {
     "task_closed": "last_attempt",
     "link_conditions": "last_attempt",
     "github_refused": "last_attempt",
+    "workflows_permission_missing": "last_attempt",  # ADR-1759 section 3: GitHub's refusal of a workflow change
     "not_found": "last_attempt",
     "attempts_exhausted": "last_attempt",
     "cancelled": "last_attempt",
@@ -183,6 +184,7 @@ ATTEMPT_REASONS = frozenset(
         "order_ended",
         "task_closed",
         "github_refused",
+        "workflows_permission_missing",
         "not_found",
         "attempts_exhausted",
         "read_failed",

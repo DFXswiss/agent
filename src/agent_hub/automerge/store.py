@@ -1309,9 +1309,14 @@ _EXECUTED = (
 (`merge_request_key_hub`)."""
 STOPPED_BY_HUB = frozenset({"switch_off", "order_ended", "opt_out"})
 """The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
-HEAD_REFUSALS = frozenset({"github_refused", "stale_head", "base_mismatch", "not_open"}) | merging_policy.HEAD_CRITERIA
-"""The ends of an executor's request that refuse exactly the head, as a device's refusal does - also the workgroup's own
-criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`,
+HEAD_REFUSALS = (
+    frozenset({"github_refused", merging_policy.WORKFLOWS_REFUSED, "stale_head", "base_mismatch", "not_open"})
+    | merging_policy.HEAD_CRITERIA
+)
+"""The ends of an executor's request that refuse exactly the head, as a device's refusal does - GitHub's refusal of a
+workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) - and the
+workgroup's own criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`,
+`checks_not_green`,
 `approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an approval, a green check);
 every other end of the hub's side (a new policy version, an assessment without fresh facts, `assessment_failed` with
 `facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and decided again, so
