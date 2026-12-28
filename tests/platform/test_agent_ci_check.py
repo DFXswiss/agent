@@ -243,8 +243,8 @@ def test_matches_reads_paths_as_github_does(path: str, static: bool, web: bool) 
 @pytest.mark.parametrize("area", [*kinds.AREAS, kinds.ALLOW_LIST, str(Path(kinds.CHECK).parent)])
 def test_a_change_of_what_the_check_of_the_subscription_kinds_reads_starts_static(area: str) -> None:
     """`make platform-lint` runs `scripts/subscription_kinds.py` (ADR-3383), so a change of one of its folders alone,
-    its allow-list or the script itself must not skip it."""
-    assert (ROOT / area).is_dir()
+    its allow-list or the script itself must not skip it. The folder of the allow-list goes with its last entry."""
+    assert area == kinds.ALLOW_LIST or (ROOT / area).is_dir()
     assert ci.needed("static", [f"{area}/below/changed.ts"]) is None
 
 

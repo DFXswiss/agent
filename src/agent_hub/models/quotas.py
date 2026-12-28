@@ -40,7 +40,7 @@ subscription for Fable. A reading without a week of Fable counts its 5 hours and
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Any, cast
@@ -261,6 +261,16 @@ def unopened(value: dict[str, Any] | None) -> dict[str, Any]:
     (`agent_hub.subscriptions.shared.Shared.opened`, ADR-1882) from its state by `further_state`: not usable, with no
     known release, like a subscription its provider blocked - whatever its reading says and also without one."""
     return {"usable": False, "binding": None if value is None else value["binding"], "release": None}
+
+
+def unread(value: dict[str, Any] | None, reading: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The state a list shows of a subscription with its newest `reading`: one whose reading the provider refused is
+    not usable, with no known release, because nothing says what is left of it (ADR-1892 section 6f). A state that is
+    not usable for another reason stays as it is. The access decision does not read this state: there such a record has
+    no figure and ranks last (ADR-818 section 4), and its need for a login excludes it."""
+    if value is None or reading is None or not reading["unreadable"] or not value["usable"]:
+        return value
+    return {"usable": False, "binding": None, "release": None}
 
 
 def _own(connection: Connection, user: UUID) -> dict[str, Any]:

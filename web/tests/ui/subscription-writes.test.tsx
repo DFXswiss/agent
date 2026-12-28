@@ -44,6 +44,15 @@ const MAILBOX = {
   imap_password: 'not-real',
   email: 'box@example.com',
 };
+/** An own further subscription and one of the organization, of either provider. */
+const BOXED = [SEAT, SECOND, A, P2];
+/** Stores the one of `BOXED` with its own mailbox. */
+const boxed = (w: ManageWorld, id: string) => {
+  const program = id === SECOND || id === P2;
+  const login = program ? programBody : body;
+  const content = { name: 'Boxed', email: 'boxed@example.com', mailbox: MAILBOX };
+  return w.put(id, login(content), { program, own: id === SEAT || id === SECOND });
+};
 /** The time a write gets (`WRITE_MS`). */
 const BOUND = 45_000;
 
@@ -197,10 +206,9 @@ describe('a write that never ends', () => {
     expect(await w.opened(id)).toMatchObject({ name: 'Reached', note: 'a new note' });
   });
 
-  // the second provider has no mailbox form until #3379
-  it.each([SEAT, A])('of a mailbox is given up as well, and its form can be used again (%s)', async (id) => {
+  it.each(BOXED)('of a mailbox is given up as well, and its form can be used again (%s)', async (id) => {
     const w = await page();
-    await w.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
+    await boxed(w, id);
     cleanup();
     mount(w.t, [{ path: '/subscriptions/manage', element: <SubscriptionManager /> }], '/subscriptions/manage');
     const time = bounds();
@@ -275,6 +283,7 @@ describe('after the browser is unlocked with other keys', () => {
       email: 'seat@example.com',
       use: null,
       reading: null,
+      failure: null,
       mailbox: null,
       ...(!seat.own && { owned: { org: w.t.org, sameAs: null } }),
     };
@@ -353,14 +362,12 @@ describe('the focus after a save that failed', () => {
   });
 
   it.each([
-    { form: 'mailbox.open', button: 'submailbox.remove', failed: 'submailbox.failed', id: SEAT },
-    { form: 'mailbox.open', button: 'submailbox.remove', failed: 'submailbox.failed', id: A },
+    ...BOXED.map((id) => ({ form: 'mailbox.open', button: 'submailbox.remove', failed: 'submailbox.failed', id })),
     { form: 'use', button: 'subuse.save', failed: 'subuse.failed', id: SEAT },
     { form: 'use', button: 'subuse.save', failed: 'subuse.failed', id: SECOND },
   ])('is back on $button ($id)', async ({ form, button, failed, id }) => {
     const w = await page();
-    if (id === SECOND) await w.put(id, programBody({ name: 'Further' }), { own: true, program: true });
-    else await w.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
+    await boxed(w, id);
     cleanup();
     mount(w.t, [{ path: '/subscriptions/manage', element: <SubscriptionManager /> }], '/subscriptions/manage');
     const read = await holdRead(w, id);
@@ -465,16 +472,13 @@ describe('what is kept of a subscription once its card is gone', () => {
     expect(held.texts()).not.toContain('Earlier');
   });
 
-  // the second provider has no mailbox form until #3379
   it.each(
-    [SEAT, A].flatMap((id) => [
+    BOXED.flatMap((id) => [
       { id, end: 'sign-out' },
       { id, end: 'other keys' },
     ]),
   )('is no mailbox save that hangs nor one that waits after $end ($id)', async ({ id, end }) => {
-    const w = await page((world) =>
-      world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {}),
-    );
+    const w = await page((world) => boxed(world, id));
     const turns = vi.spyOn(Writes.prototype, 'inTurn');
     const found = await act(id, 'mailbox.open');
     const lost = silent(w, 'PUT', id);

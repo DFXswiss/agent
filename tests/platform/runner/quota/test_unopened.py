@@ -111,7 +111,7 @@ def refuse(scene: Scene, reason: str) -> None:
 @pytest.mark.parametrize("reason", ["signature_invalid", "wrap_unauthorized"])
 @pytest.mark.parametrize("held", [False, True], ids=["never-cached", "older-one-cached"])
 def test_a_record_refused_while_it_is_fetched_is_named_as_one_that_stays_closed(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, reason: str, held: bool
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, *, reason: str, held: bool
 ) -> None:
     async def refreshed(_poller: SubscriptionPoller) -> bool:
         return True
@@ -176,5 +176,5 @@ def test_a_refused_record_of_an_owner_the_hub_names_another_device_for_is_not_co
 )
 def test_a_record_that_names_no_failure_of_this_device_is_not_kept(record: object, code: str) -> None:
     context = type("Context", (), {})()
-    cache.note_refused(context, ALICE, ALICE, "github", record, code)
+    cache.note_refused(context, ALICE, ALICE, "github", record, code=code)
     assert cache.refused(context) == {}

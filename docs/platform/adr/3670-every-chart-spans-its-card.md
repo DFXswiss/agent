@@ -6,8 +6,8 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
-- Summary: Below 861 px every chart is an SVG drawing across the content width of its card, 128 px high (64 px on a compact card), with its value range above and its time range below, both naming the real ends of the scale.
-  `web/tests/ui/charts-span-their-card.test.ts` fails on a chart drawn past the shared charts.
+- Summary: Below 861 px every chart of the shared `Chart` is an SVG drawing across the content width of its card, 128 px high (64 px on a compact card), with its value range above and its time range below, both naming the real ends of the scale; the line chart `LineChart` keeps its own form across its card (point 2).
+  `web/tests/ui/charts-span-their-card.test.ts` fails on a chart drawn past the shared charts and on a height or a narrow place its caller imposes in the same file.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -28,8 +28,12 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
    No other file imports uPlot, the sparkline or the uPlot chart, and no other file draws a time series with its own SVG path, polyline or canvas.
 2. At every viewport width a chart spans the content width of its card or container, at a height that makes its course readable.
    A small drawing beside a label is never the only drawing of a chart that has a card of its own.
-   From 861 px the shared chart stays the uPlot chart of [06-web.md](../spec/06-web.md) §9.1.
-3. Below 861 px it is an SVG drawing across the content width of its card, 128 px high, and 64 px in a compact card (point 8).
+   From 861 px the shared chart stays the uPlot chart of [06-web.md](../spec/06-web.md) §9.1: its plot is 200 px high (`HEIGHT`), and a caller that gives it a lower one (`height`) gives it at least 80 px, the height of the compact cards of the platform overview (`OVERVIEW_HEIGHT`); its accessible name is its title, and its data table is the accessible alternative.
+   The line chart `LineChart` is not the shared chart and has one form at every width ([06-web.md](../spec/06-web.md) §12.3a "Charts"): it spans the content width of the card body it stands in, less the card's inset of 16 px left and right, 220 px high and 180 px below `md`; a caller that gives it a height (`height`, then at every width) gives it at least 180 px.
+   Its scale is named in a gutter at its left, the largest value with its unit at the top and 0 at the bottom, and its first, middle and last x label stand in a row of 24 px below it.
+   Its accessible name is its title alone, its axis texts are hidden from a screen reader, and its accessible alternative is the table of its figures in a disclosure of the same card (the course of the costs and the days of billing).
+   Points 3 to 9 hold for the shared chart only.
+3. Below 861 px the shared chart is an SVG drawing across the content width of its card, 128 px high, and 64 px in a compact card (point 8).
    This is the only form of the drawing; the small form and its switch `fullSpark` are removed.
 4. A row above the drawing names its value range from 0 to the top of the scale, written as the value axis of the wide chart writes it (`formatAxis`, else `format` where `formatAxis` gives no text), with a unit both ends share written once at the end (`0–100 %`).
    A row below the drawing names the start of the time axis at the left and its end at the right, written as the ticks of the wide chart's time axis (`formatTick`); an axis longer than 12 hours names the date of both ends, so a day back from now never reads as a time running backwards.
@@ -40,7 +44,9 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
 6. Every point stands at its time on that axis, so two charts that share an axis begin and end at the same x even with uneven points.
    An axis of length 0 puts its point in the middle and names its one time once.
 7. Hairlines mark the top and 0; there is no gutter at the left, so the drawing takes the whole width.
-   A point without a neighbour is a dot, bars, the preview, its dashes, the "now" line and the colours of the theme stay as they were.
+   A point without a neighbour with a value is a dot in every line, without the chart asking for it, so a line with one value (the CPU of a job with one sample) is never invisible; with a preview, a point that neither its measured nor its foreseen part draws a line through.
+   The switch `isolated` asks for these dots on the wide chart only: there, a line without it shows no points, as before this ADR (amendment of 2026-12-28, Review 2 of pull request 3670).
+   Bars, the preview, its dashes, the "now" line and the colours of the theme stay as they were.
 8. The names of the series with their newest values stand below the drawing, each beside its colour.
    A compact card (the platform overview) draws its chart 64 px high and names the newest value of its line at the right of the value-range row; the name of the line repeats the card's title and stays in the drawing's name for a screen reader.
    Where range and value do not fit one line (German at 360 px before the unit was written once), the value wraps below the range and is never cut off.
@@ -58,13 +64,27 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
     - another chart library anywhere (recharts, Chart.js, d3, visx, nivo, ECharts, ApexCharts, Highcharts, Plotly and the others of its list);
     - outside the shared charts: a polyline, a polygon, `points={…}`, a `<rect>` whose width or height is no plain number, a `Path2D`, a 2D canvas context, and the commands of an SVG path built from values;
     - the commands of a path: an absolute command (`M L H V C Q`) at the start of a template or after a value, with or without a space (`M${x}`, `M ${x}`, `${a} L${b}`), relative commands where a template holds two of them, a command chosen by a condition (`${i ? 'L' : 'M'}`, `(i ? 'L' : 'M') + …`) or joined with `+`;
-    - the switch `fullSpark`, and a fixed width or height of the sparkline.
+    - the switch `fullSpark`, and a fixed width or height of the sparkline;
+    - what a caller imposes on a chart in its own file (point 13).
     Its fixtures prove that each form fails and that an ID, a duration or a date that looks alike does not.
     It cannot see a relative command alone in its template, a path joined from an array, `<line>` or `<circle>` elements placed from values, bars of `<div>`s sized from values in a style, or a path built by a helper of another name; these are for the review (REVIEW.md "Every chart spans its card").
     The two arrows of the timeline screen are no time series: `ACCEPTED` names their exact code, and the rest of that file is guarded like every other.
-12. The rendering is checked by `web/tests/ui/chart-narrow.test.tsx` for lines, bars, a preview and isolated points, and in the browser by `web/e2e/devices/pulls.spec.ts` at 360, 735 and 1280 px and by `web/e2e/devices/ci-timeline.spec.ts`.
+12. The rendering is checked by `web/tests/ui/chart-narrow.test.tsx` for lines, bars, a preview and isolated points, and in the browser by `web/e2e/devices/pulls.spec.ts` at 360, 735 and 1280 px and on both phones at their own width, and by `web/e2e/devices/ci-timeline.spec.ts`.
     That spec opens the timeline of a check in the CI tab and checks its three charts at 861 and 1280 px and, with the cell "Log" on a line of its own, at 735 px, in English and German.
     The browser helper `expectSpansItsCard` compares the drawing with the frame of its chart and that frame with the content box of the card or cell it stands in.
+13. The same check reads the parsed tree of every file of `web/src` (the TypeScript parser) and reads every value as the list of all values it may have: a number, a text or an object literal, also through a constant of its own scope (the nearest block, function or file that declares the name, in any order of the declarations),
+    on both sides of a condition, on the right of `&&`, on either side of `||` and `??`, and every text a template or a `+` may give; an expression with more alternatives or deeper than it reads is reported as one it cannot judge.
+    It fails on every use of `<Chart>` and `<LineChart>` that is given
+    - a height lower than the rule allows: one value of `height` below 80 px on `Chart` or below 180 px on `LineChart` (point 2), on the chart or as the property of an object spread into it, also of an object chosen by a condition and under a quoted key (`compact ? 40 : 200`, `{...(compact ? LOW : HIGH)}`);
+    - a place of the same file that keeps it narrower than its card: an element it stands in, up the tree of its JSX (also through a callback such as `map` or a prop that takes the chart),
+      with a fixed width (`w-<n>`, `w-px`, `w-[<n>px|rem|em]`, `size-…`, with or without a variant such as `md:`, or the style `width` as a number or a length) or with a maximum width below 18 rem (`max-w-<n>`, `max-w-[…]`, or the style `maxWidth`);
+      the widths are read from every class string its `className` or `class` may give, each on its own (also joined from the parts of a call such as `cn('w-0', grow && 'flex-1')`, with the keys of an object as classes that may be there, and returned by an arrow function constant of the same file),
+      and from every object its `style` may be, whose values are read like a height.
+    The named maximum widths start at `max-w-xs` (20 rem) and pass, and `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant in the same class string fills the rest of its line and passes; `w-0` alone, or where a condition chooses the growth apart from it (`grow ? 'flex-1' : 'w-0'`), does not.
+    Its fixtures prove each form, a constant of the same name in two functions in both orders, and that a least width, a full or wide maximum width, 18 rem exactly, a height class, a width on a sibling, the heights of the rule (also on both sides of a condition), a growing `w-0` and the constant of the chart's own scope pass.
+    This list of what the check finds is complete and exact, and every other form is for the review,
+    among them a wrapper in a component of its own (also in the same file) or in another file, a height or width that comes from a prop, a function or another file, is bound with `let` or is computed (arithmetic, a call),
+    the property or index of a constant object, a destructured constant, a computed key, a `function` declaration, a width in percent or `calc(…)`, a fraction (`w-1/2`), a column of a grid, a flex item that shrinks and a growing `w-0` whose parent is no flex container.
 
 ## Consequences
 
@@ -91,3 +111,12 @@ The document height (`scrollHeight`) of `/platform/fleet` at 390 × 844 px on th
   70 px would reach the limit exactly and 72 px is over it; the 12 px are kept as a reserve for a label that wraps in another language or with other data, so 64 px is the largest height that fits with it.
 - The value page `/o/:org/costs/value` shows no chart at load (2233 px measured, no chart drawn), so it is not changed.
   The other landing pages with a chart open at load (the Pull Requests page, the subscriptions and the organization start page) are accepted exceptions of C2.
+
+## Amendment of 2026-12-28
+
+[ADR-3757](3757-every-chart-fills-the-full-width.md) extends this ADR: every chart fills the full width of its content area at every width, and two charts never stand side by side.
+
+- Point 2: "the content width of its card or container" counts only where that card or container itself fills the full width up to the page's content column (ADR-3757 point 3); a card at half the width, a column of a grid or a cell of a table is no such container.
+- Point 10: from 861 px too, a chart that a row of a table opens takes a row of its own across every column of the table; a chart in a cell beside other cells, with or without the least width of 18 rem (`inCell`), is a placement ADR-3757 point 6 forbids.
+- The heights of points 2, 3 and 8 stay as they are.
+- The implementation pull request of ADR-3757 (#3758) brings the mechanical check for that rule and names it.

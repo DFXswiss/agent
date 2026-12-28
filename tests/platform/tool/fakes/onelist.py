@@ -29,6 +29,7 @@ SHAPE: Json = {
     "duplicate": None,
     "need": None,
     "limits": [],
+    "failure": None,
 }
 """The fields of a row beside its identity, for a subscription that serves its owner and has no measurement yet."""
 

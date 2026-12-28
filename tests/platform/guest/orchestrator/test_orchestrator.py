@@ -268,6 +268,30 @@ def test_the_reload_ends_with_the_session_the_record_or_the_deadline(
     assert reloads.calls == []
 
 
+@pytest.mark.parametrize("answer", [True, False, None], ids=["reloaded", "refused", "raised"])
+def test_a_session_that_ends_during_the_reload_ends_its_orchestrator(
+    orch: Orchestrator, context: ControlContext, tool: FakeTool, session: Session, answer: bool | None
+) -> None:
+    """The end the reload itself brings is no end of the orchestrator; one the session does not survive is, and nothing
+    reports it a second time."""
+    set_state(context, "idle")
+    orch.keys(SESSION_ID, KEYS_INPUT)
+
+    def reload(session_id: str) -> bool:
+        orch.ended(session_id)
+        set_state(context, "failed")
+        orch.ended(session_id)
+        assert orch.record() is not None
+        if answer is None:
+            raise OSError("no process")
+        return answer
+
+    orch.reload = reload
+    orch.handover(SESSION_ID, HANDOVER)
+    assert orch.record() is None
+    assert (tool.stops, orch._reloading) == (1, set())
+
+
 def test_the_default_reload_resumes_the_session_with_the_second_server(
     context: ControlContext, tool: FakeTool, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1,0 +1,9 @@
+{
+  "source": "contracts/api/org-subscriptions.response.json",
+  "why": "The records of one program stand in fields of their own.",
+  "found": {
+    "kind": 3,
+    "term": 13,
+    "text": 7
+  }
+}

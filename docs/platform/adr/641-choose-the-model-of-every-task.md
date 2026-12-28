@@ -154,6 +154,7 @@ Decision for [E-65](../KONZEPT.md#e-65).
    result for a picker, computed by the hub ([E-58](../KONZEPT.md#e-58)): `state` (`available`, else `quota_used_up` with
    `until` the earliest known release, else `dfx_setting`, else `not_preferred`, else `no_access`, else `not_offered`) and `selectable` (`available` or
    `quota_used_up`: a used-up model may be chosen and its task waits).
+   The organization's pool counts only subscriptions the hub's verdict verifies (`agent_hub.subscriptions.verdict`), for both agent programs, as the decision places no session on another one.
    It is built from the
    catalog and from what `GET /v1/orgs/{org}/quotas` reads (`agent_hub.models.quotas`); the caller's own API key is the
    presence of the caller's `anthropic_api_key` record.

@@ -26,8 +26,7 @@ and the account the polls report) and its log lines are those of the regular pol
   hub named for the owner (`quota_poll_owners`: the hub takes the `quota` item of that device alone).
   An access no poller of this device measures is not read here: its measuring device polls it;
 - **limits of the read**: at most one per access per `CHECK_S`; never before the wait the usage endpoint demanded
-  after its own `429` (`max(Retry-After, 300 s)`, kept by each poller) and never for a record the endpoint refused
-  (`401`/`403`: 24 h, or until a new login) - a refused `hasten` reads nothing;
+  after its own `429` (`max(Retry-After, 300 s)`, kept by each poller) - a refused `hasten` reads nothing;
 - **repeats**: Claude Code ends its turn after one refused request, so the next `429` may only come with the next
   prompt. A read the endpoint did not answer is therefore asked for again by `recheck` (every round of the task
   `quota`) once per `CHECK_S`, until a poller got an answer for the access (`settled`) or `REPEAT_S` passed since

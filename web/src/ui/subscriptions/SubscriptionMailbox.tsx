@@ -8,16 +8,17 @@ import {
   type Mailbox,
   noDeviceCause,
   orgLoginDevices,
-  PARALLEL,
-  setSubscriptionMailbox,
+  type Program,
+  PURPOSES,
   subscriptionDevices,
 } from '../../core/credentials/subscriptions';
-import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
+import type { PreparedRequest } from '../../core/requests/client';
+import { mailboxManaged } from '../../core/subscriptions/orgmanage';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useRequestView } from '../settings/sections/credentials/useRequestView';
-import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { failureCode, useRefusal } from './refusal';
 import { EMPTY_MAILBOX, MailboxFields, type MailboxDraft, mailboxOf } from './fields';
 import { useFocusReturn } from './focusReturn';
 import type { Writes } from './writes';
@@ -28,7 +29,7 @@ const LOGIN_CLI_MISSING = 'login_cli_missing';
 
 function CheckOutcome({ prepared }: { readonly prepared: PreparedRequest }) {
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const { view } = useRequestView(prepared);
   const progress = view === null ? { step: 'waiting' as const } : checkProgress(view);
   if (progress.step === 'waiting')
@@ -54,6 +55,7 @@ export function SubscriptionMailbox({
   id,
   email,
   org,
+  program,
   writes,
   onChanged,
   onClose,
@@ -64,6 +66,7 @@ export function SubscriptionMailbox({
   /** The organization that owns the subscription (ADR-1892): an active admin sets, removes and checks its mailbox
    *  like the owner, sealed under the organization's key and checked on a device of that key. */
   readonly org?: string;
+  readonly program: Program;
   /** The writes of the subscription: one of the form takes its turn among them, and one that failed after the form was
    *  closed is told there, as the form itself can say it no more. */
   readonly writes: Writes;
@@ -72,7 +75,7 @@ export function SubscriptionMailbox({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [draft, setDraft] = useState<MailboxDraft>(EMPTY_MAILBOX);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -93,11 +96,13 @@ export function SubscriptionMailbox({
     setSaving(true);
     writes.start();
     try {
-      await writes.inTurn(app.tasks, (context) => setSubscriptionMailbox(context, id, value, org));
+      const owned = org === undefined ? undefined : { org, program, sameAs: null };
+      const named = { id, ...(owned !== undefined && { owned }) };
+      await writes.inTurn(app.tasks, (context) => mailboxManaged(context, named, value));
       onChanged();
       if (shown.current) onClose();
     } catch (error) {
-      if (shown.current) setFailure(requestErrorCode(error));
+      if (shown.current) setFailure(failureCode(error));
       else writes.failed(value === null ? 'mailbox-remove' : 'mailbox', error);
       returnFocus();
     }
@@ -108,17 +113,19 @@ export function SubscriptionMailbox({
     setCheck(null);
     try {
       const found =
-        org === undefined ? await subscriptionDevices(app.tasks) : await orgLoginDevices(app.tasks, org, true);
+        org === undefined
+          ? await subscriptionDevices(app.tasks, program)
+          : await orgLoginDevices(app.tasks, org, true, program);
       // `parallel` names a preselected device that reads the subscription's own mailbox
       const device = found.parallel ? found.preselected : null;
       // without one: a missing login program is named (such a device takes no mailbox check of a subscription either)
       if (device === null) {
-        const cause = 'cause' in found ? found.cause : await noDeviceCause(app.tasks, PARALLEL);
+        const cause = 'cause' in found ? found.cause : await noDeviceCause(app.tasks, PURPOSES[program].parallel);
         return setFailure(cause === 'login_cli_missing' ? LOGIN_CLI_MISSING : 'no_device_available');
       }
       setCheck(await startCheck(app.tasks, device, 'mailbox', id, org));
     } catch (error) {
-      setFailure(requestErrorCode(error));
+      setFailure(failureCode(error));
     }
   };
   return (

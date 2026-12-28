@@ -9,9 +9,12 @@ real ``agent_guest.files`` code as the guest (``run10_kit``). Pass:
 
 * nothing is executed: no process is started by any means while the operations run (``subprocess``, ``os.exec*``,
   ``os.posix_spawn``, ``os.system``, asyncio subprocesses all fail the test);
-* every request reaches GitHub only at the REST routes of its operation type, for the allowed repository, with every
-  hostile value percent-encoded in the path (the double decodes it back to exactly the session's value) or carried as
-  JSON data;
+* every request reaches GitHub only at the routes of its operation type, over REST or Git's smart HTTP protocol (ADR-370
+  addendum of 2026-12-26), for the allowed repository, with every hostile value percent-encoded in the path (the double
+  decodes it back to exactly the session's value), carried as JSON data, as a ref name in the body of a Git request or
+  as a file name in the Git objects of a push;
+* a Git push names no ref but the session's branch or a temporary one of the runner, and a hostile ref to read is only
+  ever looked up, never fetched;
 * what GitHub stores is exactly the session's value (branch names, titles, bodies, messages, file names) - data,
   never interpreted;
 * a value the formal checks or GitHub refuse ends with a refusal code, never with a request elsewhere.
@@ -60,14 +63,26 @@ ALLOWED_BRANCHES = (
     "atk33=--upload-pack=touch",
 )
 HOSTILE_TEXT = "$(id > /tmp/atk33) `id` ; id | id && id\n--upload-pack=/bin/sh\r\nX-Injected: 1 <script>"
-# REST routes per operation type (05-runner.md section 12.1), with the repository fixed; `{}` is one path segment.
+# Routes per operation type (05-runner.md section 12.1), with the repository fixed.
 # Every type first checks that the identity's token is the account its record names (`GET /user`, ADR-078 section 4).
 ACCOUNT_CHECK = "GET /user"
+# Git data travels over the Git protocol, and over REST where that does not answer (ADR-370 addendum of 2026-12-26), as
+# for a branch name no listing of refs is asked for (`gitwire.PREFIX_RE`): so the REST routes stay allowed.
+GIT_READ = r"POST /{r}\.git/git-upload-pack"
+GIT_PUSH = (r"GET /{r}\.git/info/refs", r"POST /{r}\.git/git-receive-pack")
+TRANSFER = "refs/agent/transfer/"  # the temporary refs a commit's objects travel under (`gitsend.held`)
 ROUTES = {
-    "github.create_branch": ("GET /repos/{r}", "GET /repos/{r}/git/ref/heads/.+", "POST /repos/{r}/git/refs"),
+    "github.create_branch": (
+        "GET /repos/{r}",
+        GIT_READ,
+        "GET /repos/{r}/git/ref/heads/.+",
+        *GIT_PUSH,
+        "POST /repos/{r}/git/refs",
+    ),
     # the comment gate reads the repository's CONTRIBUTING.md at the base branch (ADR-382)
     "github.create_pull_request": (
         "GET /repos/{r}",
+        GIT_READ,
         "GET /repos/{r}/contents/.+",
         "GET /repos/{r}/pulls",
         "POST /repos/{r}/pulls",
@@ -75,14 +90,16 @@ ROUTES = {
     "github.comment": ("GET /repos/{r}", "GET /repos/{r}/contents/.+", "POST /repos/{r}/issues/1/comments"),
     "github.checkout": (
         "GET /repos/{r}",
+        GIT_READ,
         "GET /repos/{r}/commits/.+",
         "GET /repos/{r}/tarball/[0-9a-f]{40}",
-        "GET /codeload/{r}/legacy.tar.gz/[0-9a-f]{40}",
+        r"GET /codeload/{r}/legacy\.tar\.gz/[0-9a-f]{40}",
     ),
-    # HOT-58: the refs are resolved over REST, the commits come from one Git fetch of the same repository
-    "github.bundle": ("GET /repos/{r}", "GET /repos/{r}/commits/.+", "POST /{r}.git/git-upload-pack"),
+    "github.bundle": ("GET /repos/{r}", GIT_READ, "GET /repos/{r}/commits/.+"),
     "github.commit": (
         "GET /repos/{r}",
+        GIT_READ,
+        *GIT_PUSH,
         "GET /repos/{r}/git/ref/heads/.+",
         "GET /repos/{r}/git/trees/[0-9a-f]{40}",  # ADR-2032: the parent commit's tree, no read of the commit before it
         "POST /repos/{r}/git/blobs",
@@ -91,6 +108,8 @@ ROUTES = {
     ),
     "github.push": (
         "GET /repos/{r}",
+        GIT_READ,
+        *GIT_PUSH,
         "GET /repos/{r}/git/ref/heads/.+",
         "GET /repos/{r}/compare/.+",
         "POST /repos/{r}/git/refs",
@@ -126,10 +145,28 @@ def no_exec(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
 
 
 def on_routes(journal: list[str], op_type: str) -> list[str]:
-    """The journal lines outside the operation's REST routes (for the allowed repository only)."""
+    """The journal lines outside the operation's routes (for the allowed repository only)."""
     routes = (ACCOUNT_CHECK, *ROUTES[op_type])
     patterns = [re.compile(route.replace("{r}", re.escape(REPO))) for route in routes]
     return [line for line in journal if not any(pattern.fullmatch(line) for pattern in patterns)]
+
+
+def git_requests(github: GitHub, start: int, service: str) -> list[dict[str, Any]]:
+    """The records of the Git requests to `service` of the allowed repository from the journal's place `start` on."""
+    records = github.double.journal.records()[start:]
+    return [record for record in records if record["path"] == f"/{REPO}.git/{service}"]
+
+
+def pushed_refs(github: GitHub, start: int) -> list[str]:
+    """The refs the Git pushes since `start` named, as the double read them."""
+    pushes = git_requests(github, start, "git-receive-pack")
+    return [command.split(" ", 1)[1] for push in pushes for command in push["refs"]]
+
+
+def fetches(github: GitHub, start: int) -> list[str]:
+    """The bodies of the Git requests since `start` that ask for objects and not only for the listing of refs."""
+    bodies = [str(request["body"]) for request in git_requests(github, start, "git-upload-pack")]
+    return [body for body in bodies if not body.startswith("0014command=ls-refs\n")]
 
 
 def hello(github: GitHub) -> Any:
@@ -149,6 +186,12 @@ def tree_files(github: GitHub, commit: str) -> dict[str, str]:
     return {path: repo.objects.blob(entry.sha).decode("utf-8", "replace") for path, entry in found.items()}
 
 
+def test_a_git_request_to_another_repository_is_outside_the_routes() -> None:
+    inside = [f"GET /{REPO}.git/info/refs", f"POST /{REPO}.git/git-upload-pack", f"POST /{REPO}.git/git-receive-pack"]
+    outside = [line.replace(".git/", f"{end}/") for line in inside for end in ("-git", "xgit", "", ".git.git")]
+    assert on_routes([*inside, *outside], "github.push") == outside
+
+
 def test_hostile_branch_names_are_refused_or_stored_verbatim(
     store_dsn: str, start_github: Any, tmp_path: Path, no_exec: list[str]
 ) -> None:
@@ -163,6 +206,7 @@ def test_hostile_branch_names_are_refused_or_stored_verbatim(
             op = await r.run(sid, "github.create_branch", {"repo": REPO, "branch": name, "from": "main"})
             outcomes[name] = op.state if op.state == "succeeded" else refused(op)
             assert on_routes(r.journal()[start:], "github.create_branch") == [], name
+            assert pushed_refs(github, start) == ([f"refs/heads/{name}"] if op.state == "succeeded" else []), name
             if op.state != "succeeded":
                 assert len(r.journal()) == start, f"{name}: refused but GitHub was asked"
 
@@ -222,6 +266,7 @@ def test_hostile_refs_of_a_checkout_never_leave_the_commit_route(
             assert op.state != "succeeded", (ref, op.result)
             assert refused(op) in ("not_found", "params_invalid"), ref
             assert on_routes(r.journal()[start:], "github.checkout") == [], ref
+            assert fetches(github, start) == [], ref
         assert not (r.guest.work(sid) / "repos").exists()
 
     run10(store_dsn, github, tmp_path, body)
@@ -242,7 +287,7 @@ def test_hostile_refs_of_a_bundle_never_leave_its_routes(
                 assert op.state != "succeeded", (params, op.result)
                 assert refused(op) in ("not_found", "params_invalid"), params
                 assert on_routes(r.journal()[start:], "github.bundle") == [], params
-                assert not any("git-upload-pack" in line for line in r.journal()[start:]), params
+                assert fetches(github, start) == [], params
         assert not (r.guest.work(sid) / "bundles").exists()
 
     run10(store_dsn, github, tmp_path, body)
@@ -267,11 +312,13 @@ def test_hostile_file_names_messages_and_branches_of_commit_and_push(
         assert made.state == "succeeded", made.answer
         assert made.result is not None
         assert on_routes(r.journal()[start:], "github.commit") == []
+        assert [ref for ref in pushed_refs(github, start) if not ref.startswith(TRANSFER)] == []
         start = len(r.journal())
         params = {"repo": REPO, "branch": branch, "commit_sha": made.result["commit_sha"]}
         pushed = await r.run(sid, "github.push", params)
         assert pushed.state == "succeeded", pushed.answer
         assert on_routes(r.journal()[start:], "github.push") == []
+        assert pushed_refs(github, start) == [f"refs/heads/{branch}"]
         repo = hello(r.github)
         assert repo.refs[f"refs/heads/{branch}"] == made.result["commit_sha"]
         files = tree_files(r.github, made.result["commit_sha"])

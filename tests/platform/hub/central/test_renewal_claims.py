@@ -60,7 +60,7 @@ def claim(desk: Desk, device: Actor, owner: Actor, record: Json, version: int = 
     return bool(response.json()["claimed"])
 
 
-def renewed(desk: Desk, device: Actor, owner: Actor, record: Json, version: int, primary: bool) -> Any:
+def renewed(desk: Desk, device: Actor, owner: Actor, record: Json, version: int, *, primary: bool) -> Any:
     """The device writes its renewal of `record` as `version`."""
     header = record["header"]
     new = desk.record(owner, header["kind"], record_id=header["id"], version=version, author=device, body=PROGRAM_LOGIN)
@@ -116,14 +116,14 @@ def test_a_claim_outlasts_a_change_of_the_election_and_its_device_writes_the_ren
     assert not claim(desk, higher, writer, record)
     name(desk, higher)
     assert not claim(desk, higher, writer, record)
-    answer = renewed(desk, lower, writer, record, 2, primary)
+    answer = renewed(desk, lower, writer, record, 2, primary=primary)
     assert answer.json() == {"version": 2}, answer.text
     # the new version belongs to the elected device as soon as the claim ended, not before: a record that was only
     # sealed again would still carry the refresh token the first device is replacing
     assert not claim(desk, higher, writer, record, version=2)
     passed(desk, CLAIM_S, higher)
     assert claim(desk, higher, writer, record, version=2)
-    assert renewed(desk, higher, writer, record, 3, primary).json() == {"version": 3}
+    assert renewed(desk, higher, writer, record, 3, primary=primary).json() == {"version": 3}
 
 
 @EVERY_LOGIN
@@ -139,8 +139,8 @@ def test_the_elected_device_takes_a_renewal_over_that_never_arrived(
     assert not claim(desk, higher, writer, record)
     passed(desk, 1, higher)
     assert claim(desk, higher, writer, record)
-    assert renewed(desk, higher, writer, record, 2, primary).json() == {"version": 2}
-    late = renewed(desk, lower, writer, record, 2, primary)  # the first device comes back with its old renewal
+    assert renewed(desk, higher, writer, record, 2, primary=primary).json() == {"version": 2}
+    late = renewed(desk, lower, writer, record, 2, primary=primary)  # the first device comes back with its old renewal
     assert (late.status_code, late.json()["error"]) == (409, "version_conflict")
 
 
@@ -152,11 +152,11 @@ def test_a_device_without_a_claim_or_with_an_old_one_writes_nothing(
     writer = desk.scene.writer
     record = store(desk, writer)
     refused = {"error": "forbidden"}
-    assert renewed(desk, higher, writer, record, 2, primary).json() == refused
+    assert renewed(desk, higher, writer, record, 2, primary=primary).json() == refused
     assert claim(desk, lower, writer, record)
     online(desk, lower, ago=WINDOW)
     passed(desk, FINISH.total_seconds(), higher)
-    assert renewed(desk, lower, writer, record, 2, primary).json() == refused
+    assert renewed(desk, lower, writer, record, 2, primary=primary).json() == refused
 
 
 @EVERY_LOGIN

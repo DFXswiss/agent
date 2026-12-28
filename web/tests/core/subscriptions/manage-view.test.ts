@@ -23,6 +23,7 @@ const sub = (id: string, status: SubscriptionStatus, extra: Partial<Subscription
   email: null,
   use: { pool: false, orgs: [] },
   reading: null,
+  failure: null,
   mailbox: null,
   ...extra,
 });

@@ -1,0 +1,8 @@
+{
+  "source": "contracts/requests/program.login.response.json",
+  "why": "The answer of this login is described for one kind only.",
+  "found": {
+    "kind": 1,
+    "text": 1
+  }
+}

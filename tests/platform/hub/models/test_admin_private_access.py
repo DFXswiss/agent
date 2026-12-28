@@ -78,6 +78,7 @@ from tests.platform.hub.models.test_access_urgency import (
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.urgency.support import kept_as_computed
 
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
@@ -87,12 +88,12 @@ without_the_switch = pytest.mark.parametrize("switches", [WITHOUT], ids=["admin-
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, start_credit: str, switches: Switches | None) -> HubConfig:
+def hub_config(scene_db: HubDatabase, start_credit: str, switches: Switches | None) -> HubConfig:
     """The models suites' hub configuration with the feature switches of the test (`without_the_switch`), as
     `tests/platform/hub/urgency/test_jobs.py` builds it."""
     config = load_config(
         hub_environ(
-            migrated_db,
+            scene_db,
             AGENT_HUB_BILLING_START_CREDIT_USD=start_credit,
             AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY="",
         )
@@ -502,7 +503,8 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
     subscriptions = keys.bill.meter.state(keys.device)["subscriptions"]
     assert subscriptions.pop("family_elected") is True  # whatever the switch
     assert "admin_private" not in subscriptions
-    assert set(subscriptions) == {"api", "shared", "duplicates", "usage_unknown", "primary_renewal", "renewal_claims"}
+    named = {"api", "shared", "duplicates", "usage_unknown", "primary_renewal", "outcomes", "addresses"}
+    assert set(subscriptions) == {*named, "renewal_claims"}
     private, _record, _session_id = _scene(keys)
     _grant_operator_subscriptions(keys)
     assert not _offered(keys, private)
@@ -1177,6 +1179,7 @@ def _program_record(keys: Keys, org: str, owner_kind: str = "org") -> str:
         " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, true)",
         record, org, PROGRAM_KIND, b"ct", bytes(64), T0, owner_kind, T0,
     )  # fmt: skip
+    seen(keys.hub)
     return record
 
 
@@ -1781,6 +1784,7 @@ def _fillers(keys: Keys, count: int, org: str | None = None) -> list[str]:
         found,
         model,
     )
+    seen(keys.hub)
     keys.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) SELECT x, u.owner_id, u.pool,"
         " u.orgs, u.set_at FROM hub.subscription_use u, unnest(%s::uuid[]) x WHERE u.credential_id = %s",

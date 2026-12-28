@@ -87,11 +87,10 @@ const KINDS: readonly {
     values: '0–10 open',
     times: ['-3600/21600', '18000/21600'],
   },
-  // a point between two gaps, on the axis shared with the chart above
+  // a point between two gaps, on the axis shared with the chart above; no `isolated`: a narrow line dots it by itself
   {
     kind: 'isolated points',
     props: {
-      isolated: true,
       axis: { span: [0, 14_400] },
       data: { x: DATA.x, series: [{ metric: 'open', values: [null, 5, null, 8] }] },
     },
@@ -146,6 +145,38 @@ describe('every chart spans its card below the wide breakpoint (ADR-3670)', () =
     const dots = [...screen.getByRole('img').querySelectorAll('[data-part="isolated"]')];
     // 3600 s of an axis of 14400 s: a quarter of 1200; 8 at the top, 5 at five eighths of its height
     expect(dots.map((dot) => dot.getAttribute('d'))).toEqual(['M300.0 120.0 h0.01', 'M900.0 0.0 h0.01']);
+  });
+
+  it('draws a line with one value as a dot, as the CPU of a job with one sample, without asking for it', () => {
+    // memory with three samples, CPU with one: the CPU line stays visible as a dot in its colour at its time
+    const job: ChartData = {
+      x: [0, 30, 60],
+      series: [
+        { metric: 'memory', values: [2, 3, 4] },
+        { metric: 'cpu', values: [null, 1, null] },
+      ],
+    };
+    render(wrap(<Chart id="job" {...base} data={job} labels={['Memory', 'CPU']} />));
+    const svg = screen.getByRole('img');
+    const dots = [...svg.querySelectorAll('[data-part="isolated"]')];
+    // 30 s of an axis of 60 s: the middle; 1 of a top of 4: three quarters down
+    expect(dots.map((dot) => dot.getAttribute('d'))).toEqual(['M600.0 240.0 h0.01']);
+    expect(dots[0]).toHaveAttribute('stroke', svg.querySelectorAll('path')[1]!.getAttribute('stroke'));
+    // the line of three samples needs none
+    expect(dots).toHaveLength(1);
+  });
+
+  it('dots a point between two gaps in the measured and in the foreseen part of a preview', () => {
+    const preview = { from: 7200, caption: 'Preview', short: 'P', now: 'now', mark: 'preview', top: 10 };
+    // measured: 3 alone before a gap; now (7200) joined to the foreseen 6; foreseen: 8 alone after a gap
+    const data: ChartData = {
+      x: [0, 3600, 7200, 10_800, 14_400, 18_000],
+      series: [{ metric: 'open', values: [3, null, 5, 6, null, 8] }],
+    };
+    render(wrap(<Chart id="open" {...base} data={data} yMax={10} preview={preview} />));
+    const dots = [...screen.getByRole('img').querySelectorAll('[data-part="isolated"]')];
+    // an axis of 18000 s over 1200: 0 at the left, 18000 at the right; 3 and 8 of a top of 10
+    expect(dots.map((dot) => dot.getAttribute('d'))).toEqual(['M0.0 224.0 h0.01', 'M1200.0 64.0 h0.01']);
   });
 
   it('draws the compact card lower, its value beside the value range', () => {

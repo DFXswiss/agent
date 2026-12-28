@@ -8,7 +8,7 @@ import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
-import { missingAddress, sealedAddress } from './addresses-world';
+import { sealedAddress, strangeAddress } from './addresses-world';
 import { MAIN, mount, TASK } from './chat-world';
 
 const SUB = '0190f000-0000-7000-8000-000000000801';
@@ -30,18 +30,19 @@ const served = {
 };
 
 /** The session's `subscriptions` block, its served entries with the address the hub returns with each (`address`):
- *  `SUB` sealed for the organization's members by its owner, any other one not stored yet (`owner`). */
+ *  `SUB` sealed for the organization's members, any other one with an address that does not open here. */
 async function page(subscriptions: unknown): Promise<TaskWorld> {
   const t = await taskWorld();
   putTasks(t.store, [taskRow(t) as TaskRow]);
   const sealed = await sealedAddress(t.store, t.org, SUB, 'team-801@example.com');
+  const closed = await strangeAddress(t.store, t.org);
   const withAddress = (block: unknown): unknown =>
     block !== null && typeof block === 'object' && Array.isArray((block as { served?: unknown }).served)
       ? {
           ...block,
           served: (block as { served: Record<string, unknown>[] }).served.map((entry) => ({
             ...entry,
-            address: entry.subscription_id === SUB ? sealed : missingAddress('owner'),
+            address: entry.subscription_id === SUB ? sealed : closed,
           })),
         }
       : block;
@@ -109,11 +110,11 @@ describe('the subscriptions of a session', () => {
     expect(line.textContent.match(/in use now/g)).toHaveLength(1);
   });
 
-  it('names another person’s own subscription by its address, or says who stores a missing one', async () => {
+  it('names another person’s own subscription by its address, or by its record ID when that does not open', async () => {
     const own = { ...served, primary: true };
     await page({ access: 'subscription', current: null, served: [own], unattributed_tokens: 0 });
     const line = await screen.findByTestId('session.subscriptions');
-    // its owner sealed it for the organizations the owner is a member of (ADR-1892 section 6c)
+    // sealed for the organizations its owner is a member of (ADR-1892 section 6e)
     await waitFor(() => expect(line).toHaveTextContent('team-801@example.com'));
     cleanup();
     const PRIVATE = '0190f000-0000-7000-8000-000000000802';
@@ -123,14 +124,10 @@ describe('the subscriptions of a session', () => {
       served: [{ ...own, subscription_id: PRIVATE }],
       unattributed_tokens: 0,
     });
-    const unstored = await screen.findByTestId('session.subscriptions');
-    await waitFor(() =>
-      expect(unstored).toHaveTextContent(
-        `Address not stored yet (subscription ${PRIVATE}) – the person who owns the subscription opens`,
-      ),
-    );
-    expect(unstored).not.toHaveTextContent('Subscription of');
-    expect(unstored).not.toHaveTextContent('Name not known yet');
+    const closed = await screen.findByTestId('session.subscriptions');
+    await waitFor(() => expect(closed).toHaveTextContent(`${PRIVATE}: 100 tokens`));
+    expect(closed).not.toHaveTextContent('Subscription of');
+    expect(closed).not.toHaveTextContent('Name not known yet');
   });
 
   it('says that a session on an API key runs on no subscription', async () => {

@@ -11,6 +11,9 @@ fails says so at its first try.
 A record the device refuses while it fetches it (an author it does not know, a signature that does not verify) is never
 cached, so no reading fails on it. Each such fetch counts as a failure as well (`refused`), also while an older version
 is cached and still opens.
+
+The cause `unopened` of `quota.outcome` is another word: it tells the hub at the first failure why a reading is missing,
+and the hub shows it with the record. It names no version and moves no duty.
 """
 
 from __future__ import annotations

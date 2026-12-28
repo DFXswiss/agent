@@ -126,11 +126,7 @@ _UNOPENED = (
 )
 _ELIGIBLE_OWNERS = (
     "SELECT x.owner_id, x.device_id, x.platform, x.central, x.runner_version, x.online,"
-    f" {_UNOPENED} AS unopened FROM ("
-    + _USER_ELIGIBLE
-    + " UNION "
-    + _ORG_ELIGIBLE
-    + ") x WHERE {owner}"
+    f" {_UNOPENED} AS unopened FROM (" + _USER_ELIGIBLE + " UNION " + _ORG_ELIGIBLE + ") x WHERE {owner}"
 )
 """The credentials of an owner are one probe of the index `credential_owner_kinds` (owner_id, kind) (hub migration
 `20261217172331_quota_push_indexes`): without it the read scanned every stored credential (100,000 rows at the volume

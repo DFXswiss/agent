@@ -28,6 +28,7 @@ from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import P, b64u_encode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.kdf import LABEL_CREDENTIAL_SIG, credential_key
+from agent_hub.device.features import SUBSCRIPTION_ADDRESSES
 from tests.platform.hub.conftest import HubHarness, SignedClient
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene, stored_org
@@ -155,6 +156,14 @@ class Desk:
 
     # --- device requests ---
 
+    def addressing(self, device: Actor) -> None:
+        """The device's runner announced `subscriptions.addresses`."""
+        with self.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s AND NOT %s = ANY(features)",
+                (SUBSCRIPTION_ADDRESSES, device.id, SUBSCRIPTION_ADDRESSES),
+            )
+
     def request(
         self,
         user: Actor,
@@ -165,8 +174,14 @@ class Desk:
         request_id: str | None = None,
         signer: Actor | None = None,
         body: Json | None = None,
+        addressing: bool = True,
         **header: Any,
     ) -> Json:
+        """The sealed envelope of a request. The device of a subscription's login announces that it stores the address
+        of the account with it, as every runner of this release does (ADR-1892 section 6e), unless `addressing` is
+        off."""
+        if kind in ("claude.login", "program.login") and addressing:
+            self.addressing(device)
         fields: Json = {
             "v": 1,
             "id": request_id or uuid7(),
