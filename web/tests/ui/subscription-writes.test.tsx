@@ -1,8 +1,9 @@
 // U-WEB-ui-subscriptions: the writes of one subscription (`ui/subscriptions/writes.ts`), for both providers wherever the
 // form exists. A write that never ends is given up after its time and holds no later one back, also when the hub stored
-// it all the same, and so is a logout or a removal; none is sent once the browser is unlocked with other keys, which see neither the failures nor the
-// labels of the ones before; and the focus is back where it was after a save that failed. Nothing opened is kept once the
-// cards are gone. The form "Use" is locked while it is saved and says when there are too many organizations.
+// it all the same, and so is a logout or a removal; none is sent once the browser is unlocked with other keys, which see
+// neither the failures nor the labels of the ones before; and the focus is back where it was after a save that failed.
+// Nothing opened is kept once the cards are gone. The form "Use" is locked while it is saved and says when there are too
+// many organizations.
 import { act as flush, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAX_ORGS, type Subscription } from '../../src/core/credentials/subscriptions';
@@ -34,6 +35,8 @@ const LABELLED = [
   { provider: 'claude' as const, id: SEAT, own: true, name: 'My seat', note: 'the review seat' },
   { provider: 'openai' as const, id: P2, own: false, name: 'Second', note: 'for reviews' },
 ];
+/** An own further subscription of the second provider. */
+const SECOND = '0190f000-0000-7000-8000-0000000000fb';
 const MAILBOX = {
   imap_host: 'imap.example.com',
   imap_port: 993,
@@ -353,9 +356,11 @@ describe('the focus after a save that failed', () => {
     { form: 'mailbox.open', button: 'submailbox.remove', failed: 'submailbox.failed', id: SEAT },
     { form: 'mailbox.open', button: 'submailbox.remove', failed: 'submailbox.failed', id: A },
     { form: 'use', button: 'subuse.save', failed: 'subuse.failed', id: SEAT },
+    { form: 'use', button: 'subuse.save', failed: 'subuse.failed', id: SECOND },
   ])('is back on $button ($id)', async ({ form, button, failed, id }) => {
     const w = await page();
-    await w.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
+    if (id === SECOND) await w.put(id, programBody({ name: 'Further' }), { own: true, program: true });
+    else await w.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
     cleanup();
     mount(w.t, [{ path: '/subscriptions/manage', element: <SubscriptionManager /> }], '/subscriptions/manage');
     const read = await holdRead(w, id);
@@ -552,8 +557,6 @@ describe('what is kept of a subscription once its card is gone', () => {
 
 // an organization's subscription and a person's primary one have no use to choose
 describe('the form "Use"', () => {
-  /** An own further subscription of the second provider. */
-  const SECOND = '0190f000-0000-7000-8000-0000000000fb';
   const FURTHER = [
     { provider: 'claude', id: SEAT, login: body },
     { provider: 'openai', id: SECOND, login: programBody },

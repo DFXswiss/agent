@@ -41,6 +41,7 @@ import { device } from './device-requests';
 import { readBack, readOn } from './reach';
 
 const SECOND_ORG = '0190f000-0000-7000-8000-0000000000e7';
+const FURTHER = '0190f000-0000-7000-8000-0000000000fb';
 const PAGES = [
   { path: '/subscriptions/manage', element: <SubscriptionManager /> },
   { path: '/subscriptions/manage/all', element: <SubscriptionManagerAll /> },
@@ -1062,10 +1063,13 @@ describe("the actions of the organization's subscriptions", () => {
     { what: 'mailbox', id: SEAT },
     { what: 'mailbox', id: A },
     { what: 'use', id: SEAT },
+    // an own further subscription of the second provider
+    { what: 'use', id: FURTHER },
   ])('writes the $what of a subscription after the name that was sent before ($id)', async ({ what, id }) => {
     const w = await page({}, undefined, async (world) => {
       await fill(world);
-      await world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
+      if (id === FURTHER) await world.put(id, programBody({ name: 'Further' }), { program: true, own: true });
+      else await world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
     });
     const held = await holdRead(w, id);
     const found = await act(id, 'edit');

@@ -424,19 +424,21 @@ describe('changes', () => {
     expect((await hub.opened(A)).use).toEqual(orgs(OTHER, THIRD));
   });
 
-  it.each([
-    { when: 'at the first read', conflict: false },
-    { when: 'in the second try after a conflict', conflict: true },
-  ])('refuses a use that another device filled up meanwhile, $when', async ({ conflict }) => {
+  it.each(
+    KINDS.flatMap(({ kind, login }) => [
+      { kind, login, when: 'at the first read', conflict: false },
+      { kind, login, when: 'in the second try after a conflict', conflict: true },
+    ]),
+  )('refuses a use that another device filled up meanwhile, $when ($kind)', async ({ kind, login, conflict }) => {
     const { t, hub } = await world();
     const id = (n: number) => `0190f000-0000-7000-8000-${n.toString(16).padStart(12, '0')}`;
     const seen = Array.from({ length: MAX_ORGS - 1 }, (_, n) => id(n + 1));
     // each of the two devices adds the last organization there is room for, another one each
     const theirs = [...seen, id(MAX_ORGS)];
     const mine = [...seen, id(MAX_ORGS + 1)];
-    await hub.add(A, body({ use: orgs(...seen) }));
+    await hub.add(A, login({ use: orgs(...seen) }), { kind });
     const before = hub.rows.get(A)!;
-    await hub.add(A, body({ use: orgs(...theirs) }));
+    await hub.add(A, login({ use: orgs(...theirs) }), { kind });
     const fresh = hub.rows.get(A)!;
     let refused = 0;
     if (conflict) {
