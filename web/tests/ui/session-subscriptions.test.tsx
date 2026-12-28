@@ -93,6 +93,23 @@ describe('the subscriptions of a session', () => {
     expect(line).not.toHaveTextContent('Subscription of');
   });
 
+  it('marks a subscription that was transferred during the session once as in use now', async () => {
+    const FORMER = '0190f000-0000-7000-8000-0000000000c8';
+    await page({
+      access: 'subscription',
+      current: { subscription_id: SUB, owner_id: OWNER, primary: false },
+      served: [
+        { ...served, tokens: 60, token_share: 0.6 },
+        { ...served, owner_id: FORMER, tokens: 40, token_share: 0.4 },
+      ],
+      unattributed_tokens: 0,
+    });
+    const line = await screen.findByTestId('session.subscriptions');
+    await waitFor(() => expect(line).toHaveTextContent('team-801@example.com (in use now): 60 tokens'));
+    expect(line).toHaveTextContent('team-801@example.com: 40 tokens');
+    expect(line.textContent.match(/in use now/g)).toHaveLength(1);
+  });
+
   it('names another person’s own subscription by its address, or by its record ID when that does not open', async () => {
     const own = { ...served, primary: true };
     await page({ access: 'subscription', current: null, served: [own], unattributed_tokens: 0 });

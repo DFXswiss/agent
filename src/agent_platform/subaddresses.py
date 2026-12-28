@@ -58,7 +58,6 @@ from collections.abc import Iterable, Sequence
 from typing import Any, NamedTuple
 
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.state import ORG

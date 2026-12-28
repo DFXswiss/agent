@@ -3,11 +3,11 @@
 // `titleById` and `fullName` of `texts.ts`) - an own record as "My subscriptions" names it (the records are opened once,
 // only when an own record served a session), one of another owner by the address the hub returned with the entry,
 // sealed for the session's organization and opened here (another person's own one too: its owner seals it for the
-// organizations it is a member of), never by its owner's name (ADR-703 §6, ADR-754 §9); one that has no address is left
-// out, with no text in its place (ADR-1892 §6e) - with its tokens (and the four counts), requests, provider, its
-// share of the session's tokens and its first and last use; the one in use now is marked; a session on no subscription
-// says so with its access (the names the notifications use); the tokens no subscription holds; an older hub's answer "not
-// reported".
+// organizations it is a member of; also one the reader held at the use and gave away since), never by its owner's name
+// (ADR-703 §6, ADR-754 §9); one that has no address is left out, with no text in its place (ADR-1892 §6e) - with its
+// tokens (and the four counts), requests, provider, its share of the session's tokens and its first and last use; the
+// one in use now is marked; a session on no subscription says so with its access (the names the notifications use); the
+// tokens no subscription holds; an older hub's answer "not reported".
 import '../../core/i18n/lazy/notifications';
 import { useCallback, useEffect, useState } from 'react';
 import type { ServedBy, SessionSubscriptions } from '../../core/consumption/consumption';
@@ -43,6 +43,9 @@ export function servedText(
   // the relative words of `TimeLabel` ("5 min. ago"), never milliseconds: the line is text, where the label cannot stand
   const when = (at: number) => relativeTime(at, { locale, timeZone: localTimeZone(), now });
   const number = (value: number) => formatNumber(value, locale);
+  // by its owner as well: a record that was transferred during the session has one entry per owner
+  const inUse = (served: ServedBy) =>
+    served.subscriptionId === found.current?.subscriptionId && served.ownerId === found.current.ownerId;
   const shown = found.served.flatMap((served) => {
     const named = name(served);
     return named === null ? [] : [{ served, named }];
@@ -50,7 +53,7 @@ export function servedText(
   const parts = shown.map(({ served, named }) =>
     t('consumption.subscriptions.entry', {
       name: named,
-      now: served.subscriptionId === found.current ? t('consumption.subscriptions.now') : '',
+      now: inUse(served) ? t('consumption.subscriptions.now') : '',
       tokens: number(served.tokens),
       input: number(served.inputTokens),
       output: number(served.outputTokens),
@@ -104,6 +107,11 @@ export function useSubscriptionRows(wanted: boolean): ReadonlyMap<string, Subscr
  *  value overview, an entry of "Who used how much"). */
 export type AddressedRow = Pick<ServedBy, 'subscriptionId' | 'address'>;
 
+/** The reader held the subscription at the use, but the list of the reader's own ones (`rows`) does not hold it any
+ *  more, and its entry carries an address: it is named like one of another owner. */
+const givenAway = (served: ServedBy, rows: ReadonlyMap<string, SubscriptionRow> | null): boolean =>
+  served.address !== null && rows !== null && !rows.has(served.subscriptionId);
+
 /** What a row carried: its subscription and its address as the hub returned it. */
 const carried = (row: AddressedRow): string => JSON.stringify([row.subscriptionId, row.address]);
 
@@ -143,22 +151,21 @@ export function useServedName(blocks: readonly (SessionSubscriptions | null)[]):
   const me = useStore((state) => state.me.userId, app.store);
   const own = blocks.some((block) => block?.served.some((served) => served.ownerId === me) === true);
   const rows = useSubscriptionRows(own);
-  const others = blocks.flatMap((block) => block?.served.filter((served) => served.ownerId !== me) ?? []);
-  const addressOf = useRowAddresses(others);
+  const byEntry = useCallback((served: ServedBy) => served.ownerId !== me || givenAway(served, rows), [me, rows]);
+  const addressOf = useRowAddresses(blocks.flatMap((block) => block?.served.filter(byEntry) ?? []));
   // one namer while what it names by stays the same, so a list is not rebuilt on every render
   return useCallback<ServedName>(
     (served) => {
-      // every subscription by its e-mail address (owner order of 2026-12-23): of another owner the address its entry
-      // carried, opened for the reader (also of another person's own one), never its owner's name; without one not at
-      // all
-      if (served.ownerId !== me)
-        return served.address === null ? null : titleById(served.subscriptionId, addressOf(served));
+      // every subscription by its e-mail address (owner order of 2026-12-23): one the reader does not hold by the
+      // address its entry carried, opened for the reader (also of another person's own one), never its owner's name;
+      // without one not at all
+      if (byEntry(served)) return served.address === null ? null : titleById(served.subscriptionId, addressOf(served));
       // an own record with its second line (`fullName`); while the list is not known by its ID, and one the known list
       // does not hold is gone or has no address: it is not shown
       if (rows === null) return titleById(served.subscriptionId, null);
       const row = rows.get(served.subscriptionId);
       return row === undefined ? null : fullName(row);
     },
-    [me, rows, addressOf, fullName, titleById],
+    [byEntry, rows, addressOf, fullName, titleById],
   );
 }

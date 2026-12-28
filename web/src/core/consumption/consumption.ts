@@ -126,6 +126,13 @@ export interface ServedBy {
   readonly address: SealedAddress | null;
 }
 
+/** The subscription in use now: its record and the owner of the use. A record that was transferred during a session has
+ *  one entry per owner in `served`, so only both name one of them. */
+export interface InUse {
+  readonly subscriptionId: string;
+  readonly ownerId: string;
+}
+
 /** The subscriptions that served a session: `access` its model access (only `subscription` is served by one), the one
  * in use now (null: none, the session runs on another access or was served by none yet), every one that served it, the
  * latest use first, and the tokens no subscription holds. `decision`: why the session runs on its model access, the
@@ -133,7 +140,7 @@ export interface ServedBy {
  * the hub never decided for and for a malformed one, absent in every other block). */
 export interface SessionSubscriptions {
   readonly access: string | null;
-  readonly current: string | null;
+  readonly current: InUse | null;
   readonly served: readonly ServedBy[];
   readonly unattributedTokens: number;
   readonly decision?: AccessDecision | null;
@@ -234,23 +241,25 @@ function servedBy(value: unknown): ServedBy | null {
   };
 }
 
+/** The subscription in use now, named by its ID, owner and flag, as the agent tool checks it (`_served_valid`);
+ *  undefined when malformed. */
+function inUse(value: unknown): InUse | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || typeof value.subscription_id !== 'string') return undefined;
+  if (typeof value.owner_id !== 'string' || typeof value.primary !== 'boolean') return undefined;
+  return { subscriptionId: value.subscription_id, ownerId: value.owner_id };
+}
+
 /** The `subscriptions` of a session row: null when the hub sent none (an older hub), undefined when malformed. */
 export function sessionSubscriptions(value: unknown): SessionSubscriptions | null | undefined {
   if (value === undefined) return null;
   if (!isRecord(value) || !Array.isArray(value.served)) return undefined;
   const access = textOrNull(value.access);
-  // `current` names the record by its ID, owner and flag, as the agent tool checks it (`_served_valid`)
-  const now = value.current;
-  const current =
-    now === null
-      ? null
-      : isRecord(now) && typeof now.owner_id === 'string' && typeof now.primary === 'boolean'
-        ? now.subscription_id
-        : undefined;
+  const current = inUse(value.current);
   const unattributedTokens = count(value.unattributed_tokens);
   const served = value.served.map(servedBy);
   if (access === undefined || unattributedTokens === null || served.includes(null)) return undefined;
-  if (current !== null && typeof current !== 'string') return undefined;
+  if (current === undefined) return undefined;
   const found = { access, current, served: served as ServedBy[], unattributedTokens };
   // the decision of the model access comes in the block of the session's detail answer only; a malformed one is
   // none, and the rest of the block stays
