@@ -955,8 +955,11 @@ Two people with one subscription each could therefore not lend it, while a secon
 1. `PUT /v1/subscriptions/{id}` with `use` takes every subscription of a person, of both programs, the primary one too.
    The record loses its mark in the same transaction (`agent_hub.subscriptions.routes._released`), and no other record gets it.
    Only this write of the owner ends the mark, with a use the owner sealed in the record: the hub still cannot make a subscription serve anybody its owner did not choose.
-2. From then on it is a record like every other one: it serves the sessions of the organizations its use names, the owner's own ones there included, and is measured, limited and renewed by its ID.
-   A session of the owner in an organization the use does not name no longer runs on it; the web says so before the owner chooses.
+2. From then on it is a record like every other one: it serves the sessions its use releases it for, the owner's own ones there included, and is measured, limited and renewed by its ID.
+   These are the sessions of the organizations the use names, with the pool of an operator those of the organizations the pool serves, and those of an admin's private organization while [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) is switched on.
+   A session of the owner anywhere else no longer runs on it; the web says so before the owner chooses.
+   A repeat of the stored bytes seals no use, so it is `409 version_conflict` while the record has its mark.
+   The web saves a release only with at least one place chosen; to serve nobody is the choice "only measure".
    The empty use ("only measure") serves nobody.
 3. The change itself loses nothing: the login stays in the record, the newest reading and the marks of a used-up quota that hold go with it (`agent_hub.subscriptions.store.carry`, `agent_hub.models.limits.carry`).
    A block is not taken over, because every new version of a record ends one.

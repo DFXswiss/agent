@@ -109,8 +109,11 @@ SUFFIX = r"_subscription(?!\w)"
 """The ending of a kind, as a whole: `_subscriptions` is a word of its own. A `$` may stand behind it, which begins the
 next expression of a template or ends a pattern."""
 ENDING = re.compile(SUFFIX)
-FILLED = re.compile(rf"(?:%(?:\(\w+\))?[-#0 +\d.*]*[sr]|\{{[^{{}}\s]*\}}){SUFFIX}")
-"""A kind that `%` or `format` of Python puts together, also with a field (`{0.family}`), a conversion or a width."""
+FILLED = re.compile(
+    r"(?:%(?:\(\w+\))?[-#0 +\d.*]*[sr]|\{[^{}\s:]*(?::(?:[^{}\n]|\{[^{}\s]*\})*)?\})" + SUFFIX,
+)
+"""A kind that `%` or `format` of Python puts together, also with a field (`{0.family}`), a conversion or a width, which
+may be a field itself (`{0:{1}}`)."""
 GAP = "\0"
 """What stands for a part of a text that is no constant (`Python.pieces`)."""
 TOLD = "\1"
@@ -315,31 +318,45 @@ Loop = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 
 
 def own_nodes(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:
-    """The nodes that belong to a scope itself: a function, class or lambda in it is one node, and of a comprehension
-    only what it reads and `:=` belong to it."""
+    """The nodes that belong to a scope itself: of a function, class or lambda in it the node and what runs around it
+    (`ahead`), and of a comprehension only what it reads and `:=`."""
     for node in nodes:
         yield node
-        if not isinstance(node, Scope | Loop):
-            yield from own_nodes(ast.iter_child_nodes(node))
-        elif isinstance(node, Loop):
+        if isinstance(node, Loop):
             yield from assignments([node])
+        else:
+            yield from own_nodes(ahead(node) if isinstance(node, Scope) else ast.iter_child_nodes(node))
 
 
 def assignments(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:
-    """Every `:=` in the expressions `nodes` and its target. One in a lambda binds a name of that lambda alone."""
+    """Every `:=` in the expressions `nodes` and its target. One in the body of a lambda binds a name of that lambda
+    alone."""
     for node in nodes:
         if isinstance(node, ast.NamedExpr):
             yield node
             yield node.target
-        if not isinstance(node, ast.Lambda):
-            yield from assignments(ast.iter_child_nodes(node))
+        yield from assignments(ahead(node) if isinstance(node, ast.Lambda) else ast.iter_child_nodes(node))
 
 
-def parameters(node: ast.arguments) -> Iterator[str]:
-    """The names a function takes itself: a lambda in a default has its own."""
+def ahead(node: Scope) -> Iterator[ast.AST]:
+    """The parts of a function, a class or a lambda that run around it, before its body does: decorators, bases,
+    defaults and annotations."""
+    if not isinstance(node, ast.Lambda):
+        yield from node.decorator_list
+    if isinstance(node, ast.ClassDef):
+        yield from (*node.bases, *node.keywords)
+        return
+    notes = [argument.annotation for argument in arguments(node.args)]
+    if not isinstance(node, ast.Lambda):
+        notes.append(node.returns)
+    yield from (part for part in (*node.args.defaults, *node.args.kw_defaults, *notes) if part is not None)
+
+
+def arguments(node: ast.arguments) -> Iterator[ast.arg]:
+    """The arguments a function takes itself: a lambda in a default has its own."""
     for argument in (*node.posonlyargs, *node.args, *node.kwonlyargs, node.vararg, node.kwarg):
         if argument is not None:
-            yield argument.arg
+            yield argument
 
 
 def imports_of(name: str, nodes: Iterable[ast.AST]) -> dict[str, tuple[str, str | None]]:
@@ -437,7 +454,7 @@ def scope_of(name: str, node: Scope | Loop) -> Module:
     inside = list(own_nodes([node.body] if isinstance(node, ast.Lambda) else node.body))
     times, values = Counter(names_of(inside)), values_of(inside)
     if not isinstance(node, ast.ClassDef):
-        times.update(parameters(node.args))
+        times.update(argument.arg for argument in arguments(node.args))
         for word, found in values_of([node.args]).items():
             values[word] = [*values.get(word, []), *found]
     outside = {word for part in inside if isinstance(part, ast.Global) for word in part.names}
@@ -930,7 +947,9 @@ BEFORE_VALUE = frozenset(
 )
 """The words that are no value, so what follows them is none that `/` divides or `<` compares; `of` is one only in the
 head of a loop (`Reader.loops`)."""
-DECLARES = frozenset({"const", "let", "var", "using"})
+DECLARES = frozenset({"const", "let", "var"})
+"""The words that declare a name, unless they are one themselves; `using` declares one behind `await`
+(`Reader.declares`)."""
 DOUBTFUL = frozenset({"}", ">", "of", "yield", "await"})
 """What may end a value or stand before one, so that the `/` behind it has two readings (`Reader.either`)."""
 TURNS = 64
@@ -1121,14 +1140,15 @@ class Reader:
         """The next token of code."""
         match, tokens = matched(READ, self.text, self.at), self.levels[-1].tokens
         form, word, start = str(match.lastgroup), match.group(), self.at
-        if form == "sign" and word in {"/", "<"} and self.levels[-1].opener != "<" and not self.divides(tokens):
-            if word == "<" and self.elements and self.element():
+        if form == "sign" and word in {"/", "<"} and self.levels[-1].opener != "<":
+            begins = not self.divides(tokens)
+            if word == "<" and begins and self.elements and self.element():
                 return None
             if word == "/":
                 expression, doubt = REGEX.match(self.text, start), self.doubts(tokens)
-                if expression is None and not doubt:
+                if expression is None and begins and not doubt:
                     return self.stop(start, "the regular expression has no end")
-                if expression is not None and (not doubt or self.either(start, True)):
+                if expression is not None and (self.either(start, begins) if doubt else begins):
                     match, form = expression, "regex"
                     self.doubted += [(start + 1, expression.group()[1:])] if doubt else []
         self.at = match.end()
@@ -1165,23 +1185,33 @@ class Reader:
         """Whether a value ends with `tokens`, so that a `/` or `<` behind them is an operator."""
         *_, before, last = Token("sign", "", 0), Token("sign", "", 0), *tokens[-2:]
         if last.text == "!":  # `value!` or `!condition`
-            return len(tokens) > 1 and self.divides(tokens[-3:-1])
+            return self.divides(tokens[:-1])
         if last.form == "sign":
             return last.text in {"]", "++", "--"} or (last.text == ")" and last.start not in self.heads)
         if last.form != "name" or last.text not in BEFORE_VALUE or before.text in MEMBER:
             return True
-        return last.text == "of" and not self.loops(before)
+        return last.text == "of" and not self.loops(tokens[:-1])
 
-    def loops(self, before: Token) -> bool:
-        """Whether the `of` behind the token `before` is the word of a loop (`for (const x of xs)`) and no name."""
+    def loops(self, tokens: Sequence[Token]) -> bool:
+        """Whether the `of` behind `tokens` is the word of a loop (`for (const x of xs)`) and no name: what the loop
+        binds, or a value, ends in front of it."""
         level = self.levels[-1]
-        if (level.opener, level.name) != ("(", "for") or before.text in DECLARES:
+        if (level.opener, level.name) != ("(", "for") or self.declares(tokens):
             return False
-        return before.form == "name" or before.text in {"]", "}"}
+        return tokens[-1].text == "}" or self.declares(tokens[:-1]) or self.divides(tokens)
+
+    def declares(self, tokens: Sequence[Token]) -> bool:
+        """Whether `tokens` end with the word that declares the name behind it. Such a word is a name itself behind
+        another one (`const using`), behind a `.` and, `using` before the `of` of a loop, without `await`."""
+        *_, before, last = Token("sign", "", 0), Token("sign", "", 0), *tokens[-2:]
+        if last.text == "using":
+            return before.text == "await"
+        return last.text in DECLARES and before.text not in MEMBER and not self.declares(tokens[:-1])
 
     def doubts(self, tokens: Sequence[Token]) -> bool:
-        """Whether a `/` behind `tokens` that begins a regular expression may be a division as well."""
-        return bool(tokens) and tokens[-1].form in {"sign", "name"} and tokens[-1].text in DOUBTFUL
+        """Whether a `/` behind `tokens` may divide and may begin a regular expression as well."""
+        *_, before, last = Token("sign", "", 0), Token("sign", "", 0), *tokens[-2:]
+        return last.form in {"sign", "name"} and last.text in DOUBTFUL and before.text not in MEMBER
 
 
 def matched(pattern: re.Pattern[str], text: str, at: int) -> re.Match[str]:

@@ -591,6 +591,7 @@ class HubPipeline:
                 path_params=scope.get("path_params", {}),
                 query=single_query(scope),
                 at=context.clock(),
+                accepted=lazy and isinstance(deferred, Deferred) and status in deferred.accepted,
             )
             query = query_key(scope.get("query_string", b""), spec.read_cursor)
             if not lazy:

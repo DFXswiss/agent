@@ -71,11 +71,13 @@ test('the start page shows net free of DFX Workspace and the two charts as "My s
   const free = card.getByTestId('home.availability.free');
   await expect(free).toHaveText('29.5% free');
   await expect(card.getByTestId('home.availability.usable')).toHaveText(/^1 of 1 /);
-  // the two charts of "My subscriptions" (ADR-1189 §11) on one range switch and one time axis, the drawings as
-  // wide as their cards on a phone, a tablet and a desktop
+  // the two charts of "My subscriptions" (ADR-1189 §11) on the one period of the page (ADR-3861) and one time axis, the
+  // drawings as wide as their cards on a phone, a tablet and a desktop
   const charts = card.getByTestId('home.availability.charts');
   await expectStackedAtEveryWidth(page, charts);
-  await charts.getByTestId('subscriptions.history.range.7d').click();
+  await expect(charts.getByRole('radio')).toHaveCount(0);
+  await page.getByTestId('home.period.7d').click();
+  await expect(page).toHaveURL(/[?&]range=7d(&|$)/);
   for (const chart of ['subscriptions.history', 'subscriptions.hours'])
     await expect(charts.getByTestId(chart)).toHaveAttribute('data-range', '7d');
   await expectStacked(charts);

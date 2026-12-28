@@ -17,6 +17,11 @@ reads by its index or key; the one table a plan may read whole is `hub.gh_total`
 `totals.ROWS_MAX` rows whatever the counted tables hold (asserted). Each timed call of a write changes at least one row
 (`_each_change`): a write that changes a row once - a reason closed, a record ended, an event inserted, a position
 moved - takes a row of its own on each call, prepared before the timer starts.
+
+The timed tests run only in a measuring run of the response times (ADR-3753). What the statements read is judged in
+every test run by `test_every_statement_of_the_mirror_reads_by_its_index`, on the small volume `SMALL`: the same
+assertions about the plans and the figures (`_projector_plans`, `_store_plans`, `_compare_plans`, `_figures_plans`,
+`_rebuild_plans`), without a clock.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, timedelta
 from types import ModuleType
 from typing import Any
@@ -81,26 +87,43 @@ SEEDED = (
     "hub.core_pull",
     "hub.core_review",
 )
+
+
+@dataclass(frozen=True)
+class Volume:
+    """How many rows `_seed` writes of what grows with the data."""
+
+    known_repos: int
+    pulls: int
+    raw: int
+    reasons: int
+    reviews_compared: int
+
+
+FULL = Volume(KNOWN_REPOS, PULLS, RAW, REASONS, REVIEWS_COMPARED)
+"""The volume the timed tests measure at (module docstring)."""
+SMALL = Volume(known_repos=200, pulls=2_500, raw=2_000, reasons=6_000, reviews_compared=5_000)
+"""Enough rows of each table for statistics, so a plan is one of these tables and not of empty ones."""
 SHA = "lpad(to_hex(n), 40, '0')"
 DIGEST = "sha256(n::text::bytea)"
 
 
-def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
-    """The volume of the module docstring; `raw` False leaves out the stored deliveries, for a test that seeds its own
-    (the route's timing test of `tests/platform/hub/monitoring/test_delivery_ledger_timing.py`)."""
-    per = PULLS // REPOS
+def _seed(owner: psycopg.Connection[Any], *, raw: bool = True, volume: Volume = FULL) -> None:
+    """The volume of the module docstring, or another `volume`; `raw` False leaves out the stored deliveries, for a test
+    that seeds its own (the route's timing test of `tests/platform/hub/monitoring/test_delivery_ledger_timing.py`)."""
+    per = volume.pulls // REPOS
     owner.execute(
         "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
         " fact_digest, seq, as_of, written_at, source) SELECT n, %s, 70, 'invented-org', 'invented-org/repo-' || n,"
         f" false, false, false, 'main', {DIGEST}, 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
-        (OWNER, NOW, NOW, KNOWN_REPOS),
+        (OWNER, NOW, NOW, volume.known_repos),
     )
     owner.execute(  # the same repositories as other owners' hooks named them (ADR-2032 S3b): rows of their own
         "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
         " fact_digest, seq, as_of, written_at, source) SELECT n, 'other-' || o, 80 + o, 'other-' || o,"
         f" 'other-' || o || '/repo-' || n, false, false, false, 'main', {DIGEST}, 1, %s, %s, 'delivery'"
         " FROM generate_series(1, %s) n, generate_series(1, %s) o",
-        (NOW, NOW, KNOWN_REPOS, OTHER_OWNERS),
+        (NOW, NOW, volume.known_repos, OTHER_OWNERS),
     )
     owner.execute(
         "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
@@ -109,14 +132,14 @@ def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
         " SELECT n, %s, (n - 1) / %s + 1, (n - 1) %% %s + 1, CASE WHEN n %% 20 = 0 THEN 'open' ELSE 'closed' END,"
         f" n %% 20 <> 0, false, 5, 'dev-one', 'feature-' || n, {SHA}, 'develop', {SHA}, '{{1,2}}', '{{ci,ready}}',"
         f" %s, false, '{{}}', 1, {DIGEST}, {DIGEST}, 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
-        (OWNER, per, per, NOW, NOW, NOW, PULLS),
+        (OWNER, per, per, NOW, NOW, NOW, volume.pulls),
     )
     owner.execute(
         "INSERT INTO hub.gh_pull_event (id, pull_id, owner, repository_id, number, action, at, actor_id, actor_login,"
         " seq, written_at, source) SELECT gen_random_uuid(), n, %s, (n - 1) / %s + 1, (n - 1) %% %s + 1, 'labeled',"
         " %s::timestamptz + k * interval '1 second', 5, 'dev-one', 1, %s, 'delivery'"
         " FROM generate_series(1, %s) n, generate_series(1, %s) k",
-        (OWNER, per, per, NOW, NOW, PULLS, EVENTS),
+        (OWNER, per, per, NOW, NOW, volume.pulls, EVENTS),
     )
     owner.execute(
         "INSERT INTO hub.gh_label (id, owner, repository_id, name, fact_digest, seq, written_at, source)"
@@ -128,7 +151,7 @@ def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
         " text_digest, fact_digest, seq, as_of, written_at, source) SELECT n, %s, (p - 1) / %s + 1, (p - 1) %% %s + 1,"
         f" 'pull', 5, %s, 1, {DIGEST}, {DIGEST}, 1, %s, %s, 'delivery'"
         " FROM generate_series(1, %s) p, LATERAL (SELECT p * 100 + k AS n FROM generate_series(1, %s) k) c",
-        (OWNER, per, per, NOW, NOW, NOW, PULLS, COMMENTS),
+        (OWNER, per, per, NOW, NOW, NOW, volume.pulls, COMMENTS),
     )
     owner.execute(
         "INSERT INTO hub.gh_a38_review (id, owner, repository_id, number, run, head_sha, outcome, defects,"
@@ -142,7 +165,7 @@ def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
         " closed_seq) SELECT gen_random_uuid(), 'pull', n, 1, %s, 'tie', 1, %s,"
         " CASE WHEN n %% %s = 0 THEN NULL ELSE %s END, CASE WHEN n %% %s = 0 THEN NULL ELSE 2 END"
         " FROM generate_series(1, %s) n",
-        (OWNER, NOW, REASONS_EVERY, NOW, REASONS_EVERY, REASONS),
+        (OWNER, NOW, REASONS_EVERY, NOW, REASONS_EVERY, volume.reasons),
     )
     owner.execute(
         "INSERT INTO hub.gh_count (day, outcome, name, count) SELECT %s::date - d, o, 'event_' || e, 7"
@@ -155,9 +178,9 @@ def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
             " received_at) SELECT n, 'delivery-' || n, %s, 'pull_request', %s, '{}', '{}'::bytea, 2,"
             " sha256('{}'::bytea), %s::timestamptz - (%s - n) * interval '500 milliseconds'"
             " FROM generate_series(1, %s) n",
-            (ORG, OWNER, NOW, RAW, RAW),
+            (ORG, OWNER, NOW, volume.raw, volume.raw),
         )
-    owner.execute("UPDATE hub.gh_position SET seq = %s WHERE name = 'projector'", (RAW - 100,))
+    owner.execute("UPDATE hub.gh_position SET seq = %s WHERE name = 'projector'", (volume.raw - 100,))
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) SELECT"
         " ('01a2a000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, %s, 'invented-org/repo-' || n, %s"
@@ -171,7 +194,7 @@ def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
         " (n - 1) %% %s + 1, 'Invented', 'dev-one', false, '{ci,ready}', CASE WHEN n %% 20 = 0 THEN 'open' ELSE"
         f" 'merged' END, 'develop', 'feature-' || n, {SHA}, %s, %s, 'waiting', true, false, false, %s, 'reconcile'"
         " FROM generate_series(1, %s) n",
-        (ORG, per, per, NOW, NOW, NOW, PULLS),
+        (ORG, per, per, NOW, NOW, NOW, volume.pulls),
     )
     owner.execute(
         "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
@@ -192,7 +215,7 @@ def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
     owner.execute(
         "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) SELECT gen_random_uuid(), 'review',"
         " 'not_projected', '{}', %s FROM generate_series(1, %s - (SELECT count(*) FROM hub.core_review))",
-        (NOW, REVIEWS_COMPARED),
+        (NOW, volume.reviews_compared),
     )
     retotal(owner)  # the counted tables seeded directly: their running totals as their statements would have moved them
     owner.execute("ANALYZE " + ", ".join(SEEDED))
@@ -267,6 +290,23 @@ def _bounded_rows(connection: psycopg.Connection[Any]) -> int:
     return rows
 
 
+def test_every_statement_of_the_mirror_reads_by_its_index(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """Every statement of the projector, the facts, the comparison, the figures, the totals and the rebuild finds its
+    rows by the index named for it, an upsert decides its conflict by its key, and no plan reads a table whole but the
+    bounded `hub.gh_total`; the figures are read from the totals and equal what the rows hold. Sequential scans and
+    sorts are switched off, so a small table is read whole or sorted only where no index serves the statement."""
+    _seed(owner, volume=SMALL)
+    for setting in ("enable_seqscan", "enable_sort"):
+        writer.execute(f"SET {setting} = off")
+    _projector_plans(writer)
+    _store_plans(writer)
+    _compare_plans(writer)
+    _figures_plans(writer, SMALL)
+    _rebuild_plans(writer)
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_mirror_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -298,7 +338,7 @@ COMMENT = MIDDLE * 100 + 1
 """The first comment of the pull request in the middle, an A38 record (every tenth comment is one)."""
 
 
-def _projector(writer: psycopg.Connection[Any]) -> None:
+def _projector_plans(writer: psycopg.Connection[Any]) -> None:
     """The projector's own statements: its lock, its state, the next delivery by the primary key, the count and the
     position."""
     assert set(projector.STATEMENTS) == {
@@ -313,6 +353,11 @@ def _projector(writer: psycopg.Connection[Any]) -> None:
     _uses(writer, projector.ADVANCE, (RAW, NOW, RAW, RAW), "gh_position_pkey")
     counted = projector.count_params("projected", "pull_request", NOW)
     _uses(writer, projector.COUNT, counted, "gh_count_pkey", "gh_total_pkey")
+
+
+def _projector(writer: psycopg.Connection[Any]) -> None:
+    """The plans of the projector's own statements, and each of them timed."""
+    _projector_plans(writer)
     with writer.transaction(force_rollback=True):
         _each_call("projector.LOCK", lambda: writer.execute(projector.LOCK).fetchone())
         _each_call("projector.STATE", lambda: writer.execute(projector.STATE).fetchone())
@@ -351,12 +396,17 @@ def _moved(repository: int) -> dict[str, Any]:
     }
 
 
-def _store(writer: psycopg.Connection[Any]) -> None:
-    """The facts' reads and writes, each by GitHub's identifier."""
+Planned = dict[str, tuple[tuple[Any, ...], str]]
+"""Statements, each with its parameters and the index its plan must name."""
+
+
+def _store_plans(writer: psycopg.Connection[Any]) -> tuple[Planned, Planned]:
+    """The facts' reads and writes, each by GitHub's identifier: those found by an index, and the upserts with the
+    index that decides their conflict."""
     middle, comment = MIDDLE, COMMENT
     digest = b"\x01" * 32
     later = NOW + timedelta(days=1)
-    finds: dict[str, tuple[tuple[Any, ...], str]] = {
+    finds: Planned = {
         store.FIND_REPO: ((REPOS // 2, OWNER), "gh_repo_pkey"),
         store.OTHERS: ((REPOS // 2, OWNER, store.MOVED_MAX + 1), "gh_repo_newest"),
         store.FIND_PULL: ((middle, OWNER), "gh_pull_pkey"),
@@ -436,7 +486,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     review = (comment, OWNER, 25, 500, 2, "c" * 40, "defects", 2, "model-1", True, "reviewer", NOW, 2, later, NOW)
     event = (UUID(int=1), middle, OWNER, 25, 500, "closed", later, 5, "dev-one", None, 2, NOW)
     labels = (OWNER, 25, 2, NOW, [9001, 9002], ["new-a", "new-b"], ["00ff00", None], [digest, digest])
-    writes: dict[str, tuple[tuple[Any, ...], str]] = {
+    writes: Planned = {
         store.WRITE_REPO: (repo, "gh_repo_pkey"),
         store.WRITE_PULL: (pull, "gh_pull_pkey"),
         store.WRITE_LABEL: (label, "gh_label_pkey"),
@@ -447,8 +497,14 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     }
     for statement, (params, index) in writes.items():
         assert f"Conflict Arbiter Indexes: {index}" in _plan(writer, statement, params), statement
+    assert set(store.STATEMENTS) == {*finds, *writes, *_changes(writer)}
+    return finds, writes
+
+
+def _store(writer: psycopg.Connection[Any]) -> None:
+    """The plans of the facts' reads and writes, and each of them timed."""
+    finds, writes = _store_plans(writer)
     changes = _changes(writer)
-    assert set(store.STATEMENTS) == {*finds, *writes, *changes}
     with writer.transaction(force_rollback=True):
         for statement, (params, _index) in finds.items():
             if statement not in changes:  # a read: each call reads the same row
@@ -560,8 +616,13 @@ COMPARE_COUNT = {
 """A page's `compare.COUNT`: three new differences counted and six rows moved from one cause to another."""
 
 
-def _compare(writer: psycopg.Connection[Any]) -> None:
-    """The comparison: a page of each table by its primary key, the stored results and the changed ones."""
+COMPARE_REVIEWS = (False, compare.FIRST, compare.PAGE)
+"""The first page of the review records, the switch `records_decide` off."""
+
+
+def _compare_plans(writer: psycopg.Connection[Any]) -> list[Any]:
+    """The comparison: a page of each table by its primary key, the stored results and the changed ones; the IDs of
+    the first page of the pull requests."""
     _uses(
         writer,
         compare.PULLS,
@@ -570,8 +631,7 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
         "gh_repo_full_name",
         "gh_pull_repository_id_number_owner_key",
     )
-    reviews = (False, compare.FIRST, compare.PAGE)
-    _uses(writer, compare.REVIEWS, reviews, "core_review_pkey", "gh_a38_review_pkey")
+    _uses(writer, compare.REVIEWS, COMPARE_REVIEWS, "core_review_pkey", "gh_a38_review_pkey")
     rows = writer.execute(compare.PULLS, (compare.FIRST, compare.PAGE)).fetchall()
     assert len(rows) == compare.PAGE
     assert all(row[9] for row in rows)
@@ -580,10 +640,26 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
     _uses(writer, compare.POSITION, ("compare_pull",), "gh_position_pkey")
     _uses(writer, compare.MOVE, (None, NOW, "compare_pull"), "gh_position_pkey")
     _uses(writer, compare.COUNT, COMPARE_COUNT, "gh_count_pkey", "gh_total_pkey")
+    assert set(compare.STATEMENTS) == {
+        compare.LOCK,
+        compare.PULLS,
+        compare.REVIEWS,
+        compare.STORED,
+        compare.WRITE,
+        compare.COUNT,
+        compare.POSITION,
+        compare.MOVE,
+    }
+    return ids
+
+
+def _compare(writer: psycopg.Connection[Any]) -> None:
+    """The plans of the comparison's statements, and each of them timed."""
+    ids = _compare_plans(writer)
     page = (compare.FIRST, compare.PAGE)
     with writer.transaction(force_rollback=True):
         _each_call("compare.PULLS", lambda: writer.execute(compare.PULLS, page).fetchall())
-        _each_call("compare.REVIEWS", lambda: writer.execute(compare.REVIEWS, reviews).fetchall())
+        _each_call("compare.REVIEWS", lambda: writer.execute(compare.REVIEWS, COMPARE_REVIEWS).fetchall())
         _each_call("compare.STORED", lambda: writer.execute(compare.STORED, (ids,)).fetchall())
         _each_call("compare.POSITION", lambda: writer.execute(compare.POSITION, ("compare_pull",)).fetchone())
         _each_call("compare.MOVE", lambda: writer.execute(compare.MOVE, (None, NOW, "compare_pull")))
@@ -597,16 +673,6 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
             "compare.compare_page review records",
             lambda: compare.compare_page(writer, "review", NOW, records=True),
         )
-    assert set(compare.STATEMENTS) == {
-        compare.LOCK,
-        compare.PULLS,
-        compare.REVIEWS,
-        compare.STORED,
-        compare.WRITE,
-        compare.COUNT,
-        compare.POSITION,
-        compare.MOVE,
-    }
 
 
 PLANS: dict[str, str] = {}
@@ -636,22 +702,19 @@ class _Timed:
         return found
 
 
-def _figures(writer: psycopg.Connection[Any]) -> None:
+def _figures_plans(writer: psycopg.Connection[Any], volume: Volume) -> Planned:
     """The figures of the textfile and of the route: the position and the running totals, never a count of rows; and
-    the check of the totals, page by page."""
+    the pages of the check of the totals, each with its parameters and its index (none for `hub.gh_total`)."""
     _uses(writer, figures.POSITION, (), "gh_position_pkey", "github_delivery_raw_pkey")
     PLANS["figures.TOTALS"] = _plan(writer, figures.TOTALS, ())
     _uses(writer, figures.TOTALS, ())
     assert not {"gh_count", "gh_compare", "gh_sync_reason"} & set(re.findall(r" on (\w+)", PLANS["figures.TOTALS"]))
-    rows = _bounded_rows(writer)
+    _bounded_rows(writer)
     found = figures.measure(writer, NOW)
     assert (found.behind, len(found.deliveries)) == (100, 80)
-    assert sum(count for _subject, _cause, count in found.differences) == PULLS + REVIEWS_COMPARED
-    assert sum(count for _kind, _cause, count in found.reasons) == REASONS // REASONS_EVERY
-    for statement in figures.STATEMENTS:
-        _each_call(_name(figures, statement), functools.partial(writer.execute, statement))
-    _each_call("figures.measure", lambda: figures.measure(writer, NOW))
-    first = {
+    assert sum(count for _subject, _cause, count in found.differences) == volume.pulls + volume.reviews_compared
+    assert sum(count for _kind, _cause, count in found.reasons) == volume.reasons // REASONS_EVERY
+    first: Planned = {
         totals.COUNTS: ((date(1, 1, 1), "", "", totals.PAGE), "gh_count_pkey"),
         totals.COMPARED: ((compare.FIRST, totals.PAGE), "gh_compare_pkey"),
         totals.OPEN_REASONS: ((UUID(int=0), totals.PAGE), "gh_sync_reason_id_open"),
@@ -661,22 +724,34 @@ def _figures(writer: psycopg.Connection[Any]) -> None:
     assert set(first) == set(totals.STATEMENTS)
     for statement, (params, index) in first.items():
         _uses(writer, statement, params, *([index] if index else []))
+    return first
+
+
+def _figures(writer: psycopg.Connection[Any]) -> None:
+    """The plans of the figures and of the totals' check, each statement timed, and the check at the volume."""
+    first = _figures_plans(writer, FULL)
+    for statement in figures.STATEMENTS:
+        _each_call(_name(figures, statement), functools.partial(writer.execute, statement))
+    _each_call("figures.measure", lambda: figures.measure(writer, NOW))
+    for statement, (params, _index) in first.items():
         _each_call(_name(totals, statement), functools.partial(_fetch, writer, statement, params))
     with writer.transaction():
         writer.execute(totals.SNAPSHOT)
         assert totals.check(_Timed(writer)) == []
-    print(f"gh_total rows: {rows}")
+    print(f"gh_total rows: {_bounded_rows(writer)}")
 
 
 CLEARING: dict[str, float] = {}
 """The clearing of the whole volume under a held snapshot: its steps and their slowest and total time in ms."""
 
 
-def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
-    """The rebuild's own statements: the request, its start, the progress and the end of the clearing; then every step
-    of the clearing of the whole volume, each a transaction of its own, while another transaction holds a REPEATABLE
-    READ snapshot that keeps every deleted row (a backup's export, a long report): forward by key, no batch passes
-    over the rows deleted before."""
+CLEARED_THROUGH = ("gh_pull", 7, 0, OWNER, NOW)
+"""Where a clearing stands: amid the pull requests."""
+
+
+def _rebuild_plans(writer: psycopg.Connection[Any]) -> None:
+    """The rebuild's own statements: the request, its start, the progress and the end of the clearing, and the batches
+    of the clearing, forward by key."""
     assert set(rebuild.STATEMENTS) == {
         *rebuild.CLEAR.values(),
         rebuild.REQUEST,
@@ -686,16 +761,22 @@ def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
     }
     _uses(writer, rebuild.START, (NOW,), "gh_position_pkey")
     _uses(writer, rebuild.CLEARED, (NOW, True), "gh_position_pkey")
-    through = ("gh_pull", 7, 0, OWNER, NOW)
-    _uses(writer, rebuild.CLEARED_THROUGH, through, "gh_position_pkey")
+    _uses(writer, rebuild.CLEARED_THROUGH, CLEARED_THROUGH, "gh_position_pkey")
     for table, statement in rebuild.CLEAR.items():
         if table in rebuild.CHECK_TABLES | rebuild.REVIEW_TABLES:
             continue  # their batches, seeded and checked at volume by test_checks_timing and test_reviews_timing
         _uses(writer, statement, rebuild.clear_params(rebuild.START_KEY, rebuild.BATCH), f"{table}_pkey")
+
+
+def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """The plans of the rebuild's own statements, and each of them timed; then every step of the clearing of the whole
+    volume, each a transaction of its own, while another transaction holds a REPEATABLE READ snapshot that keeps every
+    deleted row (a backup's export, a long report): forward by key, no batch passes over the rows deleted before."""
+    _rebuild_plans(writer)
     with writer.transaction(force_rollback=True):
         _each_call("rebuild.REQUEST", lambda: writer.execute(rebuild.REQUEST, (NOW,)).fetchone())
         _each_call("rebuild.START", lambda: writer.execute(rebuild.START, (NOW,)))
-        _each_call("rebuild.CLEARED_THROUGH", lambda: writer.execute(rebuild.CLEARED_THROUGH, through))
+        _each_call("rebuild.CLEARED_THROUGH", lambda: writer.execute(rebuild.CLEARED_THROUGH, CLEARED_THROUGH))
         _each_call("rebuild.CLEARED", lambda: writer.execute(rebuild.CLEARED, (NOW, True)))
     writer.execute(rebuild.START, (NOW,))
     took: list[float] = []

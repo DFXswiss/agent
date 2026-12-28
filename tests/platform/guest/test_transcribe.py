@@ -5,11 +5,12 @@ a test)."""
 
 from __future__ import annotations
 
+import contextlib
 import os
+import signal
 import struct
 import subprocess
 import sys
-import time
 import wave
 from collections.abc import Callable
 from pathlib import Path
@@ -463,30 +464,40 @@ def test_run_capped_ends_a_process_that_outlives_its_time_and_tolerates_unread_i
 
 def test_run_capped_ends_when_a_child_holds_the_pipes_past_the_timeout() -> None:
     """The process ends at once, but a child holds its pipes: the call is `subprocess.TimeoutExpired` at its timeout.
-    Only the outcome is checked, so the test runs under coverage (the wall-clock bound is the `timing` test's)."""
+    Only the outcome is checked."""
     with pytest.raises(subprocess.TimeoutExpired):
         transcribe.run_capped(["sh", "-c", "sleep 5 &"], input=b"", timeout=0.3, env=transcribe.SYSTEM_ENV, limit=10)
 
 
-@pytest.mark.timing
+HOLDER = "import pathlib, sys, time; time.sleep(30); pathlib.Path(sys.argv[1]).touch()"
+"""A child that holds the pipes it inherited for 30 s and then says so with a file: without the file it still holds
+them."""
+
+
 @pytest.mark.parametrize(
     "script",
     [
-        "sleep 5 & sleep 5",  # outlives its time, and a child holds the pipes, reading none of its 4 MB of input
-        "sleep 5 &",  # ends at once, but a child holds the pipes open beyond the deadline
+        # outlives its time, and a child holds the pipes, reading none of its 4 MB of input
+        'exec 3<&0; "$0" -I -c "$1" "$2" <&3 & echo $! > "$3"; wait',
+        # ends at once, but a child holds the pipes open beyond the deadline
+        '"$0" -I -c "$1" "$2" & echo $! > "$3"',
     ],
     ids=["outlives", "child_holds_pipes"],
 )
-def test_run_capped_stops_at_its_timeout_whatever_holds_the_pipes(script: str) -> None:
+def test_run_capped_stops_at_its_timeout_whatever_holds_the_pipes(tmp_path: Path, script: str) -> None:
     """A process that ignores its pipes: the call ends at its timeout (`subprocess.TimeoutExpired`), not when the last
     holder of the pipes lets go - the caller never waits for the threads that feed and drain the pipes past the
-    deadline (each closes its own pipe when it is done)."""
-    started = time.monotonic()
-    with pytest.raises(subprocess.TimeoutExpired):
-        transcribe.run_capped(
-            ["sh", "-c", script], input=b"z" * 4_000_000, timeout=0.5, env=transcribe.SYSTEM_ENV, limit=10
-        )
-    assert time.monotonic() - started < 3.0
+    deadline (each closes its own pipe when it is done). The child still holds them when the call has ended."""
+    let_go, pid = tmp_path / "let-go", tmp_path / "pid"
+    argv = ["sh", "-c", script, sys.executable, HOLDER, str(let_go), str(pid)]
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            transcribe.run_capped(argv, input=b"z" * 4_000_000, timeout=0.5, env=transcribe.SYSTEM_ENV, limit=10)
+        assert not let_go.exists()
+    finally:
+        if pid.exists() and not let_go.exists():
+            with contextlib.suppress(ValueError, ProcessLookupError):  # no whole number yet, or gone meanwhile
+                os.kill(int(pid.read_text()), signal.SIGKILL)
 
 
 @pytest.mark.parametrize("audio", [b"", b"\0" * (transcribe.MAX_AUDIO_BYTES + 1)])
