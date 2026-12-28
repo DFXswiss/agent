@@ -19,13 +19,14 @@ The placement now asks the same facts the access decision reads, per candidate d
   of the walk's family - those that serve the owner's own sessions (`agent_hub.subscriptions.ownuse`); a runner that
   does not announce `model.own_records` opens the first of the rule alone. One path serves both agent programs; what
   differs is data, the records of the family (`_records`): for the first program the subscriptions the one rule
-  releases for the organization (`agent_hub.subscriptions.shared.released_in`, named by the organization), for the
-  second program the organization's own records of the pinned kind - the first of the rule on every device, each other
-  one only on a device whose runner opens such records by their ID (`model.program_records`, ADR-1882), as the access
-  decision there. The order in which the decision takes them plays no part otherwise. For `auto` the owner's own API key
-  counts as well (the `anthropic_api_key` record; `auto` exists only without a pin of the second program): the walk of
-  `auto` takes the own API key before the organization's subscriptions, so a device that opens it serves the session
-  whatever it opens of the rest.
+  releases for the organization (`agent_hub.subscriptions.shared.released_in`: named by the organization, or on a
+  platform device through the operator's pool while the verified platform log grants it), for the second program the
+  organization's own records of the pinned kind - the first of the rule on every device, each other one only on a
+  device whose runner opens such records by their ID (`model.program_records`, ADR-1882), as the access decision
+  there. The order in which the decision takes them plays no part otherwise. For `auto` the owner's own API key counts
+  as well (the `anthropic_api_key` record; `auto` exists only without a pin of the second program): the walk of `auto`
+  takes the own API key before the organization's subscriptions, so a device that opens it serves the session whatever
+  it opens of the rest.
 - **Which device opens one** (`lacking`): the device holds the key of the record's owner - the rule the access
   decision applies (`agent_hub.credentials.eligibility.eligible_owners`: a user's `CK` by the eligibility rule, an
   organization's credential key by a wrap of its current epoch) - and its runner has not refused it there. An own
@@ -88,6 +89,7 @@ from agent_hub.scheduler.health import DEVICE_REFUSALS
 
 if TYPE_CHECKING:
     from agent_hub.agents.combinations import Combination
+    from agent_hub.log.platform import PlatformState
 
 Connection = psycopg.Connection[Any]
 
@@ -260,8 +262,9 @@ class Subscriptions:
     served: Mapping[str, frozenset[str]] | None = None
     """By device, the records of `released` the session may run on there, where the devices differ: by the
     organizations the one rule serves on a device for an admin's private organization
-    (`agent_hub.subscriptions.shared.admin_orgs_by_device`), and by whether its runner opens the records of the second
-    program by their ID. None when every released record counts on every device."""
+    (`agent_hub.subscriptions.shared.admin_orgs_by_device`), by whether its runner opens the records of the second
+    program by their ID, and by whether it is a platform device, which the operator's pool reaches alone. None when
+    every released record counts on every device."""
     fetched: Mapping[str, str] = field(default_factory=dict)
     """By record of `released` that a runner also fetches by its owner and kind, that target (`<owner>:<kind>`)."""
 
@@ -304,6 +307,8 @@ class _Record:
     id: str
     owner: str
     orgs: frozenset[str]
+    pooled: frozenset[str] = frozenset()
+    """The organizations the operator's pool reaches it for besides `orgs`: on a platform device alone."""
     further: bool = False
     """Only a runner that opens the records of the second program by their ID opens it: every record of an organization
     but the first of the rule (`agent_hub.device.features.PROGRAM_RECORDS`)."""
@@ -311,15 +316,21 @@ class _Record:
     """The target a runner refuses a fetch of it under besides its ID (`Subscriptions.fetched`)."""
 
 
-def _records(connection: Connection, org: str, admin: Sequence[str], walk: Walk) -> list[_Record]:
+def _records(
+    connection: Connection, org: str, admin: Sequence[str], walk: Walk, platform: PlatformState | None
+) -> list[_Record]:
     """The records of the walk's family that organizations offer a session of `org` (module docstring), those of the
     organizations `admin` its private organization is served for included: for the first program one statement, for the
-    second one for the organization's own records and, only with `admin`, a bounded one."""
+    second one for the organization's own records and, only with `admin`, a bounded one. `platform`: the verified
+    platform state, without which the operator's pool releases nothing."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     if walk.program is None:
-        releases = shared.released_in(connection, [org, *admin], None, private=org)
-        return [_Record(str(item.id), str(item.owner), frozenset(item.orgs())) for item in releases]
+        releases = shared.released_in(connection, [org, *admin], platform, private=org)
+        return [
+            _Record(str(item.id), str(item.owner), frozenset(item.named), pooled=frozenset(item.pooled))
+            for item in releases
+        ]
     kind = walk.own_kind
     own = [str(row[0]) for row in connection.execute(shared.ORG_PROGRAM, ([org], [kind])).fetchall()]
     held = [(org, own)]
@@ -344,6 +355,11 @@ def _announced(connection: Connection, devices: Sequence[str], feature: str) -> 
     return {str(row[0]) for row in connection.execute(_ANNOUNCED, (list(devices), feature)).fetchall()}
 
 
+_PLATFORM_DEVICES = "SELECT id::text FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform'"
+"""The platform devices among the candidates: the operator's pool reaches a session there alone, as the decision reads
+the platform state only for one (`agent_hub.models.access.Facts.platform`)."""
+
+
 def _by_device(
     connection: Connection,
     org: str,
@@ -352,23 +368,29 @@ def _by_device(
     served: Mapping[str, tuple[str, ...]],
 ) -> dict[str, frozenset[str]] | None:
     """`Subscriptions.served`: by device of `devices`, the records the session may run on there - those of `org` and
-    of the organizations `served` there, a further one only where the runner opens it. None when the devices do not
-    differ. The devices that open further records are read only when there is one, and each distinct set is built once:
-    the candidates share few."""
+    of the organizations `served` there, a further one only where the runner opens it, one of the operator's pool only
+    on a platform device. None when the devices do not differ. The devices that open further records and the platform
+    devices are read only when there is such a record, and each distinct set is built once: the candidates share few."""
     from agent_hub.device.features import PROGRAM_RECORDS  # noqa: PLC0415 - kept beside the other lazy imports
 
     further = any(record.further for record in records)
-    if not served and not further:
+    pooled = any(record.pooled for record in records)
+    if not served and not further and not pooled:
         return None
     taking = _announced(connection, devices, PROGRAM_RECORDS) if further else set()
-    sets: dict[tuple[tuple[str, ...], bool], frozenset[str]] = {}
+    rows = connection.execute(_PLATFORM_DEVICES, (list(devices),)).fetchall() if pooled else []
+    platform = {str(row[0]) for row in rows}
+    sets: dict[tuple[tuple[str, ...], bool, bool], frozenset[str]] = {}
     found: dict[str, frozenset[str]] = {}
     for device in devices:
-        key = (served.get(device, ()), device in taking)
+        key = (served.get(device, ()), device in taking, device in platform)
         if key not in sets:
             orgs = {org, *key[0]}
             sets[key] = frozenset(
-                record.id for record in records if (key[1] or not record.further) and not orgs.isdisjoint(record.orgs)
+                record.id
+                for record in records
+                if (key[1] or not record.further)
+                and not orgs.isdisjoint(record.orgs | record.pooled if key[2] else record.orgs)
             )
         found[device] = sets[key]
     return found
@@ -382,12 +404,14 @@ def subscriptions(
     devices: Sequence[str] | None = None,
     *,
     private: bool = False,
+    platform: PlatformState | None = None,
 ) -> Subscriptions:
     """What a session of `owner` in `org` that walks `walk` may run on (module docstring), by device of `devices`
     where they differ (`_by_device`): one path for both agent programs. `private`: `org` is private and the switch
     `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
     decision reads it, never the configuration of the route or job that places), so the organizations the one rule
-    serves on each device count as well (`agent_hub.subscriptions.shared.admin_orgs_by_device`).
+    serves on each device count as well (`agent_hub.subscriptions.shared.admin_orgs_by_device`). `platform`: the
+    verified platform state, by which the operator's pool counts for the first program (None: it does not).
 
     Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when some
     device could open it: a further one of the second program while a device of its organization opens those
@@ -403,7 +427,7 @@ def subscriptions(
     else:
         served = shared.admin_orgs_by_device(connection, asked, owner, wanted, on=True) if private else {}
         union = sorted({admin for orgs in served.values() for admin in orgs})
-    records = _records(connection, asked, union, walk)
+    records = _records(connection, asked, union, walk, platform)
     if devices is None:
         opening = shared.taking_further(connection, {record.owner for record in records if record.further})
         records = [record for record in records if not record.further or record.owner in opening]

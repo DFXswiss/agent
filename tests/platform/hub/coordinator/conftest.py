@@ -1,11 +1,13 @@
-"""Fixtures of the coordinator suites (ADR-1417): those of the modes suites."""
+"""Fixtures of the coordinator suites (ADR-1417): those of the modes suites, and `leads`.
+
+The suites of the mode a person chooses run in a workgroup without the setting `hub.wg_hub_leads` (its default: the hub
+leads no pull request), which changes the steps of every head; a suite of a hub that leads asks for `leads`."""
 
 from __future__ import annotations
 
 import pytest
 
-from agent_hub.features import HUB_LEADS_PULLS, Switches
-from tests.platform import feature_switches
+from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.modes.conftest import (
     desk,
     fleet,
@@ -36,7 +38,8 @@ __all__ = [
 
 
 @pytest.fixture
-def switches() -> Switches | None:
-    """The suites of the mode a person chooses run with `hub_leads_pulls` off, which changes the steps of every head;
-    `test_leads.py` tests the switch."""
-    return feature_switches.without(HUB_LEADS_PULLS)
+def leads(request: pytest.FixtureRequest) -> None:
+    """The scene's workgroup leads its pull requests, for a test that has the hub (`ops`); a module of a hub that leads
+    names it with `pytestmark = pytest.mark.usefixtures("leads")`."""
+    if "ops" in request.fixturenames:
+        lead(request.getfixturevalue("ops").desk)

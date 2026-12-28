@@ -473,7 +473,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `org skills clear`
   - State: done
 - Action: model-quotas
-  - Screen: settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – whether the operator's subscriptions are released for it, DFX access, and the own subscription's last observed limit, or "not readable"; the own subscription's windows are on screens/subscriptions; ADR-081)
+  - Screen: settings/model-quotas on the page "Model access" (`/subscriptions/access`, ADR-642: model access of the active organization – whether it may use the operator's pool, DFX access, and the own subscription's last observed limit, or "not readable"; the own subscription's windows are on screens/subscriptions; ADR-081)
   - Command: `quotas --org`
   - State: done
 - Action: github-status
@@ -1065,6 +1065,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: wg-auto-merge
   - Screen: screens/wg-settings (the workgroup's auto-merge switch and merge account, set by the admins of the organization, ADR-695 §10)
   - Command: `wg auto-merge --wg --on|--off --identity|--no-identity`
+  - State: done
+- Action: wg-hub-leads
+  - Screen: screens/wg-settings (whether the hub leads the pull requests of the workgroup, switched by the admins of the organization, ADR-1417 addendum of 2026-12-28)
+  - Command: `wg hub-leads --wg --on|--off`
   - State: done
 - Action: merge-target
   - Screen: screens/github-pull (the section "Merge by the hub": the pull request as the hub keeps it - base, head, state, draft - with one line of state and the tree of every condition of its merge, ADR-1660)
@@ -2311,6 +2315,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: wg-auto-merge
 - Route: `PUT /v1/workgroups/{wg}/auto-merge`
   - Actions: wg-auto-merge
+- Route: `GET /v1/workgroups/{wg}/hub-leads`
+  - Actions: wg-hub-leads
+- Route: `PUT /v1/workgroups/{wg}/hub-leads`
+  - Actions: wg-hub-leads
 - Route: `GET /v1/workgroups/{wg}/merge-requests`
   - Actions: merge-request-view
 - Route: `POST /v1/workgroups/{wg}/merge-requests`

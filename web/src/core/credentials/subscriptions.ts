@@ -29,8 +29,9 @@
 //   sealed use; one retry after a concurrent write. The second provider's one a form without an ID means is written by
 //   its kind (`PUT /v1/me/credentials/{kind}`), which every hub takes, and says there when the edit left the login
 //   alone (`same_login`), so a new name or note never counts as a new login. `renameSubscription`, `noteSubscription`,
-//   `logoutSubscription` (drops the token) and `setSubscriptionUse` (`null` = measure only) build on it. The owner's sealed consent to the own sessions
-//   (`own_sessions`) stays through every one of them (`keepOwn`).
+//   `logoutSubscription` (drops the token) and `setSubscriptionUse` (only what the person changed, onto the use the
+//   record holds then) build on it. The owner's sealed consent to the own sessions (`own_sessions`) stays through every
+//   one of them (`keepOwn`).
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done; the user's own login of the second
 //   provider is refused at a hub that cannot remove it by its ID, `removeById`).
 // - KOR-73 (ADR-100): a subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
@@ -1090,29 +1091,52 @@ export function setSubscriptionMailbox(
   );
 }
 
-/** The use of an own subscription for other sessions; `null` or nothing allowed = measure only. `own`: whether it
- *  serves the user's own sessions (several may), left out as it is. */
-export function setSubscriptionUse(
+/** The use was changed elsewhere so that the person's choice does not hold any more; `use` is the current one. */
+export class UseChanged extends RequestError {
+  constructor(readonly use: SubscriptionUse) {
+    super('use_changed');
+  }
+}
+
+/** Writes what the person changed of the use of an own subscription onto the one its record holds at the write:
+ *  `seen` is the use the person started from, `wanted` the chosen one, `null` "only measure". An organization or the pool
+ *  the person left alone stays as another device set it meanwhile. "Only measure" with a release the person has not seen
+ *  is refused (`UseChanged`): neither withdrawing it unseen nor leaving it would be what was chosen. A choice both sides
+ *  changed is the same one on both, as each is only on or off. `own`: whether it serves the user's own sessions (several
+ *  subscriptions may), left out as it is. Returns the use the record then holds. */
+export async function setSubscriptionUse(
   context: RequestsContext,
   id: string,
-  use: SubscriptionUse | null,
+  seen: SubscriptionUse,
+  wanted: SubscriptionUse | null,
   own?: boolean,
-): Promise<void> {
-  const orgs = [...new Set(use?.orgs ?? [])].sort();
-  const wanted = { pool: use?.pool ?? false, orgs };
-  if (!isUse(wanted)) refuse('invalid_argument');
-  return changeSubscription(
+): Promise<SubscriptionUse> {
+  const mine: SubscriptionUse = wanted ?? { pool: false, orgs: [] };
+  if (!isUse({ ...mine, orgs: [...new Set(mine.orgs)] })) refuse('invalid_argument');
+  let written = mine;
+  await changeSubscription(
     context,
     id,
     (body, provider) => {
       // a subscription of the second provider serves its owner's sessions alone
       if (provider === 'openai') refuse('invalid_argument');
+      const now: SubscriptionUse = isUse(body.use) ? body.use : { pool: false, orgs: [] };
+      const unseen = now.orgs.filter((org) => !seen.orgs.includes(org));
+      if (wanted === null && (unseen.length > 0 || (now.pool && !seen.pool))) throw new UseChanged(now);
+      const kept = now.orgs.filter((org) => seen.orgs.includes(org) && mine.orgs.includes(org));
+      const added = mine.orgs.filter((org) => !seen.orgs.includes(org));
+      written = {
+        pool: mine.pool === seen.pool ? now.pool : mine.pool,
+        orgs: [...new Set([...kept, ...unseen, ...added])].sort(),
+      };
+      if (!isUse(written)) refuse('invalid_argument');
       delete body.use;
-      if (wanted.pool || wanted.orgs.length > 0) body.use = wanted;
+      if (written.pool || written.orgs.length > 0) body.use = written;
     },
     undefined,
     own,
   );
+  return written;
 }
 
 /** Removes a subscription (`404` counts as done); `second` as `fetchSubscription` has it. */

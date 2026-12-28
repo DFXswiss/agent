@@ -441,7 +441,71 @@ describe('the devices of a login that names no record', () => {
   });
 });
 
+const NOBODY = { pool: false, orgs: [] };
+
 describe('changes', () => {
+  const OTHER = '0190f000-0000-7000-8000-0000000000d2';
+  const THIRD = '0190f000-0000-7000-8000-0000000000d3';
+  const orgs = (...found: string[]) => ({ pool: false, orgs: found });
+
+  it.each([
+    { what: 'a withdrawal elsewhere stays', seen: orgs(ORG), now: orgs(), wanted: orgs(ORG, OTHER), then: orgs(OTHER) },
+    { what: 'a release elsewhere stays', seen: orgs(), now: orgs(ORG), wanted: orgs(OTHER), then: orgs(ORG, OTHER) },
+    { what: 'both withdrew one', seen: orgs(ORG, OTHER), now: orgs(OTHER), wanted: orgs(OTHER), then: orgs(OTHER) },
+    { what: 'both released the same', seen: orgs(), now: orgs(ORG), wanted: orgs(ORG), then: orgs(ORG) },
+    {
+      what: 'the pool and organizations are apart',
+      seen: orgs(ORG),
+      now: { pool: true, orgs: [ORG, THIRD] },
+      wanted: orgs(),
+      then: { pool: true, orgs: [THIRD] },
+    },
+    {
+      what: 'the pool withdrawn',
+      seen: { pool: true, orgs: [] },
+      now: { pool: true, orgs: [ORG] },
+      wanted: orgs(),
+      then: orgs(ORG),
+    },
+    { what: '"only measure" after a withdrawal', seen: orgs(ORG, OTHER), now: orgs(ORG), wanted: null, then: orgs() },
+  ])('writes only the changed choices of a use onto the current one: $what', async ({ seen, now, wanted, then }) => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ use: now }));
+    expect(await setSubscriptionUse(t.context, A, seen, wanted)).toEqual(then);
+    expect((await hub.opened(A)).use ?? NOBODY).toEqual(then);
+    expect(hub.puts.at(-1)!.body.use).toEqual(then);
+  });
+
+  it.each([
+    { what: 'an organization', now: orgs(ORG, OTHER) },
+    { what: 'the pool', now: { pool: true, orgs: [ORG] } },
+  ])('refuses "only measure" while $what is released that nobody saw', async ({ now }) => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ use: now }));
+    const save = setSubscriptionUse(t.context, A, orgs(ORG), null);
+    await expect(save).rejects.toMatchObject({ code: 'use_changed', use: now });
+    expect(hub.puts).toEqual([]);
+  });
+
+  it('reads the use again for the second try of a concurrent write', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ use: orgs(ORG) }));
+    const before = hub.rows.get(A)!;
+    await hub.add(A, body({ use: orgs(THIRD) }));
+    const changed = hub.rows.get(A)!;
+    hub.rows.set(A, before);
+    // another device writes between the first read and the first write
+    const handle = hub.handle.bind(hub);
+    hub.handle = (method, id, sent) => {
+      if (method !== 'PUT') return handle(method, id, sent);
+      hub.handle = handle;
+      hub.rows.set(A, changed);
+      throw new HubError('version_conflict', 409);
+    };
+    expect(await setSubscriptionUse(t.context, A, orgs(ORG), orgs(ORG, OTHER))).toEqual(orgs(OTHER, THIRD));
+    expect((await hub.opened(A)).use).toEqual(orgs(OTHER, THIRD));
+  });
+
   it('renames, notes, sets the use and logs out, each sealed again with the mirror of its use', async () => {
     const { t, hub } = await world();
     await hub.add(A, body({ name: 'Old', note: 'n' }));
@@ -452,12 +516,14 @@ describe('changes', () => {
     expect((await hub.opened(A)).note).toBe('for reviews');
     await noteSubscription(t.context, A, ' ');
     expect('note' in (await hub.opened(A))).toBe(false);
-    await setSubscriptionUse(t.context, A, { pool: false, orgs: [ORG, ORG] });
-    expect((await hub.opened(A)).use).toEqual({ pool: false, orgs: [ORG] });
-    expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: [ORG] });
-    await setSubscriptionUse(t.context, A, { pool: true, orgs: [] });
-    expect((await hub.opened(A)).use).toEqual({ pool: true, orgs: [] });
-    await setSubscriptionUse(t.context, A, null);
+    const shared = { pool: false, orgs: [ORG] };
+    expect(await setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: [ORG, ORG] })).toEqual(shared);
+    expect((await hub.opened(A)).use).toEqual(shared);
+    expect(hub.puts.at(-1)!.body.use).toEqual(shared);
+    const pool = { pool: true, orgs: [] };
+    expect(await setSubscriptionUse(t.context, A, shared, pool)).toEqual(pool);
+    expect((await hub.opened(A)).use).toEqual(pool);
+    expect(await setSubscriptionUse(t.context, A, pool, null)).toEqual(NOBODY);
     expect('use' in (await hub.opened(A))).toBe(false);
     await logoutSubscription(t.context, A);
     expect(await hub.opened(A)).toEqual({ email: 'team@example.com', kind: 'setup_token', name: 'New' });
@@ -487,10 +553,10 @@ describe('changes', () => {
     expect(await hub.opened(A)).toMatchObject({ name: 'Mine', own_sessions: true });
     // the mirror names it only when it is set
     expect(mirror()).toEqual(none);
-    await setSubscriptionUse(t.context, A, { pool: false, orgs: [ORG] }, false);
+    await setSubscriptionUse(t.context, A, none, { pool: false, orgs: [ORG] }, false);
     expect(await hub.opened(A)).toMatchObject({ own_sessions: false, use: { pool: false, orgs: [ORG] } });
     expect([mirror(), hub.rows.get(A)!.own]).toEqual([{ pool: false, orgs: [ORG], own: false }, false]);
-    await setSubscriptionUse(t.context, A, null, true);
+    await setSubscriptionUse(t.context, A, { pool: false, orgs: [ORG] }, null, true);
     expect(await hub.opened(A)).toMatchObject({ own_sessions: true });
     expect([mirror(), hub.rows.get(A)!.own]).toEqual([{ ...none, own: true }, true]);
     // another edit leaves the sealed word as it is
@@ -508,7 +574,8 @@ describe('changes', () => {
     await hub.add(B, body(), { primary: true });
     expect(() => renameSubscription(t.context, A, '')).toThrow();
     expect(() => noteSubscription(t.context, A, 'n'.repeat(501))).toThrow();
-    expect(() => setSubscriptionUse(t.context, A, { pool: false, orgs: ['x'] })).toThrow();
+    const bad = setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: ['x'] });
+    await expect(bad).rejects.toMatchObject({ code: 'invalid_argument' });
     // the one of the own sessions is changed like every other
     await renameSubscription(t.context, B, 'x');
     expect((await hub.opened(B)).name).toBe('x');

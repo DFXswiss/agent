@@ -7,8 +7,8 @@
 // `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by provider, use and state). The list
 // is the one of `loadOwnManaged`, read again after every change; the rows stay while it is read, so an open dialog and
 // its outcome stay visible. A card with an open form keeps its place among the shown rows until the form is closed,
-// whichever rows come before it now (`useShortList`), and in the full list also when its state or use no longer passes
-// the filter or its place is behind the first rows (`useFullList`). Each row is shown as soon as it is read; while the
+// whichever rows come before it now (`useShortList`), and in the full list also when it no longer passes the search or a
+// filter or its place is outside the rows shown (`useFullList`). Each row is shown as soon as it is read; while the
 // list is read, at first and again, and when it could not be read, the page states no number of it. ADR-1882 as amended
 // on 2026-12-25: an active admin of an organization manages its subscriptions below the own ones (`OrgManager`), with the
 // same rows; their full list is the same sub-page with the organization in its address (`?org=`). The page keeps the
@@ -193,7 +193,7 @@ function OwnAll() {
   const whole = state.kind === 'ready' && state.found.whole;
   // a row that could not be read stands in the list with its number; the way to try again stands above it
   const unread = own !== null && unreadCode(own) !== null;
-  const { onOpen, rows: shownRows } = useFullList(matchesManaged);
+  const { onOpen, held } = useFullList();
   const rows = useMemo(
     () => (items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload, onOpen })),
     [items, reload, onOpen],
@@ -241,7 +241,8 @@ function OwnAll() {
       localSearch
       sorts={sorts}
       filters={filters}
-      {...shownRows}
+      held={held}
+      matches={matchesManaged}
       {...((!whole || unread) &&
         rows.length > 0 && {
           intro: <LoadState state={state} reload={reload} part={own} rows={rows.length} />,
@@ -290,7 +291,7 @@ function OrgAllList({ org }: { readonly org: string }) {
   const { found } = state;
   // no number of a list that is being read or could not be read, as for the own one
   const whole = state.kind === 'ready';
-  const { onOpen, rows: shownRows } = useFullList(matchesOrg);
+  const { onOpen, held } = useFullList();
   const rows = useMemo(
     () => (found?.items ?? []).map((item): Managed => ({ item, onChanged: reload, onMoved: reload, onOpen })),
     [found, reload, onOpen],
@@ -332,7 +333,8 @@ function OrgAllList({ org }: { readonly org: string }) {
       localSearch
       sorts={sorts}
       filters={filters}
-      {...shownRows}
+      held={held}
+      matches={matchesOrg}
       intro={
         <>
           <OrgName org={org} />

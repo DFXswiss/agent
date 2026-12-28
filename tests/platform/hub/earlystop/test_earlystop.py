@@ -44,6 +44,7 @@ from agent_hub.outbox import bodies
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.coordinator import test_coordinator as coordinated
+from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_leads import _wrote
 from tests.platform.hub.movedtarget.test_movedtarget import NUMBER, REPO, _mode, _operation, _pull, _session, _turn
 from tests.platform.hub.operations.support import Ops, open_step
@@ -1149,8 +1150,9 @@ def test_a_case_is_pending_until_its_end_its_next_turn_or_the_bound(ops: Ops) ->
 def test_the_hubs_next_job_waits_for_the_continuation_of_an_early_stop(ops: Ops) -> None:
     """The device takes a job before a continuation, and either one makes the other obsolete: without the wait the
     review of a half-finished head was ordered before the session finished it. The hub ties the session to the pull
-    request it wrote (ADR-3486). Without a case, with the switch off or after the continuation's turn the job is
-    ordered as before."""
+    request it wrote (ADR-3486), which it reads only while the hub leads the pull requests of the task's workgroup
+    (`lead`). Without a case, with the switch off or after the continuation's turn the job is ordered as before."""
+    lead(ops.desk)
     task, session, ended = _case(ops)
     repo = coordinated._pull(ops, task)
     _wrote(ops, task, session, repo, number=coordinated.NUMBER, at=ended - timedelta(minutes=1))
