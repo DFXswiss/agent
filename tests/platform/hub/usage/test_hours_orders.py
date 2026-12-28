@@ -407,7 +407,8 @@ def _figures(response: httpx.Response, fields: tuple[str, ...]) -> dict[str, Any
 
 def test_a_page_that_names_no_order_gets_its_figures(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
     """PR-3672: a page from before SUB-HOURS-ORDER asks with `partial` and without `order`, and reads null figures as a
-    malformed answer, which it showed as `unavailable`. It is never answered with null figures: it is told to repeat
+    malformed answer, which it shows as `unavailable` (the likeliest cause, inferred and not proven, of the error the
+    owner saw on 2026-12-28). It is never answered with null figures: it is told to repeat
     its read until they are made, and its next read a minute later, with a new end, takes them at once. A span whose end
     lies further away is another read, and so is a read after the answer is no longer kept."""
     writer = meter.scene.writer

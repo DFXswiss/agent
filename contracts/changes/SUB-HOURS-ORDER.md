@@ -47,6 +47,7 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 - An older agent tool with this hub reports `response_invalid` for `subscriptions hours` and `subscriptions workspace-hours` until it is updated.
 - The hub delivers the web client itself (`src/agent_hub/static`), so both change together.
   Until PR-3672 a page left open over the update showed the error of an unreadable answer until it was loaded again, beside the bars it may already have had: it read the null figures as malformed, never as zero.
+  Such a page is the likeliest cause, inferred and not proven, of the error `unavailable` the owner saw on 2026-12-28.
 - Since PR-3672 ([ADR-2880](../../docs/platform/adr/2880-the-token-use-per-hour-is-read-from-day-rows.md) point 10) such a page gets its figures.
   It is recognised by `partial=true` without `order`, which the current web client and agent tool never send; it is never answered with null figures.
   Its request gets `429 rate_limited` with `Retry-After` until an answer is made, which that page shows as its error until its next read a minute later.

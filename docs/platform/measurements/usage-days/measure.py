@@ -4,7 +4,7 @@
     AGENT_HUB_TEST_POSTGRES=postgresql://postgres:...@127.0.0.1:5432/postgres \\
         python docs/platform/measurements/usage-days/measure.py <sessions at a time> [report file [<mode>]]
 
-`<mode>` is `start`, `requests`, `behind`, `writes`, `profile`, `together` or `orders` (below).
+`<mode>` is `start`, `requests`, `behind`, `writes`, `profile`, `together`, `orders` or `load` (below).
 
 90 days of 40 people on 40 subscriptions of the caller, beside 200 of another member the caller may use, which every
 fetch checks again; `sessions` at a time: 10 give 259,200 five-minute rows per
@@ -35,7 +35,8 @@ answer over 90 days consists of, and with `together` how long a reader of the su
 beside readers of the hours, whose orders the same thread makes. `together` also runs on a hub that makes the hours in
 the request, for the comparison. With `orders` (PR-3672) it measures, after the first pass, the first request of an
 order and its fetch apart for both routes of the hours and the summary over 1 and 5 hours, 24 hours, 7, 30 and 90 days
-(`orders_apart`).
+(`orders_apart`). With `load` (PR-3672) it measures, after the first pass, what of a request of these routes is not
+in the database while pages of several users read them at once, alone and beside threads that only compute (`load`).
 """
 
 # ruff: noqa: PLC0415
@@ -149,6 +150,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["client"]:
 import gc  # noqa: E402
 import importlib  # noqa: E402
 import inspect  # noqa: E402
+import logging  # noqa: E402
 import os  # noqa: E402
 import subprocess  # noqa: E402
 from collections import Counter  # noqa: E402
@@ -863,6 +865,163 @@ def orders_apart(bench: Bench) -> None:
                 )
 
 
+LOOPS: list[Any] = []
+"""The event loop of the served hub, taken when its watch starts (`main`), for the probe of its lag (`load`)."""
+PAGES = (1, 5, 10)
+"""Pages of "My subscriptions" open at once (`load`): each reads the summary and both charts of the hours."""
+BUSY = (0, 2)
+"""Threads of the hub's process that only compute (`load`): the stand-in of the other work of a busy hub."""
+CONTROL = "/v1/me"
+"""A route of the same pages outside the orders (`load`): what it shows of the load is not the orders' doing."""
+
+
+class Lines(logging.Handler):
+    """The lines `hub.request` and `hub.slow` of the hub's measure (`agent_hub.http.timing`), as they are logged."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.found: list[tuple[str, tuple[Any, ...]]] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if isinstance(record.msg, str) and record.msg.startswith(("hub.request ", "hub.slow ")):
+            self.found.append((record.msg.split()[0], tuple(record.args or ())))
+
+
+class Lag(threading.Thread):
+    """Asks the hub's event loop for an answer every 2 ms and keeps how long each took: the time a request's step waits
+    for the loop."""
+
+    def __init__(self, loop: Any) -> None:
+        super().__init__(daemon=True)
+        self.loop, self.stop, self.waits = loop, threading.Event(), [0.0]
+
+    def run(self) -> None:
+        while not self.stop.is_set():
+            answered, asked = threading.Event(), time.perf_counter()
+
+            def answer(asked: float = asked, answered: threading.Event = answered) -> None:
+                self.waits.append((time.perf_counter() - asked) * 1000)
+                answered.set()
+
+            self.loop.call_soon_threadsafe(answer)
+            answered.wait(5)
+            time.sleep(0.002)
+
+
+def computing(stop: threading.Event) -> None:
+    """Pure computation until `stop`: it takes the interpreter as the work of other requests does."""
+    total = 0
+    while not stop.is_set():
+        for number in range(2_000):
+            total += number * number
+
+
+def load(bench: Bench) -> None:
+    """PR-3672, the requests of the hours and the summary over 100 ms although their statements are not: `pages` pages
+    of "My subscriptions" at once, each with a reader of the summary and of both charts that reads every range twice as
+    the web does, and one reader of `CONTROL` one request after the other; alone and beside `BUSY` threads that only
+    compute. Per route from the hub's lines: the requests and those over 100 ms, the slowest with its time in the
+    database, and of the requests over 30 ms the longest waits for a connection and for a worker thread and the longest
+    rest (the request's own work in the interpreter and its waits for the loop and the interpreter); then the longest
+    lag of the loop, the longest work of the orders' thread and how long the last order waited for it."""
+    made = Made()
+    limits.PER_MINUTE["session"] = 10_000_000
+    log = logging.getLogger(timing.LOGGER)
+    lines, level, propagate = Lines(), log.level, log.propagate
+    log.addHandler(lines)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+    timing.configure(slow_seconds=0.03)
+    paths = {**bench.paths, "control": CONTROL}
+    owners = {name: request for name, (request, _work) in OWNERS.items()} | {"control": f"GET {CONTROL}"}
+
+    def target(route: str, span: str, reader: int) -> str:
+        since = format_time(bench.clock() - RANGES[span] + timedelta(seconds=reader))
+        until = format_time(bench.clock())
+        if route == SUMMARY:
+            bucket = history.SAMPLE_SECONDS
+            step = str(-(-(int(RANGES[span].total_seconds()) // 360) // bucket) * bucket)
+            return f"{bench.paths[route]}?{urlencode({'since': since, 'until': until, 'step': step})}"
+        return f"{bench.paths[route]}?{urlencode({'since': since, 'until': until, 'minute': '0'})}"
+
+    say("| pages | computing threads | route | requests | over 100 ms | slowest ms / its db ms |")
+    say("|  | of those over 30 ms: longest wait for a connection / for a thread / longest rest ms |")
+    command = [sys.executable, "-I", str(Path(__file__).resolve()), "client", str(bench.live.port)]
+    try:
+        for pages in PAGES:
+            for busy in BUSY:
+                readers = [
+                    [target(route, span, page * 3 + number) for span in (*RANGES, *RANGES)]
+                    for page in range(pages)
+                    for number, route in enumerate(OWNERS)
+                ]
+                readers.append([CONTROL] * 40 * pages)
+                given = {**bench.signer, "time": signing.format_time(int(bench.clock().timestamp()))}
+                given |= {"pauses": PAUSES, "readers": readers}
+                stop = threading.Event()
+                helpers = [Helper(computing, stop) for _ in range(busy)]
+                lag = Lag(LOOPS[-1])
+                made.clear()
+                lines.found.clear()
+                for helper in (*helpers, lag):
+                    helper.start()
+                try:
+                    done = subprocess.run(command, input=json.dumps(given), stdout=subprocess.PIPE, text=True)
+                finally:
+                    stop.set()
+                    lag.stop.set()
+                    for helper in helpers:
+                        helper.join()
+                    lag.join()
+                if done.returncode != 0:
+                    sys.exit(f"{pages} pages, {busy} computing: the client failed")
+                answers = json.loads(done.stdout)
+                if any(item[1] != 200 for item in answers):
+                    sys.exit(f"{pages} pages: answers {[(item[0], item[1]) for item in answers if item[1] != 200][:3]}")
+                asked: Counter[str] = Counter()
+                for item in answers:
+                    asked[next(name for name, known in paths.items() if item[0].split("?")[0] == known)] += item[5]
+                until = time.monotonic() + 5
+                while True:
+                    counted = Counter(
+                        name
+                        for kind, args in list(lines.found)
+                        if kind == "hub.request"
+                        for name, owner in owners.items()
+                        if f"{args[0]} {args[1]}" == owner
+                    )
+                    if counted == asked:
+                        break
+                    if time.monotonic() > until:
+                        sys.exit(f"requests sent {dict(asked)}, logged {dict(counted)}")
+                    time.sleep(0.01)
+                for name, owner in owners.items():
+                    of_route = [(kind, args) for kind, args in lines.found if f"{args[0]} {args[1]}" == owner]
+                    requests = [args for kind, args in of_route if kind == "hub.request"]
+                    slow = [args for kind, args in of_route if kind == "hub.slow"]
+                    slowest = max(requests, key=lambda args: args[4])
+                    over = sum(1 for args in requests if args[4] > 100)
+                    pool = max((args[7] for args in slow), default=0.0)
+                    thread = max((args[8] for args in slow), default=0.0)
+                    rest = max((args[4] - args[5] - args[7] - args[8] for args in slow), default=0.0)
+                    mark = " OVER" if over else ""
+                    say(
+                        f"| {pages} | {busy} | {name} | {len(requests)} | {over} | {slowest[4]:.1f} / {slowest[7]:.1f}"
+                        f" | {pool:.1f} / {thread:.1f} / {rest:.1f} |{mark}"
+                    )
+                waited, longest = made.figures()
+                say(
+                    f"| {pages} | {busy} | loop lag longest / over 10 ms / probes | {max(lag.waits):.1f}"
+                    f" / {sum(1 for wait in lag.waits if wait > 10)} / {len(lag.waits)} | orders' thread: last wait"
+                    f" {waited:.0f} ms, longest work {longest:.0f} ms |"
+                )
+    finally:
+        timing.configure(slow_seconds=timing.DEFAULT_SLOW_SECONDS)
+        log.removeHandler(lines)
+        log.setLevel(level)
+        log.propagate = propagate
+
+
 def writes(bench: Bench) -> None:
     """The slowest write (one transaction) of 400 per case, without and with the triggers."""
     database = bench.database
@@ -1076,6 +1235,14 @@ def main() -> None:
     from tests.platform.hub.conftest import admin_params
 
     admin_params()
+    from agent_hub import cli
+
+    class Watch(cli.LoadWatch):
+        def __init__(self, loop: Any, **given: Any) -> None:
+            LOOPS.append(loop)
+            super().__init__(loop, **given)
+
+    patch.setattr(cli, "LoadWatch", Watch)
     pool = open_served_pool(parse_connection_string(fixtures.get("migrated_db").writer_url))
     fixtures.made["hub_pool"] = pool
     before = sys.getswitchinterval()
@@ -1094,7 +1261,7 @@ def main() -> None:
             jobs.DAY_START_SECONDS = whole
             bench, only = Bench(fixtures, live), sys.argv[3] if sys.argv[3:] else ""
             quiet(bench.database, *OLD)
-            if only not in ("requests", "behind", "profile", "together"):
+            if only not in ("requests", "behind", "profile", "together", "load"):
                 migration(bench)
             gc.collect()
             gc.freeze()
@@ -1120,10 +1287,10 @@ def main() -> None:
                 return
             for route in ROUTES:  # the warm-up of the hub, not measured
                 bench.read(route, "24 h", 6, 5)
-            if only == "orders":
+            if only in ("orders", "load"):
                 fill(bench)
                 quiet(bench.database, *OLD, *NEW)
-                orders_apart(bench)
+                (orders_apart if only == "orders" else load)(bench)
                 return
             if only == "behind":
                 fill(bench)

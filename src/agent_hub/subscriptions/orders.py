@@ -384,9 +384,29 @@ def durable(connection: Any, order: Order) -> bool:
     return first_durable(connection, (order,)) is order
 
 
+def known(found: Sequence[Order]) -> tuple[Order | None, bool]:
+    """Without a statement: the first of `found` whose answer may leave as far as this process knows (`durable`), and
+    whether a read of the log's position on the disk could still decide for an order before it (`first_durable`). The
+    flushing thread has mostly found the log on the disk before the fetch comes, so a route asks the database, in a
+    hand-over to a worker thread, only when this says so."""
+    for order in found:
+        if order.answer.done() and order.answer.exception() is not None:
+            return order, False
+        with _LOCK:
+            if order.leaving or not order.recorded:
+                continue
+            if max(order.marks, default=0) <= max(order.flushed, _FLUSHED_AT.get(id(order.context), 0)):
+                return order, False
+        return None, True
+    return None, False
+
+
 def first_durable(connection: Any, found: Sequence[Order]) -> Order | None:
     """The first of `found` whose answer may leave (`durable`), None while none may. A failed answer holds no figure and
     leaves at once. At most one short read for all of them; never a wait for the disk."""
+    taken, asking = known(found)
+    if not asking:
+        return taken
     flushed: int | None = None
     for order in found:
         if order.answer.done() and order.answer.exception() is not None:

@@ -93,7 +93,9 @@ Amended by PR-3672 (2026-12-28): a page from before point 9 gets its figures wit
      Point 10 replaces this for the page: it is never answered with null figures again.
    - The kept answers lie in the memory of the hub: at most 64, over 90 days of 40 people about 1 MB each.
 10. **A page from before point 9 gets its figures, and no first request waits for the disk** (PR-3672, 2026-12-28).
-   - On 2026-12-28 the owner saw the bars replaced by the error `unavailable` while the course above them was drawn: a page loaded before point 9 asks with `partial=true` and without `order`, and reads every answer with null figures as malformed, on every read until it is loaded again.
+   - On 2026-12-28 the owner saw the bars replaced by the error `unavailable` while the course above them was drawn.
+     The likeliest cause, inferred and not proven, is a page loaded before point 9: the hub's log of that time is gone, and the connector logged no failed request of these routes.
+     Such a page asks with `partial=true` and without `order`, and reads every answer with null figures as malformed, on every read until it is loaded again.
      Point 9 accepted that; it is repaired as SUB-USAGE-ORDER repairs it for the agent tool.
    - A request with `partial=true` and without `order` comes only from such a page; the current web client and agent tool never send `partial`.
      It is told to repeat its read (`429 rate_limited` with `Retry-After`) and leaves an order for its span; its repetition takes the made answer (`routes._unnamed`, `orders.unnamed`).
@@ -109,7 +111,8 @@ Amended by PR-3672 (2026-12-28): a page from before point 9 gets its figures wit
    - The first answer of an order holds no figure, so its audit row commits without waiting for the disk, and the order hands out its figures only once the log is on the disk past the rows of the reads that ordered them ([ADR-063](063-audit-completeness-and-volume.md) §3, amendment of 2026-12-28).
      The same holds for the summary.
      A failure of the work holds no figure and leaves at once.
-     The fetch reads the position of the log on the disk with one short statement (`orders.durable`) and never waits for it; until the log is there, it answers that the order is `working`.
+     A fetch that does not know yet whether the log is there reads its position on the disk with one short statement (`orders.first_durable`) and never waits for it; until the log is there, it answers that the order is `working`.
+     That statement runs in the same hand-over to a worker thread as the route's own check of the caller, and in none when the flushing thread (below) has already found the log on the disk (`orders.known`): under load each hand-over waits for a thread and for the interpreter.
      A thread of the orders writes the log to the disk right after such a row is recorded (`orders._flush_off`), outside every request; without it the database's own writer of the log took a few hundred ms, and the timing tests that time a read with its fetches together went over 100 ms.
      That repairs what the seventh measurement names as not repaired: the one commit of the first request that waited for the disk.
      With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and no request of the three routes over 62.8 ms after, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).

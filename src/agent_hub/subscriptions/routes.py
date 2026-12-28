@@ -482,14 +482,15 @@ async def get_subscriptions_usage_hours(
         kept.shown = listed.shown()
         return _json(hours.answer(connection, user, begun, platform, listed))
 
-    def still(connection: Any) -> bool:
-        shown = asked.kept.shown
+    def still(connection: Any, taking: Asked) -> Asked:
+        if not taking.made:
+            return taking
+        shown = taking.kept.shown
         # only the pool's use of a shared subscription depends on the platform log
-        return hours.still_shown(connection, user, shown, platform_state(connection, root) if shown.shared else None)
+        platform = platform_state(connection, root) if shown.shared else None
+        return taking if hours.still_shown(connection, user, shown, platform) else taking.anew()
 
-    asked = await _durable(context, asked)
-    if asked.made and not await _checked(context, still):
-        asked = asked.anew()
+    asked = await _settled(context, asked, still)
     return await _hours(context, request, user, asked, read)
 
 
@@ -521,7 +522,7 @@ class Asked:
     now. It is told to repeat its request (`429`) until an answer is made, and then gets that one."""
     others: tuple[orders.Order, ...] = ()
     """For such a page: the older made answers it could take as well, the newest first, for when `order` still waits
-    for the disk (`_durable`)."""
+    for the disk (`_settled`)."""
 
     def anew(self) -> Asked:
         """The same read with an order of its own instead of the kept one. It keeps the span as it was checked for that
@@ -569,7 +570,8 @@ def _unnamed(
     figures: tuple[str, ...],
 ) -> Asked:
     """A request with `partial` and without `order`: a page from before SUB-HOURS-ORDER, which reads `hours: null` as a
-    malformed answer and so showed `unavailable` (PR-3672). Its span is checked now. It takes the newest made answer of
+    malformed answer and shows `unavailable` (PR-3672: the likeliest cause, inferred and not proven, of the error the
+    owner saw on 2026-12-28). Its span is checked now. It takes the newest made answer of
     such an order of the same start and minute whose end is near its own (`_near`), else it is told to repeat its
     request; it repeats it with a new end, at the latest with its next read a minute later."""
     query = hours.checked(*named, context.clock())
@@ -584,17 +586,34 @@ def _unnamed(
     return Asked(scope, named, figures, newest, newest.about, True, unnamed=Kept(query), others=tuple(found[1:]))
 
 
-async def _durable(context: HubContext, asked: Asked) -> Asked:
-    """The read with the made answer it may take now: the one it names, or for a page that names no order the newest of
-    its answers, once the reads of that order are on the disk (`orders.first_durable`, one short read); while none is,
-    the read of an answer not made yet. Its route checks after this that the caller may see the answer it takes."""
-    if asked.order is None or not asked.made:
-        return asked
-    found = (asked.order, *asked.others)
-    taken = await _checked(context, lambda connection: orders.first_durable(connection, found))
+def _took(asked: Asked, taken: orders.Order | None) -> Asked:
+    """The read with the made answer `taken`, or with none: then it is the read of an answer not made yet."""
     if taken is None:
         return replace(asked, made=False, others=())
     return replace(asked, order=taken, kept=taken.about, others=())
+
+
+async def _settled(
+    context: HubContext, asked: Asked, check: Callable[[Any, Asked], Asked], *, always: bool = False
+) -> Asked:
+    """The read with the made answer it may take now: the one it names, or for a page that names no order the newest of
+    its answers, once the reads of that order are on the disk (`orders.known`, `orders.first_durable`); while none is,
+    the read of an answer not made yet. Then the route's `check` that the caller may see that answer, on every request
+    with `always`, else only when it takes one; it may give the read with an order of its own (`Asked.anew`). Both run
+    in at most one hand-over to a worker thread, none when there is nothing to read: under load each hand-over waits for
+    a thread and for the interpreter (PR-3672)."""
+    candidates = () if asked.order is None or not asked.made else (asked.order, *asked.others)
+    taken, asking = orders.known(candidates)
+    if candidates and not asking:
+        asked = _took(asked, taken)
+    if not asking and not (always or asked.made):
+        return asked
+
+    def run(connection: Any) -> Asked:
+        found = _took(asked, orders.first_durable(connection, candidates)) if asking else asked
+        return check(connection, found)
+
+    return await _checked(context, run)
 
 
 def _asked(
@@ -644,7 +663,7 @@ async def _hours(
     asked: Asked,
     read: Callable[[Any, hours.Query, Kept], bytes],
 ) -> Response:
-    """The answer of the order the request names, once it is made and its reads are on the disk (`_durable`), else the
+    """The answer of the order the request names, once it is made and its reads are on the disk (`_settled`), else the
     state of that order or of the new one the request leaves (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER). Its
     route has checked in this request that the caller may see the answer. The figures are those of the time the work
     begins, so also a request that shares a waiting order gets none older than itself. A page that names no order
@@ -704,8 +723,12 @@ async def get_workspace_usage_hours(
     user, found = user_id(principal), path_id(org)
     scope = orders.Scope("org.usage.hours", found)
     asked = _asked(context, user, order, partial, scope=scope, named=(since, until, minute), figures=tokens.FIGURES)
-    asked = await _durable(context, asked)
-    await _checked(context, lambda c: rights.require(c, user, rights.ORG_MEMBER, org_id=found))
+
+    def member(connection: Any, taking: Asked) -> Asked:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=found)
+        return taking
+
+    asked = await _settled(context, asked, member, always=True)
     return await _hours(
         context, request, user, asked, lambda connection, begun, _kept: tokens.answer(connection, found, begun)
     )
@@ -756,8 +779,10 @@ async def get_subscriptions_summary(
     else:
         # the answer is handed out once the reads of its order are on the disk; until then it is one being made
         _defer(request, Deferred(ANSWERED))
-        made = found.answer.done()
-        if made and await _checked(context, lambda c: orders.durable(c, found)):
+        taken, asking = orders.known((found,)) if found.answer.done() else (None, False)
+        if asking:  # a hand-over to a worker thread only when the position of the log on the disk is not known yet
+            taken = await _checked(context, lambda c: orders.first_durable(c, (found,)))
+        if taken is found:
             return Response(found.answer.result(), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
     return Response(
