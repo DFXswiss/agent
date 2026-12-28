@@ -4637,11 +4637,11 @@
    "/properties/points/maxItems": "answer"
   },
   "contracts/api/platform-fleet.response.json": {
+   "/$defs/device/properties/cpu_share/anyOf/0/maximum": "integer",
+   "/$defs/device/properties/org_ids/maxItems": "page",
    "/$defs/device_status/properties/reasons/maxItems": "answer",
    "/$defs/load_use/properties/pct/maximum": "integer",
    "/properties/ci_pulls/maxItems": "page",
-   "/properties/devices/items/properties/cpu_share/anyOf/0/maximum": "integer",
-   "/properties/devices/items/properties/org_ids/maxItems": "page",
    "/properties/devices/maxItems": "page",
    "/properties/images/maxItems": "page",
    "/properties/orgs/maxItems": "page",
