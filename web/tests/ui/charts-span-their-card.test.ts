@@ -252,11 +252,7 @@ const ALWAYS: When = new Map();
 /** An alternative that stands under no condition. */
 const sure = <T extends Value>(value: T): Alt<T> => ({ value, when: ALWAYS });
 
-/** The same value under no condition: what is read from another function, whose names mean something else outside. */
-const loose = ({ value }: Alt): Alt => sure(value);
-
-/** What the reading of the values around one chart shares: the steps it may still take, and the values of each constant
- *  read so far (as a value and as classes). */
+/** What the reading around one chart shares: the steps left and each constant read so far, as a value and as classes. */
 interface Budget {
   steps: number;
   readonly values: Map<ts.Node, Alt[]>;
@@ -277,8 +273,7 @@ function condition(node: ts.Expression, truth: boolean): When {
   return new Map([[plain.getText(), truth]]);
 }
 
-/** The alternatives that can stand under `when`, each with its conditions and those of `when`; an alternative whose
- *  conditions contradict `when` (`open` and `!open`) is dropped. */
+/** The alternatives with the conditions of `when` added; one that contradicts them (`open`, `!open`) is dropped. */
 const under = <T extends Value>(list: readonly Alt<T>[], when: When): Alt<T>[] =>
   list.flatMap(({ value, when: own }) => {
     const both = new Map(own);
@@ -340,12 +335,9 @@ function values(node: ts.Expression, budget: Budget, classes = false, depth = 0)
     );
   if (ts.isObjectLiteralExpression(plain)) return [sure(plain)];
   if (depth >= DEPTH) throw new Unjudged();
-  // what is read from a node in another function than this expression (a constant, a property of an object, also
-  // through a spread, what a function returns) keeps none of its conditions: the same name may mean something else here
-  const home = ts.findAncestor(plain.parent, ts.isFunctionLike);
-  const from = (child: ts.Expression, found: Alt[]) =>
-    ts.findAncestor(child.parent, ts.isFunctionLike) === home ? found : found.map(loose);
-  const next = (child: ts.Expression) => from(child, values(child, budget, classes, depth + 1));
+  const next = (child: ts.Expression) => values(child, budget, classes, depth + 1);
+  // what is read by following a reference loses its conditions: they agree or clash only within one expression
+  const away = (child: ts.Expression) => next(child).map(({ value }) => sure(value));
   const either = (...lists: Alt[][]): Alt[] => {
     const all = lists.flat();
     if (all.length > ALTERNATIVES) throw new Unjudged();
@@ -359,21 +351,21 @@ function values(node: ts.Expression, budget: Budget, classes = false, depth = 0)
   // a property of, or an index into, an object of the file (`W.sm`, `W[size]`): the value of a literal key, else each
   if (ts.isPropertyAccessExpression(plain) || ts.isElementAccessExpression(plain)) {
     const key = ts.isElementAccessExpression(plain) ? literalText(unwrap(plain.argumentExpression)) : plain.name.text;
-    return either(...objects(plain.expression, budget).flatMap((object) => properties(object, key, budget).map(next)));
+    return either(...objects(plain.expression, budget).flatMap((object) => properties(object, key, budget).map(away)));
   }
   if (ts.isIdentifier(plain)) {
     // a constant is read once per chart, however often it is named
     const init = constantOf(plain);
     if (init === undefined) return [];
     const known = classes ? budget.classes : budget.values;
-    const found = known.get(init) ?? values(init, budget, classes, depth + 1);
+    const found = known.get(init) ?? away(init);
     known.set(init, found);
-    return from(init, found);
+    return found;
   }
   // an arrow function or function expression where a class is asked for, as a constant (`className={look(name)}`) or
   // written in place: what its returns may give
   if (classes && (ts.isArrowFunction(plain) || ts.isFunctionExpression(plain)))
-    return either(...returns(plain).map(next));
+    return either(...returns(plain).map(away));
   if (ts.isTemplateExpression(plain)) {
     const spans = plain.templateSpans.flatMap((span) => [texts(next(span.expression)), [sure(span.literal.text)]]);
     return joined([[sure(plain.head.text)], ...spans], '');
@@ -621,6 +613,9 @@ describe('every chart spans its card (ADR-3670)', () => {
         .map((at) => `const S${at + 1} = { ${Array<string>(times).fill(`...S${at}`).join(', ')} };`)
         .concat('const S0 = { height: 200 };', `<Chart id="t" {...S${count}} />`)
         .join('\n');
+    // a function whose `W` holds its `open`, read in `before … after`, which declares an `open` of its own
+    const shadow = (before: string, after: string) =>
+      `function A({ open }) { const W = open ? 'w-0' : 'w-full'; ${before} rows.push(<div className={cn(W, open && 'flex-1')}><Chart id="t" /></div>); ${after} }`;
     const offenders: readonly (readonly [string, string])[] = [
       // a fixed wrapper, in a class (also with a variant, in a template, a condition or a constant) and in a style
       ['<div className="w-[120px]"><Chart id="t" {...props} /></div>', 'a fixed width (w-[120px])'],
@@ -646,6 +641,7 @@ describe('every chart spans its card (ADR-3670)', () => {
       // a height lower than the rule: a number, a constant, an object spread into the chart
       ['<LineChart title="t" series={[]} xLabels={[]} height={32} />', 'height of 32 px, lower than 180 px'],
       ['const LOW = 120;\n<LineChart title="t" series={[]} xLabels={[]} height={LOW} />', 'height of 120 px'],
+      ['<Chart id="t" height={LOW} />;\nconst LOW = 40;', 'height of 40 px'],
       ['<Chart id="t" height={40} {...props} />', 'height of 40 px, lower than 80 px'],
       ['const SMALL = { height: 48, compact: true } as const;\n<Chart id="t" {...SMALL} />', 'height of 48 px'],
       // either side of a condition: the low or narrow one is found
@@ -687,12 +683,15 @@ describe('every chart spans its card (ADR-3670)', () => {
         'a fixed width (w-32)',
       ],
       ["<div className={cn('flex', (() => 'w-32')())}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
-      // a condition inside a function is not the caller's condition of the same name
+      // what is read by following a reference (a function's return, a property, a spread, a constant also where a block
+      // or a loop declares its own `open`) keeps no condition to agree with the reader's `open`
       [
         "const look = (open: boolean) => (open ? 'w-0' : 'w-full');\n<div className={cn(look(!open), open && 'flex-1')}><Chart id=\"t\" /></div>",
         'a fixed width (w-0)',
       ],
-      // nor is one inside an object of another function, read as its property, also through a spread
+      [shadow('{ const open = !ready;', '}'), 'a fixed width (w-0)'],
+      [shadow('for (const open of xs)', ''), 'a fixed width (w-0)'],
+      ["const W = a && 'w-0';\n<div className={cn(W, a && 'flex-1')}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
       [
         "function A({ open }) { const W = { sm: open ? 'w-0' : 'w-full' }; return rows.map((open) => <div className={cn(W.sm, open && 'flex-1')}><Chart id=\"t\" /></div>); }",
         'a fixed width (w-0)',
@@ -731,8 +730,8 @@ describe('every chart spans its card (ADR-3670)', () => {
       ],
       ['<Chart id="t" {...{ ...(compact ? { height: 48 } : { height: 200 }) }} />', 'height of 48 px'],
       [
-        '<div style={wide ? { width: \'100%\' } : { width: 120 }}><Chart id="t" {...props} /></div>',
-        'a fixed width (width: 120)',
+        "<div style={wide ? { width: '100%' } : { width: '120px' }}><Chart id=\"t\" {...props} /></div>",
+        'a fixed width (width: 120px)',
       ],
       ['<Chart id="t" {...{ \'height\': 40 }} />', 'height of 40 px'],
       [
