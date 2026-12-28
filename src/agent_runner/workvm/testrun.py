@@ -186,6 +186,7 @@ from agent_runner.workvm import (
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     OLD_HELPER,
+    PLATFORM_DEVICE,
     RUN_COMMAND_LIMIT,
     RUN_SCOPE,
     WORKSPACE,
@@ -1492,12 +1493,19 @@ class TestRuns:
             raise OperationFailed(refused.code, retryable=retryable, message=refused.message) from None
 
     async def _open_vault(
-        self, shell: jobs.Shell, session: LocalSession, run: Run, outcome: Outcome, vault: Items
+        self, vm: WorkVm, session: LocalSession, run: Run, outcome: Outcome, vault: Items
     ) -> list[vault_vm.Placed] | None:
-        """The items of the run, opened in its VM's turn (module docstring step 1): the helper must place them
+        """The items of the run, opened in its VM's turn (module docstring step 1): the VM's device may read them
+        (`WorkVms.credentials_allowed`, else `vault_refused` before the hub is asked), the helper must place them
         (`vault_helper`, `manager.OLD_HELPER`), and the hub decides each use again now (`vault_refused` with its
         reason: a revocation, the end of the release or a further writer during the queue wait is honoured). None:
         the run ends unstarted with the reason and the sentence as its tail."""
+        if not self.workvms.credentials_allowed(vm):
+            self.store.log(f"runner.testrun vault_refused run_id={run.run_id} error=platform_device")
+            outcome.end("error", reason="vault_refused")
+            outcome.note = PLATFORM_DEVICE
+            return None
+        shell = self.workvms.deps.shell_for(vm)
         found = jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
         if found is None or found < jobs.VAULT_HELPER:
             self.store.log(f"runner.testrun vault_old_helper run_id={run.run_id}")
@@ -1553,7 +1561,7 @@ class TestRuns:
             return
         placed: list[vault_vm.Placed] = []
         if vault is not None and vault.entries:  # opened now, in the VM's turn (ADR-904 stage S1c)
-            opened = await self._open_vault(shell, session, run, outcome, vault)
+            opened = await self._open_vault(vm, session, run, outcome, vault)
             if opened is None:
                 return
             placed = opened

@@ -2073,7 +2073,7 @@ def test_a_job_waits_for_the_facts_that_decide_the_reduced_review_and_no_longer(
     start = replace(observed(), step=machine.OBSERVE, since=NOW)
     waiting = step(unread, start)
     assert (waiting.step, waiting.order) == (machine.OBSERVE, None)
-    assert machine._reason(unread, start, NOW) == machine.CARRY_PENDING
+    assert step(replace(unread, leads=True), start).wait_reason == machine.CARRY_PENDING
     late = machine.CARRY_WAIT + timedelta(seconds=1)
     job = step(unread, start, late).order
     assert job is not None
@@ -2084,7 +2084,7 @@ def test_a_job_waits_for_the_facts_that_decide_the_reduced_review_and_no_longer(
     second = replace(unread, review1=replace(clean(1), at=NOW))
     given = replace(start, step=machine.REVIEW_1)
     assert step(second, given).order is None
-    assert machine._reason(second, given, NOW) == machine.CARRY_PENDING
+    assert step(replace(second, leads=True), given).wait_reason == machine.CARRY_PENDING
     full = step(second, given, late).order
     assert full is not None
     assert (full.kind, full.reviewed) == ("review_2", None)

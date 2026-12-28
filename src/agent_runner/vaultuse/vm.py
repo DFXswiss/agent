@@ -27,9 +27,11 @@ starts - nothing is placed - with the reason and the owner's remedy (`WORDS`).
 package P7 of ADR-538, so nothing can be sealed to them yet. The hub answers the item only to the device rule E-62
 names: for a session on a platform device the central executor, never the runner device that runs the VM - so there
 the use is refused (`CENTRAL`) until the central executor seals items to the VM's boot key; for a session on a device of
-an organization (the recorded exception of ADR-538 section 6, until D-538-1) that device, which runs the VM itself, and
-for a `test.run` the hub placed on another own device of the organization that target, while its attempt runs and for
-the items the run named (ADR-1776 section 5).
+an organization (the recorded exception of ADR-538 section 6, until D-538-1) that device, which runs the VM itself or
+calls a work VM on another own device of the same organization, and for a `test.run` the hub placed on another own
+device of the organization that target, while its attempt runs and for the items the run named (ADR-1776 section 5). A
+VM on any other device gets no item: the device that opens it checks that first
+(`agent_runner.workvm.manager.WorkVms.credentials_allowed`).
 Residual, stated plainly: that device's runner process holds the plain value in memory while it opens the item and
 hands it to the VM over its SSH channel, in the job spec on the standard input of `workvm-job start` - never an
 argument, a file of the runner, an event or a log line -, as it holds every other credential of that device today;
