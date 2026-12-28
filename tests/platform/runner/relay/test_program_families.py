@@ -424,5 +424,19 @@ def test_a_refusal_of_the_plan_is_read_from_an_error_answer_only(wire: Any) -> N
     assert wire.refusal_of(403, refused) == rf.MODEL_NOT_IN_PLAN
     assert wire.refusal_of(200, refused) is None
     assert wire.refusal_of(429, json.dumps({"error": {"message": "quota"}}).encode()) is None
-    for body in (b"{", b"[]", b'{"error": "x"}', b'{"error": {"message": 1}}'):
+    for body in (b"{", b"[]", b'{"error": "x"}', b'{"error": {"message": 1}}', b'{"detail": 1}'):
         assert wire.refusal_of(400, body) is None
+
+
+def test_the_relay_reads_every_refusal_the_guests_direct_path_reads() -> None:
+    """The second program's refusals are the same on both paths (`agent_guest.responses_usage.REFUSAL_PARTS`), also the
+    subscription endpoint's answer for a retired model, in its `detail` form as in the API's `error.message`."""
+    from agent_guest import responses_usage  # noqa: PLC0415
+
+    for part in responses_usage.REFUSAL_PARTS:
+        for body in ({"error": {"message": f"x {part.upper()} y"}}, {"detail": f"x {part} y"}):
+            assert rf.OPENAI_RESPONSES.refusal_of(400, json.dumps(body).encode()) == rf.MODEL_NOT_IN_PLAN
+    retired = {"detail": "The 'gpt-5.2-codex' model is not supported when using Codex with a ChatGPT account."}
+    assert rf.OPENAI_RESPONSES.refusal_of(400, json.dumps(retired).encode()) == rf.MODEL_NOT_IN_PLAN
+    newer = {"detail": "The 'gpt-6.1-sol' model requires a newer version of Codex. Please upgrade to the latest app."}
+    assert rf.OPENAI_RESPONSES.refusal_of(400, json.dumps(newer).encode()) == rf.MODEL_NOT_IN_PLAN

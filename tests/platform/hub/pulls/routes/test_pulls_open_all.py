@@ -15,6 +15,7 @@ import pytest
 
 from agent_hub import features
 from agent_hub.coordinator import nextstep, nextstore
+from agent_hub.coordinator import store as coordinated
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
 from agent_hub.pulls import every, frames
@@ -429,6 +430,41 @@ def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
         store(desk)
 
 
+@pytest.mark.parametrize(
+    ("error", "ends"),
+    [
+        (psycopg.errors.DeadlockDetected("invented"), False),
+        (psycopg.errors.QueryCanceled("invented"), False),
+        (psycopg.errors.AdminShutdown("invented"), True),
+        (psycopg.errors.ConnectionFailure("invented"), True),
+    ],
+    ids=lambda value: type(value).__name__,
+)
+def test_a_page_the_database_refused_holds_back_no_other_page(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, error: psycopg.OperationalError, ends: bool
+) -> None:
+    """Red before: a deadlock of the first page ended the pass, so the pages after it kept their old answers. It is not
+    asked again in the same pass; a lost connection ends the pass."""
+    work_world(desk, seed)
+    monkeypatch.setattr(nextstore, "PAGE", 4)
+    real = nextstep.read
+    asked: list[int] = []
+
+    def read(connection: Any, pulls: Any, now: Any) -> Any:
+        asked.append(len(pulls))
+        if len(asked) == 1:
+            raise error
+        return real(connection, pulls, now)
+
+    monkeypatch.setattr(nextstep, "read", read)
+    if ends:
+        with pytest.raises(type(error)):
+            store(desk)
+        assert asked == [4]
+        return
+    assert (store(desk), asked) == (4, [4, 4])
+
+
 def test_a_merge_of_a_hidden_workgroup_is_hidden_and_the_owners_merge_is_not(desk: Desk, seed: Seed) -> None:
     """The answer for a caller who does not read a workgroup of the full one: no word of its merge request, but a merge
     that lies with the owner is shown to everybody."""
@@ -503,6 +539,41 @@ def test_the_next_step_follows_the_work_and_the_merge_of_the_hub(desk: Desk, see
     queued = works(desk)[6]
     assert (queued["kind"], queued["step"], queued["by"]) == ("waiting", "merge_queued", {"kind": "hub", "id": None})
     assert (queued["since"], queued["until"]) == (format_time(now), None)
+    # it merges exactly the head and base it names: after a push or a new base it says nothing of the pull request any
+    # more (red before: it hid the step of the new head)
+    for column, value in (("head_sha", SHA_B), ("base", "staging")):
+        [(kept,)] = desk.fleet.rows(f"SELECT {column} FROM hub.merge_request WHERE number = 6")
+        for changed, step in ((value, "no_task"), (kept, "merge_queued")):
+            desk.fleet.rows(f"UPDATE hub.merge_request SET {column} = %s WHERE number = 6 RETURNING id", changed)
+            assert works(desk)[6]["step"] == step
+
+
+def test_a_task_that_handed_the_pull_request_back_goes_after_the_one_that_drives_it(desk: Desk, seed: Seed) -> None:
+    """Review 2 of #3368: two tasks in the mode have a link to number 6, and the responsible one handed it back. Red
+    before: the row still showed its hand-back, not what holds for the task the machine drives it for (`store.SOLE`).
+    Without another task the hand-back is what the row says, however many links the task has."""
+    world = work_world(desk, seed)
+    since = format_time(seed.now - timedelta(minutes=5))
+    back = {"step": "handed_back", "repo": "example-org/app", "number": 6, "head": None, "since": since}
+    other = seed.task(desk.scene.wg, str(desk.scene.writer.id), session="idle")
+    seed.run(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+        " VALUES (%(task)s, 'coordinator', 1, 'on', %(by)s, 'web', %(now)s, %(state)s)",
+        {
+            "task": other,
+            "by": str(desk.scene.writer.id),
+            "now": seed.now,
+            "state": json.dumps({"step": "start", "others": {f"{coordinated.HANDED}1:invented": back}}),
+        },
+    )
+    row = {"org_id": seed.org, "repo_id": world["app"], "number": 6, "role": "created", "source": "operation"}
+    for task, step in ((other, "hand_back"), (other, "hand_back"), (world["led"], "not_seen")):
+        seed.insert(
+            "core_pull_task", {**row, "id": seed.id(), "operation_id": seed.id(), "task_id": task, "at": seed.now}
+        )
+        # after the link: the database works the responsible task out again with every new one
+        desk.fleet.rows("UPDATE hub.core_pull SET responsible_task = %s WHERE number = 6 RETURNING id", other)
+        assert works(desk)[6]["step"] == step
 
 
 def test_a_delivered_job_shows_what_the_machine_counts_for_it(desk: Desk, seed: Seed) -> None:

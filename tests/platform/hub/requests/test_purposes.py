@@ -51,8 +51,18 @@ ADDRESSES = "subscriptions.addresses"
         (["github.ways", "login.program", ADDRESSES], ["program_login"]),
         (["github.ways", "subscriptions", "login.cli_missing", "login.program", ADDRESSES], ["program_login"]),
         (["github.ways", "subscriptions", "login.program", ADDRESSES], ["subscription_login", "program_login"]),
+        # its options (ADR-1027): a twin of the first program's purposes, never without that login itself
+        (["github.ways", "login.program_options", "vnc", ADDRESSES], []),
+        (["github.ways", "login.program", "login.program_options", "vnc"], []),
+        (["github.ways", "login.program", "vnc", ADDRESSES], ["program_login"]),
+        (["github.ways", "login.program", "login.program_options", ADDRESSES], ["program_login", "program_parallel"]),
+        (
+            ["github.ways", "login.program", "login.program_options", "vnc", ADDRESSES],
+            ["program_login", "program_parallel", "program_screen"],
+        ),
         # the GitHub approval of a release (ADR-1821 section 7): only by its own announcement
         (["github.ways", "github.release_review"], ["release_review"]),
+        (["github.ways", "github.person_act"], ["person_act"]),
     ],
 )
 def test_what_a_device_can_serve(features: list[str], expected: list[str]) -> None:
@@ -82,10 +92,40 @@ def test_the_second_programs_login_goes_only_to_a_device_that_runs_it() -> None:
     assert _order(rows[:1], purposes.PROGRAM_LOGIN) == (["a"], None)
 
 
-def test_the_github_approval_of_a_release_goes_only_to_a_central_executor() -> None:
-    """`release_review` (ADR-1821 section 7): no runner device is ever chosen, neither one of an organization nor one
-    of the platform; without an online executor that announced it nobody is preferred."""
-    can = purposes.can(["github.ways", "github.release_review"])
+@pytest.mark.parametrize(
+    ("plain", "options", "purpose", "screen"),
+    [
+        (["subscriptions"], ["subscriptions.parallel"], purposes.SUBSCRIPTION_PARALLEL, purposes.SUBSCRIPTION_SCREEN),
+        (["login.program"], ["login.program_options"], purposes.PROGRAM_PARALLEL, purposes.PROGRAM_SCREEN),
+    ],
+    ids=["first-program", "second-program"],
+)
+def test_a_login_with_options_goes_only_to_a_device_that_takes_them(
+    plain: list[str], options: list[str], purpose: str, screen: str
+) -> None:
+    """Mixed versions, alike for both programs: a device of an older runner takes the plain login only and is never
+    preferred for one with options, nor one without a screen for a login that needs it."""
+    rows = [
+        {**_row("a", online=True, can=purposes.can(["github.ways", ADDRESSES, *plain])), "kind": "platform"},
+        {**_row("b", online=True, can=purposes.can(["github.ways", ADDRESSES, *plain, *options])), "kind": "platform"},
+        {
+            **_row("c", online=True, can=purposes.can(["github.ways", ADDRESSES, *plain, *options, "vnc"])),
+            "kind": "platform",
+        },
+    ]
+    assert _order(rows, purpose) == (["b", "c", "a"], "b")
+    assert _order(rows, screen) == (["c", "a", "b"], "c")
+    assert _order(rows[:1], purpose) == (["a"], None)
+    assert _order(rows, purpose, central=frozenset({"c"}))[1] == "c"
+    assert {purpose, screen} <= purposes.ORG_KEY_PURPOSES & purposes.CENTRAL_PURPOSES
+
+
+@pytest.mark.parametrize("review", [purposes.RELEASE_REVIEW, purposes.PERSON_ACT])
+def test_a_write_in_a_persons_name_goes_only_to_a_central_executor(review: str) -> None:
+    """`release_review` (ADR-1821 section 7) and `person_act` (ADR-3726): no runner device
+    is ever chosen, neither one of an organization nor one of the platform; without an online executor that announced it
+    nobody is preferred."""
+    can = purposes.can(["github.ways", "github.release_review", "github.person_act"])
     rows = [
         {**_row("a", online=True, can=can), "kind": "org"},
         {**_row("b", online=True, can=can), "kind": "platform"},
@@ -93,7 +133,6 @@ def test_the_github_approval_of_a_release_goes_only_to_a_central_executor() -> N
         {**_row("d", online=False, can=can, wgs=("x",)), "kind": "platform"},
         {**_row("e", online=True, can=[]), "kind": "platform"},
     ]
-    review = purposes.RELEASE_REVIEW
     # the task's device or the workgroup's give a runner device no place either
     assert _order(rows, review, wg="w", first="a", central=frozenset({"c", "d", "e"})) == (["c", "d"], "c")
     ordered, _ = purposes.choose(rows, review, org=None, wg="w", first=None, central=frozenset({"c", "d"}))

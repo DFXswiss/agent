@@ -198,6 +198,7 @@ FEATURES = (
     "ready.hub",
     "review.ended",
     "github.release_review",
+    "github.person_act",
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
@@ -208,6 +209,7 @@ FEATURES = (
     "log.capacity",
     "child.program",
     "work.placed",
+    "login.program_options",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -285,6 +287,8 @@ session then reads the sentence that names `review.verdict` (`operations.failure
 `github.release_review` - as a central executor it gives the GitHub approval of a release for the person who approved it
 (`github.release_review`, ADR-1821 section 7), so the hub releases that request only to a central executor that
 announced it;
+`github.person_act` - as a central executor it writes an act of a person on GitHub through that person's own account
+(`github.person_act`, ADR-3726), so the hub takes that request only for a central executor that announced it;
 `wait.self_pull` - it asks for its own pull wherever it waits for one (`subagents.remote`, `_settled` and `_late`,
 ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes only for such a device
 (`agent_hub.device.features.SELF_PULL`);
@@ -305,6 +309,11 @@ its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2
 back to its parent's device only when it announced it;
 `log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
 (contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
+`login.program_options` - its `program.login`, where the device runs that login at all (`PROGRAM_LOGIN`), takes every
+option of the first program's (`mode`, `email`, `account`, `extended`, `vnc`, `mailbox`, the follow-ups `click` and
+`relay`; the owner's order of 2026-12-27, ADR-1027), its mailbox check reads the mailbox of such a record, and its
+`credential.check` takes the kind of that program's subscription, so the hub offers those logins, and the clients that
+check, only on a device that announced both (`agent_hub.device.features.PROGRAM_OPTIONS`);
 `child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
 agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
 of another program than the first one with its parent only on such a device;

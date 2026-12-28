@@ -27,6 +27,10 @@ check `heavy test rows` of the repository judges the time and the form of the re
 - What does not hold is kept under `KEY` of the check details as `[row, reason]` (`REASONS`), and the facts `checks`,
   `red_checks`, `triage` and `light_alone` say that a check failed, so nothing merges it, no heavy run is ordered for
   it and the coordinator hands it back to its session. An entry that did not read (`UNREAD`) only holds the head.
+- The verdict is no light check: what the light checks alone say is kept beside it (`LIGHT_KEY`), so their start after
+  a clean Review 1 and their state never follow from it (`agent_hub.prflow.facts`, ADR-3478).
+- The rows and reasons (`refused`) stand in the entry `agent/light-checks` of the pull request
+  (`agent_hub.prflow.cistatus`) and in the notice to its task (`agent_hub.openpulls.store`, "Refused rows").
 
 A list of changed files that did not read, or may be cut, judges nothing here: the fact `protected` holds such a head.
 No rule of a release branch asks for a repair (`mergerules.put`), so a release is never judged: it carries what its
@@ -68,6 +72,10 @@ UNNAMED, TOO_FAR, CLOSED, OWN, UNREAD = REASONS = (
     "ignore_own_task",
     "ignore_unread",
 )
+LIGHT_KEY = "light"
+"""Beside `KEY`: `red` and `checks` of the light checks alone, as the build had them before the verdict."""
+KEPT = f"'{check_details.KEY}' -> '{KEY}'"
+"""The path of the rows in the kept facts, for a statement."""
 SHOWN = 100
 """The most rows one head keeps."""
 READ: OrderedDict[str, tuple[tuple[str, list_entries.Values, str], ...] | None] = OrderedDict()
@@ -242,8 +250,15 @@ def judge(
 def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
     """The build with what does not hold, an empty list too (module docstring)."""
     facts = dict(built.facts)
-    facts[check_details.KEY] = {**facts.get(check_details.KEY, {}), KEY: [list(one) for one in found[:SHOWN]]}
+    kept: dict[str, Any] = {**facts.get(check_details.KEY, {}), KEY: [list(one) for one in found[:SHOWN]]}
+    facts[check_details.KEY] = kept
     if found:
+        light = facts.get(checks.LIGHT_ALONE)
+        kept[LIGHT_KEY] = (
+            {"red": light.get("red"), "checks": light.get("checks")}
+            if isinstance(light, dict)
+            else {"red": facts.get("red_checks"), "checks": facts.get("checks")}
+        )
         red = any(reason != UNREAD for _name, reason in found)
         facts["checks"] = "failure"
         facts["red_checks"] = facts.get("red_checks") is True or red
@@ -255,6 +270,15 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
         if isinstance(alone, dict):  # while the rows are open the light checks are read there alone (ADR-3478)
             facts[checks.LIGHT_ALONE] = {**alone, "red": alone.get("red") is True or red, "checks": "failure"}
     return replace(built, facts=facts)
+
+
+def refused(found: object) -> tuple[tuple[str, str], ...]:
+    """The rows the pull request may not ignore, each with its reason, of the kept value of `KEY`; without an entry that
+    did not read, which is the hub's to read again and no session's to repair."""
+    if not isinstance(found, Sequence) or isinstance(found, str):
+        return ()
+    pairs = (tuple(one) for one in found if isinstance(one, Sequence) and not isinstance(one, str) and len(one) == 2)
+    return tuple((str(name), str(reason)) for name, reason in pairs if reason in REASONS and reason != UNREAD)
 
 
 def judged(built: Built) -> bool:

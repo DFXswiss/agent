@@ -5,6 +5,7 @@ old state: there was no such selection, every develop merge into a branch was fo
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -13,6 +14,8 @@ from types import ModuleType
 
 import pytest
 import yaml
+
+from tests.platform import timing_guard
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = "tests/platform/migrations"
@@ -563,6 +566,57 @@ def _guarded_tree(root: Path, files: dict[str, str], conftest: str = "") -> Path
     for name, text in files.items():
         (tests / name).write_text(text)
     return root
+
+
+SKIPPING_TREE_CONFTEST = f"""
+import sys
+sys.path.insert(0, {str(REPO_ROOT)!r})
+from tests.platform import timing_guard
+
+
+def pytest_collection_modifyitems(config, items):
+    timing_guard.skip_time_bounds(config, items)
+"""
+"""The conftest of a throwaway tree: the skip of the tests marked `timing`, as both suites' conftests call it."""
+
+OVER_THE_BOUND = (
+    "import pytest\n\n\n"
+    "@pytest.mark.timing\ndef test_over_the_bound():\n    assert False, 'took longer than its bound'\n\n\n"
+    "def test_of_the_software():\n    pass\n"
+)
+"""A test marked `timing` whose bound is broken, beside a test of the software."""
+
+
+def _run_skipping_tree(root: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+    root.mkdir(parents=True)
+    (root / "pytest.ini").write_text("[pytest]\nmarkers =\n    timing: a wall-clock bound\n")
+    (root / "conftest.py").write_text(SKIPPING_TREE_CONFTEST)
+    (root / "test_bounds.py").write_text(OVER_THE_BOUND)
+    (root / "response_times_recorder.py").write_text('"""Stands for the recorder of a measuring run."""\n')
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-c", "pytest.ini", "-p", "no:cacheprovider", "-rs", *extra],
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_a_timing_test_is_skipped_outside_a_measuring_run_and_judged_in_one(tmp_path: Path) -> None:
+    """A test of the software never fails for a time over a bound (docs/a38.md, ADR-3753): a test marked `timing` is
+    skipped with the reason, also when `-m timing` selects it, and runs only in a measuring run of the response times,
+    which loads the recorder (`scripts/measure_response_time.py`, `-p response_times_recorder`)."""
+    plain = _run_skipping_tree(tmp_path / "plain")
+    assert plain.returncode == 0, plain.stdout + plain.stderr
+    assert "1 passed, 1 skipped" in plain.stdout, plain.stdout
+    assert timing_guard.SKIPPED[:40] in plain.stdout, plain.stdout
+    selected = _run_skipping_tree(tmp_path / "selected", "-m", "timing")
+    assert selected.returncode == 0, selected.stdout + selected.stderr
+    assert "1 skipped, 1 deselected" in selected.stdout, selected.stdout
+    measuring = _run_skipping_tree(tmp_path / "measuring", "-p", timing_guard.MEASURING_PLUGIN)
+    assert measuring.returncode == pytest.ExitCode.TESTS_FAILED, measuring.stdout + measuring.stderr
+    assert "took longer than its bound" in measuring.stdout
 
 
 def test_a_timing_test_whose_mark_the_plan_misses_stops_the_collection(tmp_path: Path) -> None:

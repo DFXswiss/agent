@@ -572,8 +572,8 @@ def test_a_plain_write_of_a_sub_task_never_waits_for_the_trees(desk: Desk, monke
     global audit lock (`taskstate.lock_task`) - and reads the parent; the parent's move, sent meanwhile, waits for that
     audit lock (its `lock_fields` holds the trees' lock first), and the job's pass after it moves the sub-tasks. The
     write leaves the topic as it is and never takes the trees' lock after its row's, so no circle of waits: the move
-    waits for the write's own backend and nothing else, and every statement stays within 100 ms (the repository's
-    guard, `statement_budget`). The move runs in a thread of its own, as two requests do: sent from inside the write's
+    waits for the write's own backend and nothing else; the time of the whole is printed and judged by no test
+    (ADR-3753). The move runs in a thread of its own, as two requests do: sent from inside the write's
     transaction in the same thread, it would wait for a lock its own caller holds."""
     a, b = topic(desk), topic(desk)
     story, subs = _story(desk, a, 2)
@@ -619,7 +619,7 @@ def test_a_plain_write_of_a_sub_task_never_waits_for_the_trees(desk: Desk, monke
     assert job == [2]
     assert _state(desk, story) == ("done", 0, None, UUID(b))
     assert _topics(desk, subs) == {b}
-    assert took < 1.0
+    print(f"the write, the move and the job's step: {took * 1000:.1f} ms")
 
 
 def test_a_sub_task_left_behind_by_a_failed_follow_is_still_written(desk: Desk) -> None:

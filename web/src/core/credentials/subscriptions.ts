@@ -16,8 +16,13 @@
 //   preselected (E-58). `loginDevices`: the same with the cause when none can (`noDeviceCause`: `login_cli_missing`
 //   when a device announced that its login program is missing, `device_outdated` when no device can run it), for
 //   the primary login of the settings and the flows of "My subscriptions".
-// - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
-//   `note` and, automatic only, `email`, `account` and `mailbox`; the rest of the flow is the relay of `login.ts`
+// - The owner's order of 2026-12-27: both programs log in alike. Every function of a login takes the program
+//   (`LoginInput.program`, `subscriptionDevices(context, program)`); `PURPOSES` names each one's capabilities. Of
+//   neither is a record written before its login: the login names what the record holds, its device stores it once the
+//   login is done, and its use is set after that (`setSubscriptionUse`).
+// - `startSubscriptionLogin`: `claude.login` or `program.login` with `subscription_id` (a new UUIDv7 for
+//   `newSubscriptionId`), `name`, `note` and, automatic only, `email`, `account` and `mailbox`; the rest of the flow is
+//   the relay of `login.ts`
 //   (`sendCode`, `loginProgress`). A login that fails or is given up leaves nothing behind, and a new attempt names the
 //   same ID.
 // - `changeSubscription`: an own subscription of either provider opened, changed and sealed again under the newest own
@@ -25,7 +30,7 @@
 //   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of the second provider is written by
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
-//   `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
+//   `labelSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
 //   what the person changed, onto the use the record holds then) build on it. The primary record of the first provider
 //   is never changed here (`invalid_argument`), and no primary one of a person is released to others.
 // - No record is stored without its account's address (ADR-1892 section 6e, `address.ts`) and none is created here: a
@@ -61,13 +66,21 @@ import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
-import { isHeaderTime, isProgramSubscriptionBody, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
+import {
+  isHeaderTime,
+  isOwnMailbox,
+  isProgramSubscriptionBody,
+  listOwnKeys,
+  type OwnKey,
+  ownKeys,
+  sealingKey,
+} from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
 import { isContractUse, MAX_ORGS, type SubscriptionUse } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { type Consent, EMAIL_RE, isLabel, MAILBOX_FIELDS } from '../requests/bodies';
+import { type Consent, EMAIL_RE, isLabel } from '../requests/bodies';
 import {
   type Capability,
   devicesFor,
@@ -90,6 +103,7 @@ import {
   readStoredAddress,
   storedAddress,
 } from '../subscriptions/addresses';
+import { SUBSCRIPTIONS } from '../subscriptions/kinds';
 import {
   NEED_LOADING,
   type NeedFound,
@@ -102,7 +116,7 @@ import {
 import { refusalOf } from '../subscriptions/refusals';
 import { type Failure, failureOf, inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from './address';
-import type { LoginMode } from './login';
+import { type LoginMode, startProgramLogin } from './login';
 
 export { MAX_ORGS, type SubscriptionUse };
 export const KIND = 'claude_subscription';
@@ -112,13 +126,18 @@ export const LOGIN: Capability = 'subscription_login';
 export const PARALLEL: Capability = 'subscription_parallel';
 /** A device that can offer the screen of such a login while its check for humans waits (ADR-106 section 3a). */
 export const SCREEN: Capability = 'subscription_screen';
+/** The second agent program's subscription login (`program.login`): a device whose runner announced `login.program` -
+ *  it handles the kind and the program's login command is there (`agent_hub.requests.purposes`). */
+export const PROGRAM_LOGIN: Capability = 'program_login';
+/** ... with the options of `PARALLEL` (`login.program_options`). */
+export const PROGRAM_PARALLEL: Capability = 'program_parallel';
+/** ... with the screen of `SCREEN`. */
+export const PROGRAM_SCREEN: Capability = 'program_screen';
 /** Where the user revokes a token at the provider (the platform cannot). */
 export const REVOKE_URL = 'https://claude.ai/settings';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[!-~]{1,4096}$/;
-const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
-const IMAP_USER_RE = /^[ -~]{1,256}$/;
 const KINDS = ['setup_token', 'login_token', 'oauth_login'];
 const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const SCOPE_RE = /^[a-z_:]{1,64}$/;
@@ -133,22 +152,7 @@ export interface Mailbox {
   readonly email: string;
 }
 
-export const isMailbox = (value: unknown): value is Mailbox =>
-  isRecord(value) &&
-  Object.keys(value).length === 5 &&
-  typeof value.imap_host === 'string' &&
-  HOST_RE.test(value.imap_host) &&
-  Number.isSafeInteger(value.imap_port) &&
-  (value.imap_port as number) >= 1 &&
-  (value.imap_port as number) <= 65535 &&
-  typeof value.imap_user === 'string' &&
-  IMAP_USER_RE.test(value.imap_user) &&
-  typeof value.imap_password === 'string' &&
-  value.imap_password.length >= 1 &&
-  value.imap_password.length <= 1024 &&
-  typeof value.email === 'string' &&
-  value.email.length <= 254 &&
-  EMAIL_RE.test(value.email);
+export const isMailbox = (value: unknown): value is Mailbox => isOwnMailbox(value);
 
 /** `login_needed`: the hub's need of the record asks its owner (a blocker; never "not readable", 2026-12-01).
  *  `unchecked`: no verdict yet - an author the logs do not name while a log of the user's orgs, or the platform log one
@@ -191,11 +195,28 @@ export interface Subscription {
   readonly mailbox: string | null;
   /** What only a subscription of an organization carries (`core/subscriptions/orgmanage.ts`); absent for an own one. */
   readonly owned?: OrgOwned;
+  /** When the read of the list that brought this record was started (`subscriptions/order.ts`); a copy of the row keeps
+   *  it. Absent where nobody asks for it, which then proves nothing about a write. */
+  readonly readAt?: number;
 }
 
 /** The provider of a subscription (`providerName`): one of the two whose logins the platform keeps. */
 export type Program = 'claude' | 'openai';
 export const PROGRAMS: readonly Program[] = ['claude', 'openai'];
+export const isProgram = (value: unknown): value is Program => PROGRAMS.some((known) => known === value);
+
+interface Purposes {
+  readonly login: Capability;
+  readonly parallel: Capability;
+  readonly screen: Capability;
+}
+
+/** What a device must be able to do for a login of each program: a plain one, one with the options (own mailbox,
+ *  registration, several side by side), and one whose screen a person can take over. */
+export const PURPOSES: Readonly<Record<Program, Purposes>> = {
+  claude: { login: LOGIN, parallel: PARALLEL, screen: SCREEN },
+  openai: { login: PROGRAM_LOGIN, parallel: PROGRAM_PARALLEL, screen: PROGRAM_SCREEN },
+};
 
 export interface OrgOwned {
   readonly org: string;
@@ -233,19 +254,6 @@ const isContractLabel =
     // eslint-disable-next-line no-control-regex
     isText(1, most)(value) && !/[\u0000-\u001f]/.test(value as string);
 
-/** `mailbox` of the contract (`$defs/mailbox`): exactly its five fields, each of its form. */
-const isContractMailbox = (value: unknown): boolean =>
-  isRecord(value) &&
-  Object.keys(value).length === MAILBOX_FIELDS.length &&
-  MAILBOX_FIELDS.every((key) => Object.hasOwn(value, key)) &&
-  matches(HOST_RE)(value.imap_host) &&
-  Number.isSafeInteger(value.imap_port) &&
-  (value.imap_port as number) >= 1 &&
-  (value.imap_port as number) <= 65535 &&
-  matches(IMAP_USER_RE)(value.imap_user) &&
-  isText(1, 1024)(value.imap_password) &&
-  isAddress(value.email);
-
 /** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
  *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
 const CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
@@ -261,7 +269,7 @@ const CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
   name: isContractLabel(64),
   note: isContractLabel(500),
   use: isContractUse,
-  mailbox: isContractMailbox,
+  mailbox: isOwnMailbox,
 };
 const REQUIRED = ['email', 'kind'];
 
@@ -348,7 +356,7 @@ export async function fetchSubscription(context: RequestsContext, id: string, se
 
 /** The provider of a record by its signed kind, null for a record that is no subscription. */
 export const providerOfKind = (kind: unknown): Program | null =>
-  kind === KIND ? 'claude' : kind === PROGRAM_KIND ? 'openai' : null;
+  SUBSCRIPTIONS.find((entry) => entry.kind === kind)?.family ?? null;
 
 /** The provider of a row as the hub names it: the first one from a hub before the providers, which names none and lists
  *  that one's alone; null for one this version does not know, never guessed. */
@@ -502,12 +510,14 @@ function keptNeed(item: Subscription, before: Subscription | undefined): Subscri
  *  own (`unchecked` with the code), only a list or keys that cannot be read fail the whole. What a login needs that an
  *  older hub names in its figures alone (`needIn`) is read beside the records and holds back none: until it is there
  *  that login is opened and has the verdict of `shown` (`keptNeed`) or none (`needCode`), and `all` says that every
- *  record is read and only such a need was still to come. The figures are asked for only while `live`. */
+ *  record is read and only such a need was still to come. The figures are asked for only while `live`.
+ *  `readAt`: when this read was started (`Subscription.readAt`). */
 export async function loadSubscriptions(
   context: RequestsContext,
   onPart: (rows: readonly Subscription[], all: boolean) => void = () => undefined,
   shown: readonly Subscription[] = [],
   live: () => boolean = () => true,
+  readAt?: number,
 ): Promise<Subscription[]> {
   const { metas, held } = await readList(context);
   const { userId, identity } = context.store.getState().me;
@@ -534,7 +544,9 @@ export async function loadSubscriptions(
       return { ...baseOf(meta), ...BLANK, status: 'unchecked', code: requestErrorCode(error) };
     }
     if (answer === null) return null;
-    return (await entryFrom(context, meta, answer, keys, incomplete, held))?.item ?? null;
+    const found = await entryFrom(context, meta, answer, keys, incomplete, held);
+    if (found === null) return null;
+    return readAt === undefined ? found.item : { ...found.item, readAt };
   };
   const waiting = metas.filter((meta) => meta.need_code === NEED_LOADING);
   const needs = new Map<string, NeedFound>();
@@ -570,8 +582,11 @@ export const byRoom = (a: Subscription, b: Subscription): number =>
 
 // --- the login on a device ---
 
-/** The devices that may log a further subscription in (module comment) and the preselected one. */
-export async function subscriptionDevices(context: TasksContext): Promise<{
+/** The devices that may log a further subscription of `program` in (module comment) and the preselected one. */
+export async function subscriptionDevices(
+  context: TasksContext,
+  program: Program,
+): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
   /** The preselected device runs logins side by side with the subscription's own mailbox (KOR-73). */
@@ -579,15 +594,16 @@ export async function subscriptionDevices(context: TasksContext): Promise<{
   /** The preselected device can offer the login's screen (`SCREEN`). */
   readonly screen: boolean;
 }> {
-  const found = await connectDevices(context, LOGIN);
-  const devices = found.devices.filter((item) => item.can.includes(LOGIN));
+  const { login } = PURPOSES[program];
+  const found = await connectDevices(context, login);
+  const devices = found.devices.filter((item) => item.can.includes(login));
   const chosen = devices.find((item) => item.device === found.preselected);
-  return { devices, preselected: found.preselected, ...abilities(chosen) };
+  return { devices, preselected: found.preselected, ...abilities(chosen, program) };
 }
 
-const abilities = (chosen: DeviceChoice | undefined) => ({
-  parallel: chosen?.can.includes(PARALLEL) === true,
-  screen: chosen?.can.includes(SCREEN) === true,
+const abilities = (chosen: DeviceChoice | undefined, program: Program) => ({
+  parallel: chosen?.can.includes(PURPOSES[program].parallel) === true,
+  screen: chosen?.can.includes(PURPOSES[program].screen) === true,
 });
 
 /** The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`): it serves no
@@ -599,54 +615,56 @@ export type NoDeviceCause = 'login_cli_missing' | 'device_outdated' | null;
 
 /** Why no online device serves `purpose`, read with `GET /v1/me/devices`: null when a device can serve it (none of them
  *  is online now) or the user has no device at all; `login_cli_missing` when a device announced `LOGIN_CLI_MISSING`
- *  (install the login program there); else `device_outdated` (no device can serve it). */
+ *  (install the login program there); else `device_outdated` (no device can serve it). The feature speaks of the first
+ *  program's login alone. */
 export async function noDeviceCause(context: RequestsContext, purpose: Capability): Promise<NoDeviceCause> {
   const listed = await eligibleDevices(context);
   if (listed.length === 0 || listed.some((item) => item.can.includes(purpose))) return null;
-  return listed.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
+  const first = purpose !== PROGRAM_LOGIN && purpose !== PROGRAM_PARALLEL;
+  return first && listed.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
     ? 'login_cli_missing'
     : 'device_outdated';
 }
 
-/** The devices that may run a login (`subscriptionDevices`: never a device whose login program is missing; the agent
- *  tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then). The primary login of
- *  "Connect Claude subscription" and the login of a further subscription use it. */
-export async function loginDevices(context: TasksContext): Promise<{
+/** The devices that may run a login of `program` (`subscriptionDevices`: never a device whose login program is missing;
+ *  the agent tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then). The primary
+ *  login of the settings and the login of a further subscription use it. */
+export async function loginDevices(
+  context: TasksContext,
+  program: Program,
+): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
   readonly parallel: boolean;
   readonly screen: boolean;
   readonly cause: NoDeviceCause;
 }> {
-  const found = await subscriptionDevices(context);
-  return { ...found, cause: found.preselected === null ? await noDeviceCause(context, LOGIN) : null };
+  const found = await subscriptionDevices(context, program);
+  const cause = found.preselected === null ? await noDeviceCause(context, PURPOSES[program].login) : null;
+  return { ...found, cause };
 }
 
-/** The purpose of the second agent program's subscription login (`program.login`): a device whose runner announced
- *  `login.program` - it handles the kind and the program's login command is there - and `subscriptions.addresses`, as
- *  for every login: it stores the account's address with the record (`agent_hub.requests.purposes`). */
-export const PROGRAM_LOGIN = 'program_login' satisfies Capability;
-
-/** The devices that may run the second agent program's login (`PROGRAM_LOGIN`, never a device without its login
- *  program; the agent tool chooses alike) and, when none is preselected and the user has devices of which none can,
- *  `device_outdated` (none: no device at all, or the one that can is offline). */
-export async function programLoginDevices(context: TasksContext): Promise<{
-  readonly devices: readonly DeviceChoice[];
-  readonly preselected: string | null;
-  readonly cause: NoDeviceCause;
-}> {
-  const found = await connectDevices(context, PROGRAM_LOGIN);
-  const devices = found.devices.filter((item) => item.can.includes(PROGRAM_LOGIN));
-  const outdated = found.preselected === null && found.devices.length > 0 && devices.length === 0;
-  return { devices, preselected: found.preselected, cause: outdated ? 'device_outdated' : null };
+/** `startProgramLogin` of the user's primary subscription of the second program; automatic (with its own or the stored
+ *  mailbox) only on a device that takes the options (`no_device_available` for another one): a check for humans then
+ *  waits for the person, with the login's screen where the device can offer it. */
+export async function startPrimaryProgramLogin(
+  context: RequestsContext,
+  device: string,
+  mode: LoginMode,
+): Promise<PreparedRequest> {
+  if (mode === 'manual') return startProgramLogin(context, device);
+  const able = (await eligibleDevices(context)).find((item) => item.device_id === device)?.can ?? [];
+  if (!able.includes(PROGRAM_PARALLEL)) refuse('no_device_available');
+  const vnc = able.includes(PURPOSES.openai.screen);
+  return startProgramLogin(context, device, { mode, extended: true, ...(vnc && { vnc }) });
 }
 
 /** Whether an online eligible device runs logins side by side (KOR-73: the hub prefers one for that purpose), read
  * without assigning a device: the forms of the settings and of "My subscriptions" ask it when they open, which must not
  * place a device (`subscriptionDevices` may, at the start of a login). `null`: no device serves the user yet – the
  * start places one and finds out. */
-export async function parallelAvailable(context: RequestsContext): Promise<boolean | null> {
-  const found = await devicesFor(context, PARALLEL);
+export async function parallelAvailable(context: RequestsContext, program: Program): Promise<boolean | null> {
+  const found = await devicesFor(context, PURPOSES[program].parallel);
   return found.devices.length === 0 ? null : found.preferred !== null;
 }
 
@@ -660,6 +678,8 @@ export interface Account {
 }
 
 export interface LoginInput {
+  /** The program of the subscription. */
+  readonly program: Program;
   readonly subscriptionId: string;
   readonly mode: LoginMode;
   readonly name?: string;
@@ -674,6 +694,9 @@ export interface LoginInput {
   readonly ownMailbox?: boolean;
   /** The device can offer the login's screen (`SCREEN`): an automatic login on a parallel device then asks for it. */
   readonly screen?: boolean;
+  /** The owner's primary record of the second program, logged in without its ID (`subscriptionId` is then not sent), as
+   *  every device takes it; the device keeps what a person's one holds. */
+  readonly plain?: boolean;
 }
 
 const trimmed = (value: string | undefined): string | undefined => {
@@ -684,15 +707,15 @@ const trimmed = (value: string | undefined): string | undefined => {
 /** The devices that may log in a subscription of `org` (ADR-1892): those the hub names for an active admin's login of
  *  the organization's subscription (`GET /v1/me/devices?purpose=…&org=`, the devices that hold its key now) whose keys
  *  the organization's verified log confirms (`orgDeviceKeys`), its preferred one preselected; with `parallel` the
- *  purpose of a login with the subscription's own mailbox, and `PROGRAM_LOGIN` as `wanted` that of the second agent
- *  program's login. Without one, why: `login_cli_missing` (the first program's logins only) or
- *  `device_outdated` when a device of the key cannot serve it, else null (none of them is online, or none holds the key
- *  - an admin rotates it, `agent-platform subscriptions org-rotate`). */
+ *  purpose of a login of `program` with the subscription's own mailbox (`PURPOSES`). Without one, why:
+ *  `login_cli_missing` (the first program's logins only) or `device_outdated` when a device of the key cannot serve it,
+ *  else null (none of them is online, or none holds the key - an admin rotates it, `agent-platform subscriptions
+ *  org-rotate`). */
 export async function orgLoginDevices(
   context: RequestsContext,
   org: string,
   parallel: boolean,
-  wanted?: typeof PROGRAM_LOGIN,
+  program: Program,
 ): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
@@ -700,7 +723,7 @@ export async function orgLoginDevices(
   readonly screen: boolean;
   readonly cause: NoDeviceCause;
 }> {
-  const purpose = wanted ?? (parallel ? PARALLEL : LOGIN);
+  const purpose = PURPOSES[program][parallel ? 'parallel' : 'login'];
   const listed = await devicesFor(context, purpose, { org });
   const devices: DeviceChoice[] = [];
   for (const item of listed.devices) {
@@ -715,16 +738,17 @@ export async function orgLoginDevices(
   let cause: NoDeviceCause = null;
   if (preselected === null && listed.devices.length > 0 && !listed.devices.some((item) => item.can.includes(purpose)))
     cause =
-      wanted === undefined && listed.devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
+      program === 'claude' && listed.devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
         ? 'login_cli_missing'
         : 'device_outdated';
-  return { devices, preselected, ...abilities(chosen), cause };
+  return { devices, preselected, ...abilities(chosen, program), cause };
 }
 
-/** Seals and posts `claude.login` for a further subscription to `device` (module comment); with `org` the login of
- *  that organization's subscription by an active admin (ADR-1892: the request names the organization, its device holds
- *  the organization's key). No record is written here: a new `subscriptionId` is a new subscription, which the device
- *  stores with its label, its note, its own mailbox and its account's own address once the login is complete. */
+/** Seals and posts the login of a further subscription of either program to `device` (module comment); with `org` the
+ *  login of that organization's subscription by an active admin (ADR-1892: the request names the organization, its
+ *  device holds the organization's key). No record is written here: a new `subscriptionId` is a new subscription, which
+ *  the device stores with its label, its note, its own mailbox and its account's own address once the login is
+ *  complete. */
 export async function startSubscriptionLogin(
   context: RequestsContext,
   device: string,
@@ -738,6 +762,7 @@ export async function startSubscriptionLogin(
   const own = input.ownMailbox === true || input.mailbox !== undefined;
   if ((own || input.account !== undefined) && !parallel) refuse('no_device_available');
   const mode: LoginMode = own ? 'automatic' : input.mode;
+  if (input.program === 'openai') return startSecondLogin(context, device, { ...input, mode }, parallel, org);
   const body: Record<string, unknown> = { mode, subscription_id: input.subscriptionId };
   if (parallel) body.extended = true;
   // only an automatic login has a sandbox with a screen, and only `extended` waits for a person there
@@ -754,6 +779,43 @@ export async function startSubscriptionLogin(
   return prepared;
 }
 
+/** `startSubscriptionLogin` of the second program (module comment), its mode decided and its own mailbox checked there:
+ *  a login with nothing but a label and a note goes to every device in the form it takes, one with an option only to a
+ *  device that takes them. */
+async function startSecondLogin(
+  context: RequestsContext,
+  device: string,
+  input: LoginInput,
+  parallel: boolean,
+  org: string | undefined,
+): Promise<PreparedRequest> {
+  const { mode, mailbox } = input;
+  if (mode === 'automatic' && !parallel) refuse('no_device_available');
+  const record: Record<string, unknown> = {};
+  for (const field of ['name', 'note', 'email'] as const) {
+    const value = trimmed(input[field]);
+    if (value !== undefined && (field !== 'email' || mode === 'automatic')) record[field] = value;
+  }
+  if (mailbox !== undefined) record.mailbox = { ...mailbox };
+  if (mode === 'automatic' && input.account !== undefined) record.account = accountBody(input.account);
+  if (input.plain === true) {
+    const vnc = mode === 'automatic' && input.screen === true;
+    return startProgramLogin(context, device, {
+      ...(org !== undefined && { org }),
+      // the device takes the primary record's own mailbox and address, and a check for humans waits for the person
+      ...(mode === 'automatic' && { mode, extended: true as const }),
+      ...(vnc && { vnc }),
+    });
+  }
+  return startProgramLogin(context, device, {
+    ...(org !== undefined && { org }),
+    subscriptionId: input.subscriptionId,
+    ...(parallel && { mode, extended: true as const }),
+    ...(parallel && mode === 'automatic' && input.screen === true && { vnc: true as const }),
+    record,
+  });
+}
+
 function accountBody(account: Account): Record<string, unknown> {
   const body: Record<string, unknown> = { name: account.name.trim() };
   const birth = trimmed(account.birth_date);
@@ -764,7 +826,9 @@ function accountBody(account: Account): Record<string, unknown> {
 
 /** One entry of "add several subscriptions" (KOR-73). */
 export interface BatchEntry {
-  readonly name: string;
+  readonly program: Program;
+  /** Without one the subscription is titled by its address. */
+  readonly name?: string;
   readonly note?: string;
   /** Signed in through the user's own mailbox (`automatic`), else on the page the device opens (`manual`). */
   readonly automatic?: boolean;
@@ -816,15 +880,21 @@ export interface BatchOptions {
   readonly onStarted?: (started: BatchStarted) => void;
   /** Asked before each start: false starts no further login (the dialog was closed). */
   readonly active?: () => boolean;
-  /** The device can offer a login's screen (`LoginInput.screen`). */
-  readonly screen?: boolean;
+}
+
+/** The device that takes the logins of one provider in a batch; `screen`: it can offer a login's screen
+ *  (`LoginInput.screen`). */
+export interface BatchPlace {
+  readonly device: string;
+  readonly screen: boolean;
 }
 
 /** The login of a batch entry; a new attempt of its row sends the same one again, with the same ID. */
 export const batchLogin = (id: string, entry: BatchEntry): LoginInput => ({
+  program: entry.program,
   subscriptionId: id,
   mode: entry.automatic === true ? 'automatic' : 'manual',
-  name: entry.name,
+  ...(entry.name !== undefined && { name: entry.name }),
   ...(entry.note !== undefined && { note: entry.note }),
   ...(entry.email !== undefined && { email: entry.email }),
   ...(entry.account !== undefined && { account: entry.account }),
@@ -854,11 +924,12 @@ async function startOne(
   }
 }
 
-/** Starts one login per entry on a parallel device (module comment), one after another `START_SPACING_MS` apart; each
- *  entry has its own outcome, reported as it is known (`onStarted`); once `active` says false no further one starts. */
+/** Starts one login per entry on the parallel device of its provider (`places`; module comment), one after another
+ *  `START_SPACING_MS` apart; each entry has its own outcome, reported as it is known (`onStarted`); once `active` says
+ *  false no further one starts. */
 export async function addSubscriptions(
   context: RequestsContext,
-  device: string,
+  places: Readonly<Partial<Record<Program, BatchPlace>>>,
   entries: readonly BatchEntry[],
   options: BatchOptions = {},
 ): Promise<BatchStarted[]> {
@@ -867,11 +938,12 @@ export async function addSubscriptions(
   for (const [index, entry] of entries.entries()) {
     if (index > 0) await wait(START_SPACING_MS);
     if (options.active?.() === false) break;
+    const place = places[entry.program] ?? refuse('no_device_available');
     const input: LoginInput = {
       ...batchLogin(newSubscriptionId(), entry),
-      ...(options.screen === true && { screen: true }),
+      ...(place.screen && { screen: true }),
     };
-    const started = await startOne(context, device, input, wait);
+    const started = await startOne(context, place.device, input, wait);
     found.push(started);
     options.onStarted?.(started);
   }
@@ -907,7 +979,7 @@ export function mirrorOfUse(
 }
 
 /** The body fields that are no part of the login: its owner's name, note and use. */
-const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use'];
+const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use', 'mailbox'];
 
 /** The login of a body without its owner's words, to tell whether an edit left it alone. */
 const loginOf = (body: Readonly<Record<string, unknown>>): string =>
@@ -933,7 +1005,7 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
   const body: Record<string, unknown> = { ...opened.body, email };
   const login = loginOf(body);
   edit(body, provider, primary);
-  // an edit the provider's contract does not allow (a mailbox of the second one's login) is never sealed
+  // an edit the provider's contract does not allow is never sealed
   if (!isBodyOf(provider, body)) refuse('invalid_argument');
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   const before = isUse(opened.body.use) ? opened.body.use.orgs : [];
@@ -961,7 +1033,7 @@ async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   const put = { record, expected_version: version, ...addresses };
   try {
-    if (second) await writeSecond(context, put, same);
+    if (second) await writeSecond(context, kindOfProvider(provider), put, same);
     else
       await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
         body: { ...put, ...mirrorOfUse(body, org) },
@@ -988,31 +1060,43 @@ export async function changeSubscription(
 /** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one. */
 export type Edit = (body: Record<string, unknown>, provider: Program, primary: boolean) => void;
 
-/** The edit of a new name (both providers' records hold it alike); `invalid_argument` for one the contract refuses. */
-export function nameEdit(name: string): Edit {
-  if (!isLabel(name.trim(), 64)) refuse('invalid_argument');
-  return (body) => {
-    body.name = name.trim();
-  };
+/** What its owner calls a subscription and notes of it, '' for no note. */
+export interface Labels {
+  readonly name: string;
+  readonly note: string;
 }
 
-/** The edit of the note: sets it, or removes it for an empty text. */
-export function noteEdit(note: string): Edit {
-  const text = note.trim();
-  if (text !== '' && !isLabel(text, 500)) refuse('invalid_argument');
+/** The edit of the name and the note, or of the one of them that is given (both providers' records hold them alike); an
+ *  empty note removes it. `invalid_argument` for one the contract refuses. */
+export function labelEdit({ name, note }: Partial<Labels>): Edit {
+  const [label, text] = [name?.trim(), note?.trim()];
+  if (label !== undefined && !isLabel(label, 64)) refuse('invalid_argument');
+  if (text !== undefined && text !== '' && !isLabel(text, 500)) refuse('invalid_argument');
   return (body) => {
+    if (label !== undefined) body.name = label;
+    if (text === undefined) return;
     delete body.note;
     if (text !== '') body.note = text;
   };
 }
 
-export function renameSubscription(context: RequestsContext, id: string, name: string, org?: string): Promise<void> {
-  return changeSubscription(context, id, nameEdit(name), org);
+/** The edit of the own mailbox: sets it, or removes it (`null`). */
+export function mailboxEdit(mailbox: Mailbox | null): Edit {
+  if (mailbox !== null && !isMailbox(mailbox)) refuse('invalid_argument');
+  return (body) => {
+    delete body.mailbox;
+    if (mailbox !== null) body.mailbox = { ...mailbox };
+  };
 }
 
-/** Sets the note, or removes it for an empty text. */
-export function noteSubscription(context: RequestsContext, id: string, note: string, org?: string): Promise<void> {
-  return changeSubscription(context, id, noteEdit(note), org);
+/** Writes the name, the note or both at once. */
+export function labelSubscription(
+  context: RequestsContext,
+  id: string,
+  labels: Partial<Labels>,
+  org?: string,
+): Promise<void> {
+  return changeSubscription(context, id, labelEdit(labels), org);
 }
 
 /** The body of a logged-out login: nothing is left that a device could renew (ADR-092). Of the second provider's only
@@ -1048,18 +1132,7 @@ export function setSubscriptionMailbox(
   mailbox: Mailbox | null,
   org?: string,
 ): Promise<void> {
-  if (mailbox !== null && !isMailbox(mailbox)) refuse('invalid_argument');
-  return changeSubscription(
-    context,
-    id,
-    (body, provider) => {
-      // the second provider's automatic login from a mailbox comes with #3379
-      if (provider === 'openai') refuse('invalid_argument');
-      delete body.mailbox;
-      if (mailbox !== null) body.mailbox = { ...mailbox };
-    },
-    org,
-  );
+  return changeSubscription(context, id, mailboxEdit(mailbox), org);
 }
 
 /** The use was changed elsewhere so that the person's choice does not hold any more; `use` is the current one. */

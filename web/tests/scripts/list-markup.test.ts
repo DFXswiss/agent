@@ -50,14 +50,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'what holds one release pull request: a line per kind of the hub (closed), and in it its counts or the items of the ' +
       'gate (a handful)',
   },
-  'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
     reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',
   },
   'src/ui/subscriptions/fields.tsx': {
-    count: 1,
-    reason: 'the three consents of a new account (closed list)',
+    count: 2,
+    reason: 'the two agent programs and the three consents of a new account (closed lists)',
   },
   'src/ui/settings/SettingsScreen.tsx': {
     count: 2,
@@ -652,6 +651,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
   },
+  // the acts of a person on GitHub (ADR-3726)
+  'src/ui/personacts/ActDialog.tsx': { count: 1, reason: 'the three merge methods of GitHub' },
+  'src/ui/personacts/PersonActs.tsx': {
+    count: 5,
+    reason:
+      'the workflows the hub knows of one repository, as suggestions of one text field; the acts GitHub would take and ' +
+      'those it would refuse (five acts in all); the newest acts (at most ten, a WindowedList); and the organisations ' +
+      'of the user (a handful)',
+  },
+  'src/ui/personacts/words.tsx': {
+    count: 1,
+    reason: 'what one act passes over: a list with its own scroll, whole before the person confirms it (at most 80)',
+  },
   'src/ui/records/PullNotes.tsx': {
     count: 2,
     reason:
@@ -812,6 +824,7 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   'src/ui/analysis/AnalysisButton.tsx': { count: 1, reason: 'the four periods of the process analysis' },
   'src/ui/browser/BrowserTab.tsx': { count: 1, reason: 'the three bandwidths' },
   'src/ui/composer/HandlingChoice.tsx': { count: 1, reason: 'the three ways a task is handled' },
+  'src/ui/personacts/ActDialog.tsx': { count: 1, reason: 'the three merge methods of GitHub' },
   'src/ui/pulls/AutoMerge.tsx': { count: 1, reason: 'the three settings of auto-merge' },
   'src/ui/screens/audit/AuditView.tsx': { count: 1, reason: 'the four periods, "all" included' },
   'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': {

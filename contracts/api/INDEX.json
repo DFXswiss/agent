@@ -3913,7 +3913,7 @@
       "method": "GET",
       "path": "/v1/workgroups/{wg}/hub-leads",
       "name": "workgroup-hub-leads",
-      "section": "4.15",
+      "section": "4.5",
       "auth": "browser",
       "rights": [
         "wg:read"
@@ -3932,7 +3932,7 @@
       "method": "PUT",
       "path": "/v1/workgroups/{wg}/hub-leads",
       "name": "workgroup-hub-leads-put",
-      "section": "4.15",
+      "section": "4.5",
       "auth": "browser",
       "rights": [
         "org:admin"
@@ -11482,6 +11482,80 @@
       "read_resource": "org.workflow_runs",
       "streaming": false,
       "owner": "WORKFLOW-RUNS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/person-acts",
+      "name": "org-person-acts",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-person-acts.request.json",
+      "response": "api/org-person-acts.response.json",
+      "read_resource": "org.person_acts",
+      "streaming": false,
+      "owner": "ADR-3726"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/person-acts",
+      "name": "org-person-acts-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-person-acts-post.request.json",
+      "response": "api/org-person-acts-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-3726"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/me/github-account",
+      "name": "me-github-account-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-github-account-put.request.json",
+      "response": "api/me-github-account-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-3726"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/person-act",
+      "name": "device-request-person-act",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_addressed"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-request-person-act.request.json",
+      "response": "api/device-request-person-act.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-3726"
     }
   ]
 }

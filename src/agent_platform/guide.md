@@ -1371,7 +1371,7 @@ Only an admin of the organization sets it; the hub refuses everyone else and an 
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
 An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
 The commands below then serve what the hub does not merge by itself, and show what it does.
-A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
+A person with a merge grant asks it to merge exactly one head of one pull request; no agent merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
 Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's grant (ADR-1905).
@@ -1541,6 +1541,8 @@ workgroup's switch is off or names no merge account (`wg auto-merge`, a company 
 its admins).
 It never merges into `staging` or `main` by itself: an agent merges a release into `staging` with
 `merge request --release`, and only a person merges one into `main`.
+What the hub refuses you, your user may still merge on the pull request's page through their own GitHub account, as
+GitHub lets them (ADR-3726); no command of this tool does that, so name the page to them and go on.
 It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
@@ -1883,14 +1885,14 @@ agent-platform claude sync                                       # store the loc
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login --email me@example.com               # Claude login through a device; then
-printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
+printf '%s' "<code>" | agent-platform subscriptions login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
 agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
-agent-platform program login --request <request_id> --wait 120  # until done; a login of an account the organization
-                                             # has already is taken back (`same_account_login`)
+agent-platform subscriptions login --request <request_id> --wait 120  # follows a login of either until it is done; one of
+                                             # an account the organization has already is taken back (`same_account_login`)
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
@@ -2089,13 +2091,13 @@ revoked or expired: run that command.
 `mailbox list` shows `sign_in` (`password` or `provider`), never a token or
 secret; `mailbox check` is for password mailboxes (`invalid_argument` `provider_sign_in`); the web shows such a
 mailbox, releases and deletes it, but has no sign-in form.
-Such a mailbox serves `mail.find`, not the automatic Claude
-login.
+Such a mailbox serves `mail.find`, not the automatic login of a
+subscription.
 
 Mailboxes (ADR-099, rule E-31): your user keeps any number of mailboxes, each sealed under your user's credential key;
 the hub never sees host, user, password, address, name or purpose.
 The first one is the primary one, the mailbox of
-the automatic Claude login (`credentials set-mailbox` writes it too).
+the automatic login of a subscription of either provider (`credentials set-mailbox` writes it too).
 `mailbox add` reads the password from stdin
 only, never from the command line; `--name` (`[a-z0-9][a-z0-9._-]`, at most 64 characters) is unique among your
 user's mailboxes, `--purpose` says what it is for, `--wg` releases it at once (repeatable, workgroup IDs).
@@ -2601,6 +2603,7 @@ agent-platform subscriptions limits --id <subscription_id>       # every limit t
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use); `note`: older hours may still be missing
 agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
+agent-platform subscriptions add --program --name "Team"          # a ChatGPT subscription: every option of `add`, `login`, `mailbox` and `add-many` is the same
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
 agent-platform subscriptions add --name "Ada" --automatic --email ada@example.com --org <org_id>   # used by that org once its login is done (`then` when it still runs)
 printf '%s' "$PASSWORD" | agent-platform subscriptions add --name "Ada" --mailbox-host imap.example.com --mailbox-user ada@example.com --mailbox-email ada@example.com --mailbox-password-stdin   # its own mailbox
@@ -2754,8 +2757,15 @@ It also names the hub time the answer was built for (`built_at`) and whether it 
 Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
 `subscriptions add` answers the authorization link in `next`: your
-user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
+user opens it, approves and gives you the code, which you send with `subscriptions login --request <request_id> --code`
 (stdin); with `--automatic` the device signs in through your user's mailbox credential.
+Both providers take the same commands and options; `--program` adds a ChatGPT subscription (`"program": true` in an
+entry of `add-many`).
+Its page works the other way round: `next` names the address **and** the code your user enters there, nothing comes
+back to you, and `subscriptions login --request <request_id> --wait 120` follows it until it is done.
+`device_code_off` as the `reason` of such a step means that the account does not allow a login with a code yet: its
+holder switches it on in the security settings of ChatGPT, for a workspace its admin does, then the login is started
+again.
 A new subscription is only
 measured until your user switches it on with `subscriptions use` (organizations by ID; `--pool` for the shared
 pool of DFX); nobody else's session uses it otherwise.
@@ -2794,7 +2804,7 @@ The counts in `summary` are per category of the page and hold more than one list
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
 `use` takes any further one the same way and refuses only your user's primary ones (`primary`).
-`mailbox` takes a Claude subscription only (`first_program_only`).
+`mailbox` takes a subscription of either provider by its `--id`, except your user's primary Claude one (`primary`).
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
@@ -2811,7 +2821,7 @@ that reading), unless the measuring device stored a need of its own or the provi
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
 For the primary one only a missing address gives a login command as `next`: log it in with
-`claude login --email <address>`.
+`claude login --email <address>`, the one of ChatGPT with `program login`.
 A primary one marked `duplicate` gets as `next` the command that removes it.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
@@ -2850,9 +2860,9 @@ Every refusal after the job's start names its `transfer_id` (a lost answer to th
 it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
 login to another organization - then a new transfer releases it.
-`not_compared` in the answer of a `transfer` to the organization or of a `program login` of it names its subscriptions of
-the compared program that were not compared (`id`, `provider`, and why in `unverifiable`): their records do not open
-here, or for a `transfer` one of the two logins names no address (`no_address`).
+`not_compared` in the answer of a `transfer` to the organization or of a login of it names its subscriptions of the
+compared program that were not compared (`id`, `provider`, and why in `unverifiable`): their records do not open here,
+or one of the two logins names no address (`no_address`).
 One that is logged out holds no account to compare: it is not named, and it may lie beside a login of its address.
 Whether one of them is of the same account is unknown, so tell your user; the subscription moved or stayed logged in.
 `address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its

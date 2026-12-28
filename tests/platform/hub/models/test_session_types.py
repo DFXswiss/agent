@@ -31,6 +31,7 @@ from agent_hub.sessions import model_kinds, model_retry, recovery, retry
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
+    CATALOG,
     DEEPSEEK,
     LATER,
     T0,
@@ -67,6 +68,8 @@ from tests.platform.hub.usage.support import window
 
 CLAUDE_LOGIN = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
 BOTH = pytest.mark.parametrize("named", [CLAUDE_LOGIN, CODEX_LOGIN], ids=["first", "second"])
+CLAUDE_MODEL = CATALOG["access"]["subscription"]["allowed"][0]
+"""A model of the first program that a subscription runs."""
 
 
 def _window(keys: Keys, **extra: Any) -> Any:
@@ -278,8 +281,13 @@ def test_a_hosted_orchestrator_takes_a_default_of_either_program_and_the_program
     model = ASTRA if second else None
     assert _put(keys, {**named, "model_id": model} if second else named).status_code == 200
     assert _hosted(keys) == (combinations.find(*named.values()), model)
+    # a model of the other program decides the program also against such a default, in both directions
+    # (`pinning.of_model`, ADR-1027 amendment of 2026-12-28)
+    crossed, other = (CLAUDE_MODEL, CLAUDE_LOGIN) if second else (ASTRA, CODEX_LOGIN)
+    assert _hosted(keys, model=crossed) == (combinations.find(*other.values()), crossed)
+    # a model no subscription runs is still refused
     with pytest.raises(HubError) as error:
-        _hosted(keys, model=DEEPSEEK if second else ASTRA)
+        _hosted(keys, model=DEEPSEEK)
     assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/model_id"]})
 
 
@@ -378,6 +386,25 @@ def test_a_freer_subscription_that_cannot_serve_now_yields_to_the_other_program(
     else:
         for device in (keys.device, keys.issuer) if why == "runner_refused" else (keys.device,):
             _limit(keys, freer, why, session, until=LATER, device_id=device.id)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
+def test_a_subscription_counts_only_while_its_use_names_the_organization(keys: Keys, second: bool) -> None:
+    """The one rule that releases a subscription of either program to the walk (`shared.released_in`): the freer one
+    whose use names another organization or nobody brings its program no more, nor does a further login of the second
+    program."""
+    freer, org = _subscription(keys, second, 0), _desk(keys).org
+    _subscription(keys, not second, 60)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
+    use = "UPDATE hub.subscription_use SET orgs = %s WHERE credential_id = %s"
+    for primary in (True, False) if second else (False,):
+        keys.execute("UPDATE hub.credential SET is_primary = %s WHERE id = %s", primary, freer)
+        assert _hosted(keys) == CHOSEN[second]
+        keys.execute(use, json.dumps([new_id()]), freer)
+        assert _hosted(keys) == CHOSEN[not second]
+        keys.execute(use, json.dumps([org]), freer)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", freer)
     assert _hosted(keys) == CHOSEN[not second]
 
 

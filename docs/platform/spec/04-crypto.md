@@ -510,9 +510,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
 `cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`, `orchestrator_mission`,
 `orchestrator_repositories`, `orchestrator_instructions`, `orchestrator_state`}; `openai_api_key {key}` and
-`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?, use? {pool, orgs}}` are the second agent program's API key and subscription login, handled
+`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?, use? {pool, orgs}, mailbox?}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
 the same readers, every device the owner's `CK` reaches).
+`mailbox` is the subscription's own mailbox in the form of `credentials/mailbox.json` (ADR-100 §1, ADR-1882 as amended on 2026-12-27).
 A person holds one primary `openai_subscription` record and further ones under the own `CK`, as of `claude_subscription` (ADR-1882 as amended on 2026-12-27).
 An organization holds at most one primary `openai_subscription` record and further ones, its subscriptions of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices every one that holds that key (ADR-1882 as amended on 2026-12-23 and 2026-12-24).
 Its `relogin` `logged_out` is the form of a record an admin logged out: no token, the name and the note kept.
@@ -732,6 +733,7 @@ Requests from a user to one device (GitHub connect, Claude login, credential and
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
+A person's own act on GitHub, `github.person_act` of ADR-3726, is such a request as well: it goes to a central executor only, and the person's own identity signs it, never an agent.
 Responses use the same format, encrypted to the user
 identity X25519 key and signed by the device, with the exact header key set
 `{"v","id","user","device","kind","in_reply_to","seq","final","ts","enc_alg"}` (`seq` starting at 1, `final`
@@ -2450,6 +2452,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: audit of reads ([§8 point 6](../KONZEPT.md#k-8-b6)), check H4
 - Data: Device request kind `github.pull_status` (KOR-48, ADR-084 §2): which user asked which device for a fresh read of pull-request states, when; the body (organization, workgroup, task, repositories, numbers) and the answer are HPKE end to end; the hub takes no new request of this kind since ADR-1316 (the hub keeps the state of pull requests itself), the rows created before stay
   - Purpose: routing of device requests
+- Data: Device request kind `github.person_act` (ADR-3726): who asked for which act, the repository, pull request, base and head, run or workflow and branch, the conditions the person passed over, the GitHub account and the role GitHub gives it, when, and the outcome; the request's body and the answer are HPKE end to end, and the account's token never reaches the hub
+  - Purpose: judging the act and its conditions, the one permission to write, audit `pr.person_act`
 - Data: The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`:
   `bot_id` (the bot's numeric ID, the token's public prefix), `state` (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`), `state_at` (when the state was last set), the counters `refused` and `blocked`, `device_id` (the reporting device), `removed_at` (when the record was deleted or replaced by another bot:
   the row stays, unclaimed, E-66) and `claimed` (the reporting device's `getMe` named the bot with the owner's token: the claim that keeps the bot from other users; the device of an ended newest main session takes no new claim, a held claim stays; a stored mismatch keeps the counters and the `device_id` of the device that counted them;

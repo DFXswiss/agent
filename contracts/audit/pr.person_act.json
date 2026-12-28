@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.person_act.json",
+  "title": "audit detail pr.person_act",
+  "description": "detail of audit rows with action pr.person_act: one act of a person on GitHub through their own account, or the rollout of a release merged on GitHub (ADR-3726): event ordered or ended, act, pull and head of a pull request act, count the number of the platform's conditions the person passed over and passed_over their names as a JSON array in printable ASCII, role and role_read_at the right GitHub gave the account and when the hub read it, outcome what came of it (null before), part and parts the position of this row among the rows of one order, since more names than fit into 256 characters go on in the next row (hub.person_act keeps every name in full). The person is the actor, the act target_id (target_kind person_act). Metadata only (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {
+    "event": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "ended"
+      ]
+    },
+    "act": {
+      "type": "string",
+      "enum": [
+        "merge",
+        "ready",
+        "approve",
+        "close",
+        "reopen",
+        "rerun",
+        "dispatch",
+        "rollout"
+      ]
+    },
+    "pull": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "head": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 80
+    },
+    "passed_over": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 256
+    },
+    "part": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 80
+    },
+    "parts": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 80
+    },
+    "role": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "none",
+            "read",
+            "triage",
+            "write",
+            "maintain",
+            "admin"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "role_read_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "done",
+            "act_not_connected",
+            "act_no_access",
+            "act_refused",
+            "act_stale",
+            "act_invalid",
+            "act_unclear"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "event",
+    "act",
+    "pull",
+    "head",
+    "count",
+    "passed_over",
+    "part",
+    "parts",
+    "role",
+    "role_read_at",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

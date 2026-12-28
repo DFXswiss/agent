@@ -63,6 +63,7 @@ from agent_hub.automerge import release_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.merging.policy import APPROVALS_MISSING
+from agent_hub.personacts.outcomes import REFUSALS
 from agent_hub.release import facts, gate
 from agent_hub.release.text import REPO, parse
 from agent_hub.requests import store
@@ -98,8 +99,9 @@ UNASSESSED = frozenset({"assessment_failed", "checks_not_green"})
 that no longer holds (`release.exception`) or GitHub's own word on the merge (`release.merge_word`), each named among
 the blockers of the request. Each can turn on the same head, so the same text can be approved again; where it needs
 another head, the text is void."""
-RENEWABLE = FAILURES | UNASSESSED | {UNANSWERED, APPROVALS_MISSING}
-"""The reasons of a refused merge request after which the same release text may be approved again (module docstring)."""
+RENEWABLE = FAILURES | UNASSESSED | REFUSALS | {UNANSWERED, APPROVALS_MISSING}
+"""The reasons of a refused merge request after which the same release text may be approved again (module
+docstring); `REFUSALS`: the merge of the person's own account did not happen (ADR-3726)."""
 RENEWS = "SELECT 1 FROM hub.merge_request WHERE id = %s AND state = 'refused' AND reason = ANY(%s)"
 OF_MERGE = (
     "SELECT v.release_id IS NOT NULL, v.outcome, v.outcome_at, coalesce((f.facts ->> 'approvals')::integer > 0, false),"

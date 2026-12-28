@@ -461,6 +461,7 @@ The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: the key that acts as the signer of the request holds it, so an agent with its own identity holds the screens it asked for itself for its user (ADR-106 section 3b).
 Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`).
 `POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other exception of this list.
+A person's own act on GitHub ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) is the browser's alone as well: `POST /v1/orgs/{org}/person-acts` and `PUT /v1/me/github-account` are refused to every agent, and so is the device request `github.person_act`.
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing
@@ -470,7 +471,7 @@ A `confirmed` agent may only claim.
 Included,
 among everything else: tasks and prompts, closing tasks, session control, the live stream, whiteboards and
 notifications, every membership-log entry type (also `role`, `remove`, `rotate`, admin invitations), `CK` rotation,
-credentials of every kind, every device request, platform invitations (for inviters), monitoring, audit, usage,
+credentials of every kind, every other device request, platform invitations (for inviters), monitoring, audit, usage,
 passkey removal, identity bundles, the recovery code, listing and revoking agents (also itself), session end.
 
 The orchestrator acts only through these controlled interfaces (the agent tool and the API, signed with its own key,
@@ -688,11 +689,15 @@ commands and options as `agent-platform <group> --help` lists them):
   ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions";
   both order their figures and fetch them, SUB-HOURS-ORDER, end as `hub_refused` with `hours_waiting` when the hub has not made them within a minute, and have a `note` while tokens of older hours may be missing, SUB-HOURS-PREPARED),
   `subscriptions limits --id ID [--cursor C]` (SUB-LIMITS: the history of the limits of an own subscription as the hub names them, newest first, 50 a page, `next` the command of the next page)
-  - Effect: further Claude subscriptions logged in on a platform device (ADR-090, ADR-092).
+  - Effect: further subscriptions of both providers logged in on a platform device (ADR-090, ADR-092, ADR-1882).
     `subscriptions list` lists the subscriptions of both agent programs: every entry of `subscriptions` and of `shared[].subscriptions` names its `provider` (`claude` or `openai`, `null` for a shared one of an older hub), and `providers` beside each of these lists counts exactly its entries per provider;
     `summary_counts` says what the counts of `summary` are, which hold a category of the page and not one of the lists; `subscriptions org` names both fields too (ADR-1882 as amended on 2026-12-27).
+    Every command and option below takes a subscription of either program (ADR-1882 as amended on 2026-12-27): `add --program` and `"program": true` in an entry of `add-many` add one of the second program;
+    `subscriptions login --request <id> [--wait]` follows the login of either program, and `--code` sends the first program's code from stdin (`invalid_argument` `login_code` for the second one's, whose person enters the shown code at the provider);
+    the options of a second-program login need a device of the purpose `program_parallel`, with `--vnc` `program_screen` (`no_device` otherwise);
+    an automatic login of the second program is sent with `extended`, also `program login --mode automatic`, so a check for humans waits for the person (`verify` with `next`);
     No subscription is stored without its account's address (ADR-1892 §6e): every write that creates, uploads, moves or newly releases a record brings it sealed for the owner (`address`) and for the organizations whose members see the record (`addresses`).
-    No record exists before its login completed: `add` and `add-many` send `claude.login` with everything the record is to hold (`name`, `note`, `mailbox`), and the device stores it with the address the login itself names; a login that fails leaves nothing behind.
+    No record exists before its login completed: `add` and `add-many` send `claude.login` or `program.login` with everything the record is to hold (`name`, `note`, `mailbox`), and the device stores it with the address the login itself names; a login that fails leaves nothing behind.
     The use of `--org` (`orgs`) is set once the login is done (`use` in the result); while it still runs, or when that write failed (`use_failed` with its error), `then` names the command that sets it (`subscriptions use --id … --org …`).
     `use` of a record from before whose account nobody names is `invalid_argument` `address_unknown` (a login stores it), and a transfer's item of such a record fails with `address_unknown`.
     A required organization whose current member key the caller does not hold is `hub_refused` `address_key_missing` with its `org_id`, and the hub's refusal of a write without an address is `hub_refused` `address_required`; each has its own next step.
@@ -700,7 +705,7 @@ commands and options as `agent-platform <group> --help` lists them):
     KOR-73 (ADR-100), only with a device that announced `subscriptions.parallel`: a subscription with its own mailbox or a registration, and every entry of `add-many`, is logged in with the plaintext `slot` = its ID, so several logins run side by side; a failure of the login's send after which it may exist all the same (its answer lost or not verified, or a repeat refused for the rate;
     `hub.may_have_taken_effect`) names the login's `request_id` and `resume` `subscriptions check --request` (`not_found` when it was not sent);
     after the login was sent, a failure while the login still runs (also a failed `vnc.open` of `--vnc`) names `subscription_id`, the login's `request_id` and `resume` `subscriptions check --request`, a failed login of an existing record (`login --id`) `subscription_id` and `resume` `subscriptions login --id`, and a failed login of a new one nothing, as nothing is left behind;
-    so a caller goes on instead of adding a second subscription (§8.3); every root says `extended: true`; `add-many` checks every entry, starts all logins, then follows them (one result per subscription, each with its `provider`, always `claude`);
+    so a caller goes on instead of adding a second subscription (§8.3); every root says `extended: true`; `add-many` checks every entry, starts all logins, then follows them (one result per subscription, each with its `provider`, `claude` or `openai`);
     `check` writes the newest picture of a check for humans (`verify`) and sends a **person's** click (only when the tool signs as the user, else `invalid_argument` `human_only`) or `relay`;
     `mailbox --check` sends `mailbox.check {subscription_id}`.
     `mailbox --from-kas` (only the user's own identity, else `invalid_argument` `owner_only`, and never in a session;
@@ -758,7 +763,7 @@ commands and options as `agent-platform <group> --help` lists them):
     A record from before whose account nobody names is in no list of the hub once its device reported it (ADR-1892 §6e), and no answer names a need of it; until then it has its ID as `title`, the status `login_needed` and as `next` the command that logs it in, which stores the address.
     `address_fallback` stands beside the address of a login of the second program whose token cannot be decoded, so that the address is the one its record keeps; it names the reason (`token_unreadable`), never a part of the token, and a logged-out login, which has no token, carries none.
     Every subscription row of `summary`, of its `not_recovering` and `owner_requests` and of the `held` of `history --preview` carries the same `title` and `address_fallback`, beside `name`, the same text as `title` for earlier readers; a line that names such a login puts `[address_fallback: token_unreadable]` behind its name, also in `summary` of `list`.
-    Every one of these commands reads the one list of both providers (`list=one`, PR-3381, `agent_platform/sublist.py`): each entry has the same fields, names its `provider`, and is taken by its `--id` whatever that is; `use` takes a further one of either provider, and `mailbox` the first provider's only (`first_program_only`) until #3379 builds it for the second one.
+    Every one of these commands reads the one list of both providers (`list=one`, PR-3381, `agent_platform/sublist.py`): each entry has the same fields, names its `provider`, and is taken by its `--id` whatever that is; `use` takes a further one of either provider, and `mailbox` a subscription of either provider, except the user's primary one of the first provider (`primary`).
     A hub from before that form refuses the parameter, and the tool asks once more without it; a field that hub does not send is null or left out as before.
     What the user's own login of the second provider needs is then read from the summary, where such a hub names it; when that fails, its status is `unchecked` with the `code`, never `logged_in`, and `list` comes back with `summary` null and the reason in `summary_code`.
     Only `list`, which shows that status, waits for that summary; a command that takes names, addresses or mailboxes from the list does not.
@@ -770,14 +775,15 @@ commands and options as `agent-platform <group> --help` lists them):
     `address_fallback` (above) also stands in an entry of `written` or `skipped` of `addresses`, in the answer of `logout`, and beside `same_account_as`, `same_account` and `same_account_login` when the kept address of either login decided the comparison;
     when such an address decided that no login of the organization is of the same account, it stands in the dry run's entry and the answer or a failure of the job of `transfer --program`, and in the result of a login of the organization;
     `unchecked`, only while there are any, names the IDs of the subscriptions whose signature the hub has not checked yet, so it does not say whether they wait for a login; the hub makes the checks right after the answer (ADR-1882, "Built: a limit per program" point 7);
-    `same_account_as` names an earlier entry that is a login of the same account: the same address in the same account of the provider, so both share one quota (ADR-1882, amendment of 2026-12-25);
-    `subscriptions add --for-org <org_id>` (its admins) adds a subscription the organization owns, of the first program or with `--program` of the second (`--name` and `--note` optional there; the login continues with `program login --request <id>`);
-    `subscriptions login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for it what they do for a first-program one, the primary one included; `mailbox` refuses it (`first_program_only`);
+    `same_account_as` names an earlier entry that is a login of the same account: the same address in the same account of the provider, so both share one quota (ADR-1882, amendments of 2026-12-25 and, for both providers, of 2026-12-28);
+    `subscriptions add --for-org <org_id>` (its admins) adds a subscription the organization owns, of the first program or with `--program` of the second (`--name` and `--note` optional there; the login continues with `subscriptions login --request <id>`);
+    `subscriptions login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for it what they do for a first-program one, the primary one included, `mailbox` too;
     `use`, `rename`, `note`, `logout` and `remove` take the caller's own subscription of either program by its ID (ADR-1882 as amended on 2026-12-27), and `use --measure` seals the empty use, which serves nobody, also on an organization's subscription;
     a login that names its subscription needs a device that keeps the records by their ID, else it is `hub_refused` with `program_device_outdated`; the first one without a name and the primary one without a name or note are plain logins, which every device takes;
-    a login whose account another subscription of the organization, written before it, already has is taken back by `program login --request` or `--wait` and is `invalid_argument` with `same_account_login`, the other subscription's ID and `revoke_at`: a subscription the login made is removed, an existing one is logged out;
-    a login names in `not_compared` each of the organization's second-program subscriptions whose record does not open here (`id`, `provider` and its code in `unverifiable`), so whose account was not compared;
-    every `transfer` to the organization does so for the subscriptions of the moved one's provider, the dry run in its entry, and also names there with `no_address` those not compared because one of the two logins names no address: that is no match and stops no move;
+    a login whose account another subscription of the organization, written before it, already has is taken back by the command that follows it to its end (`subscriptions login`, `claude login` or `program login`, with `--request` or `--wait`), whatever the program;
+    it is `invalid_argument` with `same_account_login`, the other subscription's ID and `revoke_at`: a subscription the login made is removed, an existing one is logged out;
+    a login names in `not_compared` each of the organization's subscriptions of its provider whose account was not compared (`id`, `provider` and why in `unverifiable`): its record does not open here (the code), or one of the two logins names no address (`no_address`), which is no match and takes no login back;
+    every `transfer` to the organization does so for the subscriptions of the moved one's provider, the dry run in its entry, and `no_address` stops no move;
     a subscription that holds no login, the moved one or one of the organization, is compared with none and not named there;
     `remove` answers `revoke_at` of the removed subscription's program, by the kind the hub names, and none when no kind is known;
     a full program is `first_program_full` or `second_program_full`, a further subscription where the switch `org_program_subscriptions` is off `program_further_off` for a login and `program_exists` for a move, each with its next step;
@@ -905,8 +911,9 @@ commands and options as `agent-platform <group> --help` lists them):
     `hub_refused` `device_not_assigned` for one that does not verify),
     `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
     the second program's family `openai` is no part of it since the owner decision of 2026-12-14 (its key and subscription login are records under `CK`: `credentials set-api-key --family openai`, `credentials set-subscription --family openai`), only a row of it stored before is listed and removable (`remove` takes every kind);
-    `program login [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
+    `program login [--mode manual|automatic] [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
     whose `authorize` address is opened in the browser with the code to confirm there, and the device stores the record under `CK` itself;
+    it is the login of the person's own primary record, and `--request` an alias of `subscriptions login --request`;
     `program login --org <org_id>` (admins of the organization, ADR-1882 as amended on 2026-12-21 and 2026-12-23) is the organization's subscription of the program: the request names the organization and goes to a device that holds the organization's credential key, as `claude login` of the organization, which stores the record under that key for every session of the organization;
     its renewal and the reading of its quota are the elected key holder's, as for the organization's first-program subscriptions;
     only on a hub with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` `multi_agent_off` before anything is sent;
@@ -947,8 +954,9 @@ commands and options as `agent-platform <group> --help` lists them):
     `hub_refused` `device_not_assigned` for one that does not verify),
     `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
     the second program's family `openai` is no part of it since the owner decision of 2026-12-14 (its key and subscription login are records under `CK`: `credentials set-api-key --family openai`, `credentials set-subscription --family openai`), only a row of it stored before is listed and removable (`remove` takes every kind);
-    `program login [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
+    `program login [--mode manual|automatic] [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
     whose `authorize` address is opened in the browser with the code to confirm there, and the device stores the record under `CK` itself;
+    it is the login of the person's own primary record, and `--request` an alias of `subscriptions login --request`;
     `program login --org <org_id>` (admins of the organization, ADR-1882 as amended on 2026-12-21 and 2026-12-23) is the organization's subscription of the program: the request names the organization and goes to a device that holds the organization's credential key, as `claude login` of the organization, which stores the record under that key for every session of the organization;
     its renewal and the reading of its quota are the elected key holder's, as for the organization's first-program subscriptions;
     only on a hub with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` `multi_agent_off` before anything is sent;

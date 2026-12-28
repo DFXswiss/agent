@@ -66,7 +66,7 @@ from agent_hub.http import timing
 from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, ROUTE_AUTH_KEY, SIGNED_KEY, HubContext
 from agent_hub.http.forwarded import client_address
 from agent_hub.http.headers import json_response_messages
-from agent_hub.http.readlog import query_key, read_row
+from agent_hub.http.readlog import DEFERRED_KEY, Deferred, query_key, read_row
 from agent_hub.http.routing import (
     API_PREFIX,
     MATCH_KEY,
@@ -543,6 +543,10 @@ class HubPipeline:
                 status = await self._failed(
                     context, scope, send, exc, status=status if started else None, match=match, noted=noted
                 )
+        finally:
+            deferred = scope.get(DEFERRED_KEY)
+            if isinstance(deferred, Deferred):
+                deferred.settle()  # a read the route deferred that was not recorded so (`_admit_read`)
         return status
 
     async def _failed(
@@ -571,10 +575,14 @@ class HubPipeline:
         return error.status
 
     async def _admit_read(self, context: HubContext, scope: Scope, spec: RouteSpec, status: int) -> None:
-        """Record the read before its answer leaves the hub (`ReadNotRecorded` when that fails)."""
+        """Record the read before its answer leaves the hub (`ReadNotRecorded` when that fails). A read its route
+        deferred (`readlog.Deferred`) with an answer of one of its statuses commits its row without waiting for the
+        disk and hands what only that row is (`readlog.Stored`) to the route's `Deferred`."""
         principal = scope.get(PRINCIPAL_KEY)
         if spec.read_resource is None or not isinstance(principal, Principal) or principal.kind == "anonymous":
             return
+        deferred = scope.get(DEFERRED_KEY)
+        lazy = isinstance(deferred, Deferred) and status in deferred.statuses
         try:
             row = read_row(
                 principal,
@@ -585,10 +593,17 @@ class HubPipeline:
                 at=context.clock(),
             )
             query = query_key(scope.get("query_string", b""), spec.read_cursor)
-            if not context.read_log.repeated(row, query):
-                await asyncio.to_thread(context.read_log.admit, row, query)
+            if not lazy:
+                if not context.read_log.repeated(row, query):
+                    await asyncio.to_thread(context.read_log.admit, row, query)
+                return
+            recorded = context.read_log.repeated(row, query, lazy=True)
+            if recorded is None:
+                recorded = await asyncio.to_thread(context.read_log.admit, row, query, lazy=True)
         except Exception as exc:
             raise ReadNotRecorded from exc
+        if isinstance(deferred, Deferred):
+            deferred.recorded(recorded.row)
 
     async def _websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
         context: HubContext = self.hub.state.hub

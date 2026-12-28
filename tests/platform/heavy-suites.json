@@ -631,6 +631,7 @@
       "paths": [
         "tests/platform/hub/deploy/",
         "tests/platform/hub/release/",
+        "tests/platform/hub/personacts/",
         "tests/platform/hub/deliveryledger/",
         "tests/platform/hub/downloads/",
         "tests/platform/hub/images/"
@@ -1549,7 +1550,8 @@
         "tests/platform/runner/github/test_text*",
         "tests/platform/runner/github/test_label*",
         "tests/platform/runner/github/test_issues*",
-        "tests/platform/runner/github/test_vendor*"
+        "tests/platform/runner/github/test_vendor*",
+        "tests/platform/runner/github/test_person*"
       ]
     },
     {
@@ -2065,6 +2067,7 @@
         "web/tests/core/monitors/",
         "web/tests/core/deploy/",
         "web/tests/core/release/",
+        "web/tests/core/personacts/",
         "web/tests/core/ci/",
         "web/tests/core/cistart/"
       ]
@@ -2830,6 +2833,7 @@
       "tests/platform/runner/telegram/test_voice.py"
     ],
     "src/agent_guest/turn_rules.py": [
+      "tests/platform/guest/sessions/test_codex_session_kinds.py",
       "tests/platform/guest/test_turn_rules.py"
     ],
     "src/agent_hub/github_calls.py": [
@@ -3020,6 +3024,10 @@
     ],
     "web/src/core/operations/renamed.ts": [
       "web/tests/core/operations/renamed.test.ts"
+    ],
+    "web/src/core/personacts/acts.ts": [
+      "web/tests/core/personacts/acts.test.ts",
+      "web/tests/ui/person-acts.test.tsx"
     ],
     "web/src/core/platform/fleet-series.ts": [
       "web/tests/core/platform/fleet-series.test.ts"
