@@ -104,6 +104,11 @@ def _remove(root: Path, names: Sequence[str]) -> None:
             os.unlink(root / name)
 
 
+def _unread(error: Exception) -> bool:
+    """The disk failed, not the content: an `OSError`, also one a check of the file made its own code from (`sync`)."""
+    return isinstance(error, OSError) or isinstance(error.__context__, OSError)
+
+
 @dataclass
 class Folder:
     """The kept files of the open test runs of this device (module docstring)."""
@@ -125,13 +130,16 @@ class Folder:
         for pause in AGAIN_SECONDS:
             if self.broken:
                 break
-            with contextlib.suppress(OSError):
+            try:
                 return await bulkio.run(read, *args)
+            except (OSError, RunnerError) as error:
+                if not _unread(error):
+                    raise
             await asyncio.sleep(pause)
         try:
             return await bulkio.run(read, *args)
-        except OSError:
-            self.broken = True
+        except (OSError, RunnerError) as error:
+            self.broken = self.broken or _unread(error)
             raise
 
     def path(self, task_id: str, operation_id: str, kind: str) -> Path:

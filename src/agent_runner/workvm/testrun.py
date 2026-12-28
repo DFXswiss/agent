@@ -721,11 +721,11 @@ class TestRuns:
         record = await self._kept(runkeep.SNAPSHOT, session.task_id, operation_id)
         kept = self.keep is not None and await self.keep.take_workspace(session.task_id, operation_id, exported)
         digest, given = "", None
-        if kept:
+        if kept and self.keep is not None:
             try:
                 digest = await _digest_of(exported, self.keep)
                 if record is None and runs:
-                    given = await bulkio.run(resultfiles.merged, exported, runs)
+                    given = await self.keep.again(resultfiles.merged, exported, runs)
             except (OSError, RunnerError, CryptoError):
                 digest, record = "", record or {}
             if record is not None and digest and record.get("digest") == digest:
