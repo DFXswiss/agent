@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import threading
 from collections import Counter
 from collections.abc import Iterator
 from datetime import timedelta
@@ -246,6 +247,57 @@ def _working(keys: Keys, session: str) -> str:
     return session
 
 
+def _limit_key(keys: Keys, kind: str, record: str, access: str) -> str:
+    """The key the hub keeps the limits of `record` under: an own one's or the organization's."""
+    own = limits.own_key(keys.bill.scene.writer.id, choice.KEY_FAMILY[PROGRAM[kind]])
+    return own if access == "own" else record
+
+
+def _role_model(keys: Keys, model: str) -> None:
+    """The organization's model for a task handled by one session (ADR-1012 section 4)."""
+    keys.execute(
+        "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+        " default_handling, set_by, set_at) VALUES (%s, %s, %s, %s, 'session', %s, %s)",
+        keys.org,
+        FABLE,
+        MODEL[FIRST],
+        model,
+        keys.bill.scene.admin.id,
+        keys.hub.clock(),
+    )
+
+
+def _without_devices(keys: Keys) -> None:
+    keys.execute("UPDATE hub.wg_device SET unassigned_seq = assigned_seq WHERE wg_id = %s", keys.bill.scene.wg)
+
+
+def _together(keys: Keys, count: int) -> list[str]:
+    """`count` new tasks of the writer, created at the same time."""
+    desk, writer = _desk(keys), keys.bill.scene.writer
+    keys.hub.clock.advance(1)  # as `_new`
+    tasks = [new_id() for _ in range(count)]
+    bodies = [{"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task)} for task in tasks]
+    barrier = threading.Barrier(count)
+    codes: list[int] = []
+    errors: list[BaseException] = []
+
+    def create(body: dict[str, Any]) -> None:
+        try:
+            barrier.wait(10)
+            codes.append(writer.browser.post("/v1/tasks", json=body).status_code)
+        except BaseException as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=create, args=(body,)) for body in bodies]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert codes == [200] * count
+    return tasks
+
+
 def _one_vm_per_task(keys: Keys) -> None:
     """The scene's workgroup is a test workgroup (ADR-112)."""
     keys.execute(
@@ -388,6 +440,125 @@ def test_an_unknown_release_comes_after_a_known_one_and_a_refused_one_never(keys
     _needs_login(keys, known)
     task, _session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("access", ["shared", "own"])
+@pytest.mark.parametrize("refused", [True, False])
+def test_a_subscription_that_refuses_the_tasks_model_yields_to_the_other_program(
+    keys: Keys, kind: str, access: str, refused: bool
+) -> None:
+    """The refusal of the model the session would run excludes the subscription as in the access decision; one of
+    another model excludes nothing."""
+    _role_model(keys, MODEL[kind])
+    held = _own if access == "own" else _shared
+    out = _limit_key(keys, kind, held(keys, kind, 0), access)
+    _mark(keys, out, limits.REFUSED_MODEL, model=MODEL[kind] if refused else "another-model")
+    held(keys, OTHER[kind], 90)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind] if refused else kind], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("access", ["shared", "own"])
+def test_the_end_of_a_refused_model_is_a_release_like_every_other_one(keys: Keys, kind: str, access: str) -> None:
+    _role_model(keys, MODEL[kind])
+    held = _own if access == "own" else _shared
+    out = _limit_key(keys, kind, held(keys, kind, 0), access)
+    other = _limit_key(keys, OTHER[kind], held(keys, OTHER[kind], 0), access)
+    _mark(keys, out, limits.REFUSED_MODEL, until=timedelta(hours=1), model=MODEL[kind])
+    _mark(keys, other, until=timedelta(hours=3))
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    # used up as well until later than the other one: the later end counts
+    _mark(keys, out, until=timedelta(hours=9))
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+
+
+# --- tasks that wait for their first placement ---
+
+
+@pytest.mark.parametrize("access", ["shared", "own", "api_key"])
+def test_tasks_created_before_the_first_placement_share_equal_accesses(keys: Keys, access: str) -> None:
+    for kind in KINDS:
+        if access == "api_key":
+            _holds(keys, kind, access)
+        else:
+            (_own if access == "own" else _shared)(keys, kind, 10)
+    _desk(keys).offline(keys.device)
+    pins = Counter(_pin(keys, _new(keys)[0])[0] for _ in range(4))
+    assert pins == dict.fromkeys(PROGRAM.values(), 2)
+
+
+@pytest.mark.parametrize("access", ["shared", "own", "api_key"])
+def test_simultaneous_creations_share_equal_accesses(keys: Keys, access: str) -> None:
+    """Each choice sees the tasks of the choices before it (`CHOICE_LOCK`): never both on one of two equal ones."""
+    for kind in KINDS:
+        if access == "api_key":
+            _holds(keys, kind, access)
+        else:
+            (_own if access == "own" else _shared)(keys, kind, 10)
+    _desk(keys).offline(keys.device)
+    for _ in range(3):
+        pins = Counter(_pin(keys, task)[0] for task in _together(keys, 2))
+        assert pins == dict.fromkeys(PROGRAM.values(), 1)
+
+
+@both
+def test_a_waiting_choice_ends_with_its_placement_or_its_session(keys: Keys, kind: str) -> None:
+    """A task counts as a waiting choice only until its first order: a retry of it that waits again counts nowhere a
+    second time, and neither does a task whose only session ended or a captured one, which has no session."""
+    record = _shared(keys, kind, 10)
+    _shared(keys, OTHER[kind], 90)
+
+    def waiting() -> dict[str, int]:
+        with keys.hub.pool.connection() as connection:
+            return choice._pending(connection, [record])
+
+    _task, placed = _new(keys)
+    assert _order(keys, placed)[2] == record
+    assert waiting() == {}
+    keys.execute("UPDATE hub.session SET device_id = NULL WHERE id = %s", placed)  # a further attempt that waits
+    assert waiting() == {}
+    _desk(keys).offline(keys.device)
+    _task, session = _new(keys)
+    assert waiting() == {record: 1}
+    keys.execute("UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE id = %s", keys.hub.clock(), session)
+    assert waiting() == {}
+    writer, task = keys.bill.scene.writer, new_id()
+    response = _desk(keys).create(writer, task, events=_desk(keys).task_events(writer, task)[:1])
+    assert response.status_code == 200, response.text
+    assert keys.rows("SELECT access_key FROM hub.task_combination WHERE task_id = %s", task) == [(record,)]
+    assert waiting() == {}
+
+
+@both
+def test_a_repeated_request_keeps_the_model_of_the_default_it_was_created_with(keys: Keys, kind: str) -> None:
+    """The first request took the model of the admin's default: the same request after that default changed is still
+    the same, and one that names another model is not. A task whose model the request named does not become the same
+    request without it."""
+    family = "openai" if kind == SECOND else "claude"
+    default = {"agent_program": PROGRAM[kind], "provider_family": family, "access_kind": "subscription"}
+    other = {SECOND: ASTRA, FIRST: FABLE}[kind]
+    assert _put(keys, {**default, "model_id": MODEL[kind]}).status_code == 200
+    writer, desk = keys.bill.scene.writer, _desk(keys)
+    bodies: list[dict[str, Any]] = []
+    choices: tuple[dict[str, str], ...] = ({}, {"model_id": MODEL[kind]})
+    for named in choices:
+        task = new_id()
+        bodies.append({"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **named})
+        assert writer.browser.post("/v1/tasks", json=bodies[-1]).status_code == 200
+    implicit, explicit = bodies
+    assert _put(keys, {**default, "model_id": other}).status_code == 200
+    again = writer.browser.post("/v1/tasks", json=implicit)
+    assert again.status_code == 200, again.text
+    assert again.json()["replayed"] is True
+    assert again.json()["task"]["combination"]["model_id"] == MODEL[kind]
+    assert writer.browser.post("/v1/tasks", json={**implicit, "model_id": other}).status_code == 409
+    assert writer.browser.post("/v1/tasks", json=explicit).json()["replayed"] is True
+    unnamed = {name: value for name, value in explicit.items() if name != "model_id"}
+    assert writer.browser.post("/v1/tasks", json=unnamed).status_code == 409
 
 
 def test_without_any_access_the_task_runs_the_first_program(keys: Keys) -> None:
@@ -583,8 +754,36 @@ def test_without_any_device_the_own_accesses_of_both_programs_count(
     _dfx(keys)
     _settings(keys, own_to_dfx=crossing)
     _holds(keys, kind, access)
-    keys.execute("UPDATE hub.wg_device SET unassigned_seq = assigned_seq WHERE wg_id = %s", keys.bill.scene.wg)
+    _without_devices(keys)
     assert _decided(keys) == (PROGRAM[kind], access)
+
+
+@both
+@pytest.mark.parametrize("why", ["limit", "reading", "login", "deferred", "figure"])
+def test_without_any_device_the_own_subscriptions_are_judged_by_their_limits_and_readings(
+    keys: Keys, kind: str, why: str
+) -> None:
+    """Nobody can say what a device would open, but the hub knows which one is used up or needs a login: the free one
+    names the program, which the task keeps."""
+    out = _own(keys, kind, {"reading": 100, "figure": 95}.get(why, 0))
+    key = _limit_key(keys, kind, out, "own")
+    if why == "limit":
+        _mark(keys, key)
+    elif why == "login":
+        _needs_login(keys, out)
+    elif why == "deferred":
+        _mark(keys, key, limits.DEFERRED)
+    _own(keys, OTHER[kind], 90)
+    _without_devices(keys)
+    assert _decided(keys) == (PROGRAM[OTHER[kind]], "subscription")
+
+
+@both
+def test_without_any_device_the_own_subscription_released_first_decides(keys: Keys, kind: str) -> None:
+    for found, hours in ((kind, 1), (OTHER[kind], 3)):
+        _mark(keys, _limit_key(keys, found, _own(keys, found, 0), "own"), until=timedelta(hours=hours))
+    _without_devices(keys)
+    assert _decided(keys) == (PROGRAM[kind], "subscription")
 
 
 @pytest.mark.parametrize("preference", ["platform", "api_key", "auto"])
@@ -877,6 +1076,23 @@ def test_a_model_of_the_task_keeps_its_subagents_only_when_a_person_named_it(
     _shared(keys, OTHER[kind], 0)
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if by_role else None)
+
+
+@both
+@pytest.mark.parametrize("refused", [True, False])
+def test_a_subagent_leaves_a_subscription_that_refuses_the_role_model_of_its_task(
+    keys: Keys, kind: str, refused: bool
+) -> None:
+    """On its task's program the subagent would run the model its parent is bound to or the task's role model; a
+    refusal of another model keeps it there."""
+    _role_model(keys, MODEL[kind])
+    mine = _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    _mark(keys, mine, limits.REFUSED_MODEL, model=MODEL[kind] if refused else "another-model")
+    _shared(keys, OTHER[kind], 50)
+    chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
+    assert chosen == (PROGRAM[OTHER[kind]] if refused else None)
 
 
 @both

@@ -198,6 +198,8 @@ The accesses of the first and of the second agent program are treated the same: 
 - **The subscription**: the free one with the highest selection figure wins, then the one with the fewest placements, then the smallest ID.
   Own subscriptions and the organization's take part under the same crossing rule for both programs.
   A used-up, deferred or refused subscription yields to a free one of the other program.
+  So does one that refuses the model the session would run on it, until that refusal ends: the role model of the task's handling where the program allows it, else the creator's default model where it does, else the program's default.
+  The selection figure is the one for that model too, both as in the access decision.
   While none is free, the one released first decides; one with an unknown release comes after every known one, then an own one that cannot serve now.
   A subscription its owner released for the operator's pool takes part like every other one of the organization while the platform log grants the pool; a token file of a device takes no part ([ADR-538](538-a-runner-is-only-hardware.md)).
 - **The API key**: an own key of either program counts alike; of two the one with fewer live sessions wins.
@@ -206,12 +208,20 @@ The accesses of the first and of the second agent program are treated the same: 
   This holds for own and shared accesses of both programs alike.
   An own subscription no device opens keeps the organization's subscriptions away without the crossing, by the rule of the access decision's walk; one its provider refused or that needs a login does not.
   For a window of the agent tool a device runs the second program only when it announced `program.sessions` as well, because an older one has no terminal of that program.
-  While the workgroup has no device at all, the own accesses of both programs count.
+  While the workgroup has no device at all, the own accesses of both programs count, each judged by its own limits and its reading.
   A subscription of the organization counts only when the hub's verdict verifies its record, for both programs and for the access kind alike, because the access decision places no session on another one.
   The choice reads exactly the records the walk of that decision reads: one an organization owns serves it only while its use names it, for both programs, and a login of the second program a person released is not among them while the walk does not take it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Not built yet").
   Without any access that takes part the task runs the first program.
+- **Tasks created before the first placement**: a task the hub chose a program for keeps the access that won (`hub.task_combination.access_key`).
+  Until its first session is placed it counts as one placement on that access; from then on its placement counts, so neither a retry nor a placement that ended counts twice.
+  A captured task without a session does not count.
+  The choices of tasks that start at the same time are made one after the other under an advisory lock (`CHOICE_LOCK`), each until its task is stored.
+  A subagent's choice counts the tasks stored so far without that lock, because its registration already holds the audit lock.
 - **The third program** is only ever named, never chosen.
 - **What is stored**: `hub.task_combination.by_hub` says whether the hub chose the program among both; it is false for every task created before the column and for a task whose program a person, an admin or a named model decided.
+  `hub.task_combination.model_by_default` says whether the task's model came from the admin-set default, so a repeated request without a model stays the same request after the default changed.
+- **What a client offers**: `agent_program_choice` of `GET /v1/workgroups/{wg}` says that the hub makes this choice.
+  Only then a client offers the models of both programs for a task without a combination, also while the stored default names the third program.
 - **Subagents**: a subagent that names no model, of a task with `by_hub`, takes part in the same choice with the access kind of its task, at every depth.
   It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device can take the child now; otherwise it runs its task's program.
   Neither program is a default there: without a free access of the other program the subagent stays with its task's.
