@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
 | medium | 193 | 29 | 14 | 236 |
-| low | 92 | 24 | 92 | 208 |
-| total | 424 | 69 | 110 | 603 |
+| low | 93 | 24 | 93 | 210 |
+| total | 425 | 69 | 111 | 605 |
 
-603 items in 1059 modules; 545 modules decide nothing (their line in the module table names why).
+605 items in 1062 modules; 543 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -114,6 +114,8 @@ On 2026-12-27 #3351 added the module line of `src/agent_runner/runplace/shutdown
 On 2026-12-27 #3422 added the module line of `src/agent_runner/github/rights.py` (#3069), which names no item, and counted the module table again, with module lines no count above included: 603 items, 1049 module lines, of which 536 name no item.
 On 2026-12-27 #3327 counted the module table again and added no item: the device reports that a record holds no login and nothing a login left, and the hub decides when it goes (ADR-1892 section 6e): 603 items, 1056 module lines, of which 542 name no item, with the two of #3390 and `src/agent_runner/subscription_kinds.py` (#3383) included.
 On 2026-12-28 #3726 added the module line of `src/agent_runner/github/person_act.py`, which names no item, and counted the module table again, with module lines no count above included: 603 items, 1059 module lines, of which 545 name no item.
+On 2026-12-28 the item CR-60 (the account check of an automatic login, which #3379, 32aeedb0e, added and the inventory had missed) was added with the verdict "moves" to WP-25, and the module lines of `program_records.py` and `program_account.py` name it now.
+The figures were counted again with it, MQ-56 of #3714 and the module lines no count above included: 605 items, 1062 module lines, of which 543 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -2473,7 +2475,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, retry-policy
   - Where: `src/agent_runner/ci/area.py` `Area.check` (386-413), `Area._prune` (371); `src/agent_runner/ci/controller.py` `Controller._follow` (852)
-  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart every check is gone and ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by a person's new command.
+  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart every check is gone and ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by its part `heavy` (once, after a runner restart) or by a person's new command.
   - Package: WP-20
 - ID: MQ-12
   - Risk: medium
@@ -3428,6 +3430,16 @@ covers that.
   - Where: `src/agent_runner/cfpages/files.py` `plan` (252), `_functions` (218), `_assets` (175), `content_type` (119)
   - Decides: refusal of a wrangler configuration, a `_worker.js`, an incomplete pack; at most 20 000 assets of 25 MiB; which paths are skipped; each asset's content type.
   - Package: WP-31
+- ID: CR-60
+  - Risk: low
+  - Verdict: moves
+  - Kind: policy-check
+  - Where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `_store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
+  - Decides: that a login the automation finished, for which no person named the address, replaces a stored login only of the same account; any other is refused (`token_invalid`) and nothing is stored.
+  - Why: a business rule applied to content is none of the necessities of ADR-820 section 3; the central executor applies it with the login (CR-14), because the hub must not read the content.
+    Added after #3379 (32aeedb0e), which brought the name; the inventory had missed it.
+  - Allow-list: `tests/platform/runner_decisions/WP-25.json`, entry `agent_runner.login.requests:own_choice`, `ceiling` 9 (a decision the inventory had missed, so a new item may add it)
+  - Package: WP-25
 - ID: CT-20
   - Risk: low
   - Verdict: moves
@@ -5421,7 +5433,7 @@ covers that.
 - Module: `src/agent_runner/credentials/identities.py`
   - Items: CR-08, CR-09, CR-10
 - Module: `src/agent_runner/credentials/program_records.py`
-  - Items: none - opens the ordered record, re-reads on the notice
+  - Items: CR-60
 - Module: `src/agent_runner/credentials/reconcile.py`
   - Items: none - carries `credentials_changed`
 - Module: `src/agent_runner/credentials/released.py`
@@ -5429,7 +5441,7 @@ covers that.
 - Module: `src/agent_runner/credentials/session_state.py`
   - Items: CR-01
 - Module: `src/agent_runner/credentials/subscriptions.py`
-  - Items: CR-09, CR-11, CR-12
+  - Items: CR-09, CR-11, CR-12, CR-60
 - Module: `src/agent_runner/crypto/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/crypto/accesskey.py`
@@ -5936,13 +5948,13 @@ covers that.
 - Module: `src/agent_runner/login/profile.py`
   - Items: CR-26
 - Module: `src/agent_runner/login/program_login.py`
-  - Items: CR-21
+  - Items: CR-21, CR-60
 - Module: `src/agent_runner/login/pty.py`
   - Items: none - PTY process mechanics
 - Module: `src/agent_runner/login/relay.py`
   - Items: CR-21
 - Module: `src/agent_runner/login/requests.py`
-  - Items: CR-14, CR-15, CR-16, CR-17, CR-18, CR-19
+  - Items: CR-14, CR-15, CR-16, CR-17, CR-18, CR-19, CR-60
 - Module: `src/agent_runner/login/sandbox.py`
   - Items: CR-17
 - Module: `src/agent_runner/login/screen.py`
@@ -5950,7 +5962,7 @@ covers that.
 - Module: `src/agent_runner/login/setup_token.py`
   - Items: none - screen parsing only
 - Module: `src/agent_runner/login/unattended.py`
-  - Items: CR-23
+  - Items: CR-23, CR-60
 - Module: `src/agent_runner/logrepeat.py`
   - Items: none - log transport (`REMIND_S`, `MAX_KEYS` only protect the disk and memory)
 - Module: `src/agent_runner/logstamp.py`
@@ -6404,7 +6416,7 @@ covers that.
 - Module: `src/agent_runner/quota/parsers.py`
   - Items: none - parsing only
 - Module: `src/agent_runner/quota/program_account.py`
-  - Items: none - names the account of a login from the login itself
+  - Items: CR-60
 - Module: `src/agent_runner/quota/program_quota.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/program_renewal.py`

@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-21, the owner's decision of that day); amends [ADR-889](889-one-ci-start-rule.md) rule 4 and [ADR-902](902-no-ci-before-review-1.md) ("heavy suites only by hand") for the checks of the platform CI controller on exactly one kind of head; [ADR-863](863-heavy-suites-only-by-manual-start.md) and the GitHub workflows of this repository stay as they are.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the rule never serves `DFXswiss/agent`; its controller entry does not name `release=staging>main`.
+Amended 2026-12-28 (section "Amendment: a heavy check a restart cut runs again once"): point 2 and the second consequence no longer hold for a check a restart of the runner cut.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -59,3 +60,22 @@ The owner decided that the controller starts these checks by itself on that one 
 - The rule holds for every repository whose controller entry names `release=staging>main`, DFXswiss/agent included: once a person switches its platform CI on with the entry of runbook [ci-controller.md](../runbooks/ci-controller.md) section 10, its heavy platform checks `platform`, `legacy` and `web` start by themselves on the head of its release pull request `staging` -> `main`, and only there.
   That is the full CI before production the owner decided, so it counts against the CI budget of ADR-1065 section 11 like a person's start of `release suites`; an entry without `release=staging>main` keeps the manual start on every head.
   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): `DFXswiss/agent` is no longer included; its entry never names `release=staging>main`, and its heavy platform checks start only on a person's command.
+
+## Amendment: a heavy check a restart cut runs again once
+
+2026-12-28, by the task owner's order of that day to repair it.
+
+Context: a restart of the runner ends every check, and the controller marks it `error` (`runner_restarted`).
+On 2026-12-28 this ended heavy checks of the release pull request DFXswiss/backend#7169 several times, and the times of the cuts follow the releases of the platform of that day.
+Nothing started them again, so the release stood still although no test had failed.
+
+Decision:
+
+1. A heavy check that ended `error` with `runner_restarted` runs again by itself, once, on the same head, under a new key.
+   This holds for every heavy check the controller started, by the rule of this ADR or by a person's command.
+2. Its status says so: `pending` "retry 2/2 after runner_restarted", and after a second cut `error` "... after 2 attempts".
+3. The hub decides it ([KONZEPT E-76](../KONZEPT.md#e-76)): the object `heavy` of `ci_retry` names the runs and the reasons (`agent_hub.capacity.ci_retry`, contracts/changes/CI-RETRY.md); the controller only carries it out.
+4. Every other end of a heavy check stays as it was: a `failure` is a result, and an `error` with another reason waits for a person's command.
+
+Rejected: a restart that waits for the running checks.
+The VM of a check may live for 90 minutes, a drain lasts at most 20 ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)), so every release of the platform would wait for the longest check, and a crash or a reboot would cut the checks all the same.

@@ -161,7 +161,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator,
 from agent_hub.audit.chain import without_audit_lock
 from agent_hub.auth.fields import ModelId
 from agent_hub.capacity import disk, marks, rebalance, room
-from agent_hub.capacity.held import held_back
+from agent_hub.capacity.held import ELSEWHERE, held_back
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.device.features import CAPACITY_MOVE, announced
@@ -1997,7 +1997,13 @@ def _dispatch_legacy(  # the built admission of kinds `work` and `ci`, unchanged
         caller = str(source.device_id)
         reserved = reads.of([caller]).get(caller, disk.NONE)
         answer["held_back"] = held_back(
-            reason, source.capacity, cpus=req.cpus, memory_mib=need, disk_mib=disk_need, reserved=reserved
+            reason,
+            source.capacity,
+            cpus=req.cpus,
+            memory_mib=need,
+            disk_mib=disk_need,
+            reserved=reserved,
+            elsewhere=elsewhere is True,
         )
     return answer
 
@@ -2168,7 +2174,7 @@ def waited(
     if bound is not None and reason == DISK:
         outcome = f" on {bound}, the only device it may start on, and that device had no room for it."
         if elsewhere:
-            outcome += " Another device had room, but this start is not placed there."
+            outcome += ELSEWHERE
     return {
         "state": IMPOSSIBLE,
         "reason": WAIT,

@@ -109,6 +109,7 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.github_capacity",  # ADR-1914
         "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
         "read.platform.github_quota",  # ADR-1914: the quota over time
+        "read.platform.github_quota_identities",  # ADR-1914: its identities in order
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",
@@ -286,6 +287,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.github_entries",  # ADR-2895
         "read.org.pull_notes",  # ADR-2925
         "read.org.person_acts",  # ADR-3726
+        "read.org.person_act",  # ADR-3819
         "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",

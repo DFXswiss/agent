@@ -631,14 +631,31 @@ _OPERATION: ContextVar[str | None] = ContextVar("workvm_operation", default=None
 it (`Waiter.operation_id`), so a cut sets aside only the operation whose own start waits (ADR-631 section 6)."""
 
 
+_TELLS: ContextVar[str | None] = ContextVar("workvm_tells", default=None)
+"""The operation whose session is told why a start of the current asyncio task waits (`telling`)."""
+
+
 @contextlib.contextmanager
 def for_operation(operation_id: str) -> Iterator[None]:
-    """Run the executor of an operation: a request it puts into the queue names the operation."""
+    """Run the executor of an operation: a request it puts into the queue names the operation, and its session is told
+    why the request waits (`telling`)."""
     token = _OPERATION.set(operation_id)
+    try:
+        with telling(operation_id):
+            yield
+    finally:
+        _OPERATION.reset(token)
+
+
+@contextlib.contextmanager
+def telling(operation_id: str) -> Iterator[None]:
+    """Run a part of an operation whose session is told why a start waits for room (`Waiter.tells`,
+    `Deps.wait_said`); a cut sees nothing of it, as a `test.run` is no operation whose own start it sets aside."""
+    token = _TELLS.set(operation_id)
     try:
         yield
     finally:
-        _OPERATION.reset(token)
+        _TELLS.reset(token)
 
 
 @dataclass(eq=False)
@@ -663,6 +680,8 @@ class Waiter:
     operation_id: str | None = field(default_factory=_OPERATION.get)
     """The operation whose executor put it into the queue (`for_operation`); None for a call's implicit start and a
     start without an operation."""
+    tells: str | None = field(default_factory=_TELLS.get)
+    """The operation whose session is told why this request waits (`telling`); None: nobody."""
     cpus: int | None = None
     """The vCPUs of the size it asked for."""
     place: tuple[str, str] | None = None
@@ -676,8 +695,9 @@ class Waiter:
     """What held it back at its last look (`_held_back`, or `turn`), or the reason the hub named last for its ticket
     (`_hub_held`, ML-16); None while nothing did."""
     hub_message: str | None = None
-    """The sentence of the hub's last `held_back` for its ticket (`_hub_held`), shown to the session while it waits;
-    None while the hub named none (a hub before ML-16), and again from its first answer that is no wait."""
+    """The sentence of the hub's last `held_back` for its ticket (`_hub_held`), shown to the session while it waits and
+    when the queue deadline ends the wait (`_timed_out`); None while the hub named none (a hub before ML-16), and again
+    from its first answer that is no wait."""
     grant: dict[str, Any] | None = None
     yield_pool: bool = False
     """The hub's grant ordered the ready agent pool VMs to give their disk to this start (`GRANT_YIELD`, WORK-DISK.md);
@@ -785,6 +805,14 @@ def _request_ended() -> OperationFailed:
     return OperationFailed(
         "workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message="The central VM request ended."
     )
+
+
+def _timed_out(waiter: Waiter) -> OperationFailed:
+    """The end of a hub ticket by the queue deadline, with what the hub said last about its wait (`_hub_held`): the
+    reason, the figures and whether another device had room. Without a sentence of the hub it names the end alone."""
+    said = "" if waiter.hub_message is None else f" The hub said last: {waiter.hub_message}"
+    message = f"Central VM admission timed out.{said}"
+    return OperationFailed("timeout", retryable=True, retry_after=ASK_AGAIN_S, message=message)
 
 
 def poll_after(answer: str | Mapping[str, Any], usual: float = QUEUE_POLL) -> float:
@@ -1024,6 +1052,9 @@ class Deps:
     slow_start: Callable[[str, int, str], Awaitable[None]] = field(default_factory=lambda: _no_slow_start)
     """Raises the alarm of a request that waited longer than `SLOW_QUEUE_SECONDS` (work VM ID or `none`, seconds,
     what held it back)."""
+    wait_said: Callable[[str, str | None, float], None] = field(default_factory=lambda: _no_wait_said)
+    """Hands on the hub's last word on an operation's start after each poll (operation ID, the hub's sentence or None
+    when it waits no more, wall-clock time the wait ends): the pipeline tells the session (`Pipeline.vm_wait`)."""
     moves: moving.Moves = field(default_factory=moving.Moves)
     """The daemon's registry of moving tasks (`sessions.moving.moves_of`; default: one that closes nothing): a request
     of a task whose cut is being decided takes nothing (`WorkVms._held`), one of a leaving session ends `device_short`
@@ -1412,6 +1443,10 @@ async def _no_alert(_vm: WorkVm, _seconds: int) -> None:
 
 
 async def _no_slow_start(_target: str, _seconds: int, _held_back: str) -> None:
+    return None
+
+
+def _no_wait_said(_operation_id: str, _said: str | None, _end: float) -> None:
     return None
 
 
@@ -2641,6 +2676,7 @@ class WorkVms:
                 state = _hub_held(waiter, answer)
                 if isinstance(answer, Mapping) and answer.get("rollout") is True:
                     deadline = self.deps.now() + limit
+                self._tell_wait(waiter, deadline)
                 self._withdrawn_meanwhile(waiter)
                 self._heard(waiter, state, asked)
                 if state == PLACED and self.deps.placed and waiter.build and not isinstance(answer, str):
@@ -2673,18 +2709,22 @@ class WorkVms:
                     waiter.yield_pool = False  # the grant goes back: a new grant brings its own order
                     continue
                 await self.deps.sleep(poll_after(answer))
-            timed_out = OperationFailed(
-                "timeout", retryable=True, retry_after=ASK_AGAIN_S, message="Central VM admission timed out."
-            )
-            raise await self._without_vm(waiter, timed_out)
+            raise await self._without_vm(waiter, _timed_out(waiter))
         finally:
             await self._end_poll(waiter, request, send)
+
+    def _tell_wait(self, waiter: Waiter, deadline: datetime) -> None:
+        """The session of the operation the start is for reads why it waits, and until when (`Deps.wait_said`)."""
+        if waiter.tells is not None:
+            self.deps.wait_said(waiter.tells, waiter.hub_message, deadline.timestamp())
 
     async def _end_poll(
         self, waiter: Waiter, request: dict[str, Any], send: Callable[[Mapping[str, Any]], Awaitable[Any]]
     ) -> None:
-        """The poll of a hub ticket is over, however it ended: a placement without its VM ends first, and the ticket
-        ends also when that fails."""
+        """The poll of a hub ticket is over, however it ended: its session reads of no wait any more (`_tell_wait`), a
+        placement without its VM ends first, and the ticket ends also when that fails."""
+        if waiter.tells is not None:
+            self.deps.wait_said(waiter.tells, None, self.deps.now().timestamp())
         try:
             await self._abandon_placed(waiter)
         finally:

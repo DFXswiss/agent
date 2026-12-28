@@ -20,7 +20,12 @@ after; only the open grants and the live managers are read whole (`pages.Kind.fe
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of its calls below 100 ms - from the first one of the process on, none before the
 measurement that does not count -, and so is every statement of the three reads by the hub's own figures
-(`agent_hub.http.timing.TIMINGS`)."""
+(`agent_hub.http.timing.TIMINGS`).
+
+The timed tests run only in a measuring run of the response times (ADR-3753). The rows each read takes are judged in
+every test run by `test_no_read_of_the_merge_lists_takes_more_rows_than_its_bound`, with the plans PostgreSQL chooses
+itself: the same lists of both kinds with fewer rows (`SMALL`), and counts that stop after `SMALL_MORE` rows instead of
+`pages.TOTAL_MAX` + 1."""
 
 from __future__ import annotations
 
@@ -51,48 +56,50 @@ _REQUEST = (
 )
 VOLUME = f"""
 {_REQUEST}
-SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/api', 1 + n %% 5000, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7},
-  'v1', 'ended-key-' || n, CASE WHEN n %% 10 = 0 THEN 'refused' ELSE 'merged' END,
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/api', 1 + n %% %(pulls)s, 'develop', repeat('a', 40), 'user', %(admin)s,
+  'api', {V7}, 'v1', 'ended-key-' || n, CASE WHEN n %% 10 = 0 THEN 'refused' ELSE 'merged' END,
   CASE WHEN n %% 10 <> 0 THEN repeat('c', 40) END, CASE WHEN n %% 10 = 0 THEN 'assessment_failed' END,
   CASE WHEN n %% 10 = 0 THEN ARRAY['draft', 'review1', 'review2', 'checks', 'not_mergeable', 'changes_requested',
     'pr_text', 'merge_criteria', 'protected_path', 'merge_method', 'approvals', 'named_checks', 'quiet_time', 'guard',
     'migrations', 'fork', 'draft_hold', 'base_not_allowed', 'release_base', 'closed'] END,
-  %(now)s - n * interval '1 minute', %(now)s, %(now)s FROM generate_series(1, 100000) n;
+  %(now)s - n * interval '1 minute', %(now)s, %(now)s FROM generate_series(1, %(requests)s) n;
 {_REQUEST}
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/front-api', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7}, 'v1',
   'live-key-' || n, 'queued', NULL, NULL, NULL, %(now)s - interval '300 days' - n * interval '1 minute', %(now)s, NULL
-  FROM generate_series(1, 500) n;
+  FROM generate_series(1, %(live)s) n;
 {_REQUEST}
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/docs', 1, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7}, 'v1',
   'many-key-' || n, 'merged', repeat('c', 40), NULL, NULL, %(now)s - interval '200 days' - n * interval '1 minute',
-  %(now)s, %(now)s FROM generate_series(1, 12000) n;
+  %(now)s, %(now)s FROM generate_series(1, %(many)s) n;
 {_REQUEST}
 SELECT {V7}, {V7}, {V7}, 'dfxswiss/app', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
-  'other-key-' || n, 'merged', repeat('c', 40), NULL, NULL, %(now)s, %(now)s, %(now)s FROM generate_series(1, 50000) n;
+  'other-key-' || n, 'merged', repeat('c', 40), NULL, NULL, %(now)s, %(now)s, %(now)s
+  FROM generate_series(1, %(others)s) n;
 INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at, revoked_by, revoked_at)
 SELECT {V7}, %(org)s, %(wg)s, CASE WHEN n %% 10 = 0 THEN %(person)s::uuid ELSE {V7} END, 'dfxswiss/docs', 'develop',
   false, %(admin)s, %(now)s - n * interval '1 minute',
-  %(admin)s, %(now)s FROM generate_series(1, 30000) n;
+  %(admin)s, %(now)s FROM generate_series(1, %(grants)s) n;
 INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
 SELECT {V7}, %(org)s, %(wg)s, CASE WHEN n <= 20 THEN %(person)s::uuid ELSE {V7} END, 'dfxswiss/docs', 'b-' || n,
   false, %(admin)s, %(now)s - interval '300 days'
   FROM generate_series(1, 199) n;
 INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
-SELECT {V7}, {V7}, {V7}, {V7}, 'dfxswiss/app', 'develop', false, {V7}, %(now)s FROM generate_series(1, 10000) n;
+SELECT {V7}, {V7}, {V7}, {V7}, 'dfxswiss/app', 'develop', false, {V7}, %(now)s
+  FROM generate_series(1, %(others)s / 5) n;
 INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at, ended_by, ended_at)
 SELECT {V7}, %(org)s, {V7}, %(admin)s, %(now)s - n * interval '1 minute', %(admin)s, %(now)s
-  FROM generate_series(1, 20000) n;
+  FROM generate_series(1, %(managers)s) n;
 INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at)
 SELECT {V7}, %(org)s, {V7}, %(admin)s, %(now)s - interval '300 days' FROM generate_series(1, 99) n;
 INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at)
-SELECT {V7}, {V7}, {V7}, {V7}, %(now)s FROM generate_series(1, 10000) n
+SELECT {V7}, {V7}, {V7}, {V7}, %(now)s FROM generate_series(1, %(others)s / 5) n
 """
 _BACKLOG_ENDED = "%(now)s - interval '300 days' - n * interval '1 minute'"
 BACKLOG = f"""
 {_REQUEST}
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/api', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7}, 'v1',
   'live-key-' || n, 'queued', NULL, NULL, NULL, %(now)s - n * interval '1 minute', %(now)s, NULL
-  FROM generate_series(1, 100000) n;
+  FROM generate_series(1, %(requests)s) n;
 {_REQUEST}
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/api', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7}, 'v1',
   'ended-key-' || n, 'merged', repeat('c', 40), NULL, NULL, {_BACKLOG_ENDED}, %(now)s, %(now)s
@@ -111,6 +118,17 @@ SELECT {V7}, %(org)s, {V7}, %(admin)s, {_BACKLOG_ENDED}, %(admin)s, %(now)s FROM
 """
 SEEDED = ("hub.merge_request", "hub.merge_grant", "hub.merge_manager")
 MORE = pages.TOTAL_MAX + 1
+FULL = {"requests": 100_000, "pulls": 5_000, "live": 500, "many": 12_000, "others": 50_000}
+FULL |= {"grants": 30_000, "managers": 20_000}
+"""The rows of the volumes the timed tests measure at (module docstring)."""
+SMALL = {"requests": 3_000, "pulls": 100, "live": 300, "many": 1_000, "others": 3_000}
+SMALL |= {"grants": 60_000, "managers": 60_000}
+"""The rows of the volumes every test run reads. The open grants and the live managers of others, a fifth of `others`
+each, are more than twice `SMALL_MORE`, so a count that walks their whole index passes its bound. With fewer revoked
+grants and ended managers beside them, PostgreSQL reads those tables whole for these counts, though an index fits."""
+SMALL_MORE = 251
+"""The most a count reads on the small volumes: fewer rows than each list whose count is to stop early, and more than
+the open grants and the live managers the hub allows at most, which are read whole."""
 Totals = Mapping[str, tuple[str, Mapping[str, int]]]
 """Per list the name of its rows and the total of each `state` (empty: without one)."""
 TOTALS: Totals = {
@@ -135,8 +153,10 @@ def _rows_read(plan: Mapping[str, Any], table: str) -> int:
     return read + sum(_rows_read(part, table) for part in plan.get("Plans", ()))
 
 
-def _no_read_passes_its_bound(checkpoints: Checkpoints, owner: psycopg.Connection[Any], when: str) -> None:
-    """Every count and every page of the three lists, run as its request runs it, reads at most `MORE` rows or one
+def _no_read_passes_its_bound(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], when: str, more: int = MORE
+) -> None:
+    """Every count and every page of the three lists, run as its request runs it, reads at most `more` rows or one
     more than its limit of its table."""
     window = paging.page(None, "10", str)
     later = replace(window, before=(checkpoints.outbox.hub.clock() - timedelta(days=1), uuid7()))
@@ -147,7 +167,7 @@ def _no_read_passes_its_bound(checkpoints: Checkpoints, owner: psycopg.Connectio
         for only in (requests.only_pull("DFXswiss/docs", 1), requests.only_pull("DFXswiss/api", 77))
         for live in (None, True, False)
     ]
-    reads = [("count", pages.SNAPSHOT, pages._count(kind, ask), MORE, kind, name, ask) for kind, name, ask in counts]
+    reads = [("count", pages.SNAPSHOT, pages._count(kind, ask), more, kind, name, ask) for kind, name, ask in counts]
     for kind, name, ask in counts:
         if kind in (grants.KIND, managers.KIND) and ask.live:
             continue
@@ -159,7 +179,7 @@ def _no_read_passes_its_bound(checkpoints: Checkpoints, owner: psycopg.Connectio
         ]
     for what, settings, statement, bound, kind, name, ask in reads:
         scope = checkpoints.scene.org if kind is managers.KIND else checkpoints.scene.wg
-        values = {"scope": scope, "bound": MORE, "rows": window.limit + 1, **ask.params}
+        values = {"scope": scope, "bound": more, "rows": window.limit + 1, **ask.params}
         if ask.window.before is not None:
             values["at"], values["id"] = ask.window.before
         with owner.transaction():
@@ -170,6 +190,30 @@ def _no_read_passes_its_bound(checkpoints: Checkpoints, owner: psycopg.Connectio
         read = _rows_read(found["Plan"], kind.table.removeprefix("hub."))
         print(f"{when}: {what} of {kind.table} {name}: {read} rows, {found['Execution Time']:.1f} ms")
         assert read <= bound, (when, what, kind.table, name, found)
+
+
+def _values(checkpoints: Checkpoints, sizes: Mapping[str, int]) -> dict[str, Any]:
+    """The parameters of the statements of a volume of `sizes`."""
+    scene_ = checkpoints.scene
+    values: dict[str, Any] = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id}
+    return {**values, "now": checkpoints.outbox.hub.clock(), "person": scene_.reader.id, **sizes}
+
+
+@pytest.mark.parametrize("volume", [VOLUME, BACKLOG], ids=["ended", "live backlog"])
+def test_no_read_of_the_merge_lists_takes_more_rows_than_its_bound(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], volume: str
+) -> None:
+    """No count reads more rows of its list than its bound and no page, the first or a later one, more than the one row
+    beyond its limit, by the plan PostgreSQL ran, before the tables have statistics and after: also where a few live
+    rows lie behind thousands of ended ones, and where a few ended ones lie behind thousands of live ones."""
+    for table in SEEDED:  # no statistics of the seed before the first reads
+        owner.execute(f"ALTER TABLE {table} SET (autovacuum_enabled = false)")
+    values = _values(checkpoints, SMALL)
+    for statement in volume.split(";"):
+        owner.execute(statement, values)
+    _no_read_passes_its_bound(checkpoints, owner, "before the statistics", SMALL_MORE)
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    _no_read_passes_its_bound(checkpoints, owner, "after the statistics", SMALL_MORE)
 
 
 def _prepare(
@@ -185,8 +229,7 @@ def _prepare(
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
-    values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
-    values["person"] = scene_.reader.id
+    values = _values(checkpoints, FULL)
     for statement in volume.split(";"):
         owner.execute(statement, values)
     _no_read_passes_its_bound(checkpoints, owner, "before the statistics")

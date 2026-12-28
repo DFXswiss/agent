@@ -10,7 +10,8 @@ device that renews them, in an item of its own beside their readings:
 - a report with a need writes the row; `since` - since when the subscription needs something - stays while the row
   exists, `cause`, `blocker` and `fetched_at` follow the report. A report older than the row changes nothing;
 - a report without a need that is not older than the row removes it: the subscription is measurable again (a new
-  login, a renewal, a refresh token that worked).
+  login, a renewal, a refresh token that worked). A reading that worked removes `login_incomplete` whatever the time of
+  either report (`store`, `read`): it proves that the login completed, and a device tells that its need ended only once.
 - a reading its provider refused without a need of the device writes the hub's own cause `unreadable` with the blocker
   `manual` (`refused`): such a subscription is never without a need, its owner is told like for every other blocker, and
   `since` is the first refusal however often it is read again. A more specific need stands, a reading that worked ends
@@ -21,9 +22,14 @@ device that renews them, in an item of its own beside their readings:
   (`ref` = `<blocker>:<record ID>:<cause>`), unless the same notification is still unread. The row stays until the
   subscription can be measured again; it never expires.
 - `login_incomplete` (ADR-1892 section 6e) names the version of the record the device opened. Its whole item changes
-  nothing (`counts`) without the ID of its record, about another version than the stored one, when it is not later than
-  the last write of the record, when a reading of the record that worked is as new, or when it is stamped more than
-  `SKEW` in the hub's future: it may be about a record its owner removed and stored again since, with the same version.
+  nothing (`counts`) unless what the hub itself knows proves that it is about the stored record; the report's time, the
+  device's own, never proves it (its clock may have run ahead then and be right now). So it changes nothing
+  - without the ID of its record or about another version than the stored one. New content of a record raises
+    its version, and the row goes with its record: a kept report was received after exactly that version was written;
+  - about a record whose ID was removed before (`outcomes.REMOVED`), the only way a version comes back: a runner may
+    still judge its copy of the record before, and nothing in the report tells the two apart;
+  - about a record the hub holds a reading of that worked (`WORKED`), whichever of the two is newer.
+  A report not later than the last write of the record or stamped more than `SKEW` in the hub's future is dropped too.
 - a record from before without an address that needs a person leaves every list, whatever its need was before. Its owner
   is told so once (`unlisted`, the job `subscriptions.addresses`), also when an older notification named the same
   blocker.
@@ -46,7 +52,7 @@ from agent_hub.auth.gate import TIME_WINDOW_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
-from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, UNSHOWN
+from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, REMOVED, UNSHOWN
 from agent_hub.subscriptions.reported import KEPT_BY_OWNER, kind_of
 
 Connection = psycopg.Connection[Any]
@@ -67,9 +73,19 @@ UPSERT = (
 )
 UNREADABLE, MANUAL = "unreadable", "manual"
 CLEAR = "DELETE FROM hub.subscription_need WHERE credential_id = %s AND owner_id = %s AND fetched_at <= %s"
+CLEAR_WORKED = (
+    "DELETE FROM hub.subscription_need WHERE credential_id = %s AND owner_id = %s"
+    f" AND (fetched_at <= %s OR cause = '{INCOMPLETE}')"
+)
+"""After a reading that worked (module docstring)."""
+CLEAR_INCOMPLETE = (
+    f"DELETE FROM hub.subscription_need WHERE credential_id = %s AND owner_id = %s AND cause = '{INCOMPLETE}'"
+)
+"""After one that came with another need, which takes the place of the ended one."""
 CLEAR_REPORTED = f"{CLEAR} AND cause <> '{UNREADABLE}'"
 """Ends the need a device reported, never the hub's own one: the report has no reading that worked."""
-CLEAR_UNREADABLE = f"{CLEAR} AND cause = '{UNREADABLE}'"
+CLEAR_READ = f"{CLEAR_WORKED} AND cause IN ('{UNREADABLE}', '{INCOMPLETE}')"
+"""After a reading of the second program that worked: its device reports every other need, and its end, apart."""
 REFUSED = (
     "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
     f" SELECT c.id, c.owner_id, '{UNREADABLE}', '{MANUAL}', %(fetched)s, %(fetched)s, %(device)s"
@@ -88,18 +104,26 @@ REFUSED = (
 
 
 SKEW = timedelta(seconds=TIME_WINDOW_SECONDS)
-"""The most a device's clock is off: with more the hub refuses its requests (`agent_hub.auth.gate`)."""
+"""The most a device's clock is off while it sends a request (`agent_hub.auth.gate`). It bounds no time a report names:
+the report may have waited while the clock was set right."""
+WORKED = (
+    "(EXISTS (SELECT 1 FROM hub.subscription_quota q WHERE q.credential_id = c.id AND NOT q.unreadable)"
+    f" OR ({KEPT_BY_OWNER} AND EXISTS (SELECT 1 FROM hub.quota_snapshot s WHERE s.owner_id = c.owner_id)))"
+)
+"""Over a record `c`: the hub holds a reading of it that worked. It goes with its record (`outcomes.forget` for one kept
+by the owner)."""
+STALE = (
+    "DELETE FROM hub.subscription_need n USING hub.credential c WHERE c.id = n.credential_id"
+    f" AND n.cause = '{INCOMPLETE}' AND ({REMOVED} OR {WORKED})"
+)
+"""Ends the reports an earlier hub kept of records they do not count for (`standing`), which would stay in no list: the
+device does not tell again that such a need ended. By the partial index `subscription_need_incomplete`."""
 
 
 def standing(at: str) -> str:
     """Over a record `c`: a `login_incomplete` report of the time `at`, an SQL expression, is not from the hub's future
-    (the parameter `latest`), and no reading of the record that worked is as new."""
-    return (
-        f"{at} <= %(latest)s AND NOT EXISTS (SELECT 1 FROM hub.subscription_quota q"
-        f" WHERE q.credential_id = c.id AND NOT q.unreadable AND q.fetched_at >= {at})"
-        f" AND NOT ({KEPT_BY_OWNER} AND EXISTS (SELECT 1 FROM hub.quota_snapshot s"
-        f" WHERE s.owner_id = c.owner_id AND s.fetched_at >= {at}))"
-    )
+    (the parameter `latest`), no record of its ID was removed and no reading of the record worked."""
+    return f"{at} <= %(latest)s AND NOT {REMOVED} AND NOT {WORKED}"
 
 
 COUNTS = (
@@ -150,9 +174,11 @@ def store(
     if record is None:
         return []
     if need is None:
-        connection.execute(CLEAR if readable else CLEAR_REPORTED, (record, owner, fetched_at))
+        connection.execute(CLEAR_WORKED if readable else CLEAR_REPORTED, (record, owner, fetched_at))
         return []
     cause, blocker, version = need
+    if readable and cause != INCOMPLETE:
+        connection.execute(CLEAR_INCOMPLETE, (record, owner))
     before = connection.execute(
         "SELECT blocker FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE", (record,)
     ).fetchone()
@@ -214,8 +240,8 @@ def unlisted(connection: Connection, now: datetime, records: Sequence[UUID]) -> 
 
 
 def read(connection: Connection, *, owner: UUID, record: UUID, fetched_at: datetime) -> None:
-    """A reading of a second-program record that worked ends the hub's own need of it."""
-    connection.execute(CLEAR_UNREADABLE, (record, owner, fetched_at))
+    """A reading of a second-program record that worked ends the hub's own need of it and `login_incomplete`."""
+    connection.execute(CLEAR_READ, (record, owner, fetched_at))
 
 
 def _tell(connection: Connection, owner: UUID, ref: str, now: datetime) -> list[Notification]:

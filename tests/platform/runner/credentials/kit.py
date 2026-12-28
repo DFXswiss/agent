@@ -6,7 +6,8 @@ context whose org logs are verified by the real reconcile steps.
 answer) with `GET /v1/device/requests/{id}`, `POST /v1/device/requests/{id}/responses` (gapless `seq`, identical
 retries, `403 forbidden` once a final response arrived or the request was closed), `POST
 /v1/device/requests/{id}/picture` (the relayed picture of a check for humans, ADR-100 amendment of 2026-12-12), `POST
-/v1/device/requests/{id}/{release-review,person-act}` (whether the write at GitHub may happen, `judge`), `GET|PUT
+/v1/device/requests/{id}/{release-review,person-act}` (whether the write at GitHub may happen, `judge`), `POST
+/v1/device/requests/{id}/github-account` (the account GitHub named, answered by `judge` too), `GET|PUT
 /v1/device/credentials/{owner}/{kind}` (author signature with the device key, `expected_version`, the current `CK`
 epoch, an active request of the owner - or, for `renewal: true`, the rule the hub must keep for it: only kind
 `openai_subscription` and only for an owner the hub names this device for, `renewers`, else `403 forbidden`;
@@ -255,7 +256,7 @@ class CredHub(PlatformHub):
             self.check("api/device-request-get.response.json", answer)
             return 200, answer
         if parts[:3] == ["v1", "device", "requests"] and len(parts) == 5 and method == "POST":
-            if parts[4] in ("release-review", "person-act"):
+            if parts[4] in ("release-review", "person-act", "github-account"):
                 return self.asked(parts[4], parts[3], body)
             return self.picture(parts[3], body) if parts[4] == "picture" else self.response(parts[3], body)
         if parts[:3] == ["v1", "device", "credentials"] and len(parts) == 5:
