@@ -536,7 +536,7 @@ PLACED_SCOPE = "placed"
 """The work VM the hub placed on this device for a session of any device (ML-18, `agent_runner.workvm.placed_target`).
 Not an owned scope: it idles, stops, keeps its disk and gives way like the device's own work VMs, by its last call. Its
 session need not have a row here, so no pass asks for one (`_unused`, `_needed`), and a restart of the daemon
-never takes it up again (`_adoptable`)."""
+stops it with its disk for the hub's list to judge (`_adopt`)."""
 
 
 def lima_reason(detail: str) -> str:
@@ -6233,7 +6233,8 @@ class WorkVms:
     async def reconcile(self, left: Sequence[WorkVm] | None = None) -> None:
         """After a restart of the runner the work VMs of the sessions go on (HOT-42): every VM `left` over from before
         the restart (default: every live VM) is taken up again as Lima finds its instance (`_adopt`): a running one
-        stays running with its jobs and files, a stopped one stays stopped with its disk. Deleted (`restart`) are only
+        stays running with its jobs and files, a stopped one stays stopped with its disk, and one the hub placed here
+        is stopped with its disk until the hub's list judges it (`placed_target`). Deleted (`restart`) are only
         the VMs whose owner went with the old daemon (browser, login and CI VMs, and the VM of a test run that does not
         go on, `kept_runs`), the start of a new VM or a deletion the restart cut off (the cut start of a stopped VM
         keeps it, `_resumed`), a VM whose instance is gone, and a VM of a slot beyond the daemon's count (HOT-57: marked
@@ -6340,26 +6341,26 @@ class WorkVms:
         return None if statuses is None else statuses.get(vm.lima_name) == "Running"
 
     def _adoptable(self, vm: WorkVm) -> bool:
-        """A leftover that is taken up again while its instance exists (`_adopt`); the others go in any case, a placed
-        VM that ran too: what ran in it was known to the former daemon only (`placed_target`, "After a restart"). A
-        stopped one of a placement is taken up like every stopped VM, and so is one whose resume was not handed over
-        yet: it runs with `stopped_at` set (`placed_resumes`) and served no call. A `starting` one only when it was a
-        stopped VM before (`_resumed`): its disk may hold unsaved work. The VM of a test run goes on with its run
-        (`kept_runs`)."""
+        """A leftover that is taken up again while its instance exists (`_adopt`); the others go in any case. A placed
+        VM is taken up only when its row names its placement: the hub may have stopped that one while this device was
+        away, so only its list says whether the disk goes (`placed_target`, "After a restart"). A `starting` one only
+        when it was a stopped VM before (`_resumed`): its disk may hold unsaved work. The VM of a test run goes on with
+        its run (`kept_runs`)."""
         if vm.id in self.kept_runs:
             return vm.state == "running"
-        if vm.scope == PLACED_SCOPE:
-            resumed = vm.state in ("starting", "running") and vm.stopped_at is not None
-            return vm.placement is not None and (vm.state in ("stopped", "stopping") or resumed)
-        return vm.scope not in OWNED_SCOPES and (vm.state in ("running", "stopped", "stopping") or self._resumed(vm))
+        if vm.scope in OWNED_SCOPES or (vm.scope == PLACED_SCOPE and vm.placement is None):
+            return False
+        return vm.state in ("running", "stopped", "stopping") or self._resumed(vm)
 
     async def _adopt(self, vm: WorkVm, statuses: dict[str, str] | None) -> bool:
         """Whether a VM left over from before a restart is taken up again (`reconcile`); a running VM whose instance
         no longer runs is taken up as stopped (disk kept), or as `stopping` while Lima names neither `Running` nor
         `Stopped` (`Broken`): the slot pass or the next use ends it first. With an unreadable slot (`None`)
         a running or stopped VM is kept as it is; the slot pass settles it once Lima answers. A placed VM that still
-        runs is stopped here: the hub counts it as stopped or its resume as not handed over, so nothing goes on in it.
-        While that stop fails its row keeps `stopped_at`, so no later restart takes it for one that served."""
+        runs is stopped here: what ran in it was known to the former daemon only, so nothing goes on in it. The restart
+        is the last use of one that ran, which tells it from one the device had stopped before
+        (`placed_target.PlacedTarget._stopped_before`). While that stop fails its row keeps `stopped_at`, so its keep
+        time counts from here."""
         if not self._adoptable(vm):
             return False
         self.placed_left |= vm.scope == PLACED_SCOPE
@@ -6381,6 +6382,8 @@ class WorkVms:
         fields: dict[str, Any] = {"state": state}
         if vm.scope == PLACED_SCOPE:
             fields["stopped_at"] = vm.stopped_at or self.deps.now()
+            if vm.state == "running" and vm.stopped_at is None:
+                fields["last_used_at"] = fields["stopped_at"]
         elif state == "stopped" and vm.state != "stopped":
             fields["stopped_at"] = self.deps.now()
         elif state == "running":

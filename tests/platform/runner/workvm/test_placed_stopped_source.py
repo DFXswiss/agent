@@ -552,6 +552,45 @@ def test_the_pass_follows_the_hubs_word_on_a_stopped_vm(
     world.run(body)
 
 
+def test_a_vm_its_target_reported_stopped_is_stopped_here_too(world: World) -> None:
+    """After a restart of the target's runner (`placed_target`): it serves no call of before, so the next call resumes
+    the disk under a fresh key."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(standing=answer("stopped", reason="restart"))
+        placed = wire(world, vms, hub)
+        await recorded(vms)
+        before = await records.remote_key(vms.deps.db, ID)
+        assert await placed.settle(vms) == []
+        assert (rows(world), hub.told, placed.over) == ([KEPT], ["stop"], {})
+        assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+        assert await records.remote_key(vms.deps.db, ID) != before
+        assert (hub.told, hub.cancelled) == (["stop", "resume"], [])
+        assert rows(world) == [("running", None, PLACEMENT, True)]
+
+    world.run(body)
+
+
+def test_a_word_from_before_a_resume_stops_no_vm_that_runs_again(world: World) -> None:
+    """The VM was stopped and resumed here while the hub answered the pass."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(standing=answer("stopped"))
+        placed = wire(world, vms, hub)
+        await recorded(vms)
+
+        async def resumed() -> None:
+            await records.update(vms.deps.db, ID, remote_resumed_at=nth(1))
+
+        hub.on_poll = {1: resumed}
+        assert await placed.settle(vms) == []
+        assert (rows(world), hub.told) == ([("running", None, PLACEMENT, True)], [])
+
+    world.run(body)
+
+
 @pytest.mark.parametrize("state", ["suspended", "stopped", "failed"])
 def test_a_stopped_vm_ends_with_the_session_it_was_made_for(world: World, state: str) -> None:
     """The hub answers `closed` to the ticket of a session that ended, also while other sessions of the task go on, so

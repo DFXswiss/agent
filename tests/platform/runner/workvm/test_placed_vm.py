@@ -56,6 +56,7 @@ class Reports:
         "accepted": "accepted",
         "started": "running",
         "alive": "running",
+        "stopped": "stopped",
         "ended": "ended",
         "refused": "refused",
     }
@@ -349,6 +350,27 @@ def test_a_placement_the_hub_ended_ends_here(
         assert reports.life() == life
         assert world.instances == {}
         assert target.calls.placed == {}
+
+    world.run(body)
+
+
+def test_a_refused_renewal_ends_no_running_placement(world: World) -> None:
+    """Only `not_found` and a named end do: the next renewal follows, and the hub's lease decides."""
+
+    async def body(vms: WorkVms) -> None:
+        refusals = [HubRefusal(401, "unauthorized"), HubRefusal(403, "forbidden"), HubRefusal(400, "request_invalid")]
+        reports = Reports(alive=refusals)
+        target = carrier(vms, reports)
+        vm = await started(target, reports)
+        since = len(reports.seen)
+        await until(lambda: len(reports.seen) >= since + 5)
+        assert not reports.script["alive"]
+        assert not target.stops[PLACEMENT].done()
+        assert list(world.instances.values()) == ["Running"]
+        target.follow([])
+        await over(target)
+        assert reports.life()[-1] == ("ended", "withdrawn")
+        await nothing_left(world, target, vm)
 
     world.run(body)
 

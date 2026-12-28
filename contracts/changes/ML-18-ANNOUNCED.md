@@ -5,7 +5,7 @@ Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/s
 - Every runner of this release sends `work.placed` in `Agent-Features`, so `devices[].features` of `GET /v1/me/devices` names it.
   With it the largest valid announcement of a runner is 62 tokens; `agent_hub.device.features.MAX_FEATURES` and the `maxItems` of that list stay 64.
 - No route, table, migration or column changes, and no form of a request or an answer.
-- **The switch `work_vm_anywhere`** (`agent_hub.features.WORK_VM_ANYWHERE`) stays off in every environment.
+- **The switch `work_vm_anywhere`** (`agent_hub.features.WORK_VM_ANYWHERE`) is not changed here; its environments are in `src/agent_hub/features.json`.
   Off, the hub places no work VM, answers every work start as before and keeps the stream of calls closed.
 - **What an updated runner does differently while the switch is off:**
   - the device state lists `work_placements` to it, always empty;

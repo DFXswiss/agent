@@ -48,13 +48,30 @@ names none. Without live placements it changes nothing.
 
 **After a restart of this daemon** no running placement is taken up again. What makes a repeated call safe - the IDs of
 the calls that ran and their kept answers (`remote.RemoteServer.ran`, `kept`) - lives in memory only, so a daemon that
-took the VM up again could run a command twice. The work VM reconciliation deletes the VM a former daemon left
-(`WorkVms._adoptable`), and a placement the hub still lists `running` is reported `ended` with the reason `restart`. One
-listed `placed` or `accepted` served no call yet (the hub admits none before `started`) and is carried from its
-beginning. A stopped VM outlives the daemon as every stopped VM of the device does: nothing runs in it, and its
-session's device gives the calls after a resume a key of their own, so none from before is repeated. Its row names its
-placement (`WorkVm.placement`), and the disk is judged once the work VM reconciliation took it up (`_taken_up`),
-whatever else that daemon left.
+served the VM again under the same call key could run a command twice. A stopped VM outlives the daemon as every stopped
+VM of the device does: nothing runs in it, and its session's device gives the calls after a resume a key of their own,
+so none from before is repeated. Its row names its placement (`WorkVm.placement`), and the disk is judged once the work
+VM reconciliation took it up (`_taken_up`), whatever else that daemon left.
+
+The hub may have stopped a placement while this device was away, so the restart itself deletes no VM whose row names
+one: the reconciliation stops a VM that still runs, with its disk (`WorkVms._adopt`), and the hub's list decides
+(`_take_up`). While the hub is not reachable nothing decides, and the disk goes after the device's own keep time.
+
+- `stopped`: the disk is kept as before the restart (`_kept`).
+- `running`: the list may be older than a stop, so the hub is asked first (`_left`). A VM that ran at the restart ends
+  then, reported `ended` with the reason `restart`. One the device itself had stopped before the restart, as an idle
+  one, keeps its disk (`_stopped_before`): the device reports `stopped`, the hub counts the placement as stopped from
+  then on, and its session's device resumes it under a new key. So does a resume the hub counted while its answer never
+  came here, also without a restart. A hub that does not know that report refuses it, and the lease that is renewed no
+  more ends the placement.
+- `placed` or `accepted` without `kept_until`: the VM served no call yet (the hub admits none before `started`). What
+  the former daemon left of it goes, and the placement is carried from its beginning (`carry`).
+- not listed: the VM goes (`_clear`).
+
+**A refusal of the hub is no end of a placement** (`_report`): only `not_found` or the name of an ended state is one.
+Any other refusal (`401`, for example) counts as no answer. The placement goes on after a refused `alive`, and the lease
+decides. A resume whose `accepted` or `started` is refused, or that fails in any other way before the hub answered
+`running`, did not start: the VM stops, its disk stays, and the next list decides.
 
 A resume is over only once the hub counts it as running (the answer to `started`). Until then the row says `running`
 with the time of the stop still set (`WorkVms.placed_resumes`, `_counted`): the disk is a kept one, so a daemon that
@@ -111,7 +128,10 @@ ATTEMPT = "resumed_at"
 DISK_GONE = "disk_gone"
 """The reason of the last report of a placement whose kept disk is no longer here."""
 UNKNOWN = "unknown"
-"""No answer of the hub within the tries of a report (`agent_runner.runplace.target.REPORT_TRIES`)."""
+"""No answer of the hub within the tries of a report (`agent_runner.runplace.target.REPORT_TRIES`), or a refusal that
+says nothing about the placement (`PlacedTarget._report`)."""
+RESTART = "restart"
+"""The reason of a placement that ends because a daemon that no longer serves it left its VM."""
 
 
 @dataclass
@@ -136,7 +156,8 @@ class PlacedTarget:
     """What each carried placement holds: its session while its VM is obtained (the row exists before the VM is handed
     over), then its VM."""
     begun: set[str] = field(default_factory=set)
-    """The carried placements whose `started` was sent: they are never reported `refused` (module docstring)."""
+    """The carried placements whose `started` was sent, of a resume only once the hub answered it `running`: they are
+    never reported `refused` (module docstring)."""
     boots: dict[str, asyncio.Task[WorkVm]] = field(default_factory=dict)
     """Per VM its start, or the look that finds it running, while that goes on (`_running`)."""
     listed: dict[str, Mapping[str, Any]] = field(default_factory=dict)
@@ -182,15 +203,44 @@ class PlacedTarget:
     def _take_up(self, placement: str, order: Mapping[str, Any]) -> None:
         """What the order asks of a placement this daemon carries not now."""
         state = order.get("state")
-        if state == "running" and placement in self.kept:
-            return  # a list from just before the stop
         self.attempts[placement] = order.get(ATTEMPT)
         if state == STOPPED:  # looked at again with every list: a stop that failed is repeated, a lost disk ends it
             self._begin(placement, self._kept(placement))
-        elif state == "running":  # of a former daemon (module docstring, "After a restart")
-            self._begin(placement, self._close(placement, "ended", "restart"))
+        elif state == "running":
+            self.kept.add(placement)  # until the hub answered: the pass of this list deletes nothing of it
+            self._begin(placement, self._left(placement))
         else:
             self._begin(placement, self.carry(placement, order))
+
+    async def _left(self, placement: str) -> None:
+        """A placement the hub lists `running` and no task here carries: a former daemon did, or its disk is kept here
+        and the list is from before the stop, or the hub counted a resume whose answer never came. The hub is asked,
+        and its answer decides (module docstring, "After a restart"). Without one the disk stays for the next list."""
+        stop, db = self.stops[placement], self.workvms.deps.db
+        if await records.at_placement(db, placement) is not None:
+            alive = asyncio.ensure_future(self._alive(placement))  # the lease holds until the VM was taken up
+            try:
+                await self._taken_up(placement)
+            finally:
+                await _stop(alive)
+        if stop.done():
+            ended = stop.result()
+        elif self._stopped_before(await records.at_placement(db, placement)):
+            ended = await self._report(placement, STOPPED, RESTART)
+        else:
+            ended = await self._report(placement, "alive")
+        if ended == STOPPED:
+            await self._kept(placement)
+        elif ended != UNKNOWN:
+            over = ended in OVER or stop.done()
+            await self._close(placement, "ended", _reason(ended) if over else RESTART)
+
+    @staticmethod
+    def _stopped_before(vm: WorkVm | None) -> bool:
+        """The VM is stopped, and no restart stopped it: this device did, as an idle one, or its resume was not handed
+        over, and the next use is a resume under a new key either way. Only of a VM that ran at a restart the stop is
+        its last use as well (`WorkVms._adopt`)."""
+        return vm is not None and vm.state == STOPPED and vm.last_used_at != vm.stopped_at
 
     def _begin(self, placement: str, work: Coroutine[Any, Any, None]) -> None:
         self.stops[placement] = asyncio.get_running_loop().create_future()
@@ -239,7 +289,8 @@ class PlacedTarget:
     async def _report(self, placement: str, event: str, reason: str | None = None) -> str:
         """The placement's state after the report. `accepted` and `started` are asked until the hub answers, so its
         lease decides when a placement ends, never a count of this device (rule E-76) - unless the placement is to end
-        meanwhile; the others give up after `REPORT_TRIES` (`UNKNOWN`)."""
+        meanwhile; the others give up after `REPORT_TRIES` (`UNKNOWN`). A refusal is `gone` only as `not_found`; every
+        other one says nothing about the placement and is `UNKNOWN` at once (module docstring)."""
         from agent_runner.sync.http import HubRefusal, HubTransportError  # noqa: PLC0415 - as `runplace.target`
 
         named = {"reason": reason, ATTEMPT: self.attempts.get(placement)}
@@ -257,7 +308,7 @@ class PlacedTarget:
             except HubRefusal as refused:
                 if refused.status != 429 and refused.status < 500:
                     self.log(f"runner.workvm placed_refused placement_id={placement} event={event} code={refused.code}")
-                    return "gone"
+                    return "gone" if refused.code == "not_found" else UNKNOWN
             await asyncio.sleep(self.pause)
         return UNKNOWN
 
@@ -307,6 +358,11 @@ class PlacedTarget:
             if again:
                 vm = await self._again(placement, holder)
             else:
+                left = await records.at_placement(self.workvms.deps.db, placement)
+                if left is not None:  # of a former daemon: it served no call, and the hub keeps no disk of it
+                    if not await self._taken_up(placement):
+                        raise OperationFailed("workvm_unavailable")  # withdrawn: the end below goes by that
+                    await self.workvms.delete(left, reason=RESTART)
                 vm = await self.workvms.obtain(holder, scope=PLACED_SCOPE, cpus=cpus, hub_placed=True)
                 # before the hub hears of the VM: a disk the hub keeps is found again after a restart
                 await records.update(self.workvms.deps.db, vm.id, placement=placement)
@@ -317,7 +373,7 @@ class PlacedTarget:
         except Exception as error:
             self._failed(placement, error)
         ended = stop.result() if stop.done() else None
-        if ended == STOPPED or (again and ended is None and placement not in self.begun):
+        if ended == STOPPED or (again and ended in (None, UNKNOWN) and placement not in self.begun):
             await self._kept(placement, alive, None if ended == STOPPED else reason)
             return
         self.owned.pop(placement, None)
@@ -471,8 +527,10 @@ class PlacedTarget:
         if self.stops[placement].done():
             return
         state = await self._report(placement, "accepted")
-        if state != "accepted":  # `running`: a former daemon started it
-            self._end(placement, "restart" if state == "running" else state)
+        if state != "accepted":
+            if state == "running":  # a former daemon started it; a kept disk is left to the next list (`_left`)
+                state = UNKNOWN if KEPT in order else RESTART
+            self._end(placement, state)
             return
         fields = call_fields(
             placement_id=placement, session_id=holder.id, source=str(order["source"]), target=self.device
@@ -482,11 +540,13 @@ class PlacedTarget:
             shell, spawn = self._shell(vm, holder)
             held = functools.partial(self._held, vm)
             self.calls.add(fields, org=holder.org_id, shell=shell, scratch=scratch, spawn=spawn, hold=held)
-            self.begun.add(placement)  # before it is sent: an answer that is lost leaves it running at the hub
+            if KEPT not in order:
+                self.begun.add(placement)  # before it is sent: an answer that is lost leaves it running at the hub
             state = await self._report(placement, "started")
             if state != "running":
                 self._end(placement, state)
                 return
+            self.begun.add(placement)  # a resume begins only here: until then its disk is a kept one
             self.log(f"runner.workvm placed_started placement_id={placement} workvm_id={vm.id}")
             await self._hold(placement, vm, resumed=KEPT in order)
         finally:
