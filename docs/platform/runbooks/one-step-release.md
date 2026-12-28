@@ -10,7 +10,7 @@ The release automation opens the pull request after a push to `staging`, and the
 - No task, no link and no session: the page of the pull request, `https://agent.dfx.swiss/github/DFXswiss/agent/pull/<number>`, shows the release approval for every workgroup where the person holds a live release grant.
 - No "Ready for review": the automation opens the pull request ready, not as a draft.
 - No approval of a held workflow run: GitHub holds the first `pull_request` run of the gate, but the automation starts the gate itself on `staging`.
-  Approving the held run later changes nothing: it is the older run and ends as superseded.
+  Approving the held run later is not needed: it judges by the same rules, or ends as superseded when it is the older run.
 - No reading by hand: the hub reads the head's checks by itself.
   "The hub has not read the checks of this commit yet" is a state of seconds after a new commit.
 
@@ -39,7 +39,7 @@ Each point holds for exactly the newest commit of `staging`; a further merge int
 5. A person re-runs the newest run of the gate, once points 1 to 4 hold: GitHub, "Actions", "release gate", the newest run, "Re-run all jobs".
    No comment and no other run starts it again ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13).
    The 72 hours are judged at that moment, so a release long after it needs one more re-run.
-6. The status `release gate` of the commit is green, and the page offers "Approve" within a minute.
+6. The status `release gate` of the commit is green, and the page offers "Approve with your passkey" within a minute.
 
 ## 3. Before the approval, the administrator's exception
 
@@ -56,23 +56,38 @@ An administrator of the organization on the platform may release although checks
 
 ## 4. The one approval
 
-1. Open the page of the pull request and read "This release": the commit, its pull requests, its migrations and its switches.
-2. Press "Approve" and confirm with the passkey you sign in with; the operator must have allowlisted that key once ([release-gate-trust.md](release-gate-trust.md)).
+1. Open the page of the pull request and read the section "Release to production": the commit, its pull requests, its checks, its migrations and its switches.
+2. Press "Approve with your passkey" and confirm with the passkey you sign in with; the operator must have allowlisted that key once ([release-gate-trust.md](release-gate-trust.md)).
 3. The approval also gives your review at GitHub, the hub merges, and the target deploys exactly that merge.
    The page shows each step until production runs the commit.
 
 ## 5. When the page does not offer the approval
 
-The page names one reason at a time; this is who removes it.
+The page names one reason at a time; each entry begins with the words of the page and says who removes the reason.
 
-- No section "Approve this release": the person has no live release grant of `dfxswiss/agent` into `main`, or no write access, in any workgroup.
+- No section "Release to production": the person has no live release grant of `dfxswiss/agent` into `main`, or no write access, in any workgroup.
   A merge manager gives the grant in the workgroup's settings.
 - "This workgroup has no deploy target": the grant is in another workgroup than the target `agent-core/agent-hub`.
   A merge manager gives the grant in the workgroup of the target.
-- "The target has not proposed a release": the device proposes by itself within minutes; when it does not, an operator looks at the device.
-- "The hub has not read the checks" for longer than two minutes: the hub's reader is behind; its log names the pull request (`pulls.facts` late), and an operator looks at the reader.
-- "A check this commit needs has not run", with `release gate` missing: the start of the gate failed.
-  The run of `auto-release-pr` names it; start it by hand: "Actions", "release gate", "Run workflow" on `staging` with the number of the pull request.
-- "Checks of this commit are still running", with `release gate` running: points 1 to 5 of section 2 are open; the job summary of its newest run lists which.
+- "The target has not proposed a release of this pull request yet": the device proposes by itself within minutes; when it does not, an operator looks at the device.
+- "The hub has not read the checks of this commit yet" for longer than two minutes: the hub's reader is behind; its log names the pull request (`pulls.facts` late), and an operator looks at the reader.
+- "Checks of this commit did not pass; only an admin of this organization on the platform may release anyway": what a person who is no administrator reads for every check that is not green, also for one that still runs or has not run.
+  The list of checks above it names each; for `release gate` see the table below.
+- "Checks of this commit did not pass; tick the box that names them to release anyway": an administrator reads it when a check failed.
+  Either its cause is removed, or section 3 applies.
+- "Checks of this commit are still running": an administrator reads it while a check runs, or while `release gate` waits.
+- "A check this commit needs has not run": an administrator reads it when a check is missing.
 - "The pull request is still a draft": a person made it one; press "Ready for review" at GitHub.
 - "The pull request has a conflict with main": the branches diverged; the run of `auto-release-pr` names the commit (`CONTRIBUTING.md` of this repository).
+
+The state of `release gate` says what is left:
+
+| `release gate` | Meaning | What to do |
+| --- | --- | --- |
+| missing | The start of the gate failed, or the pull request is older than this path. | Start it by hand, as below. |
+| running (`pending`) | Something of section 2, points 1 to 4, is open. | Read the summary of its newest run, do it, re-run that run. |
+| failed | A light check, a result row or a review did not pass, or a row is older than 72 hours. | Repair what the summary names, then re-run that run. |
+
+To start the gate by hand: "Actions", "release gate", "Run workflow" on `staging` with the number of the open release pull request.
+With a wrong number the gate judges nothing, sets its status to `pending` and ends red.
+Then start it again with the right number; a re-run would repeat the wrong one.

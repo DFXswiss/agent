@@ -345,7 +345,7 @@ Amended on 2026-12-28 for `DFXswiss/agent` by a newer order of the owner ([ADR-1
   A run that breaks sets the status of that commit to `pending`, which replaces the sentence of section 8 on every open release pull request.
   When GitHub drops the run of a newer commit, that commit has no status, which holds the merge until the pull request is closed and reopened or gets a commit.
 - GitHub holds the first run of a release pull request the release automation opened until a person approves it or closes and reopens the pull request.
-  In `DFXswiss/agent` the dispatch of 2026-12-28 judges that head instead, and the held run, approved later, ends as superseded.
+  In `DFXswiss/agent` the dispatch of 2026-12-28 judges that head instead; the held run, approved later, judges by the same rules or ends as superseded when it is the older run.
 - The gate of `DFXswiss/agent` runs the file and the scripts of the merge ref of the release pull request, whose tree is that of `staging`.
   Every commit there came through a reviewed pull request, the gate judges no other head branch, and `release source branch` fails every pull request into `main` from another one.
   So no pull request brings a gate of its own that lets it into `main`; what stays is the forged status of section 8.

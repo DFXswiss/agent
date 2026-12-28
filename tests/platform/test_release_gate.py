@@ -713,15 +713,49 @@ def test_the_dispatch_of_the_automation_judges_the_head_like_every_other_run(tmp
     ],
     ids=["moved", "another-branch", "fork", "gone"],
 )
-def test_a_dispatch_for_another_pull_request_posts_nothing_and_ends_red(tmp_path: Path, head: dict[str, Any]) -> None:
+def test_a_dispatch_for_another_pull_request_holds_the_merge(tmp_path: Path, head: dict[str, Any]) -> None:
     """The number is an input of whoever starts the run: no other pull request decides about the commit of staging."""
-    run = run_release_gate(tmp_path, event=DISPATCH, pulls=[release_pull(head=head)], head=HEAD, expect="red")
-    assert run.statuses == []
-    assert f"commit {HEAD} is not the head of a release pull request #7; nothing judged" in run.output
+    _wrong_number(run_release_gate(tmp_path, event=DISPATCH, pulls=[release_pull(head=head)], head=HEAD, expect="red"))
 
 
-def test_a_dispatch_for_a_closed_pull_request_posts_nothing(tmp_path: Path) -> None:
-    assert run_release_gate(tmp_path, event=DISPATCH, pulls=[release_pull(state="closed")]).statuses == []
+def _wrong_number(run: Run) -> None:
+    """Older runs count this one as the newest judging run, so it must not leave their `success` standing: `pending` on
+    exactly the commit of staging it ran on, and nothing else."""
+    [status] = run.statuses
+    assert (status["sha"], status["context"], status["state"]) == (HEAD, CONTEXT, "pending")
+    assert "start this check with the number of the open release" in status["description"]
+    assert len(status["description"]) <= 140
+
+
+@pytest.mark.parametrize(
+    "pull",
+    [release_pull(state="closed"), release_pull(base={"ref": "develop"}), release_pull(state="closed", merged=True)],
+    ids=["closed", "another-base", "merged"],
+)
+def test_a_dispatch_for_a_pull_request_not_open_into_main_holds_the_merge(tmp_path: Path, pull: dict[str, Any]) -> None:
+    green = [{"sha": HEAD, "context": CONTEXT, "state": "success", "description": "old", "target_url": "x"}]
+    _wrong_number(run_release_gate(tmp_path, event=DISPATCH, pulls=[pull], existing=green, expect="red"))
+
+
+@pytest.mark.parametrize("number", ["", "x", "7/../8", "7 "])
+def test_a_dispatch_with_no_number_asks_github_for_no_pull_request(tmp_path: Path, number: str) -> None:
+    run = run_release_gate(tmp_path, event=DISPATCH, number=number, expect="red")
+    _wrong_number(run)
+    assert not [call for call in run.calls if "/pulls/" in str(call)]
+
+
+def test_the_runbook_names_the_reasons_in_the_words_of_the_page() -> None:
+    """Section 5 of the runbook of the one-step release: each entry begins with a sentence or title of the page."""
+    root = GATE.parents[2]
+    catalog = next((root / "web" / "src").rglob("release.en.json"))
+    words = list(json.loads(catalog.read_text(encoding="utf-8")).values())
+    runbook = (root / "docs/platform/runbooks/one-step-release.md").read_text(encoding="utf-8")
+    quoted = re.findall(r'^- (?:No section )?"([^"]+)"', runbook.partition("## 5. ")[2], re.MULTILINE)
+    assert len(quoted) == 10
+    assert [text for text in quoted if not any(word.startswith(text) for word in words)] == []
+    for text in ("Approve with your passkey", "Reviews of this release", "Release anyway"):
+        assert text in runbook, text
+        assert any(word.startswith(text) for word in words), text
 
 
 def test_the_held_run_a_person_approves_after_the_dispatch_ends_as_superseded(tmp_path: Path) -> None:

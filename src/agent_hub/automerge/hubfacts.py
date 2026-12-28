@@ -1797,11 +1797,13 @@ _REQUESTED = (
 facts are built for the executor's assessment (ADR-1688), also for a release pull request no task link names."""
 _RELEASE = (
     f"(r.full_name = '{release_text.REPO}' AND p.base = '{release_text.BRANCH}'"
-    f" AND p.head = '{release_text.HEAD_BRANCH}')"
+    f" AND p.head = '{release_text.HEAD_BRANCH}' AND f.facts ->> 'fork' IS DISTINCT FROM 'true')"
 )
 """The release pull request of the one-step release (ADR-1821, `agent_hub.release.facts`): the release automation opens
 it and no task names it, and the approval of a person waits for these facts alone (`agent_hub.release.exception`), so
-the hub builds and renews them by itself like those of a live merge request. One is open at most."""
+the hub builds and renews them by itself like those of a live merge request. GitHub keeps one open pull request per
+pair of branches. One from a fork's branch of the same name counts only until its first build says `fork`: the hub
+releases none of those, so it takes no further build and no place before the others."""
 _RECORDED = review_columns.RECORDED
 """A review record of the pull request's current head exists (`review_columns.RECORDED`), only while the switch
 `records_decide` is on (`due`; with it off nothing but the storage reads the records): the hub's pull request

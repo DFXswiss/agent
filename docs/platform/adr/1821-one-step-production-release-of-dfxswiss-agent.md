@@ -592,12 +592,14 @@ Production had the one-step release on since 2026-12-27, and the release pull re
 - **The hub builds the facts by itself.**
   The facts of a head were due only when a task, a merge request or a review record named the pull request, so the lock stayed `checks_unread` for good.
   The open release pull request `staging` -> `main` of DFXswiss/agent is now due like one a live merge request names (`hubfacts._RELEASE`): built first, renewed while it is open, and also while the budget of GitHub's API is scarce.
+  A pull request from a fork's branch `staging` is built once, and never again once its facts say that it is a fork's.
   `checks_unread` then lasts the seconds until the next build.
 - **The release gate starts without a person.**
   GitHub holds the `pull_request` run of a pull request the workflow token opened (`action_required`), so the status `release gate` was missing.
   The automation dispatches the gate once on `staging` with the number of the pull request it opened, as it does for the release source check ([ADR-943](943-release-pull-request-within-seconds.md)).
   The dispatched run judges the same items by the same rules and posts the same status.
-  It runs on `staging` only and ends red without a status unless its commit is the head of the named pull request from `staging` of this repository.
+  It runs on `staging` only and judges only the open pull request into `main` from `staging` of this repository whose head is its commit.
+  With any other number it judges nothing, sets `release gate` of its own commit to `pending` and ends red, because older runs count it as the newest one and an older `success` must not stand behind it.
   This order is newer than the one of 2026-12-26 that no dispatch starts the gate ([ADR-1065](1065-a38-test-and-review-protocol.md) section 13) and amends it for this one start.
 - **The automation opens it ready.**
   A draft locks the approval, and section 7 has the approval as the final action on a ready pull request, so a step "Ready" on the page would be a second one.

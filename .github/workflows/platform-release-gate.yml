@@ -78,10 +78,12 @@
 # starts it: no schedule, no comment and no run of another workflow.
 #
 # A dispatched run judges by the same rules and posts the same status. Its job runs on staging only, and its commit is
-# the tip of staging; it judges nothing, posts nothing and ends red unless that commit is the head of the named pull
-# request and the pull request comes from staging of this repository. So a dispatch cannot put a status on any other
-# commit, nor let another pull request decide about the commit of the release. A held `opened` run that a person
-# approves later is the older run and ends as superseded.
+# the tip of staging at its start; it judges only the open pull request into main from staging of this repository
+# whose head is that commit. With any other number it judges nothing, sets `release gate` of its own commit to
+# `pending` and ends red: older runs count it as the newest judging run, so an older `success` must not stand behind
+# it. So a dispatch cannot put a status on any other commit, nor let another pull request decide about the commit of
+# the release. A held `opened` run that a person approves later judges by the same rules, or ends as superseded when
+# it is the older run.
 #
 # What changes after the push changes no status by itself: the two review records, which people post after the push, a
 # light check that ends later or runs again, and a result, a measurement or an ignored row whose time ends. So the
@@ -98,7 +100,7 @@
 #
 # Every judging run judges the pull request that started it, or that its dispatch names, at the commit of its event
 # (PULL_NUMBER, PULL_HEAD), posts the statuses that changed on that commit and ends green; it looks for no other pull
-# request, and when its own is not open into main it posts nothing. A re-run judges the same commit again, so a newer
+# request, and when the one of its event is not open into main any more it posts nothing. A re-run judges the same commit again, so a newer
 # commit whose run GitHub dropped keeps no status, which holds the merge, until the pull request is closed and reopened
 # or gets a commit.
 #
@@ -286,11 +288,16 @@ jobs:
           RETRIES = 3
           RETRY_SECONDS = 5
           NOT_JUDGED = "could not judge this head; re-run this check"
+          WRONG_PULL = "started by hand for another pull request; start this check with the number of the open release"
           OUT_OF_TIME = f"not judged: the time limit of {JUDGE_SECONDS:g} s ran out; re-run this check"
 
 
           class Superseded(Exception):
               """A newer judging run of this workflow exists: this run stops and ends green."""
+
+
+          class WrongPull(Exception):
+              """The number of a dispatch is not the open release pull request of this commit: nothing is judged."""
 
 
           def retry_seconds():
@@ -309,6 +316,8 @@ jobs:
               """After the judgement broke with `error`: the time to post `pending`, and the text of that status."""
               global ends_at
               ends_at = STARTED + JUDGE_SECONDS + CLOSING_SECONDS
+              if isinstance(error, WrongPull):
+                  return WRONG_PULL
               return OUT_OF_TIME if isinstance(error, subprocess.TimeoutExpired) else NOT_JUDGED
 
 
@@ -787,11 +796,15 @@ jobs:
               sys.exit(1)
 
 
+          def dispatched():
+              return os.environ.get("EVENT") == "workflow_dispatch"
+
+
           def own_pull():
               """The number and the head commit of the pull request whose event started this run, or of its dispatch; a
-              re-run has the same ones."""
+              re-run has the same ones. The number of a dispatch is an input, which `release_pull` checks."""
               number, head = os.environ.get("PULL_NUMBER", ""), os.environ.get("PULL_HEAD", "")
-              if not re.fullmatch(r"[0-9]+", number) or not SHA.fullmatch(head):
+              if not (dispatched() or re.fullmatch(r"[0-9]+", number)) or not SHA.fullmatch(head):
                   stop("no pull request of its own; nothing judged")
               return number, head
 
@@ -799,16 +812,20 @@ jobs:
           def release_pull(repo, number, head):
               """The pull request `number` as this run judges it, at the commit `head` of its event, or None when it is
               not open into main any more. A newer commit has a run of its own. The number of a dispatch is an input, not
-              a fact of GitHub: the pull request must be the one from staging of this repository whose head is `head`,
-              else the run ends red without a status."""
+              a fact of GitHub: it must name the open pull request into main from staging of this repository whose head
+              is `head`, else `WrongPull`."""
+              wrong = WrongPull(f"commit {head} is not the head of an open release pull request with the given number")
+              if dispatched() and not re.fullmatch(r"[0-9]+", number):
+                  raise wrong
               pull = api(f"repos/{repo}/pulls/{number}")
-              if pull.get("state") != "open" or (pull.get("base") or {}).get("ref") != "main":
-                  return None
-              if os.environ.get("EVENT") == "workflow_dispatch":
+              is_open = pull.get("state") == "open" and (pull.get("base") or {}).get("ref") == "main"
+              if dispatched():
                   own = pull.get("head") or {}
                   found = (own.get("sha"), own.get("ref"), (own.get("repo") or {}).get("full_name"))
-                  if found != (head, "staging", repo):
-                      stop(f"commit {head} is not the head of a release pull request #{number}; nothing judged")
+                  if not is_open or found != (head, "staging", repo):
+                      raise wrong
+              if not is_open:
+                  return None
               return {**pull, "head": {**pull["head"], "sha": head}}
 
 

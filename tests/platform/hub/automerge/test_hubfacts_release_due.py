@@ -77,6 +77,19 @@ def test_a_closed_release_is_not_due(release: Scene) -> None:
     assert _due(release) == []
 
 
+def test_a_fork_with_the_branch_name_is_built_once(release: Scene) -> None:
+    """Anyone can open a pull request from a branch `staging` of a fork into `main`. The hub learns that it is a fork's
+    with the first build; then it is not due any more, neither aged nor changed, and takes no build from the others."""
+    _ahead(release)
+    release.run(hubfacts.Built(HEAD, "main", {**BUILT, "fork": True}, hubfacts.Checked(True)))
+    assert release.built == [(release_text.REPO, support.NUMBER)]
+    release.desk.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    assert _due(release) == []
+    release.desk.execute("UPDATE hub.core_pull SET head_sha = %s, changed_at = %s", "e" * 40, release.desk.hub.clock())
+    assert _due(release) == []
+    assert _due(release, told=(), awaited=True) == []
+
+
 def test_it_comes_before_every_other_change_and_while_the_budget_is_scarce(release: Scene) -> None:
     """Rank 0 beside a live merge request's: before a finished pull request that changed, also when its own facts merely
     aged; it is one of the few the job `pulls.ready` builds while the budget is scarce (`awaited`)."""
