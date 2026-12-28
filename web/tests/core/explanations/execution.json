@@ -677,6 +677,8 @@
     "starts.more": "state",
     "task.chat.model-access.other": "state",
     "task.chat.model-access.owner": "action",
+    "task.chat.model-access.owner.key": "action",
+    "task.chat.model-access.owner.platform": "action",
     "task.chat.output.truncated": "state",
     "task.chat.status.cause": "state",
     "task.chat.status.cause.fields": "state",

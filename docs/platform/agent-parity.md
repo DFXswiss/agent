@@ -1178,8 +1178,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `device retire --device --reason`
   - State: done
 - Action: task-model-access
-  - Screen: screens/task (the card that connects the Claude subscription after `model_access_unavailable`; the hub continues the task, ADR-079)
-  - Command: `task show`, `claude connect`
+  - Screen: screens/task (the card that connects the missing access of either agent program after `model_access_unavailable` or `combination_unavailable` with the detail `credential`; the hub continues the task, ADR-079)
+  - Command: `task show`, `claude connect`, `program login`
   - State: done
 - Action: task-auto-assign
   - Screen: screens/home (an admin's first task in a workgroup without a device assigns a platform device, ADR-079)
