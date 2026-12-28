@@ -64,6 +64,13 @@ class _Explaining:
         return self.connection.execute(query, params)
 
 
+def _by_key(plan: str) -> None:
+    """The plan probes the index of first children with the operation as its key: an index read whole, with the
+    operation in a filter alone, names the same index."""
+    assert "session_origin_first" in plan, plan
+    assert "Index Cond: (origin_operation_id = " in plan, plan
+
+
 def _working(keys: Keys) -> tuple[str, str]:
     """A working main session of a task on the scene's device; its task and session."""
     desk = _desk(keys)
@@ -139,13 +146,13 @@ def test_the_repetition_of_a_registration_answers_within_100_ms_at_production_vo
         )
     )
     print(f"\nADR-1191 plan children.child_of:\n{plan}")
-    assert "session_origin_first" in plan
+    _by_key(plan)
     assert all(max(found) < BOUND for found in figures.values()), figures
 
 
 def test_the_repetition_of_a_registration_finds_its_child_by_the_index_of_first_children(keys: Keys) -> None:
-    """The repetition of an accepted registration names the child the first one created, and its lookup has the index
-    of first children: with sequential scans priced out no other index of `hub.session` serves the hub's statement."""
+    """The repetition of an accepted registration names the child the first one created, and its lookup probes the index
+    of first children by the operation (`_by_key`), with sequential scans priced out."""
     _task, session = _working(keys)
     ops = keys.bill.meter.ops
     body = ops.request(session, SUBAGENT)
@@ -160,7 +167,7 @@ def test_the_repetition_of_a_registration_finds_its_child_by_the_index_of_first_
         connection.execute("SET LOCAL enable_seqscan = off")  # the table of this test is small
         explaining = _Explaining(connection)
         assert children.child_of(cast(Any, explaining), UUID(str(body["operation_id"]))) == UUID(child)
-    assert "session_origin_first" in explaining.plan, explaining.plan
+    _by_key(explaining.plan)
 
 
 def test_a_refused_repetition_reads_no_child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
