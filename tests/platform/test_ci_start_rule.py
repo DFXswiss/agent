@@ -171,10 +171,10 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "3b2fec41d8402052bc27188a093796dd283d05849c2c8e73930ed7ed66eec775",
     "scripts/list_entries.py": "26512f3113b5ba3c7129e873885aa490c97a87647035d960338b4ebae027cddb",
-    "scripts/measure_response_time.py": "19c29f1628d15b6a08dc8e303087a8ca5b50d53ce56f8454b14821c3aa088c50",
-    "scripts/response_times.py": "3b4897eb36aab301520a073297257d6dc4a8c79c802e885c77405b74b53df01e",
-    "scripts/response_times_check.py": "61ae1e3c4d911c07d3118558f71c592c73cc4558bc0e4a9e0fbabe33c3b16593",
-    "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
+    "scripts/measure_response_time.py": "161314e5067cca4c7f23ba286c4c1d8c3283b418bf635d666594bc06af0161cb",
+    "scripts/response_times.py": "93c6df627d734ff5dc38f447ae95dd64da39a294a25f39d4ae73b6ede28466e9",
+    "scripts/response_times_check.py": "dc4a7fafe2035994f7161461bddf10dfe3c2096e09e6da5b35b703d575c5dde4",
+    "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
     "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
