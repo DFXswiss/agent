@@ -393,12 +393,15 @@ def test_a_row_refused_after_a_handover_whose_report_was_lost_is_told(ops: Ops) 
     assert _sweep(ops, now + timedelta(minutes=2)) == {"left": 1}
 
 
-def test_the_covers_of_the_most_refused_rows_are_taken(ops: Ops) -> None:
-    """Every row one head keeps (`ignores.SHOWN`) fits with the order's ID into the `covers` a device may report."""
+@pytest.mark.parametrize("stored", [ignores.SHOWN, 100])
+def test_the_covers_of_the_most_refused_rows_are_taken(ops: Ops, stored: int) -> None:
+    """Every row one head keeps (`ignores.SHOWN`) fits with the order's ID into the `covers` a device may report. 100:
+    the most that facts built before #3872 hold (Review 2 of #3872). Red before: the hub refused every report of the
+    notice with `400`, so it stayed undelivered and no later one followed."""
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task)
-    _refused(ops, repo, *((f"row {n}", ignores.UNNAMED) for n in range(ignores.SHOWN)))
+    _refused(ops, repo, *((f"row {n}", ignores.UNNAMED) for n in range(stored)))
     _session(ops, session, "idle", now)
     assert _sweep(ops, now) == {"notice": 1}
     assert len(_delivered(ops, session, now)["covers"]) == ignores.SHOWN + 1

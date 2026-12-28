@@ -289,11 +289,13 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
 
 def refused(found: object) -> tuple[tuple[str, str], ...]:
     """The rows the pull request may not ignore, each with its reason, of the kept value of `KEY`; without an entry that
-    did not read, which is the hub's to read again and no session's to repair."""
+    did not read, which is the hub's to read again and no session's to repair. At most `SHOWN`, also of facts built
+    while a head kept more."""
     if not isinstance(found, Sequence) or isinstance(found, str):
         return ()
     pairs = (tuple(one) for one in found if isinstance(one, Sequence) and not isinstance(one, str) and len(one) == 2)
-    return tuple((str(name), str(reason)) for name, reason in pairs if reason in REASONS and reason != UNREAD)
+    rows = tuple((str(name), str(reason)) for name, reason in pairs if reason in REASONS and reason != UNREAD)
+    return rows[:SHOWN]
 
 
 def shown(row: str) -> str:

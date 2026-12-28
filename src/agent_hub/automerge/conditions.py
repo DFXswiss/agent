@@ -87,7 +87,7 @@ its checks passed (`ready_wanted`), since nothing but them is left to wait for.
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
 failed but the verdicts on A38 (`red_checks` exactly `False`: the gate's `agent/approval` and the guard's status, which
 `checks` includes, stay red while a required check is missing), and a workflow the repository requires has no run on
-the head at all (`light_missing` exactly `True`). `ready_wanted` judges red checks the same way.
+the head but skipped ones (`light_missing` exactly `True`). `ready_wanted` judges red checks the same way.
 """
 
 from __future__ import annotations
