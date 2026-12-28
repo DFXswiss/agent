@@ -629,7 +629,8 @@ def request(at: str, route: str, ms: str) -> str:
 
 def marked(line: str) -> str:
     """A line as `slowest` gives it: marked as one of a measuring run of the volume scenes."""
-    return line + measure.times.VOLUME_MARK
+    mark: str = measure.times.VOLUME_MARK
+    return line + mark
 
 
 @pytest.mark.parametrize(
