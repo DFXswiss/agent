@@ -271,9 +271,10 @@ History: `hub.keep_row('wg','wg_id','wg_id','','','')`.
   An `unknown` or `disputed` list cannot be confirmed.
 - The page shows who published the list and when, what has come and gone since the last confirmation, and which entries the workgroup never used.
 - A later publication, use or exclusion changes no confirmation, and the confirmation stays in force: the cutover applies the newest one, narrowed as section 10.3 says.
-  What is new since then is never assigned by it; the page offers the admin the newer version to confirm.
-- A repository the connection reaches for the first time after a confirmation does not enter the proposal of that workgroup, unless a task of it used the repository.
-  It is a new repository and stays closed until it is assigned, so new repositories do not force every workgroup to be confirmed again.
+  No change ever requires a new confirmation; an admin may confirm the newer version, and that confirmation then takes the place of the older one.
+- What is new since the confirmation is never assigned by it.
+  - A repository the connection reaches for the first time after a confirmation does not enter the proposal of that workgroup, unless a task of it used the repository.
+  - A repository first used after the confirmation waits for an admin's release at the cutover: the task is held with a request and goes on by itself after the release (section 4.5).
 - R9, R11, R26, the job and the migration first lock the workgroup's row of `hub.repository_cutover_count`, so version and contents always fit together.
 - History: `hub.keep_row('wg','wg_id','id','','','')`.
 
@@ -1503,13 +1504,12 @@ Still open then:
 3. Every workgroup's list is known.
    The web client and the command line publish after every save and when a person with the right opens the workgroup, and the admin page publishes for every workgroup whose newest event is not published yet: an admin's client can open every workgroup's settings.
    No device publishes, as with the merge constraints (E-88).
-4. Admins have seen the proposal, its unresolved names and the differences of rules, have taken out what they do not want, and have confirmed the version of every workgroup (section 2.9).
+4. Admins have seen the proposal, its unresolved names and the differences of rules, have taken out what they do not want, and have confirmed the proposal of every workgroup once (section 2.9).
 
 The condition for releasing RA-05 to an environment is a query with the result 0 there, the sum of:
 
 - not archived workgroups whose list state is `unknown` or `disputed`;
-- not archived workgroups without a confirmation of the newest version, compared by `digest`, because an entry that is not assigned could interrupt somebody's work;
-  a change after this query costs a workgroup nothing that was confirmed (section 10.3);
+- not archived workgroups without any confirmation; one of an older version is enough, and a later change requires no new one (section 10.3);
 - rule rows of a proposed repository with an entry in `undecided`, because a missing choice or stopped merges would interrupt somebody's work (R13 empties `undecided`, because it sets every rule);
 - active devices without the runner release.
 
@@ -1532,6 +1532,7 @@ It runs in one transaction of the deployment of RA-05:
 3. It sets `effective_at` on the rule rows, computed from the assigned workgroups with the strictness of section 2.10; a row an admin already set keeps the admin's values.
 4. **What is new since the confirmation is never assigned.**
    It is reported to the admins at the hub's start, and from then on follows the normal rule: a new repository for the admins, and a request once somebody asks for it or a task needs it.
+   So a repository first used after the confirmation waits for an admin's release: the task is held with a request and goes on by itself after the release (section 4.5).
 5. **Only a workgroup that was never confirmed gets nothing**, apart from assignments admins made.
    The condition of section 10.2 excludes it at a release; the migration does not fail on it, because that would stop the deployment for everybody, and the admins are told.
 6. It counts, per workgroup, the assignments made, the entries left out with the reason and the new ones into one audit row, with the ID and the digest of the confirmation.
@@ -1549,6 +1550,7 @@ Its first use after the cutover is held and can be released in one step.
 - **Test:** a database with confirmed workgroups of the list states `empty` and `listed`, a shared repository, a renamed one, an unresolved name, an excluded entry and an archived workgroup runs the migration; for every pair the test compares today's rule (`WorkgroupSettings.allows` and the reach of the connection) with `decide`.
 - **Test of the confirmation:** each of these happens between the confirmation and the migration, and also at the same time as the migration, in both orders:
   - a settings save that changes no repository, and the first use of another one: every confirmed entry is assigned, and nothing new;
+    a task that uses the other one again is held and goes on after an admin's release;
   - a publication that adds a private repository: the confirmed entries are assigned, the new one is not and is reported to the admins;
   - a publication that no longer names a confirmed repository, and an exclusion by an admin: that one is not assigned, all others are;
   - a second publication that makes the list disputed, and a save nobody published yet: the confirmed entries are assigned;
@@ -1770,7 +1772,8 @@ Deployed before RA-05.
   - a runner that got `enforced: true` once sends nothing to GitHub for a task on a later `enforced: false` or without the route.
 - **Depends on:** RA-03, RA-04, RA-08, and the runner release of RA-02 on every active device (section 10.2).
 - **For users on the day:**
-  - nobody loses a repository except where an admin took it out; a repository that appears afterwards is closed until it is assigned;
+  - nobody loses a confirmed repository, except where an admin took it out or the workgroup's own list no longer names it;
+  - a repository that appears or is first used after the confirmation is closed until an admin assigns it; a task that needs it waits and goes on by itself;
   - `web.request` no longer sends a vault item to GitHub;
   - `repos allow` and `repos disallow` end with an error that names `repos assign` and `repos request`.
 
@@ -1901,8 +1904,7 @@ They complete the frame of ADR-3765 and are not the owner's decisions.
 1. A read of a not assigned repository first tries public content, whatever the hub knows; only this makes a private and a missing name look the same.
 2. A request lasts 14 days, then it lapses with all its holds; a hold has no deadline of its own, and a withdrawal ends the holds too (section 4.5).
 3. The uses of a workgroup are recorded before the cutover, because the hub cannot know which repositories a person's own account reaches.
-4. The cutover assigns only what an organization admin confirmed in person, version by version; the release of RA-05 waits for every confirmation, so nobody is interrupted (section 10.2).
-   The migration applies the newest confirmation, minus what was excluded or is no longer listed since, and assigns nothing new; only a workgroup that was never confirmed gets nothing (section 10.3).
+4. The cutover assigns only what an organization admin confirmed in person; RA-05 is released only when every workgroup has a confirmation, of whatever version (sections 10.2 and 10.3).
 5. RA-08 is deployed before RA-05.
 6. Rules without an order of strictness are chosen by an admin, and the cutover waits for that choice and for every rule that would stop merges.
 7. A merge an admin asks for in person needs no assignment.
