@@ -4,7 +4,7 @@
 the session and the tool, `device:session`). The hub decides every use and audits it as `vault.use` (rule E-76): it
 answers the sealed record only to the device rule E-62 names - for a session on a platform device the central executor
 that serves its workgroup, never the runner device the session runs on; for a session on a device of an organization
-that device - and only while the item's policy names the session's workgroup, task and tool. Its refusals reach the
+that device, and the target of a placed test run of it while that one runs - and only while the item's policy names the session's workgroup, task and tool. Its refusals reach the
 session in plain words (E-05), each with what the owner can do:
 
 - `403 forbidden` with `detail.reason` (`revoked`, `expired`, `workgroup`, `task`, `tool`, `owner`) -> `rights_denied`

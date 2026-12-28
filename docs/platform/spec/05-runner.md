@@ -6055,6 +6055,9 @@ the owner's release of the item for this task (reason `vm`).
   (`403`, `vm.WORDS.central`) and nothing is placed; on a device of an organization (ADR-538 section 6) that device
   places them, and its runner process holds the plain value in memory while it does - the residual of ADR-101
   section S1c.
+  A `test.run` the hub placed on another own device of the organization has its items opened there: the source names
+  their IDs with the run's ticket (`runplace.source`), and the hub answers the target for exactly these while its
+  attempt runs (ADR-1776 section 5).
 
 ### 12.3d SSH keys forwarded into a work VM job (ADR-904 stage S1d, decision 9; ADR-101 section S1d)
 

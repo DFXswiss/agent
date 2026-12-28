@@ -34,6 +34,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_runner import taskkeys
 from agent_runner.contexts import offload
+from agent_runner.crypto import vault as vault_format
 from agent_runner.crypto.keys import ed25519_private, x25519_private
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -45,6 +46,7 @@ from agent_runner.store.pool import open_pool
 from agent_runner.sync.extensions import HeartbeatSection
 from agent_runner.sync.http import HubClient
 from agent_runner.sync.ws import WsClient
+from agent_runner.vaultuse import item
 from agent_runner.vm import capacity as vm_capacity
 from agent_runner.workvm import sync
 from agent_runner.workvm.manager import WorkVms
@@ -162,8 +164,13 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
         peers = {device: Keys(kem=bytes.fromhex(k), sig=bytes.fromhex(s)) for device, (k, s) in spec["peers"].items()}
 
         async def post(path: str, body: Any) -> Any:
-            return await hub.request("POST", path, dict(body))
+            named = dict(body)
+            if spec.get("names_no_items"):  # a runner of before ADR-1776's amendment of 2026-12-28
+                named.pop("vault", None)
+            return await hub.request("POST", path, named)
 
+        if "vault" in spec:
+            _vault(spec, hub)
         kem = x25519_private(bytes.fromhex(spec["kem"]))
         follow = asyncio.ensure_future(_target(spec, runs, post, client, peers, kem, signing, machine, hub))
         out: dict[str, Any] = {}
@@ -178,6 +185,7 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
         await asyncio.wait_for(running, 30)
         out["started"] = len(machine.started)
         out["members"] = _members(machine)
+        out["placed_items"] = [started.get("vault") for started in machine.started]
         async with db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT scope, session_id::text, task_id::text, state, delete_reason FROM runner.workvm"
@@ -190,6 +198,22 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
         return out
     finally:
         await db.close()
+
+
+def _vault(spec: dict[str, Any], hub: HubClient) -> None:
+    """The vault items of the run on this device: each use is the production request of `vaultuse.item` to the hub with
+    this device's own signature; the sealed record the hub answers is opened with the collection's key and the author's
+    key of the specification, in place of the ones a daemon reads from its verified logs and its key store."""
+
+    async def opened(_context: Any, item_id: str, answer: Any) -> item.Opened:
+        body = vault_format.open_item(
+            bytes.fromhex(spec["vault_key"]), answer["record"], bytes.fromhex(spec["vault_author"])
+        )
+        return item.Opened(item_id, answer["scope"], answer["kind"], json.loads(body)["fields"])
+
+    patched = cast(Any, item)
+    patched.runtime = lambda _context: SimpleNamespace(client=hub)
+    patched.opened = opened
 
 
 async def _source(  # noqa: PLR0917 - one device's parts
@@ -218,6 +242,8 @@ async def _source(  # noqa: PLR0917 - one device's parts
         local_session(spec["session"], task_id=spec["task"]), org_id=spec["org"], wg_id=spec["wg"]
     )
     params = {"cpus": spec["cpus"], "kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"}
+    if spec.get("vault"):
+        params["vault"] = spec["vault"]
 
     def ctx(operation: str, attempt: int = 1) -> OperationContext:
         return OperationContext(

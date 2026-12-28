@@ -49,8 +49,11 @@ only a valid central executor (named in a valid central certificate, `central.st
 session's workgroup - never the runner device the session runs on (`403 forbidden`); for a session on a device of an
 organization (the recorded exception of ADR-538 section 6, D-538-1) only that device, checked by
 `contexts.store.own_session` at any depth (a session of another device or in a workgroup the device is not assigned to
-`403 forbidden`). An unknown session is `404 not_found`, and the session must not have ended (`404 not_found`,
-`session`). The item is asked for the session's task. The device gets the sealed record only when it holds the
+`403 forbidden`). One other device may ask for a session on a device of an organization: the target of a placed
+`test.run` of it (ADR-1776 section 5), with the tools of a test run (`RUN_TOOLS`), only while its attempt runs and only
+for the items the run's ticket named (`runplace.store.opens_item`): an active own device of the same organization
+assigned to the workgroup; everything after that is decided as for the session's device. An unknown session is
+`404 not_found`, and the session must not have ended (`404 not_found`, `session`). The item is asked for the session's task. The device gets the sealed record only when it holds the
 collection's key (personal: `credentials.eligibility.holds`; workgroup: assigned to it; organization: a device of it) -
 otherwise, like an unknown item, `404 not_found` - and `refusal` finds nothing: `revoked`, `expired`, `workgroup`,
 `task`, `tool`, `owner` (a personal item serves only its owner's tasks, and only while the task's workgroup is one
@@ -94,6 +97,7 @@ from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.events import paging, totals
 from agent_hub.orgs import rights
+from agent_hub.runplace import store as runplace
 from agent_hub.sessions.derive import FINAL
 from agent_hub.vault import telegram
 from agent_hub.wraps.rules import cred_epoch
@@ -109,6 +113,8 @@ plain value as a file in either (S1c); `telegram` the owner's Telegram account o
 VM_TOOLS = ("test_env", "work_env", "vm_file", "ssh")
 """The tools that put an item into a work or test VM or forward it into a work VM job (`ssh`, ADR-904 stage S1d): only
 with the owner's release for the task (`set_vm`)."""
+RUN_TOOLS = ("test_env", "vm_file")
+"""The tools of a `test.run`'s items: the only ones the target of a placed run asks with (`_runs`)."""
 VM_KINDS = ("api_key", "login", "secure_note")
 """The kinds a VM tool that places a value may place (their key, password or text); an SSH key is forwarded, never
 placed, and a one-time code seed, a certificate or a mailbox never reach a VM (ADR-101 section S1c): reason `kind`."""
@@ -789,13 +795,22 @@ def refusal(
     return next((reason for reason, check in zip(REASONS, checks, strict=True) if check()), None)
 
 
-def session(connection: Connection, view: DeviceView, device: UUID, session_id: str, root_key: bytes) -> Task:
+def session(
+    connection: Connection,
+    view: DeviceView,
+    device: UUID,
+    session_id: str,
+    root_key: bytes,
+    *,
+    runs: Callable[[UUID], bool] | None = None,
+) -> Task:
     """`device:session`: the task of a session that has not ended (`404 not_found`; module docstring). A session on a
     platform device is answered only to a valid central executor that serves its workgroup (rule E-62, the shape of
     `tasks.completion._links`), never to the runner device it runs on; a session on a device of an
-    organization only to that device (`own_session`, any depth; ADR-538 section 6, D-538-1)."""
+    organization to that device (`own_session`, any depth; ADR-538 section 6, D-538-1) and, with `runs`, to another
+    device for which it is true for the session's organization: the target of the placed test run (`_runs`)."""
     row = connection.execute(
-        "SELECT s.state, t.owner_id, d.kind, s.org_id, s.wg_id, s.task_id FROM hub.session s"
+        "SELECT s.state, t.owner_id, d.kind, s.org_id, s.wg_id, s.task_id, s.device_id FROM hub.session s"
         " JOIN hub.task t ON t.id = s.task_id LEFT JOIN hub.device d ON d.id = s.device_id WHERE s.id = %s",
         (session_id,),
     ).fetchone()
@@ -804,11 +819,23 @@ def session(connection: Connection, view: DeviceView, device: UUID, session_id: 
     if row[2] == "platform":
         if not (view.reads_wg(row[4]) and central.is_executor(connection, device, root_key)):
             raise HubError("forbidden")
-    else:
+    elif row[6] == device or runs is None or not view.reads_wg(row[4]) or not runs(row[3]):
         own_session(connection, view, device, session_id, main=False)
     if row[0] in FINAL:
         raise HubError("not_found")
     return Task(row[5], row[3], row[4], row[1])
+
+
+def _runs(
+    connection: Connection, item_id: UUID, *, device: UUID, session_id: str, tool: str, now: datetime
+) -> Callable[[UUID], bool] | None:
+    """Whether the device may ask for the item as the target of a placed test run of the session (module docstring
+    "Use"), asked with the session's organization; None for a tool no test run uses."""
+    if tool not in RUN_TOOLS:
+        return None
+    return lambda org: runplace.opens_item(
+        connection, item_id, device=device, session_id=UUID(session_id), org=org, now=now
+    )
 
 
 def holds_key(connection: Connection, device: UUID, found: Collection, root_key: bytes) -> bool:
@@ -845,7 +872,8 @@ def use(
     """The item for one use and the reason of a refusal (None: allowed), audited as `vault.use` (module docstring).
     The tool `telegram` names its operation (`request_invalid` without one; `telegram.operation`) and a send gets the
     hub's own decision on top (`telegram.decide`): a held send is audited once, when the hub starts to hold it."""
-    task = session(connection, view, device, session_id, root_key)
+    runs = _runs(connection, item_id, device=device, session_id=session_id, tool=tool, now=now)
+    task = session(connection, view, device, session_id, root_key, runs=runs)
     op = None
     if tool == TELEGRAM_TOOL:
         if operation_id is None:

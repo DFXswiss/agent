@@ -283,6 +283,9 @@ class Request(BaseModel):
     """The run's resource declaration (kind `run` only; null without one)."""
     model: RunModel | None = None
     """The model access the run asks for (kind `run` only; absent: none)."""
+    vault: list[UUID] | None = Field(default=None, min_length=1, max_length=16)
+    """The vault items the run opens on its target, each once (kind `run` only; absent: none). The hub cannot read the
+    operation's sealed parameters, so the source names them with the ticket (`agent_hub.runplace.store.opens_item`)."""
     unready: Literal["image", "volume", "boundary"] | None = None
     """Why the caller's own device can start no new work VM now (a `poll` of the kind `work` only; ML-18): its work
     image is missing, the volume of its slot homes is away or its network boundary does not hold. The judgement leaves
@@ -300,6 +303,14 @@ class Request(BaseModel):
         if self.unready is None or self.kind != "work" or self.action != "poll":
             raise ValueError("unready is given with the poll of a work start and names a reason, never null")
         return self
+
+    @field_validator("vault")
+    @classmethod
+    def _items_once(cls, value: list[UUID] | None) -> list[UUID]:
+        """As the contract: a list of different items, never null. In one order, as the ticket keeps them."""
+        if value is None or len(set(value)) != len(value):
+            raise ValueError("each item once, never null")
+        return sorted(value)
 
     @property
     def kept(self) -> bool:
@@ -686,6 +697,7 @@ def _admit_run(
         now,
         org=task.org_id,
         platform_only=req.model is not None,
+        org_only=req.vault is not None,
     )
     wanted = run_classes(req.cpus, req.declared)
     sized = {
@@ -818,8 +830,8 @@ def _run_sizes(cpus: int, classes: tuple[str, ...]) -> tuple[int, int]:
 
 
 RUN_TICKET_SQL = (
-    f"SELECT w.seq, w.cpus, w.operation_id, w.closed_at, w.retry_at, w.created_at, w.reason, {runplace.ASK_SQL}"
-    " FROM hub.work_start w WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
+    f"SELECT w.seq, w.cpus, w.operation_id, w.closed_at, w.retry_at, w.created_at, w.reason, {runplace.ASK_SQL},"
+    " w.vault_items FROM hub.work_start w WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
     " FOR UPDATE OF w SKIP LOCKED"
 )
 """The row of a run ticket and the model access of its operation (`_dispatch_run`, read by `ticket`), held until the
@@ -853,7 +865,9 @@ def _dispatch_run(  # noqa: PLR0911, PLR0912 - closed, duplicate, placed, waitin
     A run that asks for model access (ADR-2970) is judged against the access of its session with the operation's first
     ticket (`first_access`) and bound to the operation; from then on every poll must name the same models and limit
     (`same`, `409 id_conflict`), so neither a later ticket nor a changed poll widens it. A first ticket without model
-    access binds as well: no later one adds it (`runplace.check_bound`)."""
+    access binds as well: no later one adds it (`runplace.check_bound`). The vault items a run names are bound the same
+    way, on the ticket itself (`hub.work_start.vault_items`), and such a run is placed on own devices of the task's
+    organization only (`runplace.eligible_targets`, `org_only`)."""
     assert req.operation_id is not None
     runplace.served(now)  # a request of placed runs reached the hub: no lease lapses within one lease of a gap
     runplace.check_operation(
@@ -865,6 +879,7 @@ def _dispatch_run(  # noqa: PLR0911, PLR0912 - closed, duplicate, placed, waitin
         cpus=req.cpus,
         key=key,
         ask=req.ask(),
+        items=req.vault,
     )
     need, disk_need = _run_sizes(req.cpus, run_classes(req.cpus, req.declared))
     row = ticket(db, RUN_TICKET_SQL, key)
@@ -879,8 +894,8 @@ def _dispatch_run(  # noqa: PLR0911, PLR0912 - closed, duplicate, placed, waitin
         if row is None and (refused := first_access(db, req, seq, now)) is not None:
             return refused
     if row is not None:
-        seq, cpus, operation, closed, retry, created, judged, ask = row
-        same(req, cpus=cpus, operation=operation, ask=runplace.ask_of(ask), closed=closed is not None)
+        seq, cpus, operation, closed, retry, created, judged, ask, items = row
+        same(req, cpus=cpus, operation=operation, ask=runplace.ask_of(ask), items=items, closed=closed is not None)
         if closed is not None:
             runplace.settle_started(db, seq, now)
             return runplace.ended_outcome(db, seq, now) or {"state": "closed"}
@@ -1094,22 +1109,28 @@ def same(
     operation: UUID | None = None,
     need: int | None = None,
     ask: runplace.Ask | None = None,
+    items: list[UUID] | None = None,
     closed: bool = False,
 ) -> None:
     """Refuse a request that names another start than its ticket, with the same errors on the judged path and before a
-    ticket read without its row's lock answers it: `id_conflict` for a run of another operation, other cores or another
-    model access, `request_invalid` for other cores and, for the kind `ci`, another RAM. The RAM of a ticket of the kind
+    ticket read without its row's lock answers it: `id_conflict` for a run of another operation, other cores, another
+    model access or other vault items, `request_invalid` for other cores and, for the kind `ci`, another RAM. The RAM of a ticket of the kind
     `work` may be that of another class because the hub placed it (`_foreign`), so it refuses nothing.
 
     `ask`: the model access bound to the ticket's operation, read by the statement that read the ticket
     (`runplace.ASK_SQL`): the transaction that opens a ticket binds its ask too (`first_access`), so a read that shows
     the ticket shows it. An open ticket without one was opened by a poll that asked for none, so it gets none later. A
-    `closed` one may be the ticket whose ask the hub refused, which bound nothing: it answers what became of it."""
+    `closed` one may be the ticket whose ask the hub refused, which bound nothing: it answers what became of it.
+
+    `items`: the vault items the ticket named with its first poll. A ticket without them may have been opened by a
+    runner that did not name them yet and goes on with it after its update: it is answered and stays without them, so
+    its target opens none (`runplace.opens_item`)."""
     if req.kind == "run" and (
         cpus != req.cpus
         or operation is None
         or str(operation) != str(req.operation_id)
         or (ask != req.ask() and not (closed and ask is None))
+        or (items is not None and items != req.vault)
     ):
         raise HubError("id_conflict")
     if cpus != req.cpus or (req.kind == "ci" and memory != need):
@@ -1125,7 +1146,7 @@ OPENING_SQL = (
 """Tries every lock of a new ticket (`TICKET_LOCK`) and never waits."""
 OPEN_SQL = (
     "INSERT INTO hub.work_start(session_id,ticket,caller,kind,cpus,memory_mib,disk_mib,created_at,expires_at,"
-    "retry_at,operation_id,reason) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+    "retry_at,operation_id,reason,vault_items) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
     " ON CONFLICT (session_id,ticket,caller,kind) DO NOTHING RETURNING seq"
 )
 """A new ticket, due at once."""
@@ -1154,8 +1175,8 @@ def opened(
     until its commit, so the insert never waits for the row of an open transaction - which would last as long as the
     judgement in it - and never violates the unique key. With the operation's lock held no other ticket can bind the
     operation, so the check before the insert (`runplace.check_bound`, a statement of its own that sees every ticket
-    committed until then) holds until the commit: of two tickets with different cores or another model access the
-    second is `409 id_conflict`. Who opens a run's ticket binds its model access next (`first_access`)."""
+    committed until then) holds until the commit: of two tickets with different cores, another model access or other
+    vault items the second is `409 id_conflict`. Who opens a run's ticket binds its model access next (`first_access`)."""
     names = [_opening(key)]
     if req.operation_id is not None:
         names.append(str(req.operation_id))
@@ -1163,9 +1184,17 @@ def opened(
     if free is None or not free[0]:
         return None
     if req.operation_id is not None:
-        runplace.check_bound(db, req.operation_id, session_id=req.session_id, cpus=req.cpus, key=key, ask=req.ask())
+        runplace.check_bound(
+            db,
+            req.operation_id,
+            session_id=req.session_id,
+            cpus=req.cpus,
+            key=key,
+            ask=req.ask(),
+            items=req.vault,
+        )
     row = db.execute(
-        OPEN_SQL, (*key, req.cpus, need, disk_need, now, now + LEASE, now, req.operation_id, reason)
+        OPEN_SQL, (*key, req.cpus, need, disk_need, now, now + LEASE, now, req.operation_id, reason, req.vault)
     ).fetchone()
     return None if row is None else int(row[0])
 
@@ -1620,7 +1649,7 @@ def _held_move(
 RUN_PEEK = (
     "SELECT w.closed_at IS NOT NULL, w.retry_at > %s, EXISTS (SELECT 1 FROM hub.run_placement p"
     " WHERE p.work_start = w.seq AND p.state IN ('placed','accepted','running')), w.seq, w.reason, w.cpus,"
-    f" w.operation_id, {runplace.ASK_SQL}, {runplace.CARRIED_SQL}"
+    f" w.operation_id, {runplace.ASK_SQL}, w.vault_items, {runplace.CARRIED_SQL}"
     " FROM hub.work_start w WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
 )
 """The unlocked read of a run ticket (`_unjudged_run`): closed, before its retry time, with a live attempt (the
@@ -1640,22 +1669,22 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
     after the unlocked read is handed over the same way, after the savepoint is rolled back, so the request takes the
     placement lock while it holds no row. While another transaction holds the ticket's row (a report, a judgement) its
     attempt is answered as an unlocked read finds it, under the task's and the session's rows and only to a request of
-    the ticket's own operation, cores and model access (`same`); `Ended` when the session is over then, the attempt is
-    over and waits to be settled (`runplace.overdue`), or one of those two rows is held as well and the attempt
-    lives."""
+    the ticket's own operation, cores, model access and vault items (`same`); `Ended` when the session is over then, the
+    attempt is over and waits to be settled (`runplace.overdue`), or one of those two rows is held as well and the
+    attempt lives."""
     if req.action != "poll":
         return None
     key = (req.session_id, req.ticket, device, req.kind)
     peek = db.execute(RUN_PEEK, (now, *key)).fetchone()
     if peek is None:
         return None  # a new ticket is judged at once
-    closed, early, live, seq, reason, cpus, operation, ask, carried = peek
+    closed, early, live, seq, reason, cpus, operation, ask, items, carried = peek
     if not (closed or early or live or carried):
         return None  # due without an attempt of its operation by the unlocked read: judged at once
 
     def unlocked(met: Held, *, owned: bool) -> dict[str, Any]:
         """The ticket as an unlocked read finds it; `owned`: this transaction holds the task and the session."""
-        same(req, cpus=cpus, operation=operation, ask=runplace.ask_of(ask), closed=closed)
+        same(req, cpus=cpus, operation=operation, ask=runplace.ask_of(ask), items=items, closed=closed)
         attempt = runplace.live(db, seq, locked=False)
         if attempt is not None and (not owned or runplace.overdue(attempt, now) is not None):
             raise Ended from met
@@ -1714,7 +1743,8 @@ def dispatch(
     (`later.left`); False for the worker itself, which gets `Held` and tries again."""
     from agent_hub.capacity import later  # noqa: PLC0415 - later calls this module for its judgement
 
-    of_run = req.declared is not None or req.model is not None  # the fields only a run may name
+    # the fields only a run may name
+    of_run = req.declared is not None or req.model is not None or req.vault is not None
     if (req.kind == "run") != (req.operation_id is not None) or (req.kind != "run" and of_run):
         raise HubError("request_invalid")
     task_id, vm_class = _owner(db, device, req)
