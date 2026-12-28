@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import logging
 import subprocess
 import sys
 import threading
@@ -13,6 +14,9 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+
+from agent_hub.http import timing
+from tests.platform.hub.measured import measured as figure_of
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -801,6 +805,22 @@ def test_a_figure_of_measured_work_is_fed_into_its_row(tmp_path: Path, capsys: p
     assert "1 hub.request lines skipped" in err
     assert "left out, no route of the hub: WORK unnamed" in err
     assert "over 100 ms: WORK hubfacts.due: 1 of 1 requests, the slowest 120.50 ms" in err
+
+
+def test_a_figure_just_over_the_bound_stays_over_it_in_its_line(
+    caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`tests/platform/hub/measured.py` rounds only what it prints: the line of 100.004 ms reads over 100 ms, so its row
+    is over the bound (`scripts/response_times_check.py`)."""
+    with caplog.at_level(logging.INFO, logger=timing.LOGGER):
+        figure_of("hubfacts.due", 0.100004)
+    assert capsys.readouterr().out == "hubfacts.due: 100.00 ms\n"
+    (line,) = [record.getMessage() for record in caplog.records if "hub.measured" in record.getMessage()]
+    row = times.measurement(f"2026-12-24T10:00:00Z INFO: {line}")
+    assert row is not None
+    assert row.endpoint == "WORK hubfacts.due"
+    assert float(row.duration_ms) > times.BOUND_MS
+    assert not times.within(row)
 
 
 def test_the_file_of_the_repository_reads_back_unchanged_when_it_exists() -> None:
