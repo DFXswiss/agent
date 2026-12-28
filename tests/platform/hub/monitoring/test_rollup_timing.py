@@ -20,8 +20,9 @@ the disk reads of a runner since #1865 (DISK-SERIES, `DISK`), which the rollup t
 The buckets are counted beside the pass (`rollup.touched_buckets` on the test's own connection) and asserted as the
 rows written, more than one chunk. The pass is run `RUNS` times as `rollup.roll_up` runs it, each in a transaction that
 is rolled back, so every run finds the same work; every statement of it is timed to its last row and held to 100 ms. The
-plan of `ROLLUP` must read each touched bucket's samples by its own key (a nested loop over the touched buckets), never
-join them to the whole raw table (a merge or hash join over `metric_sample`).
+plan of `ROLLUP` must read each touched bucket's samples by its own key (a nested loop over the touched buckets, the
+entity and the bucket's time as the index condition, `KEYED`), never join them to the whole raw table (a merge or hash
+join over `metric_sample`).
 
 Before #2074 one statement found the touched buckets with the cursor read in a subquery, so the planner guessed a third
 of the table as touched and joined them to every raw sample in a merge join; read through the key in one statement it
@@ -32,6 +33,7 @@ The figures are in #2074.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any, cast
 
@@ -59,6 +61,8 @@ reads, its late-commit window and the backlog's hour included. The older ones ar
 without, which writes the scene with less I/O on a work VM of one core; the pass reads none of them."""
 READ = f"g < {DISK} AND g %% 7 <> 0"
 """A sample with the guest's figures: every seventh sample's guest read timed out (a gap)."""
+KEYED = ("entity_kind = t.entity_kind", "entity_id = t.entity_id", "ts >= t.bucket", "ts < (t.bucket + ")
+"""The index condition of a read of one touched bucket's samples: its entity and both ends of its time."""
 WVM = "'wvm-' || lpad(to_hex(v), 8, '0')"
 SAMPLES_SQL = f"""
 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, cpu_ratio, mem_used_bytes,
@@ -127,6 +131,13 @@ def _scene(
     return bounds, touched
 
 
+def _nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """The node `plan` of a plan and every node below it."""
+    yield plan
+    for child in plan.get("Plans", []):
+        yield from _nodes(child)
+
+
 def _keyed_plan(connection: Any, bounds: dict[str, Any], touched: list[rollup.Key]) -> None:
     """The plan of `ROLLUP` for one chunk, printed and asserted (module docstring)."""
     columns = (list(column) for column in zip(*touched[: rollup.CHUNK], strict=True))
@@ -136,6 +147,12 @@ def _keyed_plan(connection: Any, bounds: dict[str, Any], touched: list[rollup.Ke
     assert "Nested Loop" in plan, plan
     assert "Merge Join" not in plan, plan
     assert "Hash Join" not in plan, plan
+    [(tree,)] = connection.execute(f"EXPLAIN (FORMAT JSON) {rollup.ROLLUP}", chunk).fetchall()
+    reads = [node for node in _nodes(tree[0]["Plan"]) if node.get("Relation Name") == "metric_sample"]
+    assert reads, plan
+    for read in reads:  # a nested loop may also walk an index by time alone, over the samples of every entity
+        by = read.get("Index Cond") or read.get("Recheck Cond", "")
+        assert all(part in by for part in KEYED), plan
 
 
 @pytest.mark.parametrize("scene", ["steady", "backlog"])
