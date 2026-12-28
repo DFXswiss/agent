@@ -2383,6 +2383,7 @@ def test_an_organizations_subscription_that_is_gone_or_does_not_open_is_listed_s
     assert gone not in rows  # removed between the list and its read
     assert (rows[broken]["result"], rows[broken]["reason"]) == ("unchanged", "unverifiable")
     assert answer["unverifiable"] == [broken]
+    assert answer["unverifiable_subscriptions"] == [{"id": broken, "provider": "claude"}]
 
 
 # --- the tool's error branches of the organization's KAS login ---
