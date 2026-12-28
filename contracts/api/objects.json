@@ -6003,6 +6003,195 @@
       "additionalProperties": false,
       "description": "a subscription of the caller with its newest reading (null before the first one), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
     },
+    "one_subscription": {
+      "type": "object",
+      "description": "PR-3381: a subscription of either provider in the one shape of the lists asked with list=one, the same fields in every row; a value the provider cannot have, or the hub cannot judge for it, is null, never absent",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "claude_subscription",
+            "openai_subscription"
+          ],
+          "description": "the kind of the credential record, as its signed header names it"
+        },
+        "provider": {
+          "$ref": "#/$defs/provider_family",
+          "description": "the provider family of the kind: `claude` for a claude_subscription, `openai` for an openai_subscription"
+        },
+        "owner_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "primary": {
+          "type": "boolean",
+          "description": "the one record of its kind the endpoints without a record ID address"
+        },
+        "version": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "use": {
+          "type": "object",
+          "description": "the mirror of the record's sealed use (ADR-090 section 3): whom it serves beside its owner; pool false and no organization without one",
+          "properties": {
+            "pool": {
+              "type": "boolean"
+            },
+            "orgs": {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minItems": 0,
+              "maxItems": 50
+            }
+          },
+          "required": [
+            "pool",
+            "orgs"
+          ],
+          "additionalProperties": false
+        },
+        "reading": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_reading"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the newest reading, null before the first one"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_state"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the state the hub derives from the reading and its limits, null without a reading"
+        },
+        "fable_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_fable_state"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the state for using Fable only; null without a reading and for a provider without that model"
+        },
+        "duplicate": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "HOT-39: the record's account is already a subscription of one of the owner's organizations; null where the hub keeps no account of the record"
+        },
+        "need": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_need"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "SUB-NEED: what the subscription needs before it can be measured again, null when it needs nothing"
+        },
+        "limits": {
+          "type": "array",
+          "description": "the limits of the hub that hold for the subscription now (ADR-818 section 6), newest first, of several of one kind and model the one that ends last; one that holds for a single session is left out; until null: no known end; the history is GET /v1/subscriptions/{id}/limits",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "blocked",
+                  "exhausted",
+                  "deferred",
+                  "refused_model",
+                  "runner_refused"
+                ]
+              },
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "until": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "at",
+              "until",
+              "model"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 20
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "provider",
+        "owner_id",
+        "primary",
+        "version",
+        "epoch",
+        "created_at",
+        "updated_at",
+        "use",
+        "reading",
+        "state",
+        "fable_state",
+        "duplicate",
+        "need",
+        "limits"
+      ]
+    },
     "shared_subscription_reading": {
       "type": "object",
       "properties": {
@@ -13601,6 +13790,39 @@
         },
         "updated_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "hold": {
+          "description": "why the hub does not merge the head, and who can (contracts/changes/PULL-RECORDS-MERGE-HELD.md): reason the first open condition or why the merge executor took no request, merged_by person, or hub once what the reason names no longer holds, at the time of the hub's build that says so; null while nothing holds it, it is not open or the hub merges nothing outside the core repositories; absent from an older hub",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_:]{0,58}$"
+                },
+                "merged_by": {
+                  "type": "string",
+                  "enum": [
+                    "person",
+                    "hub"
+                  ]
+                },
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "reason",
+                "merged_by",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

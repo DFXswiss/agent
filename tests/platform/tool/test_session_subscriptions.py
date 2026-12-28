@@ -12,14 +12,15 @@ from typing import Any
 
 import pytest
 
-from agent_platform import orgsubs, subaddresses, subscriptions
+from agent_platform import subaddresses, subscriptions
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
 from .fakes.consumption import consumption, empty
+from .fakes.onelist import FORMS
 from .fakes.sessions import add_session
 from .fakes.sessions import state_of as sessions_of
-from .fakes.subscriptions import add, state_of
+from .fakes.subscriptions import add, second, state_of
 from .hubfake import HubFake, Json, User
 from .seeding import default_wg, new_task
 from .test_admit import team
@@ -125,13 +126,13 @@ def test_the_one_in_use_now_takes_the_address_of_the_entry_of_its_owner(
 
 @pytest.mark.parametrize("provider", ["claude", "openai"])
 def test_a_served_subscription_the_user_gave_away_is_named_by_the_address_its_entry_carries(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, provider: str
+    tool: Tool, hub: HubFake, account: User, provider: str
 ) -> None:
     """The user held it at the use and holds another one of the same program now: the address the hub returns with the
     entry, or why there is none; "no longer in your list" only for an entry of an older hub that carries neither."""
     acme = team(tool, "Acme")
     if provider == "openai":
-        _own_program(monkeypatch, "decodable")
+        second(hub, account, PROGRAM_LOGINS["decodable"][0])
     else:
         add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
     session = add_session(hub, new_task(tool, default_wg(hub, account)))
@@ -661,20 +662,21 @@ PROGRAM_LOGINS: dict[str, tuple[Json, str | None]] = {
 """The user's own login of the second program by case, and the reason its answers name for a stored address."""
 
 
-def _own_program(monkeypatch: pytest.MonkeyPatch, case: str) -> tuple[str, str | None]:
-    """The user holds the login `case` of the second program: its ID, and the reason of `PROGRAM_LOGINS`."""
+def _own_program(hub: HubFake, account: User, case: str, form: str) -> tuple[str, str | None]:
+    """The user holds the login `case` of the second program at a hub of `form`: its ID, and the reason of
+    `PROGRAM_LOGINS`."""
+    state_of(hub).older = form == "older-hub"
     login, reason = PROGRAM_LOGINS[case]
-    program = uuid7()
-    monkeypatch.setattr(orgsubs, "_own_program_record", lambda _account: (program, 1, "A" * 86, dict(login)))
-    return program, reason
+    return second(hub, account, login), reason
 
 
+@pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("case", PROGRAM_LOGINS)
 def test_usage_names_the_reason_of_a_stored_address(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, case: str
+    tool: Tool, hub: HubFake, account: User, case: str, form: str
 ) -> None:
     """Review 1 of #3011: the answer of `subscriptions usage` itself carries `address_fallback`, for no other row."""
-    program, reason = _own_program(monkeypatch, case)
+    program, reason = _own_program(hub, account, case, form)
     own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
     entries = [_entry(record, account.id, _person(account.id)) for record in (program, own)]
     state_of(hub).usage = {"period": "week", "subscriptions": entries}
@@ -687,13 +689,14 @@ def test_usage_names_the_reason_of_a_stored_address(
     assert "pasted-token" not in json.dumps(found)
 
 
+@pytest.mark.parametrize("form", FORMS)
 @pytest.mark.parametrize("case", PROGRAM_LOGINS)
 def test_the_decision_names_the_reason_of_a_stored_address(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, case: str
+    tool: Tool, hub: HubFake, account: User, case: str, form: str
 ) -> None:
     """Review 1 of #3011: the chosen subscription, the candidates and the line of the decision of `session show` name
     the reason as `now` and `served` of the same answer do."""
-    program, reason = _own_program(monkeypatch, case)
+    program, reason = _own_program(hub, account, case, form)
     own = add(hub, account.id, sealed(hub, account, body()), reading(40.0))
     session = add_session(hub, new_task(tool, default_wg(hub, account)))
     served = _served(program, account.id, 1.0)
@@ -712,7 +715,8 @@ def test_the_decision_names_the_reason_of_a_stored_address(
         assert ("address_fallback" in row) == (reason is not None)
     [other] = decision["candidates"]
     assert (other["title"], "address_fallback" in other) == ("team@example.com", False)
-    name = "seat@example.com" if reason is None else "seat@example.com [address_fallback: token_unreadable]"
+    # the use of the own sessions stands beside the address, as for the first provider's login
+    name = "seat@example.com (own sessions)" + ("" if reason is None else " [address_fallback: token_unreadable]")
     assert decision["text"] == f"Runs on {name} \N{EN DASH} 40% free, the most of the subscriptions it may use."
     # as a candidate that was not chosen; the line names the other one and no reason
     decision = shown(_decision(_candidate(40.0, subscription_id=own), _candidate(12.0, subscription_id=program)))[
