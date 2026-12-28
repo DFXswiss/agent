@@ -531,7 +531,7 @@ def test_the_summary_holds_the_figures_alone(watch: Watch) -> None:
     whole = reader.get(PATH).json()
     found = reader.get(PATH, params={"part": "summary"}).json()
     assert not {"devices", "vms", "orgs", "ci_pulls", "images"} & set(found)
-    for name in ("summary", "hardware_total", "work_state", "assignment_cap", "hub_starts"):
+    for name in ("summary", "hardware_total", "work_state", "assignment_cap", "hub_starts", "free"):
         assert found[name] == whole[name], name
     low = sum(1 for item in whole["devices"] if item["capacity_low"])
     devices, vms = len(whole["devices"]), len(whole["vms"])

@@ -1,0 +1,17 @@
+{
+  "part": "summary",
+  "summary": {
+    "devices": 0,
+    "online": 0,
+    "paused": 0,
+    "usable": 0,
+    "vms": 0,
+    "memory_alarms": 0,
+    "active_vms": 0,
+    "active_sessions": 0
+  },
+  "free": null,
+  "devices_total": 0,
+  "low_total": 0,
+  "vms_total": 0
+}
