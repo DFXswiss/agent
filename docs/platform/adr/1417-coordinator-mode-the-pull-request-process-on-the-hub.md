@@ -18,6 +18,7 @@ Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only
 Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, a conflict, fix or `ask` job nobody works on is ordered again without an end, so `asked` is no last step.
 Amended on 2026-12-27 by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): an unconfirmed job is told again at growing intervals, a resting session that never takes it is replaced after one hour, and a start that ended without taking it is repeated.
 Amended on 2026-12-27 by [ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md): the step `done` reads what holds the finished pull request, orders a job for what a session can remove, names a person's step `person_merge` and gives the hub one hour for its own.
+Amended on 2026-12-27 by [ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md): while the hub leads, a hand-back ends once the hub can lead the pull request and is ordered again until then, and the wait for a person holds only Ready and the merge.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

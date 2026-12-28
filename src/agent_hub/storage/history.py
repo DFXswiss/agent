@@ -1333,8 +1333,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step": (
             "3c",
-            "the same per device and token file; the samples are in operator_sample and row_history"
-            " (20261224091001_subscription_step, 20261226203500_subscription_course)",
+            "the same per device and token file, empty since 20261227165119_no_token_files; the samples are in"
+            " operator_sample and row_history (20261224091001_subscription_step)",
         ),
         "subscription_course": (
             "3c",
@@ -1345,8 +1345,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_course": (
             "3c",
-            "the same per device and token file; the samples are in operator_sample and row_history"
-            " (subscriptions.steps, 20261226203500_subscription_course)",
+            "the same per device and token file, empty since 20261227165119_no_token_files; the samples are in"
+            " operator_sample and row_history (20261226203500_subscription_course)",
         ),
         "subscription_step_gap": (
             "3c",
@@ -1356,8 +1356,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step_gap": (
             "3c",
-            "the same per device's sample of a token file; the samples are in operator_sample and row_history"
-            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
+            "the same per device's sample of a token file, empty since 20261227165119_no_token_files; the samples are"
+            " in operator_sample and row_history (20261226092037_subscription_step_gap)",
         ),
         "subscription_newest": (
             "3c",
@@ -1367,8 +1367,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_newest": (
             "3c",
-            "the same per device, token file and whether the sample read it; the samples are in operator_sample and"
-            " row_history (subscriptions.steps, 20261224221700_subscription_newest)",
+            "the same per device, token file and whether the sample read it, empty since"
+            " 20261227165119_no_token_files; the samples are in operator_sample and row_history"
+            " (20261224221700_subscription_newest)",
         ),
         "runner_usage_entity": (
             "3c",

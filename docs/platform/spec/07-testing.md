@@ -402,10 +402,10 @@ and the agent tool.
 - ID: E2E-61
   - Name: No approval as a precondition (KOR-49, ADR-079)
   - Topology: T1
-  - Steps (summary): The operator sets `open_platform_access` off and on (`set-policy`) and grants the role `operator`; an agent founds team organizations and creates tasks with `agent-platform task create`; a further runner instance with a pool of the operator's subscriptions; `grant-operator-subscriptions` and `--revoke`; a person with the preference API key and no credential;
+  - Steps (summary): The operator sets `open_platform_access` off and on (`set-policy`) and grants the role `operator`; an agent founds team organizations and creates tasks with `agent-platform task create`; `grant-operator-subscriptions` and `--revoke`; a person with the preference API key and no credential;
     a push to `main` and a commit to `main` after the workgroup lists `main` (GitHub double); a switch entry signed by another key; a private organization without a platform invitation with `open_platform_invites` on; credit 0 with billing active
   - Asserted outcomes: Switch off: the task waits `platform_access_required` and the operator gets one `operator.request` (`platform_access_required:<org>`), `waiting` lists it; switch on: the new organization has platform access, the tool assigns the platform device itself and the task runs with the platform model access;
-    the pool serves the granted organization (`subscription`) and stops after the revocation without a runner restart; the start fails `model_access_unavailable`, the chat shows the card, the stored key continues the task in a new session by itself; the push succeeds, the later commit is `branch_protected`; the forged entry is `log_signature`, head, switch and the runner's log unchanged;
+    the grant of the operator's subscriptions is in the platform log and visible to the organization until its revocation; the start fails `model_access_unavailable`, the chat shows the card, the stored key continues the task in a new session by itself; the push succeeds, the later commit is `branch_protected`; the forged entry is `log_signature`, head, switch and the runner's log unchanged;
     `platform_invite_required`; the task waits `credit_exhausted` and the operator gets `credit_exhausted:<org>`; plaintext scan
 - ID: E2E-66
   - Name: Platform browser (KOR-44, ADR-085)
@@ -1134,8 +1134,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,
     and posts the commit status `heavy results check` on that head, which no ruleset requires
 - Workflow: `platform-release-gate.yml` (`release gate`)
-  - Trigger: the release pull request `staging` -> `main` (opened, reopened, new head) and a person's re-run, nothing else ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13)
+  - Trigger: the release pull request `staging` -> `main` (opened, reopened, new head), a person's re-run, and one dispatch of `auto-release-pr.yaml` on `staging` for the pull request it opened, with the input `pr`, nothing else ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15)
   - Jobs: `gate` judges the light checks, the items `heavy results` (the same script at the head of that pull request) and `response times` (`scripts/response_times_check.py` at that head) and the two review records, and posts the status `release gate`, which the hub's merge into `main` waits for and no ruleset requires; it starts no suite and no measurement
+    A dispatched run judges only the open pull request into `main` from `staging` of this repository whose head is its commit; with any other number it sets `release gate` of its commit to `pending` and ends red.
     An administrator of the organization may approve the release past a gate that failed, is missing or still runs ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
     A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`

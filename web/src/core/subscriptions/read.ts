@@ -2,9 +2,9 @@
 // only these functions change:
 // - Every read has a generation, the later the read the higher. What a read says counts only while no later read has
 //   answered: a slow answer never takes the place of a newer one, and an earlier failure says nothing about it.
-// - Every read belongs to the right it was made with (for the figures: with the names of the holder of the role
-//   `operator` or without). Every change of that right begins a new turn with nothing known (`readFor`): neither the
-//   value nor the failure of an earlier turn is shown again or comes in late, also once the reader has the right back.
+// - Every read belongs to the right it was made with. Every change of that right begins a new turn with nothing known
+//   (`readFor`): neither the value nor the failure of an earlier turn is shown again or comes in late, also once the
+//   reader has the right back.
 // - A failure keeps the value of before, marked as of an earlier read (`failed`), until that read or a later one answers.
 //   An answer that keeps the value held brought none of its own and ends no failure.
 
