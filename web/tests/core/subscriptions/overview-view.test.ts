@@ -347,10 +347,11 @@ describe('the orders of the list', () => {
     expect(own('most-free')).toEqual(['b-own', 'c-own', 'a-own', 'none']);
   });
 
-  it('put one without the hub\'s figures by its name, and behind every one with them in an order by figures', () => {
+  it("put one without the hub's figures by its name, and behind every one with them in an order by figures", () => {
     const { found, orders } = list();
+    const listed = [...found.values(), { row: row('aa-new'), account: null }];
     const own = (order: (typeof LIST_ORDERS)[number]) =>
-      inOrder([...found.values(), { row: row('aa-new'), account: null }], order, orders, ({ row: { key } }) => key, 'en')
+      inOrder(listed, order, orders, (entry) => entry.row.key, 'en')
         .map((entry) => entry.row.key)
         .slice(0, 5);
     expect(own('name')).toEqual(['a-own', 'aa-new', 'b-own', 'c-own', 'none']);
