@@ -621,16 +621,17 @@ _OPERATIONS = (
 `operation_task_running` serves it: a task keeps thousands of ended ones. Of the tasks with a delivered job also
 those that ended within `DELIVERY_BOUND` (`store._WORK`), among the ones requested since `began`, by the index
 `operation_task`."""
+_OF_SESSION = "x.task_id, x.id, x.depth, x.state, x.created_at, x.agent_profile"
 _SESSIONS = (
     "SELECT s.task_id, s.id, s.depth = 0, s.state, s.created_at,"
     " coalesce(s.agent_profile ->> 'name' = 'review', false),"
     " (SELECT t.at FROM hub.session_transition t WHERE t.session_id = s.id ORDER BY t.seq DESC LIMIT 1),"
     " (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working')"
-    " FROM (SELECT x.* FROM unnest(%(tasks)s::uuid[]) AS k(task) JOIN hub.session x ON x.task_id = k.task"
+    f" FROM (SELECT {_OF_SESSION} FROM unnest(%(tasks)s::uuid[]) AS k(task) JOIN hub.session x ON x.task_id = k.task"
     " AND x.state NOT IN ('stopped', 'failed') WHERE x.state <> ALL(%(quiet)s) UNION ALL"
-    " SELECT x.* FROM hub.session x WHERE x.id = ANY(%(named)s) AND x.task_id = ANY(%(tasks)s)"
+    f" SELECT {_OF_SESSION} FROM hub.session x WHERE x.id = ANY(%(named)s) AND x.task_id = ANY(%(tasks)s)"
     " AND x.state = ANY(%(quiet)s) UNION ALL"
-    " SELECT x.* FROM hub.session x WHERE x.task_id = ANY(%(resting)s::uuid[]) AND x.state = ANY(%(quiet)s)"
+    f" SELECT {_OF_SESSION} FROM hub.session x WHERE x.task_id = ANY(%(resting)s::uuid[]) AND x.state = ANY(%(quiet)s)"
     " AND x.id <> ALL(%(named)s::uuid[]) AND (x.depth = 0 OR x.active_at >= %(moved)s)) s"
 )
 """The sessions of the tasks that run, through the partial index `session_task_live`, and those a job or an operation
@@ -644,9 +645,9 @@ _LINKS = (
 )
 """The newest links of each task in the roles asked for, as the machine reads them (`store.LINKS`)."""
 _CHECKS = (
-    "SELECT p.id, c.* FROM hub.core_pull p CROSS JOIN LATERAL ("
+    "SELECT p.id, c.running, c.ended FROM hub.core_pull p CROSS JOIN LATERAL ("
     + store.CHECK_RUNS.format(repo="p.repo_id", head="p.head_sha")
-    + ") c WHERE p.id = ANY(%(ids)s)"
+    + ") c(running, ended) WHERE p.id = ANY(%(ids)s)"
 )
 """Whether a check run of the head runs and when the newest one ended (`store.checking`), of the pull requests whose
 job may rest and of the finished ones."""
