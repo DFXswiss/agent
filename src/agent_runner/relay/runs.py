@@ -479,7 +479,9 @@ class Runs:
     store: Any
     enqueue: Callable[[Any, str, Mapping[str, Any]], Awaitable[Any]]
     cost: Callable[[str, Mapping[str, int]], int]
-    """The list price of a request in micro-USD (`agent_runner.model.catalog`)."""
+    """The list price of the used tokens in micro-USD (`agent_runner.model.catalog`). The counts are summed over the
+    requests of an item, so a model whose price rises with the length of a request (`long_context_price`) must not run
+    here; no model a run may use has one."""
     log: Callable[[str], None] = lambda _text: None
     meters: dict[str, Meter] = field(default_factory=dict)
     unposted: dict[str, Issued] = field(default_factory=dict)
