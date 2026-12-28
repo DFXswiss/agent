@@ -167,7 +167,7 @@ Every other period the grep below finds (merged develop 042e8bc), with whether i
 | `MEMORY_EVERY_S` | `metrics/loopwatch.py` | 5 s | no; `getrusage` |
 | `PERIOD_S`, `WAITING_EVERY_S` | `operations/pipeline.py` | 5 s, 60 s | no in the round; an operation it runs may |
 | `PERIOD_S` | `prompts/deliver.py` | 5 s | no; HTTP over the socket Lima forwards |
-| `POLL_S` | `quota/operator.py`, `quota/subscription.py` | 900 s each | no |
+| `POLL_S` | `quota/subscription.py` | 900 s | no |
 | `PERIOD_S` | `reconcile/engine.py` | 30 s | no in the engine; a step may call `limactl` through its area |
 | `REFRESH_INTERVAL_S` | `requests/service.py` | 2 s | no in the refresh; a request's handler may |
 | `INTERVAL_S` | `retention/tasks.py` | 600 s | no |
@@ -327,7 +327,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Since 2026-12-24: the second part of ML-06 (#2885, `develop` 7d69364), the fourth and fifth parts of ML-18 (#2804, `develop` e5e2957; #2802, `develop` 1c0f509), #2806 (`develop` 5f8ed9c) and the follow-ups of ML-15 and ML-16 (#2651, `develop` 7a85da7).
   - On 2026-12-27: step 1 of the second part of ML-05 (#3200, `develop` 564d32f) and the follow-up of ML-06 (#3176, `develop` 84a4ebb).
   - Later on 2026-12-27 (read at `develop` 2ed0221, so the line "Merged" above is short of them): steps 2 and 3 of the second part of ML-05 with their follow-ups (#3292, `develop` 1cbbd9c, and #3342, `develop` 0ae6144; #3348, `develop` 17e2d3b, and #3376, `develop` 37cefb8) and point (a) of ML-17 (#2965, `develop` 457deb2); see their packages.
-- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (its package names it: the announcement of `work.placed`, the wiring of `spawn` (#3456), the places of a device socket for calls (#3341), the end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
+- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (its package names it: its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance and its switch; its violations over 100 ms are no condition any more, see its package).
 - In work, an open draft of the task of ADR-2020: #3292, step 2 of the second part of ML-05 (the image executor on the archive channel); merged since (`develop` 1cbbd9c, see above).
 - Closed without merge: #2902 (the session VM fetches a checkout itself), closed on 2026-12-27 as superseded by #3055 (`develop` 8699de4, the addendum of [ADR-370](adr/370-github-quota.md) "Git data travels over the Git protocol")
   - Its codeload link would add a counted GitHub request and a read of GitHub from inside the session VM ([E-93](KONZEPT.md#e-93)), and GitHub's archive is not the commit's tree.
@@ -521,54 +521,66 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, third part: pull request #2236 (merged, `develop` 1afbc07), behind the same switch ([contracts/changes/ML-18-CALLS-STREAM.md](../../contracts/changes/ML-18-CALLS-STREAM.md))
     - the phase `calls` of `agent_hub.runplace.stream`, an end admitted against `hub.work_placement` (`agent_hub/workplace/stream.py`) and the hint `work.call`
     - `agent_runner/workvm/calls.py`, the `Link` of `agent_runner.workvm.remote`
-  - Covered by, fourth part: pull request #2804 (merged, `develop` e5e2957), the session's device (the source), without effect until a runner announces `work.placed`
+  - Covered by, fourth part: pull request #2804 (merged, `develop` e5e2957), the session's device (the source), without effect while `work_vm_anywhere` is off
     - `agent_runner/workvm/placed_source.py`: the start, the calls, the end and the daemon pass `workvm_placed` of a placed VM
     - `HubLink.start_request` takes `placed`, `_central_start` makes no local `attempt()` for it, `Deps.shell_for` returns its `PlacedShell` over `RemoteShell`
     - the record of the VM names its placement, target and sealed call key (runner migration `20261226224858_workvm_placed`)
-  - Covered by, the source's own conditions: pull request #3328, without effect until a runner announces `work.placed` ([contracts/changes/ML-18-UNREADY-DEVICE.md](../../contracts/changes/ML-18-UNREADY-DEVICE.md))
+  - Covered by, the source's own conditions: pull request #3328, places nothing while `work_vm_anywhere` is off ([contracts/changes/ML-18-UNREADY-DEVICE.md](../../contracts/changes/ML-18-UNREADY-DEVICE.md))
     - a session's device without a work image, without the volume of its slot homes or without its boundary asks the hub before it refuses (`WorkVms._elsewhere`), and its polls name the reason as `unready`
     - the hub leaves that device out while the polls name it (`agent_hub.workplace.store.admit`)
-  - Covered by, fifth part, the target: pull request #2802 (merged, `develop` 1c0f509), inert until a device announces `work.placed`
+  - Covered by, fifth part, the target: pull request #2802 (merged, `develop` 1c0f509), inert while `work_vm_anywhere` is off
     - `agent_runner/workvm/placed_target.py` carries out `work_placements` (the reconcile step of that name) and joins the calls at the hint `work.call`
     - the scratch files of a placement's calls are sealed with its task's key, and none is written without it (#3335, ADR-776 section 2b)
-    - its bounds: pull request #3466 - at most 1 GiB of kept answers per placement, no file of a call cancelled with its placement, the task volume opened with the target's own key, a stopped VM that no job list starts, and a browser only its source ends
-    - a running placement is not taken up again after a restart of the daemon: what makes a repeated call safe lives in memory only (`remote.RemoteServer`), so it ends with the reason `restart`
+    - its bounds: #3466 - 1 GiB of kept answers per placement besides the newest and those being sent, no file of a call cancelled with its placement, volume opened with the target's key, a stopped VM no job list starts, a browser only its source ends
+    - a running placement is not taken up again after a restart of the daemon: what makes a repeated call safe lives in memory only (`remote.RemoteServer`), so it ends with the reason `restart`, once the hub said that it still runs (#3629)
     - the hub takes the samples of a placed work VM from its target (`agent_hub/outbox/handlers_metrics.py`)
-  - Covered by, sixth part, no VM outlives its source: pull request #3319, inert until a device announces `work.placed` ([contracts/changes/ML-18-ORPHANED-PLACEMENTS.md](../../contracts/changes/ML-18-ORPHANED-PLACEMENTS.md))
+  - Covered by, sixth part, no VM outlives its source: pull request #3319, reports an empty list while `work_vm_anywhere` is off ([contracts/changes/ML-18-ORPHANED-PLACEMENTS.md](../../contracts/changes/ML-18-ORPHANED-PLACEMENTS.md))
     - `placed_source.py` keeps an end without a VM row until the hub took it (runner migration `20261227132219_workvm_placement_end`) and reports every minute the placements it holds
     - the hub ends a running placement two reports in a row do not name (`agent_hub/workplace/store.py` `held`, hub migration `20261227132217_work_placement_missing`)
-  - Covered by, a call without an answer: pull request #3460, without effect until a runner announces `work.placed`
+  - Covered by, a call without an answer: pull request #3460, without effect while the switch `work_vm_anywhere` is off
     - after a restart of the target's runner no call runs twice, and the source ends an open one with the hub's word on the placement (`PlacedShell`, `remote.Sent`)
     - the tool error says once whether the command ran, did not run or may have run (`manager.CommandLost`), and the VM ends at once
     - a device that becomes unready between its two looks asks the hub before it refuses (`WorkVms.obtain`)
   - Covered by, seventh part, a stopped VM keeps its disk: pull request #3455, the hub ([contracts/changes/ML-18-STOPPED-PLACEMENTS.md](../../contracts/changes/ML-18-STOPPED-PLACEMENTS.md))
     - the state `stopped` with `kept_until` (hub migration `20261227192456_work_placement_stopped`), `stop` and `resume` of `agent_hub/workplace/store.py` and the job `workplace.kept`
     - the runner's part is released only after every hub runs this one: an older hub leaves a stopped placement out of the target's orders, so its disk would be deleted
-    - left, the runner: the source stops and resumes a placed VM instead of ending it (`placed_source.py`, `manager.py`), the target keeps and starts the disk (`placed_target.py`)
-  - Left, after the fifth part (each read again at `develop` 7d69364):
-    - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature; the features the runner announces (`agent_runner/sync/ws.py`) do not name it
+  - Covered by, seventh part, the runner: pull request #3469, inert while `work_vm_anywhere` is off ([contracts/changes/ML-18-STOPPED-PLACEMENTS-RUNNER.md](../../contracts/changes/ML-18-STOPPED-PLACEMENTS-RUNNER.md))
+    - `placed_source.py` has the hub stop a session's or task's VM and starts it again from its disk on the same target, or says why not
+    - `placed_target.py` keeps the disk of a stopped placement, also over a restart of the daemon (runner migration `20261227194730_workvm_kept_placement`)
+    - both name the attempt (`resumed_at`) in their requests and reports, so a late one of an older attempt changes nothing
+  - Covered by, the announcement of `work.placed`: pull request #3488, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-ANNOUNCED.md](../../contracts/changes/ML-18-ANNOUNCED.md))
+    - `agent_runner/sync/ws.py` names the feature, with the raise files `runner_raises/PR-3488.json` of the kind `rule` (E-89)
+    - a target whose join the hub refuses `busy` opens its end again while the source's end waits (`calls.JOIN_TRIES`)
+    - a stopped VM goes on starting when its session gives up the process it starts for after 30 s, so a VM that takes longer still comes up (`PlacedTarget._running`)
+    - no idle stop takes a VM in which a long-lived process of its session lives, and its idle time counts from the end of that process (`WorkVms.placed_processes`)
+    - the end-to-end test of the production runners on the hub over the device sockets: `tests/platform/hub/stream/test_work_call_stream.py`
+  - Covered by, no kept disk is lost by a restart or a refused report: pull request #3629, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-KEPT-OVER-RESTART.md](../../contracts/changes/ML-18-KEPT-OVER-RESTART.md))
+    - after a restart the target stops a placed VM with its disk and lets the hub decide (`WorkVms._adopt`, `PlacedTarget._left`); one it had stopped itself it reports `stopped`
+    - a refused report ends a placement only as `not_found` (`PlacedTarget._report`)
+    - the source stops a VM on its side whose placement the hub names `stopped` (`PlacedSource._follow_stop`), with the raise files `runner_raises/PR-3629.json` of the kind `rule` (E-89)
+    - of a job a placed VM's device gave no word on, the session hears that it is not known whether it finished (`WorkVms._settle_runs`)
+  - Left (each read again with #3488):
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
       - both ends are wired with #3456 (`PlacedShell.spawn`, and `placed_target` gives `Calls.add` its `spawn`), which also adds the browser's screen and the files of `browser_upload` ([contracts/changes/ML-18-CONNECTED-PROCESSES.md](../../contracts/changes/ML-18-CONNECTED-PROCESSES.md))
     - the places of a device socket for placed VMs: done with #3341, 16 ends of the phase `calls` beside the 4 of placed runs, each with its own lane (`agent_hub.runplace.stream`, "Lanes" and "Places")
       - all calls and long-lived processes of one placement share one stream, which holds one place at the source and one at the target, both on the same socket when one device is both
       - it is open while a call or a process runs and `IDLE_SECONDS` longer, so a screencast or relay holds it for its whole duration
       - twelve placed VMs in use at a device in one role leave its further calls in that role `busy`, and eight whose source and target it is all its further calls, never a placed test run
-      - left: a target whose join is refused `busy` does not try again by itself, so its source hears `unpaired` after 60 s and opens again
-    - the end-to-end test of real runners on the hub over the device sockets, and its acceptance run on `dev` with three devices (#2236 names it)
+    - the acceptance run on `dev` with three devices (#2236 names it), before the switch goes on
   - The docstring of `agent_hub.capacity.starts`, the comment of `pinned` in `_admit` and `agent_hub/capacity/stuck.py` name the binding as the state while the switch is off or the feature missing
   - Depends on: ML-01 and ML-19 (its stream, for what is left after the second part); takes up #1894 (the device state's children)
-  - Release first: yes, the runner and the hub; the minimum rises for VM operation (ADR-1932), and the hub places a start elsewhere only between devices that announce the feature
+  - Release first: yes, the hub, then the runner; the minimum does not rise (ADR-1932), because the hub places a start elsewhere only between devices that announce the feature, so no older runner gets an order it carries out wrongly
   - Owner: no; the design keeps E-67, E-87, E-92 and E-96 (D-2020-13, D-2020-14)
 - Package: ML-19
   - Title: Every test run starts on the least loaded eligible device, and its sealed workspace and result pass between the devices as frames on their device sockets with credit flow control, nothing kept at the hub (ADR-1774 V2, V3 for runs, V9)
   - Covered by: #1776 (merged, `develop` d9e9546, 2026-12-23; its follow-up #2165): `_dispatch_run` and `_admit_run` of `agent_hub/capacity/starts.py`, `agent_hub/runplace/` (store, routes, stream), `hub.run_placement`, `agent_runner/runplace/source.py` and `target.py`
-  - State: behind the switch `placed_test_runs` (its environments in `src/agent_hub/features.json`); ADR-1776 section 8 names the violations V1, V7, V23 and V66 of the hub call inventory that are repaired before the switch is widened
+  - State: behind the switch `placed_test_runs` (its environments in `src/agent_hub/features.json`); ADR-1776 section 8 names the violations V1, V7, V23 and V66 of the hub call inventory; since its amendment of 2026-12-27 their repair is no condition for widening the switch
   - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776), the condition of ADR-1776 for switching it on
-  - Left, V66: `POST /v1/device/run-placements/cancel` and `report` over 100 ms; #2167 was closed unmerged on 2026-12-24 by the owner's decision that every commit stays durable, and V66 stays open until the measurement of the hub in operation
-  - Left, V23: a `COMMIT` of `POST /v1/device/work-start` over 100 ms; #2160 was closed unmerged on 2026-12-24 by the same decision, and V23 stays open until the measurement of the hub in operation
-  - Left, V1: #1894 is merged (`develop` 0a5f080); V1 stays a violation of the hub call inventory until a run of CI measures it within the bound
-  - Left, V7: the first `POST /v1/tasks` after a restart that #1776 found was worked on by #2161 (merged, `develop` 88075dd)
-  - [V7](hub-call-inventory/V7.md) keeps that call open at priority 1 until a run on the release runners shows otherwise
+  - Not repaired, V66: one `POST /v1/device/run-placements/cancel` of 111.2 ms; #2167 was closed unmerged on 2026-12-24 by the owner's decision that every commit stays durable; the entry stays open and is no condition of the switch
+  - Not repaired, V23: a `COMMIT` of `POST /v1/device/work-start` over 100 ms; #2160 was closed unmerged on 2026-12-24 by the same decision, and by the owner's instruction of 2026-12-27 such an overrun is entered with its real value and not repaired, so V23 is no condition of the switch ([V23](hub-call-inventory/V23.md) keeps the figures)
+  - Not repaired further, V1: #1894 is merged (`develop` 0a5f080); V1 stays a violation of the hub call inventory until a run of CI measures it within the bound, and is no condition of the switch
+  - Not repaired further, V7: the first `POST /v1/tasks` after a restart that #1776 found was worked on by #2161 (merged, `develop` 88075dd)
+  - [V7](hub-call-inventory/V7.md) keeps that call open at priority 1 until a run on the release runners shows otherwise; it is no condition of the switch
   - Depends on: ML-01
   - Release first: yes, the hub first, then the runners
   - Owner: no; the physical acceptance needs a person's decision of an environment
@@ -649,7 +661,7 @@ Runner, the session's device (source):
 - `agent_runner/workvm/service.py` `HubLink.start_request` returns the state `placed` with its placement.
 - `agent_runner/workvm/manager.py` `_central_start`: on `placed` no local `attempt()`; the work VM's record names the target and the placement, and the start waits for the target's report `started` within the queue's deadline.
 - `Deps.shell_for(vm)` returns a `RemoteShell` for a placed VM, so every call through `shell(...)` works unchanged: `jobs.start_argv` of `workvm_exec`, `_wait`, `_kill`, `_jobs`, the `HELPER apply` of `push` and `_mirror`, the `HELPER pack` of `_sync` and `pack_into`, `packfile` of `fetch_file` and the browser helper.
-- `stop` and `release` of a placed VM end its placement at the hub, and the target deletes the VM; the mirror's manifests (`records.mirror`, `records.set_mirror`) stay with the source, which holds the session's workspace anyway.
+- `release` of a placed VM ends its placement at the hub, and the target deletes the VM; `stop` keeps the disk on the target until `kept_until`; the mirror's manifests (`records.mirror`, `records.set_mirror`) stay with the source.
 
 Runner, the target device, a new `agent_runner/workvm/remote.py`:
 
@@ -715,8 +727,9 @@ The dependencies of the packages, read on 2026-12-23 in their inventories and on
   - Left, as `agent_runner/central/session.py:43` names it: the wiring of the hand-over into the pipeline of 05-runner.md section 12.
 - ADR-538 section 4c (the image builds of the CI controller's loop, part of P4): built (#1396, #1397, #1419, #1449, #1461); ML-05 builds on it.
 - ADR-538 P5 (central platform key), P6 (strip) and P7 (sealed content, section 4a): not built; no open pull request builds them.
-- The violations of the hub call inventory that ADR-1776 section 8 repairs before `placed_test_runs` is widened:
-  - V23 (#2160) and V66 (#2167): both closed unmerged on 2026-12-24 by the owner's decision that every commit stays durable; both stay open until the measurement of the hub in operation.
+- The violations of the hub call inventory that ADR-1776 section 8 names; since its amendment of 2026-12-27 none of them is a condition for widening `placed_test_runs`:
+  - V23 (#2160): closed unmerged on 2026-12-24 by the owner's decision that every commit stays durable, and not repaired by the owner's instruction of 2026-12-27.
+  - V66 (#2167): closed unmerged on 2026-12-24 by the same decision; the entry stays open and is not repaired.
   - V1 (#1894): merged (`develop` 0a5f080); the entry stays a violation until a run of CI measures it within the bound.
   - V7: its call `POST /v1/tasks` after a restart was worked on by #2161 (merged, `develop` 88075dd) and stays open at priority 1 until a run on the release runners.
   - V7's other finding, the access decision at 1,000 candidates: its repair option is #1963 (open draft).

@@ -79,7 +79,7 @@ It releases a further record (not its owner's primary one) for `o` when its use 
 It also releases a further record that its use mirror puts into the operator's pool (`subscription_use.pool`) while its owner holds the platform role `operator` and the verified platform log grants `o` the operator's subscriptions (ADR-079).
 The use mirror is written by the owner's client and may name any organization; a mirror that names `o` while its owner is no active member of `o` (never was, or left) therefore adds nothing, and such a record counts only for the spans in which it served a session of `o`.
 A member's own primary record, and a pool record the rule does not release for `o`, likewise count only for the spans in which they served a session of `o`.
-The token files of platform devices (the operator's pool read per device, `hub.operator_sample`) are no records and are not counted (`pool_token_files_not_counted`).
+The token files of platform devices, no subscriptions since 2026-12-27 (ADR-538 section 5a), were no records and are not counted for the time before either (`pool_token_files_not_counted`).
 
 **The active time.**
 A counted subscription is active from its record's `created_at`, or the start of the span when it is older, to the end of the span, or the hub's clock when the span reaches into the future.
@@ -174,9 +174,9 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
   Each names `subscription_id`, `provider` (since 2026-12-27, [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), `tier`, `created_at` of the record, `active_days`, `cost_micro_usd`, `counted_by`, `owner_id` and `pool`.
   `counted_by` is `use` when the organization owns the record (section 3a) or the rule of section 3 releases it, `served` when it served a session of the organization in the span, and `both` when it is counted for both reasons.
   The web client names the ownership as a reason of its own: where `owner_id` is the organization's ID it says that the subscription belongs to the organization, also when it served its sessions, and only for a released record that it is assigned.
-  An owned record may have a use row: the database writes one that names the organization for the second provider, and the client or the login seals one for a new or moved record of the first (ADR-1882).
-  The record counts by its ownership all the same, also without a row or with an empty one, so "assigned" would name a reason that does not decide.
-  The two fields already tell the two reasons apart, so `counted_by` gets no further value, which an older client would not know.
+  The ownership is named alone, whether or not a use of the record also names the organization: an owned record of either kind counts without a use, with an empty one and with one that names the organization, which changes no value of the answer.
+  Such a use comes from the database for the second provider, and from the client or the login that seals it for a new or moved record of the first (ADR-1882).
+  The two fields already tell the ownership and the assignment apart, so `counted_by` gets no further value, which an older client would not know.
   `owner_id` is the organization's ID when the organization itself holds the record (section 3a), and the record's owner while the owner is an active member of the organization.
   It is null whenever the owner is neither, and in the settings answers also for a record that no longer exists.
   Such an owner is for example an operator whose pool reaches the organization, or the owner of a record that served its sessions and who never was a member or left (also an operator whose pool no longer reaches it).

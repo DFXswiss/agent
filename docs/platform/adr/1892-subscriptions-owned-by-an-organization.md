@@ -105,7 +105,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - A non-admin member, a former admin and anybody else get `404 not_found` for the record (its existence does not leak), as for another user's record today.
 - A device request (`claude.login`) for an organization's subscription is signed by the admin and accepted by a device only while its verified log names the signer an active admin of the owning organization.
   The hub admits, lists, delivers and keeps such a request by one rule (`_serves` of `agent_hub.requests.store`): the device holds the organization's key while the sender is an active admin - never the sender's own `CK`, so an admin without own access to the device's workgroup is served like any other.
-  The device choice follows the same rule (amendment of 2026-12-22): `GET /v1/me/devices` with a subscription purpose and `org` names for an active admin of `org` the devices that hold its key now (`eligibility.org_key_holders`), with `can`, presence and the runner-version rule as for every row.
+  The device choice follows the same rule (amendment of 2026-12-22): `GET /v1/me/devices` with a subscription purpose and `org` names for an active admin of `org` the devices that hold its key now (`eligibility.HOLDERS`), with `can`, presence and the runner-version rule as for every row.
   So an admin the organization admitted without its consent (ADR-060, no own `CK` there) or without own workgroup access finds the device the hub prefers; the tool keeps its own check of the device against the verified log (`devicereq.org_device_keys`).
   The admin's own `CK` eligibility and every other purpose stay as they were.
 - The routes of this ADR declare the right `org:admin` and check it with `rights.ORG_ADMIN` (`rights.can`, `rights.require`), the existing check, `404 not_found` otherwise.
@@ -202,7 +202,7 @@ Section 6c replaces the event `subscription.address` of this section and everyth
   A row of the reason `outside` says "Address not stored (pool subscription {id}) – the operator is no member of this organization, so its address cannot be stored here."
   The second program's login says "Address not stored (subscription {id}, {label} login)."
   The steps this section names for these reasons hold again only once addresses are stored again.
-  The reasons `none`, `unverifiable`, `unloaded` and `file` keep their step.
+  The reasons `none`, `unverifiable` and `unloaded` keep their step (the reason `file` ended with the token files on 2026-12-27, ADR-538 section 5a).
 - The hub checks the writer when it receives the event (Review 1 of the pull request, decision of 2026-12-23; `agent_hub.events.addresses`, check 6b of `agent_hub.events.store`, for every way into `hub.event`).
   The kind matrix says `org_member`, so a person who shares a record needs no admin; the hub narrows that to an author who may open the record its `ref` names in `hub.credential`:
   an active admin of the event's organization for a record that organization owns;
@@ -285,7 +285,7 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
 - Existing records get their addresses once: an admin runs `agent-platform subscriptions addresses --org <org_id>` for the organization's records (or opens "My subscriptions"); a person's own records are filled by the person's client on the next visit or by `agent-platform subscriptions addresses`.
   The central executor is no writer in this change: renewals keep the addresses, and an organization's records are written by its admins' clients.
 - The reasons a row names, each with the subscription's ID and a repair that works, in German, English and the agent tool (`subscriptions.address.missing.*`, `agent_platform/subaddresses.MISSING`): the hub's `admins`, `owner`, `admins_login`, `owner_login`, `outside`.
-  The reader adds `unopened` (a sealed address that does not open with the key), `unloaded` (an answer without the address, or a key of the organization the reader does not hold), `none`, `unverifiable`, `program`, `file` (a token file) and `gone` (no longer in the reader's list).
+  The reader adds `unopened` (a sealed address that does not open with the key), `unloaded` (an answer without the address, or a key of the organization the reader does not hold), `none`, `unverifiable`, `program` and `gone` (no longer in the reader's list); until 2026-12-27 also `file` (a token file).
   The agent tool names its own command where the page names a visit or a reload.
   The hub also names `absent`: the record's verified login names no address, for example a setup token, and the owner's next login with the account's login stores one.
   The hub decides the reason over the organizations the record's owner may write for: an address stored while a pool's owner was a member of an organization the owner left is never shown there, and the row says `outside`, also while another operator is a member.

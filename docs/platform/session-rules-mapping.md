@@ -1124,4 +1124,5 @@ What left the entries of a pull request, a review and a merge before stands in s
 | topic `ci` | a platform job may start named light checks earlier | deleted | replaced: no light check before a Review 1 without a defect |
 | topic `ci` | a release pull request has its light checks without a review | topic `run-order` | |
 | topic `mode-coordinator` | start light checks a Review 1 job names | deleted | replaced: never start them yourself |
+| topic `run-order` | the head with the rows of heavy runs needs a new Review 1 | topic `run-order` | replaced: a CSV file is no change, so the reviews are carried |
 | `github.workflow_dispatch` | for the light checks a Review 1 job names | deleted | the hub refuses it, `light_not_coordinated` |
