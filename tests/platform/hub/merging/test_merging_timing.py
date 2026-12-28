@@ -170,11 +170,11 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         )
         fresh.append(ident)
 
-    def thaw() -> None:
+    def thaw(frozen: bool = False) -> None:
         owner.execute(
-            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, false, %s, %s)"
-            " ON CONFLICT (org_id) DO UPDATE SET frozen = false",
-            (org, scene_.admin.id, hub.clock()),
+            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen",
+            (org, frozen, scene_.admin.id, hub.clock()),
         )
 
     def ticked(call: Callable[[], Any]) -> Callable[[], Any]:
@@ -239,6 +239,9 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "PUT /v1/orgs/{org}/merge-freeze (unchanged)": ticked(  # after the freeze above: the same state again
             lambda: ok(admin.put(freeze_path, json={"frozen": True}))
         ),
+        # the thaw through the route, each call on a frozen organization, measured last: the newest successful answer
+        # of the route changes the state, so its row (`scripts/measure_response_time.py`) is never the unchanged path
+        "PUT /v1/orgs/{org}/merge-freeze (thaw)": ticked(lambda: ok(admin.put(freeze_path, json={"frozen": False}))),
     }
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
@@ -247,6 +250,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "POST /v1/workgroups/{wg}/merge-grants (new)": revoke_timed,
         "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": grant_one,
         "PUT /v1/orgs/{org}/merge-freeze": thaw,
+        "PUT /v1/orgs/{org}/merge-freeze (thaw)": lambda: thaw(frozen=True),
     }
     return bench
 
