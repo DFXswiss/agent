@@ -248,6 +248,7 @@ def test_an_operation_whose_vm_waits_for_room_says_so_at_once(store_dsn: str, gi
         assert first["waiting"]["reason"] == "vm_room"
         assert first["waiting"]["message"].startswith(SAID + " The platform asks again by itself")
         assert f"{first['waiting']['until'][11:19]} UTC at the latest" in first["waiting"]["message"]
+        assert "only an update of the platform meanwhile moves that time" in first["waiting"]["message"]
         assert second["waiting"]["message"].startswith(SAID + " Now. ")  # get_operation reads the latest word
         assert "waiting" not in ended
         # the open call was told once, at the first word; the end follows as an answer and with operation.finished
