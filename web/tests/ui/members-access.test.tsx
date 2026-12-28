@@ -10,6 +10,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { ACCESS_PAGES, loadEveryAccess } from '../../src/core/org/access-all';
 import { AllMembersScreen } from '../../src/ui/screens/members/AllMembersScreen';
 import { MemberAccessScreen } from '../../src/ui/screens/members/MemberAccessScreen';
+import { MemberInvitesScreen } from '../../src/ui/screens/members/MemberInvitesScreen';
 import { MembersScreen } from '../../src/ui/screens/members/MembersScreen';
 import { COUNTING_MS, useAccess } from '../../src/ui/screens/members/AccessParts';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -161,6 +162,7 @@ function answer(w: OrgWorld, options: Options = {}) {
 const at = [
   { path: '/o/:org/members', element: <MembersScreen /> },
   { path: '/o/:org/members/all', element: <AllMembersScreen /> },
+  { path: '/o/:org/members/invites', element: <MemberInvitesScreen /> },
   { path: '/o/:org/members/:member/access/:kind', element: <MemberAccessScreen /> },
 ];
 const ROUTE = (w: OrgWorld) => `GET /v1/orgs/${w.org}/access`;
@@ -640,6 +642,42 @@ describe('accounts and access', () => {
       await w.sync();
     });
     await waitFor(() => expect(w.client.of(ROUTE(w)).length).toBeGreaterThan(before));
+  });
+
+  it('keeps the open access of a member the page no longer reads, until the member leaves the organization', async () => {
+    const w = await accessWorld();
+    let options: Options = {};
+    w.client.on(ROUTE(w), () => answer(w, options));
+    mount(w, at, `/o/${w.org}/members`);
+    await screen.findAllByTestId('members.item.permanent');
+    openAccess(row(w, 'cy'));
+    // the member leaves the first ten: the next read of the page is without them
+    options = { withoutCy: true };
+    await act(async () => {
+      await w.world.batch(w.others.ada, [{ type: 'role', subject: w.others.bob.id, role: 'admin' }]);
+      await w.sync();
+    });
+    await waitFor(() => expect(within(row(w, 'cy')).getByTestId('members.item.permanent')).toHaveTextContent('–'));
+    expect(screen.getByTestId('members.accounts.dialog.summary')).toHaveTextContent('account disabled');
+    await act(async () => {
+      await w.world.batch(w.others.ada, [{ type: 'remove', subject: w.others.cy.id }]);
+      await w.sync();
+    });
+    await waitFor(() => expect(screen.queryByTestId('members.accounts.dialog')).toBeNull());
+  });
+
+  it('offers the orders of the invitations while the hub has more of them, and reads every one for an order', async () => {
+    const w = await accessWorld();
+    const list = `GET /v1/orgs/${w.org}/invites`;
+    w.client.on(list, (_body, target) => ({
+      invites: [],
+      next_before: String(target).includes('before=') ? null : 'c1',
+    }));
+    mount(w, at, `/o/${w.org}/members/invites`);
+    const sort = await screen.findByTestId('members.invites-all.sort');
+    expect(w.client.of(list)).toHaveLength(1);
+    fireEvent.change(sort, { target: { value: 'expires' } });
+    await waitFor(() => expect(w.client.of(list).at(-1)!.target).toContain('before=c1'));
   });
 
   it('shows nothing of it to a member who is no admin and never asks the hub', async () => {

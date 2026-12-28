@@ -1,7 +1,7 @@
 // Settings section "Push notifications" (rule E-50: the subscriptions live on the hub, only the browser's consent is
 // per device). "This device" switches push on or off for this browser; the permission is asked only on that click.
 // The browser's limits are shown instead: no push support, notifications blocked, and on an iPhone outside the
-// installed app the hint to add it to the home screen first. Below, the first ten push devices of the account from the
+// installed app the hint to add it to the home screen first. Below, the ten newest push devices of the account from the
 // hub (browser service, added, last notification, the mark of this device) with "Remove" and a link to all of them
 // (`PushDevicesScreen`); removing this device switches it off here as well. Loaded on demand by `index.tsx`, so neither
 // this view nor the push code is part of the first load.
@@ -137,7 +137,7 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
           <p data-testid="push.devices.empty">{t('pushview.devices.empty')}</p>
         )}
         {devices.kind === 'ready' && devices.list.items.length > 0 && (
-          <Overview total={devices.list.total} allTo={DEVICES_PATH} testId="push.oldest">
+          <Overview total={devices.list.total} allTo={DEVICES_PATH} testId="push.newest">
             {/* the devices as the design's card table (Device, Added, Last notification, the row's menu), across the
                 card */}
             <div className="-mx-4 min-w-0" data-testid="push.devices">
@@ -153,7 +153,7 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
                     id: 'device',
                     header: t('pushview.col.device'),
                     kind: 'title',
-                    cell: (device) => <DeviceName device={device} own={device.endpointSha256 === devices.own} />,
+                    cell: (device) => <DeviceName device={device} own={device.id === devices.list.own} />,
                   },
                   {
                     id: 'added',
@@ -175,7 +175,7 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
                       <DeviceMenu
                         device={device}
                         busy={busy}
-                        onRemove={() => void remove(device, device.endpointSha256 === devices.own)}
+                        onRemove={() => void remove(device, device.id === devices.list.own)}
                       />
                     ),
                   },

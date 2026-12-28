@@ -48,7 +48,7 @@ import { PagedNotes } from '../members/PagedNotes';
 import { DeviceInvites } from './AddDevice';
 import { DeviceDetail } from './DeviceDetail';
 import { DeviceTable } from './DeviceTable';
-import { DeviceDialogs, DevicesClosed, useDeviceOrg, useHubDevices } from './device-org';
+import { DeviceDialogs, DevicesClosed, HubFailure, useDeviceOrg, useHubDevices } from './device-org';
 import { deviceName } from './parts';
 import { allDevicesPath, retiredDevicesPath } from './paths';
 
@@ -162,11 +162,11 @@ export function RetiredNotices(props: {
 
 export function DevicesScreen() {
   const { org } = useParams() as { readonly org: string };
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const view = useDeviceOrg(org);
   const { state, verified, labels, admin, context, setOpen } = view;
   const newest = useHubDevices(org, view.head, NEWEST, true);
-  // whom nobody expects back has no presence to poll: read again only when the log changes
+  // whom nobody expects back has no presence to poll: read again only when the log changes, and after a failure
   const gone = useHubDevices(org, view.head, RETIRED, false);
   const hubRows = useMemo(() => [...(newest.rows ?? NO_HUB), ...(gone.rows ?? NO_HUB)], [newest.rows, gone.rows]);
   // rebuilt when the log, the platform log, the hub's lists or the labels change, not on every render
@@ -183,10 +183,16 @@ export function DevicesScreen() {
     () => (admin ? retiredOrgDevices(state!, verified, hubRows, labels) : NO_RETIRED),
     [admin, state, verified, hubRows, labels],
   );
-  // the device whose detail is open (the dialog the table's name opens)
-  const [detail, setDetail] = useState<string | null>(null);
-  const detailRow = detail === null ? null : (rows.find((row) => row.id === detail) ?? null);
-  const onDetail = useCallback((row: DeviceRow) => setDetail(row.id), []);
+  // the device whose detail is open (the dialog the table's name opens), as the hub's list named it last: the detail
+  // stays open when newer devices push it out of the ten, and closes when the organization no longer has the device
+  const [detail, setDetail] = useState<DeviceRow | null>(null);
+  const known = useMemo(() => all.find((row) => row.id === detail?.id) ?? null, [all, detail?.id]);
+  if (detail !== null && known !== detail && (known === null || known.hub !== null)) setDetail(known);
+  const detailRow = useMemo(
+    () => (known === null || known.hub !== null ? known : { ...known, hub: detail?.hub ?? null }),
+    [known, detail],
+  );
+  const onDetail = useCallback((row: DeviceRow) => setDetail(row), []);
   const onRemove = useCallback((row: DeviceRow) => setOpen({ kind: 'unpair', row }), [setOpen]);
   if (state === null || !view.member) return <DevicesClosed view={view} />;
   // a non-private org while the platform log is not verified yet: no claim either way
@@ -215,15 +221,12 @@ export function DevicesScreen() {
       )}
     </>
   ) : undefined;
-  const code = newest.code ?? gone.code;
+  // the retired devices are the admins' matter: nobody else sees them, nor that they could not be read
+  const code = newest.code ?? (admin ? gone.code : null);
   return (
     <Page head={<PageHead title={t('devices.title')} tools={tools} />} testId="devices.screen">
       {platform === false && <PlatformDenied />}
-      {code !== null && (
-        <p role="alert" className="text-red-800" data-testid="devices.error" data-code={code}>
-          {error(code).title}
-        </p>
-      )}
+      <HubFailure code={code} />
       {all.length === 0 && !newest.more && (
         <p className="text-gray-600" data-testid="devices.empty">
           {t('devices.empty')}

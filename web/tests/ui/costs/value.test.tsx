@@ -1046,6 +1046,53 @@ describe('the counted subscriptions and their tiers', () => {
     expect(screen.getByTestId('value.subscriptions.page.back')).toHaveAttribute('href', `${VALUE}/assumptions`);
   });
 
+  it('keeps the further rows read so far when a tier is chosen, and reads as many again', async () => {
+    const rows = answerOf().subscriptions as Record<string, unknown>[];
+    // the hub's list has three pages of one row; the viewer has read two of them
+    const all = [...rows, { ...rows[1]!, subscription_id: '01a26000-0000-7000-8000-00000000000d' }];
+    let days = 1;
+    let gate: Promise<void> = Promise.resolve();
+    let release: () => void = () => undefined;
+    const { gets } = open(
+      PAGE,
+      hub(
+        async (target) => {
+          const from = Number((paramsOf(target).before ?? 'c0').slice(1));
+          const page = { ...all[from]!, active_days: days };
+          await gate;
+          return answerOf({ subscriptions: [page], next: from < 2 ? `c${from + 1}` : null });
+        },
+        () => {
+          days = 5;
+          gate = new Promise((resolve) => (release = resolve));
+          return writtenOf(0, 1);
+        },
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(1));
+    readOn('value.subscriptions.page.rows');
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.tier')[1]).toBeEnabled());
+    const before = gets().length;
+    fireEvent.change(screen.getAllByTestId('value.subscription.tier')[1]!, { target: { value: 'pro' } });
+    // the rows stand while they are read again
+    await waitFor(() => expect(gets()).toHaveLength(before + 1));
+    expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2);
+    await act(async () => release());
+    const shown = () => screen.getAllByTestId('value.subscription.days').map((item) => item.textContent);
+    await waitFor(() => expect(shown()).toEqual(['5 days', '5 days']));
+    // both pages were read again, and the third only when the list is scrolled on
+    expect(
+      gets()
+        .slice(before)
+        .map((call) => paramsOf(call.target).before),
+    ).toEqual([undefined, 'c1']);
+    readOn('value.subscriptions.page.rows');
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(3));
+    expect(paramsOf(gets().at(-1)!.target).before).toBe('c2');
+  });
+
   it.each([
     { row: 0, id: '01a26000-0000-7000-8000-00000000000a', stored: 'max_20x', chosen: 'pro', first: 'Pro', plans: 6 },
     {

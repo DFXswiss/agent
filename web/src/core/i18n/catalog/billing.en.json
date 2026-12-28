@@ -9,6 +9,8 @@
   "prices.empty": "No prices yet.",
   "prices.version": "Price list version {version}",
   "prices.price": "Price",
+  "prices.input": "Price of input tokens",
+  "prices.output": "Price of output tokens",
   "prices.tokens.price": "{input} per million input tokens · {output} per million output tokens",
   "prices.package.item": "VM package (1 CPU core, 2 GiB RAM and 15 GiB disk)",
   "prices.package.price": "{amount} per hour, RAM and disk included",

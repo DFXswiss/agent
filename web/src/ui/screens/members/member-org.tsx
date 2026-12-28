@@ -251,10 +251,12 @@ export function MemberDialogs({ view }: { readonly view: MemberOrg }) {
       {open.kind === 'grant' && (
         <GrantDialog org={org} member={open.member} state={state} directory={directory} onClose={close} />
       )}
-      {open.kind === 'access' && view.access.value?.members.get(open.member.id) !== undefined && (
+      {/* after a failed read the page shows no figures, so none here either */}
+      {open.kind === 'access' && view.access.value !== null && state.member(open.member.id) !== null && (
         <AccessDialog
           org={org}
-          info={view.access.value.members.get(open.member.id)!}
+          // the hub's newest figures of the member while the page reads them, else those the dialog was opened with
+          info={view.access.value.members.get(open.member.id) ?? open.info}
           name={memberName(t, open.member)}
           now={now}
           onClose={close}

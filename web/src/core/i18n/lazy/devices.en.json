@@ -40,6 +40,7 @@
   "invites.title": "Open device invitations",
   "invites.empty": "No open device invitations.",
   "invites.expires": "Expires {time}",
+  "invites.expiry": "Expiry",
   "invites.revoke": "Revoke",
   "assign.open": "Assign platform device",
   "assign.title": "Assign a platform device",

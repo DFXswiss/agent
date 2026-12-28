@@ -391,6 +391,84 @@ describe('device list', () => {
   });
 });
 
+describe('the retired devices beside the newest', () => {
+  it('reads them again after a failed read, and its error ends with it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { w, devices } = await deviceWorld();
+    let fail = true;
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) => {
+      if (!String(target).includes('retired=only')) return { devices: [...devices] };
+      if (fail) throw new HubError('unavailable', 503);
+      return { devices: [] };
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    expect(await screen.findByTestId('devices.error')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(screen.queryByTestId('devices.error')).toBeNull());
+    // read once more and then on log changes only, as before
+    const retired = () =>
+      w.client.of(`GET /v1/orgs/${w.org}/devices`).filter((call) => call.target.includes('retired=only')).length;
+    const before = retired();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS * 2);
+    });
+    expect(retired()).toBe(before);
+  });
+
+  it('names their failed read to admins only', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    const failed = vi.fn();
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) => {
+      if (!String(target).includes('retired=only')) return { devices: [...devices] };
+      failed();
+      throw new HubError('unavailable', 503);
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.version')).toBeVisible());
+    await waitFor(() => expect(failed).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByTestId('devices.error')).toBeNull();
+  });
+});
+
+describe('the open detail', () => {
+  it('stays when its device leaves the first ten, and closes when the organization no longer has it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { w, devices } = await deviceWorld();
+    const { dev1, dev2 } = w.others;
+    let first = devices;
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
+      String(target).includes('retired=only')
+        ? { devices: [], next_before: null, total: 0 }
+        : { devices: [...first], next_before: 'c1', total: 137 },
+    );
+    label(w, dev1.id, 'Studio');
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(dev1.id)).getByTestId('devices.item.version')).toBeVisible());
+    // newer devices push it out of the first ten
+    first = [devices[1]!];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(deviceRow(dev1.id)).toBeUndefined());
+    expect(deviceRow(dev2.id)).toBeDefined();
+    const detail = screen.getByTestId('devices.detail');
+    expect(within(detail).getByRole('heading', { level: 2 })).toHaveTextContent('Studio');
+    // with what the hub said of it last
+    expect(within(detail).getByTestId('devices.item.version')).toHaveTextContent('Version 0.1.0');
+    await act(async () => {
+      await w.world.batch(w.others.ada, [{ type: 'remove', subject: dev1.id }]);
+      await w.sync();
+    });
+    await waitFor(() => expect(screen.queryByTestId('devices.detail')).toBeNull());
+  });
+});
+
 describe('hidden tabs (KOR-05, A-25)', () => {
   it('does not poll while the tab is hidden and reads the list again when it becomes visible', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });

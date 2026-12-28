@@ -1,8 +1,8 @@
 // The list pages of the devices of an organization (06-web.md section 7.3): every device (`/o/:org/devices/all`) with
-// the pages the hub reads on scroll, the retired devices of an admin, the open device invitations, and one device with
-// every VM on it (`/o/:org/devices/:device`); and the detail of a device beside the page "Devices", at most ten
-// entries of each opened level with one link to that page.
-import { screen, waitFor, within } from '@testing-library/react';
+// the pages the hub reads on scroll, the retired devices of an admin, the open device invitations, their orders over the
+// whole list, and every VM on one device (`/o/:org/devices/:device/vms`); and the detail of a device, at most ten
+// entries of each opened level with one link to that list.
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { DeviceNode, MonitoredSession, VmNode } from '../../src/core/monitoring/overview';
 import { pageTotal } from '../../src/core/org/pages';
@@ -10,7 +10,8 @@ import type { DeviceRow, HubDevice } from '../../src/core/org/devices';
 import { AllDevicesScreen } from '../../src/ui/screens/devices/AllDevicesScreen';
 import { detailRows } from '../../src/ui/screens/devices/DeviceDetail';
 import { DeviceInvitesScreen } from '../../src/ui/screens/devices/DeviceInvitesScreen';
-import { DeviceScreen, vmRows } from '../../src/ui/screens/devices/DeviceScreen';
+import { DeviceScreen } from '../../src/ui/screens/devices/DeviceScreen';
+import { DeviceVmsScreen, vmRows } from '../../src/ui/screens/devices/DeviceVmsScreen';
 import { sessionsKey, type TreeInput, vmsKey } from '../../src/ui/screens/monitoring/tree';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount as mountWorld } from './org-world';
@@ -20,6 +21,7 @@ const routes = [
   { path: '/o/:org/devices/all', element: <AllDevicesScreen /> },
   { path: '/o/:org/devices/invites', element: <DeviceInvitesScreen /> },
   { path: '/o/:org/devices/:device', element: <DeviceScreen /> },
+  { path: '/o/:org/devices/:device/vms', element: <DeviceVmsScreen /> },
 ];
 
 const hubDevice = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
@@ -91,9 +93,25 @@ describe('every device', () => {
       'href',
       `/o/${w.org}/devices/${dev2}`,
     );
-    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByText('State', { selector: 'label' })).toBeNull();
     expect(screen.queryByTestId('devices.item.menu.more')).toBeNull();
     expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+  });
+
+  it('orders every device, not only the read ones', async () => {
+    const { w, dev1, dev2 } = await world('bob');
+    const busy = { used_mib: 100, budget_mib: 8192, share: 0.01, short: false, low_below_mib: 819.2 };
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
+      String(target).includes('before=')
+        ? { devices: [hubDevice(dev1, { memory_use: busy })], next_before: null }
+        : { devices: [hubDevice(dev2)], next_before: 'c1' },
+    );
+    mount(w, 'all');
+    await waitFor(() => expect(listed()).toEqual([dev2]));
+    // the order is offered while the hub has a further page; choosing one reads the list to its end
+    fireEvent.change(screen.getByTestId('devices.all.sort'), { target: { value: 'capacity' } });
+    await waitFor(() => expect(listed()).toEqual([dev1, dev2]));
+    expect(targets(w, 'devices')).toContain(`/v1/orgs/${w.org}/devices?before=c1&limit=200`);
   });
 
   it('shows an admin the retired devices still to remove, filtered by the hub', async () => {
@@ -134,6 +152,19 @@ describe('the open device invitations', () => {
     expect(targets(w, 'invites')).toEqual([`/v1/orgs/${w.org}/invites?kind=device&state=open&limit=100`]);
   });
 
+  it('offers its orders while the hub has more, and reads every invitation for one', async () => {
+    const { w } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/invites`, (_body, target) => ({
+      invites: [],
+      next_before: String(target).includes('before=') ? null : 'c1',
+    }));
+    mount(w, 'invites');
+    const sort = await screen.findByTestId('devices.invites-all.sort');
+    expect(targets(w, 'invites')).toHaveLength(1);
+    fireEvent.change(sort, { target: { value: 'expires' } });
+    await waitFor(() => expect(targets(w, 'invites').at(-1)).toContain('before=c1'));
+  });
+
   it('is closed to a member who is no admin, and asks for nothing', async () => {
     const { w } = await world('bob');
     mount(w, 'invites');
@@ -150,18 +181,21 @@ describe('one device', () => {
         ? { devices: [hubDevice(dev1)], next_before: null }
         : { devices: [hubDevice(dev2)], next_before: 'c1' },
     );
-    mount(w, dev1);
+    mount(w, `${dev1}/vms`);
     await waitFor(() => expect(targets(w, 'devices')).toHaveLength(2));
     expect(await screen.findByTestId('devices.vms.title')).toBeInTheDocument();
     expect(await screen.findByTestId('monitoring.device.no-vms')).toHaveAttribute('data-device', dev1);
   });
 
-  it('says that a device the organization does not have was not found', async () => {
-    const { w } = await world('bob');
-    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [], next_before: null }));
-    mount(w, 'unknown');
-    expect(await screen.findByTestId('devices.device.not-found')).toBeInTheDocument();
-  });
+  it.each(['unknown', 'unknown/vms'])(
+    'says that a device the organization does not have was not found: %s',
+    async (at) => {
+      const { w } = await world('bob');
+      w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [], next_before: null }));
+      mount(w, at);
+      expect(await screen.findByTestId('devices.device.not-found')).toBeInTheDocument();
+    },
+  );
 });
 
 describe('the detail beside the page', () => {
@@ -184,15 +218,18 @@ describe('the detail beside the page', () => {
   const context = { admin: false, toOrg: false, names: new Map<string, string>(), onOpen: () => undefined };
   const twelve = node(Array.from({ length: 12 }, (_, index) => vm(`v${index}`, index === 0 ? 11 : 0)));
 
-  it('shows ten VMs and ten sessions of an opened VM, each level with one link to the page of the device', () => {
+  it('shows ten VMs and ten sessions of an opened VM, each level with one link to the list of the VMs', () => {
     const rows = detailRows('o1', row, context, input(twelve, [vmsKey('d1'), sessionsKey('v0')]));
     const kinds = (kind: string) => rows.filter((found) => found.kind === kind);
     expect(kinds('vm')).toHaveLength(10);
     expect(kinds('session')).toHaveLength(10);
     expect(kinds('all')).toMatchObject([
-      { total: 11, to: '/o/o1/devices/d1?vm=v0' },
-      { total: 12, to: '/o/o1/devices/d1' },
+      { total: 11, to: '/o/o1/devices/d1/vms?vm=v0' },
+      { total: 12, to: '/o/o1/devices/d1/vms' },
     ]);
+    // on the page of the device (`whole`) the VMs are in sight without a click, ten of them as well
+    const whole = detailRows('o1', row, { ...context, whole: true }, input(twelve, []));
+    expect(whole.map((found) => found.kind)).toEqual(['card', ...Array(10).fill('vm'), 'all']);
   });
 
   it('names the numbers of the hub for what it did not read', () => {
@@ -211,7 +248,7 @@ describe('the detail beside the page', () => {
     expect(waiting.some((found) => found.kind === 'none' || found.kind === 'session')).toBe(false);
   });
 
-  it('shows every VM on the page of the device, or one with its sessions open', () => {
+  it('shows every VM on the list page of the device, or one with its sessions open', () => {
     expect(vmRows(input(twelve, []), twelve, '').map((found) => found.kind)).toEqual(Array(12).fill('vm'));
     const one = vmRows(input(twelve, []), twelve, 'v0').map((found) => found.kind);
     expect(one).toEqual(['vm', ...Array(11).fill('session')]);

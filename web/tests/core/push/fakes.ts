@@ -82,10 +82,14 @@ export class FakeHub implements PushClient {
         ...row,
         endpoint_sha256: sha256(endpoint),
       }));
-      const limit = new URLSearchParams(query).get('limit');
-      return limit === null
-        ? { subscriptions: rows }
-        : { subscriptions: rows.slice(0, Number(limit)), total: rows.length, own: null };
+      const asked = new URLSearchParams(query);
+      if (asked.size === 0) return { subscriptions: rows };
+      // with a parameter the newest rows come first (`store.short_for`)
+      return {
+        subscriptions: [...rows].reverse().slice(0, Number(asked.get('limit'))),
+        total: rows.length,
+        own: rows.find((row) => row.endpoint_sha256 === asked.get('endpoint_sha256')) ?? null,
+      };
     }
     if (call === 'POST /v1/me/push-subscriptions') {
       const body = options.body as { endpoint: string; keys: unknown; lang: string };

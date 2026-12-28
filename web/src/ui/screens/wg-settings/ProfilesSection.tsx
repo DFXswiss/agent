@@ -56,7 +56,8 @@ export function ProfilesSection({
       {list !== null && list.profiles.length > 0 && (
         <Overview
           total={list.total ?? null}
-          more={list.profiles.length >= OVERVIEW_LIMIT}
+          // a hub that names no total: a full page may have more behind it
+          more={list.total === undefined && list.profiles.length >= OVERVIEW_LIMIT}
           allTo={wgProfilesPath(org, wg)}
           testId="wg-settings.profiles.first"
         >

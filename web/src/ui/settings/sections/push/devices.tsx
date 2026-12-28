@@ -1,6 +1,6 @@
-// The push devices of the account as the settings section "Push notifications" (the first ten) and its list page show
-// them (rule E-50): read from the hub in its order, oldest first, with the hash of this browser's endpoint, which marks
-// "this device"; "Remove" with its outcome - removing this device switches push off here as well -, and the parts of a
+// The push devices of the account as the settings section "Push notifications" (the newest ten) and its list page show
+// them (rule E-50): read from the hub in its order, newest first, asked with the hash of this browser's endpoint, whose
+// row the hub names (`own`: "this device"); "Remove" with its outcome - removing this device switches push off here as well -, and the parts of a
 // row: the browser service, added, last notification and the row's menu.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import '../../../../core/i18n/lazy/pushview';
@@ -29,7 +29,7 @@ const SERVICES: readonly string[] = ['apple', 'google', 'mozilla', 'microsoft'];
 
 type Devices =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly list: DeviceList; readonly own: string | null }
+  | { readonly kind: 'ready'; readonly list: DeviceList }
   | { readonly kind: 'error'; readonly code: string };
 
 export type Notice = { readonly text: string; readonly alert: boolean } | null;
@@ -46,7 +46,7 @@ async function ownHash(env: PushEnv): Promise<string | null> {
   return endpoint === null ? null : endpointSha256(env.subtle, endpoint);
 }
 
-/** The first `limit` push devices, what the last action said, and "Remove"; `onOwn` runs once this device was removed,
+/** The newest `limit` push devices, what the last action said, and "Remove"; `onOwn` runs once this device was removed,
  *  also when the hub refused: the browser unsubscribed it either way. */
 export function usePushDevices(env: PushEnv, limit: number, onOwn?: () => Promise<void>) {
   const { t, error } = useI18n();
@@ -57,10 +57,12 @@ export function usePushDevices(env: PushEnv, limit: number, onOwn?: () => Promis
   useEffect(() => {
     if (devices.kind !== 'loading') return;
     let live = true;
-    Promise.all([listDevices(env.client, limit), ownHash(env)]).then(
-      ([list, own]) => live && setDevices({ kind: 'ready', list, own }),
-      (caught: unknown) => live && setDevices({ kind: 'error', code: errorCode(caught) }),
-    );
+    ownHash(env)
+      .then((endpoint) => listDevices(env.client, limit, endpoint))
+      .then(
+        (list) => live && setDevices({ kind: 'ready', list }),
+        (caught: unknown) => live && setDevices({ kind: 'error', code: errorCode(caught) }),
+      );
     return () => {
       live = false;
     };

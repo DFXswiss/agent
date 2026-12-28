@@ -42,7 +42,13 @@ export const VIEW_PATTERNS = {
     '/o/:org/members/all',
     '/o/:org/members/invites',
   ],
-  devices: ['/o/:org/devices', '/o/:org/devices/all', '/o/:org/devices/invites', '/o/:org/devices/:device'],
+  devices: [
+    '/o/:org/devices',
+    '/o/:org/devices/all',
+    '/o/:org/devices/invites',
+    '/o/:org/devices/:device',
+    '/o/:org/devices/:device/vms',
+  ],
   github: ['/o/:org/github'],
   workgroups: ['/o/:org/workgroups', '/o/:org/workgroups/:wg/vms'],
   pulls: [

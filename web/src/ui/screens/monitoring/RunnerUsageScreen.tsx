@@ -1,8 +1,8 @@
 // The full list of "Who used how much" of the monitoring page (08-monitoring.md section 6.3, 06-web.md section 9.1;
 // route `/o/:org/monitoring/runner-usage`, feature `device_capacity_charts`, ADR-796 C4): every person of the hub's
 // runner usage for the range in the address (`runners_range`, the one the overview was opened with), read page by page
-// in the hub's order "used most", with the range switch and search by name. The order by name is offered once every
-// person is loaded: a part of the list has no order of its own. The way back leads to the opened overview with the same
+// in the hub's order "used most", with the range switch and search by name. The order by name is one of the whole list:
+// while it is chosen, every person is read (`useWholeList`). The way back leads to the opened overview with the same
 // range. Every figure is the hub's; the page only formats it. A failed re-read keeps the rows of the last answer and
 // says the failure with its reason and "Reload" above them (`StaleFailure` of `ui/calm/ReadState.tsx`).
 import '../../../core/i18n/lazy/monitoring';
@@ -16,6 +16,7 @@ import {
 } from '../../../core/monitoring/capacity';
 import { LIMIT, type ListPage } from '../../../core/org/pages';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { useWholeList } from '../../calm/orders';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useI18n } from '../../i18n';
@@ -85,6 +86,7 @@ export function RunnerUsageScreen() {
     ],
     [t, locale],
   );
+  useWholeList(sorts, pages.paging);
   const back = `/o/${encodeURIComponent(org)}/monitoring?runners=1${
     range.id === DEFAULT_CAPACITY_RANGE ? '' : `&${RUNNERS_RANGE_KEY}=${range.id}`
   }`;
@@ -100,7 +102,7 @@ export function RunnerUsageScreen() {
       rowAttributes={runnerAttributes}
       text={runnerText}
       searchLabel={t('monitoring.runners.page.search')}
-      {...(!hasMore && { sorts })}
+      sorts={sorts}
       ready={usage !== null}
       intro={
         <>

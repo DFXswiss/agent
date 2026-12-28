@@ -99,23 +99,31 @@ describe('listSubscriptions', () => {
 });
 
 describe('listDevices', () => {
-  it('reads the first ones in the order of the hub, with its total', async () => {
+  it('reads the first ones in the order of the hub, with its total and the row it names as the own one', async () => {
     const targets: string[] = [];
+    const older = { ...ROW, subscription_id: 's0', created_at: '2026-11-01T10:00:00.000Z' };
+    const own = { ...ROW, subscription_id: 's9' };
     const client: PushClient = {
       request: async (_method, target) => {
         targets.push(target);
-        const older = { ...ROW, subscription_id: 's0', created_at: '2026-11-01T10:00:00.000Z' };
-        return { subscriptions: [older, ROW], total: 12 };
+        return { subscriptions: [older, ROW], total: 12, own: target.includes('endpoint_sha256') ? own : null };
       },
     };
-    const found = await listDevices(client, 10);
-    expect(targets).toEqual(['/v1/me/push-subscriptions?limit=10']);
+    const found = await listDevices(client, 10, sha256('x'));
     expect(found.items.map((item) => item.id)).toEqual(['s0', 's1']);
-    expect(found.total).toBe(12);
+    // also when it is none of the shown ones
+    expect(found).toMatchObject({ total: 12, own: 's9' });
+    // a browser without a subscription asks for no row of its own
+    expect((await listDevices(client, 10, null)).own).toBeNull();
+    expect(targets).toEqual([
+      `/v1/me/push-subscriptions?limit=10&endpoint_sha256=${sha256('x')}`,
+      '/v1/me/push-subscriptions?limit=10',
+    ]);
   });
 
-  it('refuses an answer without a total', async () => {
-    await refused(listDevices(answering({ subscriptions: [ROW] }), 10));
+  it('refuses an answer without a total or without the own row', async () => {
+    await refused(listDevices(answering({ subscriptions: [ROW], own: null }), 10, null));
+    await refused(listDevices(answering({ subscriptions: [ROW], total: 1 }), 10, null));
   });
 });
 

@@ -9,6 +9,8 @@
   "prices.empty": "Noch keine Preise.",
   "prices.version": "Preislisten-Version {version}",
   "prices.price": "Preis",
+  "prices.input": "Preis der Eingabe-Tokens",
+  "prices.output": "Preis der Ausgabe-Tokens",
   "prices.tokens.price": "{input} je Million Eingabe-Tokens · {output} je Million Ausgabe-Tokens",
   "prices.package.item": "VM-Paket (1 CPU-Kern, 2 GiB RAM und 15 GiB Speicher)",
   "prices.package.price": "{amount} je Stunde, RAM und Speicher inklusive",

@@ -1,5 +1,5 @@
 // Every push device of the account, the list page `/settings/preferences/push` below the page "Preferences"
-// (06-web.md section 10.6): oldest first, as the hub sends them - an account has at most 20, so one answer is the whole
+// (06-web.md section 10.6): newest first, as the hub sends them - an account has at most 20, so one answer is the whole
 // list -, each with "Remove" in its row menu as in the section "Push notifications".
 import '../../../../core/i18n/lazy/pushview';
 import { DEVICES_MAX, type PushDevice } from '../../../../core/push/api';
@@ -54,9 +54,9 @@ export function PushDevicesScreen({ env: given }: { readonly env?: PushEnv | und
   const { t } = useI18n();
   const env = usePushEnv(given);
   const { devices, reload, remove, busy, notice } = usePushDevices(env, DEVICES_MAX);
-  const { list, own } = devices.kind === 'ready' ? devices : { list: null, own: null };
+  const list = devices.kind === 'ready' ? devices.list : null;
   const items = (list?.items ?? []).map((device): Item => {
-    const mine = device.endpointSha256 === own;
+    const mine = device.id === list?.own;
     return { device, own: mine, busy, onRemove: () => void remove(device, mine) };
   });
   return (

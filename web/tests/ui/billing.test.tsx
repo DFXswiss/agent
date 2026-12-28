@@ -411,8 +411,46 @@ describe('the list pages of the billing', () => {
     expect(rows.dataset.total).toBe('50');
     readOn(`${prefix}.rows`);
     await waitFor(() => expect(screen.getByTestId(`${prefix}.rows`).dataset.total).toBe('60'));
-    expect(screen.queryByTestId(`${prefix}.sort`)).toBeNull();
   });
+
+  it.each([
+    [
+      'credits',
+      'balance',
+      (at: number) => ({ at: T, kind: 'grant', amount_micro_usd: 1e6, balance_micro_usd: at * 1e6, reason: `r${at}.` }),
+      'r59.',
+      'r7.',
+    ],
+    ['days', 'total', (at: number) => ({ day: `day-${at}.`, ...totals, total_micro_usd: at }), 'day-59.', 'day-7.'],
+    ['workgroups', 'time', (at: number) => ({ wg_id: `wg-${at}.`, ...totals, runtime_ms: at }), 'wg-59.', 'wg-7.'],
+    ['people', 'tokens', (at: number) => ({ user_id: `u-${at}`, ...totals, tokens_micro_usd: at }), null, null],
+    [
+      'prices',
+      'output',
+      (at: number) => ({ model: `model-${at}.`, input_usd_per_million: 1, output_usd_per_million: at }),
+      'model-59.',
+      'model-7.',
+    ],
+  ] as const)(
+    'orders every row of %s, not only the read ones, and searches them',
+    async (list, by, make, top, find) => {
+      const t = await credWorld();
+      t.client.on(`GET /v1/orgs/${t.org}/billing`, paged(make));
+      open(t, list);
+      const prefix = `billing.list.${list}`;
+      const rows = () => screen.getByTestId(`${prefix}.rows`);
+      await waitFor(() => expect(rows().dataset.total).toBe('50'));
+      // the order is offered while the hub has a further page; choosing one reads the list to its end
+      fireEvent.change(screen.getByTestId(`${prefix}.sort`), { target: { value: by } });
+      await waitFor(() => expect(rows().dataset.total).toBe('60'));
+      const first = rows().querySelector('[aria-posinset="1"]')!;
+      if (top === null) expect(first).toHaveAttribute('data-user', 'u-59');
+      else expect(first).toHaveTextContent(top);
+      if (find === null) return;
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: find } });
+      await waitFor(() => expect(rows().dataset.total).toBe('1'));
+    },
+  );
 
   it('lists every market price with its source, and says so when none is there or the list does not load', async () => {
     const t = await credWorld();

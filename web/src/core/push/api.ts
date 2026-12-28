@@ -3,8 +3,8 @@
 // - `fetchPushKey`: `GET /v1/push/key` – the hub's VAPID public key, an uncompressed P-256 point (65 bytes).
 // - `postSubscription`: `POST /v1/me/push-subscriptions {endpoint, keys, lang}` – upsert by endpoint; posted again on
 //   every resync, so the language of the notifications follows the interface language.
-// - `listSubscriptions`: `GET /v1/me/push-subscriptions` – every push device of the account; `listDevices` its first
-//   `limit` in the hub's order (the oldest first) with the hub's total.
+// - `listSubscriptions`: `GET /v1/me/push-subscriptions` – every push device of the account; `listDevices` the newest
+//   `limit` in the hub's order (the newest first) with the hub's total and the row it names as this browser's own.
 // - `deleteSubscription`: `DELETE /v1/me/push-subscriptions/{id}`; an ID the hub no longer knows (`not_found`) is gone
 //   already.
 // - `deleteByEndpoint`: the row of an endpoint, found by the SHA-256 of the endpoint the hub lists, deleted.
@@ -100,17 +100,25 @@ export async function listSubscriptions(client: PushClient): Promise<PushDevice[
  *  cursor and a page of this size is the whole list. */
 export const DEVICES_MAX = 20;
 
-/** The first push devices of the account and how many there are, as the hub counts them. */
+/** The newest push devices of the account and how many there are, as the hub counts them. */
 export interface DeviceList {
   readonly items: readonly PushDevice[];
   readonly total: number;
+  /** The ID of this browser's own row, also when it is none of `items`; null without one. */
+  readonly own: string | null;
 }
 
-/** `GET /v1/me/push-subscriptions` with `limit` (at most `DEVICES_MAX`): the first ones, oldest first. */
-export async function listDevices(client: PushClient, limit: number): Promise<DeviceList> {
-  const body = await client.request('GET', `/v1/me/push-subscriptions?limit=${limit}`);
+/** `GET /v1/me/push-subscriptions` with `limit` (at most `DEVICES_MAX`): the newest ones, newest first; `endpoint`
+ *  the SHA-256 of this browser's endpoint, by which the hub names its row (null without a subscription). */
+export async function listDevices(client: PushClient, limit: number, endpoint: string | null): Promise<DeviceList> {
+  const query = endpoint === null ? '' : `&endpoint_sha256=${endpoint}`;
+  const body = await client.request('GET', `/v1/me/push-subscriptions?limit=${limit}${query}`);
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || !Number.isSafeInteger(body.total)) malformed();
-  return { items: body.subscriptions.map(parseDevice), total: body.total as number };
+  return {
+    items: body.subscriptions.map(parseDevice),
+    total: body.total as number,
+    own: body.own === null ? null : parseDevice(body.own).id,
+  };
 }
 
 /** `DELETE /v1/me/push-subscriptions/{id}`; `not_found` counts as deleted. */

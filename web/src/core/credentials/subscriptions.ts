@@ -823,8 +823,8 @@ export type BatchStarted =
   | { readonly subscriptionId: string; readonly prepared: PreparedRequest }
   | { readonly subscriptionId: string; readonly error: string };
 
-/** The rows of one batch at most: the form and its progress are a list of at most ten entries. */
-export const MAX_BATCH = 10;
+/** The rows of one batch at most (ADR-100): the form of one task, no preview of a list with a page of its own. */
+export const MAX_BATCH = 200;
 
 /** The requests of one start of a batch: the record read (`GET /v1/subscriptions/{id}`), the own keys
  *  (`GET /v1/wraps`), the record written, the login posted and the first read of its row (`watchRequest`). */

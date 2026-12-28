@@ -40,6 +40,7 @@
   "invites.title": "Offene Geräteeinladungen",
   "invites.empty": "Keine offenen Geräteeinladungen.",
   "invites.expires": "Läuft ab {time}",
+  "invites.expiry": "Ablauf",
   "invites.revoke": "Widerrufen",
   "assign.open": "Plattformgerät zuweisen",
   "assign.title": "Plattformgerät zuweisen",

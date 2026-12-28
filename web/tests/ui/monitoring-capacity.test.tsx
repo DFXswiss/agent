@@ -665,23 +665,32 @@ describe('the full list of the runner usage', () => {
     await waitFor(() => expect(names()).toEqual(['you', 'Bob Builder']));
   });
 
-  it('reads on while it is scrolled and offers the order by name once everybody is loaded', async () => {
-    const t = open(`${FULL}?sort=name`, hub(undefined, pagesOf(120)));
+  const PAGES = [
+    `/v1/monitoring/runner-usage?org=${ORG}&range=24h&limit=100`,
+    `/v1/monitoring/runner-usage?org=${ORG}&range=24h&before=100&limit=100`,
+  ];
+  const everybody = () =>
+    waitFor(() => expect(screen.getByTestId('monitoring.runners.page.count')).toHaveAttribute('data-count', '120'));
+
+  it('reads on while it is scrolled', async () => {
+    const t = open(FULL, hub(undefined, pagesOf(120)));
     const ROWS = 'monitoring.runners.page.rows';
     await screen.findByTestId(ROWS);
-    // a part of the list has no order of its own and no number
-    expect(screen.queryByTestId('monitoring.runners.page.sort')).toBeNull();
+    // a part of the list has no number
     expect(screen.queryByTestId('monitoring.runners.page.count')).toBeNull();
     toEnd(ROWS);
     readOn(ROWS);
-    await waitFor(() =>
-      expect(screen.getByTestId('monitoring.runners.page.count')).toHaveAttribute('data-count', '120'),
-    );
-    expect(t.reads('runner-usage')).toEqual([
-      `/v1/monitoring/runner-usage?org=${ORG}&range=24h&limit=100`,
-      `/v1/monitoring/runner-usage?org=${ORG}&range=24h&before=100&limit=100`,
-    ]);
-    expect(screen.getByTestId('monitoring.runners.page.sort')).toBeInTheDocument();
+    await everybody();
+    expect(t.reads('runner-usage')).toEqual(PAGES);
+  });
+
+  it('offers the order by name while the hub has more, and reads everybody for it', async () => {
+    const t = open(FULL, hub(undefined, pagesOf(120)));
+    await screen.findByTestId('monitoring.runners.page.rows');
+    expect(t.reads('runner-usage')).toEqual(PAGES.slice(0, 1));
+    fireEvent.change(screen.getByTestId('monitoring.runners.page.sort'), { target: { value: 'name' } });
+    await everybody();
+    expect(t.reads('runner-usage')).toEqual(PAGES);
   });
 
   it('says the span the hub has not computed yet above the list', async () => {

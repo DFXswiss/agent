@@ -183,6 +183,7 @@ SPA_ROUTES = (
     "/o/{org}/devices/all",
     "/o/{org}/devices/invites",
     "/o/{org}/devices/{device}",
+    "/o/{org}/devices/{device}/vms",
     "/o/{org}/monitoring",
     "/o/{org}/monitoring/unassigned",
     "/o/{org}/monitoring/runner-usage",

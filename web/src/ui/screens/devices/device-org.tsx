@@ -4,7 +4,8 @@
 //
 // The hub's list is read again whenever the verified log changes (a device enrolled live, an assignment) and - where a
 // page shows presence - every `POLL_MS`, only while the tab is visible (a hidden tab spends no requests of the rate
-// limit); it reads again when it is shown. A re-read covers the pages loaded so far.
+// limit); it reads again when it is shown. A re-read covers the pages loaded so far. A list whose last read failed is
+// read again at the same pace also where no presence is shown, so one failure never stays on the page.
 import '../../../core/i18n/lazy/devices';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { keyRing, submitBatch } from '../../../core/org/batch';
@@ -14,6 +15,8 @@ import {
   canManageDevices,
   DEVICE_PROFILE,
   type DeviceQuery,
+  type DeviceRow,
+  deviceRows,
   type HubDevice,
   loadOrgDevices,
   selectDeviceLabels,
@@ -65,9 +68,13 @@ export function useHubDevices(
   poll: boolean,
 ): PagedList<HubDevice> {
   const { app } = useAppEnv();
-  const tick = useTick(poll);
+  const [failed, setFailed] = useState(false);
+  const tick = useTick(poll || failed);
   const read = useCallback((before: string | null) => loadOrgDevices(app.tasks, org, before, query), [app, org, query]);
-  return usePagedList(read, hubKey, `${head}/${tick}`, head !== null);
+  const list = usePagedList(read, hubKey, `${head}/${tick}`, head !== null);
+  // the tick stands before the list it reads: the state follows the outcome of the last read in the same render
+  if (failed !== (list.code !== null)) setFailed(list.code !== null);
+  return list;
 }
 
 /** The organization of a page of the devices as the verified log and the viewer's rights show it. */
@@ -100,6 +107,53 @@ export function useDeviceOrg(org: string) {
 }
 
 export type DeviceOrg = ReturnType<typeof useDeviceOrg>;
+
+const EVERY: DeviceQuery = {};
+const NO_HUB: readonly HubDevice[] = [];
+
+/** The device `id` of the verified log with what the hub's list says of it (null: the organization has none), and why
+ *  the last read failed. The hub has no read of one device, and one enrolled long ago stands on a further page of its
+ *  list: the list is read on until it names the device. */
+export function useOneDevice(
+  view: DeviceOrg,
+  id: string,
+): { readonly row: DeviceRow | null; readonly code: string | null } {
+  const { org, state, verified, labels } = view;
+  const hub = useHubDevices(org, view.head, EVERY, true);
+  const hubRows = hub.rows ?? NO_HUB;
+  const row = useMemo(
+    () =>
+      state === null ? null : (deviceRows(state, verified, hubRows, labels).find((found) => found.id === id) ?? null),
+    [state, verified, hubRows, labels, id],
+  );
+  const { hasMore, loading, failed, loadMore } = hub.paging;
+  const missing = row !== null && row.hub === null;
+  useEffect(() => {
+    if (missing && hasMore && !loading && !failed) loadMore();
+  }, [missing, hasMore, loading, failed, loadMore]);
+  return { row, code: hub.code };
+}
+
+/** Why the hub's list of the devices could not be read. */
+export function HubFailure({ code }: { readonly code: string | null }) {
+  const { error } = useI18n();
+  if (code === null) return null;
+  return (
+    <p role="alert" className="text-red-800" data-testid="devices.error" data-code={code}>
+      {error(code).title}
+    </p>
+  );
+}
+
+/** What stands in place of a page of one device the organization does not have. */
+export function DeviceGone() {
+  const { t } = useI18n();
+  return (
+    <p className="p-4" data-testid="devices.device.not-found">
+      {t('devices.device.not-found')}
+    </p>
+  );
+}
 
 /** What stands in place of a page of the devices: the log is not read yet, or the viewer is no member. */
 export function DevicesClosed({ view }: { readonly view: DeviceOrg }) {

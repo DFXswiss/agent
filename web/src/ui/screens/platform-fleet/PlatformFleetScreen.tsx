@@ -1078,8 +1078,8 @@ function Landing(props: {
           }
           testId="platform-fleet.devices"
         />
-        {/* the way to the full list at every size of the fleet, taking the state, the kind and the order along, so it
-            opens with the same rows (`showAllAddress`): "Show all" while it holds more than the page
+        {/* the way to the full list at every size of the fleet, taking the typed search, the state, the kind and the
+            order along, so it opens with the same rows (`showAllAddress`): "Show all" while it holds more than the page
             shows (`more`), so every device stays reachable; else "Open the full list", the way to its filter "needs
             attention" and its orders by hardware, which the landing page does not offer */}
         <div
@@ -1088,7 +1088,7 @@ function Landing(props: {
         >
           <Link
             className={LINK}
-            to={showAllAddress({ search: '', state, kind, sort })}
+            to={showAllAddress({ search, state, kind, sort })}
             data-testid={more ? 'platform-fleet.show-all' : 'platform-fleet.full-list'}
           >
             {!more

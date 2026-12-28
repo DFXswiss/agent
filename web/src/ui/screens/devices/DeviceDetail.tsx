@@ -1,8 +1,8 @@
 // The detail of one device (06-web.md section 7.3): its card (`DeviceCard.tsx`) with the rows of the VMs of the user's
-// workgroups below it. In the dialog the device table opens, each opened level - the VMs, the sessions of a VM, the work
-// VMs of a session - reads and shows its first ten entries (`useDeviceDetail.ts`) and one link with the hub's number to
-// the page of the device, which lists every one (`DeviceScreen.tsx`); that page shows the card alone above its list
-// (`DeviceHead`). A poll re-renders only a row whose content changed.
+// workgroups below it, in the dialog the device table opens and on the page of the device (`DeviceScreen.tsx`, where the
+// VMs are always in sight). Each opened level - the VMs, the sessions of a VM, the work VMs of a session - reads and
+// shows its first ten entries (`useDeviceDetail.ts`) and one link with the hub's number to the list page of the device's
+// VMs, which lists every one (`DeviceVmsScreen.tsx`). A poll re-renders only a row whose content changed.
 import '../../../core/i18n/lazy/monitoring';
 import { memo, useMemo } from 'react';
 import type { MonitoredDevice } from '../../../core/monitoring/overview';
@@ -24,7 +24,7 @@ import {
   vmsKey,
 } from '../monitoring/tree';
 import { cardAttributes, type CardContext, type CardRow, DeviceCard } from './DeviceCard';
-import { devicePath } from './paths';
+import { deviceVmsPath } from './paths';
 import { type DeviceDetailData, useDeviceDetail, useVmSessions } from './useDeviceDetail';
 
 /** A row of the detail: the device's card, or a row of the VMs below it while it is open. */
@@ -48,13 +48,13 @@ export function cardOf(row: DeviceRow, context: CardContext, input: TreeInput | 
   };
 }
 
-/** The rows of the detail: the card and, while it is open, the VMs of the user's workgroups on the device, at most ten
- *  entries per opened level (`Cut`) - "No VMs" for a device the overview does not list. */
+/** The rows of the detail: the card and, while it is open or on the page of the device (`whole`), the VMs of the user's
+ *  workgroups on the device, at most ten entries per opened level (`Cut`) - "No VMs" for a device the overview does not list. */
 export function detailRows(org: string, row: DeviceRow, context: CardContext, input: TreeInput | null): DetailRow[] {
   const card = cardOf(row, { ...context, detail: true }, input);
-  if (input === null || !card.open) return [card];
+  if (input === null || !(card.open || context.whole === true)) return [card];
   const node = input.tree.devices.find((found) => found.device.device_id === row.id);
-  const cut: Cut = { most: OVERVIEW_LIMIT, to: (vm) => devicePath(org, row.id, vm) };
+  const cut: Cut = { most: OVERVIEW_LIMIT, to: (vm) => deviceVmsPath(org, row.id, vm) };
   const build = treeBuilder(input, cut);
   deviceChildren(build, node ?? { device: { device_id: row.id } as MonitoredDevice, vms: [] });
   return [card, ...build.rows];
@@ -85,7 +85,7 @@ function OpenVm(props: { readonly org: string; readonly vm: string; readonly dat
   return null;
 }
 
-/** The detail in the dialog of the device table (one mount per device). */
+/** The detail in the dialog of the device table or on the page of the device (one mount per device). */
 export function DeviceDetail(props: { readonly org: string; readonly row: DeviceRow; readonly context: CardContext }) {
   const { org, row, context } = props;
   const { t } = useI18n();
@@ -109,14 +109,5 @@ export function DeviceDetail(props: { readonly org: string; readonly row: Device
         ))}
       </ul>
     </TreeContext.Provider>
-  );
-}
-
-/** The card alone, above the list of the device's VMs on its page (inside a `TreeContext`). */
-export function DeviceHead({ card }: { readonly card: CardRow }) {
-  return (
-    <div tabIndex={-1} {...cardAttributes(card)}>
-      <DeviceCard card={card} />
-    </div>
   );
 }

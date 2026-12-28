@@ -62,7 +62,7 @@ export interface CardContext {
   /** The card is the device's detail (the dialog the device table opens, titled by the device's name): no name line of
    *  its own; its actions are the same menu as the table's row. */
   readonly detail?: boolean;
-  /** The card stands above the list of the device's VMs (the page of the device): no drill-down to them of its own. */
+  /** The page of the device: the first VMs always follow the card, which has no drill-down to them of its own. */
   readonly whole?: boolean;
 }
 

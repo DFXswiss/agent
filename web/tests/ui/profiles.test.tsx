@@ -102,6 +102,25 @@ describe('workgroup profiles and merge rules', () => {
     await waitFor(() => expect(t.client.of(`DELETE /v1/orgs/${t.org}/agent-profiles/own-11`)).toHaveLength(1));
   });
 
+  it.each([
+    [10, null],
+    [undefined, /^Show all$/],
+  ] as const)('links to all of exactly ten profiles only without a total of the hub (%s)', async (total, link) => {
+    const t = await taskWorld();
+    serve(t);
+    const profiles = Array.from({ length: 10 }, (_, i) => ({ ...PROFILES.profiles[1]!, name: `own-${i}` }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/agent-profiles`, () => ({
+      ...PROFILES,
+      profiles,
+      ...(total !== undefined && { total }),
+    }));
+    mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings`);
+    await waitFor(() => expect(screen.getAllByTestId('wg-settings.profile')).toHaveLength(10));
+    const all = screen.queryByTestId('wg-settings.profiles.first.show-all');
+    if (link === null) expect(all).toBeNull();
+    else expect(all).toHaveTextContent(link);
+  });
+
   it('searches more than ten operation types, names the chosen ones and saves them', async () => {
     const names = Array.from({ length: 12 }, (_, index) => `area.type_${String(index).padStart(2, '0')}`);
     for (const [locale, search, chosen, more] of [

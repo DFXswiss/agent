@@ -1,12 +1,14 @@
 // Every open device invitation of an organization, the list page `/o/:org/devices/invites` of the page "Devices"
 // (06-web.md section 7.3), for admins: the workgroups it gives the device, when it expires, and "Revoke". The hub
-// filters and pages the list (`core/org/invites.ts`, `openInvites`); further invitations come while the reader scrolls.
+// filters and pages the list (`core/org/invites.ts`, `openInvites`); further invitations come while the reader scrolls,
+// and all of them while another order than the newest first is chosen (`useWholeList`).
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/lists';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import type { OpenInvite } from '../../../core/org/invites';
-import { FullListPage } from '../../calm/FullListPage';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { asGiven, byText, useWholeList } from '../../calm/orders';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -26,6 +28,8 @@ interface Item {
 
 const itemKey = (item: Item) => inviteKey(item.row);
 const itemText = (item: Item) => item.label;
+/** The invitation that expires first stands first. */
+const byExpiry = (a: Item, b: Item): number => Date.parse(a.row.expires_at) - Date.parse(b.row.expires_at);
 const itemAttributes = () => ({ 'data-testid': 'devices.invites.item' });
 
 function InviteRowView({ item }: RowProps<Item>) {
@@ -44,7 +48,7 @@ function InviteRowView({ item }: RowProps<Item>) {
 
 export function DeviceInvitesScreen() {
   const { org } = useParams() as { readonly org: string };
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const view = useDeviceOrg(org);
   const label = useInviteLabel(view.state, view.directory);
   const { list, code, revoking, revoke } = useOpenInvites(org, view.admin ? view.head : null);
@@ -52,6 +56,15 @@ export function DeviceInvitesScreen() {
     () => (list.rows ?? []).map((row): Item => ({ row, label: label(row), busy: revoking, onRevoke: revoke })),
     [list.rows, label, revoking, revoke],
   );
+  const sorts = useMemo(
+    (): readonly SortDef<Item>[] => [
+      { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
+      { id: 'workgroups', label: t('devices.workgroups'), compare: byText(itemText, locale) },
+      { id: 'expires', label: t('devices.invites.expiry'), compare: byExpiry },
+    ],
+    [t, locale],
+  );
+  useWholeList(sorts, list.paging);
   // the invitations are the admins', as on the page of the devices
   if (!view.admin) return <DevicesClosed view={view} />;
   const none = list.rows === null ? 'lists.loading' : 'devices.invites.empty';
@@ -74,6 +87,7 @@ export function DeviceInvitesScreen() {
       same={sameValue}
       rowAttributes={itemAttributes}
       text={itemText}
+      sorts={sorts}
       ready={list.rows !== null}
       empty={
         list.rows === null && code !== null ? null : (

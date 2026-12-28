@@ -1027,10 +1027,10 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/devices',
     module: 'src/ui/screens/devices/DeviceInvitesScreen.tsx',
   },
-  // one device with every VM of the reader's workgroups on it
-  '/o/:org/devices/:device': {
-    landing: '/o/:org/devices',
-    module: 'src/ui/screens/devices/DeviceScreen.tsx',
+  // every VM of the reader's workgroups on one device: the page of the device shows the first ten
+  '/o/:org/devices/:device/vms': {
+    landing: '/o/:org/devices/:device',
+    module: 'src/ui/screens/devices/DeviceVmsScreen.tsx',
   },
   // the entries of the monitoring assigned to no listed device or VM (06-web.md section 9.1)
   '/o/:org/monitoring/unassigned': {

@@ -958,7 +958,11 @@ describe('platform overview: the landing page', () => {
     fireEvent.change(screen.getByTestId('platform-fleet.filter.search'), { target: { value: 'device 07' } });
     expect(w.client.of(GET)).toHaveLength(reads);
     expect(devices()).toHaveLength(LANDING_ROWS);
-    expect(screen.getByTestId('platform-fleet.show-all')).toHaveAttribute('href', '/platform/fleet/all?state=online');
+    // "Show all" keeps the typed text as well
+    expect(screen.getByTestId('platform-fleet.show-all')).toHaveAttribute(
+      'href',
+      '/platform/fleet/all?state=online#q=device+07',
+    );
     fireEvent.click(screen.getByTestId('platform-fleet.filter.search-open'));
     await waitFor(() => expect(address(router)).toBe('/platform/fleet/all?state=online#q=device+07'));
     await waitFor(() => expect(shown()).toEqual(['Device 07']));

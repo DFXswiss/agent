@@ -291,21 +291,12 @@ describe("the note on a release for an admin's private organization (ADR-1907)",
 });
 
 describe('adding several subscriptions', () => {
-  it('takes at most ten rows at a time and says so at the tenth', async () => {
+  it('takes more than ten rows: a batch is a form, no preview of a list', async () => {
     await page();
     fireEvent.click(await screen.findByTestId('submanage.add-several'));
     const add = screen.getByTestId('subbatch.add-row');
-    for (let rows = 2; rows < 9; rows += 1) fireEvent.click(add);
-    expect(add).toBeEnabled();
-    expect(screen.queryByTestId('subbatch.most')).toBeNull();
-    fireEvent.click(add);
-    expect(screen.getByTestId('subbatch.entry.9')).toBeVisible();
-    expect(add).toBeDisabled();
-    expect(screen.getByTestId('subbatch.most')).toHaveTextContent('10 subscriptions can be added at a time.');
-    expect(add).toHaveAccessibleDescription('10 subscriptions can be added at a time.');
-    fireEvent.click(add);
-    expect(screen.queryByTestId('subbatch.entry.10')).toBeNull();
-    fireEvent.click(screen.getByTestId('subbatch.entry.9.remove'));
+    for (let rows = 2; rows < 12; rows += 1) fireEvent.click(add);
+    expect(screen.getByTestId('subbatch.entry.11')).toBeVisible();
     expect(add).toBeEnabled();
     expect(screen.queryByTestId('subbatch.most')).toBeNull();
   });

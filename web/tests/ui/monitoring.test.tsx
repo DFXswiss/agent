@@ -14,6 +14,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import type { HubDevice } from '../../src/core/org/devices';
 import { DevicesScreen } from '../../src/ui/screens/devices/DevicesScreen';
 import { DeviceScreen } from '../../src/ui/screens/devices/DeviceScreen';
+import { DeviceVmsScreen } from '../../src/ui/screens/devices/DeviceVmsScreen';
 import { MonitoringScreen } from '../../src/ui/screens/monitoring/MonitoringScreen';
 import { UnassignedScreen } from '../../src/ui/screens/monitoring/UnassignedScreen';
 import { POLL_MS, selectTitles } from '../../src/ui/screens/monitoring/view';
@@ -250,6 +251,7 @@ async function setup(
     { path: '/o/:org/monitoring/unassigned', element: <UnassignedScreen /> },
     { path: '/o/:org/devices', element: <DevicesScreen /> },
     { path: '/o/:org/devices/:device', element: <DeviceScreen /> },
+    { path: '/o/:org/devices/:device/vms', element: <DeviceVmsScreen /> },
   ];
   setActiveOrg(w.store, w.org);
   // the measured values of the device cards locked open: the tests read them (their section: `devices.test.tsx`)
@@ -628,6 +630,34 @@ describe('monitoring screen', () => {
     fireEvent.click(screen.getByTestId('devices.detail.dismiss'));
     expect(t.w.store.getState().monitoring.shown).toBeNull();
     expect(asked()).toHaveLength(before);
+  });
+
+  it('shows ten VMs on the page of the device and leads to the list page of all of them', async () => {
+    const t = await setup({
+      path: (w) => `${devicesPath(w)}/${w.others.dev1.id}`,
+      body: (w) => {
+        const body = overview(w, Date.now());
+        const vms = Array.from({ length: 12 }, (_, index) => ({
+          ...body.vms[1]!,
+          vm_id: `vm-${String(index).padStart(8, '0')}`,
+        }));
+        return { ...body, vms, sessions: [] };
+      },
+    });
+    // in sight without a click, below the card of the device
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.vm')).toHaveLength(10));
+    expect(screen.getByTestId('devices.item')).toHaveAttribute('data-device', DEV);
+    // the page reads the first ten alone
+    expect(new Set(t.w.client.of('GET /v1/monitoring/overview').map((call) => call.target))).toEqual(
+      new Set([`/v1/monitoring/overview?org=${t.w.org}&part=device&device=${DEV}&limit=10`]),
+    );
+    const link = screen.getByTestId('monitoring.all.link');
+    expect(link).toHaveTextContent('Show all 12');
+    expect(link).toHaveAttribute('href', `${devicesPath(t.w)}/${DEV}/vms`);
+    fireEvent.click(link);
+    expect(await screen.findByTestId('devices.vms.title')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.vm')).toHaveLength(12));
+    expect(screen.getByTestId('devices.vms.back')).toHaveAttribute('href', `${devicesPath(t.w)}/${DEV}`);
   });
 
   it('says in the detail when its values could not be read', async () => {

@@ -53,7 +53,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
-    reason: 'the rows and the progress of one batch of subscriptions (at most ten, `MAX_BATCH`)',
+    reason: 'the rows and the progress of one batch of subscriptions (a form, `MAX_BATCH`)',
   },
   'src/ui/subscriptions/fields.tsx': {
     count: 1,

@@ -228,19 +228,27 @@ describe('settings section "Push notifications"', () => {
     expect(screen.getByTestId('push.notice')).toHaveAttribute('role', 'alert');
   });
 
-  it('shows the first ten of more and leads to the page of all of them, which removes one too', async () => {
+  it('shows the newest ten of more and leads to the page of all of them, which removes one too', async () => {
     const t = world();
-    for (let n = 0; n < 12; n += 1)
+    for (let n = 0; n < 11; n += 1)
       t.hub.rows.push({ ...ROW, subscription_id: `s${n}`, endpoint: `https://web.push.apple.com/${n}` });
+    // this browser was added last: it stands first, and the hub names it as the own one
+    t.container.registered = true;
+    const mine = t.manager.existing(t.hub.key, 'https://push.example/send/mine');
+    t.hub.rows.push({ ...ROW, subscription_id: 'mine', endpoint: mine.endpoint });
+    const newest = t.hub.rows.map((row) => row.subscription_id).reverse();
     const section = mount(t.env, t.hub);
-    expect(await screen.findAllByTestId('push.devices.item')).toHaveLength(10);
-    const all = screen.getByTestId('push.oldest.show-all');
+    const shown = await screen.findAllByTestId('push.devices.item');
+    expect(shown.map((item) => item.getAttribute('data-id'))).toEqual(newest.slice(0, 10));
+    expect(within(shown[0]!).getByTestId('push.devices.own')).toBeInTheDocument();
+    const all = screen.getByTestId('push.newest.show-all');
     expect(all).toHaveAttribute('href', '/settings/preferences/push');
     expect(all).toHaveTextContent('12');
     section.unmount();
     mount(t.env, t.hub, 'en', <PushDevicesScreen env={t.env} />);
     const items = await screen.findAllByTestId('push.devices.item');
-    expect(items.map((item) => item.getAttribute('data-id'))).toEqual(t.hub.rows.map((row) => row.subscription_id));
+    expect(items.map((item) => item.getAttribute('data-id'))).toEqual(newest);
+    expect(screen.getAllByTestId('push.devices.own')).toHaveLength(1);
     expect(screen.getByTestId('push.all.back')).toHaveAttribute('href', '/settings/preferences');
     fireEvent.click(removeIn(items[11]!));
     expect(await screen.findByTestId('push.notice')).toHaveTextContent('The device was removed.');
@@ -295,7 +303,6 @@ describe('settings section "Push notifications"', () => {
   it('drops answers that arrive after the section was closed', async () => {
     const t = world();
     let release = t.hub.hold('GET /v1/me/push-subscriptions');
-    t.container.getRegistration.mockImplementationOnce(() => new Promise(() => undefined));
     const first = mount(t.env, t.hub);
     await waitFor(() => expect(t.hub.calls).toContain('GET /v1/me/push-subscriptions'));
     first.unmount();

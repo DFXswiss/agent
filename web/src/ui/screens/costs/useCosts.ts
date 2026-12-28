@@ -175,13 +175,17 @@ const NOTHING: Reads<never> = {
 /** The one place where an answer meets the page (module comment). */
 function reduce<T>(state: Reads<T>, action: Action<T>): Reads<T> {
   switch (action.kind) {
-    case 'start':
+    case 'start': {
+      const kept = action.keep && action.target === state.target;
       return {
         ...NOTHING,
         target: action.target,
         generation: action.generation,
-        value: action.keep && action.target === state.target ? state.value : null,
+        // the pages kept are read again as they are shown: the list still holds further pages
+        paged: kept && state.paged,
+        value: kept ? state.value : null,
       };
+    }
     case 'first':
       // only the newest read of the current generation that is newer than the viewer's last further page (an older one
       // would replace the list the viewer asked to extend)
@@ -282,15 +286,26 @@ interface Pages<T> {
   readonly first: CostPage<T>;
   readonly rows: readonly T[];
   readonly next: string | null;
+  /** How many pages of the hub the rows came from. */
+  readonly pages: number;
 }
+
+/** `old` with the page after it. */
+const withPage = <T>(old: Pages<T>, page: CostPage<T>, key: (row: T) => string): Pages<T> => ({
+  ...old,
+  rows: appendRows(old.rows, page.rows, key),
+  next: page.next,
+  pages: old.pages + 1,
+});
 
 const NO_ROWS: readonly never[] = [];
 
 /** A full list for `query`: the first page read as the overview is, further pages as the list is scrolled (with the
  *  hub's cursor, over the span the first page summed). While a further page is on its way or more than the first page is
- *  shown the list is not read again by itself (that would drop the pages the viewer asked for); a change of the request or
- *  "Reload" starts at the first page. `targetOf`: the request of the page after a cursor; `read` and `key` are stable.
- *  `keep`: "Reload" keeps the rows shown until the first page is read. */
+ *  shown the list is not read again by itself (that would drop the pages the viewer asked for); a change of the request
+ *  starts at the first page, and so does "Reload" without `keep`. `targetOf`: the request of the page after a cursor;
+ *  `read` and `key` are stable. `keep`: "Reload" reads as many pages again as are shown and keeps the rows shown until
+ *  they are read, so the viewer keeps the place in the list. */
 export function useCostList<T>(
   query: CostQuery | null,
   targetOf: (query: CostQuery, before: string | null) => string,
@@ -301,12 +316,30 @@ export function useCostList<T>(
   const { app } = useAppEnv();
   const target = query === null ? null : targetOf(query, null);
   const [round, setRound] = useState(0);
+  // the request of the newest render, set before the effect of `useReads` reads it
+  const request = useRef({ query, targetOf });
+  useLayoutEffect(() => {
+    request.current = { query, targetOf };
+  });
+  // the pages shown for a request: what "Reload" reads again
+  const loaded = useRef<{ readonly target: string | null; readonly pages: number }>({ target: null, pages: 1 });
   const readFirst = useCallback(
-    (context: Context, first: string): Promise<Pages<T>> =>
-      read(context, first).then((page) => ({ first: page, rows: page.rows, next: page.next })),
-    [read],
+    async (context: Context, first: string): Promise<Pages<T>> => {
+      const asked = request.current;
+      const wanted = loaded.current.target === first ? loaded.current.pages : 1;
+      const page = await read(context, first);
+      let list: Pages<T> = { first: page, rows: page.rows, next: page.next, pages: 1 };
+      while (list.pages < wanted && list.next !== null) {
+        list = withPage(list, await read(context, asked.targetOf(nextQuery(asked.query!, page), list.next)), key);
+      }
+      return list;
+    },
+    [read, key],
   );
   const { state, dispatch, number, again } = useReads(useTasksContext(), target, round, keep, readFirst);
+  useLayoutEffect(() => {
+    loaded.current = { target: state.target, pages: keep ? (state.value?.pages ?? 1) : 1 };
+  }, [state.target, state.value, keep]);
   useFreshReload(
     app.store,
     () => {
@@ -322,14 +355,7 @@ export function useCostList<T>(
     const n = number();
     dispatch({ kind: 'ask', n });
     void read(app.tasks, targetOf(nextQuery(query!, shown!.first), shown!.next)).then(
-      (page) => {
-        const append = (old: Pages<T>): Pages<T> => ({
-          ...old,
-          rows: appendRows(old.rows, page.rows, key),
-          next: page.next,
-        });
-        dispatch({ kind: 'more', n, result: { value: append } });
-      },
+      (page) => dispatch({ kind: 'more', n, result: { value: (old) => withPage(old, page, key) } }),
       (failure: unknown) => dispatch({ kind: 'more', n, result: { failure: failureOf(failure) } }),
     );
   };
@@ -337,7 +363,7 @@ export function useCostList<T>(
     answer: shown?.first ?? null,
     rows: shown?.rows ?? NO_ROWS,
     hasMore: shown !== null && shown.next !== null,
-    // rows kept over a "Reload" are not continued: the first page on its way replaces them
+    // rows kept over a "Reload" are not continued: the pages on their way replace them
     loadingMore: state.busy !== null || (shown !== null && state.applied === 0),
     loadMore,
     ...failed(state.error),

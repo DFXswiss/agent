@@ -1,5 +1,5 @@
-// What the monitoring page (`MonitoringScreen`, its warnings) and the page of one device (`devices/DeviceScreen.tsx`)
-// share (06-web.md sections 7.3 and 9.1, ADR-760): the overview with its live frames and reads and the notes of a cut
+// What the monitoring page (`MonitoringScreen`, its warnings) and the list of a device's VMs
+// (`devices/DeviceVmsScreen.tsx`) share (06-web.md sections 7.3 and 9.1, ADR-760): the overview with its live frames and reads and the notes of a cut
 // or failed overview; and, with the page of the unassigned entries (`UnassignedScreen`) and the detail of a device
 // (`devices/useDeviceDetail.ts`), which read their own pages, what the rows are built from (titles, names, open nodes,
 // staleness; `tree.ts`).

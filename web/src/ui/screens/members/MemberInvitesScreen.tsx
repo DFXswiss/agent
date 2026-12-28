@@ -1,7 +1,8 @@
 // Every current user invitation of an organization, the list page `/o/:org/members/invites` of the page "Members"
 // (06-web.md section 7.1), for admins: for whom it is, where it stands, when it expires, and its row menu, as on the
 // members page (`invite-list.tsx`, `ColumnRow`). The hub filters and pages the list; further invitations come while the
-// reader scrolls. The orders of the table's heads are offered once the whole list is read.
+// reader scrolls. The orders of the table's heads are orders of the whole list: while one is chosen, every invitation
+// is read (`useWholeList`).
 import '../../../core/i18n/lazy/lists';
 import '../../../core/i18n/lazy/members';
 import { useMemo } from 'react';
@@ -9,6 +10,7 @@ import { useParams } from 'react-router-dom';
 import { canManage } from '../../../core/org/members';
 import { type ColumnItem, ColumnRow, columnSorts } from '../../calm/ColumnRow';
 import { FullListPage } from '../../calm/FullListPage';
+import { asGiven, useWholeList } from '../../calm/orders';
 import { useI18n } from '../../i18n';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { InviteFailure, statusAttributes, type StatusEntry, statusKey, useInviteStatuses } from './invite-list';
@@ -38,11 +40,12 @@ export function MemberInvitesScreen() {
   const items = useMemo(() => entries.map((row): Item => ({ row, columns })), [entries, columns]);
   const sorts = useMemo(
     () => [
-      { id: 'newest', label: t('members.invites.sort.newest'), compare: () => 0 },
+      { id: 'newest', label: t('members.invites.sort.newest'), compare: asGiven },
       ...columnSorts(columns, locale),
     ],
     [t, columns, locale],
   );
+  useWholeList(sorts, list.paging);
   if (!admin) {
     const closed = state === null ? 'members.loading' : 'members.not-found';
     return (
@@ -73,7 +76,7 @@ export function MemberInvitesScreen() {
         rowAttributes={itemAttributes}
         text={itemText}
         localSearch
-        {...(!list.more && { sorts })}
+        sorts={sorts}
         ready={list.rows !== null}
         empty={
           list.rows === null && code !== null ? null : (
