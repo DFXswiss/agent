@@ -10,8 +10,9 @@ The decision is [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-reposi
 ## How to read this document
 
 - **State.**
-  Every statement about today was read in the code of `develop` at commit `09c2b48c288efb2aa3eca18c5a9b33232fa2ed0c`.
-  Line numbers are those of that commit.
+  The inventory was verified in the code of `develop` at commit `fba869415f6b9fa678c4ffb557dc899bef9898c3`, on which this branch began.
+  It was completed after the merge of `develop` at commit `9daef3ca5feb79f0b975a00b053622ae95dcf36a`: every new route, migration and exit in between was read for repositories.
+  Line numbers are those of the second commit.
 - **Not verified.**
   What could not be proven from the code is listed in "What is not verified" at the end and is marked where it is used.
 - **Paths.**
@@ -52,6 +53,8 @@ Each of them means the same decision (section 3.2 of the specification):
 - An admin of the organization passes by the role, without an assignment.
 - The right or the grant a route asks for today stays a second condition.
 - A session is judged for the workgroup of its task, and never as its person.
+- **A person's own act** through their own GitHub account ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) is no write of the hub.
+  It needs only that the person reaches the repository, and GitHub judges the right at the write (ADR-3765 section 6).
 
 ## Part 1: what is kept per workgroup and belongs to the repository
 
@@ -83,7 +86,7 @@ Each of them means the same decision (section 3.2 of the specification):
 | 22 | Review claims, notes, to-dos, repairs | mixed tables | claim: repository, the rest: workgroup | RA-06, RA-07 |
 | 23 | Release of the organization's GitHub record | clear table | workgroup | RA-05 |
 | 24 | Default GitHub identity | clear table | workgroup | RA-05 |
-| 25 | Release of a person's own GitHub account | sealed credential | workgroup, assigned repositories only | RA-05, RA-08, RA-12 |
+| 25 | Release of a person's own GitHub account | sealed credential | workgroup, assigned repositories only | RA-05, RA-06, RA-08, RA-12 |
 | 26 | GitHub App of the organization | sealed and clear | organization | RA-05, RA-06, RA-11, RA-12 |
 | 27 | Whether the hub leads pull requests | clear table | workgroup | none |
 | 28 | Agent default | clear table | workgroup | none |
@@ -344,7 +347,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Who writes.**
   An admin with `PUT /v1/workgroups/{wg}/auto-merge` (`H/automerge/routes.py:64`).
 - **Read by.**
-  The auto-merge pass and the executor, which reads only the switch of the workgroup that asked (`H/merging/executor.py:190` and `:302`).
+  The auto-merge pass and the executor, which reads only the switch of the workgroup that asked (`H/merging/executor.py:191` and `:303`).
 - **Does the description hold?**
   Yes, and the conflict exists already: with a pull request linked in two workgroups, "off" in one does not stop the automatic merge of the other.
   The merge account is only a condition: the hub merges with the token of the organization's App (`H/merging/github_writer.py:6-9`).
@@ -385,7 +388,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Who writes.**
   A merge manager of the organization, no session (`H/merging/managers.py:82-90`); an admin who is no merge manager gets `not_merge_manager`.
 - **Read by.**
-  Merge requests and the executor, only for a pull request linked to a task of the same workgroup (`H/merging/requests.py:192-197`, `H/merging/executor.py:294-314`).
+  Merge requests and the executor, only for a pull request linked to a task of the same workgroup (`H/merging/requests.py:200-205`, `H/merging/executor.py:295-315`).
 - **Does the description hold?**
   Yes: the grant is per workgroup.
   The right to set one lies with a merge manager, not with every admin.
@@ -404,6 +407,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Today.**
   `hub.merge_request`: `wg_id`, `repo text`, `number`, state, clear.
   One live request per organization, repository and number, and one running merge per base (`M/20261218170000_merge_requests.sql:78`).
+  `person_act uuid NULL` (`M/20261228123000_person_acts.sql:93`) marks the merge request of a release that the person's own account merges or merged at GitHub.
+  Such a request needs no merge grant, and the hub's executor never claims it (`H/merging/executor.py:158-163`).
 - **Does the description hold?**
   The rows carry the workgroup, but uniqueness is per organization already, so two workgroups do not merge twice.
 - **Target.**
@@ -411,6 +416,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Its reader needs the reach of the repository, no longer the workgroup of the request.
   A person who asks for a merge must be allowed to write to the repository ("When a person may write"), whichever link the request was opened from.
   A merge an admin asks for in person needs no assignment.
+  A request with `person_act` needs only the reach of its person.
   A merge a session asks for is judged for the workgroup of its task, and the task's owner needs the write right there, as today.
 - **Migration.**
   Every row gets `repository_id` from its name.
@@ -422,7 +428,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 
 - **Today.**
   `hub.pr_link_auto_merge` and `hub.auto_merge_state` (`M/20261211124936_auto_merge.sql:36` and `:48`), both keyed by workgroup, epoch and tag of a link.
-  "Off" on one link holds the pull request for the whole organization (`H/merging/requests.py:526-557`), and the state is computed once per link.
+  "Off" on one link holds the pull request for the whole organization (`H/merging/requests.py:553-584`), and the state is computed once per link.
 - **Does the description hold?**
   Yes: with two workgroups the same pull request has two settings and two states, and the first merge request wins.
 - **Target.**
@@ -442,7 +448,8 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   `hub.release_request`, `hub.release_approval`, `hub.release_approval_again` and `hub.release_exception` carry the workgroup (`M/20261219170459_release_approvals.sql:24-58`, `M/20261224102037_release_review.sql:60`, `M/20261224111936_release_page.sql:48`).
   `hub.release_fact` and `hub.release_overview` are per organization.
 - **Who writes.**
-  `POST /v1/workgroups/{wg}/release-approvals` (`H/release/routes.py:148`): `wg:write`, a release grant in this workgroup and a live production target in this workgroup (`H/release/approvals.py:451-493`).
+  `POST /v1/workgroups/{wg}/release-approvals` (`H/release/routes.py:150`): `wg:write`, a release grant in this workgroup and a live production target in this workgroup (`H/release/approvals.py:557-574`).
+  With the person's own act in the body (`act`) no release grant is needed; `wg:write` and the target are still required.
 - **Does the description hold?**
   Only in part: the request names no repository.
   The whole release process serves one repository, a constant in the code (`H/release/text.py:36`).
@@ -451,6 +458,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   The reach of the repository decides who sees them.
   Who may approve, and with which passkey, stays as it is; the deploy target follows item 16.
   The release grant follows item 10, so it has effect only while its person may write to the repository ("When a person may write").
+  An approval with the person's own act needs the reach of the repository instead of the grant; `wg:write`, the target and the passkey stay its conditions.
 - **Migration.**
   Every row receives the record of that one repository.
 - **Package.**
@@ -533,7 +541,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   `hub.pull_record_pull` (`M/20261223213000_pull_record_pull.sql:38-52`): unique per organization, repository and number, with one `wg_id` and one `task_id`.
   A newer registration overwrites both (`H/records/outside.py:52-63`).
 - **Read by.**
-  The merge path admits such a pull request only for the workgroup in the row (`H/merging/requests.py:201-205`).
+  The merge path admits such a pull request only for the workgroup in the row (`H/merging/requests.py:209-213`).
 - **Does the description hold?**
   It was not described; it is an addition of this inventory.
   With two workgroups the last push decides who may merge.
@@ -549,13 +557,14 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   These places hold the repository as text and lose it when it is renamed at GitHub:
   - `hub.merge_grant`, `hub.merge_request`, `hub.merge_operation`, `hub.auto_merge_order`, `hub.core_merge_rule`
   - `hub.pr_link_pull`, `hub.pull_record_pull`, `hub.ci_start`, `hub.workflow_run_request`, `hub.orchestrator_lead`
+  - `hub.person_act` (`M/20261228123000_person_acts.sql:28-63`): one row per act of a person at GitHub, with `repo text`, number, branches, head and the conditions passed over
   - `hub.core_pull_overview`, `hub.installation_reach`, `hub.github_delivery_raw`
 - **IDs that exist.**
   `hub.gh_repo` has GitHub's ID, but only from deliveries.
   `hub.core_repo.github_id bigint NULL` exists only for listed repositories, and the reader still matches by name (`H/pulls/sync.py:143-147`).
 - **Target.**
   `hub.org_repository` with one row per organization and GitHub ID, and `hub.org_repository_name` for old and present names.
-  The tables of the first two lines get `repository_id`, and so does `hub.core_repo`.
+  The tables of the first three lines get `repository_id`, and so does `hub.core_repo`.
 - **Migration.**
   RA-01 creates the records from the installations and joins `hub.core_repo`; RA-06 fills the column of the other tables from today's name.
   A row whose name has no record keeps `repository_id` empty and is shown to admins only.
@@ -667,8 +676,10 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 #### 25. The release of a person's own GitHub account
 
 - **Today.**
-  The list of workgroups is sealed in the person's credential (`use.wgs`, at most 50, `contracts/credentials/github.json`), and the runner checks it (`R/credentials/acting.py:484-488`).
+  The list of workgroups is sealed in the person's credential (`use.wgs`, at most 50, `contracts/credentials/github.json`), and the runner checks it (`R/credentials/acting.py:485-489`).
   No clear table exists, so the hub does not know which account a workgroup may use ([ADR-628](../adr/628-github-identity-of-the-task-owner.md)).
+  `hub.github_account` (`M/20261228123000_person_acts.sql:68-73`) holds one account number per person in the clear, for the person's own acts only, and names no workgroup and no repository.
+  For such an act the central executor opens the account without looking at the list of workgroups (`R/credentials/acting.py:128-136`).
 - **Does the description hold?**
   Only in part: it is no table of the hub, and no admin sees it.
 - **Target.**
@@ -678,11 +689,12 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   After an admin has released its name, the hub reads the ID in the background, never a device; for a repository the hub cannot see, the admin enters the ID.
   From RA-12 on the central executor reads it with the identity of the person who asked (section 7.3 of the specification).
   With the ID the hub makes record and assignment.
+  A person's own act belongs to no workgroup, so the reach of the person limits it, and the hub decides that before the order and again before the write (exit 31).
   The token of such an account cannot be narrowed by the platform; the runner sends it only for a repository the hub allowed, and never to try public content.
 - **Migration.**
   See "The cutover of the list", point 4.
 - **Package.**
-  RA-08 for the request, RA-05 for the decision, RA-12 for the read by the central executor.
+  RA-08 for the request, RA-05 for the decision, RA-06 for a person's own act, RA-12 for the read by the central executor.
 
 #### 26. The GitHub App of the organization
 
@@ -693,13 +705,18 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Yes for the level.
   One fact changes the work: a runner opens the sealed App record too and mints tokens itself (`R/github/app.py`).
   Two further places use tokens for a whole installation: the hub's reader App (`H/pulls/github_app.py`) and the controller of checks (`R/ci/github.py`).
+- **A reader that takes rights from GitHub.**
+  The job `personacts.rights` reads the collaborators of the coordinated repositories with the reader App every 120 seconds (`H/personacts/jobs.py:51-85`, `H/personacts/rights.py:120-163`).
+  It keeps the role of each named account in `hub.github_right`, keyed by `hub.core_repo` and account (`M/20261228123000_person_acts.sql:79-86`).
+  The role decides only which own acts the platform offers and takes from a person.
+  It is a right derived from GitHub, so it never gives reach and never replaces an assignment.
 - **Target.**
   Stays at the organization, in four steps:
   - RA-05: the runner asks the hub before its first request to GitHub, and mints only for the repository ID of the decision.
     This binds every device that runs the platform's runner.
     The hub's provider decides in the transaction of the order.
   - RA-06: the hub's own App client decides first when it works for a workgroup (`H/github_access.py`).
-  - RA-11: the reader App and the controller of checks get tokens for the one repository they work on.
+  - RA-11: the reader App, also in the job `personacts.rights`, and the controller of checks get tokens for the one repository they work on.
   - RA-12: devices mint no tokens any more, and the decision is made at the source of the token, after packages P4 to P6 of [ADR-538](../adr/538-a-runner-is-only-hardware.md).
 - **Until RA-12.**
   A device holds the App's key; section 6 of the [threat model](threat-model.md) says what follows from that.
@@ -769,10 +786,12 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
 - `hub.core_pull_next`: the next step of a pull request, computed by the hub; its column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
 - `hub.moved_target_event`: a report of one session about its own task, with the IDs of pull requests.
+- `hub.person_act`, `hub.github_right`: per organization and repository, not per workgroup; items 18 and 26 say what changes.
+- `hub.github_account`: per person, without a repository (item 25).
 - `hub.vault_item`, `hub.monitor`, `hub.event`, `hub.task`: a column looks like a repository or a number of a pull request and is none.
 - The sealed list of repositories in a person's `orchestrator_repositories` (`src/agent_platform/mission.py`): a note of that person which decides nothing.
 
-A scan of all 469 tables of the hub found 27 with both a workgroup and a column that looks like a repository, a pull request, a branch or a check.
+A scan of all 472 tables of the hub found 27 with both a workgroup and a column that looks like a repository, a pull request, a branch or a check.
 All are in the list above or in this section.
 
 ## Part 2: what stays with the workgroup, and why
@@ -800,7 +819,7 @@ All are in the list above or in this section.
 - **Mailboxes.**
   `hub.mailbox_use.wgs` (`M/0040_mailboxes.sql`, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)): a person releases their mail to people.
 - **Vault.**
-  `hub.vault_item.policy_wgs` (`H/vault/store.py:307-318`, [ADR-101](../adr/101-agent-vault.md)): the owner of a secret chooses the group.
+  `hub.vault_item.policy_wgs` (`H/vault/store.py:314-325`, [ADR-101](../adr/101-agent-vault.md)): the owner of a secret chooses the group.
 - **Host bridge.**
   The release of a person's own device works only in a workgroup of a private organization whose one writer is that person (`H/hostbridge/service.py:760-770`).
   Reason: whoever writes there acts on the person's own computer.
@@ -869,7 +888,7 @@ All are in the list above or in this section.
 
 ### How the routes were found
 
-- All declarations of the hub's router were read, and the contract lists 616 endpoints (`contracts/api/INDEX.json`).
+- All declarations of the hub's router were read, and the contract lists 620 endpoints (`contracts/api/INDEX.json`).
 - The declared right of a route is only a label.
   The check is in the handler (`H/http/routing.py:3-5`, `H/orgs/rights.py`).
 - The tables name every route that reveals a repository, a pull request, a branch, a check or a finding, and every route whose answer or count tells that one exists.
@@ -924,6 +943,7 @@ RA-07 gives all of them the filter of the reach.
 | `GET /orgs/{org}/github/{owner}/entries` | `pulls/routes.py:599` | rows per repository and branch, number of the task | Row, Task |
 | `GET /orgs/{org}/pulls/{pull}` | `pulls/routes.py:637` | the whole pull request, checks and reviews | Row |
 | `GET /orgs/{org}/pulls/auto-fix` | `autofix/routes.py:80` | state of auto-fix, and that the pull request exists | Row |
+| `GET /orgs/{org}/person-acts` | `personacts/routes.py:53` | state, branches and open conditions of a pull request, who acted | Row |
 | `GET /orgs/{org}/pulls/{pull}/todos` | `records/routes.py:244` | to-dos with task ID | Row, Task |
 | `GET /orgs/{org}/pulls/{pull}/records` | `records/routes.py:408` | head, reviews, models, GitHub login, session ID | Row, Task |
 | `GET /orgs/{org}/records/{record}/findings` | `records/routes.py:459` | texts of review findings | Row |
@@ -931,7 +951,7 @@ RA-07 gives all of them the filter of the reach.
 | `GET /orgs/{org}/pulls/{pull}/notes` | `records/routes.py:547` | head, task and workgroup of a note, text sealed | Row, Task |
 | `GET /orgs/{org}/merge-rules` | `automerge/routes.py:158` | rules, and the names of all coordinated repositories | Row |
 | `GET /orgs/{org}/pr-intents` | `merging/routes.py:328` | repository, number, head, planned step | Row |
-| `GET /orgs/{org}/release-reviews` | `release/routes.py:111` | releases with number, head and review state | Row, Task |
+| `GET /orgs/{org}/release-reviews` | `release/routes.py:112` | releases with number, head and review state | Row, Task |
 | `GET /orgs/{org}/measuring-runs` | `measuring/routes.py:137` | repository, head, number, list of measured ones | Row |
 | `GET /orgs/{org}/workflow-runs` | `workflowruns/routes.py:98` | workflows, runs, branches | Row |
 | `GET /orgs/{org}/workflow-run-requests/{request}` | `workflowruns/routes.py:85` | repository, workflow, branch, result | Row |
@@ -982,8 +1002,8 @@ Closed by RA-06 where the item of Part 1 moves, else by RA-07.
 | `GET /workgroups/{wg}/merge-orders` | `automerge/routes.py:111` | person, repository, base | Row |
 | `GET /workgroups/{wg}/merge-constraints` | `mergepolicy/routes.py:37` | patterns of protected branches | ends with item 7 |
 | `GET /workgroups/{wg}/ci-starts` | `cistart/routes.py:97` | repository, number, head, names of checks | Row |
-| `GET /workgroups/{wg}/release-approvals` | `release/routes.py:67` | releases of the one repository | Row |
-| `GET /workgroups/{wg}/release-overview` | `release/routes.py:89` | head, checks and contained pull requests | Row |
+| `GET /workgroups/{wg}/release-approvals` | `release/routes.py:68` | releases of the one repository | Row |
+| `GET /workgroups/{wg}/release-overview` | `release/routes.py:90` | head, checks, contained pull requests, the reader's role at GitHub | Row |
 | `GET /workgroups/{wg}/deploy-targets` | `deploy/routes.py:164` | targets, content sealed | RA-09 release |
 | `GET /deploy-targets/{id}` | `deploy/routes.py:194` | one target, content sealed | RA-09 release |
 | `GET /deploy-targets/{id}/entries` | `deploy/routes.py:278` | proposals, sealed, also for the deploying device | RA-09 release |
@@ -1049,7 +1069,7 @@ The two routes with the filter Platform name no repository and stay as they are.
 | `GET /device/workgroups/{wg}/audit` | `analysis/routes.py:109` | repository and number in the detail | Device |
 | `GET /device/workgroups/{wg}/operations` | `analysis/routes.py:144` | kinds of GitHub operations | none, own work |
 | `GET /device/github-events` | `webhooks/routes.py:277` | owners, deliveries sealed for the platform key | Device |
-| `GET /device/release-update` | `release/routes.py:160` | commit of the platform's own release | Platform |
+| `GET /device/release-update` | `release/routes.py:162` | commit of the platform's own release | Platform |
 | `GET /device/images` | `images/routes.py:140` | commits of the platform's images | Platform |
 
 ### Read routes of the platform's operator
@@ -1082,6 +1102,7 @@ RA-06 closes them, except where the table names another package.
 | `PUT /orgs/{org}/merge-rules` | `automerge/routes.py:181` | whether a repository is listed, to admins | none |
 | `POST /orgs/{org}/measuring-runs` | `measuring/routes.py:162` | whether a repository is measured, to admins | none |
 | `POST /orgs/{org}/workflow-run-requests` | `workflowruns/routes.py:72` | whether a repository and a run exist | RA-06 |
+| `POST /orgs/{org}/person-acts` | `personacts/routes.py:77` | whether a pull request or run exists, and its open conditions | RA-06 |
 | `PUT /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:101` | whether another organization has the owner, to admins | RA-07 |
 | `POST /workgroups/{wg}/merge-requests` | `merging/routes.py:201` | state of a linked pull request | RA-06 |
 | `POST /workgroups/{wg}/ci-starts` | `cistart/routes.py:136` | state of a linked pull request | RA-06 |
@@ -1100,7 +1121,8 @@ RA-06 closes them, except where the table names another package.
 | `POST /device/operations` | `operations/routes.py:44` | whether a repository is a core repository | RA-05 |
 | `POST /device/ci-starts/{start}` | `cistart/routes.py:151` | state of the pull request | RA-06 |
 | `POST /device/measuring-jobs/{id}/start` | `measuring/routes.py:236` | repository and head of the placed job | RA-06 |
-| `POST /device/requests/{id}/release-review` | `requests/routes.py:265` | state of a release and its approvers | RA-06 |
+| `POST /device/requests/{id}/release-review` | `requests/routes.py:279` | state of a release and its approvers | RA-06 |
+| `POST /device/requests/{id}/person-act` | `personacts/routes.py:103` | the stored act with repository, or why it ended | RA-06 |
 | `POST /device/github-budgets` | `github_budgets/routes.py:215` | owners, to platform devices | none |
 
 These write routes answer with the stored object, which names a repository or shows the state of a pull request:
@@ -1112,7 +1134,7 @@ These write routes answer with the stored object, which names a repository or sh
 | `POST /workgroups/{wg}/merge-orders` | `automerge/routes.py:133` | `org:admin` | person, repository, base | Row | RA-06 |
 | `POST /workgroups/{wg}/merge-orders/{order}/end` | `automerge/routes.py:147` | `org:admin` | the same, of a stored order | Row | RA-06 |
 | `POST /workgroups/{wg}/merge-requests/{request}/cancel` | `merging/routes.py:216` | `wg:write` | repository, number, base, head, state | Row | RA-06 |
-| `POST /workgroups/{wg}/release-approvals` | `release/routes.py:148` | `wg:write`, release grant | repository, number, head, merge request | Row | RA-06, RA-09 |
+| `POST /workgroups/{wg}/release-approvals` | `release/routes.py:150` | `wg:write`, release grant or own act | repository, number, head, merge request | Row | RA-06, RA-09 |
 | `POST /workgroups/{wg}/pr-links` | `contexts/routes.py:860` | `wg:write` | watch state, checks and outcome of a link | Task | RA-06 |
 | `PUT /workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | `automerge/routes.py:192` | `wg:write` | checks, conditions and merge order | Task | RA-06 |
 | `PUT /workgroups/{wg}/merge-constraints` | `mergepolicy/routes.py:59` | `wg:write` | protected branches, merge criteria | ends with item 7 | RA-10 |
@@ -1126,6 +1148,9 @@ These write routes answer with the stored object, which names a repository or sh
   A stored grant, order or request is judged by its own `repository_id`; outside the caller's reach it is `404 not_found`, as an unknown ID.
 - The two routes of a link show facts about the pull request only while its repository is assigned to the workgroup (item 20).
 - `POST …/merge-requests` and `PUT …/pr-links/{epoch}/{tag}/auto-merge` need the decision of "When a person may write", except for switching auto-merge off.
+- The two routes of a person's own act need only the reach of its person (section 5.2 of the specification).
+  Outside it the order answers `404 not_found` as for an unknown repository, before any other reason, and the executor's question ends the act without a write.
+- `PUT /me/github-account` (`personacts/routes.py:91`) names the caller's own account and answers empty, so it reveals no repository.
 - A merge manager who is no admin needs the reach of the repository to set or revoke a grant; an admin reaches every repository.
   The grant or order itself has effect only while the person it names may write to the repository.
 - The routes of a GitHub owner do not look at the reach, because a new owner has no record yet.
@@ -1141,8 +1166,10 @@ Each entry names what leaves, who gets it today, the target rule and the package
 
 1. **Audit.**
    Rows such as `pr.*`, `pr.parity` and `org.merge_rule` carry repository, number and head in the clear.
+   A row `pr.person_act` carries number, head and the conditions passed over; its repository is only in the act it points at (`H/personacts/store.py:312-344`).
    An admin reads all rows, a member their own rows and those of workgroups they read (`H/audit/query.py:270-337`).
    Target: the filter Row, with a new column `repository_id` on new rows; an old row without it that names a repository in its detail is shown to admins and to its actor only.
+   An old row `pr.person_act` counts as one that names a repository.
    A row out of reach is left out whole, not only its detail, because its action, its time and the count of the list would still tell of the repository.
    Leaving rows out changes no row, so the chain stays provable (section 6.3 of the specification).
    Rows about all coordinated repositories are booked to the organization and no longer to the default workgroup.
@@ -1162,12 +1189,12 @@ Each entry names what leaves, who gets it today, the target rule and the package
    Target: the access decision comes before it, and GitHub's proof stays only as the outer bound.
    Package: RA-05.
 5. **The runner's cache of GitHub's answers.**
-   The runner keeps answers in memory per installation, repository and permissions, not per workgroup (`R/github/quota.py:340`, `R/github/client.py:418`), and answers objects named by their hash without asking GitHub.
+   The runner keeps answers in memory per installation, repository and permissions, not per workgroup (`R/github/quota.py:340`, `R/github/client.py:419`), and answers objects named by their hash without asking GitHub.
    Two workgroups on one device share these answers.
    Target: the access decision comes before the cache is read, so a withdrawn repository is not answered from memory, and the runner discards its cached archive for that workgroup.
    Package: RA-05.
 6. **The hub's process log.**
-   Lines name repository and number (`H/automerge/hubfacts.py:2663`, `H/cistart/jobs.py:144-148`, `H/pulls/page_link.py:607`, `H/prflow/ready.py:473`, `H/records/outside_write.py:184`, `H/records/outside_read.py:357`).
+   Lines name repository and number (`H/automerge/hubfacts.py:2684`, `H/cistart/jobs.py:144-148`, `H/pulls/page_link.py:607`, `H/prflow/ready.py:473`, `H/records/outside_write.py:184`, `H/records/outside_read.py:357`).
    Operators read it.
    Target: a line names the ID of the record.
    Package: RA-07.
@@ -1183,7 +1210,8 @@ Each entry names what leaves, who gets it today, the target rule and the package
    A text the platform itself builds for Telegram is built after the decision for its receiver, at the time of sending.
    Package: RA-05 through the session's reads, RA-07 for texts of the platform.
 9. **Notices to sessions.**
-   The hub orders work with texts that name repository, number and head (`H/notices/pull.py:41-58`, `moved_target.py:51`, `supervision.py:61`, `note.py`).
+   The hub orders work with texts that name repository, number and head (`H/notices/pull.py:45-63`, `moved_target.py:51`, `supervision.py:61`, `note.py`).
+   A notice of an open pull request also names the test rows the hub refuses for it (`H/notices/pull.py:140-158`).
    A note goes to the responsible task, which can belong to another workgroup than its author.
    Target: a notice goes only to a task whose workgroup has the assignment.
    Package: RA-06.
@@ -1238,7 +1266,7 @@ Each entry names what leaves, who gets it today, the target rule and the package
     Target: unchanged, and no label ever holds a repository.
     Package: RA-07 keeps this as a tested rule.
 21. **Backups and exports.**
-    The export of one organization holds the audit rows of all organizations, because the audit is one chain (`H/backup/tables.py:834`).
+    The export of one organization holds the audit rows of all organizations, because the audit is one chain (`H/backup/tables.py:838`).
     A backup of all organizations writes them once, into a file of its own (`H/backup/export.py:17-31`).
     Only an operator with the command line makes one.
     Target: the file for one organization holds its own audit rows completely and every other audit row only as `seq` and `hash`, so the chain stays provable and names nothing (section 6.3 of the specification).
@@ -1288,6 +1316,13 @@ Each entry names what leaves, who gets it today, the target rule and the package
     They are outside the platform's hub, and whether an instance still runs is not verified.
     Target: no route of it reads the platform's records.
     Package: none; it is outside this rebuild.
+31. **A person's own act at GitHub.**
+    A person merges, marks ready, approves, closes, reopens, re-runs a run or starts a workflow in the browser, and the central executor writes it with that person's account (`R/github/person_act.py`).
+    The order is the device request `github.person_act`, sealed for the central executor, and the hub keeps the act in the clear in `hub.person_act`.
+    Today membership in the organization and the role at GitHub decide (`H/personacts/store.py:395-405`).
+    Target: the hub decides the reach of the person when the act is ordered and again when the executor asks right before the write, so a withdrawal in between stops it.
+    The role in `hub.github_right` stays a condition of the act and gives no reach.
+    Package: RA-06, and RA-07 for the page.
 
 ### The number itself is information
 
