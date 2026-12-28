@@ -198,9 +198,7 @@ def light_cases(ops: Ops, task: str, session: str, named: dict[str, Any]) -> Non
         assert ops.register(accepted).json()["dispatch_pull"] == {"tag": OWN}
 
 
-def test_the_seed_is_fixture_setup_and_the_hub_stays_counted(
-    classified: list[Seen], volume: Volume, ops: Ops
-) -> None:
+def test_the_seed_is_fixture_setup_and_the_hub_stays_counted(classified: list[Seen], volume: Volume, ops: Ops) -> None:
     """The statement budget reports the seed of `volume` and its checking reads as the fixture's setup, and counts every
     statement of the hub: the requests in the setup and the lookup of check H4c in the call (`budget_classes`)."""
     facts = dispatch.DispatchFacts(epoch=1, tags=[OWN], workflow="same")
