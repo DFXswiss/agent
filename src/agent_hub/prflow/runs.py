@@ -11,7 +11,9 @@ write:
   of the event `workflow_dispatch`; every one is left running (`run_starter`), also one the hub started itself, as is
   one whose event the mirror does not know (`run_unread`);
 - `ci_rerun`: the red runs of a light workflow that belong to this pull request, at their first attempt only: a run that
-  a person, a session or the CI already re-ran is never re-run a second time by the hub;
+  a person, a session or the CI already re-ran is never re-run a second time by the hub. It waits while a light run of
+  the pull request still goes (`going`): a job that is red already makes the head red before its run has ended, and the
+  head has one re-run only;
 - `ci_approve`: the runs GitHub holds that are proven to be this pull request's (`_unproven`), but one a newer run of
   its workflow that still goes has replaced; `awaited` says when none is held yet.
 
@@ -145,6 +147,16 @@ def _not_ours(run: Run) -> str | None:
     if run.event is None:
         return "run_unread"
     return "run_starter" if run.event == DISPATCHED else None
+
+
+def going(found: PullRuns, number: int, workflows: Collection[str]) -> bool:
+    """A run of the light workflows `workflows` that belongs to the pull request still goes at its first attempt; one at
+    a later attempt was re-run already, so the re-run of the others does not wait for it."""
+    files = _paths(workflows)
+    return any(
+        run.workflow_file in files and run.status in ACTIVE and run.attempt == 1 and _own(found, run, number)
+        for run in found.runs
+    )
 
 
 def rerun(found: PullRuns, number: int, workflows: Collection[str]) -> Selection:
