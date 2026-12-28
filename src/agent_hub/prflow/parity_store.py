@@ -105,17 +105,18 @@ PULL = (
     "SELECT p.head_sha, p.responsible_task, p.id, p.base, p.head, r.alias, (SELECT (f.facts ->> 'fork')::boolean"
     " FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id AND f.number = p.number),"
     f" {measured.IS_ONE}, ARRAY(SELECT w.ended_at FROM hub.pull_person_wait w WHERE w.pull_id = p.id"
-    " AND w.ended_at IS NOT NULL UNION ALL SELECT e.closed_at FROM hub.core_pull_facts f"
+    " AND w.ended_at IS NOT NULL), (SELECT CASE WHEN bool_and(e.state <> 'open') THEN max(e.closed_at) END"
+    " FROM hub.core_pull_facts f"
     " CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(f.facts -> 'after_pulls') = 'array'"
     " THEN f.facts -> 'after_pulls' ELSE '[]'::jsonb END) n"
     " JOIN hub.core_pull e ON e.repo_id = p.repo_id AND e.number = n::integer"
-    " WHERE f.repo_id = p.repo_id AND f.number = p.number AND e.closed_at IS NOT NULL)"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number)"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.repo_id = %s AND p.number = %s"
 )
 """The pull request with what the planner decides its route by (`routes.classify`), whether its head holds the results
-of a measuring run, and when what it waited for ended: its wait for a person (`agent_hub.personwaits`) and each earlier
-pull request its text names (`agent_hub.automerge.holds`). The facts are those of the newest head they were built for; a
-pull request never changes its fork."""
+of a measuring run, and when each of its two holds ended: its waits for a person (`agent_hub.personwaits`), and the last
+of the earlier pull requests its text names (`agent_hub.automerge.holds`), null while one of them is open. The facts
+are those of the newest head they were built for; a pull request never changes its fork."""
 INTENTS = (
     "SELECT i.kind, i.head_sha, i.recorded_at, i.mode, i.detail, CASE WHEN i.mode = 'shadow' THEN NULL ELSE"
     " ARRAY(SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) END,"
@@ -334,7 +335,7 @@ def _runs(
         replace(
             parity.Run(*row[:9]),
             rerunnable_at=tuple(
-                (intent.at, _named(own_runs.own, pull, others, row, intent.sent))
+                (intent.sent, _named(own_runs.own, pull, others, row, intent.sent))
                 for intent in asked
                 if intent.head == row[0]
             ),
@@ -352,7 +353,7 @@ def touched(history: parity.History, since: datetime) -> list[str]:
     moves = [change for change in history.changes if change.kind == "head" and change.at >= since]
     heads = {history.head, parity.head_at(history, since)}
     heads |= {value for move in moves for value in (move.old, move.new) if value is not None}
-    heads |= {intent.head for intent in history.intents if intent.at >= since}
+    heads |= {intent.head for intent in history.intents if intent.sent >= since}
     heads |= {review.head for review in history.reviews if review.at >= since}
     heads |= {head for _, head, at in history.jobs if at >= since}
     ended = [run for run in history.runs or () if run.ended >= since]
@@ -416,7 +417,10 @@ def read(
     """What the hub kept of the pull request (`parity.History`); `TooMany` when a statement does not read it whole.
     `since` is the begin of the compared day, `known` the release chain of every repository (`jobs.chains`)."""
     pull = (repo.id, number)
-    head, responsible, pull_id, base, ref, alias, fork, measuring, lifted = connection.execute(PULL, pull).fetchone()
+    row = connection.execute(PULL, pull).fetchone()
+    head, responsible, pull_id, base, ref, alias, fork, measuring, waited, earlier = row
+    lifted = [(parity.PERSON, at) for at in waited]
+    lifted += [(parity.EARLIER, earlier)] if earlier is not None else []
     chain = known.get(repo.full_name.lower()) or known.get(f"alias:{alias}")
     route = None
     if chain is not None and fork is not None:

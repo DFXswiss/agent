@@ -466,12 +466,17 @@ Since #3542 it also lists since when, until when and after which wait the planne
     So a job right before a short close and reopening answers the intent before it, and never one after the return; a review the hub carried over explains one intent of its own stay.
     The time of a write of the hub begins with its claim, as the write itself takes it (`live.TRIED`), so a run somebody started between the record and the claim is not the hub's.
     Such a write belongs to the stay it was claimed in, since the hub looks at the pull request anew right before it.
+    Since #3633 that time has one definition (`parity.Intent.sent`: the claim, else the record), and everything an intent did or could name is judged by it; only the hour it can run counts from the record (`Intent.expires`).
+    A test holds that nothing else reads the time of the record.
   - A run counts for a re-run or a cancel only where the writer's own rule lets the hub name it (`runs.own`, `runs.cancellable`).
     One that belongs to another pull request as well is left alone and asked for nowhere (`run_shared`).
     The mirror keeps of another pull request when it was made and when it last ended, not whether it was open in between; where that decides, or the mirror lacks the run's branch, the case is not judged (`owner_not_kept`).
     For a cancel those count that were there while the run went, for a re-run those from its intent on, however long after the run that was.
   - Each red run of a re-run is judged by its own ID: one that surely has no further attempt is missing (`partly_followed`), however late the attempt of another one ended.
     Where none is missing and only some are proven, the case is not judged, whether or not the pull request left the head within the hour.
+    It agrees only where the rows prove that at least one run that followed is the pull request's own (#3633).
+    The runs it asks for are those it could select when it was sent: the hub takes those that had ended red by its claim, any other path those that had begun by the record (`parity._selected`).
+  - An attempt that followed one of the same run still going when a cancel was sent began later, so its end answers no such cancel (#3633).
   - The hub's own Ready or hold and the planner's record are one case only in the same stay and with nothing undone between them.
     Only a job of the coordinator may come first, in the same time at the head and after the state it answers began, and only a Review 2 may follow the merge (ADR-1153).
     The state of Review 2 begins with the last of the clean Review 1, the green light checks and the rows of the heavy runs (ADR-3478), that of a fix of red checks with the last of the clean Review 1, the red check and the recorded retry.
@@ -491,6 +496,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     For the return to draft, `held` is the very status it answers.
     `waits_for`, `earlier_open` and `not_admin` refuse a Ready and a merge, `summary_missing` a Ready: the assessor allows neither there.
     Such a step is `between_passes` only within a pass after something that can end that very status (`parity.LIFTS`), so a light run that ends at a held head excuses nothing.
+    The two holds are kept apart (#3633): the end of a wait for a person ends `waits_for` alone, and `earlier_open` ends with the last of the named pull requests, never while one of them is open.
   - A fix of red checks waits for `RERUN_WAIT_SECONDS` after every recorded retry, also when the retry is red again already, since no assessor reports `light_red_after_rerun`.
     A fix for missing rows of the heavy runs (`heavy_test_rows`) is a second step of the same kind, without a retry and a wait: neither one answers an intent of the other.
   - A re-run is recorded as soon as one job is red, while other light runs may still go; it asks for each of those that ends red as well (`runs.going`).
@@ -528,7 +534,9 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - The merge ends no Review 2 (ADR-1153): one the planner ordered before it and nobody gave stays `unexplained`, neither `head_left` nor `coordinator_waited` by a wait that stood until the merge.
     Only a status that refused it within the hour, or a hand-back before the merge, explains it.
   - `no_coordinator` is judged at the time of the intent and per pull request: before the coordinator's first row, after a hand-back, a close of the pull request or the task, or the end of the mode, nobody orders anything.
-  - A job counts for an intent up to one pass of the coordinator before the state it answers was recorded, since every row of a pass has the time the pass began.
+  - A job counts for an intent up to 60 seconds before the state it answers was recorded (`parity.BEGAN`), since every row of a pass of the coordinator has the time the pass began, and a pass takes at most about its interval.
+    Where the rows do not show every part of that state, the planner's status estimates the rest; a job from before a part they do show answers nothing and is excused by nothing.
+  - Without an intent a stay at a head has one case for each attempt of an order (`parity._attempt`): the fix of a red check, the one for missing rows and the fix of each review are looked at on their own.
   - `start_repeated` (`explained`): a start whose write ended refused or failed and every light workflow of which was started within the hour it could run is one case with that start; without one it stays `unexplained`.
   - `event_not_kept` (`not_judged`): the mirror does not keep the event of runs from before #2801, so nobody knows whether such a run was dispatched; it proves no agreement, no difference and no cancel.
     A dispatched run is no case of a cancel, whoever ended it.
@@ -552,7 +560,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
   The hub keeps no end of `not_admin` and `summary_missing`, so a Ready or a merge within a pass after one reads as a difference.
   Nor does it keep when the rows of the heavy runs came, which happens by itself at the same head: a Ready or a merge right after `heavy_test_rows` is not judged.
   The same holds after a status of the light checks where no light run is kept, since they may have turned green right before it.
-  Of a re-run the hub sends itself, the time it was sent is not kept, so the fix of red checks counts as due only after the hour it can be sent in and the wait.
+  The fix of red checks counts as due from the claim of the hub's own re-run and the wait after it; only where no row says that the hub claimed it, after the hour it can be sent in and the wait.
   A pass that takes longer than its minute can leave a state unseen that lasted just over it.
 - The statuses are read for the heads the compared day can name or be judged by (`parity_store.touched`), so the heads a long-lived pull request left earlier do not make it `unread`.
   A bound by time alone would lose the status that stood at the begin of the day, since one stands until the next of its head.
@@ -562,7 +570,9 @@ Since #3542 it also lists since when, until when and after which wait the planne
   Since the second review of #3400 it also plays the hub's own starts, re-runs, cancels and Readies with stale, refused and partly sent ones, closes of seconds, and runs of two pull requests; every intent is one case, a removed intent or fact never leaves an agreement, and the days a history is cut into have together the cases of the whole.
   It also interrupts the planner's statuses, and plays worlds in which nobody carries out one kind of step: there an intent is explained only by a departure or a status that really ended its time.
   Since #3633 it also plays the coordinator's own rows for its orders: waits, hand-backs, the end of its mode, orders nobody gives, starts refused with and without a later one, and runs without a kept event.
-  It plays no draft hold by the hub and no recovery of a start; it shows that the comparison follows the planner, not that production does.
+  Its hub claims a write up to ten minutes after the record, its heads are left and returned to, and it waits for a person and for an earlier pull request at once.
+  `test_parity_reference.py` holds the comparison against a judge that knows the truth: in small invented worlds that may go wrong it keeps who did what and why, and says of each intent and of each step without one which results are right.
+  The simulation plays no draft hold by the hub and no recovery of a start; it shows that the comparison follows the planner, not that production does.
 
 ## Consequences
 

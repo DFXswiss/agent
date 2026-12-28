@@ -740,7 +740,7 @@ def test_a_job_answers_a_later_intent_only_from_the_begin_of_its_state(name: str
     """Less a pass of the coordinator, whose rows have the time their pass began: it saw the state right after it. No
     job names a head before the pull request had it."""
     begin = BEGINS[name]
-    early = begin.early + (timedelta() if name == "review_1: the head" else parity_waits.PASS)
+    early = begin.early + (timedelta() if name == "review_1: the head" else parity.BEGAN)
     rows: Rows = {
         "jobs": ((begin.kind, A, AT - early + step * SECOND),),
         "intents": (Intent(begin.kind, A, _at(20)),),
@@ -988,7 +988,7 @@ def test_a_job_is_of_the_state_the_planners_status_shows_where_no_other_row_does
             Intent(kind, A, AT),
         )
     }
-    for minutes, expected in ((-13.1, "not_judged"), (-13, "agree"), (-12.9, "agree")):
+    for minutes, expected in ((-12.1, "not_judged"), (-12, "agree"), (-11.9, "agree")):
         history = _history(kind, seen, _job(kind)(minutes, A), state={}, saw="review1_missing")
         assert _judged(kind, history)[-1][0] == expected, minutes
 
@@ -998,7 +998,7 @@ EVENTS: dict[str, Rows] = {
     "review_2": {"reviews": (Review(2, A, _at(4.5)),)},
     "run": {"runs": (_run(70, ONE, -20, 4.5),)},
     "mergeable": {"changes": (Change("mergeable", _at(4.5), "conflict", "clean"),)},
-    "lifted": {"lifted": (_at(4.5),)},
+    **{hold: {"lifted": ((hold, _at(4.5)),)} for hold in (parity.PERSON, parity.EARLIER)},
 }
 
 
@@ -1076,7 +1076,6 @@ def test_what_ends_a_status_is_the_planners() -> None:
         "review_2": ("review2", ("clean", "defects", "missing")),
         "run": ("light", tuple(LIGHT)),
         "mergeable": ("conflict", (False, True)),
-        "lifted": ("wait", ("", "waits_for", "earlier_open")),
     }
     step = routes.Step("ordinary", needs_person=False, explanation="ordinary")
 
@@ -1088,6 +1087,9 @@ def test_what_ends_a_status_is_the_planners() -> None:
     named: dict[str, set[str]] = {}
     for given in _givens():
         before = said(tuple(given.items()))
+        freed = said(tuple({**given, "wait": ""}.items()))
+        if parity.STATUSES.index(freed) > parity.STATUSES.index(before):  # only the hold it names can end it
+            named.setdefault(before, set()).add(given["wait"])
         for what, (key, values) in other.items():
             for value in values:
                 after = said(tuple({**given, key: value}.items()))
@@ -1097,6 +1099,7 @@ def test_what_ends_a_status_is_the_planners() -> None:
         assert found <= {*parity.LIFTS.get(status, tuple(EVENTS)), *(("review_1",) if status == "held" else ())}, status
     assert named["review2_defects"] == {"review_2"}
     assert named["light_failed"] == {"run"}
+    assert [named[hold] for hold in (parity.PERSON, parity.EARLIER)] == [{parity.PERSON}, {parity.EARLIER}]
 
 
 TURNS = {"ready": "review1_defects", "draft_hold": "review1_missing", "merge_request": "review2_defects"}
@@ -1647,7 +1650,7 @@ def test_a_wait_names_every_time_the_state_of_the_order_stood(
     history = _history("review_1", _intent("review_1"), {"intents": seen}, drives=(_drive(*rows),))
     assert _judged("review_1", history) == [expected]
     # a time too short for a pass of the coordinator needs none
-    soon = tuple(replace(status, at=_at(at)) for status, at in zip(seen, (1, 40), strict=True))
+    soon = tuple(replace(status, recorded=_at(at)) for status, at in zip(seen, (1, 40), strict=True))
     short = _history("review_1", _intent("review_1"), {"intents": soon}, drives=(_drive(*rows),))
     assert _judged("review_1", short) == [WAITED if rows[-1] == (31, "observe", "turn_open") else expected]
 
@@ -1728,7 +1731,7 @@ def test_a_conflict_job_holds_the_other_orders_of_its_head_until_github_reports_
     assert _judged("fix_checks", replace(history, changes=(clean, *history.changes))) == [NOTHING]
 
 
-@pytest.mark.parametrize(("ended", "expected"), [(None, ("agree", "matched")), (-1.0, NOTHING)])
+@pytest.mark.parametrize(("ended", "expected"), [(None, ("agree", "matched")), (-0.5, NOTHING)])
 def test_a_job_right_before_githubs_word_is_of_this_conflict_unless_another_one_ended_since(
     ended: float | None, expected: tuple[str, str]
 ) -> None:
@@ -1738,5 +1741,159 @@ def test_a_job_right_before_githubs_word_is_of_this_conflict_unless_another_one_
         earlier = Change("mergeable", _at(-60), "clean", "conflict")
         changes = (earlier, Change("mergeable", _at(ended), "conflict", "clean"), *changes)  # type: ignore[assignment]
     rows: Rows = {"changes": changes, "intents": (Intent("conflict", A, _at(0.5)),)}
-    history = _history("conflict", rows, _job("conflict")(-1.5, A), state={})
+    history = _history("conflict", rows, _job("conflict")(-0.9, A), state={})
     assert _judged("conflict", history)[-1] == expected
+
+
+def _secs(seconds: float) -> datetime:
+    return AT + timedelta(seconds=seconds)
+
+
+def _write(kind: str, at: float, mode: str = "shadow", claimed: float | None = None) -> Intent:
+    """A record of the planner `at` seconds from `AT`; with `claimed` a write the hub claimed then and carried out."""
+    outcomes = frozenset({"done"} if claimed is not None else ())
+    return Intent(kind, A, _secs(at), mode, {"cycle": "0"}, outcomes, None if claimed is None else _secs(claimed))
+
+
+def _says(at: float, text: str) -> Intent:
+    return Intent("status", A, _secs(at), detail={"description": text})
+
+
+def _tried(ident: int, began: float, ended: float, conclusion: str = "success", **more: Any) -> Run:
+    file = ONE if ident == 1 else TWO
+    return replace(_run(ident, file, 0, 0, conclusion, **more), created_at=_secs(began), ended=_secs(ended))
+
+
+def _reads(**fields: Any) -> History:
+    """What the hub kept of a pull request that is still at `A`, its Review 1 clean for hours."""
+    given = {"head": A, "runs": (), "light": (ONE, TWO), "drives": (DRIVEN,), "actors": (), "merged_by": APP}
+    return History(**{**given, "reviews": (Review(1, A, _at(-300)),), **fields})
+
+
+AWAY_AND_BACK = (Change("head", _secs(90), A, B), Change("head", _secs(110), B, A))
+CLOSED_AND_REOPENED = (Change("closed", _secs(10), "open", "closed"), Change("reopened", _secs(150), "closed", "open"))
+LIVE_RETRY = {
+    "changes": (Change("closed", _secs(60), "open", "closed"),),
+    "jobs": (("fix_checks", A, AT),),
+    "light": (ONE,),
+    "runs": (_tried(1, -1800, -1300, "failure"), _tried(1, -1800, -1100, "failure", attempt=2)),
+}
+OWN, NO_INTENT = ("agree", "own_write"), ("unexplained", "no_intent")
+UNKNOWN_OWNER: dict[str, Any] = {"rerunnable": None}
+SENT: dict[str, tuple[str, History, list[tuple[str, str]]]] = {
+    "a start claimed after the head was left and returned to": (
+        "ci_dispatch",
+        _reads(
+            intents=(_says(-900, "light_missing"), _write("ci_dispatch", 0, "live", 130)),
+            changes=AWAY_AND_BACK,
+            runs=(_tried(1, 132, 400, dispatched=True), _tried(2, 132, 400, dispatched=True)),
+        ),
+        [OWN],
+    ),
+    "a re-run before another run began": (
+        "ci_rerun",
+        _reads(
+            intents=(_write("ci_rerun", 0),),
+            runs=(_tried(1, -90, -10, "failure"), _tried(1, -90, 20, attempt=2), _tried(2, 45, 165, "failure")),
+        ),
+        [("agree", "matched")],
+    ),
+    "a re-run claimed after another run had failed as well": (
+        "ci_rerun",
+        _reads(
+            intents=(_write("ci_rerun", 0, "live", 180),),
+            runs=(_tried(1, -90, -10, "failure"), _tried(1, -90, 300, attempt=2), _tried(2, 70, 150, "failure")),
+        ),
+        [("unexplained", "partly_followed")],
+    ),
+    "a fix within the hour but long after the claimed retry": (
+        "fix_checks",
+        _reads(intents=(_says(-1290, "light_failed"), _write("ci_rerun", -1200, "live", -1190)), **LIVE_RETRY),
+        [NO_INTENT],
+    ),
+    "a fix within the hour a retry nobody saw claimed could run": (
+        "fix_checks",
+        _reads(intents=(_says(-1290, "light_failed"), _write("ci_rerun", -1200, "live")), **LIVE_RETRY),
+        [("not_judged", "between_passes")],
+    ),
+    "a Ready after a close of the planner's own one": (
+        "ready",
+        _reads(
+            intents=(_says(-5000, "ready_allowed"), _write("ready", -4200), _write("ready", 0, "hub", 180)),
+            changes=(*CLOSED_AND_REOPENED, Change("draft", _secs(190), "true", "false")),
+        ),
+        [NOTHING, OWN],
+    ),
+    "a re-run of a run nobody knows the owner of": (
+        "ci_rerun",
+        _reads(
+            intents=(_write("ci_rerun", 0),),
+            runs=(
+                _tried(1, -90, -10, "failure", **UNKNOWN_OWNER),
+                _tried(1, -90, 20, attempt=2, **UNKNOWN_OWNER),
+            ),
+        ),
+        [("not_judged", "owner_not_kept")],
+    ),
+    "a fix for the missing rows after the one of a red check": (
+        "fix_checks",
+        _reads(
+            intents=(
+                *(_says(-3600, "light_failed"), _write("fix_checks", -3600)),
+                *(_write("ci_rerun", -630), _says(-600, plan.HEAVY_ROWS)),
+            ),
+            light=(ONE,),
+            person_retries=True,
+            jobs=(("fix_checks", A, _secs(-3300)), ("fix_checks", A, _secs(-120))),
+            runs=(_tried(1, -4000, -3650, "failure"), _tried(1, -4000, -610, attempt=2)),
+        ),
+        [("agree", "matched"), NO_INTENT],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", SENT)
+def test_a_step_is_judged_by_when_it_was_sent_and_by_what_it_could_name(name: str) -> None:
+    """The findings of the second review of #3542 that show in one kind alone, each with its times."""
+    kind, history, expected = SENT[name]
+    assert _judged(kind, history) == expected
+
+
+def test_a_job_from_before_the_clean_review_1_answers_no_review_2_whatever_the_status_estimates() -> None:
+    """The platform runs the light checks, so no row says since when they were green; the Review 1 is known."""
+    said = (_says(-300, "review1_missing"), _says(0, "review2_missing"))
+    given = {"platform_runs": True, "runs": None, "light": (), "reviews": (Review(1, A, _secs(-10)),)}
+    for seconds, expected in ((-110, NOTHING), (-71, NOTHING), (-70, ("agree", "matched"))):
+        jobs = (("review_2", A, _secs(seconds)),)
+        found = _judged("review_2", _reads(intents=(*said, _write("review_2", 0)), jobs=jobs, **given))
+        assert found[-1] == expected, seconds
+
+
+@pytest.mark.parametrize("claimed", [None, 5.0])
+def test_the_end_of_a_second_attempt_that_began_after_the_cancel_answers_none(claimed: float | None) -> None:
+    left = (Change("head", _secs(-10), A, B),)
+    runs = (_tried(1, -90, 20), _tried(1, -90, 600, "cancelled", attempt=2))
+    intent = _write("ci_cancel", 0, "shadow" if claimed is None else "live", claimed)
+    found = _judged("ci_cancel", _reads(head=B, intents=(intent,), changes=left, runs=runs))
+    assert found == [("not_judged", "between_passes"), ("not_judged", "canceller_not_kept")]
+
+
+@pytest.mark.parametrize("said", [parity.PERSON, parity.EARLIER])
+@pytest.mark.parametrize("ended", [parity.PERSON, parity.EARLIER])
+def test_only_the_end_of_the_hold_the_status_names_gives_a_merge_its_pass(said: str, ended: str) -> None:
+    """Two holds at once: the other one ended half a minute before the merge, and this one goes on."""
+    merged = {"changes": (Change("merged", AT, "open", "merged"),), "requests": (("auto_merge", A),)}
+    history = _reads(intents=(_says(-3600, said),), lifted=((ended, _secs(-30)),), **merged)
+    assert _judged("merge_request", history) == [("not_judged", "between_passes") if said == ended else NO_INTENT]
+
+
+def test_only_an_intent_itself_reads_when_it_was_recorded() -> None:
+    """Everything else asks when it was `sent` or `expires`, so no place can take the record for the claim."""
+    for module in (parity, parity_store, parity_waits):
+        tree = ast.parse(inspect.getsource(module))
+        own = [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef) and node.name == "Intent"]
+        inside = {id(node) for found in own for node in ast.walk(found)}
+        reads = [node for node in ast.walk(tree) if isinstance(node, ast.Attribute) and node.attr == "recorded"]
+        assert not [node.lineno for node in reads if id(node) not in inside], module.__name__
+        assert bool(reads) is (module is parity)
+    assert "at" not in Intent.__dataclass_fields__

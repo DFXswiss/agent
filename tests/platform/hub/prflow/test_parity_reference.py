@@ -1,0 +1,556 @@
+"""U-HUB-prflow parity (reference): the comparison against a judge that knows the truth (`agent_hub.prflow.parity`,
+ADR-1661 section 6 step 3).
+
+The simulation (`test_parity_simulation.py`) plays the planner and a path that decide the same. Here each world is small
+and may go wrong: a write leaves out a run, a job comes before its state, nobody follows, or the planner records none.
+`Told` keeps beside the rows of the hub what really happened and why, and from that alone, never from the rows, says of
+each intent and of each step without one which results are right (`intents`, `steps`). So nothing here repeats a rule of
+the comparison: where it disagrees with the truth, one of the two is wrong.
+
+- A write of the hub is recorded, and claimed up to ten minutes later; what it does is decided at the claim (`live`). In
+  between the head is left and returned to, the pull request closed and reopened, runs begin and end.
+- A run may belong to somebody the rows do not name: then the truth still knows it, and only an agreement the rows prove
+  is right.
+- A result the rows cannot tell from the truth is allowed as well, each time with the reason beside it; an agreement
+  never is where the truth knows the rows show the difference.
+"""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+import pytest
+
+from agent_hub.prflow import parity, plan
+from agent_hub.prflow.parity import Change, History, Intent, Review, Run
+from agent_hub.prflow.parity_waits import Drive, Standing
+from agent_hub.prflow.runs import RED
+
+AT = datetime.fromisoformat("2026-11-20T10:00:00.000+00:00")
+A, B = "a" * 40, "b" * 40
+FILES = tuple(f".github/workflows/{name}.yml" for name in ("one", "two", "three"))
+APP = "invented-app[bot]"
+HOUR, PASS, CLOCKS = 3600, 60, 60
+"""In seconds: how long an intent can run, a pass of the planner, and how far two clocks may lie apart."""
+YES, WHY, NO, OPEN = parity.AGREE, parity.EXPLAINED_RESULT, parity.UNEXPLAINED, parity.NOT_JUDGED_RESULT
+WORLDS = 300
+"""The worlds of each family."""
+
+
+def _at(seconds: float) -> datetime:
+    return AT + timedelta(seconds=seconds)
+
+
+@dataclass
+class Try:
+    """One attempt of a run as it really was: `mine` says whether it is the pull request's own, `known` what the rows
+    say of that."""
+
+    ident: int
+    file: str
+    began: int
+    ended: int
+    conclusion: str
+    mine: bool = True
+    known: bool | None = True
+    attempt: int = 1
+    dispatched: bool | None = False
+    started: int = 0
+    """When this attempt began; the rows keep `began`, the begin of its first one, for all."""
+
+    def goes(self, at: int) -> bool:
+        return self.started <= at < self.ended
+
+
+@dataclass
+class Told:
+    """A world: the rows the hub keeps of it, and what is right to say of them. Times are seconds from `AT`."""
+
+    chance: random.Random
+    kinds: tuple[str, ...] = ()
+    planned: list[Intent] = field(default_factory=list)
+    changes: list[Change] = field(default_factory=list)
+    reviews: list[Review] = field(default_factory=list)
+    jobs: list[tuple[str, str, datetime]] = field(default_factory=list)
+    tries: list[Try] = field(default_factory=list)
+    light: tuple[str, ...] = FILES
+    away: list[tuple[int, int, str]] = field(default_factory=list)
+    """The times the pull request was not open at the head: from when until when, and by what."""
+    person_end: int | None = None
+    earlier_ends: list[int | None] = field(default_factory=list)
+    """When the wait for a person ended, and each earlier pull request its text names (None: it did not)."""
+    platform: bool = False
+    persons: bool = False
+    head: str = A
+    intents: dict[tuple[str, int], set[str]] = field(default_factory=dict)
+    """The right results of each intent by its kind and record; none: it is judged with another one."""
+    steps: dict[tuple[str, int], set[str]] = field(default_factory=dict)
+    """The same of what happened without an intent."""
+    loose: bool = False
+    """What nobody planned may be a case of its own, whatever its result, but never an agreement."""
+
+    # --- chance
+    def odds(self, chance: float) -> bool:
+        return self.chance.random() < chance
+
+    def some(self, low: int, high: int) -> int:
+        return self.chance.randint(low, high)
+
+    # --- the rows
+    def status(self, at: int, text: str, head: str = A) -> None:
+        self.planned.append(Intent("status", head, _at(at), detail={"description": text}))
+
+    def intent(  # noqa: PLR0917 - the columns of a recorded intent
+        self,
+        kind: str,
+        at: int,
+        right: Iterable[str],
+        mode: str = "shadow",
+        outcome: str = "",
+        claimed: int | None = None,
+        detail: Mapping[str, str] | None = None,
+    ) -> None:
+        outcomes = frozenset({outcome} - {""})
+        since = None if claimed is None else _at(claimed)
+        self.planned.append(Intent(kind, A, _at(at), mode, detail or {"cycle": "0"}, outcomes, since))
+        self.intents[kind, at] = set(right)
+
+    def change(self, kind: str, at: int, old: str | None = None, new: str | None = None) -> None:
+        self.changes.append(Change(kind, _at(at), old, new))
+
+    def job(self, kind: str, at: int) -> None:
+        self.jobs.append((kind, A, _at(at)))
+
+    # --- where the pull request is
+    def leave(self, gone: int, back: int, how: str) -> None:
+        self.away.append((gone, back, how))
+        self.change(*(("head", gone, A, B) if how == "head" else ("closed", gone, "open", "closed")))
+        if back < 10**6:
+            self.change(*(("head", back, B, A) if how == "head" else ("reopened", back, "closed", "open")))
+        elif how == "head":
+            self.head = B
+
+    def wander(self, low: int, high: int) -> None:
+        """Up to two times away between `low` and `high`, most of them short."""
+        at = low
+        for _ in range(self.chance.choice((0, 1, 1, 2))):
+            gone = at + self.some(5, 240)
+            back = gone + self.some(5, self.chance.choice((40, 40, 300)))
+            if back > high:
+                return
+            self.leave(gone, back, self.chance.choice(("head", "closed")))
+            at = back
+
+    def here(self, at: int) -> bool:
+        return not any(gone <= at < back for gone, back, _ in self.away)
+
+    def stay(self, at: int) -> int:
+        """Which of its times at the head `at` is in."""
+        return sum(back <= at for _, back, _ in self.away)
+
+    def gone(self, at: int) -> int:
+        """When the pull request next leaves the head; far away while it does not."""
+        return min((gone for gone, _, _ in self.away if gone > at), default=10**6)
+
+    def cycle(self, at: int) -> str:
+        return str(sum(how == "closed" and back <= at for _, back, how in self.away))
+
+    def lifted(self) -> tuple[tuple[str, datetime], ...]:
+        ends = [] if self.person_end is None else [("waits_for", _at(self.person_end))]
+        known = [end for end in self.earlier_ends if end is not None]
+        if known and len(known) == len(self.earlier_ends):  # one that is still open holds the pull request
+            ends.append(("earlier_open", _at(max(known))))
+        return tuple(ends)
+
+    def history(self) -> History:
+        runs = tuple(
+            Run(
+                *(A, one.ident, one.attempt, one.file, "completed", one.conclusion, one.dispatched),
+                *(_at(one.began), _at(one.ended)),
+                rerunnable=one.known,
+                cancellable=one.known,
+            )
+            for one in self.tries
+        )
+        return History(
+            head=self.head,
+            intents=tuple(self.planned),
+            changes=tuple(sorted(self.changes, key=lambda change: change.at)),
+            reviews=tuple(self.reviews),
+            jobs=tuple(self.jobs),
+            drives=(Drive((Standing(parity.EVER, "observe"),)),),
+            runs=None if self.platform else runs,
+            light=() if self.platform else self.light,
+            platform_runs=self.platform,
+            person_retries=self.persons,
+            actors=(),
+            merged_by=APP,
+            requests=(("auto_merge", A),),
+            lifted=self.lifted(),
+        )
+
+
+# --- the families
+
+
+def starts(told: Told) -> None:
+    """A start of the light checks, claimed after its record: `stale` where the pull request is away or in another open
+    cycle then, and planned again once it is back."""
+    told.kinds = parity.STARTS
+    told.light = FILES[:2]
+    told.reviews.append(Review(1, A, _at(-3000)))
+    told.status(-3000, "light_missing")
+    told.wander(0, 900)
+    recorded, marked = 0, "false"
+    while recorded < 1200:
+        at = recorded + told.some(1, 600)
+        if marked == "false" and told.odds(0.3):
+            marked = "true"  # the review records decide from now on: of an open cycle only the starts since then count
+            for (_, before), right in told.intents.items():
+                if told.cycle(before) == told.cycle(recorded):
+                    right.clear()
+        cycle = told.cycle(recorded)
+        if told.here(at) and told.cycle(at) == told.cycle(recorded):
+            files = told.light[: 1 if told.odds(0.15) else 2]
+            began = [at + told.some(1, 20) for _ in files]
+            for n, (file, since) in enumerate(zip(files, began, strict=True)):
+                told.tries.append(Try(n + 1, file, since, since + 300, "success", dispatched=True))
+            right = {YES} if len(files) == 2 else {NO}
+            if told.gone(at) <= max(began) + CLOCKS:  # the clocks do not say at which time of the head a run began
+                right, told.loose = {YES, WHY, NO, OPEN}, True
+            known = {"cycle": cycle, "records": marked}
+            told.intent("ci_dispatch", recorded, right, "live", "done", at, known)
+            return
+        told.intent("ci_dispatch", recorded, {WHY}, "live", "stale", None, {"cycle": cycle, "records": marked})
+        while not told.here(at):
+            at += PASS
+        recorded = at + told.some(1, PASS)
+
+
+def _first_runs(told: Told) -> None:
+    """The first attempts of up to three light runs; the first one is red before the planner records its re-run."""
+    for n, file in enumerate(FILES[: told.some(1, 3)]):
+        began = told.some(-900, -200) if n == 0 else told.some(-900, 400)
+        ended = told.some(began + 30, -5) if n == 0 else began + told.some(30, 900)
+        conclusion = told.chance.choice(("failure", "timed_out")) if n == 0 or told.odds(0.6) else "success"
+        mine, known = told.chance.choice(((True, True),) * 6 + ((False, False), (True, None), (False, None)))
+        told.tries.append(Try(n + 1, file, began, ended, conclusion, mine, known, started=began))
+    told.light = tuple(one.file for one in told.tries)
+
+
+def reruns(told: Told) -> None:
+    """A re-run of the red runs, by the hub at its claim or by a session some time later. Either waits while a run of
+    the pull request goes, but some sessions do not; either may leave one out."""
+    told.kinds = ("ci_rerun",)
+    told.reviews.append(Review(1, A, _at(-3000)))
+    _first_runs(told)
+    told.status(0, "light_failed")
+    if told.odds(0.25):
+        told.leave(told.some(60, 4000), 10**6, "head")
+    left, hub = told.gone(0), told.odds(0.5)
+    waits = hub or told.odds(0.6)
+    at = told.some(1, 600)
+    own = [one for one in told.tries if one.mine]
+    while waits and any(one.goes(at) for one in own):
+        at += 30
+    acts = at < left and (hub or told.odds(0.8))
+    red = [one for one in own if one.conclusion in RED]
+    # what the hub selects at its claim; a session is asked for what was there when the planner recorded the step
+    asked = [one for one in red if (one.ended <= at if hub else one.began <= 0)]
+    chosen = [one for one in red if one.ended <= at] if acts else []
+    if len(chosen) > 1 and told.odds(0.15):
+        chosen.remove(told.chance.choice(chosen))
+    for one in chosen:
+        ended = at + told.some(15, 900)
+        end = told.chance.choice(("success", "failure", "cancelled", "timed_out"))
+        told.tries.append(
+            Try(one.ident, one.file, one.began, ended, end, one.mine, one.known, 2, one.dispatched, at + 2)
+        )
+    if hub and not acts:
+        told.intent("ci_rerun", 0, {WHY}, "live", "stale")
+    elif hub:
+        told.intent("ci_rerun", 0, _reran(told, asked, chosen, left), "live", "done", at)
+    else:
+        right = _reran(told, asked, chosen, left)
+        if any(one.known and 0 < one.began <= at and one not in chosen for one in red):
+            right |= {NO, OPEN}  # it began after the record, and nobody knows whether the session saw it
+        younger = [one for one in chosen if one.began > 0]
+        if younger:  # nobody asked the session for a run that began after the record: it is a step of its own
+            told.loose = True
+            if not [one for one in asked if one.known is not False]:
+                right = {WHY, OPEN, *(right if younger[0].began <= CLOCKS else ())}
+        told.intent("ci_rerun", 0, right)
+
+
+def _reran(told: Told, asked: Sequence[Try], chosen: Sequence[Try], left: int) -> set[str]:
+    """What is right to say of a re-run asked for the runs `asked` that took those `chosen`."""
+    unsure = any(one.known is None for one in told.tries if one.conclusion in RED)
+    late = any(one.ended >= left for one in told.tries if one.attempt == 2)
+    if not chosen:
+        nobody = not [one for one in asked if one.known is not False]
+        return {NO, *((WHY,) if left <= HOUR or nobody else ()), *((OPEN, WHY) if unsure else ())}
+    if [one for one in asked if one not in chosen]:
+        return {NO, *((OPEN, WHY) if unsure or late or left <= HOUR else ())}
+    # no agreement where no row proves that one of them is the pull request's; and the rows keep the end of an attempt
+    # alone, so one that ended after the departure may have begun after it
+    known = any(one.known for one in chosen)
+    return {YES if known else OPEN, *((OPEN,) if unsure else ()), *((OPEN, WHY) if late else ())}
+
+
+def cancels(told: Told) -> None:
+    """A cancel of the runs of a head the pull request left. A run that ended by itself may be re-run by a person, who
+    may cancel that second attempt later: that end is not the hub's."""
+    told.kinds = ("ci_cancel",)
+    told.loose = True
+    left = -told.some(5, 60)
+    back = told.some(20, 900) if told.odds(0.25) else 10**6
+    told.status(-3000, "light_pending")
+    told.status(left + 1, "review1_missing", B)
+    told.leave(left, back, "head")
+    hub, acts, at = told.odds(0.5), told.odds(0.8), told.some(1, 600)
+    if back <= at:
+        acts = False
+    sent = at if hub and acts else 0
+    cancelled: list[Try] = []
+    for n in range(told.some(1, 2)):
+        found = _attempts(told, n, left)
+        for one in list(found):
+            if acts and one.goes(at) and one.mine and one.dispatched is False:
+                one.ended, one.conclusion = min(one.ended, at + told.some(2, 30)), "cancelled"
+                cancelled.append(one)
+                found = [two for two in found if two.attempt <= one.attempt]
+        told.tries += found
+    if hub and not acts:
+        told.intent("ci_cancel", 0, {WHY} if back <= at else {WHY, NO, OPEN}, "live", "stale")
+        return
+    right = _ended(told, cancelled, sent, back) if cancelled else _went(told, sent, back)
+    if cancelled and not hub and any(one.goes(0) and one.mine and CLOCKS < one.ended < at for one in told.tries):
+        right |= {NO, OPEN}  # the session came so late that one of the runs the planner named had ended by itself
+    second = {one.ident for one in told.tries if one.attempt == 2 and one not in cancelled}
+    if any(one.attempt == 1 and one.ended <= sent + CLOCKS and one.ident in second for one in told.tries):
+        right |= {YES, OPEN, WHY, NO}  # a person's cancel of an attempt that may have gone then looks like the hub's
+    told.intent("ci_cancel", 0, right, *(("live", "done", at) if hub else ()))
+
+
+def _attempts(told: Told, n: int, left: int) -> list[Try]:
+    """The first attempt of a run of the head and now and then a second one, as they end by themselves."""
+    began = told.some(-900, left - 1)
+    mine, known = told.chance.choice(((True, True),) * 6 + ((False, False), (True, None), (False, None)))
+    dispatched = told.chance.choice((False,) * 6 + (True, None))
+    ended = told.some(max(began + 30, left - 200), 900)
+    found = [Try(n + 1, FILES[n], began, ended, "success", mine, known, 1, dispatched, began)]
+    if told.odds(0.5):
+        since = ended + told.some(5, 60)
+        end, ended = told.chance.choice(("success", "failure", "cancelled")), since + told.some(30, 900)
+        found.append(Try(n + 1, FILES[n], began, ended, end, mine, known, 2, dispatched, since))
+    return found
+
+
+def _ended(told: Told, cancelled: Sequence[Try], sent: int, back: int) -> set[str]:
+    """What is right to say of a cancel that ended the runs `cancelled`."""
+    right = {YES} if any(one.known for one in cancelled) else {OPEN}
+    unsure = any(one.known is None or one.dispatched is None for one in told.tries)
+    second = any(one.attempt == 2 and one.started > sent - CLOCKS for one in cancelled)
+    # back at the head so soon, or an attempt that began after the planner's record: no row says who cancelled it
+    return right | ({OPEN, WHY, NO} if unsure or second or back <= 600 + CLOCKS + PASS else set())
+
+
+def _went(told: Told, sent: int, back: int) -> set[str]:
+    """What is right to say of a cancel that ended none."""
+    went = [one for one in told.tries if one.goes(sent) and one.known and one.dispatched is False]
+    unsure = any(one.known is None or one.dispatched is None for one in told.tries)
+    long = any(one.ended > sent + PASS + CLOCKS for one in went)
+    return {NO, OPEN} if long and back == 10**6 and not unsure else {WHY, OPEN, NO}
+
+
+def readies(told: Told) -> None:
+    """The planner's record of a Ready and the hub's own one of the same head, claimed after its record: one transition
+    only while the pull request stays open at the head between the record of the planner and the claim."""
+    told.kinds = ("ready",)
+    before = -told.some(5, 6000)
+    told.status(before, "ready_allowed")
+    if before < -700 and told.odds(0.3):
+        gone = told.some(before + 10, -400)
+        told.leave(gone, gone + told.some(5, 300), told.chance.choice(("head", "closed")))
+    told.wander(0, 900)
+    at = told.some(1, 600)
+    done = told.here(at)
+    if done:
+        told.intent("ready", 0, {YES}, "hub", "done", at)
+        told.change("draft", at + told.some(1, 10), "true", "false")
+    else:
+        told.intent("ready", 0, {WHY}, "hub", "stale")
+    left = told.gone(before)
+    if told.stay(before) == told.stay(at if done else 0):
+        told.intent("ready", before, ())
+    else:
+        told.intent("ready", before, {WHY} if left - before <= HOUR else {NO})
+    if done and told.gone(at) <= at + 10 + CLOCKS:  # the kept change may name the next head
+        told.loose = True
+        told.intents = {key: {YES, WHY, NO, OPEN} for key in told.intents if told.intents[key]}
+
+
+def holds(told: Told) -> None:
+    """A merge of the hub's without an intent while the pull request waits for a person, for earlier pull requests or
+    for both. Only the end of what the planner named last can have given it a pass it did not see yet."""
+    told.kinds = ("merge_request",)
+    told.reviews.append(Review(1, A, _at(-9000)))
+
+    def end() -> int | None:
+        return told.chance.choice((None, -told.some(1, 200), -told.some(200, 5000), told.some(1, 500)))
+
+    person = told.odds(0.7)
+    told.person_end = end() if person else None
+    told.earlier_ends = [end() for _ in range(told.some(0 if person else 1, 2))]
+
+    def held(at: int) -> str:
+        if person and (told.person_end is None or told.person_end > at):
+            return "waits_for"
+        return "earlier_open" if any(e is None or e > at for e in told.earlier_ends) else "merge_allowed"
+
+    since, text = -7200 + told.some(0, PASS), ""
+    for at in range(since, 0, PASS):
+        if held(at) != text:
+            text = held(at)
+            told.status(at, text)
+    ends = [told.person_end] if text == "waits_for" else told.earlier_ends if text == "earlier_open" else []
+    known = [e for e in ends if e is not None and e <= 0]
+    lately = len(known) == len(ends) and max(known, default=0) > -2 * PASS and bool(ends)
+    # the planner named another hold since: it saw a pass of the new one only when it began long enough ago
+    newest = max(int((i.recorded - AT).total_seconds()) for i in told.planned)
+    told.steps["merge_request", 0] = {NO, OPEN} if lately or newest > -2 * PASS else {NO}
+    told.change("merged", 0, "open", "merged")
+
+
+def fixes(told: Told) -> None:
+    """A red light check: the one re-run of the hub or of a session and the fix after its wait, or, where the retries
+    are a person's, the fix at once. When the checks are green again the rows of the heavy runs are missing, whose fix
+    is another step. The planner may record nothing, and nobody may follow."""
+    told.kinds = ("fix_checks",)
+    told.light, told.persons = FILES[:1], told.odds(0.5)
+    told.reviews.append(Review(1, A, _at(-20000)))
+    red = -told.some(9000, 12000)
+    told.tries.append(Try(1, FILES[0], red - 600, red, "failure", started=red - 600))
+    seen = red + told.some(1, PASS)
+    told.status(seen, "light_failed")
+    green = told.odds(0.6)
+    if told.persons:
+        due, sent = red, red + told.some(1500, 5000)
+    else:
+        hub = told.odds(0.6)
+        sent = seen + (told.some(1, 600) if hub else 0)
+        told.intent("ci_rerun", seen, {YES}, *(("live", "done", sent) if hub else ()))
+        due = sent + plan.RERUN_WAIT_SECONDS
+    ended = sent + told.some(20, 700)
+    told.tries.append(Try(1, FILES[0], red - 600, ended, "success" if green else "failure", attempt=2))
+    if told.persons or not green:
+        _fix(told, max(due, seen - PASS), sent if told.persons else 10**6, "light_failed")
+    if green:
+        shown = ended + told.some(1, PASS)
+        told.status(shown, plan.HEAVY_ROWS)
+        _fix(told, shown, 10**6, plan.HEAVY_ROWS)
+    last = max([(at - AT).total_seconds() for at in (*(j[2] for j in told.jobs), *(i.recorded for i in told.planned))])
+    left = int(last) + told.some(1, 1500) if told.odds(0.5) else 0
+    told.leave(left, 10**6, told.chance.choice(("head", "closed")))
+    for (kind, at), right in told.intents.items():
+        if kind == "fix_checks" and right != {YES} and left - at <= HOUR:
+            right.add(WHY)
+
+
+def _fix(told: Told, since: int, until: int, text: str) -> None:
+    """The fix of a state the planner sees from `since` on: its record in the next pass, and the job after it."""
+    recorded, given = since + told.some(1, PASS), told.odds(0.8)
+    planned = told.odds(0.6)
+    job = recorded + told.some(5, 1200)
+    if text == plan.HEAVY_ROWS:
+        recorded = since  # the status and the step are of one pass
+    if given:
+        told.job("fix_checks", job)
+    if planned:
+        # nobody gave it: explained only where the checks were green again within the hour
+        right = {YES} if given else {NO, *((WHY,) if until < 10**6 else ())}
+        told.intent("fix_checks", recorded, right)
+    elif given:
+        told.steps["fix_checks", job] = {NO} if job >= recorded + 2 * PASS else {NO, OPEN}
+
+
+def reviews(told: Told) -> None:
+    """A Review 2 after the clean Review 1 and the green light checks, of which the hub keeps a run or, where the
+    platform runs them, the planner's status alone. A job may come long before the Review 1: it answers nothing."""
+    told.kinds, told.platform = ("review_2",), told.odds(0.5)
+    told.light = FILES[:1]
+    clean, green = -told.some(10, 3000), -told.some(10, 3000)
+    told.reviews.append(Review(1, A, _at(clean)))
+    told.tries.append(Try(1, FILES[0], green - 300, green, "success", started=green - 300))
+    told.status(-9000, "review1_missing")
+    ready = max(clean, green)
+    if ready > clean + PASS:
+        told.status(clean + PASS, "light_pending")
+    recorded = ready + told.some(1, PASS)
+    told.status(recorded, "review2_missing")
+    how = told.chance.choice(("right", "right", "early", "never"))
+    if how == "right":
+        told.job("review_2", ready + told.some(1, 900))
+    elif how == "early":
+        early = clean - told.some(CLOCKS + 1, 2000)
+        told.job("review_2", early)
+        told.loose = True
+    told.intent("review_2", recorded, {YES} if how == "right" else {NO})
+
+
+FAMILIES: tuple[Callable[[Told], None], ...] = (starts, reruns, cancels, readies, holds, fixes, reviews)
+
+
+def wrong(told: Told) -> list[str]:
+    """Where the comparison and the truth of the world disagree."""
+    day = timedelta(days=1)
+    left = [case for case in parity.judge(told.history(), AT - day, AT + day) if case.kind in told.kinds]
+    found = []
+    for (kind, at), right in told.intents.items():
+        own = [case for case in left if (case.kind, case.at) == (kind, _at(at))]
+        left = [case for case in left if case not in own]
+        if kind in told.kinds and (len(own) != bool(right) or any(case.result not in right for case in own)):
+            said = [f"{case.result}/{case.cause}" for case in own]
+            found.append(f"{kind} recorded at {at}: {said or 'no case'} instead of {sorted(right) or 'no case'}")
+    for case in left:
+        at = round((case.at - AT).total_seconds())
+        allowed = told.steps.get((case.kind, at), {WHY, NO, OPEN} if told.loose else set())
+        if case.result not in allowed:
+            found.append(f"{case.kind} at {at} without an intent: {case.result}/{case.cause}, right: {sorted(allowed)}")
+    cases = {(case.kind, round((case.at - AT).total_seconds())) for case in left}
+    return found + [f"{kind} at {at} without an intent: no case" for kind, at in told.steps if (kind, at) not in cases]
+
+
+def world(family: Callable[[Told], None], seed: int) -> Told:
+    told = Told(random.Random(f"{family.__name__} {seed}"))
+    family(told)
+    return told
+
+
+def rows(told: Told) -> str:
+    """The rows of a world in their order, for a failure."""
+
+    def ago(at: datetime | None) -> str:
+        return "-" if at is None else f"{(at - AT).total_seconds():.0f}"
+
+    lines = [
+        (i.recorded, f"{i.kind} {i.head[0]} {i.mode} claimed {ago(i.claimed)} {dict(i.detail)} {[*i.outcomes]}")
+        for i in told.planned
+    ]
+    lines += [(c.at, f"{c.kind} {(c.old or '')[:6]} {(c.new or '')[:6]}") for c in told.changes]
+    lines += [(r.at, f"review {r.run} {r.result}") for r in told.reviews]
+    lines += [(at, f"job {kind}") for kind, _, at in told.jobs]
+    lines += [(_at(one.ended), f"end of {one}") for one in told.tries]
+    lines += [(at, f"end of {what}") for what, at in told.lifted()]
+    return "\n".join(f"  {ago(at)} {text}" for at, text in sorted(lines))
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_the_comparison_says_only_what_the_truth_of_the_world_allows(family: Callable[[Told], None]) -> None:
+    for seed in range(WORLDS):
+        told = world(family, seed)
+        found = wrong(told)
+        assert not found, f"{family.__name__} {seed}\n" + "\n".join([*found, rows(told)])

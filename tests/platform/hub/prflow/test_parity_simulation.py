@@ -5,11 +5,12 @@
 happen at random times, once a pass the real assessor (`facts.assessment_of`) and the real `plan.plan` decide and
 their intents and statuses are kept as the store keeps them, and another path carries out each of them - a while after
 the planner recorded it, or on its own within the pass before. In some worlds the hub itself carries out the starts,
-re-runs, cancels and Readies instead: a write that no longer holds is stale, one that fails is recorded again, and one
-GitHub took in part is completed by the next. A pull request is closed for seconds or for an hour, a head is left more
-than once, and some light runs belong to a second pull request as well. So every history here is one of a planner and
-a path that decide the same, and for all of them, for a repository with its own re-run and for one whose retries are a
-person's:
+re-runs, cancels and Readies instead, up to ten minutes after their record: a write that no longer holds is stale, one
+that fails is recorded again, and one GitHub took in part is completed by the next. A pull request is closed for seconds
+or for an hour, a head is left more than once and now and then returned to, it may wait for a person and for an earlier
+pull request at once, and some light runs belong to a second pull request as well. So every history here is one of a
+planner and a path that decide the same, and for all of them, for a repository with its own re-run and for one whose
+retries are a person's:
 
 - none of its cases is `unexplained`, but a write that failed and what GitHub took of it;
 - a refused start another path gives again at the same head is one explained case;
@@ -86,7 +87,7 @@ class World:
         self.queue: list[tuple[datetime, int, Callable[[], None]]] = []
         self.number, self.head, self.left = 1, f"{1:040x}", list[str]()
         self.state, self.cycle, self.draft = "open", 0, True
-        self.held = self.conflict = self.waiting = False
+        self.held = self.conflict = self.waiting = self.earlier = False
         self.admin = self.random.random() < 0.9
         self.keys: dict[str, tuple[str, str, datetime, dict[str, str]]] = {}
         self.did: set[tuple[str, str, str]] = set()
@@ -100,7 +101,7 @@ class World:
         self.jobs: list[tuple[str, str, datetime]] = []
         self.actors: list[tuple[bool, datetime, str | None]] = []
         self.requests: list[tuple[str, str]] = []
-        self.lifted: list[datetime] = []
+        self.lifted: list[tuple[str, datetime]] = []
         self.merged_by: str | None = None
         self.writes = self.random.random() < 0.4
         self.linked = self.random.random() < 0.3
@@ -119,6 +120,8 @@ class World:
         for hours, call in ((5, self.push), (5, self.clash), (6, self.wait), (5, self.hold), (9, self.close)):
             self.often(hours, call)
         self.often(6, self.again)
+        self.often(6, self.follow_up)
+        self.often(8, self.away)
         self.later(HOURS * 3600, HOURS * 3600, self.release)
         while self.queue and self.now < self.end + timedelta(hours=MORE) and self.state != "merged":
             self.now, _, call = heapq.heappop(self.queue)
@@ -182,7 +185,33 @@ class World:
     def lift(self) -> None:
         if self.waiting:
             self.waiting = False
-            self.lifted.append(self.now)
+            self.lifted.append((parity.PERSON, self.now))
+            self.moved()
+
+    def follow_up(self) -> None:
+        """Its text names an earlier pull request that is still open."""
+        if not self.earlier:
+            self.earlier = True
+            self.later(5, 2 * 3600, self.earlier_done)
+
+    def earlier_done(self) -> None:
+        if self.earlier:
+            self.earlier = False
+            self.lifted.append((parity.EARLIER, self.now))
+            self.moved()
+
+    def away(self) -> None:
+        """The head is left for a short while and comes back with its rows."""
+        if self.state == "open" and not self.conflict:
+            old, rows = self.head, self.rows
+            self.push()
+            self.later(5, 240, lambda new=self.head: self.back(new, old, rows))  # type: ignore[misc]
+
+    def back(self, new: str, old: str, rows: bool) -> None:
+        if self.head == new and self.state == "open":
+            self.left.append(new)
+            self.changes.append(Change("head", self.now, new, old))
+            self.head, self.rows = old, rows
             self.moved()
 
     def hold(self) -> None:
@@ -217,7 +246,7 @@ class World:
             self.moved()
 
     def release(self) -> None:
-        for let_go in (self.reopen, self.agreeable, self.lift, self.unhold):
+        for let_go in (self.reopen, self.agreeable, self.lift, self.earlier_done, self.unhold):
             let_go()
         if not self.admin:
             self.later(3600, 7200, self.merge)
@@ -291,6 +320,7 @@ class World:
             "light_missing": len(runs) < len(FILES),
             "mergeable": not self.conflict,
             "waits_for": self.waiting,
+            "earlier_open": self.earlier,
             "from_admin": self.admin,
         }
         found = replace(PASSING, head_sha=self.head, **given)
@@ -306,7 +336,7 @@ class World:
             previous_head=self.left[-1] if self.left else None,
             conflict=self.conflict,
             cycle=self.cycle,
-            left=tuple(self.left),
+            left=tuple(dict.fromkeys(head for head in self.left if head != self.head)),
         )
         return plan.plan(view, assessment, CHAIN, done, now=self.now, budget=100)
 
@@ -340,7 +370,7 @@ class World:
                 continue
             if self.writes and intent.kind in WRITES:
                 place = len(self.intents) - 1
-                self.later(1, 300, lambda place=place, key=intent.key: self.write(place, key))  # type: ignore[misc]
+                self.later(1, 600, lambda place=place, key=intent.key: self.write(place, key))  # type: ignore[misc]
             elif intent.kind == "ci_cancel":
                 self.later(1, 50, lambda head=intent.head_sha: self.cancel(head))  # type: ignore[misc]
             elif intent.kind not in parity.NO_FACT:
@@ -397,10 +427,19 @@ class World:
         if any(run.conclusion is None for run in self.newest()):
             kinds.discard("ci_rerun")
         if any(run.attempt > 1 for run in self.newest()) or ("ci_rerun", self.head, "") in self.did:
-            key = plan.intent_key(self.repo, 7, self.head, "ci_rerun")
-            long = plan.Done(keys=frozenset({key}), rerun_at=self.now - timedelta(hours=1))
-            kinds = kinds - {"ci_rerun"} | {intent.kind for intent in self.planned(long, found).intents}
+            kinds = kinds - {"ci_rerun"} | {intent.kind for intent in self.planned(self.long(), found).intents}
+        else:
+            # a run that goes on longer than the planner waits holds the re-run, but not the fix
+            asked = self.done().rerun_at
+            if asked is not None and self.now - asked >= parity.RERUN_WAIT:
+                late = self.planned(self.long(), found).intents
+                kinds |= {intent.kind for intent in late if intent.kind == "fix_checks"}
         return {str(kind) for kind in kinds}
+
+    def long(self) -> plan.Done:
+        """What the planner knows of a head whose re-run had its time, and of nothing else."""
+        key = plan.intent_key(self.repo, 7, self.head, "ci_rerun")
+        return plan.Done(keys=frozenset({key}), rerun_at=self.now - timedelta(hours=1))
 
     def moved(self) -> None:
         """Something changed: now and then the other path acts on it before the planner's next pass."""
@@ -626,7 +665,7 @@ class Coordinated(World):
     def start_again(self, refused: Intent, cycle: int) -> None:
         if (self.head, self.state, self.cycle) == (refused.head, "open", cycle) and not self.newest():
             self.start()
-            self.again_at.add((refused.head, refused.at))
+            self.again_at.add((refused.head, refused.recorded))
 
     def history(self) -> History:
         found = super().history()
@@ -658,9 +697,9 @@ def _expected(world: World, case: parity.Case) -> bool:
 
 def _saw(history: History, head: str, at: datetime) -> str:
     """The planner's newest status of the head by then that says something."""
-    seen = [i for i in history.intents if i.kind == "status" and i.head == head and i.at <= at]
+    seen = [i for i in history.intents if i.kind == "status" and i.head == head and i.recorded <= at]
     said = [i for i in seen if i.detail["description"] != plan.PENDING]
-    return max(said, key=lambda i: i.at).detail["description"] if said else ""
+    return max(said, key=lambda i: i.recorded).detail["description"] if said else ""
 
 
 def _passed_over(history: History, case: parity.Case) -> bool:
@@ -674,7 +713,7 @@ def _passed_over(history: History, case: parity.Case) -> bool:
         since = planned[0].sent
         facts = [c.at for c in history.changes if (c.kind, c.new) == ("draft", "false")]
     else:
-        since = planned[0].at - parity.PASS
+        since = planned[0].recorded - parity.PASS
         facts = [at for kind, head, at in history.jobs if (kind, head) == (case.kind, case.head)]
     if case.kind == "fix_checks":
         saw = _saw(history, case.head, case.at)
@@ -718,10 +757,11 @@ def _interrupted(history: History, chance: random.Random) -> History:
     """The history of a planner that every 20 to 50 minutes a status stood had no assessment of the head for one pass,
     or named the status otherwise (`ALIKE`): never in a pass that recorded a step."""
     more: list[Intent] = []
-    steps = {(i.head, i.at) for i in history.intents if i.kind != "status"}
+    steps = {(i.head, i.recorded) for i in history.intents if i.kind != "status"}
     moves = [c.at for c in history.changes if c.kind in ("head", "closed", "merged")]
     for head in dict.fromkeys(i.head for i in history.intents if i.kind == "status"):
-        seen = sorted((i.at, i.detail["description"]) for i in history.intents if (i.kind, i.head) == ("status", head))
+        own = [i for i in history.intents if (i.kind, i.head) == ("status", head)]
+        seen = sorted((i.recorded, i.detail["description"]) for i in own)
         for n, (at, text) in enumerate(seen):
             ends = [seen[n + 1][0] if n + 1 < len(seen) else AT + timedelta(hours=HOURS + MORE)]
             end = min([*ends, *(move for move in moves if move > at)])
@@ -740,9 +780,9 @@ def _ending(intent: Intent) -> tuple[str, ...]:
 
 def _departed(history: History, intent: Intent) -> datetime | None:
     """When the pull request left the head of the intent or ended, or returned to draft before its merge."""
-    ends = [c.at for c in history.changes if c.kind in _ending(intent) and c.at > intent.at]
+    ends = [c.at for c in history.changes if c.kind in _ending(intent) and c.at > intent.recorded]
     if intent.kind == "merge_request":
-        ends += [c.at for c in history.changes if (c.kind, c.new) == ("draft", "true") and c.at > intent.at]
+        ends += [c.at for c in history.changes if (c.kind, c.new) == ("draft", "true") and c.at > intent.recorded]
     return min(ends, default=None)
 
 
@@ -750,19 +790,19 @@ def _lapsed(history: History, intent: Intent) -> bool:
     """A status that refuses the step ended its time within the hour the intent could run, and the step was not allowed
     again for more than an hour until the next refusal or the departure. Told from the statuses one by one."""
     moves = [c.at for c in history.changes if c.kind in _ending(intent)]
-    left = min((at for at in moves if at > intent.at), default=None)
+    left = min((at for at in moves if at > intent.recorded), default=None)
     own = [i for i in history.intents if (i.kind, i.head) == ("status", intent.head)]
-    rows = _saw(history, intent.head, intent.at) == plan.HEAVY_ROWS
+    rows = _saw(history, intent.head, intent.recorded) == plan.HEAVY_ROWS
     refused = False
     allowed: datetime | None = None
-    for at, text in sorted((i.at, i.detail["description"]) for i in own):
-        if at <= intent.at or (left is not None and at >= left):
+    for at, text in sorted((i.recorded, i.detail["description"]) for i in own):
+        if at <= intent.recorded or (left is not None and at >= left):
             continue
         said = parity.PLANNED[intent.kind].get("held" if text.startswith("held:") else text, parity.NOTHING)
         if said == parity.NOTHING or (intent.kind == "ready" and text in parity.READIED):
             continue
         if said == parity.FORBIDS or (intent.kind == "fix_checks" and (text == plan.HEAVY_ROWS) != rows):
-            if (not refused and at - intent.at > HOUR) or (allowed is not None and at - allowed > HOUR):
+            if (not refused and at - intent.recorded > HOUR) or (allowed is not None and at - allowed > HOUR):
                 return False
             refused, allowed = True, None
         elif refused and allowed is None:
@@ -776,7 +816,7 @@ def idled(seed: int, repo: str) -> Counter[tuple[str, str, str]]:
     whole = World(seed, repo, idle=kind).play()
     found = Counter[tuple[str, str, str]]()
     for history in (whole, _interrupted(whole, random.Random(seed))):
-        planned = {(i.head, i.at): i for i in history.intents if i.kind == kind}
+        planned = {(i.head, i.recorded): i for i in history.intents if i.kind == kind}
         cases = [case for case in _cases(history) if case.kind == kind]
         for case in cases:
             assert case.result != "agree", _told(history, [case])
@@ -785,7 +825,7 @@ def idled(seed: int, repo: str) -> Counter[tuple[str, str, str]]:
                 continue
             if case.cause == "head_left":
                 left = _departed(history, intent)
-                within = left is not None and left - intent.at <= HOUR
+                within = left is not None and left <= intent.expires
                 assert within, _told(history, [case])
             elif case.cause in ("state_ended", "nothing_followed"):
                 assert (case.cause == "state_ended") is _lapsed(history, intent), _told(history, [case])
@@ -853,7 +893,7 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
     assert not over, _told(history, over)
     known = Counter((case.kind, case.head, case.at) for case in cases)
     last = AT + timedelta(hours=HOURS + MORE - 1)
-    twice = [i for i in history.intents if i.at < last and known[i.kind, i.head, i.at] != 1]
+    twice = [i for i in history.intents if i.recorded < last and known[i.kind, i.head, i.recorded] != 1]
     assert not twice, _told(history, twice)
     split = [case for case in _in_days(history) if case.kind != "status"]
     apart = Counter(split) - Counter(cases) + (Counter(c for c in cases if c.kind != "status") - Counter(split))
@@ -871,7 +911,7 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
         if intent.kind in parity.NO_FACT:
             continue
         without = _cases(replace(history, intents=tuple(i for i in history.intents if i is not intent)))
-        less = (intent.kind, intent.head, intent.at) in met
+        less = (intent.kind, intent.head, intent.recorded) in met
         # a start GitHub took in part says since when the one that completed it counts
         left = agreed[intent.kind] - less - (intent.kind in parity.STARTS and "refused:again_partly" in intent.outcomes)
         assert left <= _agreed(without)[intent.kind] <= agreed[intent.kind] - less, _told(history, [intent])
@@ -884,7 +924,7 @@ def _told(history: History, about: list[Any]) -> str:
     """The rows of the heads of `about`, in minutes, for a failure."""
     heads = {row.head for row in about}
     rows = [
-        (i.at, "intent", i.kind, " ".join([i.detail.get("description", ""), *i.outcomes, str(i.claimed or "")]))
+        (i.recorded, "intent", i.kind, " ".join([i.detail.get("description", ""), *i.outcomes, str(i.claimed or "")]))
         for i in history.intents
         if i.head in heads
     ]
@@ -896,7 +936,7 @@ def _told(history: History, about: list[Any]) -> str:
         for r in history.runs or ()
         if r.head in heads
     ]
-    rows += [(at, "lifted", "", "") for at in history.lifted]
+    rows += [(at, "lifted", hold, "") for hold, at in history.lifted]
     shown = [f"{(at - AT).total_seconds() / 60:.2f} {' '.join(more)}" for at, *more in sorted(rows)]
     return "\n".join([*(str(row) for row in about), *shown])
 

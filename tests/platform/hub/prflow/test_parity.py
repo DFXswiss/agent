@@ -217,18 +217,20 @@ class Scene:
             (uuid7(), self.org, self.repo, C, A, AT, AT),
         )
 
-    def waited(self, ended: datetime) -> None:
-        """Its wait for a person, which ended then."""
+    def waited(self, ended: datetime | None) -> None:
+        """Its wait for a person, which ended then (None: it goes on)."""
         self.owner.execute(
             "INSERT INTO hub.pull_person_wait (pull_id, org_id, login, set_at, ended_at, ended_by)"
             " SELECT id, org_id, 'dev-one', %s, %s, %s FROM hub.core_pull WHERE number = 7",
-            (YESTERDAY, ended, uuid7()),
+            (YESTERDAY, ended, None if ended is None else uuid7()),
         )
 
-    def followed(self, ended: datetime) -> None:
-        """The earlier pull request its text names, which ended then."""
-        self.pull(8, state="merged", closed_at=ended, head=C)
-        self.owner.execute("UPDATE hub.core_pull_facts SET facts = facts || '{\"after_pulls\": [8]}' WHERE number = 7")
+    def followed(self, *ended: datetime | None) -> None:
+        """The earlier pull requests its text names, each with when it ended (None: it is open)."""
+        for number, at in enumerate(ended, 8):
+            self.pull(number, state="open" if at is None else "merged", closed_at=at, head=C)
+        named = json.dumps({"after_pulls": [number for number, _ in enumerate(ended, 8)]})
+        self.owner.execute("UPDATE hub.core_pull_facts SET facts = facts || %s::jsonb WHERE number = 7", (named,))
 
     def linked(self) -> None:
         self.owner.execute(
@@ -1751,6 +1753,21 @@ PROVEN: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
     "a merge right after the earlier pull request was merged": (
         AGENT,
         _refused("earlier_open", lambda s: s.followed(_at(-0.5))),
+        {("merge_request", "not_judged", "between_passes")},
+    ),
+    "a merge while the wait for a person went on, right after the earlier pull request was merged": (
+        AGENT,
+        _refused("waits_for", lambda s: s.waited(None), lambda s: s.followed(_at(-0.5))),
+        {("merge_request", "unexplained", "no_intent")},
+    ),
+    "a merge right after one of two earlier pull requests was merged": (
+        AGENT,
+        _refused("earlier_open", lambda s: s.followed(_at(-0.5), None)),
+        {("merge_request", "unexplained", "no_intent")},
+    ),
+    "a merge right after the last of two earlier pull requests was merged": (
+        AGENT,
+        _refused("earlier_open", lambda s: s.followed(_at(-0.5), _at(-30))),
         {("merge_request", "not_judged", "between_passes")},
     ),
     "a merge long after a Review 2 with defects": (
