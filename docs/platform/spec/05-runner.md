@@ -4664,7 +4664,7 @@ what the runner does: it carries the order out and reports facts.
 `request` hint → fetch, verify (§2.4), decrypt, process by kind; respond with encrypted, signed responses
 (`seq` 1..n).
 Expiry 15 min (12 hours for `terminal.attach`, 10 minutes for `telegram.link`, `EXPIRY_BY_KIND`); at most one active request of each kind and slot per user per device (the hub keeps one `telegram.link` per user on any device, `03-api.md` §4.10; KOR-73, ADR-100
-§2: the slot of `claude.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
+§2: the slot of `claude.login` and `program.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
 side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; at most 200 slots per user and kind -
 `MAX_SLOTS`, the subscriptions a user may hold -, a further root is `busy`).
 
@@ -5273,6 +5273,7 @@ is never answered: the login gives up at once (`human_check`) and the owner is a
 Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mail in time, the program, the write) is
 `login_failed`; without a mailbox nothing starts (`mailbox_missing`).
 The record's address is the one its token names, else its `email`; a record that holds or held a login and names neither is logged in only with its own mailbox (`mailbox_missing` otherwise), and a login of another account than the record's at the time of the write is not stored (`token_invalid`, ADR-1882 as amended on 2026-12-28).
+The write is bound to the record's ID and the version the login began with: a record logged out, deleted or changed meanwhile stays as it is (`store_refused`).
 A record of the second program, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.

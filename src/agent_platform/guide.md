@@ -1885,7 +1885,8 @@ agent-platform claude service remove                             # stop the back
 agent-platform claude login --email me@example.com               # Claude login through a device; then
 printf '%s' "<code>" | agent-platform subscriptions login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
-                                       # user opens the address and enters the code; the device stores the login
+                                       # user opens the address and enters the code; the device stores the login;
+                                       # --mode automatic [--email <address>] signs in through the mailbox
 agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally

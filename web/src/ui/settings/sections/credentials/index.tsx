@@ -122,6 +122,8 @@ export function CredentialsSection() {
     );
   if (entries === null) return <p data-testid="credentials.loading">{t('credentials.loading')}</p>;
   const stored = (kind: string) => entries.some((entry) => entry.kind === kind && entry.status === 'verified');
+  // the ChatGPT login may run by itself also with the mailbox its own record holds
+  const ownMailbox = entries.some(({ summary }) => summary?.kind === 'openai_subscription' && summary.mailbox === true);
   // the login of either provider: one that has ended reads "Log in again" on its one control (`loginLabel`)
   const login = loginState(entries, 'claude_subscription', now);
   return (
@@ -177,7 +179,7 @@ export function CredentialsSection() {
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
           <ProgramSubscription
             {...loginState(entries, 'openai_subscription', now)}
-            automatic={stored('mailbox')}
+            automatic={stored('mailbox') || ownMailbox}
             onSaved={load}
             asked={asked}
             onAsked={answered}

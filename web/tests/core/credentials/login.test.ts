@@ -13,10 +13,16 @@ import {
   startLogin,
   startProgramLogin,
 } from '../../../src/core/credentials/login';
-import { startPrimaryProgramLogin } from '../../../src/core/credentials/subscriptions';
+import { startPrimaryProgramLogin, startSubscriptionLogin } from '../../../src/core/credentials/subscriptions';
+import { Secret } from '../../../src/core/crypto/secret';
+import { HubError } from '../../../src/core/net/signedFetch';
 import type { OpenedResponse, RequestView } from '../../../src/core/requests/client';
+import { sealed } from '../github/identity-hub';
 import { orgWorld } from './org-hub';
-import { credWorld, type CredWorld } from './world';
+import { credWorld, type CredWorld, MAILBOX, seed } from './world';
+
+/** A login of the second program as its record holds it. */
+const LOGIN = { token: 'program-login-not-real', email: 'team@example.com' };
 
 function accept(t: CredWorld) {
   t.client.on('POST /v1/device-requests', (body) => {
@@ -213,6 +219,55 @@ describe('the second agent program’s login', () => {
       automatic,
       { ...automatic, vnc: true },
     ]);
+  });
+
+  /** What the record holds, as the browser finds it, and whether an older device may take its login by hand. */
+  const RECORDS = [
+    ['holds no mailbox', LOGIN, true],
+    ['holds a mailbox', { ...LOGIN, mailbox: MAILBOX }, false],
+    ['does not open here', 'shut', false],
+    ['is not read', 'unread', false],
+  ] as const;
+
+  it.each(RECORDS)('by hand reaches an older device only when it loses no mailbox: the own one %s', async (...row) => {
+    const [, content, older] = row;
+    const t = await credWorld();
+    accept(t);
+    t.client.on('GET /v1/me/credentials/openai_subscription', () => {
+      if (content === 'unread') throw new HubError('unavailable', 503);
+      return { record: t.hub.records.get('openai_subscription')!.record };
+    });
+    const sealer = content === 'shut' ? { key: Secret.random() } : {};
+    await seed(t, 'openai_subscription', typeof content === 'string' ? LOGIN : content, sealer);
+    announce(t, ['login.program', 'subscriptions.addresses']);
+    const start = startPrimaryProgramLogin(t.context, t.device.id, 'manual');
+    if (older) await start;
+    else await expect(start).rejects.toMatchObject({ code: 'no_device_available' });
+    // a device that takes the options keeps the mailbox and is asked in the same plain form
+    announce(t, ['login.program', 'subscriptions.addresses', 'login.program_options']);
+    await startPrimaryProgramLogin(t.context, t.device.id, 'manual');
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(older ? 2 : 1);
+    expect((await opened(t, 0)).body).toEqual({ kind: 'openai_subscription' });
+  });
+
+  it.each(RECORDS)('... and so does the login of a listed one: an organization’s %s', async (...row) => {
+    const [, content, older] = row;
+    const { t, hub, key } = await orgWorld();
+    accept(t);
+    const id = '0190f000-0000-7000-8000-0000000000e1';
+    const extra = { kind: 'openai_subscription', primary: true };
+    const owned = { id, owner: t.org, kind: extra.kind, key: content === 'shut' ? Secret.random() : key };
+    const record = await sealed(t, { ...owned, body: typeof content === 'string' ? LOGIN : content });
+    hub.rows.set(id, { ...extra, record, version: 1, reading: null, owner: t.org });
+    if (content === 'unread') hub.failGet.set(id, new HubError('unavailable', 503));
+    for (const plain of [true, false]) {
+      const input = { program: 'openai', subscriptionId: id, mode: 'manual', ...(plain && { plain }) } as const;
+      const start = startSubscriptionLogin(t.context, t.device.id, input, false, t.org);
+      if (older) await start;
+      else await expect(start).rejects.toMatchObject({ code: 'no_device_available' });
+      await startSubscriptionLogin(t.context, t.device.id, input, true, t.org);
+    }
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(older ? 4 : 2);
   });
 
   it("names the user's own further record without an owner", async () => {

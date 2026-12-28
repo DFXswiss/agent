@@ -20,8 +20,8 @@ auth-page double - and returns `{kind, url, view, code, boxes}`:
   login (an address that ends in `/device` or `/consent`, without an input);
 - `register`: inputs of a new account - full name (`name`), date of birth (`birth`, or `birth-day`, `birth-month`,
   `birth-year`), consent boxes (`box-<n>`, each with its class `terms`, `age`, `marketing` or `other` from its label
-  and whether it is required) - and its button (`submit`); `implied` when its text says that going on accepts the terms
-  and no box asks for them;
+  and whether it is required) - and its button (`submit`); `implied` when its text says, in English or
+  German, that going on accepts the terms and no box asks for them;
 - `check_email`: the "check your e-mail" state (no e-mail input; a code input, or the provider's wording in English or
   German: "click the link sent to", "Verify email address", "Link, der an folgende Adresse gesendet wurde",
   "E-Mail-Adresse bestätigen", "Verifizierungscode" and the like); with the input for a code from the mail
@@ -204,7 +204,10 @@ CLASSIFY = r"""(() => {
       return { mark: 'box-' + i, kind: consent(el), required: !!el.required, checked: !!el.checked };
     });
     out.implied = !out.boxes.some((box) => box.kind === 'terms') &&
-      /\bby (clicking|continuing|creating|signing up)\b.{0,120}\b(agree|accept)\b/i.test(body);
+      (/\bby (clicking|continuing|creating|signing up)\b.{0,120}\b(agree|accept)\b/i.test(body) ||
+        // German: "Indem du fortfährst, stimmst du ... zu", "Mit der Registrierung akzeptieren Sie ..."
+        new RegExp('(^|[^a-zäöüß])(indem|wenn (du|sie)|mit (dem|der|deiner|ihrer|einem|einer)|durch) .{0,120}' +
+          '(stimmst|stimmen|akzeptierst|akzeptieren|erklärst|erklären)(?![a-zäöüß])', 'i').test(body));
     mark(button(/continue|weiter|create|erstellen|sign up|registrieren|agree|zustimmen|submit|fertig|done/i) ||
       one('button[type=submit], input[type=submit]'), 'submit');
     return out;

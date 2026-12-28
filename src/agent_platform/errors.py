@@ -368,6 +368,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "This login takes no code from here: its user enters the code it shows at its address, and it ends by itself. "
         "Follow it with `agent-platform subscriptions login --request <request_id> --wait 120`."
     ),
+    ("invalid_argument", "email"): (
+        "The e-mail address is malformed, or it was given for a login of the second agent program by hand, which names "
+        "its account itself: name a valid address, and for that program only for the automatic login. Nothing was sent."
+    ),
     ("invalid_argument", "email_required"): (
         "No subscription is stored without its account's e-mail address, and nothing names it here: run the command "
         "again with `--email <address>`, the address the account signs in with. Nothing was sent."

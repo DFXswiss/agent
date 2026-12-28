@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner may store the login it finished by itself although the subscription was logged out or removed meanwhile"}

@@ -21,9 +21,11 @@ from typing import Any
 
 import pytest
 
+from agent_cli.account_login import Mailbox
 from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import program_login
+from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan
 from agent_runner.login.relay import LoginOptions
 from agent_runner.quota import after_login
 from agent_runner.sessions.records import time_text
@@ -359,6 +361,45 @@ def test_a_login_is_stored_as_the_named_record(
     [(_owner, _kind, body, _request_id)] = stored
     assert (named, {name: body[name] for name in ("name", "note") if name in body}) == ([expected[0]], expected[1])
     assert body["account_id"]
+
+
+@pytest.mark.parametrize("ended", [True, False])
+@pytest.mark.parametrize(("address", "stays"), [("Team@example.test", True), ("other@example.test", False)])
+def test_a_program_that_ends_although_its_page_failed_is_the_automations_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended: bool, address: str, stays: bool
+) -> None:
+    """The confirmation went through, but the page after it could not be read: the login is checked like every one of
+    the automation, against the address it signed in with and the account of the record. Only while the program still
+    waits the person is asked, who may choose the account."""
+    from agent_runner.login import requests  # noqa: PLC0415
+
+    choices: list[bool] = []
+
+    async def plan(*_args: Any) -> Plan:
+        return Plan(Mailbox(host="imap.example.test", user="team", password="mailbox-password"), "team@example.test")
+
+    async def automate(*_args: Any, device: DeviceCode, **_options: Any) -> str:
+        while ended and not device.ended():
+            await asyncio.sleep(0.01)
+        raise AutomationFailed("unknown_page")
+
+    async def store(*_args: Any, same_account: bool, **_options: Any) -> int:
+        choices.append(same_account)
+        return 1
+
+    monkeypatch.setattr(program_login, "_plan", plan)
+    monkeypatch.setattr(requests, "_automate", automate)
+    monkeypatch.setattr(program_records, "store_login", store)
+    token = jwt({"exp": EXP, "https://api.openai.com/profile": {"email": address}})
+    body = {"kind": "openai_subscription", "mode": "automatic", "extended": True}
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens(access_token=token)), body)
+    run(flow)
+    asked = {"step": "authorize", "url": URL, "user_code": CODE, "automation": "failed", "reason": "unknown_page"}
+    last: dict[str, Any] = {"step": "done"}
+    if ended:
+        last = {**last, "email": "team@example.test"} if stays else {"step": "failed", "code": "token_invalid"}
+    assert flow.answers == [*([] if ended else [(asked, False)]), (last, True)]
+    assert choices == ([ended] if stays or not ended else [])
 
 
 @pytest.mark.parametrize(

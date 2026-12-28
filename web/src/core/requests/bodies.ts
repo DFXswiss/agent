@@ -429,7 +429,7 @@ export interface LoginPicture {
   readonly image: VerifyImage;
 }
 
-/** `claude.login.picture {frame, image}`, the plaintext of the relayed picture, or null when it is not one. */
+/** `claude.login.picture` and `program.login.picture` `{frame, image}`, the plaintext of the relayed picture, or null when it is not one. */
 export function checkLoginPicture(body: unknown): LoginPicture | null {
   if (!isRecord(body) || !keysAre(body, ['frame', 'image']) || !isInt(body.frame, 1, 100)) return null;
   const image = body.image;

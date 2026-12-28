@@ -515,7 +515,13 @@ export type Summary =
   | { readonly kind: 'telegram_bot' }
   | { readonly kind: 'openai_api_key' }
   /** The own ChatGPT login: the address of its account (`programEmail`) and its expiry, each null when it names none. */
-  | { readonly kind: 'openai_subscription'; readonly email: string | null; readonly expiresAt: string | null }
+  | {
+      readonly kind: 'openai_subscription';
+      readonly email: string | null;
+      readonly expiresAt: string | null;
+      /** The record holds its own mailbox; absent without one. */
+      readonly mailbox?: true;
+    }
   /** The mission of the user's orchestrators: the length of a text, the number of entries of a list. */
   | { readonly kind: 'orchestrator_mission' | 'orchestrator_state'; readonly characters: number }
   | { readonly kind: 'orchestrator_repositories' | 'orchestrator_instructions'; readonly entries: number };
@@ -531,7 +537,12 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'telegram_bot':
       return { kind };
     case 'openai_subscription':
-      return { kind, email: programEmail(value), expiresAt: (value.expires_at as string | undefined) ?? null };
+      return {
+        kind,
+        email: programEmail(value),
+        expiresAt: (value.expires_at as string | undefined) ?? null,
+        ...(value.mailbox !== undefined && { mailbox: true }),
+      };
     case 'claude_subscription':
       return {
         kind,

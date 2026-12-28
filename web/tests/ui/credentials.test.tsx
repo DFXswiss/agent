@@ -963,6 +963,17 @@ describe('the second agent program’s login on a device', () => {
     expect(screen.getByTestId('openai-login.open')).toHaveAttribute('href', url);
   });
 
+  it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
+    const t = await programWorld();
+    await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, ...(own && { mailbox: MAILBOX }) });
+    credentialsPage(t);
+    await screen.findByTestId('credentials.item.openai_subscription');
+    fireEvent.click(screen.getByTestId('openai-login.connect'));
+    const automatic = await screen.findByTestId('openai-login.mode.automatic');
+    if (own) expect(automatic).toBeEnabled();
+    else expect(automatic).toBeDisabled();
+  });
+
   it('shows an address without a code, the failures of the device, of the start and of the hub, and tries again', async () => {
     const t = await programWorld();
     const d = device(t);

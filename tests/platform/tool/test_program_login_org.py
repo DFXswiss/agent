@@ -14,7 +14,7 @@ import pytest
 
 from agent_platform import cli, creds, devicereq
 from agent_platform.devicereq import PROGRAM_LOGIN, PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 
 ORG = "0193002d-0000-7000-8000-000000000042"
 DEVICE = "0193002d-0000-7000-8000-0000000000d1"
@@ -38,6 +38,8 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any, Any]]:
         return {"id": "r1", "kind": kind, "device": target[0], "keys": target[1]}
 
     monkeypatch.setattr(creds, "multi_agent_on", lambda _account: True)
+    # what the primary record holds is `test_org_program_commands`'s
+    monkeypatch.setattr(creds, "loses_mailbox", lambda _account, _org: False)
     monkeypatch.setattr(creds, "org_serving_device", org_device)
     monkeypatch.setattr(creds, "serving_device", own_device)
     monkeypatch.setattr(creds, "submit", submit)
@@ -116,11 +118,13 @@ def test_an_admin_logs_the_organizations_subscription_in(sent: list[tuple[str, A
     assert sent == [(PROGRAM_LOGIN, {"kind": creds.PROGRAM_KIND, "owner": ORG}, ORG)]
 
 
+@pytest.mark.parametrize("email", [None, "seat@example.com"])
 @pytest.mark.parametrize("org", [ORG, None])
 def test_the_automatic_login_of_the_primary_record_goes_to_a_device_that_takes_options(
-    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch, org: str | None
+    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch, org: str | None, email: str | None
 ) -> None:
-    """`program login --mode automatic`, as `claude login --mode automatic` (the owner's order of 2026-12-27)."""
+    """`program login --mode automatic [--email]`, as `claude login --mode automatic` (the owner's order of
+    2026-12-27): the address to sign in with goes in the sealed body."""
     asked: list[str] = []
 
     def chosen(*args: Any, **_options: Any) -> tuple[str, Any, list[str]]:
@@ -131,10 +135,47 @@ def test_the_automatic_login_of_the_primary_record_goes_to_a_device_that_takes_o
     monkeypatch.setattr(creds, "serving_device", chosen)
     older = SimpleNamespace(call=lambda _method, _path: {})
     argv = () if org is None else ("--org", org)
-    assert _run("--mode", "automatic", *argv, account=older)["step"] == "done"
+    named = () if email is None else ("--email", email)
+    assert _run("--mode", "automatic", *argv, *named, account=older)["step"] == "done"
     owner = {} if org is None else {"owner": org}
-    root = {"kind": creds.PROGRAM_KIND, "mode": "automatic", "extended": True, **owner}
+    address = {} if email is None else {"email": email}
+    root = {"kind": creds.PROGRAM_KIND, "mode": "automatic", "extended": True, **owner, **address}
     assert sent == [(PROGRAM_LOGIN, root, org)]
+    assert asked == [PROGRAM_PARALLEL]
+
+
+@pytest.mark.parametrize(
+    "argv", [("--email", "seat@example.com"), ("--mode", "automatic", "--email", "nobody"), ("--email", "")]
+)
+def test_an_address_the_login_would_not_use_is_refused_before_anything_is_sent(
+    sent: list[tuple[str, Any, Any]], argv: tuple[str, ...]
+) -> None:
+    """A login by hand names its account itself; an address out of form is none."""
+    with pytest.raises(PlatformError) as refused:
+        _run(*argv)
+    assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "email")
+    assert ("invalid_argument", "email") in NEXT_FOR_REASON
+    assert sent == []
+
+
+@pytest.mark.parametrize("org", [ORG, None])
+def test_a_login_by_hand_that_would_lose_the_mailbox_goes_to_a_device_that_keeps_it(
+    sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch, org: str | None
+) -> None:
+    """Review 2 of #3379: the body stays the plain one, only the device is another."""
+    asked: list[str] = []
+
+    def chosen(*args: Any, **_options: Any) -> tuple[str, Any, list[str]]:
+        asked.append(args[-1])
+        return DEVICE, ("kem", "sig"), [args[-1]]
+
+    monkeypatch.setattr(creds, "loses_mailbox", lambda _account, _org: True)
+    monkeypatch.setattr(creds, "org_serving_device", chosen)
+    monkeypatch.setattr(creds, "serving_device", chosen)
+    older = SimpleNamespace(call=lambda _method, _path: {})
+    argv, owner = ((), {}) if org is None else (("--org", org), {"owner": org})
+    assert _run(*argv, account=older)["step"] == "done"
+    assert sent == [(PROGRAM_LOGIN, {"kind": creds.PROGRAM_KIND, **owner}, org)]
     assert asked == [PROGRAM_PARALLEL]
 
 

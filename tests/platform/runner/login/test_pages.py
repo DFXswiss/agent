@@ -287,6 +287,11 @@ def test_a_password_page_offers_the_code_by_mail(button: str) -> None:
     ("text", "box", "implied"),
     [
         ("By clicking Continue you agree to our Terms.", "", True),
+        ("Indem du auf „Weiter“ klickst, stimmst du unseren Nutzungsbedingungen zu.", "", True),
+        ("Wenn Sie fortfahren, akzeptieren Sie die Nutzungsbedingungen.", "", True),
+        ("Mit der Registrierung erklären Sie sich mit den Bedingungen einverstanden.", "", True),
+        ("Mit einem Konto kannst du Dateien hochladen.", "", False),
+        ("Indem du fortfährst, stimmst du zu.", '<label><input type="checkbox"> Nutzungsbedingungen</label>', False),
         ("", "", False),
         ("By continuing, you agree.", '<label><input type="checkbox"> I accept the Terms</label>', False),
     ],

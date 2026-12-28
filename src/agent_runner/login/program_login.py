@@ -37,8 +37,9 @@ before anything starts. `program_login`:
    the one-time code and consents, until the program ends. Where it cannot - the automation is switched off, a page is
    not as expected, the account does not allow the one-time code (`device_code_off`: a setting of the account, which
    only its holder or the workspace's admin turns on) - the person gets the address and the code after all: `{step:
-   "authorize", url, user_code, automation: "failed", reason?}`, and the login goes on with step 3. A login the
-   automation finished is stored only for the address it signed in with (`crypto.subaddress.token_address`), and
+   "authorize", url, user_code, automation: "failed", reason?}`, and the login goes on with step 3. When the program
+   ended before that answer, the login was confirmed all the same and is the automation's. A login the automation
+   finished is stored only for the address it signed in with (`crypto.subaddress.token_address`), and
    without an address in the request only over a login of the same account (`program_account.other_account`), else
    `token_invalid`; its end is `{step: "done", email}`. Without `subscription_id` it signs in with the address and the
    own mailbox of the owner's primary record as well; where that record had a login of an address nobody knows and
@@ -342,7 +343,8 @@ async def _confirm(
         )
     except AutomationFailed as failed:
         _line(flow, f"automation_failed reason={failed.reason}")
-        return failed.answer
+        # a program that ended by itself was confirmed: its login is the automation's, for the address it signed in with
+        return None if login.ended() else failed.answer
     return None
 
 
