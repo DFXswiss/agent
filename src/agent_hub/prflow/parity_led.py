@@ -69,9 +69,12 @@ ROWS = 1_000
 PAGES = 20
 """The most pages in which a proof of one process is looked for, from each end."""
 
+_WG = "FROM (SELECT id, org_id FROM hub.wg WHERE id = %s) w CROSS JOIN LATERAL"
+"""The workgroup with its organization, by which the key of the index `audit_wg_action` begins."""
 CHANGES = (
-    "SELECT a.at, (a.detail ->> 'enabled')::boolean FROM hub.audit a WHERE a.wg_id = %s"
-    f" AND a.action = '{hubleads.AUDIT}' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT %s"
+    f"SELECT c.at, c.enabled {_WG} (SELECT a.seq, a.at, (a.detail ->> 'enabled')::boolean AS enabled FROM hub.audit a"
+    f" WHERE a.org_id = w.org_id AND a.wg_id = w.id AND a.action = '{hubleads.AUDIT}' AND a.result = 'ok'"
+    " ORDER BY a.seq DESC LIMIT %s) c ORDER BY c.seq DESC"
 )
 """The changes of a workgroup's setting, the newest first, by the index `audit_wg_action`."""
 PROCESSES = (
@@ -83,9 +86,10 @@ POSITION = "SELECT a.seq FROM hub.audit a WHERE a.org_id = %s AND a.at <= %s ORD
 """The position of the audit at a time, by the index `audit_org_at`."""
 _PROOF = (
     "SELECT count(*), {far}(p.seq), min(p.at), max(p.at), {near}(p.at) FILTER (WHERE p.proof AND p.at >= %s"
-    " AND p.at <= %s) FROM (SELECT a.seq, a.at, a.actor_kind = 'hub' AND a.detail ->> 'reason' = ANY(%s) AS proof"
-    " FROM hub.audit a WHERE a.wg_id = %s AND a.action = 'task.mode_driver' AND a.seq {beyond} %s"
-    " ORDER BY a.seq {order} LIMIT %s) p"
+    " AND p.at <= %s) FROM (SELECT r.seq, r.at, r.actor_kind = 'hub' AND r.reason = ANY(%s) AS proof"
+    f" {_WG} (SELECT a.seq, a.at, a.actor_kind, a.detail ->> 'reason' AS reason FROM hub.audit a"
+    " WHERE a.org_id = w.org_id AND a.wg_id = w.id AND a.action = 'task.mode_driver' AND a.seq {beyond} %s"
+    " ORDER BY a.seq {order} LIMIT %s) r) p"
 )
 NEWEST_PROOF = _PROOF.format(far="min", near="max", beyond="<", order="DESC")
 OLDEST_PROOF = _PROOF.format(far="max", near="min", beyond=">", order="ASC")

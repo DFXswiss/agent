@@ -16,8 +16,9 @@ new time windows, as an admin, as a member with rows of its own and as a member 
 time is the hub's, from the request to the last byte of its answer (`HubTime`); the statements are the hub's own
 figures (`agent_hub.http.timing.TIMINGS`). Every one is judged, with no percentile and no second try.
 
-The three indexes the list needs are built at the full volume by the statements of their migration, whose time is
-printed; the other indexes of the audit are built after the seed as well, which is faster than keeping them during it.
+The indexes the list needs are built at the full volume by the statements of their migrations (`MIGRATIONS`), whose
+time is printed, and then every row is counted (`agent_hub.audit.counts`), as the hub's job has done; the other indexes
+of the audit are built after the seed as well, which is faster than keeping them during it.
 """
 
 from __future__ import annotations
@@ -48,7 +49,10 @@ PRODUCTION = os.environ.get("AGENT_HUB_AUDIT_TIMING_VOLUME") == "production"
 TASKS, EVENTS = 2_000, 200_000
 RUNS, PAGES = 5, 12
 SKILLS = "settings.skills"
-MIGRATION = Path(agent_hub.__file__).parent / "db/migrations/20261228123116_audit_org_reads.sql"
+ENDLESS = {"from": "1970-01-01T00:00:00.000Z", "to": "2999-12-31T00:00:00.000Z"}
+"""A window far longer than the audit: only the days of the organization's rows are looked at."""
+MIGRATIONS = ("20261228123116_audit_org_reads", "20261228173254_audit_readable_ranges")
+"""The migrations that build the indexes of the list; the later one replaces what the earlier one built."""
 
 
 def _id(kind: str, number: str) -> str:
@@ -148,6 +152,9 @@ class Volume:
             size = owner.execute("SELECT pg_catalog.pg_relation_size(%s::regclass)", (f"hub.{name}",)).fetchone()
             assert size is not None
             print(f"index {name}: built in {took:.1f} s, {size[0] / 1024 / 1024:.0f} MiB")
+        began = time.perf_counter()
+        owner.execute("SELECT hub.audit_count_fold(2147483647)")
+        print(f"counts: folded in {time.perf_counter() - began:.0f} s")
 
 
 def _dropped(owner: psycopg.Connection[Any]) -> dict[str, str]:
@@ -162,10 +169,14 @@ def _dropped(owner: psycopg.Connection[Any]) -> dict[str, str]:
 
 
 def _statements() -> dict[str, str]:
-    """The `CREATE INDEX` statements of the migration by the name of their index."""
-    text = "\n".join(line for line in MIGRATION.read_text().splitlines() if not line.startswith("--"))
-    created = [part.strip() for part in text.split(";") if part.strip().startswith("CREATE INDEX")]
-    return {part.split()[3]: part for part in created}
+    """The `CREATE INDEX` statements of the migrations by the name of their index, of each the newest."""
+    built: dict[str, str] = {}
+    for migration in MIGRATIONS:
+        file = Path(agent_hub.__file__).parent / f"db/migrations/{migration}.sql"
+        text = "\n".join(line for line in file.read_text().splitlines() if not line.startswith("--"))
+        created = [part.strip() for part in text.split(";") if part.strip().startswith("CREATE INDEX")]
+        built.update({part.split()[3]: part for part in created})
+    return built
 
 
 @pytest.fixture
@@ -223,13 +234,24 @@ def cases(volume: Volume) -> dict[str, Case]:
         "two late hours": (admin, {**late, "limit": "200"}),
         "two late hours of an old action": (admin, {**late, **freeze, "limit": "50"}),
         "a task with its total": (admin, {"task": volume.task, "total": "true", "limit": "50"}),
+        "a task with its total, an absent action": (admin, {"task": volume.task, **absent, "total": "true"}),
+        "every year": (admin, {**ENDLESS, "limit": "200"}),
+        "every year of an old action": (admin, {**ENDLESS, **freeze, "limit": "50"}),
         "a member": (own, {"limit": "200"}),
         "a member, a rare action": (own, {**skills, "limit": "50"}),
         "a member, an old action": (own, {**freeze, "limit": "50"}),
         "a member, a workgroup the member cannot read": (own, {**hidden, "limit": "200"}),
         "a member, a task": (own, {"task": volume.task, "limit": "200"}),
         "a member, a task the member cannot read": (own, {"task": volume.hidden_task, "limit": "50"}),
+        "a member, a task with its total": (own, {"task": volume.task, "total": "true", "limit": "50"}),
+        "a member, that task with its total": (own, {"task": volume.hidden_task, "total": "true", "limit": "50"}),
         "a member, an old day": (own, {**old, "limit": "200"}),
+        "a member, an old day of a workgroup": (own, {**old, **shown, "limit": "200"}),
+        "a member, two late hours of an old action": (own, {**late, **freeze, "limit": "50"}),
+        "a member, two old months of an absent action": (own, {**wide, **absent, "limit": "50"}),
+        "a member, own actions of an old day": (own, {**old, **mine, "limit": "200"}),
+        "a member, every year": (own, {**ENDLESS, "limit": "200"}),
+        "a member without rows, an old day": (reader, {**old, "limit": "200"}),
         "a member without rows": (reader, {"limit": "200"}),
         "a member without rows, a group": (reader, {"action": "session", "limit": "200"}),
         "a member without rows, that task with its total": (reader, {"task": volume.hidden_task, "total": "true"}),
@@ -297,6 +319,9 @@ def test_every_request_and_statement_of_the_audit_list_stays_within_100_ms(
     path = f"/v1/orgs/{watch.mine.id}/audit"
     for name, (actor, query) in cases(volume).items():
         bench.ask(name, actor, path, query)
+    empty = f"/v1/orgs/{watch.other.id}/audit"  # hardly a row, while the whole audit is full of others'
+    for name, window in {"every row": {}, "every year": ENDLESS}.items():
+        bench.ask(f"another organization, {name}", watch.other.founder, empty, {**window, "limit": "50"})
     settings = {"kinds": SKILLS, "after": "0", "limit": "1000"}
     scope = f"/v1/scopes/{watch.mine.id}/events"
     bench.ask("org skills show, the events", watch.admin, scope, settings)
