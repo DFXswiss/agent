@@ -137,10 +137,11 @@ def test_a_served_subscription_the_user_gave_away_is_a_shared_one_named_by_the_a
     else:
         kept = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
     session = add_session(hub, new_task(tool, default_wg(hub, account)))
-    given, unstored, silent = uuid7(), uuid7(), uuid7()
-    known = _sealed_for(tool, acme, given, "given@example.com")
-    entries = [_served(record, account.id, 0.2, provider=provider) for record in (given, unstored, silent, kept)]
-    entries[0]["address"], entries[1]["address"] = known, {"sealed": None, "missing": "admins"}
+    given, unstored, broken, silent = gone = [uuid7() for _ in range(4)]
+    entries = [_served(record, account.id, 0.2, provider=provider) for record in (*gone, kept)]
+    entries[0]["address"] = _sealed_for(tool, acme, given, "given@example.com")
+    entries[1]["address"] = {"sealed": None, "missing": "owner"}  # a person held it at the use
+    entries[2]["address"] = _sealed_for(tool, acme, uuid7(), "given@example.com")  # sealed for another record
     sessions_of(hub).served[session] = _block("subscription", _now(entries[0]), *entries)
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
@@ -148,11 +149,12 @@ def test_a_served_subscription_the_user_gave_away_is_a_shared_one_named_by_the_a
     *away, mine = found["served"]
     assert [item["title"] for item in away] == [
         "given@example.com",
+        subaddresses.missing("owner", unstored)["title"],
         # the repair never names the user as the organization
-        subaddresses.missing("admins", unstored)["title"],
+        subaddresses.missing("unopened", broken)["title"],
         subaddresses.missing("gone", silent)["title"],
     ]
-    for item, record in zip((found["now"], *away), (given, given, unstored, silent), strict=True):
+    for item, record in zip((found["now"], *away), (given, *gone), strict=True):
         assert (item["own"], item["name"], item["label"]) == (False, None, f"shared-{record[-8:]}")
         assert (item["subscription_id"], item["provider"]) == (record, provider)
         assert "owner_id" not in item
@@ -160,6 +162,26 @@ def test_a_served_subscription_the_user_gave_away_is_a_shared_one_named_by_the_a
     assert found["now"]["title"] == "given@example.com"
     assert "sealed" not in found["served"][0]
     assert (mine["own"], mine["owner_id"], "label" in mine) == (True, account.id, False)
+
+
+@pytest.mark.parametrize("reason", ["admins", "admins_login"])
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_a_served_subscription_of_an_organization_without_an_address_names_the_step_of_its_admins(
+    tool: Tool, hub: HubFake, account: User, provider: str, reason: str
+) -> None:
+    """The hub names these reasons only for a record an organization held at the use: the command in the title names
+    that organization."""
+    acme, record = team(tool, "Acme"), uuid7()
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+    entry = {**_served(record, acme, 0.5, provider=provider), "address": {"sealed": None, "missing": reason}}
+    sessions_of(hub).served[session] = _block("subscription", _now(entry), entry)
+    code, shown = tool.run("session", "show", "--session", session)
+    assert code == 0, shown
+    for item in (shown["subscriptions"]["now"], *shown["subscriptions"]["served"]):
+        assert (item["own"], item["provider"], item["label"]) == (False, provider, f"shared-{record[-8:]}")
+        assert "owner_id" not in item
+        assert item["title"] == subaddresses.missing(reason, record, org=acme)["title"]
+        assert f"--org {acme}`" in item["title"]
 
 
 @pytest.mark.parametrize("provider", ["claude", "openai"])
