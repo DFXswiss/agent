@@ -14,11 +14,11 @@ never. The calls are counted at the function itself
 `test_run_placement_timing.py` measures it before and after its change) is no call of `occupancy.counts` and counts
 nothing. The scenes are marked `timing`, so every test run skips them (ADR-3753). Every run tests in
 `tests/platform/hub/images/test_images_placement.py` (its section "the occupancy") that one count runs `IMAGE_BUILDS`
-once with the switch on and never with it off, and that nothing else in the hub runs that statement. Figures of some of them stand in the entries V23, V48 and M54 of
-docs/platform/hub-call-inventory. The `conftest.py` of each scene's directory
-registers the fixture (its `__all__`), so a scene takes it as a parameter and imports only `Switched`. The twelve
-request paths that reach `occupancy.counts` and the scenes that take the fixture, each asserting every call within
-100 ms off and on:
+once with the switch on and never with it off, and that nothing else in the hub runs that statement. Figures of some of
+the scenes stand in the entries V23, V48 and M54 of docs/platform/hub-call-inventory. The `conftest.py` of each scene's
+directory registers the fixture (its `__all__`), so a scene takes it as a parameter and imports only `Switched`. The
+twelve request paths that reach `occupancy.counts` and the scenes that take the fixture, each asserting every call
+within 100 ms off and on:
 
 - `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: `tests/platform/hub/scheduler/test_placement_routes_timing.py`;
 - `POST /v1/device/work-start`: `test_work_start_timing.py`, `test_run_placement_timing.py` (the calls of placed runs),
