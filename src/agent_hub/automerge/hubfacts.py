@@ -2565,6 +2565,9 @@ class _Pass:
     missing: list[tuple[UUID, int]] = field(default_factory=list)
     """The pull requests whose build failed, kept facts nothing can be decided on (`_unread`) or met a failure that
     passes (`PASSING`): built once more (`agent_hub.pulls.told.again`), since no event would do it."""
+    uncomputed: set[tuple[UUID, int]] = field(default_factory=set)
+    """Those of `missing` whose merge state GitHub still computes (`MERGEABLE_UNREAD`): GitHub sends no event when it
+    has computed it, so they are built again at a steady pace (`told.again` with `steady`, `told.STEADY_S`)."""
     renewals: bool = True
     """Whether renewals take their turns (`_RENEW_TURN`): in the reader's builds not while the guard is slow; the job
     `pulls.ready` always renews."""
@@ -2663,11 +2666,14 @@ def _step(context: Any, job: _Job, *, repaired: bool) -> None:
 
 
 def _missed(state: _Pass, key: tuple[UUID, int]) -> bool:
-    """Whether the build left facts missing, which are then asked for once more (`agent_hub.pulls.told.again`)."""
+    """Whether the build left facts missing, which are then asked for once more (`agent_hub.pulls.told.again`), at a
+    steady pace while GitHub still computes the merge state (`_Pass.uncomputed`)."""
     if key not in state.missing:
         return False
     state.missing.remove(key)
-    again(key)
+    steady = key in state.uncomputed
+    state.uncomputed.discard(key)
+    again(key, steady=steady)
     return True
 
 
@@ -3160,6 +3166,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     _remember(context, read, job, None if faults else built, asks, finished=finished, used=used)
     if built is None or _unread(built) or not PASSING.isdisjoint(faults):
         state.missing.append((pull.repo_id, pull.number))
+        if built is not None and built.facts.get(MERGEABLE_UNREAD) is True:
+            state.uncomputed.add((pull.repo_id, pull.number))
     if waited:
         wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
     state.kept += 1
