@@ -140,10 +140,12 @@ class Release:
 
     id: UUID
     owner: UUID
+    kind: str
+    """The subscription kind of the record, named by whoever builds one: the rule releases the first program's alone
+    (`RELEASED_FROM`), and a further program's subscription is released to the organization that holds it
+    (`agent_hub.models.candidate_rows.read`)."""
     named: tuple[str, ...]
     pooled: tuple[str, ...]
-    kind: str = FIRST_PROGRAM
-    """The subscription kind of the record: the rule releases the first program's alone (`RELEASED_FROM`)."""
 
     def orgs(self) -> list[str]:
         """Every asked organization whose sessions may use it, sorted."""
@@ -203,7 +205,7 @@ def _releases(rows: Sequence[Any], granted: Sequence[str], platform: PlatformSta
         operator = bool(pool) and platform is not None and platform.has_role(str(owner), OPERATOR)
         pooled = tuple(granted) if operator else ()
         if named or pooled:
-            found.append(Release(record, owner, tuple(sorted(named)), pooled))
+            found.append(Release(record, owner, FIRST_PROGRAM, tuple(sorted(named)), pooled))
     return found
 
 
@@ -231,7 +233,7 @@ def _own_only(found: Sequence[Release], private: str) -> list[Release]:
         named = (private,) if private in release.named else ()
         pooled = (private,) if private in release.pooled else ()
         if named or pooled:
-            own.append(Release(release.id, release.owner, named, pooled))
+            own.append(Release(release.id, release.owner, release.kind, named, pooled))
     return own
 
 

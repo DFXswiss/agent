@@ -285,3 +285,24 @@ def test_a_text_over_the_limit_of_the_hub_proves_nothing(clone: Clone) -> None:
     clone.commit({"large.txt": large.replace("0000500\n", "base\n")})
     code, found = clone.judge(clone.merge())
     assert (code, found["reason"]) == (1, "too_large")
+    # a file that changed says more: it is named, whatever the large one would prove
+    code, found = clone.judge(clone.merge({"extra.py": "x\n"}))
+    assert (code, found["reason"], found["files"]) == (1, "own_change", ["extra.py"])
+
+
+def test_a_text_that_is_no_utf_8_proves_nothing(clone: Clone) -> None:
+    """The hub reads no such text either, though Git merges the two changes by itself."""
+    lines = CODE.replace("line 20\n", "line 20 \N{LATIN SMALL LETTER E WITH ACUTE}\n")
+
+    def commit(text: str) -> str:
+        (clone.root / "old.txt").write_bytes(text.encode("latin-1"))
+        return clone.commit({})
+
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = commit(lines)
+    clone.reviewed = commit(lines.replace("line 5\n", "line 5 own\n"))
+    clone.git("switch", "-q", "--detach", fork)
+    clone.git("switch", "-qC", "develop")
+    commit(lines.replace("line 35\n", "line 35 base\n"))
+    code, found = clone.judge(clone.merge())
+    assert (code, found["reason"]) == (1, "unreadable")
