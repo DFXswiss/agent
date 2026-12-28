@@ -520,9 +520,10 @@ def test_a_refusal_of_the_organizations_record_by_another_device_does_not_count(
         assert _order(keys, child)[:3] == ("subscription", "shared", record)
 
 
-def _pinned_main(keys: Keys) -> tuple[str, str]:
+def _pinned_main(keys: Keys, *, crossing: bool = False) -> tuple[str, str]:
     """A main session of a task pinned to the second program's subscription (the workgroup's default) on the
-    organization's record, its owner without an own record of the family: the session and the record."""
+    organization's record: the session and the record. Its owner has no own record of the family, or `crossing` lets
+    the session leave the own one (`_crossing`)."""
     from agent_hub.device.features import MODEL_ACCESS_ORDER  # noqa: PLC0415
 
     desk = _desk(keys)
@@ -535,6 +536,8 @@ def _pinned_main(keys: Keys) -> tuple[str, str]:
     assert _put(keys, CODEX_LOGIN).status_code == 200
     record = _org_record(keys)
     _holds_key(keys)
+    if crossing:
+        _crossing(keys, record)
     _task, session = desk.started()
     assert _order(keys, session)[:3] == ("subscription", "shared", record)
     return session, record

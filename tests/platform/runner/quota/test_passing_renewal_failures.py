@@ -393,17 +393,22 @@ def test_a_new_login_that_does_not_open_is_not_judged_by_the_one_before(store_ds
     and cross from an own login to the organization's subscriptions without a consent."""
 
     async def body(scene: Scene, provider: Provider) -> None:
+        async def store(login: dict[str, object], version: int, epoch: int) -> None:
+            stored, primary = scene.record_kind, scene.primary
+            scene.hub.add(
+                login, owner=owner, kind=stored, primary=primary, version=version, epoch=epoch, record_id=scene.id
+            )
+            if kind == PRIMARY:  # the pollers of the other records read them again themselves
+                await scene.notice()
+
         provider.refused = set()
-        primary = kind == PROGRAM_KIND and owner == ALICE
         ends = {**login_of(kind, "0"), "expires_at": time_text(NOW + 3600)}
         del ends["refresh_token"]
-        scene.hub.add(ends, owner=owner, kind=kind, primary=primary, version=2, record_id=scene.id)
+        await store(ends, 2, 1)
         await scene.tick(NOW)
         assert await scene.causes() == ["token_expiring"]
         before = await scene.items()
-        scene.hub.add(
-            login_of(kind, "new"), owner=owner, kind=kind, primary=primary, version=3, epoch=2, record_id=scene.id
-        )
+        await store(login_of(kind, "new"), 3, 2)
         for at in range(int(NOW + POLL_S), int(NOW + 7200), 300):
             await scene.tick(float(at))
         assert await scene.items() == before

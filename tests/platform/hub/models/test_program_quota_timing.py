@@ -189,7 +189,7 @@ def _org_holds_the_record(keys: Keys) -> None:
     from tests.platform.hub.models.test_org_program_records import _further  # noqa: PLC0415
     from tests.platform.hub.models.test_review_child_org import _pinned_main  # noqa: PLC0415
 
-    _pinned_main(keys)
+    _pinned_main(keys, crossing=True)  # the writer has a login of the family as well
     _further(keys)  # a second one, whose readings name it by its ID
     keys.online(keys.device)
 
