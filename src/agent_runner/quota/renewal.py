@@ -317,11 +317,11 @@ async def _current(context: Any, record_id: str, owner: str, *, primary: bool) -
 
 
 async def _write(context: Any, item: Subscription, body: Mapping[str, object]) -> int | None:
-    """Write `body` as the version after `item`; None after a `version_conflict`."""
+    """Write `body` as the version after `item` over exactly that record; None after a `version_conflict`."""
     if not item.primary:
-        return await subscriptions._put(context, item.owner, item.id, item.version, body, request_id=None)
+        return await subscriptions._put(context, item.owner, item.id, item.state, body, request_id=None)
     sealed = await subscriptions.seal(context, item.owner, item.id, item.version, body)
-    return await cache.put_renewal(context, item.owner, subscriptions.KIND, sealed, item.version)
+    return await cache.put_renewal(context, item.owner, subscriptions.KIND, sealed, item.version, sig=item.state[1])
 
 
 async def _body(context: Any, found: Subscription) -> dict[str, Any]:

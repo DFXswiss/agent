@@ -182,6 +182,16 @@ ROTATION_RECORDS = len(records.KINDS)
 (`records.rotate`; `maxItems` of `contracts/api/me-credentials-rotate.request.json` is the same number)."""
 
 
+Signature = Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")]
+"""The signature of the stored record the caller opened (`expected_sig`): another one of the same version is a conflict
+too, so a record deleted and created again under its ID is never overwritten."""
+
+
+def sig_bytes(value: str | None) -> bytes | None:
+    """`expected_sig` as `records` compares it."""
+    return None if value is None else b64u_decode(value)
+
+
 class RecordBody(BaseModel):
     """A record and the version it replaces (the record form is checked by `records`)."""
 
@@ -207,6 +217,7 @@ class PutBody(RecordBody):
     other kind."""
     addresses: Addresses | None = None
     same_login: Literal[True] | None = None
+    expected_sig: Signature | None = None
 
 
 class DevicePutBody(RecordBody):
@@ -220,6 +231,7 @@ class DevicePutBody(RecordBody):
     address: OwnerAddressBody | None = None
     """The account's address of a subscription, always with a login (ADR-1892 section 6e)."""
     addresses: Addresses | None = None
+    expected_sig: Signature | None = None
 
 
 RENEWABLE = frozenset({"claude_subscription", "openai_subscription"})
@@ -379,6 +391,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
             given=given(body.address, body.addresses, needed=not words_only),
+            expected_sig=sig_bytes(body.expected_sig),
         )
         if subscription and change.stored and not (words_only and body.account_ref is None):
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
@@ -610,6 +623,7 @@ async def put_device_credential(
             bot_id=body.bot_id,
             owner_kind=owner_kind,
             given=given(body.address, body.addresses, needed=body.request_id is not None),
+            expected_sig=sig_bytes(body.expected_sig),
         )
         # a login's request writes one record, the one its first stored write named (`bind_record`): a repeat that
         # names another one - the former owner's slot read empty after the record moved - is refused, and the

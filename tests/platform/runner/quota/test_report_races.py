@@ -111,7 +111,8 @@ async def cancelled(scene: Scene, provider: Provider, elapsed: list[float]) -> f
     provider.broken = DENIED
     poller.login, poller.clock = endless, lambda: elapsed[0]
     for at in (NOW, NOW + 30):
-        if not poller.logins:  # the second program's round starts it with the refusal, the first program's a round later
+        # the second program's round starts it with the refusal, the first program's a round later
+        if not poller.logins:
             started = at
             await scene.tick(at)
     await asyncio.sleep(0)
