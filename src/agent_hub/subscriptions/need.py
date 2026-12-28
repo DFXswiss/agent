@@ -11,17 +11,30 @@ device that renews them, in an item of its own beside their readings:
   exists, `cause`, `blocker` and `fetched_at` follow the report. A report older than the row changes nothing;
 - a report without a need that is not older than the row removes it: the subscription is measurable again (a new
   login, a renewal, a refresh token that worked).
+- a reading its provider refused without a need of the device writes the hub's own cause `unreadable` with the blocker
+  `manual` (`refused`): such a subscription is never without a need, its owner is told like for every other blocker, and
+  `since` is the first refusal however often it is read again. A more specific need stands, a reading that worked ends
+  it (`read`). A device that renews a second-program record reports `unavailable` without a need when its renewal
+  worked; that says nothing about the reading and leaves this cause alone.
 - a need with a blocker means only a person can go on (a check for humans, a login with the owner's own way, a
   mailbox): when the blocker is new for the row, the owner gets the account-level notification `subscription.attention`
   (`ref` = `<blocker>:<record ID>:<cause>`), unless the same notification is still unread. The row stays until the
   subscription can be measured again; it never expires.
+- `login_incomplete` (ADR-1892 section 6e) names the version of the record the device opened; about another version than
+  the stored one, or without the ID of its record, it changes nothing: a report without an ID may be about a record its
+  owner replaced since.
+- a record from before without an address that needs a person leaves every list, whatever its need was before. Its owner
+  is told so once (`unlisted`, the job `subscriptions.addresses`), also when an older notification named the same
+  blocker.
 
-`of_owner(connection, owner)` gives every row of an owner for `GET /v1/me/subscriptions` (`need` of each row);
+`of_owner(connection, owner)` gives every row of an owner for `GET /v1/me/subscriptions` (`need` of each row), and
+`of_records(connection, records)` those of the records named, also of other owners (`shared` of the same answer);
 `agent_hub.subscriptions.store.family_records` reads the row of an own login of the second program with its record.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -31,20 +44,45 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
+from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, UNSHOWN
+from agent_hub.subscriptions.reported import KEPT_BY_OWNER, kind_of
 
 Connection = psycopg.Connection[Any]
 KIND = "subscription.attention"
 PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription' AND is_primary"
 UPSERT = (
-    "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
-    " SELECT c.id, c.owner_id, %(cause)s, %(blocker)s, %(fetched)s, %(fetched)s, %(device)s FROM hub.credential c"
+    "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id,"
+    " record_version)"
+    " SELECT c.id, c.owner_id, %(cause)s, %(blocker)s, %(fetched)s, %(fetched)s, %(device)s,"
+    " %(version)s::integer FROM hub.credential c"
     " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind IN ('claude_subscription', 'openai_subscription')"
+    " AND (%(version)s::integer IS NULL OR c.version = %(version)s)"
     " ON CONFLICT (credential_id) DO UPDATE SET cause = EXCLUDED.cause, blocker = EXCLUDED.blocker,"
-    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id"
+    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id,"
+    " record_version = EXCLUDED.record_version"
     " WHERE hub.subscription_need.fetched_at <= EXCLUDED.fetched_at"
     " RETURNING credential_id"
 )
+UNREADABLE, MANUAL = "unreadable", "manual"
 CLEAR = "DELETE FROM hub.subscription_need WHERE credential_id = %s AND owner_id = %s AND fetched_at <= %s"
+CLEAR_REPORTED = f"{CLEAR} AND cause <> '{UNREADABLE}'"
+"""Ends the need a device reported, never the hub's own one: the report has no reading that worked."""
+CLEAR_UNREADABLE = f"{CLEAR} AND cause = '{UNREADABLE}'"
+REFUSED = (
+    "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+    f" SELECT c.id, c.owner_id, '{UNREADABLE}', '{MANUAL}', %(fetched)s, %(fetched)s, %(device)s"
+    " FROM hub.credential c WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s"
+    " AND NOT EXISTS (SELECT 1 FROM hub.subscription_quota q"
+    " WHERE q.credential_id = c.id AND NOT q.unreadable AND q.fetched_at > %(fetched)s)"
+    f" AND NOT ({KEPT_BY_OWNER} AND EXISTS (SELECT 1 FROM hub.quota_snapshot s"
+    " WHERE s.owner_id = c.owner_id AND s.fetched_at > %(fetched)s))"
+    " ON CONFLICT (credential_id) DO UPDATE SET cause = EXCLUDED.cause, blocker = EXCLUDED.blocker,"
+    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id, record_version = NULL"
+    " WHERE hub.subscription_need.fetched_at <= EXCLUDED.fetched_at"
+    f" AND (hub.subscription_need.cause = '{UNREADABLE}' OR %(replace)s)"
+    " RETURNING credential_id"
+)
+"""The hub's own need of a refused reading (module docstring); none for a refusal older than a reading that worked."""
 
 
 def record_of(connection: Connection, owner: UUID, subscription: UUID | None) -> UUID | None:
@@ -60,32 +98,95 @@ def store(
     *,
     owner: UUID,
     subscription: UUID | None,
-    need: tuple[str, str | None] | None,
+    need: tuple[str, str | None, int | None] | None,
     fetched_at: datetime,
     device: UUID,
     now: datetime,
+    readable: bool = True,
 ) -> list[Notification]:
     """Keep or clear the need of one record (module docstring); the notification rows written (sent after the
-    commit)."""
+    commit). `readable`: the report carries a reading that worked."""
     record = record_of(connection, owner, subscription)
     if record is None:
         return []
     if need is None:
-        connection.execute(CLEAR, (record, owner, fetched_at))
+        connection.execute(CLEAR if readable else CLEAR_REPORTED, (record, owner, fetched_at))
         return []
-    cause, blocker = need
+    cause, blocker, version = need
+    if cause == INCOMPLETE and subscription is None:
+        return []
     before = connection.execute(
         "SELECT blocker FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE", (record,)
     ).fetchone()
     values = {"id": record, "owner": owner, "cause": cause, "blocker": blocker, "fetched": fetched_at}
-    if connection.execute(UPSERT, {**values, "device": device}).fetchone() is None:
-        return []  # an older report, or a record that is not the owner's subscription
-    if blocker is None or (before is not None and before[0] == blocker):
+    if connection.execute(UPSERT, {**values, "device": device, "version": version}).fetchone() is None:
+        return []  # an older report, one about another version, or a record that is not the owner's subscription
+    # an unfinished login is removed (`agent_hub.subscriptions.unfinished`), so nobody has to act on it
+    if blocker is None or cause == INCOMPLETE or (before is not None and before[0] == blocker):
         return []
-    ref = f"{blocker}:{record}:{cause}"
-    # an organization's subscription (ADR-1892): every active admin of it is told, alike
-    admins = [UUID(str(row[0])) for row in connection.execute(_ORG_ADMINS, (owner,))]
-    return [row for person in admins or [owner] for row in notify(connection, person, ref, now)]
+    return _tell(connection, owner, f"{blocker}:{record}:{cause}", now)
+
+
+def refused(
+    connection: Connection,
+    *,
+    owner: UUID,
+    subscription: UUID | None,
+    fetched_at: datetime,
+    device: UUID,
+    now: datetime,
+    family: str | None = None,
+) -> list[Notification]:
+    """Keep the hub's need of a reading the provider refused, which its device reported without one (module docstring);
+    the notification rows written. `family`: what the item of the reading names (`reported.kind_of`). With one, the
+    device that renews the record reports its needs apart, so a stored one stands; without one the report says that the
+    need before it has ended."""
+    record = record_of(connection, owner, subscription) if family is None else subscription
+    if record is None:
+        return []
+    before = connection.execute(
+        "SELECT blocker FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE", (record,)
+    ).fetchone()
+    values = {"id": record, "owner": owner, "kind": kind_of(family), "fetched": fetched_at, "device": device}
+    if connection.execute(REFUSED, {**values, "replace": family is None}).fetchone() is None:
+        return []
+    if before is not None and before[0] == MANUAL:
+        return []
+    return _tell(connection, owner, f"{MANUAL}:{record}:{UNREADABLE}", now)
+
+
+UNLISTED = (
+    "SELECT c.id, c.owner_id FROM hub.credential c JOIN hub.subscription_need n ON n.credential_id = c.id"
+    f" WHERE c.address_legacy AND n.blocker IS NOT NULL AND n.cause <> '{INCOMPLETE}' ORDER BY c.id LIMIT %s"
+)
+"""The records from before in no list until their owner acts, by the partial index `credential_address_legacy`."""
+TOLD = "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND ref = %s"
+
+
+def unlisted(connection: Connection, now: datetime, most: int) -> list[Notification]:
+    """Tell everybody who can act on a record of `UNLISTED`, once per person and record (module docstring)."""
+    written = []
+    for record, owner in connection.execute(UNLISTED, (most,)).fetchall():
+        ref = f"{MANUAL}:{record}:{ADDRESS_UNKNOWN}"
+        for person in _recipients(connection, UUID(str(owner))):
+            if connection.execute(TOLD, (person, KIND, ref)).fetchone() is None:
+                written += rules.write_account(connection, person, KIND, now, ref=ref)
+    return written
+
+
+def read(connection: Connection, *, owner: UUID, record: UUID, fetched_at: datetime) -> None:
+    """A reading of a second-program record that worked ends the hub's own need of it."""
+    connection.execute(CLEAR_UNREADABLE, (record, owner, fetched_at))
+
+
+def _tell(connection: Connection, owner: UUID, ref: str, now: datetime) -> list[Notification]:
+    """The notifications of a new blocker to everybody who can act on it."""
+    return [row for person in _recipients(connection, owner) for row in notify(connection, person, ref, now)]
+
+
+def _recipients(connection: Connection, owner: UUID) -> list[UUID]:
+    """The owner; for an organization's subscription (ADR-1892) every active admin of it, alike."""
+    return [UUID(str(row[0])) for row in connection.execute(_ORG_ADMINS, (owner,))] or [owner]
 
 
 _ORG_ADMINS = (
@@ -112,8 +213,23 @@ def body(cause: str, blocker: str | None, since: datetime) -> dict[str, Any]:
 
 
 def of_owner(connection: Connection, owner: UUID) -> dict[UUID, dict[str, Any]]:
-    """Record ID -> `subscription_need` of every row of the owner."""
+    """Record ID -> `subscription_need` of every row of the owner but those of a record in no list (`UNSHOWN`): after
+    its new login such a row stays until the next reading and says nothing of that login."""
     rows = connection.execute(
-        "SELECT credential_id, cause, blocker, since FROM hub.subscription_need WHERE owner_id = %s", (owner,)
+        "SELECT credential_id, cause, blocker, since FROM hub.subscription_need"
+        " WHERE owner_id = %s AND cause <> ALL(%s::text[])",
+        (owner, list(UNSHOWN)),
+    ).fetchall()
+    return {UUID(str(row[0])): body(row[1], row[2], row[3]) for row in rows}
+
+
+def of_records(connection: Connection, records: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
+    """`of_owner` for the records named, whoever owns them; one statement for all, none without a record."""
+    if not records:
+        return {}
+    rows = connection.execute(
+        "SELECT credential_id, cause, blocker, since FROM hub.subscription_need"
+        " WHERE credential_id = ANY(%s::uuid[]) AND cause <> ALL(%s::text[])",
+        (list(records), list(UNSHOWN)),
     ).fetchall()
     return {UUID(str(row[0])): body(row[1], row[2], row[3]) for row in rows}

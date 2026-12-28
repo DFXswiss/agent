@@ -173,11 +173,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: credential-claude-login
   - Screen: settings/credentials
-  - Command: `claude connect`, `claude setup-token`
+  - Command: `claude connect`, `claude setup-token --email`
   - State: done
 - Action: credential-claude-relay
   - Screen: settings/credentials
-  - Command: `claude login --device --mode --request --code --wait`
+  - Command: `claude login --device --mode --email --request --code --wait`
   - State: done
 - Action: credential-program-login
   - Screen: settings/credentials
@@ -296,7 +296,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `subscriptions transfer --org --id --back --program --domain --job --dry-run`
   - State: done
 - Action: subscriptions-addresses
-  - Screen: screens/subscriptions (no button: a visit of the page stores the e-mail address of each own subscription, and of each subscription of an organization for its admin, sealed for the members who see a row of it, where it is missing, cleared by a login, sealed under an older epoch or no longer the record's; ADR-1892 §6c)
+  - Screen: screens/subscriptions (no button and no visit of the page is needed: every write that creates or moves a record stores its e-mail address, and the measuring device stores one from before; ADR-1892 §6e)
   - Command: `subscriptions addresses --org` (without the option the own subscriptions)
   - State: done
 - Action: subscriptions-hours
@@ -1374,7 +1374,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task list --wg --status --urgency --assignee --topic --github-org --repo`
   - State: done
 - Action: task-history
-  - Screen: screens/task (tab "History": the ten newest entries, `/history`: every one; who changed which field when, old → new, from the task's audit rows and its signed `task.meta`/`task.fields` events, joined on the client; "locked" for a value the reader cannot open; ADR-455 §1)
+  - Screen: screens/task (tab "History": the ten newest entries; `/o/:org/t/:task/history`: every one, with a search over who and what, newest or oldest first; who changed which field when, old → new, from the task's audit rows and its signed `task.meta`/`task.fields` events, joined on the client; "locked" for a value the reader cannot open; ADR-455 §1)
   - Command: `task history --task`
   - State: done
 - Action: topic-fields

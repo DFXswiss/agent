@@ -64,7 +64,9 @@ The user decided (2026-12-03):
    operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
    there - the rule the runner applies to the sealed use (ADR-090 §3).
-   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): a record an organization of the caller owns is listed when its use mirror names that organization; the owner is then no member but the organization itself.)
+   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): a record an organization of the caller owns is listed when its use mirror names that organization; the owner is then no member but the organization itself.
+   This holds for a `claude_subscription` and an `openai_subscription` alike: the rule is one for the records of both providers (ADR-1882, amendment of 2026-12-27, `shared.released_in`), and one without a mirror is not listed.
+   The mirror of an `openai_subscription` is written by the database when the record becomes the organization's (triggers `credential_org_use_insert` and `credential_org_use_move`), that of a `claude_subscription` from the use a client or the login seals into it.)
    The hub knows only the mirror.
    (Amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md), 2026-12-08: this rule is
@@ -147,20 +149,27 @@ The user decided (2026-12-03):
    count them in `workspace`, as the page (each under its label, `shared` true).
    (Amended by ADR-754: `shared` of
    `subscriptions list` is a list of groups `{org_id, org, subscriptions}`, the operator's pool last, and an
-   organization share carries `owner_id`; amended by ADR-1892 §6c: every entry carries `title`, its e-mail address or
-   the reason there is none, and none the owner's member name.)
+   organization share carries `owner_id`; amended by ADR-1892 §6c: every entry carries `title`, its e-mail address,
+   and none the owner's member name.)
 6. **Named the same everywhere.**
    A further record of another owner can serve the user's sessions only as one of
    `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
    the page's sub-page "Who used how much", the web's list of the subscriptions that served a session (tab
    "Consumption", session detail) - it is named by its ID (the tool's label without `owner_id`; on the web "Shared
    subscription" with its ID), never by its owner, also when the list does not hold it (no longer shared; amended by
-   ADR-788 §2 l: the list is no longer cut; amended by ADR-1892 §6c: its title is its e-mail address, the ID stands
-   behind the copy control and in the tool's label).
+   ADR-788 §2 l: the list is no longer cut; amended by ADR-1892 §6c, below).
    The clients decide this from the record's `primary` flag alone, without
    reading the list.
    Another person's own (primary) subscription there (a task of theirs the user wrote in) stays named by its owner, as ADR-103 §3
-   decided.
+   decided (amended by ADR-1892 §6c, below).
+
+   Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6c: four things are told apart.
+   - The ID says which record an entry means: behind the copy control of the web, in the tool's `subscription_id` and label.
+     An entry of another person's own (primary) record keeps its `owner_id`; one of a further record has none in the tool.
+   - The title is the e-mail address of the subscription or the sentence that says why there is none, never its owner, also for another person's own record.
+   - The address an entry carries: the hub returns each entry of a session (`session show`, `task usage`, the tab "Consumption", session detail) with `address`, sealed for the session's organization or with the reason there is none, and the title of another owner's record comes from it.
+   - The lookup in the list: an entry of the use per person (`subscriptions usage`, "Who used how much") carries no address, so its title comes from its row of `GET /v1/me/subscriptions`.
+     When the list no longer holds the record, the title says that it was removed or is no longer shared.
 
 ## Consequences
 
@@ -180,7 +189,8 @@ The user decided (2026-12-03):
 - The answer of `GET /v1/me/subscriptions/usage` (ADR-103) keeps its `owner_id` of a subscription the caller used: its
   contract requires it and older clients read it.
   That is no new information (ADR-103 §3 gave it before this decision);
-  the page and the tool show every further subscription of another owner by its ID (§6).
+  the page and the tool show every further subscription of another owner by its ID (§6, which also says what its title
+  is).
 
 ## Alternatives considered
 

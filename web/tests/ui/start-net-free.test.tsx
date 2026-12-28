@@ -202,7 +202,7 @@ const measuredRow = (fable: boolean) =>
   });
 
 /** The rows of the two subscriptions that ask their owner (`ASKING`): verified, without a reading, so without a figure
- *  and left out of the headline as `unmeasured`, but counted in "DFX Workspace". */
+ *  and left out of the headline as `failed`, but counted in "DFX Workspace". */
 const ASKING_ROWS = ASKING_KEYS.map((key) => account(key));
 
 /** The figures of the user's subscriptions in a variant, in the hub's order of the rows: the measured one, then the two
@@ -218,7 +218,7 @@ const measured = (target: string, fable: boolean) =>
   });
 
 /** The figures of the hub in a variant: `measured`, or without a headline the subscription without a reading yet beside
- *  the two that ask, as the hub gives them - no figure, every part left out as `unmeasured`, so "DFX Workspace" has no
+ *  the two that ask, as the hub gives them - no figure, every part left out as `failed`, so "DFX Workspace" has no
  *  headline (`assertHubAnswer` refuses a headline of null beside a part with a figure), and its course and the chart's
  *  preview the same steps without a value. */
 const figures = (target: string, withHeadline: boolean, fable: boolean) => {

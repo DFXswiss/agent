@@ -36,6 +36,18 @@
     "org_id": {
       "$ref": "../common.json#/$defs/uuid",
       "description": "a new record of this organization (ADR-1892): the caller is an active admin of it, sealed under the organization's credential key; only while the switch org_subscriptions is on"
+    },
+    "address": {
+      "$ref": "objects.json#/$defs/owner_subscription_address",
+      "description": "ADR-1892 section 6e: the account's address sealed under the owner's credential key of the record's epoch; always with a new record (without it 400 request_invalid, pointer /address, detail.reason address_required); with a stored one it names the account anew and ends the addresses of the organizations addresses leaves out"
+    },
+    "addresses": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "objects.json#/$defs/sealed_subscription_address"
+      },
+      "description": "ADR-1892 section 6e: the same address sealed for organizations, stored with the record; the owning organization with address, and every organization use newly names whose member the caller is (else 400 request_invalid, pointer /addresses, detail.reason address_required); each organization once; one that is no target of the writer is left out"
     }
   },
   "required": [

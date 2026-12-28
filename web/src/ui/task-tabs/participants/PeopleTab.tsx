@@ -40,7 +40,6 @@ export function useTaskPeople(org: string, task: string, limit: number) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const { me, name } = usePeople(org);
-  const [total, setTotal] = useState<number | null>(null);
   const [round, setRound] = useState(0);
   const again = useCallback(() => setRound((value) => value + 1), []);
   const live = useStore((state) => {
@@ -50,8 +49,7 @@ export function useTaskPeople(org: string, task: string, limit: number) {
   const read = useCallback(
     async (before: string | null): Promise<ListPage<TaskPerson>> => {
       const page = await loadTaskPeople(app.tasks, task, limit, before);
-      setTotal(page.total);
-      return { rows: [...page.people], nextBefore: page.next, truncated: false };
+      return { rows: [...page.people], nextBefore: page.next, truncated: false, total: page.total };
     },
     [app, task, limit],
   );
@@ -60,7 +58,7 @@ export function useTaskPeople(org: string, task: string, limit: number) {
     person,
     name: person.user === me ? t('task.chat.author.you') : name(person.user),
   });
-  return { list, total, item, again };
+  return { list, item, again };
 }
 
 export function PeopleHead() {
@@ -102,7 +100,7 @@ export function NoPeople(props: { readonly list: PagedList<TaskPerson>; readonly
 
 export function PeopleTab({ orgId, taskId }: TaskTabProps) {
   const { t } = useI18n();
-  const { list, total, item, again } = useTaskPeople(orgId, taskId, OVERVIEW_LIMIT);
+  const { list, item, again } = useTaskPeople(orgId, taskId, OVERVIEW_LIMIT);
   const rows = list.rows ?? [];
   return (
     <Card title={t('task.tab.people')} titleId={`${orgId}-people`} testId="task.people.card">
@@ -115,7 +113,7 @@ export function PeopleTab({ orgId, taskId }: TaskTabProps) {
               <FailedRead textKey="task.people.failed" code={list.code} retry={again} testId="task.people.failed" />
             )}
             <Overview
-              total={total}
+              total={list.total}
               bound={COUNTED_MAX}
               more={list.more}
               limit={OVERVIEW_LIMIT}

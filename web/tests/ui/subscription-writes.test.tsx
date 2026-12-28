@@ -275,6 +275,7 @@ describe('after the browser is unlocked with other keys', () => {
       email: 'seat@example.com',
       use: null,
       reading: null,
+      failure: null,
       mailbox: null,
       ...(!seat.own && { owned: { org: w.t.org, sameAs: null } }),
     };

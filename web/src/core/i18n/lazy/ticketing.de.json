@@ -187,6 +187,7 @@
   "links.failed": "Die Verknüpfung konnte nicht hinzugefügt werden: {reason}",
   "links.remove-failed": "Die Verknüpfung konnte nicht entfernt werden: {reason}",
   "links.page.title": "Verknüpfungen von {task}",
+  "links.page.titles-failed": "Einige verknüpfte Aufgaben konnten nicht gelesen werden, daher kennen die Suche und die Sortierung nach Name ihre Titel nicht: {reason}",
   "links.page.search": "Verknüpfungen durchsuchen",
   "link.relates": "hängt zusammen mit",
   "link.blocks": "blockiert",

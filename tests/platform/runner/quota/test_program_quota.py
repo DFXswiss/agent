@@ -25,7 +25,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.program_login import KIND
 from agent_runner.quota import program_quota
 from agent_runner.quota.parsers import UsageInvalid, program_windows
-from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.outbox import open_item
 
@@ -112,6 +112,7 @@ def poller(env: Env, endpoint: Endpoint) -> program_quota.ProgramQuotaPoller:
         context=env.context,
         client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler)),
         central=central,
+        clock=lambda: 0.0,
     )
 
 
@@ -191,7 +192,7 @@ def test_a_device_that_is_no_central_executor_never_opens_the_login_towards_an_o
             context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
         )
         assert found.central is program_quota.here  # the default
-        for at in (NOW, NOW + POLL_S, NOW + UNAVAILABLE_S):
+        for at in (NOW, NOW + POLL_S, NOW + 96 * POLL_S):
             await found.tick(desired(ALICE), at)
         assert endpoint.seen == []
         assert touched == []
@@ -274,7 +275,7 @@ def test_the_daemon_tick_reads_nothing_on_a_device_that_is_no_central_executor(
         assert daemon is program_quota.poller(env.context)
         assert daemon.central is program_quota.here
         daemon.client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
-        for at in (NOW, NOW + POLL_S, NOW + UNAVAILABLE_S):
+        for at in (NOW, NOW + POLL_S, NOW + 96 * POLL_S):
             await program_quota.poller(env.context).tick(desired(ALICE), at)
         assert endpoint.seen == []
         assert touched == []
@@ -337,7 +338,7 @@ def test_the_schedule_and_the_wait_after_a_429(store_dsn: str) -> None:
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_a_refused_login_is_reported_unavailable_until_a_new_login(store_dsn: str, status: int) -> None:
+def test_a_refused_login_is_reported_unavailable_with_every_reading(store_dsn: str, status: int) -> None:
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, login())
         found = poller(env, endpoint)
@@ -345,15 +346,18 @@ def test_a_refused_login_is_reported_unavailable_until_a_new_login(store_dsn: st
         await found.tick(desired(ALICE), NOW)
         [item] = await quota_items(env)
         assert item == {"owner_id": ALICE, "family": "openai", "unavailable": True, "fetched_at": time_text(NOW)}
-        await found.tick(desired(ALICE), NOW + POLL_S)  # the same record version: not read again for a day
+        await found.tick(desired(ALICE), NOW + POLL_S - 1)
         assert len(endpoint.seen) == 1
+        endpoint.answers.append(httpx.Response(status, json={"error": {"message": "no"}}))
+        await found.tick(desired(ALICE), NOW + POLL_S)  # the same record version: read again in its round
+        assert await quota_items(env) == [item, {**item, "fetched_at": time_text(NOW + POLL_S)}]
         # a new login (record version 2, which the device's cache takes as it takes every new version) is read at once
         add(env, login(token="access-SECRETMARK-quota-2"), version=2)
         assert await cache.fetch(env.context, ALICE, KIND) is not None
         endpoint.answers.append(httpx.Response(200, json=USAGE))
         await found.tick(desired(ALICE), NOW + POLL_S + 1)
-        assert len(endpoint.seen) == 2
-        assert endpoint.seen[1].headers["authorization"] == "Bearer access-SECRETMARK-quota-2"
+        assert len(endpoint.seen) == 3
+        assert endpoint.seen[2].headers["authorization"] == "Bearer access-SECRETMARK-quota-2"
         assert "access-SECRETMARK-quota-2" not in env.log()
         await assert_no_secret(env)
 
@@ -371,7 +375,7 @@ def test_a_refused_login_is_reported_unavailable_until_a_new_login(store_dsn: st
 )
 def test_a_403_that_is_no_answer_of_the_endpoint_is_a_failed_read(store_dsn: str, answer: httpx.Response) -> None:
     """A `403` whose body is not the endpoint's JSON error (an edge's challenge page in front of the endpoint) says
-    nothing about the login: no `unavailable` item, no hold of a day - the next read comes after the interval."""
+    nothing about the login: no `unavailable` item - the next read comes after the interval."""
 
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, login())
@@ -476,17 +480,18 @@ def test_the_version_is_shown_as_the_clients_os_info_shows_it(text: str, expecte
     assert program_quota.os_version(text) == expected
 
 
-def test_a_refusal_holds_a_day_for_the_same_version(store_dsn: str) -> None:
+def test_a_passing_refusal_ends_with_the_next_reading(store_dsn: str) -> None:
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, login())
         found = poller(env, endpoint)
         endpoint.answers.append(httpx.Response(401))
         await found.tick(desired(ALICE), NOW)
-        await found.tick(desired(ALICE), NOW + UNAVAILABLE_S - 1)
+        await found.tick(desired(ALICE), NOW + POLL_S - 1)
         assert len(endpoint.seen) == 1
         endpoint.answers.append(httpx.Response(200, json=USAGE))
-        await found.tick(desired(ALICE), NOW + UNAVAILABLE_S)
+        await found.tick(desired(ALICE), NOW + POLL_S)
         assert len(endpoint.seen) == 2
+        assert ["windows" in item for item in await quota_items(env)] == [False, True]
 
     run(store_dsn, body)
 
@@ -536,6 +541,7 @@ def test_a_transport_error_is_logged_by_type_only(store_dsn: str) -> None:
             context=env.context,
             client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(broken)),
             central=central,
+            clock=lambda: 0.0,
         )
         await found.tick(desired(ALICE), NOW)
         assert f"runner.quota program_poll_failed owner={ALICE} error=ConnectError" in env.log()

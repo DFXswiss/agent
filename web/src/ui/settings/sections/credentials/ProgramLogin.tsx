@@ -9,11 +9,11 @@
 import { useEffect, useState } from 'react';
 import { programLoginProgress, startProgramLogin } from '../../../../core/credentials/login';
 import { programLoginDevices } from '../../../../core/credentials/subscriptions';
-import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
+import type { PreparedRequest } from '../../../../core/requests/client';
 import { Info, InfoRow } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { useReason } from '../github/reason';
+import { failureCode, useRefusal } from '../../../subscriptions/refusal';
 import { BUTTON, DevicePicker, PRIMARY } from './DevicePicker';
 import { loginLabel, type LoginState } from './loginState';
 import { useRequestView } from './useRequestView';
@@ -39,7 +39,7 @@ export function ProgramLoginRequest({
   readonly onRetry: () => void;
 }) {
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const watched = useRequestView(prepared);
   const progress = watched.view === null ? { step: 'waiting' as const } : programLoginProgress(watched.view);
   const done = progress.step === 'done';
@@ -125,7 +125,7 @@ export function ProgramLogin({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [phase, setPhase] = useState<Phase | null>(null);
   if (asked && phase === null) setPhase({ kind: 'pick' });
   useEffect(() => {
@@ -136,7 +136,7 @@ export function ProgramLogin({
     try {
       setPhase({ kind: 'request', prepared: await startProgramLogin(app.tasks, device) });
     } catch (error) {
-      setPhase({ kind: 'error', code: requestErrorCode(error) });
+      setPhase({ kind: 'error', code: failureCode(error) });
     }
   };
   const retry = () => setPhase({ kind: 'pick' });
