@@ -1,17 +1,22 @@
 """`scripts/measure_vm_disk.py`, the disk probe of a work or test VM.
 
 The writers run for a moment on real files below `tmp_path`; bpftrace is a stand-in program that prints a trace, and
-the programs of PostgreSQL are replaced by what they answer, except in one short run of the real ones. The measurements
+the programs of PostgreSQL are replaced by what they answer, except in short runs of the real ones. The measurements
 are in docs/platform/measurements/vm-disk-stalls.md."""
 
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import json
+import mmap
 import os
+import shutil
 import signal
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -304,35 +309,61 @@ def test_a_cluster_that_does_not_start_is_stopped_and_removed(
     assert list(tmp_path.glob("disk-measure-pg*")) == []
 
 
-@pytest.mark.parametrize("during", ["initdb", "stop"])
-def test_a_signal_while_the_cluster_is_made_or_stopped_waits_until_it_is_removed(
+@pytest.mark.parametrize("during", ["initdb", "stop", "measurement", "initdb stop", "measurement cleanup stop"])
+def test_signals_at_any_moment_leave_no_cluster_behind(
     during: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[str] = []
 
     def run(_: object, program: str, *more: str) -> str:
         name = more[-1] if program.endswith("pg_ctl") else Path(program).name
-        if name == during:
-            os.kill(os.getpid(), signal.SIGTERM)
-            os.kill(os.getpid(), signal.SIGTERM)
+        told(name)
         calls.append(name)
         return ""
 
-    def ended(*_: object) -> None:
-        sys.exit(2)
+    def told(name: str) -> None:
+        if name in during.split():
+            for number in (signal.SIGTERM, signal.SIGINT, signal.SIGTERM):
+                os.kill(os.getpid(), number)
+
+    def measured() -> None:
+        with vm.held() as released, vm.Cluster(tmp_path), released():
+            calls.append("measured")
+            try:
+                told("measurement")
+            finally:
+                told("cleanup")
+                calls.append("cleaned")
 
     monkeypatch.setattr(vm.Cluster, "run", run)
     monkeypatch.setattr(vm.Cluster, "own", lambda *_: None)
-    before = signal.signal(signal.SIGTERM, ended)
+    before = {number: signal.signal(number, vm.stop) for number in vm.STOPS}
     try:
-        with pytest.raises(SystemExit) as raised, vm.Cluster(tmp_path):
-            pass
-        assert signal.getsignal(signal.SIGTERM) is ended
+        with pytest.raises(SystemExit) as raised:
+            measured()
     finally:
-        signal.signal(signal.SIGTERM, before)
+        for number, handler in before.items():
+            signal.signal(number, handler)
     assert raised.value.code == 2
-    assert calls == ["initdb", "start", "psql", "stop"]
+    body = [] if "initdb" in during else ["measured", "cleaned"]
+    assert calls == ["initdb", "start", "psql", *body, "stop"]
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_program_a_signal_ended_before_it_began_runs_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ends = iter([-signal.SIGTERM, -signal.SIGINT, 0, 1])
+
+    def run(command: list[str], *, start_new_session: bool, **_: object) -> SimpleNamespace:
+        assert start_new_session
+        if code := next(ends):
+            raise vm.subprocess.CalledProcessError(code, command)
+        return SimpleNamespace(stdout="done")
+
+    monkeypatch.setattr(vm.subprocess, "run", run)
+    cluster = vm.Cluster(tmp_path)
+    assert cluster.run("pg_ctl", "stop") == "done"
+    with pytest.raises(vm.subprocess.CalledProcessError):
+        cluster.run("pg_ctl", "stop")
 
 
 def test_a_cluster_without_a_directory_of_its_own_removes_nothing(
@@ -519,3 +550,82 @@ def test_a_short_run_of_the_real_database_has_its_inserts() -> None:
         assert len(inserts) > 10
         assert all(before < began < ended < after for began, ended in inserts)
         assert list(directory.iterdir()) == []
+
+
+REAL_TRACER = pytest.mark.skipif(
+    os.geteuid() != 0 or shutil.which("bpftrace") is None, reason="needs root and bpftrace, as the work image has them"
+)
+
+
+def counted(rest: list[str], device: str, kind: int) -> int:
+    """The requests of `kind` (0 read, 1 write, 2 flush) that ended on `device`, as the trace counted them."""
+    at = f"@requests[{device.replace(':', ', ')}, {kind}]: "
+    return sum(int(line.removeprefix(at)) for line in rest if line.startswith(at))
+
+
+@REAL_TRACER
+def test_the_real_tracer_reads_the_requests_of_a_flush(monkeypatch: pytest.MonkeyPatch) -> None:
+    # every step counts as slow, so that each line of the program is printed and read
+    monkeypatch.setattr(vm, "TRACE", vm.TRACE.replace("LIMIT", "0"))
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as name:
+        with vm.tracing(Path(name, "trace"), 1):
+            before = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+            with Path(name, "file").open("wb", buffering=0) as file:
+                for _ in range(20):
+                    file.write(b"x" * 8192)
+                    os.fdatasync(file.fileno())
+            after = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        events, rest = vm.traced(Path(name, "trace"))
+    during = [event for event in events if before < event["began"] <= event["ended"] < after]
+    assert {"disk", "queue", "sync"} <= {event["kind"] for event in during}
+    # the kernel may skip a probe on a busy disk, which the trace has to say; any other line is an error of bpftrace
+    assert [line for line in rest if not line.startswith(("@requests[", "@commits[", "@lost["))] == []
+    ended = [event["device"] for event in events if event["kind"] in ("disk", "layer")]
+    for device in set(ended):
+        assert sum(counted(rest, device, kind) for kind in range(256)) == ended.count(device)
+
+
+@REAL_TRACER
+@pytest.mark.skipif(
+    not list(Path("/lib/modules", os.uname().release).glob("kernel/drivers/scsi/scsi_debug.ko*")),
+    reason="needs the kernel module scsi_debug (linux-modules-extra), a simulated disk",
+)
+@pytest.mark.parametrize("fault", ["0x100", "0x8000"], ids=["answers in parts", "refuses a command"])
+def test_the_real_tracer_follows_a_request_of_a_disk_that(
+    fault: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(vm, "TRACE", vm.TRACE.replace("LIMIT", "0"))
+    subprocess.run(["modprobe", "scsi_debug", "dev_size_mb=8", "delay=0"], check=True)
+    try:
+        subprocess.run(["udevadm", "settle"], check=True)
+        model = next(path for path in Path("/sys/block").glob("*/device/model") if "scsi_debug" in path.read_text())
+        disk = model.parent.parent
+        fd = os.open(f"/dev/{disk.name}", os.O_RDONLY | os.O_DIRECT)
+        try:
+            with vm.tracing(tmp_path / "trace", 1), mmap.mmap(-1, 8192) as block:
+                driver = Path("/sys/bus/pseudo/drivers/scsi_debug")
+                (driver / "opts").write_text(fault)
+                (driver / "every_nth").write_text("5")
+                for number in range(99):
+                    assert os.preadv(fd, [block], number * 8192) == 8192
+                # the last request meets the fault at every attempt for a while
+                (driver / "every_nth").write_text("1" if fault == "0x8000" else "0")
+                healed = threading.Timer(0.2, (driver / "every_nth").write_text, ["0"])
+                healed.start()
+                assert os.preadv(fd, [block], 99 * 8192) == 8192
+                healed.join()
+        finally:
+            os.close(fd)
+        device = (disk / "dev").read_text().strip()
+    finally:
+        subprocess.run(["modprobe", "-r", "scsi_debug"], check=True)
+    events, rest = vm.traced(tmp_path / "trace")
+    assert counted(rest, device, 0) == 100
+    assert not [line for line in rest if line.startswith("@lost")]
+    answers = [event for event in events if event["device"] == device and event["kind"] == "disk"]
+    assert [event["bytes"] for event in answers] == [8192] * 100
+    waits = [event for event in events if event["device"] == device and event["kind"] == "queue"]
+    assert {event["bytes"] for event in waits} == {8192}
+    assert all(wait["ended"] <= later["began"] for wait, later in itertools.pairwise(waits))
+    if fault == "0x8000":
+        assert waits[-1]["ended"] - waits[-1]["began"] > 100 * MS

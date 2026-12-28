@@ -20,7 +20,8 @@ Beside them `bpftrace` reports each step that took over `--trace-ms`:
 - `disk`: a request of the virtual disk from its issue to its completion - the time below the VM.
 - `layer`: the same of a device the VM makes itself, such as the loop device of the task volume - time inside the VM,
   which holds the time of the requests of the virtual disk it waits for.
-- `queue`: a request before its last issue - the time in the VM's own queue, also of one the device had refused.
+- `queue`: a request before its last issue - the time in the VM's own queue, also of one the device had refused, as
+  one value however often it did.
 - `journal`: a commit of a file system's journal.
 - `sync`: a file's `fsync` in ext4, with the process that called it (the loop device's worker is `kworker` or `loop`).
 
@@ -71,11 +72,12 @@ ATTACH_SECONDS = 8.0
 END_SECONDS = 60.0
 """`bpftrace` has written its last lines by then."""
 LOST = re.compile(r"@lost\[(\d+), (\d+)\]: (\d+)|Lost (\d+) events")
+STOPS = (signal.SIGTERM, signal.SIGINT)
 SETTINGS = ("fsync", "synchronous_commit", "full_page_writes", "wal_sync_method", "shared_buffers", "max_wal_size")
 
 TRACE = r"""
 rawtracepoint:block_rq_insert { @insert[arg0] = nsecs; }
-rawtracepoint:block_rq_merge { delete(@insert[arg0]); }
+rawtracepoint:block_rq_merge { delete(@insert[arg0]); delete(@wait[arg0]); }
 rawtracepoint:block_rq_requeue { delete(@issue[arg0]); }
 rawtracepoint:block_rq_issue
 {
@@ -85,13 +87,13 @@ rawtracepoint:block_rq_issue
     @lost[$disk->major, $disk->first_minor] = count();
     delete(@wait[arg0]);
   }
-  @issue[arg0] = nsecs;
-  // a request the device refuses is issued again and has waited since its first insert or issue
-  if (!@wait[arg0]) { @wait[arg0] = @insert[arg0] ? @insert[arg0] : nsecs; }
-  $queued = @wait[arg0];
-  if (nsecs - $queued > LIMIT) {
-    printf("queue %lld %lld %d:%d %d %d %s\n", $queued, nsecs, $disk->major, $disk->first_minor, $rq->cmd_flags,
-      $rq->__data_len, comm);
+  $now = nsecs;
+  @issue[arg0] = $now;
+  // a request the device refuses is issued again: it has waited since its first insert or issue, with its first size
+  if (!@wait[arg0]) {
+    @wait[arg0] = @insert[arg0] ? @insert[arg0] : $now;
+    @bytes[arg0] = $rq->__data_len;
+    @by[arg0] = comm;
   }
   delete(@insert[arg0]);
 }
@@ -101,12 +103,20 @@ rawtracepoint:block_rq_complete /@issue[arg0] && arg2 >= ((struct request *)arg0
   $rq = (struct request *)arg0;
   $disk = $rq->q->disk;
   $began = @issue[arg0];
+  $queued = @wait[arg0];
+  if ($began - $queued > LIMIT) {
+    printf("queue %lld %lld %d:%d %d %d %s\n", $queued, $began, $disk->major, $disk->first_minor, $rq->cmd_flags,
+      @bytes[arg0], @by[arg0]);
+  }
   if (nsecs - $began > LIMIT) {
-    printf("disk %lld %lld %d:%d %d %d -\n", $began, nsecs, $disk->major, $disk->first_minor, $rq->cmd_flags, arg2);
+    printf("disk %lld %lld %d:%d %d %d -\n", $began, nsecs, $disk->major, $disk->first_minor, $rq->cmd_flags,
+      @bytes[arg0]);
   }
   @requests[$disk->major, $disk->first_minor, $rq->cmd_flags & 0xff] = count();
   delete(@issue[arg0]);
   delete(@wait[arg0]);
+  delete(@bytes[arg0]);
+  delete(@by[arg0]);
 }
 tracepoint:jbd2:jbd2_start_commit { @commit[args->dev] = nsecs; }
 tracepoint:jbd2:jbd2_end_commit /@commit[args->dev]/
@@ -125,7 +135,10 @@ kretprobe:ext4_sync_file /@sync[tid]/
   delete(@sync[tid]);
 }
 kprobe:ksys_sync { printf("syncall %lld %lld - - 0 %s\n", nsecs, nsecs, comm); }
-END { clear(@insert); clear(@issue); clear(@wait); clear(@commit); clear(@sync); }
+END
+{
+  clear(@insert); clear(@issue); clear(@wait); clear(@bytes); clear(@by); clear(@commit); clear(@sync);
+}
 """
 
 
@@ -287,16 +300,39 @@ def explained(value: tuple[int, int], events: list[dict[str, Any]]) -> list[str]
     ]
 
 
+def stop(*_: object) -> None:
+    """The first signal ends the program; a later one may not interrupt what it then stops and removes."""
+    for number in STOPS:
+        signal.signal(number, signal.SIG_IGN)
+    sys.exit(2)
+
+
 @contextlib.contextmanager
-def held() -> Iterator[None]:
-    """SIGTERM and SIGINT wait for the end of the body: a program killed in the middle of making or stopping a cluster
-    would leave a part of it behind."""
+def held() -> Iterator[Callable[[], contextlib.AbstractContextManager[None]]]:
+    """SIGTERM and SIGINT wait for the end of the body: a program stopped in the middle of making or removing a cluster
+    would leave a part of it behind. Only below `with released():` they end the program at once."""
     came: list[int] = []
-    before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT)}
-    for number in before:
-        signal.signal(number, lambda number, _: came.append(number))
+
+    def hold(number: int, _: object) -> None:
+        came.append(number)
+
+    @contextlib.contextmanager
+    def released() -> Iterator[None]:
+        try:
+            for number in STOPS:
+                signal.signal(number, stop)
+            if came:
+                stop()
+            yield
+        finally:
+            for number in STOPS:
+                signal.signal(number, hold)
+
+    before = {number: signal.getsignal(number) for number in STOPS}
     try:
-        yield
+        for number in STOPS:
+            signal.signal(number, hold)
+        yield released
     finally:
         for number, handler in before.items():
             signal.signal(number, handler)
@@ -306,7 +342,7 @@ def held() -> Iterator[None]:
 
 class Cluster:
     """A cluster with PostgreSQL's defaults, as the test setup makes it, in a new directory of its own below
-    `directory`. PostgreSQL refuses root, so root runs it as `postgres`."""
+    `directory`. PostgreSQL refuses root, so root runs it as `postgres`. Signals are the caller's to hold (`held`)."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -315,7 +351,16 @@ class Cluster:
 
     def run(self, *argv: str) -> str:
         command = ["runuser", "-u", "postgres", "--", *argv] if self.root else [*argv]
-        return subprocess.run(command, check=True, capture_output=True, text=True, cwd="/").stdout
+        # a session of its own: a Ctrl-C of the terminal reaches this program alone, which then stops the cluster
+        while True:
+            try:
+                return subprocess.run(
+                    command, check=True, capture_output=True, text=True, cwd="/", start_new_session=True
+                ).stdout
+            except subprocess.CalledProcessError as error:
+                # the Ctrl-C came just before the new process had its own session: it ended without having begun
+                if -error.returncode not in STOPS:
+                    raise
 
     def own(self, path: Path) -> None:
         if self.root:
@@ -324,9 +369,8 @@ class Cluster:
     def __enter__(self) -> Cluster:
         self.directory.mkdir(parents=True, exist_ok=True)
         try:
-            with held():
-                self.data = Path(tempfile.mkdtemp(prefix="disk-measure-pg-", dir=self.directory))
-                self.start()
+            self.data = Path(tempfile.mkdtemp(prefix="disk-measure-pg-", dir=self.directory))
+            self.start()
         except BaseException:
             # nothing may be left, and the first failure is the one to report: a cluster that never ran cannot stop
             with contextlib.suppress(subprocess.CalledProcessError, OSError):
@@ -346,11 +390,10 @@ class Cluster:
     def __exit__(self, *_: object) -> None:
         if self.data == self.directory:
             return  # no directory of its own was made, and the one given is not this program's to remove
-        with held():
-            try:
-                self.run(str(POSTGRES / "pg_ctl"), "-w", "-m", "fast", "-D", f"{self.data}/data", "stop")
-            finally:
-                shutil.rmtree(self.data, ignore_errors=True)
+        try:
+            self.run(str(POSTGRES / "pg_ctl"), "-w", "-m", "fast", "-D", f"{self.data}/data", "stop")
+        finally:
+            shutil.rmtree(self.data, ignore_errors=True)
 
     def client(self, program: str, *argv: str) -> str:
         return self.run(str(POSTGRES / program), "-h", str(self.data), "-p", "55999", "-U", "postgres", *argv)
@@ -424,7 +467,13 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
     inserts: list[tuple[int, int]] = []
     trace = shutil.which("bpftrace") is not None
     cluster = Cluster(database) if database else None
-    with cluster or contextlib.nullcontext(), tracing(out / f"{name}.trace", options.trace_ms):
+    trace_file = out / f"{name}.trace"
+    with (
+        held() as released,
+        cluster or contextlib.nullcontext(),
+        released(),
+        tracing(trace_file, options.trace_ms),
+    ):
         settings = {key: cluster.sql(f"SHOW {key}") for key in SETTINGS} if cluster else {}
         started, stolen = time.clock_gettime_ns(time.CLOCK_BOOTTIME), steal()
         for target, directory in targets.items():
@@ -438,7 +487,7 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
             if cluster:
                 inserts = cluster.inserts(seconds, options.rate)
         stolen = steal() - stolen
-    events, rest = traced(out / f"{name}.trace") if trace else ([], [])
+    events, rest = traced(trace_file) if trace else ([], [])
     lost: dict[str, int] = {}
     for at in filter(None, map(LOST.fullmatch, rest)):
         what = "lines" if at[4] else f"{at[1]}:{at[2]}"
@@ -536,5 +585,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     # told to stop, it still stops its workers, its tracer and its cluster
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))
+    for stopping in STOPS:
+        signal.signal(stopping, stop)
     sys.exit(main())
