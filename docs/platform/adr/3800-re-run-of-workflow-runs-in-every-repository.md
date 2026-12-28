@@ -34,6 +34,8 @@ It reuses the table `hub.workflow_run_request`, its routes, its job `workflowrun
 - GitHub judges the run.
   The hub stores the request and answers at once; the job sends it, and GitHub's refusal ends it `refused` with `http_<status>`, which the tool explains.
   A run the hub's mirror does not know is sent all the same.
+- Who reads the request afterwards: the user who asked and the admins of the organization.
+  It names a repository, a branch and a commit, so every other member gets `404 not_found`, as for an unknown ID.
 - Right before the call the hub checks again: the user's right, the reach of the installation, that the repository is still not coordinated (`repository_kept` otherwise), and, where the mirror named the attempt, that the attempt is the same (`run_changed`).
 - `workflow-run start` outside the list stays refused, with the new reason `start_outside`.
   A session's agent stays refused as before.
@@ -55,15 +57,19 @@ The device decides nothing here ([E-76](../KONZEPT.md#e-76)).
 | Head in a fork, or in a repository GitHub does not name any more | refused `fork` |
 | Event `release`, `deployment` or `deployment_status` | refused `release_event` |
 | A tag has the name GitHub gives as the branch | refused `tag` |
-| Event, branch, or whether it is a tag, not known; workflow file of a dispatched run not known | refused `unknown` |
-| Branch `main`, `master` or `staging` | refused `release_branch` |
-| Dispatched run of a workflow whose file name the hard deny holds | refused `release_workflow` |
+| Event, branch, or whether it is a tag, not known; workflow file not known, but for a push run | refused `unknown` |
+| Branch `main`, `master`, `staging`, or one whose name holds a word of the hard deny | refused `release_branch` |
+| Every event but `push`, and a workflow file whose name the hard deny holds | refused `release_workflow` |
 | Repository the hub coordinates | refused `coordinated` |
 | Every other run of the repository itself | passes, and GitHub judges it |
 
 A release to production stays with a person, and in a coordinated repository the hub gives the one heavy slot of each branch and the order of the runs.
 Each refusal names its reason and the way that works: `agent-platform workflow-run rerun` by an admin, or GitHub.
-A push run on `develop` of a workflow whose file is named after a release passes: only a dispatched run is judged by its file name.
+The hard deny is the list of words of [ADR-1259](1259-sessions-start-allowed-workflows.md) (`deploy`, `release`, `prd`, `prod`, `production`, `publish`), also inside a longer word: a branch `production`, `prod` or `release/1.2` is a release branch.
+A push run is judged by its branch alone, so one on `develop` of a workflow whose file is named after a release passes.
+The branch of a run of any other event does not tell what it releases: of a `workflow_run`, a `schedule` or a `repository_dispatch` run GitHub names the default branch or that of the run that triggered it.
+Such a run is therefore judged by its workflow file too, whichever branch GitHub names.
+A name is all the hub sees: a release whose workflow file and branch are both named neutrally is not recognized, and GitHub's own rights and environment protection hold it.
 
 GitHub names a tag as the `head_branch` of a tag's run, so the device asks for the refs of that name, only for a run that could be a tag's.
 A deleted branch is `unknown`, because nothing tells it from a deleted tag.

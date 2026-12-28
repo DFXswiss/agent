@@ -399,10 +399,15 @@ def _stored(
 
 
 def show(connection: Connection, user: UUID, org: UUID, request: UUID) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/workflow-run-requests/{request}`: a request of the organization."""
+    """`GET /v1/orgs/{org}/workflow-run-requests/{request}`: a request of the organization. One outside the
+    coordinated repositories (ADR-3800) only the user who asked and an admin read: it names a repository, a branch and
+    a commit no other member learns of (`outside`), so everybody else gets the answer of an unknown request."""
     member(connection, user, org)
     row = connection.execute(ONE, (request, org)).fetchone()
     if row is None:
+        raise HubError("not_found")
+    actor, beyond = row[12], row[23]
+    if beyond and actor != user and not rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
         raise HubError("not_found")
     return view(connection, row)
 

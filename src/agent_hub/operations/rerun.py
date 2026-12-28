@@ -16,9 +16,13 @@ branch has the name, null when the device could not tell) and the workflow's fil
 - `fork`: refused `fork`;
 - the event `release`, `deployment` or `deployment_status` (`RELEASE_EVENTS`): refused `release_event`;
 - a tag of the name of the head branch exists: refused `tag`;
-- the event, the branch or `tag` is null, or the workflow file of a dispatched run: refused `unknown` (fail closed);
-- the branch `main`, `master` or `staging` in any case (`RELEASE_BRANCHES`): refused `release_branch`;
-- a dispatched run whose workflow file the hard deny holds (`workflowruns.catalog.denied`): refused `release_workflow`;
+- the event, the branch or `tag` is null, or the workflow file of a run of any event but `push`: refused `unknown`
+  (fail closed);
+- the branch is `main`, `master` or `staging` in any case (`RELEASE_BRANCHES`), or its name holds a word of the hard
+  deny (`workflowruns.catalog.denied`: `production`, `prod`, `release/1.2`): refused `release_branch`;
+- a run of any event but `push` whose workflow file the hard deny holds: refused `release_workflow`. The branch of such
+  a run does not tell what it releases: of a `workflow_run`, a `schedule` or a `repository_dispatch` run GitHub names
+  the default branch or the one of the run that triggered it. A push run is judged by its branch alone;
 - a listed, coordinated repository of the task's organization: refused `coordinated`, because the hub gives the one
   heavy slot of each branch and the order of the runs there;
 - everything else passes, and GitHub judges the run.
@@ -48,7 +52,8 @@ FIELD = "rerun_target"
 CODE = "rights_denied"
 RELEASE_EVENTS = frozenset({"release", "deployment", "deployment_status"})
 RELEASE_BRANCHES = frozenset({"main", "master", "staging"})
-DISPATCH = "workflow_dispatch"
+PUSH = "push"
+"""The one event whose run its branch alone judges, not the name of its workflow file."""
 FORK = "fork"
 RELEASE_EVENT = "release_event"
 TAG = "tag"
@@ -74,15 +79,16 @@ class RerunFacts(Strict):
 
 def _by_facts(facts: RerunFacts) -> str | None:
     """The reason the facts alone refuse a run that is not the task's own, None when they refuse nothing."""
-    dispatched = facts.event == DISPATCH
+    by_file = facts.event != PUSH
+    branch = facts.branch or ""
     unnamed = facts.event is None or facts.branch is None or facts.tag is None
     checks = (
         (facts.fork, FORK),
         (facts.event in RELEASE_EVENTS, RELEASE_EVENT),
         (facts.tag is True, TAG),
-        (unnamed or (dispatched and facts.workflow is None), UNKNOWN),
-        ((facts.branch or "").lower() in RELEASE_BRANCHES, RELEASE_BRANCH),
-        (dispatched and catalog.denied(facts.workflow or ""), RELEASE_WORKFLOW),
+        (unnamed or (by_file and facts.workflow is None), UNKNOWN),
+        (branch.lower() in RELEASE_BRANCHES or catalog.denied(branch), RELEASE_BRANCH),
+        (by_file and catalog.denied(facts.workflow or ""), RELEASE_WORKFLOW),
     )
     return next((reason for held, reason in checks if held), None)
 

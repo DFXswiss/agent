@@ -45,10 +45,13 @@ SENTENCES = {
     "fork": "The run belongs to a fork, and a session re-runs only runs of the repository itself." + WAY,
     "release_event": "The run was started by a release or a deployment, which the platform leaves to a person." + WAY,
     "tag": "The run belongs to a tag, and the platform leaves a release to a person." + WAY,
-    "release_branch": "The run is on main, master or staging, and the platform leaves a release to a person." + WAY,
+    "release_branch": (
+        "The run is on main, master, staging or a branch whose name holds deploy, release, prd, prod or publish, and"
+        " the platform leaves a release to a person." + WAY
+    ),
     "release_workflow": (
-        "The run was started by hand and its workflow file names a release or a deployment, which the platform leaves"
-        " to a person." + WAY
+        "The name of the run's workflow file holds deploy, release, prd, prod or publish, and the platform leaves a"
+        " release to a person." + WAY
     ),
     "coordinated": (
         "The run does not belong to a pull request of this task, and in this repository the hub gives the one heavy"

@@ -21,6 +21,8 @@ from tests.platform.hub.operations.test_pullpage import REPO, TYPED, seed
 from tests.platform.hub.orgs.support import new_id
 
 OUTSIDE = "Invented-Org/Not-Listed"
+BY_FILE = ("workflow_dispatch", "workflow_run", "repository_dispatch", "schedule", "pull_request")
+"""Events whose run the name of its workflow file judges: every one but `push`."""
 
 
 def facts(**changes: Any) -> dict[str, Any]:
@@ -54,9 +56,11 @@ def test_the_hub_takes_the_facts_from_limits_api_20() -> None:
     [
         None,  # a runner before the field refused every other run itself
         facts(),
-        facts(branch="feature/x", event="pull_request"),
-        facts(event="workflow_dispatch", workflow="tests.yml"),
-        facts(event="schedule", workflow=None),
+        facts(workflow="deploy-prd.yml"),  # a push run is judged by its branch
+        facts(workflow=None),
+        facts(branch="feature/x"),
+        *(facts(event=event, workflow="tests.yml") for event in BY_FILE),
+        facts(branch="feature/x", event="workflow_run", workflow="tests.yml"),
         # the task's own run passes as before, whatever it is
         facts(own=True, fork=True, event=None, branch=None, tag=None, workflow=None),
         facts(own=True, repo=TYPED),
@@ -78,12 +82,14 @@ REFUSED = [
     (facts(event=None), "unknown"),
     (facts(branch=None), "unknown"),
     (facts(tag=None), "unknown"),
-    (facts(event="workflow_dispatch", workflow=None), "unknown"),
+    *((facts(event=event, workflow=None), "unknown") for event in BY_FILE),
     (facts(branch="main"), "release_branch"),
     (facts(branch="Master"), "release_branch"),
     (facts(branch="staging", event="pull_request"), "release_branch"),
-    (facts(event="workflow_dispatch"), "release_workflow"),
-    (facts(event="workflow_dispatch", workflow="Deploy-PRD.yaml"), "release_workflow"),
+    *((facts(branch=branch), "release_branch") for branch in ("production", "prod", "PRD", "release/1.2", "deploy/eu")),
+    (facts(branch="production", workflow="tests.yml"), "release_branch"),
+    *((facts(event=event), "release_workflow") for event in BY_FILE),
+    *((facts(event=event, workflow="Deploy-PRD.yaml"), "release_workflow") for event in BY_FILE),
     (facts(repo=TYPED, workflow="tests.yml"), "coordinated"),
 ]
 
@@ -107,6 +113,20 @@ def test_a_run_the_platform_holds_is_rejected_with_its_reason(ops: Ops, named: d
     }
     contracts_registry().validate("audit/operation.rejected.json", audit[4])
     assert ops.register(body).json() == {**refused, "replayed": True}
+
+
+@pytest.mark.parametrize("branch", ["develop", "feature/x", "main", "production", "v1.0.0", None])
+@pytest.mark.parametrize("tag", [True, False, None])
+def test_a_release_after_another_run_is_refused_whatever_branch_github_names(
+    ops: Ops, branch: str | None, tag: bool | None
+) -> None:
+    """GitHub names the default branch or that of the triggering run as the branch of a `workflow_run` run."""
+    named = RerunFacts.model_validate(facts(event="workflow_run", workflow="deploy-prd.yml", branch=branch, tag=tag))
+    with ops.hub.pool.connection() as connection:
+        reason = rerun.decide(connection, rerun.TYPE, named, org=ops.desk.org)
+    assert reason in {"tag", "unknown", "release_branch", "release_workflow"}
+    if branch in ("develop", "feature/x") and tag is False:
+        assert reason == "release_workflow"
 
 
 def test_every_reason_is_one_of_the_contract() -> None:

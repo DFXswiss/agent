@@ -999,9 +999,12 @@ class Pipeline:
         self, op: Operation, deadline: float, error: dict[str, Any] | None, checked: dict[str, Any]
     ) -> Operation | None:
         """The stored registration body; None when no workgroup key arrived before `deadline`."""
-        if error is None:  # ADR-3800: a hub before `limits.api` 20 does not decide which run a session re-runs
-            error = rerun_facts.older_hub(op.type, checked.get("data", {}), self.env.desired)
+        refused = error
         while True:
+            # ADR-3800: a hub before `limits.api` 20 does not decide which run a session re-runs. One state of the hub
+            # answers it and builds the facts, read anew after every wait: the hub may have changed in between.
+            desired = self.env.desired
+            error = refused or rerun_facts.older_hub(op.type, checked.get("data", {}), desired)
             try:
                 async with self.env.transaction() as conn:
                     built = await register.build(
@@ -1028,7 +1031,7 @@ class Pipeline:
                         todo_facts=register.hub_takes_todos(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
                         mirror_targets=rights.hub_takes(self.env.desired),
-                        rerun_targets=rerun_facts.hub_takes(self.env.desired),
+                        rerun_targets=rerun_facts.hub_takes(desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}

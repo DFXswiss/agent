@@ -215,6 +215,47 @@ def test_a_run_of_another_branch_runs_again_when_the_hub_lets_it(
     run10(store_dsn, github, tmp_path, body)
 
 
+class RolledBack:
+    """A sealer without a workgroup key for the first attempt, during whose wait the hub goes back to `limits.api`
+    19."""
+
+    def __init__(self, r: R10) -> None:
+        self.r = r
+        self.sealer = r.ok.pipeline.sealer
+        self.waited = False
+
+    async def seal(self, conn: Any, draft: Any, **more: Any) -> Any:
+        if not self.waited:
+            self.waited = True
+            self.r.ok.pipeline.env.desired = {"limits": {"api": rerun_facts.HUB_API - 1}}
+            return None
+        return await self.sealer.seal(conn, draft, **more)
+
+
+def test_a_hub_rolled_back_during_the_wait_for_the_key_lets_no_other_run_pass(
+    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path
+) -> None:
+    """Red on the old state: the version was judged once before the wait, so the run was registered without its facts
+    and the older hub accepted it."""
+    github = start_github(world=actions_world())
+    _sha, run = runs_of_feature(github)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        hub_decides(r, None)
+        pipeline: Any = r.ok.pipeline
+        pipeline.sealer = RolledBack(r)
+        held = await r.run(sid, "github.rerun", {"repo": REPO, "run_id": 9001})
+        assert refused(held) == "rights_denied"
+        assert held.answer is not None
+        assert held.answer["error"]["message"] == rerun_facts.NOT_OWN
+        sent = r.ok.hub.requests[-1]
+        assert (sent["local_check"], "rerun_target" in sent) == ("rejected", False)
+        assert run.run_attempt == 1
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_the_hub_s_refusal_reaches_the_session_and_the_own_run_goes_on(
     store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path
 ) -> None:

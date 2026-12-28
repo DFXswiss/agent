@@ -43,7 +43,9 @@ Amended by [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md) (
 - It writes no code, documentation or review, runs no test and opens no pull request: tasks do that.
 - The operation `github.merge` stays refused: there is one way to a merge, through the hub.
 - It reads no production data (`dfx.debug`, `loki.query`): no duty needs it, a task investigates a cause in production, and that data holds text customers typed (section 4).
-- The person's steps stay the person's: passkeys, the account's security, personal approvals, merges into production branches and releases.
+- The person's steps stay the person's: passkeys, the account's security, personal approvals, and merges into production branches.
+  A new release does too: the hub never starts one for an orchestrator, and in a repository it coordinates it re-runs none either.
+  Outside these repositories the hosted orchestrator of an organization's admin can re-run any run with `workflow-run rerun`, also one of a release or a deployment ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md)).
 - It does not administer runner devices.
 
 ### 4. How a prompt injection is bounded
@@ -64,6 +66,9 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - **What a write can do.**
   A comment, an issue, a label or a draft state changes no code and can be taken back; each is audited as made by the orchestrator's agent for its user, with the user's rights.
 - **What remains.**
+  A deceived orchestrator of an organization's admin could repeat a release or a deployment of a repository the hub does not coordinate, through `workflow-run rerun` ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md)), and no person confirms it first.
+  The run may put an older state into production again.
+  What limits it: it repeats only a run GitHub already holds, at that run's commit and with its inputs, never new code; GitHub's rights and environment protection judge it, and the audit names the user and the agent.
   A deceived orchestrator could write a wrong or unwanted comment or issue, also one that carries text it read elsewhere into a public repository, or give a task a wrong prompt.
   The rules forbid carrying private content into another repository, no check can prove it, and the audit names each write.
   It could also carry private text out in the address of a page it opens in the platform browser (`browser.open`, `browser_navigate`, `browser_tabs`: any http or https address of at most 4,096 characters) or in the words of a web search (`WebSearch`, where the session's model access offers it).

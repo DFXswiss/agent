@@ -636,7 +636,7 @@
         },
         "rerun_target": {
           "type": "object",
-          "description": "github.rerun rejected rights_denied by check H4d (ADR-3800, rule E-76): the reason, so the session reads its sentence - fork, release_event, tag, unknown (the facts do not tell whether it is a release), release_branch (main, master or staging), release_workflow (a dispatched run of a workflow file the hard deny holds), coordinated (a run that is not of a pull request of the task in a repository the hub coordinates); on a repetition absent when the facts would pass now",
+          "description": "github.rerun rejected rights_denied by check H4d (ADR-3800, rule E-76): the reason, so the session reads its sentence - fork, release_event, tag, unknown (the facts do not tell whether it is a release), release_branch (main, master, staging or a name that holds a word of the hard deny), release_workflow (a run of any event but push whose workflow file the hard deny holds), coordinated (a run that is not of a pull request of the task in a repository the hub coordinates); on a repetition absent when the facts would pass now",
           "properties": {
             "refused": {
               "type": "string",

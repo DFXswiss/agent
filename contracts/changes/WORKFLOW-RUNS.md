@@ -43,6 +43,7 @@ The same three routes serve a repository the hub does not coordinate, once the o
   GitHub judges the run: its refusal ends the request `refused` with `http_<status>`, for example `http_404` for a run it does not know and `http_403` for one it does not run again.
   The reviewed list, the hard deny, Review 1 and the slot of the branch hold only the repositories the hub coordinates.
 - With `action` `start`: `409 conflict` with the new `detail.reason` `start_outside`.
+- `GET …/workflow-run-requests/{request}`: only the user who asked and an admin of the organization; everybody else gets `404 not_found`, as for an unknown ID.
 - Everybody but an admin gets `403 forbidden` `org_admin`, whether the installation reaches the repository or not; an admin gets `404 not_found` for one it does not reach.
 - `GET …/workflow-runs`: the runs GitHub's deliveries named, `workflows` empty, for an admin of the organization.
   The hub reads nothing at GitHub for it (KONZEPT E-93), so an older run may be missing; the re-run takes its ID all the same.

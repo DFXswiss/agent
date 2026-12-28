@@ -87,6 +87,25 @@ def test_only_an_admin_learns_what_the_installation_reaches(reached: Estate) -> 
     assert reached.stored() == []
 
 
+def test_only_who_asked_and_an_admin_read_the_request(reached: Estate) -> None:
+    """It names the repository, the branch and the commit, so another member gets the answer of an unknown ID."""
+    scene = reached.scene
+    made = rerun(reached, scene.admin, reached.run(name=OUTSIDE))[1]["id"]
+    for member in (scene.writer, scene.reader):
+        assert reached.show(member, made) == reached.show(member, str(uuid4())) == NOT_FOUND
+    assert reached.show(scene.admin, made)[1]["repo"] == OUTSIDE
+    role = "UPDATE hub.org_member SET role = %s WHERE principal_id = %s"
+    reached.desk.execute(role, "admin", scene.writer.id)
+    assert reached.show(scene.writer, made)[1]["repo"] == OUTSIDE  # an admin who did not ask
+    reached.desk.execute(role, "member", scene.admin.id)
+    assert reached.show(scene.admin, made)[1]["repo"] == OUTSIDE  # who asked, no admin any more
+
+
+def test_every_member_still_reads_a_request_of_a_coordinated_repository(estate: Estate) -> None:
+    made = estate.start(estate.scene.admin)[1]["id"]
+    assert estate.show(estate.scene.reader, made)[0] == 200
+
+
 def test_a_listed_repository_without_coordination_is_outside_too(estate: Estate) -> None:
     estate.reach(AGENT)
     estate.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo_id(estate.checkpoints))

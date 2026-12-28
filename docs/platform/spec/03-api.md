@@ -830,6 +830,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `workflows` are the permitted ones with the places they start and re-run at (`develop`, `staging`, `main`, `pull` for the branch of an open pull request); `runs` the newest 30 kept runs of the repository or of its own `branch`, each at its newest attempt; a run of a fork names its branch as `<repository ID>:<branch>`, and `branch` is null while the hub does not know it.
     `current` is false while the hub's copy of the runs - with `branch` those of that branch - may miss some; nothing is read at GitHub.
     Of a repository the hub does not coordinate but the installation reaches (`outside` true) an admin of the organization reads the runs GitHub's deliveries named, with no `workflows`; everybody else gets `403 forbidden` `org_admin`, for every repository the hub does not coordinate alike.
+    Only the user who asked and an admin of the organization read a request with `outside` true; everybody else gets `404 not_found`, as for an unknown ID.
     `404 not_found` for a request or a repository the organization does not hold; read audit `read.org.workflow_run_request` / `read.org.workflow_runs`
 - Endpoint: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` / `POST …/release-approvals` **(ADR-1821, only while the switch `merge_requests` is on)**
   - Right: wg:read / wg:write, a person in the browser only (no agent, `agents.scope.EXCEPTIONS`; a session `403 mode_needs_instruction`)
@@ -7923,8 +7924,8 @@ A refusal with `rights_denied` answers its reason (`dispatch_pull:{refused}`: `w
 H4d, the run of a re-run (ADR-3800, rule E-76, `agent_hub.operations.rerun`): a `github.rerun` that passed names `rerun_target:{repo,own,fork,event,branch,tag,workflow}`, sent only to a hub with `limits.api` 20: the facts of the run the device read at GitHub, `null` where GitHub does not tell.
 A run of the task's own pull request (`own`) passes.
 Another one is `rejected` with `rights_denied` and its reason (`rerun_target:{refused}`), in this order:
-`fork`; `release_event` (event `release`, `deployment`, `deployment_status`); `tag` (a tag has the name of the branch); `unknown` (event, branch or `tag` `null`, or the workflow file of a dispatched run);
-`release_branch` (`main`, `master`, `staging`); `release_workflow` (a dispatched run of a workflow file the hard deny holds); `coordinated` (a listed, coordinated repository of the task's organization); every other run passes.
+`fork`; `release_event` (event `release`, `deployment`, `deployment_status`); `tag` (a tag has the name of the branch); `unknown` (event, branch or `tag` `null`, or the workflow file of a run of any event but `push`);
+`release_branch` (`main`, `master`, `staging`, or a name that holds a word of the hard deny); `release_workflow` (a run of any event but `push` whose workflow file the hard deny holds, whichever branch GitHub names); `coordinated` (a listed, coordinated repository of the task's organization); every other run passes.
 A repetition decides again from the same facts and names no reason once they would pass; no `rerun_target` ⇒ passes (an older runner refused every other run itself).
 H3e, Ready of a pull request (WP-29b of ADR-1932, ADR-1939, `agent_hub.operations.readying`): a runner that announces
 `ready.hub` names `ready_target` in every `github.update_pull_request` that passed, sent only to a hub with

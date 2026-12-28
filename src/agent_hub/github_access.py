@@ -471,8 +471,9 @@ class Scope:
         """Whether the installation reaches `repo` (`owner/name`, any case) as GitHub last reported it, listed or not:
         only the hub's read and Ready of the pull requests outside the core repositories take it
         (`agent_hub.records.outside_read`, switch `pull_records_outside_hub`), the read of linked pull requests
-        (ADR-1316 D-2, `linked_client_for`), which reads only their state, and `reachable` (ADR-3800); it widens neither `covers` nor
-        `permits`, and the provider still refuses a repository outside the installation's account."""
+        (ADR-1316 D-2, `linked_client_for`), which reads only their state, and `reachable` (ADR-3800); it widens
+        neither `covers` nor `permits`, and the provider still refuses a repository outside the installation's
+        account."""
         return self.seen().reaches(repo)
 
     def permits(self, org_id: Any, repo: str | None) -> bool:
