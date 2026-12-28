@@ -46,8 +46,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   decision does not read it (`facts_of` takes only the fields of `Facts`).
 - **Merge assessment** (ADR-1688): while the switch `merge_executor` is on, every build adds the inputs of the merge
   assessment (`agent_hub.mergepolicy.inputs`, the key `merge_policy`: the trusted profile and the state of the
-  release gate the hub declares for the base or the organization's setting names, and of every check its rulesets
-  require); auto-merge's decision does not read them either.
+  release gate the organization's setting names for the base, and of every check its rulesets require); auto-merge's
+  decision does not read them either.
 - **Fork approval** (ADR-1661 step 5): the build of a fork's head adds the fact `fork_approval` (`FORK_APPROVAL`,
   `fork_approval`): whether the trusted `.github/pr-guard.json` enables `workflow_approval`, whether the opener is
   listed in its `one_review_authors`, whether the guard's report waiver of a public repository holds
@@ -1838,13 +1838,12 @@ _UNMERGEABLE = (
 its current state, or a failed check."""
 _MOVED = "(f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha)"
 """The pull request has no kept facts of its current head at all, so nothing can be decided on it."""
-_REVIEWED = "(p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure')"
+_REVIEW1 = "(p.review1_on_head AND p.review1_result = 'no_defect')"
+"""A clean Review 1 of exactly the current head, whatever its checks say."""
+_REVIEWED = f"({_REVIEW1} AND p.ci <> 'failure')"
 """A clean Review 1 of exactly the current head and no failed check: what may be merged where Review 2 follows the
 merge, and what waits for its Review 2 elsewhere."""
-_REDDENED = (
-    "(p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci = 'failure'"
-    " AND (f.facts ->> 'checks') IS DISTINCT FROM 'failure')"
-)
+_REDDENED = f"({_REVIEW1} AND p.ci = 'failure' AND (f.facts ->> 'checks') IS DISTINCT FROM 'failure')"
 """A check of a reviewed head failed and the kept facts do not say so yet: until they do, a decision still finds them
 without a failed check. Once they say it, a further event of the head waits for the reader like any change."""
 _RANK = (
@@ -1880,9 +1879,9 @@ _AWAITED = (
     f"({_REQUESTED} OR ({_CLEAN} AND p.ci <> 'failure'"
     " AND NOT coalesce(p.mergeable = 'conflict' AND p.mergeable_current, false)))"
 )
-"""A merge or a Ready waits for nothing but these facts, by the hub's own rows: a live merge request, or clean reviews
-(`_CLEAN`) without a failed check or a conflict. The few pull requests `build_told` still builds while the budget is
-scarce."""
+"""A merge or a Ready may wait for these facts, by the hub's own rows: a live merge request, or clean reviews (`_CLEAN`)
+without a failed check or a conflict, also while the checks still run. The few pull requests `build_told` still builds
+while the budget is scarce."""
 _RENEWABLE = f"({_CLEAN} AND f.built_at < %(renew)s)"
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`): both, or
 Review 1 alone where the setting of the repository and the base names it (`mergerules.NAMED`, whoever's pull request
@@ -1902,7 +1901,7 @@ _ASKED = "(p.repo_id, p.number) IN (SELECT * FROM unnest(%(asked_repos)s::uuid[]
 right after one that failed."""
 _TOLD_RANK = _RANK.replace(
     f"(CASE WHEN {_FAILED}",
-    f"(CASE WHEN {_ASKED} AND ({_REQUESTED} OR {_FINISHED} OR {_REVIEWED} OR {_READIED} OR {_MOVED})"
+    f"(CASE WHEN {_ASKED} AND ({_REQUESTED} OR {_FINISHED} OR {_REVIEW1} OR {_READIED} OR {_MOVED})"
     f" THEN 0.5 WHEN {_FAILED}",
     1,
 ).replace(
@@ -1914,7 +1913,8 @@ _TOLD_RANK = _RANK.replace(
 """`_RANK` with the pull requests an event just named (`agent_hub.pulls.told`) right after the live merge requests, as
 far as a merge may wait for them: after a push to a base every pull request of it changed, and the one whose last check
 just passed never waits behind those, nor the reviewed one a check of which just failed (`_REDDENED`), so its decision
-names the failed check at once; beside them the ones to build once more (`_ASKED`)."""
+names the failed check at once; beside them the ones to build once more (`_ASKED`), a reviewed one with a failed check
+included whatever its facts say: the build that asks may have failed, or kept `failure` for a read that failed."""
 _TOLD_RENEWAL_RANK = _TOLD_RANK.replace(
     f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} THEN {READY_RANK} WHEN {_CHANGED} THEN 3", 1
 )
@@ -2746,7 +2746,8 @@ class _Lane(_Pass):
     asked: set[tuple[UUID, int]] = field(default_factory=set)
     """The ones built once more because their facts stayed missing (`agent_hub.pulls.told`, `asked`)."""
     scarce: bool = False
-    """Only what a merge or a Ready waits for alone is built (`_AWAITED`): the budget is below the job's reserve."""
+    """Only live merge requests and reviewed pull requests without a failed check or a conflict are built (`_AWAITED`),
+    also while their checks still run: the budget is below the job's reserve."""
 
     def skip(self, known: Mapping[tuple[UUID, int], int]) -> set[tuple[UUID, int]]:
         """The pull requests not to take: in flight, or built in this call and not announced again since."""
@@ -2819,11 +2820,11 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
     up to `READY_RANK`, the ones an event named first (`agent_hub.pulls.told`), `CONCURRENT` beside each other - one
     while the guard is `slow` -, each after its reads were asked beside each other (`warm`), kept in a transaction of
     its own and decided at once (`hubdecide.decide_finished`). A pull request that changes again while it is built is
-    built once more. `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only what a merge
-    or a Ready waits for alone (`_AWAITED`), its renewals included. No other job renews these in time then: the reader
-    builds one at a time, the changes first, and renews nothing while slow, so on 2026-12-27 the facts of finished pull
-    requests passed `MAX_AGE_S` and every decision on them was `unknown`. Failures as in `build_due`. The number of
-    builds kept."""
+    built once more. `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only live merge
+    requests and reviewed pull requests without a failed check or a conflict, also while their checks still run
+    (`_AWAITED`), their renewals included. No other job renews these in time then: the reader builds one at a time, the
+    changes first, and renews nothing while slow, so on 2026-12-27 the facts of finished pull requests passed
+    `MAX_AGE_S` and every decision on them was `unknown`. Failures as in `build_due`. The number of builds kept."""
     if not org_of:
         return 0
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module

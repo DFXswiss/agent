@@ -101,7 +101,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-VERSION = 7
+VERSION = 8
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). 2 since #2310 (Review 2
 of #2194, findings 4 to 6): a released hub may have sent version 1 while the switch `work_through` was on, and a rule
 already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`). 3 since #2335 (the first review
@@ -112,7 +112,8 @@ forms in a request form): #2335 is merged, so a hub built from it may have sent 
 #3282: a line "Open for a person: ..." is an early stop, no longer taken out unread. 6 since #3561, for the same reason:
 a report excuses no review or approval of the session's own work beside its protection, and "the change now needs a
 person's approval" is a park. 7 since the follow-up of #3561, for the same reason: "the branch" is no such change,
-since a protection of it is what the session set up, and neither is "the test deployment" a test."""
+since a protection of it is what the session set up, and neither is "the test deployment" a test. 8 since #3587, for the
+same reason: "the branch now awaits a person's decision" is a park, and so is a site a person must review."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
@@ -143,15 +144,24 @@ entscheiden")."""
 _DE_WORDS = r"(?:(?!nicht\b|nie\b|kein)\w+\s+){1,4}?"
 """Between a German verb of waiting or needing and what it waits for: one to four words, none of them a negation ("jetzt
 warte ich auf deine Freigabe", "damit wartet der Pull Request auf dich")."""
-_OWN_WORK = (
+_OWN_START = (
     r"^(?:[-*+>]\s+)*"
     r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t)\b(?:(?!\bbecause\b).)*\bbecause\s+)?"
+)
+_OWN_WORK = (
+    rf"{_OWN_START}"
     r"(?:(?:the|this|my)\s+(?:change|pull\s+request|pr|commit|fix|patch|work)(?:\s+#?\d+)?|(?:this|my)\s+branch)"
 )
 """The session's own work as the subject of a whole sentence or of the reason why it did not do something: that it "now
 needs a person's approval" parks it. Anywhere else the words say what a product does ("without a Review 2, the pull
 request now needs a person's approval"), as they do when they go on with what the approval is for ("this change now
 requires a person's confirmation before it deletes anything")."""
+_BRANCH_WAITS = (
+    rf"{_OWN_START}the\s+branch\s+now\s+(?:awaits\s+a\s+person['\u2019]s\s+(?:approval|confirmation)"
+    r"|(?:needs?|requires?|awaits)\s+a\s+person['\u2019]s\s+(?:decision|choice|go-ahead))"
+)
+""""The branch" as such a subject: it parks the work when it awaits something or needs a decision, while "the branch now
+requires a person's approval" says what a protection of it does."""
 _PARKED = (
     r"\bopen\s+for\s+(?:a\s+person|you|the\s+(?:owner|person))\b|\boffen\s+für\s+(?:eine\s+person|dich|den\s+owner)\b"
     rf"|{_ADDRESSED}(?:choose|pick|select|decide|wähle?|entscheide?)"
@@ -162,8 +172,8 @@ _PARKED = (
     r"\s+(?:decision|choice|approval|confirmation|go-ahead|entscheidung|wahl|freigabe|bestätigung)\b"
     r"|(?<!\bnow\s)\b(?:needs?|requires?|awaits?|awaiting|pending)\s+a\s+person['\u2019]s"
     r"\s+(?:decision|choice|approval|confirmation|go-ahead)\b"
-    rf"|{_OWN_WORK}\s+now\s+(?:needs?|requires?|awaits?)\s+a\s+person['\u2019]s"
-    r"\s+(?:decision|choice|approval|confirmation|go-ahead)"
+    rf"|(?:{_OWN_WORK}\s+now\s+(?:needs?|requires?|awaits?)\s+a\s+person['\u2019]s"
+    rf"\s+(?:decision|choice|approval|confirmation|go-ahead)|{_BRANCH_WAITS})"
     r"(?=\s*(?:[.,;!)]|$)|\s+(?:before\s+the\s+merge|to\s+merge)\b)"
     r"|\b(?:braucht|benötigt)\s+eine\s+(?:entscheidung|freigabe)\b"
     r"|\b(?:waits?|waiting)\s+(?:for|on)\s+(?:you|your|a\s+person|the\s+(?:owner|person)"
@@ -259,19 +269,30 @@ _OPEN_WORK = rf"{_OPEN_STATE}|\b(?:todo|to-do)\b"
 _QUOTED = r"[\"\u201c\u201e\u00ab][^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u201c\u201d\u00bb]"
 """A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows): it parks
 nothing, since it says nothing about the task."""
-_WORK_OBJECT = (
+_WORK_THING = (
     r"(?:the|an?|this|these|those|its|my|our|all)\s+(?:[\w-]+\s+){0,2}?"
     r"(?:tests?|docs?|documentation|designs?|exports?|features?|wording|translations?|layout|pages?|forms?"
     r"|screens?|views?|plan|concept|draft)\b"
+)
+_WORK_OBJECT = (
+    rf"{_WORK_THING}"
     r"(?!\s+(?:deployment|release|environment|site)s?\b"
     r"(?!\s+(?!(?:and|or|before|after|for|of|in|on|at|to|from|with|until|by|as|first)\b)[\w-]))"
 )
 """A thing of the session's own work. One that only names a guarded thing is none: "the test deployment", "the GitHub
 Pages site". The guarded thing follows at once and ends the phrase, so "the tests I deleted", "the draft release notes"
 and "the test deployment script" are work."""
+_WORK_REVIEWED = (
+    rf"{_WORK_THING}"
+    r"(?!\s+(?:deployment|release|environment)s?\b"
+    r"(?!\s+(?!(?:and|or|before|after|of|in|on|at|to|from|with|until|by|as|first)\b)[\w-]))"
+)
+"""Such a thing after "review": to review a site ("the docs site") or a deployment for something ("the test deployment
+for errors") is work a session does itself, unlike an approval of it."""
 _PERSON_REVIEWS = (
     r"(?<!only\s)\b(?:the\s+owner|a\s+person|someone|somebody)\s+(?:must|should|needs?\s+to|has\s+to)\s+"
-    rf"(?:(?:now|still|first|also)\s+)?(?:approve|confirm|review|decide|choose)\s+{_WORK_OBJECT}"
+    r"(?:(?:now|still|first|also)\s+)?"
+    rf"(?:(?:approve|confirm|decide|choose)\s+{_WORK_OBJECT}|review\s+{_WORK_REVIEWED})"
 )
 _WORK_NEEDS = rf"(?:[,;:]|\b(?:and|und)\b)\s*(?:(?:and|und|also)\s+)?{_WORK_OBJECT}\s+(?:also\s+)?{_NEEDED}"
 """Other work a sentence parks on a person beside the protection it reports: an act of a person on a thing of the

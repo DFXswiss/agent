@@ -7,6 +7,7 @@ credential header, so ``state.ok`` proves the injection and the removal of the s
 
 from __future__ import annotations
 
+import contextlib
 import email
 import http.client
 import io
@@ -600,13 +601,17 @@ def test_tls_upstream_must_present_a_valid_certificate(
 
 def stop_reading_after_message_start(api: Api) -> None:
     """A platform request whose client reads only the first chunk and then closes its connection."""
+    stop_reading_after(api, MESSAGES, messages(DEEPSEEK), b"message_start")
+
+
+def stop_reading_after(api: Api, target: str, body: object, first: bytes) -> None:
+    """A request whose client reads only the first chunk, which holds the event `first`, and then closes its
+    connection."""
     connection = api.connection()
-    connection.request(
-        "POST", MESSAGES, body=json.dumps(messages(DEEPSEEK)), headers={"Authorization": f"Bearer {SESSION_TOKEN}"}
-    )
+    connection.request("POST", target, body=json.dumps(body), headers={"Authorization": f"Bearer {SESSION_TOKEN}"})
     response = connection.getresponse()
     assert response.status == 200
-    assert b"message_start" in response.read1(65536)
+    assert first in response.read1(65536)
     connection.sock.shutdown(socket.SHUT_RDWR)
     connection.close()
 
@@ -663,6 +668,46 @@ def test_an_upstream_that_breaks_while_the_rest_is_read_still_records_usage(
     [usage] = wait_for_usage(context, 1)
     assert (usage["status"], usage["input_tokens"], usage["output_tokens"], "cost_usd" in usage) == (200, 5, 1, False)
     assert upstream.completed.wait(10)
+
+
+@pytest.mark.parametrize("broken_by", ["program", "provider"])
+@pytest.mark.parametrize(
+    ("kind", "tokens"), [("api_key", (5, 1)), ("subscription", (5, 1)), ("openai_subscription", (0, 0))]
+)
+def test_a_broken_off_answer_on_a_persons_own_access_is_not_read_on(
+    *,
+    kind: str,
+    tokens: tuple[int, int],
+    broken_by: str,
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    request: pytest.FixtureRequest,
+) -> None:
+    """One rule for both programs: an answer the program leaves is closed at the provider, so it uses up no more of the
+    person's quota. The record keeps what the answer had named: the first program's wire names the input in its first
+    event, the second program's names nothing before its last one. The same holds when the provider breaks off."""
+    second = kind in PROGRAM_KINDS
+    if second:
+        request.getfixturevalue("second_program")
+    target, body = (PROGRAM_ROUTE, responses_body()) if second else (MESSAGES, messages(OPUS))
+    left = broken_by == "program"
+    upstream = raw_upstream(hold=left, hold_cut=not left, responses=second)
+    provision(kind, upstream.url)
+    if left:
+        stop_reading_after(api, target, body, b"response.created" if second else b"message_start")
+        upstream.release()
+    else:
+        upstream.release()
+        with contextlib.suppress(OSError, http.client.HTTPException):
+            api.request("POST", target, body)
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["input_tokens"], usage["output_tokens"]) == (200, *tokens)
+    assert usage["response_bytes"] > 0
+    if left:
+        assert upstream.closed.wait(10)
+        assert not upstream.completed.is_set()
 
 
 def test_an_answer_keeps_its_model_request_slot_while_its_rest_is_read(
@@ -859,6 +904,52 @@ def test_upstream_abort_breaks_the_client_stream(
     connection.close()
     [usage] = wait_for_usage(context, 1)
     assert usage["status"] == 200
+
+
+@pytest.mark.parametrize("step", ["feed", "finish"])
+def test_a_meter_that_fails_never_interrupts_the_answer(
+    *,
+    step: str,
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first program's answer arrives whole and its record is written, whatever fails in reading its usage."""
+
+    def fails(*_args: object) -> None:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(gateway_module.UsageMeter, step, fails)
+    upstream = raw_upstream(plain=True)
+    provision("api_key", upstream.url)
+    answer = api.request("POST", MESSAGES, messages(OPUS, stream=False))
+    assert (answer.status, answer.json()) == (200, {"type": "message", "usage": {"input_tokens": 3}})
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["input_tokens"], usage["response_bytes"]) == (200, 0, len(answer.body))
+
+
+def test_a_meter_that_fails_while_the_rest_is_read_does_not_end_the_reading(
+    raw_upstream: Callable[..., Any],
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    upstream = raw_upstream(hold=True)
+    provision("platform", upstream.url)
+    stop_reading_after_message_start(api)
+
+    def fails(*_args: object) -> None:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(gateway_module.UsageMeter, "feed", fails)
+    upstream.release()
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["status"], usage["input_tokens"], usage["output_tokens"], "cost_usd" in usage) == (200, 5, 1, False)
+    assert upstream.completed.wait(10)
+    assert not upstream.closed.is_set()
 
 
 def test_upstream_closing_without_answer_is_502(

@@ -10,9 +10,10 @@ clients); the device's answers are outbox items as the runner of step 2 sends th
 from __future__ import annotations
 
 import threading
+from dataclasses import dataclass
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -21,8 +22,8 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.capacity import jobs as capacity_jobs
-from agent_hub.capacity import marks, rebalance, room
 from agent_hub.config import load_config
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.db.pool import transaction
@@ -32,7 +33,8 @@ from agent_hub.operations import placement
 from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import PushContext
 from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
-from agent_hub.scheduler.core import LOAD_FRESH_SECONDS
+from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler.core import LOAD_FRESH_SECONDS, Capacity, Placement
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -2845,3 +2847,47 @@ def test_open_moves_spread_even_when_the_first_target_has_room_for_both(moves: M
     moves.make_short()
     assert moves.run() == 2
     assert {moves.mark(session).target for _, session in tasks} == {moves.room.id, second.id}
+
+
+@dataclass(frozen=True)
+class _Ranked:
+    """A candidate of a plan as `room.pick` reads it: its device, capacity, reservations and occupancy."""
+
+    device_id: str
+    capacity: Capacity
+    reserved: disk.Reserved = disk.NONE
+    occupancy: int = 0
+
+
+def test_a_pick_reads_every_ranked_candidate_in_one_batch_without_the_task_and_takes_the_first_with_room(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #2651: no test pinned that `room.pick` reads the bookings of its ranked candidates in one batch
+    (`booked_many`) without the moved task's own (`without=chosen.task_id`) and takes the first that still has room, so
+    a return to one read per candidate (`booked_mib`) or a lost `without` passed every test. Three candidates with
+    9,000 MiB free for a need of 4,096 MiB: the first ranked is booked full, the second and third have room."""
+    now = parse_time("2026-12-28T00:00:00.000Z")
+    free = Capacity.of({**ROOM, "memory_free_mib": 9000})
+    ranked = [_Ranked(name, free) for name in ("dev-a", "dev-b", "dev-c")]
+    targets = tuple(Placement(item.device_id, 1000) for item in ranked)
+    chosen = room.Plan("task-moved", "dev-source", 4096, targets, tuple(cast(Any, ranked)), False)
+    batches: list[tuple[list[str], Any, Any]] = []
+
+    def booked_many(_connection: Any, devices: list[str], at: Any, *, without: Any = None) -> dict[str, int]:
+        batches.append((list(devices), at, without))
+        return {device: 6000 if device == "dev-a" else 0 for device in devices}
+
+    def one_by_one(*_args: Any, **_kwargs: Any) -> int:
+        raise AssertionError("a pick reads its bookings in one batch (`room.booked_many`)")
+
+    monkeypatch.setattr(load, "task_model", lambda _connection, _task: False)
+    monkeypatch.setattr(occupancy, "counts", lambda _connection, devices: dict.fromkeys(devices, 0))
+    monkeypatch.setattr(room, "with_image_memory", lambda _connection, items: items)
+    monkeypatch.setattr(room, "eligible", lambda items, _now: [(item, None) for item in items])
+    monkeypatch.setattr(room, "delayed", lambda _item: False)
+    monkeypatch.setattr(room, "booked_many", booked_many)
+    monkeypatch.setattr(room, "booked_mib", one_by_one)
+    assert room.pick(cast(Any, None), chosen, now) == targets[1]
+    assert batches == [(["dev-a", "dev-b", "dev-c"], now, "task-moved")]
+    assert room.pick(cast(Any, None), chosen, now, prefer="dev-c") == targets[2]
+    assert batches[1] == (["dev-c", "dev-a", "dev-b"], now, "task-moved")

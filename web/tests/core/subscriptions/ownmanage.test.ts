@@ -4,7 +4,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
+import { loadSubscriptions } from '../../../src/core/subscriptions/subscriptions';
 import { loadOwnManaged, type OwnManaged, unreadCode } from '../../../src/core/subscriptions/ownmanage';
+import { manageWorld, MINE, programBody, SEAT } from '../credentials/manage-hub';
 import { A, B, body, ORG, reading, world } from '../credentials/sub-hub';
 import { actor, TS } from '../log/world';
 import { SUMMARY } from './answer';
@@ -33,6 +35,45 @@ function parts(shown: OwnManaged | null = null) {
   return { seen, reading: { shown, onPart: (part: OwnManaged) => void seen.push(part) } };
 }
 const states = (found: OwnManaged) => found.items.map((item) => [item.id, item.status]);
+
+describe('what an own login needs, at a hub before the one list too', () => {
+  const NEED = { cause: 'provider_refused', blocker: 'manual', since: TS };
+  /** A hub with one own login of a provider, and what both pages say of it: its status and the code beside it. */
+  async function shown(id: string, older: boolean, ready: (w: Awaited<ReturnType<typeof manageWorld>>) => void) {
+    const w = await manageWorld({ older });
+    const program = id === MINE;
+    await w.put(id, program ? programBody() : body(), { own: true, program, primary: program });
+    ready(w);
+    const [managed] = (await loadOwnManaged(w.t.context)).items;
+    const [row] = await loadSubscriptions(w.t.context);
+    return { w, managed: [managed!.status, managed!.code], row: [row!.status, row!.code], link: row!.byKind !== true };
+  }
+
+  it.each([
+    [SEAT, false],
+    [SEAT, true],
+    [MINE, false],
+    [MINE, true],
+  ])('asks for the login the hub names of %s (older hub: %s)', async (id, older) => {
+    const refused = await shown(id, older, (w) => void w.needs.set(id, NEED));
+    expect(refused).toMatchObject({ managed: ['login_needed', null], row: ['login_needed', null] });
+    const fine = await shown(id, older, () => undefined);
+    expect(fine).toMatchObject({ managed: ['logged_in', null], row: ['logged_in', null] });
+    // the limits of the second provider's own login have no route at an older hub
+    expect(fine.link).toBe(id === SEAT || !older);
+    // the figures are read for that one case alone
+    expect(fine.w.t.client.of(SUMMARY).length > 0).toBe(id === MINE && older);
+  });
+
+  it('gives no verdict while an older hub does not say it, except on a login that holds no token', async () => {
+    const silent = await shown(MINE, true, (w) => void w.t.client.on(SUMMARY, unavailable));
+    expect(silent).toMatchObject({ managed: ['unchecked', 'unavailable'], row: ['measured', 'unavailable'] });
+    const { w } = silent;
+    await w.put(MINE, { relogin: 'logged_out' }, { own: true, program: true, primary: true });
+    expect(states(await loadOwnManaged(w.t.context))).toEqual([[MINE, 'not_logged_in']]);
+    expect((await loadSubscriptions(w.t.context)).map((row) => row.status)).toEqual(['not_logged_in']);
+  });
+});
 
 describe('the own subscriptions of both providers in one list', () => {
   it('lists both with one shape, each with its provider, the ones with the most room first', async () => {
@@ -97,7 +138,9 @@ describe('the own subscriptions of both providers in one list', () => {
     const whole = await loadOwnManaged(t.context);
     expect(whole.items).toHaveLength(2);
     t.client.on(LIST, unavailable);
-    const broken = await loadOwnManaged(t.context, parts(whole).reading);
+    const first = parts(whole);
+    const broken = await loadOwnManaged(t.context, first.reading);
+    expect(first.seen).toEqual([{ ...whole, whole: false }]);
     expect(broken).toEqual({ items: whole.items, whole: false, failed: 'unavailable' });
     // read again after the failure: it is over until the next answer
     const again = parts(broken);
@@ -143,7 +186,51 @@ describe('the own subscriptions of both providers in one list', () => {
     const { seen, reading: read } = parts(shown);
     expect(states(await loadOwnManaged(t.context, read))).toEqual([[SECOND, 'logged_in']]);
     expect(seen.flatMap(states).map(([, status]) => status)).toEqual(['login_needed', 'logged_in']);
-    expect(seen.every((part) => part.whole)).toBe(true);
+  });
+
+  it.each([
+    { provider: 'claude', slow: A },
+    { provider: 'openai', slow: SECOND },
+  ])('is not whole while $provider is read again, and keeps every row', async ({ slow }) => {
+    const { t, hub } = await world();
+    await second(hub);
+    await hub.add(A, body());
+    const shown = await loadOwnManaged(t.context);
+    expect(shown.whole).toBe(true);
+    let release = () => undefined as void;
+    hub.heldGet.set(slow, new Promise<void>((resolve) => (release = resolve)));
+    const { seen, reading: read } = parts(shown);
+    const loading = loadOwnManaged(t.context, read);
+    // the other record is there
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(1));
+    release();
+    expect(await loading).toEqual(shown);
+    expect(seen.map((part) => part.whole)).not.toContain(true);
+    expect(seen.map(states)).toEqual(seen.map(() => states(shown)));
+  });
+
+  it.each([
+    { provider: 'claude', broken: A, slow: SECOND },
+    { provider: 'openai', broken: SECOND, slow: A },
+  ])('names the failed read of $provider while another one hangs, until the next read', async ({ broken, slow }) => {
+    const { t, hub } = await world();
+    await second(hub);
+    await hub.add(A, body());
+    let release = () => undefined as void;
+    hub.heldGet.set(slow, new Promise<void>((resolve) => (release = resolve)));
+    hub.failGet.set(broken, new HubError('unavailable', 503));
+    const { seen, reading: read } = parts();
+    const loading = loadOwnManaged(t.context, read);
+    await vi.waitFor(() => expect(unreadCode(seen.at(-1)!)).toBe('unavailable'));
+    release();
+    const found = await loading;
+    expect(unreadCode(found)).toBe('unavailable');
+    // the row stays while it is read again, its old failure does not
+    const again = parts(found);
+    const next = await loadOwnManaged(t.context, again.reading);
+    expect(states(again.seen[0]!)).toEqual(states(found));
+    expect(unreadCode(again.seen[0]!)).toBeNull();
+    expect(unreadCode(next)).toBe('unavailable');
   });
 });
 
@@ -166,6 +253,24 @@ describe('the state of the own login of the second provider', () => {
     t.client.on(LIST, () => ({ subscriptions: hub.list().subscriptions.map((item) => ({ ...item, need })) }));
     expect((await loadOwnManaged(t.context)).items).toMatchObject([{ status, code: null, email: 'own@example.com' }]);
   });
+
+  it.each([
+    ['nothing', false],
+    ['a login', true],
+  ])(
+    'is "not verifiable" for either provider when its record does not verify, also while the need names %s',
+    async (_name, unreadable) => {
+      const { t, hub } = await world();
+      await hub.add(A, body({ name: 'Claimed' }), { owner: B, reading: reading(50, unreadable) });
+      const login = { ...LOGIN, name: 'Mine', note: 'a note' };
+      await second(hub, login, { owner: B, reading: reading(60, unreadable) });
+      const claims = { status: 'unverifiable', code: 'header_invalid', name: null, note: null, email: null };
+      expect((await loadOwnManaged(t.context)).items).toMatchObject([
+        { ...claims, id: A },
+        { ...claims, id: SECOND },
+      ]);
+    },
+  );
 
   it('is "not checked yet", never "logged in", when its record cannot be read', async () => {
     const { t, hub } = await world();

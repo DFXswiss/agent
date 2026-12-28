@@ -62,6 +62,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/tests': 'the test runs behind the figures of that page',
   '/github/:owner/endpoints': 'the endpoints behind the figures of that page',
   '/github/:owner/ignored': 'the ignored entries of both lists, below that page: "Show all {n}"',
+  '/github/:owner/ignored/repositories': 'how much each repository ignores, below that page: "Show all {n}"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
   '/deploy/:target/:request/keys':
@@ -249,6 +250,13 @@ const ROWS: Readonly<Record<string, string>> = {
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  // the frame of one provider's plans on the assumptions page of the AI value overview (ADR-1164)
+  ProviderGroup: {
+    modules: ['src/ui/screens/costs/value/parts.tsx', 'src/ui/screens/costs/value/prices.tsx'],
+    reason:
+      "the heading of one provider around the tiers of the period and around an admin's price fields: a frame of two " +
+      'different lists on one page, no figure of its own',
+  },
   // the to-do list of a task (switch task_todos, pull-request-records.md "The to-do list of a task")
   TodoList: {
     modules: ['src/ui/records/PullRecords.tsx', 'src/ui/records/TaskTodos.tsx'],
@@ -865,6 +873,11 @@ const SUB_PAGES: Readonly<
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
   },
+  // every workgroup one item of the vault may be used in, from the item's "Details"
+  '/settings/connections/vault/workgroups': {
+    landing: '/settings/connections/vault',
+    module: 'src/ui/settings/sections/vault/VaultWorkgroupsScreen.tsx',
+  },
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)
   '/o/:org/monitoring/runner-usage': {
@@ -1112,6 +1125,11 @@ const SUB_PAGES: Readonly<
   '/github/:owner/ignored': {
     landing: '/github/:owner',
     module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
+  },
+  // every row of its table "Ignored per repository" (ADR-3234)
+  '/github/:owner/ignored/repositories': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/IgnoredReposScreen.tsx',
   },
   // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
   '/deploy/:target/:request/keys': {

@@ -56,11 +56,14 @@ def test_a_head_is_finished_once_its_author_only_waits_or_pushes_nothing_more() 
         assert step(led(**author), waiting, machine.AUTHOR_WAIT).order is None
         for found, later in (
             (led(), MINUTE),  # its turn ended
-            (led(**author, testing=True), MINUTE),  # it waits for a test run or the checks of the pushed head
             (led(**author), machine.AUTHOR_WAIT + MINUTE),
         ):
             assert order_of(step(found, waiting, later)).kind == "review_1"
-        assert order_of(step(led(**author, testing=True), State())).kind == "review_1"  # seen first while it waits
+    # it waits for a test run or the checks of the pushed head; a subagent that does is no `writing` one any more
+    tests = led(turn_ended=False, testing=True)
+    assert order_of(step(tests, step(led(turn_ended=False), State()), MINUTE)).kind == "review_1"
+    assert order_of(step(tests, State())).kind == "review_1"  # seen first while it waits
+    assert step(led(writing=True, testing=True), State()).order is None  # another session waits, its author writes
     assert machine.AUTHOR_WAIT < machine.FIX_WAIT
 
 
@@ -81,6 +84,10 @@ def test_only_a_job_that_writes_the_head_waits_for_the_turn_on_it() -> None:
     assert State.of(conflict.json(NOW)) == conflict
     ended = step(led(mergeable="conflict"), conflict, 2 * MINUTE)
     assert (order_of(ended).id, order_of(ended).parked) == (order_of(conflict).id, False)
+    assert (order_of(ended).waited, State.of(ended.json(NOW))) == (True, ended)
+    # offered again it is a new job, which has waited for no turn (`store.delivered` judges the one it reaches)
+    offered = step(led(mergeable="conflict", gone=True), delivered(ended), 3 * MINUTE)
+    assert (order_of(offered).reoffered, order_of(offered).waited) == (1, False)
     second = step(led(review1=clean(1), turn_ended=False), delivered(review), MINUTE)
     assert (order_of(second).kind, order_of(second).parked) == ("review_2", False)
     waiting = step(led(turn_ended=False, testing=True), State())

@@ -15,6 +15,7 @@
   "picker.none": "Nichts passt zur Suche",
   "picker.count": "Treffer: {count}",
   "picker.chosen": "Gewählt ({count}): {names}",
+  "picker.number": "Nr. {number}",
   "picker.choices": "Auswahl",
   "picker.workgroups": "Workgroups suchen",
   "picker.orgs": "Organisationen suchen"

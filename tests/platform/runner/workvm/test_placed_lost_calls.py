@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -18,6 +19,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_runner import sealfile
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.store.migrate import migrate
@@ -31,11 +33,12 @@ from agent_runner.workvm.manager import CallFailed, WorkVms
 from agent_runner.workvm.placed_source import PlacedShell, PlacedSource
 from agent_runner.workvm.shell import EXIT_REFUSED
 
-from .kit import World, session
+from .kit import FakeGuest, Job, World, pack_tar, session
 from .test_placed_source import ID, OTHER, HubSide, answer, live_session, recorded, rows, wire
 from .test_remote_calls_stream import PLACEMENT
 from .test_remote_calls_stream import Hub as Sockets
 from .test_remote_shell import JOBS, SimVm
+from .test_remote_shell import placed as in_memory
 from .test_ssh_jobs import ENV, ITEM, Relays, make_key
 
 EXEC: dict[str, Any] = {"cpus": 4, "command": "make", "sync": "none", "wait_seconds": 0}
@@ -175,16 +178,70 @@ def test_the_source_says_what_it_knows_of_a_call_without_an_answer(
     assert logs == ["error=LinkBroken"]
 
 
-@pytest.mark.parametrize(("word", "ran"), [("call_expired", True), ("call_refused", None)])
-def test_a_refusal_of_the_target_says_whether_the_call_may_have_run(word: str, ran: bool | None) -> None:
-    """`call_expired` is the answer of a call that ran. The target also refuses a call that ran and whose kept answer it
-    may not read any more, so `call_refused` after the whole call proves nothing."""
+@pytest.mark.parametrize("word", ["call_expired", "call_refused"])
+def test_a_refusal_of_the_whole_call_never_says_whether_it_ran(word: str) -> None:
+    """The target gave the call's answer up, or may not read it any more: it ran, or its input could not be stored."""
 
     async def scene() -> ShellResult:
         cut = Cut(2, word)
         return await start(placed_shell(remote.RemoteShell(cut.opened, cut.seal), []))
 
-    assert asyncio.run(scene()) == ShellResult(EXIT_REFUSED, b"", False, Lost(ran, False))
+    assert asyncio.run(scene()) == ShellResult(EXIT_REFUSED, b"", False, Lost(None, False))
+
+
+def test_a_call_whose_input_was_never_stored_is_not_said_to_have_run_once_its_answer_was_given_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The target's disk is full for the input of the start, its answer is lost with the stream, and the answer of a
+    later call takes its place (`KEPT_CALLS`): the repetition hears `call_expired`, though nothing ever ran."""
+    monkeypatch.setattr(remote, "KEPT_CALLS", 1)
+    open_write, failures = sealfile.open_write, [OSError(errno.ENOSPC, "full")]
+    words: list[str | None] = []
+
+    def full_once(path: Path, *seal: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return open_write(path, *seal)
+
+    async def scene() -> tuple[ShellResult, SimVm]:
+        vm = SimVm(tmp_path / "vm")
+        _shell, hub = in_memory(vm, tmp_path)
+        keys = hub.server.seal
+        streams: list[Any] = []
+        other = remote.RemoteShell(hub.opener, keys)
+
+        class Heard:
+            def __init__(self, link: Any) -> None:
+                self.send = link.send
+                self.link = link
+
+            async def recv(self) -> bytes | str:
+                if len(streams) == 1:  # the answer is there and never arrives
+                    while not hub.server.kept or hub.sent["source"] < 2:
+                        await asyncio.sleep(0.01)
+                    assert (await other(jobs.version_argv(), stdin=None, timeout=5.0, limit=64)).returncode == 0
+                    raise ConnectionError("cut")
+                message = await self.link.recv()
+                words.append(remote.opened(keys, "target", message)[1].get("error"))
+                return cast(bytes, message)
+
+        @contextlib.asynccontextmanager
+        async def opened() -> AsyncIterator[Any]:
+            async with hub.opener() as link:
+                streams.append(link)
+                yield Heard(link)
+
+        monkeypatch.setattr(sealfile, "open_write", full_once)
+        shell = placed_shell(remote.RemoteShell(opened, keys), [])
+        found = await start(shell)
+        await shell.close()
+        await other.close()
+        return found, vm
+
+    found, vm = asyncio.run(scene())
+    assert (failures, words) == ([], ["call_expired"])
+    assert [call[3] for call in vm.calls] == ["version"]
+    assert found == ShellResult(EXIT_REFUSED, b"", False, Lost(None, False))
 
 
 def test_a_call_with_a_stream_is_left_to_its_time(tmp_path: Path) -> None:
@@ -319,10 +376,12 @@ def test_work_that_outlives_its_tool_call_waits_for_a_stream_beyond_the_calls_an
     assert found == ShellResult(0, b"", False)
 
 
-def test_a_caller_cancelled_twice_leaves_no_question_and_no_open_output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("again", [1, 3])
+def test_a_caller_cancelled_again_leaves_no_task_and_no_open_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, again: int
 ) -> None:
-    """The second cancellation comes while the first is still ending the call (`RemoteShell` may swallow one)."""
+    """The further cancellations come while the first is still ending the call (`RemoteShell` may swallow one): the
+    caller ends only once the call, the look at the hub and the output did."""
     closed: list[Path] = []
 
     class Output:
@@ -333,7 +392,7 @@ def test_a_caller_cancelled_twice_leaves_no_question_and_no_open_output(
             closed.append(self.path)
 
     monkeypatch.setattr(placed_source, "_Output", Output)
-    monkeypatch.setattr(placed_source, "QUEUE_POLL", 5.0)
+    monkeypatch.setattr(placed_source, "QUEUE_POLL", 0.5)
 
     async def scene() -> None:
         begun, ending = asyncio.Event(), asyncio.Event()
@@ -355,12 +414,12 @@ def test_a_caller_cancelled_twice_leaves_no_question_and_no_open_output(
         await begun.wait()
         call.cancel()
         await ending.wait()
-        call.cancel()
+        for _ in range(again):
+            call.cancel()
+            await asyncio.sleep(0.01)
         with pytest.raises(asyncio.CancelledError):
-            await call
-        for _ in range(5):
-            await asyncio.sleep(0)
-        assert len(asyncio.all_tasks() - before) <= 1  # the call itself, cancelled; not the look at the hub
+            await asyncio.wait_for(asyncio.shield(call), 10.0)
+        assert asyncio.all_tasks() - before == set()
 
     asyncio.run(scene())
     assert closed == [tmp_path / "out"]
@@ -406,6 +465,9 @@ NO_ANSWER = {
 }
 
 
+JOB_GONE = manager_module.JOB_LOST.format(job_id=JOBS[0], workvm_id=ID)
+
+
 @pytest.fixture
 def _one_job(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(jobs, "new_job_id", lambda: JOBS[0])
@@ -437,7 +499,8 @@ def test_the_next_command_after_a_restart_of_the_target_ends_the_vm_and_did_not_
 def test_a_command_whose_start_got_no_answer_says_once_what_became_of_it(
     world: World, tool: str, ran: bool | None, ended: bool
 ) -> None:
-    """Only a command that did not run may be run again without a look; a VM that may still run stays."""
+    """Only a command that did not run may be run again without a look; a VM that may still run stays. A job that may
+    have started is followed, and once its VM ended, a later call of it names that end."""
     silent(world, "start", ran, ended=ended)
     arguments = EXEC if tool == "workvm_exec" else {"cpus": 4, "url": "https://example.test/"}
 
@@ -447,10 +510,128 @@ def test_a_command_whose_start_got_no_answer_says_once_what_became_of_it(
             placed.over[PLACEMENT] = "state=ended reason=restart"
         assert await failed(vms, tool, arguments) == ("unavailable", (ENDED if ended else NO_ANSWER)[ran])
         assert hub.cancelled == ([(PLACEMENT, "stopped")] if ended else [])
-        assert vms.runs == {}
+        assert set(vms.runs) == (set() if ended or ran is False else {JOBS[0]})
+        if ended:
+            gone = manager_module.NO_VM if ran is False else JOB_GONE
+            for later in ("workvm_output", "workvm_kill"):
+                assert await failed(vms, later, {"job_id": JOBS[0], "wait_seconds": 0}) == ("not_found", gone)
 
     world.run(body)
     assert [state for state, *_ in rows(world)] == ["deleted" if ended else "running"]
+
+
+@pytest.mark.usefixtures("_one_job")
+@pytest.mark.parametrize("ran", [True, None], ids=["ran", "unknown"])
+@pytest.mark.parametrize("by", ["pass", "release"])
+def test_a_job_whose_start_got_no_answer_names_the_later_end_of_its_vm(world: World, by: str, ran: bool | None) -> None:
+    """The VM ends only after the tool error of the start, on its device or by a release that finds no such job yet:
+    neither tool says that the session has no work VM, or that the job was still running."""
+    live_session(world)
+    silent(world, "start", ran, ended=False)
+
+    async def body(vms: WorkVms) -> None:
+        placed, hub = await running(world, vms)
+        assert await failed(vms, "workvm_exec", EXEC) == ("unavailable", NO_ANSWER[ran])
+        if by == "pass":
+            hub.standing = RESTARTED
+            assert await placed.settle(vms) == [ID]
+        else:
+            await vms.release(session(), {})
+        for tool in ("workvm_output", "workvm_kill", "workvm_output"):
+            assert await failed(vms, tool, {"job_id": JOBS[0], "wait_seconds": 0}) == ("not_found", JOB_GONE)
+        assert vms.runs == {}
+
+    world.run(body)
+
+
+@pytest.mark.usefixtures("_one_job")
+@pytest.mark.parametrize("first", ["cancelled", "vm-ended"])
+def test_a_start_given_up_on_its_way_names_the_end_of_its_vm(world: World, first: str) -> None:
+    """The call is cancelled before its answer, or a call beside it hears first that the VM ended."""
+
+    async def body(vms: WorkVms) -> None:
+        placed, _hub = await running(world, vms)
+        kit, sent = vms.deps.shell_for, asyncio.Event()
+
+        def shell_for(vm: Any) -> Any:
+            shell = kit(vm)
+
+            async def call(argv: Any, **options: Any) -> ShellResult:
+                if argv[3] == "start":
+                    sent.set()
+                    await asyncio.Event().wait()
+                return await shell(argv, **options)
+
+            return call
+
+        vms.deps.shell_for = shell_for
+        command = asyncio.ensure_future(vms.call(None, session(), "workvm_exec", EXEC))
+        await asyncio.wait_for(sent.wait(), 10.0)
+        [vm] = await records.placed(vms.deps.db)
+        if first == "vm-ended":
+            placed.over[PLACEMENT] = "state=ended reason=restart"
+            assert await placed.lost(vms, vm)
+        command.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await command
+        if first == "cancelled":
+            assert list(vms.runs) == [JOBS[0]]
+            placed.over[PLACEMENT] = "state=ended reason=restart"
+            assert await placed.lost(vms, vm)
+        assert vms.runs == {}
+        assert await failed(vms, "workvm_output", {"job_id": JOBS[0], "wait_seconds": 0}) == ("not_found", JOB_GONE)
+
+    world.run(body)
+
+
+@pytest.mark.usefixtures("_one_job")
+@pytest.mark.parametrize("arrived", [True, False], ids=["started", "never-started"])
+def test_an_uncertain_start_is_followed_until_its_vm_settles_it(world: World, arrived: bool) -> None:
+    """A VM that does not name the job proves nothing while the start may still take effect there. After that the job is
+    forgotten and holds nothing; one the VM names is a job like any other."""
+    live_session(world)
+    silent(world, "start", None, ended=False)
+
+    async def body(vms: WorkVms) -> None:
+        placed, _hub = await running(world, vms)
+        assert await failed(vms, "workvm_exec", EXEC) == ("unavailable", NO_ANSWER[None])
+        assert await placed.settle(vms) == []
+        assert vms.runs[JOBS[0]].unsure_until == world.now + manager_module.START_SETTLED
+        if arrived:
+            job = world.helper.jobs[JOBS[0]] = Job(command="make")
+            assert await placed.settle(vms) == []
+            assert vms.runs[JOBS[0]].unsure_until is None
+            job.state, job.exit_code = "exited", 0
+        world.now += manager_module.START_SETTLED
+        assert vms.executing(ID)
+        assert await placed.settle(vms) == []
+        assert not vms.executing(ID)
+        assert vms.lost_jobs == {}
+
+    world.run(body)
+    assert [state for state, *_ in rows(world)] == ["running"]
+
+
+@pytest.mark.usefixtures("_one_job")
+def test_an_answer_to_a_question_from_before_the_deadline_does_not_forget_the_job(world: World) -> None:
+    """The VM is asked while the start may still take effect and answers only after that: the start may lie between."""
+    silent(world, "start", None, ended=False)
+
+    def late(seen: World) -> None:
+        if seen.shell_calls[-1][1] == "wait":
+            seen.now += manager_module.START_SETTLED
+
+    async def body(vms: WorkVms) -> None:
+        await running(world, vms)
+        assert await failed(vms, "workvm_exec", EXEC) == ("unavailable", NO_ANSWER[None])
+        world.on_shell = late
+        await failed(vms, "workvm_output", {"job_id": JOBS[0], "wait_seconds": 0})
+        assert set(vms.runs) == {JOBS[0]}
+        world.on_shell = None
+        await failed(vms, "workvm_output", {"job_id": JOBS[0], "wait_seconds": 0})
+        assert vms.runs == {}
+
+    world.run(body)
 
 
 @pytest.mark.usefixtures("_one_job")
@@ -524,6 +705,50 @@ def test_a_command_that_may_run_keeps_its_ssh_keys(
     assert [row["detail"]["result"] for row in relays.rows] == ["stopped" if kept else "not_started"]
     assert due["start"] is not None
     assert due.get("wait") is None
+
+
+def test_a_command_cancelled_after_its_start_was_sent_keeps_its_ssh_keys(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job may run on the other device, so its agent connection is not ended as one of a job that never started."""
+
+    async def open_keys(_context: Any, _session_id: str, item_ids: list[str]) -> list[ssh.Key]:
+        return [make_key(item_id) for item_id in item_ids]
+
+    monkeypatch.setattr(ssh, "open_keys", open_keys)
+    relays = Relays()
+
+    async def body(vms: WorkVms) -> None:
+        await running(world, vms)
+        relays.wire(vms)
+        kit, sent = vms.deps.shell_for, asyncio.Event()
+
+        def shell_for(vm: Any) -> Any:
+            shell = kit(vm)
+
+            async def call(argv: Any, **options: Any) -> ShellResult:
+                if argv[3] == "start":
+                    sent.set()
+                    await asyncio.Event().wait()
+                return await shell(argv, **options)
+
+            return call
+
+        vms.deps.shell_for = shell_for
+        command = asyncio.ensure_future(vms.call(ENV, session(), "workvm_exec", EXEC | {"ssh_keys": [ITEM]}))
+        await asyncio.wait_for(sent.wait(), 10.0)
+        command.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await command
+        [(_vm, _argv, relay)] = relays.started
+        assert relay.killed is False
+        [forwarding] = vms.ssh_agents.running.values()
+        relay.end()
+        assert forwarding.task is not None
+        await forwarding.task
+
+    world.run(body)
+    assert [row["detail"]["result"] for row in relays.rows] == ["stopped"]
 
 
 def dues(world: World) -> dict[str, float | None]:
@@ -689,6 +914,82 @@ def test_a_sync_of_a_vm_that_ended_on_its_device_says_so_also_while_the_hub_take
         assert placed.over == {}
 
     world.run(body)
+
+
+def test_a_sync_is_not_tied_to_the_answer_of_its_tool_call(world: World) -> None:
+    """Both directions reach the VM without a due answer; a command keeps its own."""
+    due: dict[str, float | None] = {}
+
+    def look(found: World) -> None:
+        due[found.shell_calls[-1][1]] = jobs.ANSWER_BY.get()
+
+    async def body(vms: WorkVms) -> None:
+        await running(world, vms)
+        world.workspace, world.helper.pack = {"a.txt": b"A"}, pack_tar({"b.txt": b"B"})
+        world.on_shell = look
+        await vms.call(None, session(), "workvm_sync", {"direction": "to_vm"})
+        await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": "out"})
+        await vms.call(None, session(), "workvm_exec", EXEC)
+
+    world.run(body)
+    assert (due["apply"], due["pack"]) == (None, None)
+    assert due["start"] is not None
+
+
+@pytest.mark.parametrize("ended", [False, True], ids=["vm-runs", "vm-ended"])
+def test_a_mirror_whose_export_outlasts_the_answer_and_the_stream_goes_on_until_the_vm_ends(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ended: bool
+) -> None:
+    """The export takes 0.6 s: the answer of the tool is due after 0.2 s, and the stream closes after 0.1 s without a
+    call. The files arrive over a new stream; once the hub says that the placement ended, the call ends at once."""
+    monkeypatch.setattr(manager_module, "_budget", lambda *_: 0.2)
+    sockets, vm = Sockets(), SimVm(tmp_path / "vm")
+    world.workspace = {"a.txt": b"A"}
+    streams: list[int] = []
+
+    class Slow(FakeGuest):
+        async def export_files(self, *arguments: Any, **options: Any) -> str:
+            await asyncio.sleep(0.6)
+            streams.append(sockets.hints)
+            sockets.running = not ended
+            return await super().export_files(*arguments, **options)
+
+    async def guest_for(env: Any, local: Any) -> Any:
+        return Slow(world)
+
+    async def served(argv: Any, **options: Any) -> ShellResult:
+        if argv[3] == "crypt":
+            return ShellResult(0, b'{"state": "open"}\n', False)
+        return await vm(argv, **options)
+
+    monkeypatch.setattr(snapshot, "guest_for", guest_for)
+
+    async def body(vms: WorkVms) -> float:
+        placed, _hub = await running(world, vms)
+
+        async def over() -> bool:
+            if not sockets.running:
+                placed.over[PLACEMENT] = "state=lost reason=device_lost"
+            return not sockets.running
+
+        remote_shell = sockets.placed(cast(SimVm, served), tmp_path, idle=0.1)
+        shell = placed_shell(remote_shell, world.logs, over)
+        monkeypatch.setattr(vms.deps, "shell_for", lambda _vm: shell)
+        await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)  # the stream the export outlasts
+        began = time.monotonic()
+        if ended:
+            error, message = await failed(vms, "workvm_sync", {"direction": "to_vm"})
+            assert (error, message.split(":")[0]) == ("unavailable", "The call has no result")
+        else:
+            assert (await vms.call(None, session(), "workvm_sync", {"direction": "to_vm"}))["files"] == 1
+            assert sockets.hints > streams[0]
+        seconds = time.monotonic() - began
+        await shell.close()
+        return seconds
+
+    assert world.run(body) < 10.0
+    assert (tmp_path / "vm" / "a.txt").exists() is not ended
+    assert [state for state, *_ in rows(world)] == ["deleted" if ended else "running"]
 
 
 def test_a_vm_of_this_device_answers_as_before(world: World) -> None:
