@@ -1861,7 +1861,11 @@ Example, two parts and their combination:
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
 - Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; after it the last report is `ended`.
 - The VM idles, stops, starts again at the next call and goes after its keep time like the device's own work VMs, by the time of the last call it served.
+  A stopped VM answers a request for its job list with an empty list and stays stopped; that request is no use of it.
+- A placed VM in which its session opened a browser belongs to that browser session: the device's idle passes leave it, and the session's device ends it by the browser's own idle time.
+- The device opens the task volume of a placed VM with its own key of that VM, also when the session's device asks for it, so the volume opens again after a reboot inside the VM.
 - The inputs and kept answers of its calls lie on the device only as files sealed with the key of the session's task ([ADR-776](../adr/776-a-closed-task-leaves-nothing-on-the-runner.md) section 2b); without that key the device refuses the call.
+  It keeps the newest 1024 answers of a placement and at most 1 GiB of them, besides the newest one and those it is sending; a repeated call whose answer went is refused `call_expired` and never runs again.
 - Its session need not run on this device: the VM's runtime is billed to that session, its samples name it with the role `session`, and the device sends no `workvm.state` event for it.
 - Its samples say `executing` while a call of its session is in progress or a job runs in it: known from the call that started the job and from the job list the health pass reads anyway, so at most one such answer old.
 - The placement ends when the hub lists it no more, also when the whole section is missing, when a report finds it ended, or when its VM went: the calls end, the VM is deleted (`placement_ended`), its scratch directory goes, and `ended` is reported with the reason.
