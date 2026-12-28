@@ -434,7 +434,8 @@ def test_a_refusal_an_older_controller_judged_by_a_renamed_check_is_judged_again
 
 def test_a_refusal_the_hub_recorded_is_not_asked_again(tmp_path: Path) -> None:
     """The hub recorded the refusal and its answer was lost: it no longer lists the start, which is dropped."""
-    control, link, _github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
     _saved_with_names(tmp_path, names=["old-lint", "unit"], end="unknown_check")
     link.hub.starts[START] = own_start()
     link.hub.ended[START] = ("refused", "unknown_check", "device-a")
