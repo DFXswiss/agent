@@ -329,10 +329,10 @@ describe('the reviews of a release', () => {
       onPlaces: (places) => void told.push(places),
     });
     await rows();
-    expect(told).toEqual([]); // no grant, nothing to hand on
+    expect(told).toEqual([[]]); // no grant: the page learns that the hub answered
     given.now = () => answer(t.wg);
     again();
-    await waitFor(() => expect(told).toEqual([[{ org: t.org, wg: t.wg }]]));
+    await waitFor(() => expect(told).toEqual([[], [{ org: t.org, wg: t.wg }]]));
     given.now = () => {
       throw new HubError('unavailable', 503);
     };
@@ -342,11 +342,11 @@ describe('the reviews of a release', () => {
     given.now = () => answer(t.wg, { open: false });
     again();
     await waitFor(() => expect(screen.queryByTestId('release.reviews')).toBeNull());
-    expect(told).toHaveLength(1);
+    expect(told).toHaveLength(2);
     given.now = () => answer(t.wg, { start_in: [] });
     again();
-    await waitFor(() => expect(told).toHaveLength(2));
-    expect(told[1]).toEqual([]);
+    await waitFor(() => expect(told).toHaveLength(3));
+    expect(told[2]).toEqual([]);
   });
 
   it('names no workgroup of an organization whose first read failed', async () => {
@@ -357,7 +357,7 @@ describe('the reviews of a release', () => {
     const { t } = await section(fails, { release: true, onPlaces: (places) => void told.push(places) });
     await screen.findByTestId('release.reviews.unread');
     expect(t.client.of(route(t.org))).toHaveLength(1);
-    expect(told).toEqual([]);
+    expect(told).toEqual([[]]);
   });
 
   it('links the report once its record opens, and not after a read that failed', async () => {

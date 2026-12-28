@@ -4,7 +4,7 @@
 // for the pull request `staging` -> `main` of DFXswiss/agent (once closed, its requests show invalid). No task has to
 // link the pull request, because the release automation opens it without one: the hub names the workgroups of the
 // person's grants (`granted`, from `ReleaseReviews.tsx`), beside those that link it (`hits`). The page shows the first
-// ten, those of a grant before the others; "Show all {n}" leads to the list of every one (`…/all?list=release`).
+// ten, those of a grant before the others, once the hub answered for the grants; "Show all" leads to the list of every one (`…/all?list=release`).
 //
 // - The keys: the first ten, the passkeys the person signs in with, then the dedicated keys they created; the key the
 //   person chose in the full list is read and offered before all others (`first`). No usable key: why, and the way to
@@ -85,7 +85,7 @@ import type { PullRef } from '../../core/pulls/address';
 import { mergeRequestsOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Disclosure } from '../calm/Disclosure';
-import { Overview, OverviewList } from '../calm/Overview';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
@@ -202,16 +202,18 @@ export interface ReleasePlace {
 export const releasePlaceKey = (item: ReleasePlace): string => `${item.org} ${item.wg}`;
 
 /** The workgroups of the release action, each once: first those the hub names for a grant of the person, then the
- *  others that link the pull request; none while the hub serves no merge requests or for another repository. */
+ *  others that link the pull request; none while the hub serves no merge requests or for another repository. None
+ *  either until the hub answered for the grants (`granted` null): a linked workgroup shown before would ask for its
+ *  grant and then give its place to one the hub names. */
 export function useReleasePlaces(
   pull: PullRef,
   hits: readonly DeepLinkHit[],
-  granted: readonly GrantPlace[],
+  granted: readonly GrantPlace[] | null,
 ): readonly ReleasePlace[] {
   const { app } = useAppEnv();
   const on = useStore(mergeRequestsOn, app.store);
   return useMemo(() => {
-    if (!on || pull.repo.toLowerCase() !== RELEASE_REPOSITORY.toLowerCase()) return [];
+    if (!on || granted === null || pull.repo.toLowerCase() !== RELEASE_REPOSITORY.toLowerCase()) return [];
     const all = [...granted, ...hits.map(({ org, link }): GrantPlace => ({ org, wg: link.wg }))];
     const places = all.map(({ org, wg }): ReleasePlace => ({ org, wg, repo: pull.repo, number: pull.number }));
     return [...new Map(places.map((place) => [releasePlaceKey(place), place])).values()];
@@ -219,7 +221,8 @@ export function useReleasePlaces(
 }
 
 /** The release action once per workgroup of `useReleasePlaces`: the first `OVERVIEW_LIMIT`, so the page asks for no
- *  more grants than these, then "Show all {n}" to the list of every one (module comment). */
+ *  more grants than these, then "Show all" to the list of every one, without a number: the hub names no total of them
+ *  (module comment). */
 export function ReleaseSections({
   pull,
   hits,
@@ -227,14 +230,14 @@ export function ReleaseSections({
 }: {
   readonly pull: PullRef;
   readonly hits: readonly DeepLinkHit[];
-  readonly granted: readonly GrantPlace[];
+  readonly granted: readonly GrantPlace[] | null;
 }) {
   const { t } = useI18n();
   const places = useReleasePlaces(pull, hits, granted);
   if (places.length === 0) return null;
   return (
     <Overview
-      total={places.length}
+      more={places.length > OVERVIEW_LIMIT}
       allTo={`${deepLinkPath(pull)}/all`}
       filters={{ [LIST_KEY]: RELEASE_LIST }}
       testId="release.places.overview"

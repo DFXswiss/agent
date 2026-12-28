@@ -69,6 +69,8 @@ interface Read {
   readonly kept: boolean;
 }
 
+const NO_READS: readonly Read[] = [];
+
 /** What this page did about one review: its start runs, or failed for a reason; `run` is the run shown at the click. */
 type Action =
   | { readonly kind: 'starting' }
@@ -97,7 +99,8 @@ function unanswered(actions: ByReview, reads: readonly Read[]): ByReview {
  *  this page did about the reviews. */
 function useReviews(pull: PullRef, orgs: string) {
   const { app } = useAppEnv();
-  const [reads, setReads] = useState<readonly Read[]>([]);
+  // null until every organization answered once
+  const [reads, setReads] = useState<readonly Read[] | null>(null);
   const [actions, setActions] = useState<ByReview>({});
   // the organizations that answered `404`, and those that named the release (module comment)
   const absent = useRef(new Set<string>());
@@ -146,12 +149,17 @@ export interface GrantPlace {
   readonly wg: string;
 }
 
-/** Tells `onPlaces` the workgroups the hub's answers name, whenever they changed. A failed read says nothing about
- *  them: those of the organization's last answer stay. */
-function usePlaces(reads: readonly Read[], onPlaces: ((places: readonly GrantPlace[]) => void) | undefined): void {
+/** Tells `onPlaces` the workgroups the hub's answers name: once every organization answered or failed, also when there
+ *  is none, then whenever they changed. A failed read says nothing about them: those of the organization's last answer
+ *  stay. */
+function usePlaces(
+  reads: readonly Read[] | null,
+  onPlaces: ((places: readonly GrantPlace[]) => void) | undefined,
+): void {
   const known = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
-  const told = useRef('[]');
+  const told = useRef<string | null>(null);
   useEffect(() => {
+    if (reads === null) return;
     known.current = new Map(
       reads.map(({ org, answer }) => [org, answer?.start_in ?? known.current.get(org) ?? []] as const),
     );
@@ -174,12 +182,16 @@ function useOrgIds(): string {
 }
 
 /** The workgroups of the person's grants for the release alone, for the list page of the release action, which shows no
- *  reviews: the same read. */
-export function useGrantPlaces(pull: PullRef): readonly GrantPlace[] {
+ *  reviews: the same read. `places` is null until every organization answered or failed; `failed` counts the
+ *  organizations whose newest read failed. */
+export function useGrantPlaces(pull: PullRef): {
+  readonly places: readonly GrantPlace[] | null;
+  readonly failed: number;
+} {
   const { reads } = useReviews(pull, useOrgIds());
-  const [places, setPlaces] = useState<readonly GrantPlace[]>([]);
+  const [places, setPlaces] = useState<readonly GrantPlace[] | null>(null);
   usePlaces(reads, setPlaces);
-  return places;
+  return { places, failed: (reads ?? NO_READS).filter((read) => read.answer === null).length };
 }
 
 /** The section of the reviews (module comment); nothing for a pull request that is no open release. `release` says that
@@ -196,8 +208,9 @@ export function ReleaseReviews({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const { reads, reload, actions, setActions } = useReviews(pull, useOrgIds());
-  usePlaces(reads, onPlaces);
+  const { reads: answered, reload, actions, setActions } = useReviews(pull, useOrgIds());
+  usePlaces(answered, onPlaces);
+  const reads = answered ?? NO_READS;
   const start = async (org: string, answer: Answer, review: ReleaseReview, target: ReviewTarget) => {
     const key = actionKey(org, review);
     setActions((old) => ({ ...old, [key]: { kind: 'starting' } }));

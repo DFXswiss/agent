@@ -14,7 +14,7 @@
 //   (`PullDeepLinkAllScreen`, the shared `FullListPage` with the orders newest and oldest first).
 // - For the release pull request `staging` -> `main` of DFXswiss/agent, the one release action of each workgroup where
 //   the person holds a live release grant (`release/ReleaseSection.tsx`, ADR-1821), also when no task links it: the
-//   first `OVERVIEW_LIMIT`, then "Show all {n}" to the sub-page with `?list=release` (`AllReleases`).
+//   first `OVERVIEW_LIMIT`, then "Show all" to the sub-page with `?list=release` (`AllReleases`).
 // - For an open release pull request `staging` -> `main` the states of its release review and security review with their
 //   start (`release/ReleaseReviews.tsx`), also when no task links it. One read per organization of the user asks for
 //   them, and its answer names the workgroups of the person's grants for the release action; on every other pull request
@@ -331,7 +331,7 @@ function Found({
   const { t, locale } = useI18n();
   const { hits, tasks } = found;
   const [branches, setBranches] = useState<PullBranches | null>(null);
-  const [granted, setGranted] = useState<readonly GrantPlace[]>([]);
+  const [granted, setGranted] = useState<readonly GrantPlace[] | null>(null);
   return (
     <>
       {hits.length === 0 && tasks.length === 0 && (
@@ -543,11 +543,14 @@ function usePlaceTexts(places: readonly ReleasePlace[]): ReadonlyMap<string, str
 }
 
 /** The sub-page of every workgroup of the release action in the shared sub-page shell: those of a grant first, or by
- *  name. Only the rows in the window ask for their grant. */
+ *  name. Only the rows in the window ask for their grant. It lists nothing until the links and the grants are read, and
+ *  says that there is none only when no read of the grants failed. */
 function AllReleases({ pull, status }: { readonly pull: PullRef; readonly status: Status }) {
   const { t } = useI18n();
-  const found = status.kind === 'ready' ? status.found : null;
-  const places = useReleasePlaces(pull, found?.hits ?? NO_HITS, useGrantPlaces(pull));
+  const line = useCountLine();
+  const { places: granted, failed } = useGrantPlaces(pull);
+  const found = status.kind === 'ready' && granted !== null ? status.found : null;
+  const places = useReleasePlaces(pull, found?.hits ?? NO_HITS, granted);
   const texts = usePlaceTexts(places);
   const text = useCallback((place: ReleasePlace) => texts.get(releasePlaceKey(place))!, [texts]);
   const sorts = useMemo<readonly SortDef<ReleasePlace>[]>(
@@ -570,13 +573,30 @@ function AllReleases({ pull, status }: { readonly pull: PullRef; readonly status
       searchLabel={t('pulls.deeplink.release.search')}
       searchPlaceholder={t('pulls.deeplink.release.search')}
       sorts={sorts}
-      ready={found !== null}
+      ready={found !== null && (places.length > 0 || failed === 0)}
       testId="release.all"
-      intro={found !== null && <Notes found={found} />}
+      intro={
+        found !== null && (
+          <>
+            <Notes found={found} />
+            {failed > 0 && (
+              <p role="alert" className="text-sm text-red-800" data-testid="release.all.failed">
+                {line('pulls.deeplink.unchecked', failed)}
+              </p>
+            )}
+          </>
+        )
+      }
       empty={
-        <p className="text-sm text-gray-700" data-testid="release.all.empty" data-status={status.kind}>
-          {t(found === null ? 'pulls.deeplink.loading' : 'pulls.deeplink.release.empty')}
-        </p>
+        (found === null || failed === 0) && (
+          <p
+            className="text-sm text-gray-700"
+            data-testid="release.all.empty"
+            data-status={found === null ? 'loading' : 'ready'}
+          >
+            {t(found === null ? 'pulls.deeplink.loading' : 'pulls.deeplink.release.empty')}
+          </p>
+        )
       }
     />
   );
