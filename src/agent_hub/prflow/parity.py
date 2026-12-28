@@ -110,7 +110,7 @@ came back (`_standing`); it stays a difference where the rows name none for a pa
 - `ready`, `merge_request`: since the last thing the planner's status waited for (`LIFTS`) until the draft change or the
   merge; no wait. `draft_hold`: since the held pull request left draft until it is back in it. The planner plans it
   only where the pull request is to go back for the hold (`Assessment.send_back`), which no row keeps: so a return to
-  draft at a held head without an intent is not judged (`send_back_not_kept`).
+  draft at a held head without an intent is not judged (`send_back_not_kept`), whatever the status refused before.
 
 Each planner's pass may see a state up to `PASS` late, so a state that lasted less proves nothing: neither a step
 without an intent, nor an intent recorded in the next stay for an order given in the last pass of the one before.
@@ -790,6 +790,9 @@ def _unseen(history: History, kind: str, views: Sequence[View], span: Span) -> s
 
     inside = [(max(at, span.since), _first(end, span.until), text) for at, end, text in views]
     periods = _periods([view for view in inside if view[1] is None or view[0] < view[1]], says)
+    # of a step whose record no row shows, the last word before it decides: a refusal that ended is none of it
+    if span.unknown is not None and kind in RELEASE_KINDS:
+        periods = periods[-1:]
     proving = [period for period in periods if period.says != NOTHING]
     if any(period.shown is None or period.shown - period.since >= PASS for period in proving):
         return None

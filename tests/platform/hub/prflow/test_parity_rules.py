@@ -1475,6 +1475,10 @@ def test_a_return_to_draft_at_a_held_head_is_not_judged() -> None:
     fact = _draft(True)(5, A)
     assert _judged("draft_hold", _history("draft_hold", fact)) == [("not_judged", "send_back_not_kept")]
     assert _judged("draft_hold", _history("draft_hold", fact, saw="ready_allowed")) == [("unexplained", "no_intent")]
+    refused = Intent("status", A, _at(-900), detail={"description": "review1_missing"})
+    held = Intent("status", A, _at(-60), detail={"description": "held:draft_hold:held"})
+    earlier = _history("draft_hold", fact, {"intents": (refused, held)}, saw=None, state={})
+    assert _judged("draft_hold", earlier) == [("not_judged", "send_back_not_kept")], "a refusal that ended"
     assert _judged("draft_hold", _history("draft_hold", _intent("draft_hold"))) == [("unexplained", "nothing_followed")]
 
 

@@ -160,7 +160,9 @@ STOPS = (
 )
 """When the task was closed, by the key of its transitions, and when its mode was switched off, by the index above."""
 LINKS = (
-    "SELECT ct.number, min(ct.at), bool_or(ct.repo_id = %s), bool_and(coalesce(p.responsible_task = ct.task_id, true))"
+    "SELECT ct.number, min(ct.at), bool_or(ct.repo_id = %s), bool_and(p.responsible_task IS NULL"
+    " OR p.responsible_task = ct.task_id OR NOT EXISTS (SELECT 1 FROM hub.task_mode om"
+    f"   WHERE om.task_id = p.responsible_task AND om.mode = '{coordinator.MODE}'))"
     " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id LEFT JOIN hub.core_pull p"
     " ON p.repo_id = ct.repo_id AND p.number = ct.number WHERE ct.task_id = %s AND "
     + coordinator._TASK_LINK
@@ -168,7 +170,7 @@ LINKS = (
 )
 """The pull requests of the task by the links the coordinator drives one by (`coordinator.store._TASK_LINK`), by the
 index `core_pull_task_task`: each with the time of its first link, whether it is of the repository, and whether no other
-task is the responsible one, which then drives it alone (`coordinator.store.SOLE`)."""
+task with the coordinator mode is the responsible one, which then drives it alone (`coordinator.store.SOLE`)."""
 FIXES = (
     "SELECT f.head_sha, f.ordered_at FROM hub.pr_fix f WHERE f.pull_id = %s AND f.text IS NOT NULL"
     " ORDER BY f.ordered_at LIMIT %s"
