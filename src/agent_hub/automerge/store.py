@@ -494,8 +494,9 @@ class Link:
     @property
     def untold_pending(self) -> bool:
         """The hub took an outcome in its own pass whose notice no report handed over yet (`State.untold`): the link
-        stays assigned so the next report of the device tells the task (`_handed_tell`; `OUTCOME_PENDING` in SQL)."""
-        return self.state is not None and self.state.untold is not None
+        stays assigned so the next report of the device tells the task (`_handed_tell`; `OUTCOME_PENDING` in SQL), only
+        while the task is open: a closed task is told nothing."""
+        return self.task_open and self.state is not None and self.state.untold is not None
 
 
 PULL_OFF = (
@@ -535,12 +536,13 @@ _LINKS = (
 OUTCOME_PENDING = (
     "EXISTS (SELECT 1 FROM hub.auto_merge_state a"
     " WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch AND a.tag = {link}.tag"
-    " AND (a.state = 'merging' OR a.untold IS NOT NULL))"
+    " AND (a.state = 'merging' OR (a.untold IS NOT NULL"
+    " AND EXISTS (SELECT 1 FROM hub.task ut WHERE ut.id = {link}.task_id AND ut.state <> 'closed'))))"
 )
 """`Link.outcome_pending` or `Link.untold_pending` of the `hub.pr_link` row aliased `{link}`, for the watch's
 assignment and report (`agent_hub.contexts.watch`): the link awaits a device's report for its auto-merge, the outcome of
-its attempt or the hand-over of the notice of an outcome the hub took itself (`State.untold`); a plain read without a
-lock."""
+its attempt or, while its task is open, the hand-over of the notice of an outcome the hub took itself (`State.untold`;
+a closed task is told nothing, so its kept notice keeps no link assigned); a plain read without a lock."""
 
 
 def conditions_of(stored: dict[str, Any] | None) -> Conditions:
@@ -1901,8 +1903,8 @@ def _handed_tell(
     `stopped` before the refusals that led to it). A device's report hands a kept notice over as its tell and clears
     it, so it reaches the session exactly once: when the report has no tell of its own or only a waiting reason, which
     is then told at the next report (its `told_key` is not set); a report with an outcome, a Ready or a failed Ready of
-    its own tells that one and keeps the notice for the next report. A closed task is told nothing, and its kept notice
-    goes."""
+    its own tells that one and keeps the notice for the next report, but drops it when its own outcome is of the same
+    or a higher rank. A closed task is told nothing, and its kept notice goes."""
     state = decision.state
     if state is None:
         return tell
@@ -1922,6 +1924,11 @@ def _handed_tell(
         decision.state = replace(state, untold=None)
         return tell
     if tell is not None and tell["event"] != WAITING_EVENT:
+        rank = TELL_ORDER.index(str(untold.get("event")))
+        if tell["event"] in UNTOLD_EVENTS and TELL_ORDER.index(tell["event"]) <= rank:
+            # the report's own outcome is newer and of the same or a higher rank: an old refusal is never told after
+            # a later merge
+            decision.state = replace(state, untold=None)
         return tell
     decision.state = replace(state, untold=None)
     return dict(untold)

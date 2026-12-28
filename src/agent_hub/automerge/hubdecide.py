@@ -130,6 +130,10 @@ decision that is rolled back. Read and changed only under `_TRIED_LOCK`: the job
 pass (`hubfacts.build_due`) and the writers that call `again` run in several threads of the hub (Review 2 of #2083 at
 aa7aca36)."""
 _TRIED_LOCK = threading.Lock()
+_GENERATION = [0]
+"""Raised by every `again` under `_TRIED_LOCK`: a pass reads it before its candidates (`_generation`) and remembers
+nothing once it changed (`_remember`), so a link it read before a write is never left alone after the write emptied
+`TRIED` (the lost wake: it would wait `TRIED_SECONDS`)."""
 JOB = "automerge.hub_decide"
 """The job of the sweep (`agent_hub.automerge.jobs`), wakeable: `again` begins its next pass at once."""
 
@@ -313,8 +317,19 @@ def _outcome_only(answer: dict[str, Any], events: list[str]) -> bool:
     )
 
 
-def _remember(key: Key, built: datetime, now: datetime, pull: Pull | None = None) -> None:
+def _generation() -> int:
+    """The generation of `TRIED` now (`_GENERATION`), read by a pass before its candidates."""
     with _TRIED_LOCK:
+        return _GENERATION[0]
+
+
+def _remember(
+    key: Key, built: datetime, now: datetime, pull: Pull | None = None, generation: int | None = None
+) -> None:
+    """Leave the link alone on this build; nothing when `again` ran since the pass read `generation` (`_GENERATION`)."""
+    with _TRIED_LOCK:
+        if generation is not None and generation != _GENERATION[0]:
+            return
         if len(TRIED) >= TRIED_MAX and key not in TRIED:
             TRIED.clear()
         TRIED[key] = (built, now + timedelta(seconds=TRIED_SECONDS), pull)
@@ -351,6 +366,7 @@ def again(*, wg: UUID | str | None = None, repo: UUID | None = None, every: bool
     Memory only, no statement: called by a route after its transaction, it costs the route nothing (ADR-1191)."""
     wanted = None if wg is None else str(wg)
     with _TRIED_LOCK:
+        _GENERATION[0] += 1  # a pass that read its candidates before this write remembers nothing of them
         if every:
             TRIED.clear()
         else:
@@ -484,6 +500,7 @@ def decide_finished(
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubfacts.build_due`
 
     now = clock()
+    generation = _generation()  # before the candidates: a write after this read is never lost (`_remember`)
     with transaction(pool) as connection:
         found = _candidates(connection, now, pulls)
     if pulls is not None:
@@ -503,14 +520,14 @@ def decide_finished(
         if events is REMOVED:
             continue
         if events is None:
-            _remember(key, built, now, pull)
+            _remember(key, built, now, pull, generation)
             continue
         for event in events:
             metrics.count(event)
         if "ordered" not in events:
             # a Ready, nothing more to decide until the reader sees it out of draft; or an outcome taken that orders
             # nothing on these facts
-            _remember(key, built, now, pull)
+            _remember(key, built, now, pull, generation)
             if store.READIED in events:
                 wake(READY_JOB)
             continue

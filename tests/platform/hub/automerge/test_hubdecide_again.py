@@ -49,7 +49,7 @@ from tests.platform.hub.automerge.test_mergerules import seed_of
 from tests.platform.hub.automerge.test_selfmerge import AGENT
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import TAG
-from tests.platform.hub.contexts.test_pr_watch import item
+from tests.platform.hub.contexts.test_pr_watch import item, watched
 from tests.platform.hub.merging.support import freeze_path, manage
 
 
@@ -258,6 +258,39 @@ def test_a_merge_the_hub_takes_reaches_the_session_once(checkpoints: Checkpoints
     told_once(checkpoints, "merged")
 
 
+def test_a_later_merge_a_report_tells_drops_the_kept_refusal(checkpoints: Checkpoints) -> None:
+    """Hint of Review 1 of #3843 (cb911781): the hub keeps the refusal of the old head and orders the new one; the
+    executor merges the new head, and the device's report takes that merge itself. It tells the merge and drops the
+    kept refusal, so the session is never told an old refusal after the later merge."""
+    ident = handed(checkpoints)
+    end(checkpoints, ident, "refused", "stale_head")
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
+    assert hub_pass(checkpoints) == 1
+    assert untold(checkpoints)["event"] == "refused"
+    [(second,)] = checkpoints.outbox.desk.rows("SELECT id FROM hub.merge_request WHERE state = 'queued'")
+    end(checkpoints, second, "merged", None)
+    first = reported(checkpoints)
+    assert (first["tell"]["event"], first["tell"]["head_key"]) == ("merged", NEW_HEAD)
+    assert untold(checkpoints) is None
+    later = reported(checkpoints)
+    assert later["tell"] is None or later["tell"]["event"] not in {"merged", "refused"}
+
+
+def test_a_kept_notice_of_a_closed_task_keeps_no_link_assigned(checkpoints: Checkpoints) -> None:
+    """Hint of Review 1 of #3843 (cb911781): a closed task is told nothing, so its kept notice is no pending outcome -
+    the watch assigns the link no longer (`store.OUTCOME_PENDING`, the third part of `watch._FOUND`)."""
+    ident = handed(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET refusals = 2 WHERE tag = %s", TAG)
+    end(checkpoints, ident, "refused", "github_refused")
+    assert hub_pass(checkpoints) == 0
+    assert untold(checkpoints)["event"] == "stopped"
+    assert assignment(checkpoints) is not None
+    [(task,)] = checkpoints.outbox.desk.rows("SELECT task_id FROM hub.pr_link WHERE tag = %s", TAG)
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert [entry for entry in watched(checkpoints)["items"] if entry["tag"] == TAG] == []
+
+
 def test_a_request_a_person_cancelled_is_not_ordered_again_by_the_hub(checkpoints: Checkpoints) -> None:
     """A person cancelled the executor's request: the hub's pass takes it as a refusal of the head's facts and orders
     nothing again on the same facts, pass after pass."""
@@ -404,6 +437,45 @@ def test_a_link_still_held_stays_left_alone_after_a_write_of_another_workgroup(c
     assert hubdecide.TRIED == {}
     assert hub_pass(checkpoints) == 0  # decided again, and still held by its red guard
     assert requests(checkpoints) == 0
+
+
+def test_a_write_during_a_pass_is_never_lost(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, woken: list[str]
+) -> None:
+    """Review 1 of #3843 (cb911781): a write calls `again` after the pass read its candidates and before it remembers
+    them; the pass remembers nothing (`_GENERATION`), so the next pass decides the link again at once instead of
+    leaving it alone for `TRIED_SECONDS`."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    finished(checkpoints, facts(guard="failure"))
+    real = hubdecide._candidates
+    writes: list[int] = []
+
+    def read_then_written(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        hubdecide.again(wg=uuid4())  # a write of any scope, between the read and the remembering
+        writes.append(1)
+        return found
+
+    monkeypatch.setattr(hubdecide, "_candidates", read_then_written)
+    assert hub_pass(checkpoints) == 0
+    assert writes
+    assert hubdecide.TRIED == {}
+    assert hubdecide.JOB in woken
+    monkeypatch.setattr(hubdecide, "_candidates", real)
+    assert hub_pass(checkpoints) == 0  # decided again, still held by its red guard, and now left alone
+    assert hubdecide.TRIED != {}
+
+
+@pytest.mark.usefixtures("woken")
+def test_remembering_with_a_stale_generation_stores_nothing() -> None:
+    now = parse_time("2026-12-28T10:00:00.000Z")
+    generation = hubdecide._generation()
+    hubdecide.again(every=True)
+    hubdecide._remember(("wg", 1, "stale"), now, now, (uuid4(), 1), generation)
+    assert hubdecide.TRIED == {}
+    hubdecide._remember(("wg", 1, "current"), now, now, (uuid4(), 1), hubdecide._generation())
+    assert set(hubdecide.TRIED) == {("wg", 1, "current")}
 
 
 def test_a_closed_pull_request_lets_the_links_of_its_repository_be_decided_again(woken: list[str]) -> None:
