@@ -17,6 +17,7 @@ from agent_hub.centralbuilds import store as builds
 from agent_hub.platform import cli
 from agent_runner.crypto.centralsecrets import buildrule as executor_rule
 from agent_runner.crypto.centralsecrets import secretformat as executor_format
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.seeding import seeding
 
@@ -160,7 +161,7 @@ def test_the_route_stores_exactly_the_signed_rule_and_lists_the_published(desk: 
     assert listing["published"] == []
 
 
-def test_many_rules_and_builds_are_read_by_their_indexes(desk: Desk) -> None:
+def test_many_rules_and_builds_are_read_by_their_indexes(desk: Desk, migrated_db: HubDatabase) -> None:
     """The volume of the timing test in small numbers: 200 rules of 10 versions and 40 rules of 50 builds of 6 rows,
     every second one an external rule that published every fifth build. A new rule's label and ID are checked without
     reading every rule, and the published images are read by the index of their rows alone. The listing names each rule
@@ -169,16 +170,19 @@ def test_many_rules_and_builds_are_read_by_their_indexes(desk: Desk) -> None:
     with seeding(desk.hub.pool) as connection:
         connection.execute(SEED_RULES, {"task": TASK_ID, "labels": 200, "versions": 10})
         connection.execute(SEED_BUILDS, {"rules": 40, "builds": 50, "rows": 6, "every": 5})
-        connection.execute("ANALYZE hub.build_rule, hub.central_build")
+    with migrated_db.admin() as admin:  # PostgreSQL skips the `ANALYZE` of a role that does not own the table
+        admin.execute("ANALYZE hub.build_rule, hub.central_build")
 
         def plan(query: str, *params: object) -> str:
-            return "\n".join(str(line) for (line,) in connection.execute("EXPLAIN " + query, params).fetchall())
+            return "\n".join(str(line) for (line,) in admin.execute("EXPLAIN " + query, params).fetchall())
 
         held, labels = plan(build_rules.HELD, "seeded-1", TASK_ID), plan(build_rules.LABELS, RULE_ID)
         published = plan(builds.PUBLISHED_ROWS, builds.PUBLISHED_LIMIT)
     for read in (held, labels, published):
         assert "Seq Scan" not in read, read
-    assert "central_build_published" in published, published
+    assert "Index Cond: (label = 'seeded-1'::text)" in held, held
+    assert f"Index Cond: (id = '{RULE_ID}'::uuid)" in labels, labels
+    assert "central_build_published" in published, published  # its rows are those of the partial index: no key to name
     stored = desk.hub.root.post("/v1/platform/build-rules", json={"item": signed()})
     assert stored.status_code == 200, stored.text
     assert stored.json()["result"] == "stored"
