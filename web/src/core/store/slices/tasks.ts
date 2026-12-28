@@ -83,6 +83,9 @@ export interface TaskRow {
   /** The pinned agent combination `{agent_program, provider_family, access_kind, model_id}` (ADR-1027;
    *  `core/tasks/combination.ts` checks its form); absent from an older hub. */
   readonly combination?: unknown;
+  /** The organization whose subscriptions serve a hosted orchestrator that failed for want of a model access (ADR-371
+   *  section 1): only a login of one of them continues the task; absent for every other task and from an older hub. */
+  readonly serving_org_id?: string;
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */

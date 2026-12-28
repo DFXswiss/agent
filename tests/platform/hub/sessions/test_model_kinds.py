@@ -14,7 +14,7 @@ from agent_hub.agents import combinations
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, OFF, Switches
 from agent_hub.scheduler import settings
 from agent_hub.sessions import model_kinds
-from agent_hub.subscriptions import shared
+from agent_hub.subscriptions import shared, verdict
 from agent_hub.subscriptions.shared import FIRST_PROGRAM, Release
 from tests.platform.kind_cases import KINDS, each_kind
 
@@ -136,10 +136,15 @@ def _rule(
     *releases: Release,
     admin_on: bool | None = False,
     walk: tuple[str, ...] = KINDS,
+    only: dict[UUID, bool] | None = None,
+    refused: tuple[UUID, ...] = (),
+    judged: list[Any] | None = None,
 ) -> list[Any]:
     """The release rule answers `releases`, the private organization `ORG` is served for `ADMINED` while the switch is
-    on; None: before the first binding. The walk reads the releases of `walk`, by default of every kind. Every read of
-    the rule: its organizations, the platform's state and the kinds."""
+    on; None: before the first binding. The walk reads the releases of `walk`, by default of every kind. `only`: the
+    sessions whose task is restricted to one device, each with whether that is a platform device; the hub verifies
+    every record but `refused`, and `judged` gets each read of the verdicts: the records and the platform's state.
+    Every read of the rule: its organizations, the platform's state and the kinds."""
     asked: list[Any] = []
 
     def released_in(_connection: Any, orgs: list[str], platform: Any, *, kinds: tuple[str, ...]) -> list[Release]:
@@ -149,6 +154,15 @@ def _rule(
     def admin_orgs_by(_connection: Any, orgs: list[str], *, on: bool) -> dict[str, list[str]]:
         return {ORG: [ADMINED]} if on and ORG in orgs else {}
 
+    def of_records(_connection: Any, records: Any, platform: Any, *, kinds: Any) -> dict[UUID, str]:
+        assert set(kinds) <= set(KINDS)
+        assert {owner for _record, owner in records} == {OWNER}
+        if judged is not None:
+            judged.append(({record for record, _owner in records}, platform))
+        return {record: verdict.UNVERIFIABLE if record in refused else verdict.VERIFIED for record, _owner in records}
+
+    monkeypatch.setattr(verdict, "of_records", of_records)
+    monkeypatch.setattr(model_kinds, "_restricted", lambda _connection, _sessions: only or {})
     features = Switches("local", frozenset({ADMIN_PRIVATE_ACCESSES})) if admin_on else OFF
     known = None if admin_on is None else SimpleNamespace(features=features, root_key=b"root")
     monkeypatch.setattr(settings, "access", lambda: known)
@@ -182,6 +196,39 @@ def test_a_further_subscription_counts_only_where_the_release_rule_gives_it(
     assert model_kinds.released(connection, waiting, since_start=since_start) == {named, pooled}
     assert rule == [(sorted([ORG, POOLED]), "verified", KINDS)]
     assert connection.asked == [(list(waiting), [OWNER] * 4, [subscription_kind], since_start)]
+
+
+@each_kind()
+def test_the_operators_pool_counts_only_where_the_task_may_run_on_a_platform_device(
+    monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """One record released by name, one through the pool alone; a task restricted to a platform device, one to another
+    device and one to none. A platform device judges with the verified platform state, every other one without."""
+    named, pooled = uuid4(), uuid4()
+    held = {(place, record): uuid4() for place in ("platform", "other", "any") for record in (named, pooled)}
+    only = {session: place == "platform" for (place, _record), session in held.items() if place != "any"}
+    judged: list[Any] = []
+    _rule(monkeypatch, _release(named, ORG), _release(pooled, pooled=(ORG,)), only=only, judged=judged)
+    connection: Any = _Records(*((session, key[1]) for key, session in held.items()), kind=subscription_kind)
+    waiting = {session: _waiting(kinds=frozenset({subscription_kind})) for session in held.values()}
+    found = model_kinds.released(connection, waiting)
+    assert {key for key, session in held.items() if session in found} == held.keys() - {("other", pooled)}
+    assert judged == [({named}, None), ({named, pooled}, "verified")]
+
+
+@each_kind()
+@pytest.mark.parametrize("on_platform", [None, True, False])
+def test_a_released_subscription_the_hub_cannot_verify_does_not_count(
+    monkeypatch: pytest.MonkeyPatch, subscription_kind: str, on_platform: bool | None
+) -> None:
+    session, forged, good = (uuid4() for _ in range(3))
+    only = {} if on_platform is None else {session: on_platform}
+    _rule(monkeypatch, _release(forged, ORG), _release(good, ORG), only=only, refused=(forged,))
+    waiting = {session: _waiting(kinds=frozenset({subscription_kind}))}
+    alone: Any = _Records((session, forged), kind=subscription_kind)
+    assert model_kinds.released(alone, waiting) == set()
+    beside: Any = _Records((session, forged), (session, good), kind=subscription_kind)
+    assert model_kinds.released(beside, waiting) == {session}
 
 
 @each_kind()

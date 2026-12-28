@@ -21,8 +21,10 @@ Beside the own access the walk of a task (`agent_hub.models.access`) takes the s
 the task's organization (`agent_hub.subscriptions.shared.released_in`, ADR-788; for an admin's private organization also
 those of the organizations it is served for, ADR-1907). So a further subscription of the owner counts for a task exactly
 where that rule releases it (`released`): one released to nobody, or only to another organization, starts no attempt,
-and the task waits for a login. Neither does one of a kind the walk does not take yet, though the rule releases both
-programs (`agent_hub.subscriptions.shared.walk_kinds`, the one place that says which).
+and the task waits for a login. The record must verify by the hub's verdict (`agent_hub.subscriptions.verdict`), and one
+the operator's pool alone releases counts only where the task may run on a platform device (`_restricted`). One of a
+kind the walk does not take yet starts none either, though the rule releases both programs
+(`agent_hub.subscriptions.shared.walk_kinds`, the one place that says which).
 
 The hosted orchestrator (ADR-320) runs on the subscriptions of the organization of its owner that serves it
 (`agent_hub.models.access.pool_org`), whoever stored them and whatever access its owner prefers, and never on the
@@ -31,7 +33,7 @@ session."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -44,7 +46,7 @@ from agent_hub.features import ADMIN_PRIVATE_ACCESSES, OFF
 from agent_hub.models import access
 from agent_hub.orgs.logs import platform_state
 from agent_hub.profiles.model import ORCHESTRATOR
-from agent_hub.scheduler import settings
+from agent_hub.scheduler import load, settings
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import shared, verdict
@@ -160,22 +162,31 @@ def pooled(
     """Of the sessions `failed` with their facts (`FACTS`) each hosted orchestrator an organization of its owner serves
     (`access.pool_org`, by the facts of the access decision itself), and whether a subscription of that organization
     counts for it: any, with `since_start` one stored after the session was created. A session left out is judged as
-    every other one. It reads nothing without a hosted orchestrator, else a few statements for each."""
+    every other one. It reads nothing without a hosted orchestrator, else a few statements for each; the subscriptions
+    an organization has for one program and device are read once for all of them. It writes nothing: a caller may take
+    the audit lock only later, and a decision writes the prepared candidate rows while it holds that lock
+    (`agent_hub.models.candidate_rows.read`)."""
     known = settings.access()
     hosted = [session for session, facts in failed.items() if facts.get("hosted") and _pin(facts) is not None]
     if known is None or not hosted:
         return {}
     verified = access.platform_once(known.root_key)
+    verified.store, verified.shared = False, {}
     now = datetime.now(UTC)  # only the relay of a relayed family reads it, and no hosted orchestrator has one
     found: dict[UUID, bool] = {}
+    kept: dict[tuple[object, ...], list[UUID]] = {}
     for session in hosted:
         facts = access.facts_of(connection, session, now, known.root_key, verified)
         org = None if facts is None else access.pool_org(connection, facts)
         if facts is None or org is None:
             continue
-        found[session] = not since_start or (
-            connection.execute(STORED_SINCE, (_pool_records(connection, facts, org), session)).fetchone() is not None
-        )
+        if not since_start:
+            found[session] = True
+            continue
+        key = (org, facts.device, facts.pinned, facts.takes_further)
+        if key not in kept:
+            kept[key] = _pool_records(connection, facts, org)
+        found[session] = connection.execute(STORED_SINCE, (kept[key], session)).fetchone() is not None
     return found
 
 
@@ -197,11 +208,29 @@ FURTHER = (
 only those stored after the session was created."""
 
 
+_PLACED = (
+    "SELECT s.id, t.id, d.kind = 'platform' FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " JOIN hub.device d ON d.id = t.placement_device_id WHERE s.id = ANY(%s::uuid[])"
+)
+"""Of each session whose task names a device the task and whether that is a platform device."""
+
+
+def _restricted(connection: Connection, sessions: Iterable[UUID]) -> dict[UUID, bool]:
+    """The sessions whose task an operator restricted to one device (`agent_hub.scheduler.load.task_pin`), each with
+    whether that is a platform device. The task of any other session may run on either kind of device."""
+    placed = connection.execute(_PLACED, (list(sessions),)).fetchall()
+    pinned = load.pinned_tasks(connection, {task for _session, task, _platform in placed})
+    return {session: platform for session, task, platform in placed if task in pinned}
+
+
 def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_start: bool = False) -> set[UUID]:
     """The sessions of `waiting` whose task's owner holds a subscription that the release rule gives the task's
-    organization (module docstring); with `since_start` one stored after the session was created. A few statements for
-    all of them, one while no owner holds a subscription that serves the session, none while no session takes one of a
-    kind whose releases the walk reads (`shared.walk_kinds`)."""
+    organization (module docstring) and the hub's verdict verifies; with `since_start` one stored after the session was
+    created. As the access decision reads it (`access.Facts.platform`), a platform device takes the operator's pool and
+    judges a record with the verified platform state, any other device takes the releases that name the organization and
+    judges without it: a session counts when a device its task may run on (`_restricted`) takes one. A few statements
+    for all of them, one while no owner holds a subscription that serves the session, none while no session takes one
+    of a kind whose releases the walk reads (`shared.walk_kinds`)."""
     walked = frozenset(shared.walk_kinds())
     asked = {session: item for session, item in waiting.items() if item.kinds & walked}
     if not asked:
@@ -220,15 +249,24 @@ def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_s
     platform = None if known is None else platform_state(connection, known.root_key)
     orgs_asked = sorted({org for orgs in served.values() for org in orgs})
     releases = shared.released_in(connection, orgs_asked, platform, kinds=shared.walk_kinds())
-    to = {release.id: release.orgs() for release in releases}
-    return {
-        session for session, record in held if not set(served[str(asked[session].org)]).isdisjoint(to.get(record, ()))
-    }
+    only = _restricted(connection, asked) if releases else {}
+    found: set[UUID] = set()
+    for on_platform, state in ((False, None), (True, platform)):
+        to = {release.id: release.orgs() if on_platform else release.named for release in releases}
+        given = [
+            (session, record)
+            for session, record in held
+            if session not in found
+            and only.get(session, on_platform) is on_platform
+            and not set(served[str(asked[session].org)]).isdisjoint(to.get(record, ()))
+        ]
+        records = {(record, asked[session].owner) for session, record in given}
+        judged = verdict.of_records(connection, records, state, kinds=kinds) if records else {}
+        found |= {session for session, record in given if judged[record] == verdict.VERIFIED}
+    return found
 
 
-def released_to(
-    connection: Connection, task: TaskRow, session_id: UUID, reason: str | None, *, since_start: bool = False
-) -> bool:
+def released_to(connection: Connection, task: TaskRow, session_id: UUID, reason: str | None) -> bool:
     """`released` for the session of the task that fails with `reason`."""
     waiting = Waiting(task.org_id, task.owner_id, of_session(connection, session_id, reason))
-    return bool(released(connection, {session_id: waiting}, since_start=since_start))
+    return bool(released(connection, {session_id: waiting}))
