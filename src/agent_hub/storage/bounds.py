@@ -160,6 +160,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261226213000_fleet_steps), kept by decision (E-66); every read is bounded by one step length and a"
             " window of at most 360 steps",
         ),
+        "fleet_work_mark": (
+            "record",
+            "one row per 21600-s step whose work a rollup pass changed, its marks counted up and marked done, kept by"
+            " decision (E-66), never deleted: at most four rows a day (20261228004001_fleet_work_mark); a read takes at"
+            " most eight open rows by the index fleet_work_mark_open",
+        ),
         "runner_usage_entity": (
             "entity",
             "one row per session or work VM that measured CPU (monitoring rollup pass, 20261215032233_runner_usage),"
@@ -351,11 +357,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "fleet_step_cursor": (
             "latest",
             "one row: how far the pass of the fleet's steps and its back-fill reached (20261226213000_fleet_steps)",
-        ),
-        "fleet_work_mark": (
-            "latest",
-            "one row per 21600-s step whose work a rollup pass changed, its marks counted up and marked done, never"
-            " deleted: at most four rows a day (20261228004001_fleet_work_mark)",
         ),
         "subscription_usage_hour_fill": (
             "latest",

@@ -529,10 +529,15 @@ def test_the_redo_keeps_the_stored_work_across_the_rollups_retention(watch: Watc
 OPEN = "SELECT ts, marks, done FROM hub.fleet_work_mark WHERE done < marks ORDER BY ts"
 
 
+def _marks(*steps: datetime) -> dict[str, Any]:
+    """The parameters of `rollup.FLEET_MARK` for `steps` alone, as a pass that follows a pass that marked."""
+    return {"steps": sorted(steps), "first": None, "before": None, "step": LONGEST}
+
+
 def _mark(watch: Watch, *steps: datetime) -> None:
     """Mark `steps` as the rollup pass does (`rollup.FLEET_MARK`), committed."""
     with watch.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(FLEET_MARK, {"steps": sorted(steps)})
+        connection.execute(FLEET_MARK, _marks(*steps))
 
 
 def test_a_pass_takes_at_most_eight_open_marks(watch: Watch) -> None:
@@ -609,7 +614,7 @@ def test_a_mark_set_again_during_a_pass_stays_open(
 
     def marked_again(*args: Any, **named: Any) -> int:
         # a rollup pass commits a new mark of the step after this pass read the marks (`owner`: its own connection)
-        owner.execute(FLEET_MARK, {"steps": [step]})
+        owner.execute(FLEET_MARK, _marks(step))
         return late(*args, **named)
 
     monkeypatch.setattr(fleet_steps, "late", marked_again)
@@ -629,10 +634,13 @@ def test_a_failed_pass_leaves_the_marks_as_they_were(watch: Watch, monkeypatch: 
     _, session = watch.session(watch.own, watch.mine.default_wg)
     insert_sample(watch.hub, "session", session, bucket, watch.own.id, cpu_ratio=1.0)
 
-    def fails(*_: Any, **__: Any) -> int:
+    mark = rollup.mark_fleet_steps
+
+    def marked_then_fails(*args: Any) -> int:
+        assert mark(*args) == 1  # the pass marked, last, and fails before it commits
         raise RuntimeError("the pass fails")
 
-    monkeypatch.setattr(rollup, "prune_samples", fails)
+    monkeypatch.setattr(rollup, "mark_fleet_steps", marked_then_fails)
     with pytest.raises(RuntimeError), watch.hub.pool.connection() as connection:
         roll_up(connection, now)
     assert rows(watch, "SELECT count(*) FROM hub.fleet_work_mark") == [(0,)]
@@ -641,12 +649,242 @@ def test_a_failed_pass_leaves_the_marks_as_they_were(watch: Watch, monkeypatch: 
     with watch.hub.pool.connection() as connection:
         assert roll_up(connection, now).fleet_marks == 1
     assert rows(watch, OPEN) == [(floor_to(bucket, LONGEST), 1, 0)]
-    monkeypatch.setattr(fleet_steps, "redo", fails)  # after the late work took the marks in
+    take_marks = fleet_steps.take_marks
+
+    def taken_then_fails(*args: Any) -> None:
+        take_marks(*args)  # the marks are taken in, right before the cursor would move
+        raise RuntimeError("the pass fails")
+
+    monkeypatch.setattr(fleet_steps, "take_marks", taken_then_fails)
     with pytest.raises(RuntimeError):
         run(watch, now)
     assert rows(watch, OPEN) == [(floor_to(bucket, LONGEST), 1, 0)]
     monkeypatch.undo()
     run(watch, now)
+    assert rows(watch, OPEN) == []
+
+
+WORK_OF = "SELECT core_seconds::float8 FROM hub.fleet_platform_step WHERE step = %s AND ts = %s"
+
+
+def _quiet(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """No raw sample of the scene left, and the rollup's cursor as a pass of this release leaves it: the marks a test
+    counts are its own."""
+    owner.execute("DELETE FROM hub.metric_sample")
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET fleet_marked_through = received_through WHERE id = 1")
+
+
+def _new(watch: Watch, now: datetime) -> int:
+    """A rollup pass of this release; the rows it marked."""
+    with watch.hub.pool.connection() as connection:
+        return roll_up(connection, now).fleet_marks
+
+
+def _old(watch: Watch, now: datetime, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rollup pass of the release before the marks, during a rolling update: it rolls up, prunes and moves the cursor
+    as this release does, but marks nothing and leaves `fleet_marked_through` as it is."""
+
+    def unmarked(*_: Any) -> int:
+        return 0
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rollup, "mark_fleet_steps", unmarked)
+        _new(watch, now)
+
+
+def _retention(now: datetime) -> list[datetime]:
+    """Every longest step of the rollups' retention but the one that holds `now`: what a pass after a writer without
+    marks marks."""
+    first, current = floor_to(now - ROLLUP_RETENTION, LONGEST), floor_to(now, LONGEST)
+    count = int((current - first).total_seconds()) // LONGEST
+    return [first + timedelta(seconds=LONGEST * index) for index in range(count)]
+
+
+def _computed(watch: Watch, now: datetime) -> datetime:
+    """The pass of the steps has filled the history back over the two longest steps around a boundary eight hours ago
+    (beyond the raw retention), which it returns."""
+    boundary = floor_to(now - timedelta(hours=8), LONGEST)
+    own = watch.own.id
+    _cores(watch, own, 4)
+    measure(watch, own, boundary - timedelta(seconds=LONGEST - 60), 40, 40, free=600, binding="cpu", disk=800)
+    while not rows(watch, "SELECT backfill_done FROM hub.fleet_step_cursor")[0][0]:
+        run(watch, now)
+    before = rows(watch, "SELECT backfill_before FROM hub.fleet_step_cursor")[0][0]
+    assert before <= boundary - timedelta(seconds=LONGEST)
+    return boundary
+
+
+def _late(watch: Watch, session: str, bucket: datetime) -> None:
+    """Two samples of a session at 2.0 cores and of its work VM at 1.0 core in `bucket`: 90 core-seconds."""
+    for index in range(2):
+        at = bucket + timedelta(seconds=15 * index)
+        insert_sample(watch.hub, "session", session, at, watch.own.id, cpu_ratio=2.0)
+        insert_sample(watch.hub, "workvm", "wvm-0a1b2c3d", at, watch.own.id, session_id=session, cpu_ratio=1.0)
+
+
+def _taken_in(watch: Watch, bucket: datetime) -> None:
+    for length in fleet_steps.STEPS:
+        found = rows(watch, WORK_OF, length, floor_to(bucket, length))
+        assert len(found) == 1, (bucket, length, found)
+        assert found[0][0] == pytest.approx(90.0), (bucket, length, found)
+
+
+def test_the_rollup_marks_the_fleets_longest_step() -> None:
+    """Review 1 of #3583, hint b: the step the rollup pass marks is the fleet's longest step, from one source."""
+    assert rollup.FLEET_STEP_SECONDS == fleet_steps.LONGEST == fleet_steps.STEPS[-1]
+
+
+def test_late_work_a_writer_without_marks_took_in_reaches_its_steps(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3583, point 1: during a rolling update a rollup pass of the release before takes in late samples
+    beyond the raw retention, prunes them and moves the cursor without a mark. The next pass of this release sees the
+    gap, marks every longest step of the rollups' retention once, and the pass of the steps takes the late work in; a
+    second pass of this release marks nothing more."""
+    now = watch.now()
+    boundary = _computed(watch, now)
+    _quiet(watch, owner)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    buckets = (boundary - timedelta(seconds=600), boundary + timedelta(seconds=300))
+    assert max(buckets) < now - RAW_RETENTION
+    for bucket in buckets:
+        _late(watch, session, bucket)
+    _old(watch, now, monkeypatch)
+    assert rows(watch, "SELECT count(*) FROM hub.metric_sample") == [(0,)]  # pruned: nothing left to find them by
+    assert rows(watch, "SELECT count(*) FROM hub.fleet_work_mark") == [(0,)]
+    steps = _retention(now)
+    assert _new(watch, now) == len(steps)
+    assert [row[0] for row in rows(watch, OPEN)] == steps
+    assert run(watch, now).late > 0
+    for bucket in buckets:
+        _taken_in(watch, bucket)
+    assert len(rows(watch, OPEN)) == len(steps) - fleet_steps.LATE_WINDOWS
+    marks = rows(watch, "SELECT sum(marks) FROM hub.fleet_work_mark")
+    assert _new(watch, now) == 0  # no gap any more: nothing marked again
+    assert rows(watch, "SELECT sum(marks) FROM hub.fleet_work_mark") == marks
+
+
+def test_old_and_new_rollup_passes_alternating_lose_no_late_work(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Point 1: passes of both releases take turns, each of the release before with late work of its own; every pass of
+    this release after one of the release before marks the retention again, and the pass of the steps after it takes
+    that pass's late work in."""
+    now = watch.now()
+    boundary = _computed(watch, now)
+    _quiet(watch, owner)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    steps = _retention(now)
+    for bucket in (boundary - timedelta(seconds=600), boundary + timedelta(seconds=300)):
+        _late(watch, session, bucket)
+        _old(watch, now, monkeypatch)
+        assert _new(watch, now) == len(steps)
+        run(watch, now)
+        _taken_in(watch, bucket)
+    _old(watch, now, monkeypatch)  # without late work: the gap is still one
+    assert _new(watch, now) == len(steps)
+    assert _new(watch, now) == 0
+
+
+def test_a_fresh_quiet_or_restored_hub_sees_no_gap(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """Point 1: a hub whose rollup never ran, a quiet hub (no new samples) and a restored hub (the cursor exported with
+    both columns) see no writer without marks; the hub of the migration (the column NULL behind a moved cursor) sees
+    it once."""
+    now = watch.now()
+    _quiet(watch, owner)
+    cursor = "UPDATE hub.metric_rollup_cursor SET received_through = %s, fleet_marked_through = %s WHERE id = 1"
+    watch.desk.execute(cursor, rollup.NEVER, None)  # as migration 0005 seeded it
+    assert _new(watch, now) == 0
+    assert _new(watch, now) == 0  # quiet
+    restored = now - timedelta(days=3)
+    watch.desk.execute(cursor, restored, restored)
+    assert _new(watch, now) == 0
+    watch.desk.execute(cursor, restored, None)  # as the migration finds a hub that ran before
+    assert _new(watch, now) == len(_retention(now))
+    assert _new(watch, now) == 0
+
+
+def test_the_step_that_holds_the_rollups_clock_gets_no_mark_and_the_next_pass_computes_it(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """Review 1 of #3583, hint e: late work in the longest step that holds the rollup pass's clock gets no mark, and
+    the next pass of the steps takes it in anyway: it recomputes every platform step of the longest step that holds its
+    recent steps."""
+    now = floor_to(watch.now(), LONGEST) + timedelta(hours=5, seconds=150)
+    run(watch, now)
+    _quiet(watch, owner)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    bucket = floor_to(now, LONGEST) + timedelta(hours=1)  # four hours before the clock: long before `RECENT`
+    assert bucket < now - fleet_steps.RECENT - timedelta(hours=2)
+    _late(watch, session, bucket)
+    assert _new(watch, now) == 0
+    assert rows(watch, "SELECT count(*) FROM hub.fleet_work_mark") == [(0,)]
+    run(watch, now)
+    _taken_in(watch, bucket)
+
+
+def test_the_redo_keeps_unknown_cores_that_became_known(watch: Watch) -> None:
+    """Review 2 of #3583, point 2: a device step stored without cores (the device reported none) keeps none through the
+    redo, for every step length, after the device has come to report them; the platform counts it as not measured."""
+    now = floor_to(watch.now(), LONGEST) + timedelta(hours=3, seconds=150)
+    own = watch.own.id
+    _cores(watch, own, None)
+    old = floor_to(now, LONGEST) - timedelta(seconds=2 * LONGEST) + timedelta(seconds=60)
+    measure(watch, own, old, 40, 61, free=399, binding="memory", disk=700)
+    while not rows(watch, "SELECT backfill_done FROM hub.fleet_step_cursor")[0][0]:
+        run(watch, now)
+    cores = "SELECT cores FROM hub.fleet_device_step WHERE device_id = %s AND step = %s AND ts = %s"
+    load = "SELECT measured, cores FROM hub.fleet_platform_step WHERE step = %s AND ts = %s"
+    for length in fleet_steps.STEPS:
+        assert rows(watch, cores, own, length, floor_to(old, length)) == [(None,)], length
+    _cores(watch, own, 4)  # known now, before the redo
+    watch.desk.execute(redo_statement())
+    passes = 0
+    while rows(watch, "SELECT redo_before FROM hub.fleet_step_cursor")[0][0] is not None:
+        run(watch, now)
+        passes += 1
+        assert passes <= 4
+    for length in fleet_steps.STEPS:
+        assert rows(watch, cores, own, length, floor_to(old, length)) == [(None,)], length
+        assert rows(watch, load, length, floor_to(old, length)) == [(0, 0)], length
+
+
+def test_a_marked_step_across_the_retention_edge_takes_the_late_work_of_its_covered_steps(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """Review 2 of #3583, point 3, through the rollup pass and its mark: late work arrives in the part of a longest step
+    after the rollups' retention edge. The pass of the steps recomputes the marked step, and each of its steps takes the
+    work or keeps it by its own start (`work_kept`): the shorter steps after the edge take the late work, the 300-s step
+    before the edge and the longest step itself keep the work stored."""
+    now = floor_to(watch.now(), LONGEST) + timedelta(hours=3, seconds=150)
+    part = floor_to(now - ROLLUP_RETENTION, LONGEST)
+    bucket = part + timedelta(seconds=LONGEST - 300)
+    before = part + timedelta(seconds=60)
+    assert floor_to(before, 300) < fleet_steps.work_kept(now) < floor_to(bucket, 7200)
+    for at in (before, bucket):
+        for length in fleet_steps.STEPS:  # stored before the late work, with the work of then
+            watch.desk.execute(
+                "INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
+                " VALUES (%s, %s, 0, 0, 0, 0, 900) ON CONFLICT DO NOTHING",
+                length,
+                floor_to(at, length),
+            )
+    watch.desk.execute(
+        "UPDATE hub.fleet_step_cursor SET computed_through = %s, backfill_before = %s, backfill_done = true,"
+        " redo_before = NULL WHERE id = 1",
+        floor_to(now, 300),
+        part,
+    )
+    _quiet(watch, owner)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    _late(watch, session, bucket)
+    assert _new(watch, now) == 1
+    assert rows(watch, OPEN) == [(part, 1, 0)]
+    assert run(watch, now).late > 0
+    for length in (300, 1800, 7200):
+        assert rows(watch, WORK_OF, length, floor_to(bucket, length)) == [(pytest.approx(90.0),)], length
+    assert rows(watch, WORK_OF, 300, floor_to(before, 300)) == [(900.0,)]
+    assert rows(watch, WORK_OF, LONGEST, part) == [(900.0,)]
     assert rows(watch, OPEN) == []
 
 

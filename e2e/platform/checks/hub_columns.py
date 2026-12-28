@@ -236,7 +236,7 @@ metric_rollup_2h: metrics | entity_kind:code entity_id:code ts:time device_id:uu
   cpu_sum:number mem_used_samples:number mem_used_sum:number mem_limit_samples:number mem_limit_sum:number
   cpu_seconds:number cpu_core_seconds:number
 metric_rollup_cursor: metrics | id:number received_through:time folded_through:time coarse_before:time
-  steps_before:time usage_before:time hours_before:time
+  steps_before:time usage_before:time hours_before:time fleet_marked_through:time
 device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:number mem_used_bytes:number
   mem_limit_bytes:number
 fleet_device_step: metrics | device_id:uuid step:number ts:time measurements:number figures:number
