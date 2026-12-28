@@ -982,17 +982,22 @@ def _released(
     connection: Any, found: records.Identity, change: records.Change, now: datetime, root_key: bytes
 ) -> records.Change:
     """The owner chose the use of the record (`use`), so it is no primary one any more: it serves whom its use names -
-    the owner's own sessions in those organizations among them - and is measured, limited and renewed under its ID like
+    the owner's own sessions there among them - and is measured, limited and renewed under its ID like
     every other subscription. Its reading and the marks of a used-up quota that hold go with it (`store.carry`). Called
     under the owner's lock (`records.put_identity`) with the record `found` as stored now. A record without the mark
-    stays as it is.
+    stays as it is, so the repeat of a write that ended the mark is answered like any repeat.
+
+    `409 version_conflict` for a repeat of the stored bytes while the record has the mark: `put_identity` answers it
+    before it compares what the client expects, and it stores no version that seals the use.
 
     `409 conflict` with reason `in_use` while a device renews the login of the version this write replaced
     (`claims.running`): the device writes the new token to the record without an ID, where it finds none after this,
     and the token the provider replaced would be lost. The client repeats the write."""
     if not found.primary or found.owner.kind != records.USER:
         return change
-    if claims.running(connection, found.id, change.version - int(change.stored), now):
+    if not change.stored:
+        raise HubError("version_conflict", detail={"expected": change.version})
+    if claims.running(connection, found.id, change.version - 1, now):
         raise HubError("conflict", detail={"reason": "in_use"})
     devices = records.unmark(connection, found, now=now, root_key=root_key)
     store.carry(connection, found.id, found.owner.id, found.kind, now)
