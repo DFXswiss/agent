@@ -4725,6 +4725,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert für die Einträge die Regel, dass Repository und Nummer eines Pull Requests ausserhalb der Kern-Repositories auf dem Gerät bleiben und die Registrierung ihn nur als versiegeltes Link-Tag nennt ([ADR-1145](adr/1145-one-review-comment-per-head.md)), als letzter Schritt des Konzepts.
   Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
   Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
+  Nach [ADR-3753](adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md) tritt die getrennte Messung der Antwortzeiten an die Stelle dieser Zeittests, und die Grenze selbst bleibt.
   Hält [E-66](#e-66) und [E-67](#e-67).
 - **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
   Das gilt für alle Repositories, mit denen die Plattform arbeitet, aus einer einzigen zentralen Definition und ohne einen Eintrag je Repository; auch der Merge der Plattform und Auto-Merge zählen den Review dann.
@@ -5177,7 +5178,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die offenen Aufrufe von ADR-1191 Abschnitt 5 alarmieren getrennt in `agent-hub-open-call-over-budget`: offen heisst nicht ausgenommen.
     Das Verzeichnis der bekannten Verstösse, das ADR-1191 Abschnitt 7 verlangt, ist [hub-call-inventory.md](hub-call-inventory.md): jede Route des Hubs mit ihrem Stand, jeder gemessene Verstoss mit Zahlen, Quelle und reparierendem Pull Request.
     Den Test von ADR-1191 Abschnitt 7 gibt es seit Pull Request #1382 zum Teil: `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`) schlägt fehl, wenn eine einzelne Anfrage oder Anweisung eines seiner zehn Aufrufe bei einem Volumen wie in Produktion länger als 100 ms braucht.
-    Offen sind sein Lauf in CI als Workflow auf einem eigenen Runner, die übrigen Routen (er misst 10 der 519 Zeilen des Verzeichnisses), ein Fehlschlag für die gelisteten Verstösse (`KNOWN_OVER` entscheidet kein Urteil), kalte Zellen mit leerem Seitencache und die Tabellen, die seine Szene leer lässt.
+    Nach ADR-3753 ist für den eigenen CI-Runner die getrennte Messung der Antwortzeiten vorgesehen, nicht der Lauf dieses Tests.
+    Offen sind die übrigen Routen (er misst 10 der 519 Zeilen des Verzeichnisses), ein Fehlschlag für die gelisteten Verstösse (`KNOWN_OVER` entscheidet kein Urteil), kalte Zellen mit leerem Seitencache und die Tabellen, die seine Szene leer lässt.
     Ebenso fehlt eine Grenze für gleiche teure Arbeit, die gleichzeitig mehrfach läuft.
     Ebenso fehlen ein Statement-Timeout und Pool-Einstellungen, die zur Regel passen (der Pool des Hubs wartet bis 30 s auf eine Verbindung, ein Statement-Timeout setzt nur `agent_hub.tasks.query` mit 10 s), und eine Grenze für jedes Warten auf eine Sperre in einer Anfrage (ein `lock_timeout` setzt nur `agent_hub.autofix.store`).
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers

@@ -1,0 +1,8 @@
+{
+  "source": "contracts/api/subscriptions-summary.response.json",
+  "why": "The overview has a field of its own for one provider and texts for one program.",
+  "found": {
+    "provider": 1,
+    "text": 3
+  }
+}

@@ -4,6 +4,7 @@ ADR-027 section 3 (additive).
 Request of 2026-12-07: "ich möchte hier auch ein Diagramm mit dem Tokenverbrauch pro
 Stunde als Balken" – a bar chart of the token use per hour on "My subscriptions", next to the chart "net free"
 (06-web.md section 4.0).
+Amended by [ADR-3757](../../docs/platform/adr/3757-every-chart-fills-the-full-width.md) (2026-12-28): "next to" means one below the other, each chart in the full width, never side by side.
 The hub sums the hours; the browser draws them and sums nothing.
 
 ## API (`api/INDEX.json`, section 4.8 of 03-api.md)

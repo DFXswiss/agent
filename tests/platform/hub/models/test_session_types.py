@@ -382,6 +382,25 @@ def test_a_freer_subscription_that_cannot_serve_now_yields_to_the_other_program(
 
 
 @EITHER
+def test_a_subscription_counts_only_while_its_use_names_the_organization(keys: Keys, second: bool) -> None:
+    """The one rule that releases a subscription of either program to the walk (`shared.released_in`): the freer one
+    whose use names another organization or nobody brings its program no more, nor does a further login of the second
+    program."""
+    freer, org = _subscription(keys, second, 0), _desk(keys).org
+    _subscription(keys, not second, 60)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
+    use = "UPDATE hub.subscription_use SET orgs = %s WHERE credential_id = %s"
+    for primary in (True, False) if second else (False,):
+        keys.execute("UPDATE hub.credential SET is_primary = %s WHERE id = %s", primary, freer)
+        assert _hosted(keys) == CHOSEN[second]
+        keys.execute(use, json.dumps([new_id()]), freer)
+        assert _hosted(keys) == CHOSEN[not second]
+        keys.execute(use, json.dumps([org]), freer)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", freer)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
 def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Keys, second: bool) -> None:
     """The walk places no session on a record of either program that another key signed, so it does not count here."""
     _subscription(keys, second, 0, forged=True)

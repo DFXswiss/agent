@@ -1,0 +1,8 @@
+{
+  "source": "contracts/model-catalog.json",
+  "why": "The defaults of the first program have a field of their own.",
+  "found": {
+    "term": 1,
+    "text": 2
+  }
+}
