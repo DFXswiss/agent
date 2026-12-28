@@ -79,6 +79,7 @@ def backend(repo: str = BACKEND, *, body: str | None = "Summary", files: list[st
             f"{base}/commits/{HEAD}": {"commit": {"committer": {"date": "2026-12-15T08:00:00Z"}}},
             base: {"allow_merge_commit": False, "allow_squash_merge": True, "default_branch": "develop"},
             f"{base}/rules/branches/develop": [],
+            f"{base}/rules/branches/staging": [],
         },
         files={".github/auto-merge.json": json.dumps({"schema": "auto-merge/v1", "classes": {}})},
         pulls=[found],
@@ -239,7 +240,7 @@ def test_another_repository_is_judged_as_before(rules: BackendRules) -> None:
     """No judgement and no aggregate: the required workflow that never ran keeps the head waiting, a migration without
     the line is no failed check, and the light-check rule is asked without `judged`."""
     facts = build(backend(OTHER, files=[MIGRATION]), OTHER)
-    assert checks_of(facts) == ("failure", True, False, True)
+    assert checks_of(facts) == ("pending", True, False, True)
     assert check_details.NOTICE not in facts[check_details.KEY]
     assert [name for name, _ in facts[check_details.KEY]["not_started"]] == [NOTICE.name]
     assert rules.light_calls == [{"named": False}]
