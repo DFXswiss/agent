@@ -436,9 +436,15 @@ def test_a_signal_while_the_end_of_a_worker_is_collected_ends_the_script(
 ) -> None:
     script, collect = os.getpid(), os.waitpid
     calls: list[int] = []
+    gone: list[int] = []
 
     def told(pid: int, options: int) -> tuple[int, int]:
-        ended = collect(pid, options)
+        try:
+            ended = collect(pid, options)
+        except ChildProcessError:
+            gone.append(pid)
+            assert len(gone) < 100, "the script waits for good for a worker that has ended"
+            raise
         if os.getpid() == script and ended[0]:
             calls.append(pid)
             os.kill(script, signal.SIGTERM)
@@ -474,7 +480,7 @@ def test_a_worker_that_misses_the_first_signal_is_told_again(tmp_path: Path) -> 
                 time.sleep(0.01)
             raise vm.Failed("the database")
 
-    worker = vm.multiprocessing.Process(target=deaf)
+    worker = vm.multiprocessing.Process(target=deaf, daemon=True)
     with pytest.raises(vm.Failed, match="the database"):
         measured()
     assert worker.exitcode == 1
