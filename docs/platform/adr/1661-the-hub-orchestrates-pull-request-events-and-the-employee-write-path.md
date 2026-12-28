@@ -469,6 +469,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - A run counts for a re-run or a cancel only where the writer's own rule lets the hub name it (`runs.own`, `runs.cancellable`).
     One that belongs to another pull request as well is left alone and asked for nowhere (`run_shared`).
     The mirror keeps of another pull request when it was made and when it last ended, not whether it was open in between; where that decides, or the mirror lacks the run's branch, the case is not judged (`owner_not_kept`).
+    For a cancel those count that were there while the run went, for a re-run those from its intent on, however long after the run that was.
   - Each red run of a re-run is judged by its own ID: one that surely has no further attempt is missing (`partly_followed`), however late the attempt of another one ended.
     Where none is missing and only some are proven, the case is not judged, whether or not the pull request left the head within the hour.
   - The hub's own Ready or hold and the planner's record are one case only in the same stay and with nothing undone between them.

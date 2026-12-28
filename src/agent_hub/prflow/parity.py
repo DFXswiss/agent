@@ -390,6 +390,12 @@ class Run:
     """The hub's re-run may name the run (`runs.own`); None while the kept rows do not say it."""
     cancellable: bool | None = True
     """The hub's cancel may name it (`runs.cancellable`); None while the kept rows do not say it."""
+    rerunnable_at: tuple[tuple[datetime, bool | None], ...] = ()
+    """`rerunnable` at the record of each re-run of the head: other pull requests of its branch come and go."""
+
+    def rerunnable_by(self, intent: Intent) -> bool | None:
+        """The re-run `intent` may name the run."""
+        return next((own for at, own in self.rerunnable_at if at == intent.at), self.rerunnable)
 
 
 @dataclass(frozen=True)
@@ -1395,7 +1401,7 @@ def _rerun(
     history: History, intent: Intent, runs: Sequence[Run], free: Sequence[Run]
 ) -> tuple[tuple[str, str], list[Run]]:
     """The result of a re-run and the attempts among `free` that stand for it. It asks for a further attempt of every
-    run of the pull request's own (`Run.rerunnable`) whose first one was red when it was recorded, or still went then
+    run of the pull request's own then (`Run.rerunnable_by`) whose first one was red when it was recorded, or still went then
     and ended red (`runs.rerun`, `runs.going`). The mirror keeps the end of an attempt, never its beginning, so one that
     ended after the pull request had left the head proves nothing; a run without a further attempt was surely missed,
     whatever the others show."""
@@ -1405,7 +1411,7 @@ def _rerun(
     first = [run for run in own if run.attempt == 1 and run.conclusion in RED and _began(run) <= intent.at + CLOCKS]
     seen = {run.id for run in first if run.ended <= intent.at + CLOCKS} - before
     red = seen | {run.id for run in first if left is None or run.ended < left} - before
-    owned = {run.id: run.rerunnable for run in first}
+    owned = {run.id: run.rerunnable_by(intent) for run in first}
     asked = {ident for ident in red if owned[ident] is not False}
     again = {run.id: run for run in reversed(free) if run.id in red}  # one of a shared run beside them decides nothing
     followed = {ident for ident in again if ident in asked}

@@ -32,7 +32,7 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge.rules import checks
-from agent_hub.prflow import facts, parity, parity_waits, plan, routes, unled
+from agent_hub.prflow import facts, parity, parity_store, parity_waits, plan, routes, unled
 from agent_hub.prflow import runs as own_runs
 from agent_hub.prflow.events import View
 from agent_hub.prflow.parity import Change, History, Intent, Review, Run
@@ -831,10 +831,6 @@ def test_a_red_job_shows_the_check_red_before_its_run_ended(
 CLOSE: Rows = {"changes": (Change("closed", AT, "open", "closed"), Change("reopened", _at(30), "closed", "open"))}
 
 
-def _seen(*said: tuple[float, str]) -> Rows:
-    return {"intents": tuple(Intent("status", A, _at(at), detail={"description": text}) for at, text in said)}
-
-
 @pytest.mark.parametrize(
     ("kept", "before", "reviewed", "expected"),
     [
@@ -1426,6 +1422,34 @@ def test_a_re_run_asks_for_every_red_run_of_the_pull_request_alone(
     moved: Rows = {"changes": (Change("head", _at(left), A, B),)}
     history = _history("ci_rerun", _intent("ci_rerun"), {**CLEAN, "runs": tuple(runs)}, moved, state={})
     assert _judged("ci_rerun", history) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("made", "closed", "linked", "own"),
+    [
+        (-60, None, (), None),  # made two hours after the run had ended
+        (-4000, None, (), None),
+        (60, None, (), None),  # while the re-run could still be sent
+        (61, None, (), True),
+        (-4000, -1, (), None),  # as far as the clocks may lie apart
+        (-4000, -2, (), True),  # it had ended before the re-run, though it was there while the run went
+        (-60, None, (7,), True),
+        (-60, None, (7, 8), False),
+    ],
+)
+def test_whose_a_run_is_counts_when_the_re_run_can_be_sent(
+    made: float, closed: float | None, linked: tuple[int, ...], own: bool | None
+) -> None:
+    """A light run ended red three hours before its re-run was planned: another pull request of the same branch made
+    meanwhile may share it, however long after the run that was."""
+    other = ("feature", 70, A, _at(made), None if closed is None else _at(closed))
+    of_run = (A, 1, 1, ONE, "completed", "failure", False, _at(-190), _at(-180))
+    row = (*of_run, linked, "pull_request", "feature", 70)
+    assert parity_store._named(own_runs.own, (7, ("feature", 70)), [other], row, AT) is own
+    run = Run(*of_run, rerunnable_at=((_at(-9), own is not True), (AT, own)))
+    found = _judged("ci_rerun", _history("ci_rerun", _intent("ci_rerun"), {**CLEAN, "runs": (run,)}, state={}))
+    told = {None: ("not_judged", "owner_not_kept"), False: ("explained", "run_shared"), True: NOTHING}
+    assert found == [told[own]]
 
 
 @pytest.mark.parametrize("step", [-1, 0, 1])

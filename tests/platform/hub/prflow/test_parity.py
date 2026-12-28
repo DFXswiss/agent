@@ -357,9 +357,15 @@ class Scene:
         if action is not None:
             self.event(action, at, login)
 
-    def beside(self, head: str = A, ref: str = "feature", closed: datetime | None = None) -> None:
+    def beside(
+        self,
+        head: str = A,
+        ref: str = "feature",
+        closed: datetime | None = None,
+        made: datetime = AT - timedelta(days=3),
+    ) -> None:
         """Another pull request at the head, of the same branch or another one, as the mirror keeps it."""
-        more = {"id": 2, "number": 8, "login": self.login, "head": head, "ref": ref, "closed": closed}
+        more = {"id": 2, "number": 8, "login": self.login, "head": head, "ref": ref, "closed": closed, "made": made}
         self.owner.execute(MIRRORED, {**OF_MIRROR, **more})
 
     def event(self, action: str, at: datetime, login: str) -> None:
@@ -1795,6 +1801,24 @@ PROVEN["a red run of the pull request alone on a branch another one had"] = (
         lambda s: s.intent("ci_rerun"),
         lambda s: s.run(1, _at(-20), _at(-10), **RED, numbers="{7}"),
         lambda s: s.beside(closed=_at(30)),
+    ),
+    {("ci_rerun", "unexplained", "nothing_followed")},
+)
+PROVEN["a re-run three hours after its run, another pull request of the branch made meanwhile"] = (
+    OWN,
+    _steps(
+        lambda s: s.intent("ci_rerun"),
+        lambda s: s.run(1, _at(-190), _at(-180), **RED),
+        lambda s: s.beside(made=_at(-60)),
+    ),
+    {("ci_rerun", "not_judged", "owner_not_kept")},
+)
+PROVEN["a re-run after the other pull request of its branch had ended"] = (
+    OWN,
+    _steps(
+        lambda s: s.intent("ci_rerun"),
+        lambda s: s.run(1, _at(-190), _at(-180), **RED),
+        lambda s: s.beside(closed=_at(-5)),
     ),
     {("ci_rerun", "unexplained", "nothing_followed")},
 )

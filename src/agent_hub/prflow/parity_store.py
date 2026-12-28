@@ -281,14 +281,21 @@ Rule = Callable[[mirror_runs.PullRuns, mirror_runs.Run, int], bool]
 
 
 def _named(
-    rule: Rule, pull: tuple[int, Sequence[Any] | None], others: Sequence[Any], row: Sequence[Any]
+    rule: Rule,
+    pull: tuple[int, Sequence[Any] | None],
+    others: Sequence[Any],
+    row: Sequence[Any],
+    sent: datetime | None = None,
 ) -> bool | None:
     """What the writer's own `rule` says of the run in `row` (`RUNS`) of the `pull` request: its number and the name and
     repository of its branch. The mirror keeps of the `others` when each was made and when it last ended, never whether
-    it was open in between, and may lack a branch: where the answer depends on that, it is None."""
+    it was open in between, and may lack a branch: where the answer depends on that, it is None. `sent`: when a re-run
+    of it could be sent, however long after the run; only the others there from then on, within the hour it can still
+    run, count for it. Without it, for a cancel, those there while the run went do."""
     number, branch = pull
     sha, ident, attempt, file, status, conclusion, _, created, ended, linked, event, name, repository = row
-    there = [o for o in others if o[3] <= ended + parity.LEFT_WITHIN and (None in (created, o[4]) or o[4] >= created)]
+    since, until = (created, ended) if sent is None else (sent - parity.CLOCKS, sent)
+    there = [o for o in others if o[3] <= until + parity.LEFT_WITHIN and (None in (since, o[4]) or o[4] >= since)]
     shared = any(branch is not None and tuple(o[:2]) == tuple(branch) for o in there)
     beside = shared or any(o[2] == sha for o in there)
     refs: list[Any] = [branch]
@@ -311,9 +318,11 @@ def _runs(
     pull: tuple[int, Sequence[Any] | None],
     heads: Sequence[str],
     files: list[str],
+    intents: Iterable[parity.Intent],
 ) -> tuple[parity.Run, ...]:
     """The light runs of the heads but those that name other pull requests alone, each with what the hub's writes may do
-    with it."""
+    with it: each re-run among the `intents` at its own time."""
+    asked = [intent for intent in intents if intent.kind == "ci_rerun"]
     rows: list[Any] = []
     others: list[Any] = []
     for start in range(0, len(heads), HEADS):
@@ -323,7 +332,11 @@ def _runs(
     return tuple(
         replace(
             parity.Run(*row[:9]),
-            rerunnable=_named(own_runs.own, pull, others, row),
+            rerunnable_at=tuple(
+                (intent.at, _named(own_runs.own, pull, others, row, intent.sent))
+                for intent in asked
+                if intent.head == row[0]
+            ),
             # a cancel leaves a run whose event the mirror does not know alone
             cancellable=None if row[10] is None else _named(own_runs.cancellable, pull, others, row),
         )
@@ -426,7 +439,7 @@ def read(
         events = _all(connection, MIRRORED, (mirror[0], number, mirror[1]))
         actors = tuple((row[1] == "converted_to_draft", row[2], row[3]) for row in events if row[1] is not None)
         branch = events[0][4:6] if events else None
-        runs = _runs(connection, mirror, (number, branch), sorted(heads), files) if files else ()
+        runs = _runs(connection, mirror, (number, branch), sorted(heads), files, intents) if files else ()
     merged = _all(connection, MERGED, (repo.org_id, repo.full_name.lower(), number))
     history = parity.History(
         head=str(head),
