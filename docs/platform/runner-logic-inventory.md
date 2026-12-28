@@ -1905,8 +1905,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: admit, policy-check, fallback, local-state
-  - Where: `src/agent_runner/github/actions.py` `rerun_check` (288), `_own_pull` (271), `rerun` (319)
-  - Decides: that a run may be re-run only when it belongs to a pull request of the session's own task and has finished; it looks at this device's operation records first and asks the hub's registrations only when none matches.
+  - Where: `src/agent_runner/github/actions.py` `rerun_check`, `_own_pull`, `rerun`; `src/agent_runner/github/rerun_facts.py` `older_hub`
+  - Decides: that a run has finished and whether it belongs to a pull request of the session's own task, a fact on which the hub decides since ADR-3800 (check H4d), and alone towards a hub before `limits.api` 20; it looks at this device's operation records first and asks the hub's registrations only when none matches.
   - Package: WP-27
 - ID: GA-05
   - Risk: medium
@@ -5827,6 +5827,8 @@ covers that.
   - Items: none - handler registry only
 - Module: `src/agent_runner/github/review2_decision.py`
   - Items: RG-02
+- Module: `src/agent_runner/github/rerun_facts.py`
+  - Items: GA-02
 - Module: `src/agent_runner/github/review_once.py`
   - Items: none - reads the facts of a pull request's review comments at GitHub for the hub, which decides (ADR-1145); refuses no repetition itself, only a review block the A38 guard does not read, with the guard's reason
 - Module: `src/agent_runner/github/review_records.py`

@@ -9,8 +9,13 @@ user may write.
 
 - `catalog`: the reviewed list of the workflows, their branches and their inputs, and the hard deny beside it.
 - `target`: the one place that decides whether a user may act on a branch or a pull request now.
+- `outside`: the re-run in a repository the hub does not coordinate but its installation reaches (ADR-3800): an admin
+  of the organization asks, and GitHub judges the run.
 - `slots`: at most one heavy run at a time per branch, from the hub's own requests and the runs it keeps.
-- `store`: the requests (`hub.workflow_run_request`), checked and stored `queued` within the request.
+- `origin`: whether a run is a branch's or a tag's, by the deliveries the hub keeps; the hub's decision on a session's
+  `github.rerun` asks it (`agent_hub.operations.rerun`, ADR-3800).
+- `store`: the requests (`hub.workflow_run_request`, those of `outside` in `hub.workflow_run_outside`), checked and
+  stored `queued` within the request.
 - `sender` and `jobs`: the job `workflowruns.send` claims each request and sends it at most once.
 - `routes`: `POST /v1/orgs/{org}/workflow-run-requests`, `GET .../workflow-run-requests/{request}` and
   `GET /v1/orgs/{org}/workflow-runs`.

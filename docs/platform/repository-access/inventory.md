@@ -572,7 +572,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - **Today.**
   These places hold the repository as text and lose it when it is renamed at GitHub:
   - `hub.merge_grant`, `hub.merge_request`, `hub.merge_operation`, `hub.auto_merge_order`, `hub.core_merge_rule`
-  - `hub.pr_link_pull`, `hub.pull_record_pull`, `hub.ci_start`, `hub.workflow_run_request`, `hub.orchestrator_lead`
+  - `hub.pr_link_pull`, `hub.pull_record_pull`, `hub.ci_start`, `hub.workflow_run_request`, `hub.workflow_run_outside`, `hub.orchestrator_lead`
   - `hub.person_act` (`M/20261228123000_person_acts.sql:28-63`): one row per act of a person at GitHub, with `repo text`, number, branches, head and the conditions passed over
   - `hub.core_pull_overview`, `hub.installation_reach`, `hub.github_delivery_raw`
 - **IDs that exist.**
@@ -802,7 +802,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 
 - `hub.merge_freeze`, `hub.merge_manager`, `hub.core_pull_overview`, `hub.github_app`: at the organization already.
 - `hub.merge_obligation`: unique per workgroup and tag, and also per repository and number, so the first one wins and nothing doubles.
-- `hub.measuring_run`, `hub.workflow_run_request`: per organization and repository; only who sees them changes (Part 3).
+- `hub.measuring_run`, `hub.workflow_run_request`, `hub.workflow_run_outside`: per organization and repository; only who sees them changes (Part 3).
 - `hub.merge_operation`: the history of the merge path, to which rows are only added; it follows item 11.
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
 - `hub.core_pull_next`: the next step of a pull request, computed by the hub; its column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.

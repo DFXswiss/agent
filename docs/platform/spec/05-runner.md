@@ -5778,6 +5778,7 @@ Pipeline for every `request_operation`:
     What the hub does not answer, and `run_id`, is read at GitHub as described above.
 - Type: `github.rerun` (ADR-552)
   - Steps: pre-check: `GET /repos/{r}` → `GET /actions/runs/{run_id}` (finished) → the pull requests of the task (`results.task_pulls`: this device's `github.create_pull_request` operations, then the hub's registration) → `GET /pulls/{n}` until one's head repository and branch (or head commit) are the run's;
+    registration: these facts as `rerun_target` (towards a hub with `limits.api` 20), on which the hub decides (H4d, rule E-76, ADR-3800): `rights_denied` with its reason, whose sentence the pipeline names; towards an older hub a run that is not the task's own is `rights_denied` on the device ·
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
 - Type: `github.workflow_dispatch` (ADR-1259)
   - Steps: formal checks: the form (`checks.TYPES`), then the operation's contract itself - the allowlist of workflows, the hard deny and no release branch, `refs/`, `heads/`, `tags/` or `remotes/` name or SHA as `ref` (`contracts/workflow-dispatch.json`, the runner's byte copy and the guest's validator, `operations.contract`; `params_invalid`; rule E-76) ·

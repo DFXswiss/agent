@@ -1448,7 +1448,10 @@ One heavy run at a time holds a branch, whoever started it: a second one is refu
 `runs_unknown` means that the hub's copy of the runs is not current, `head_unknown` the same of the pull request, and `not_the_head` that its head moved: ask again later.
 A re-run keeps the inputs of its run: one the hub cannot vouch for is refused (`inputs_unknown`), so start the workflow anew.
 The hub stores a request at once and sends it within seconds, at most once: `workflow-run show` tells `queued`, `sent` with the run, `refused` with the reason, or `unsettled` (GitHub may have started it: look at `workflow-run list` before you ask anew).
-Your user's local agents and hosted orchestrator have these commands alike; an agent acting as a session of a task is refused (`mode_needs_instruction`).
+Your user's local agents and hosted orchestrator have these commands alike; an agent acting as a session of a task is refused (`workflow_run_session`).
+In a repository the hub does not coordinate but its GitHub installation reaches, an admin of the organization re-runs any run by its ID, also of a release (ADR-3800): GitHub judges it, and `refused` with `http_403` or `http_404` is GitHub's answer.
+`workflow-run list` shows there the runs GitHub's deliveries named, so an older one may be missing; `workflow-run start` is refused (`start_outside`).
+`workflow-run show` names no run of such a request, because GitHub does not say which attempt it made: look at the newest attempt in `workflow-run list`.
 
 ```
 agent-platform workflow-run list --repo <owner>/<name> --branch develop     # permitted workflows with their branches, the newest kept runs; --org <org_id>

@@ -76,6 +76,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `dispatch_facts.hub_takes_facts`). The hub decides from its own links of the task whether the branch belongs to one
   of them and whether the workflow may run, and answers the tag it matched (`dispatch_pull`, `Decision.dispatch_pull`),
   which the pipeline keeps with the checks for the executor, or the reason of its refusal (`Decision.dispatch_refused`).
+- `rerun_target` (ADR-3800, rule E-76): for a `github.rerun` that passed the local checks, the facts of the run its
+  pre-check read (`github.rerun_facts.field`), only towards a hub with `limits.api` 20 or more (`rerun_targets`,
+  `rerun_facts.hub_takes`). The hub decides whether a session may re-run it and answers the reason of its refusal
+  (`Decision.rerun_refused`); an accepted answer names nothing of it.
 - `ready_target` (WP-29b of ADR-1932): for a `github.update_pull_request` that passed the local checks, whether it
   takes a draft out of draft and, if so, the repository, the number, the head its pre-check read and the link tag
   (`github.ready_target.registration`), only towards a hub with `limits.api` 9 or more (`ready_targets`,
@@ -156,7 +160,16 @@ from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import dispatch_facts as dispatch_pull
-from agent_runner.github import identity, label_ci, merge_release, pull_page, ready_target, review_once, rights
+from agent_runner.github import (
+    identity,
+    label_ci,
+    merge_release,
+    pull_page,
+    ready_target,
+    rerun_facts,
+    review_once,
+    rights,
+)
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import (
@@ -280,6 +293,9 @@ class Decision:
     dispatch_refused: str | None = None
     """A refusal of `github.workflow_dispatch` by check H4c: the hub's reason (`dispatch_pull: {refused}`), whose
     sentence the session reads (`github.dispatch_facts.sentence`)."""
+    rerun_refused: str | None = None
+    """A refusal of `github.rerun` by check H4d: the hub's reason (`rerun_target: {refused}`), whose sentence the
+    session reads (`github.rerun_facts.sentence`)."""
     ready_target: bool = False
     """`github.update_pull_request` (WP-29b of ADR-1932): the hub accepted the Ready its registration asked for and
     marks the draft ready itself; the executor writes nothing (`github.ready_target.carried_out`)."""
@@ -432,6 +448,7 @@ async def build(
     todo_facts: bool = False,
     page_facts: bool = False,
     mirror_targets: bool = False,
+    rerun_targets: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `label_person`: it takes `person` in it
@@ -446,7 +463,8 @@ async def build(
     the hub takes `ready_target` (`github.ready_target.hub_takes`); `todo_facts`: the hub takes `task_todo` in a
     `task.complete` (`hub_takes_todos`); `page_facts`: the hub takes `pull_page` and publishes its switch
     `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279); `mirror_targets`: the hub takes `mirror_target`
-    (`github.rights.hub_takes`, ADR-2032); `taken`: the kinds of record whose facts the hub
+    (`github.rights.hub_takes`, ADR-2032); `rerun_targets`: the hub takes `rerun_target`
+    (`github.rerun_facts.hub_takes`, ADR-3800); `taken`: the kinds of record whose facts the hub
     takes now (`operations.record_fields.taken`), each named by its kind's field (`record_fields.fields`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
@@ -543,6 +561,7 @@ async def build(
             | pull_note.fields(op.type, params)
             | page_field(op.type, params, enabled=page_facts)
             | rights.field(op.type, params, enabled=mirror_targets)
+            | rerun_facts.field(op.type, noted, enabled=rerun_targets)
         )
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
@@ -834,12 +853,21 @@ DECISION_FIELDS = frozenset(
         notice_record.DATA,
         release_record.DATA,
         pull_page.DATA,
+        rerun_facts.DATA,
         OUTDATED,
         REVIEW_ENDED,
         MAC_REFUSED,
     }
 )
-ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED, REVIEW_ENDED, MAC_REFUSED}
+ACCEPTED_FIELDS = DECISION_FIELDS - {
+    "error_code",
+    "duplicate_of",
+    "original",
+    rerun_facts.DATA,
+    OUTDATED,
+    REVIEW_ENDED,
+    MAC_REFUSED,
+}
 """The fields of an accepted decision."""
 REFUSED_FIELDS = frozenset(
     {
@@ -852,6 +880,7 @@ REFUSED_FIELDS = frozenset(
         local_ci_record.DATA,
         notice_record.DATA,
         release_record.DATA,
+        rerun_facts.DATA,
         OUTDATED,
         REVIEW_ENDED,
         MAC_REFUSED,
@@ -995,6 +1024,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         str(state),
         error_code=known_code(code),
         dispatch_refused=refused,
+        rerun_refused=rerun_facts.parse_refused(data.get(rerun_facts.DATA)),
         outdated_needs=needs,
         ready_refused=ready_target.parse_refused(data.get(ready_target.DATA)),
         record_refused=review_record.parse_refused(data.get(review_record.DATA)),
