@@ -36,7 +36,7 @@ The review does not change files.
   `contracts/subscriptions/kinds.json` is the only place that names a kind; code reads it through `subscription_kinds.py` of the hub or the runner or `web/src/core/subscriptions/kinds.ts`, and hides a technical difference of a provider in a module it finds through the registry.
   `scripts/subscription_kinds.py`, part of `make platform-lint`, fails on every other place that names or singles out a kind and that the branch adds against its merge base with develop (a net, not a proof: ADR-3383 lists what only the review finds).
   A place that develop already has and the list lacks is a hint.
-  What is still to be repaired stands in `tests/platform/subscription_kinds/<owner>/`; that list counts per file and only shrinks (`tests/platform/test_subscription_kinds_ceiling.py`).
+  What is still to be repaired stands in `tests/platform/subscription_kinds/<owner>/`; that list counts per file and only shrinks: the script also fails when the branch lists more than the merge base does, so never list a place you add.
   A repaired place that is still listed is a hint and no failure; `python3 scripts/subscription_kinds.py --shrink` shortens the list.
   A test of a subscription runs for every kind (`each_kind` of `tests/platform/kind_cases.py`); never write a test of one kind, or a second one for another.
 - **Hub work runs only on the hub** ([KONZEPT E-88](docs/platform/KONZEPT.md#e-88), [ADR-1316](docs/platform/adr/1316-hub-work-runs-only-on-the-hub.md)): hub work happens on the hub and nowhere else.
@@ -244,6 +244,10 @@ The review does not change files.
   Model lanes never execute tests themselves.
   Tests need PostgreSQL (`AGENT_TEST_PG` or a local `initdb`).
 - Pytest (or any green local suite) is a **check**, not Ready for review and not completion.
+- **The order of the runs is fixed: Review 1, then the light checks, then the heavy test runs** ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+  Only a Review 1 of the current head without a defect lets its light checks start, and only when every one of them is green may a heavy run start.
+  Nobody goes around it by a start by hand; [the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md) is the whole rule, with the heads that keep Review 1.
+  The rows of the heavy runs follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there.
 - **Pull request CI on GitHub** ([ADR-823](docs/platform/adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md); [ADR-854](docs/platform/adr/854-only-lean-checks-run-automatically.md); [ADR-863](docs/platform/adr/863-heavy-suites-only-by-manual-start.md)).
   Reviews run at once; they do not depend on the tests.
   **CI start rule: no CI before Review 1** ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), superseding the start parts of [ADR-889](docs/platform/adr/889-one-ci-start-rule.md);
@@ -267,6 +271,7 @@ The review does not change files.
   There the hub itself starts the light checks on that record, on a draft as well, with its job `prflow.dispatch`, where its flow plans the start (among others not for a head of a fork, a head with a conflict or a head whose check runs it already saw, `src/agent_hub/prflow/plan.py`).
   The commit status `agent/light-checks` shows their state on the page of every such pull request: what the head waits for, the run while it goes and how it ended, and nothing while its own task still works on it; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
   No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
+  The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
   The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -289,7 +294,7 @@ The review does not change files.
   tests run the pinned script with a fake `gh` for its behaviour.
   The script holds no `${{` at all: every value of the event reaches it through the step's `env`, so no text of a comment, a title or a branch name ever becomes code.
   The gate dispatches nothing for a pull request whose head is a long-lived branch (`develop`, `staging` or `main`, compared without case);
-  such a back-merge pull request gets a notice and nothing, since its dispatch would run on that branch's ref, join the group of its push runs and outlive the pull request's close. (4) heavy suites never start automatically, only by hand (see "Heavy test suites (manual start only)" below);
+  such a back-merge pull request gets a notice and nothing, since its dispatch would run on that branch's ref, join the group of its push runs and outlive the pull request's close. (4) heavy suites never start automatically, only by hand and only once every light check of the head is green (see "Heavy test suites (manual start only)" below);
   (5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its runs the same way; a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   Staging is no exception to (4): no push, no release gate and no other workflow starts a heavy suite there, and no release needs a heavy run on its head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
   A run a person starts on a newer staging head still replaces a run of an older staging head in the suite's group (the exception to (5)).
@@ -359,7 +364,7 @@ The review does not change files.
   A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and fails in its first step, without checkout ("the branch moved after the gate's check; the new head needs its own dispatch"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that race.
   A pull request becomes ready on the light checks alone.
   `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
-  Never set a label to start a heavy suite; start one by hand only when a person asks for it.
+  Never set a label to start a heavy suite; start one by hand only when a person asks for it, and on a pull request only once every light check of the head is green ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
   The start on push that ADR-1478 built for that mode is no exception to this rule any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
   While that switch is off, and for a task without the mode always, the platform refuses a session's dispatch of a light check (`light_not_coordinated`).
@@ -401,7 +406,7 @@ The review does not change files.
   Neither a pull request into `develop` nor the release pull request `develop` -> `staging` is merged without green light checks on exactly its head, with or without a task that leads it.
   The hub refuses such a merge, and a person who merges by hand reads the checks on the head first.
   GitHub never holds the owner's merge by hand: no ruleset that requires a check without a bypass for the owner is written, proposed or applied, and whether one with such a bypass is wanted is open for the owner.
-  A light check that never started is started by hand on the branch, without a review: `gh workflow run platform-pr-check.yml --ref <branch> -f head=<head sha> -f pr=<number>`, and the same with `platform-static.yml`.
+  A light check that never started is started by hand only for a head whose Review 1 has no defect, or for a pull request no task leads: `gh workflow run platform-pr-check.yml --ref <branch> -f head=<head sha> -f pr=<number>`, and the same with `platform-static.yml`.
   The merge queue of [ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) is not applied; its section 5 is withdrawn.
   The hub's own merges still require the light checks of **Merge** above.
 - **A merge never waives Review 2 or any fix** ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
@@ -700,7 +705,7 @@ whose run of the head's commit is the bot-opened release pull request's ([ADR-95
 Both light jobs, `check` and `static`, are required before every merge the platform makes into `develop`, as the release gate requires them before the merge into `main` ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
 No ruleset of `develop` requires them, so GitHub does not hold a person's merge by hand ([amendment of 2026-12-27](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
 By ADR-1921 only the light checks are mandatory before `develop`; the heavy suites run only on a person's order, and they are no check of a pull request into `develop`.
-The light check `check` reads only the rows of the heavy test runs the pull request touches.
+The rows of the heavy test runs a pull request touches are judged by the check `heavy test rows`, which is no light check ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 **No automatic CI on staging that is not automatic on develop** (ADR-1921): no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
 `tests/platform/test_staging_ci_parity.py` compares the triggers of every workflow event by event and fails on an automatic event that starts a workflow for `staging` but not for `develop`.
 Only `platform-release-source.yml`, which runs no test and fails a pull request into `staging` that the release bot did not open, is allowed by name, and the test asserts that it still needs the entry.
@@ -756,6 +761,9 @@ The session of a task never does; the hub's list of what may start is `src/agent
 A heavy start without a pull request, for example on `develop`, takes at most one GitHub runner or test VM at a time.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
+On a pull request a heavy suite, `due-tests.yml` and every other heavy run start only when Review 1 of its current head has no defect and every light check of that head is green ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
+A person's order to start one means that place in the order, not an earlier one.
+
 Before a heavy suite is started by hand, or a person is asked to start one, the newest run of the same suite without the change is checked.
 If that run is red, the suite starts only when the fixes for its failures are in the exact commit to be tested: a fix merged into `develop` that the branch does not contain is no fix, and neither is an open draft.
 Otherwise the run does not start; the fixes go into the branch first.
@@ -772,6 +780,7 @@ The command:
 ```
 
 It starts the named checks (without names: every heavy check) for exactly that head; a heavy check then still waits for the defect-free Review 1 comment of the head.
+The controller does not wait for the light checks, so nobody gives the command before they are green.
 The runbook `docs/platform/runbooks/ci-controller.md` describes it.
 
 - Suite: `test`
@@ -809,22 +818,28 @@ What exists only here:
 
 - [`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) defines the suites and the heavy test runs, `docs/platform/test-results.csv` holds one row per run ([ADR-2663](docs/platform/adr/2663-one-row-per-heavy-test-run.md)).
 - `python3 scripts/due_tests.py list --base origin/develop` names the runs a change touches, and without `--base` everything a release still needs.
-- `platform-pr-check` runs `python3 scripts/due_tests.py check`, which fails while a touched run is not renewed or did not pass.
+- `python3 scripts/due_tests.py check` fails while a touched run has no renewed row that passed or is ignored; the light checks run it on `develop`, `staging` and `main`, never on a pull request.
+- The commit status `heavy test rows` says the same of a pull request, and also names a new run without a row and a red row the change enters ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+  It is no light check: `platform-pr-check` posts it and stays green when it is red, so the heavy runs can start after fully green light checks.
+  It holds Ready and every merge through the hub; GitHub shows it on the head and holds nobody's merge by hand on it, so whoever merges by hand reads it.
 - `python3 scripts/due_tests.py run "<run>"` starts one run by itself, enters its row and prints a line; a checkout that did not run it itself enters that line with `python3 scripts/due_tests.py enter`.
 - `gh workflow run due-tests.yml --ref <branch>` (Actions -> due-tests -> Run workflow) runs on one GitHub runner, one after the other, exactly the runs the branch touches ([ADR-2968](docs/platform/adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md)).
   With `-f runs="<run>; <run>"` it runs the named ones instead; the names are separated by `;`.
-  A person starts it, or an agent on a person's order; no event starts it, and it is no suite.
+  A person starts it, or an agent on a person's order, and only after Review 1 and the light checks of the head; no event starts it, and it is no suite.
   Its job summary, its log and its artifact `due-tests` hold the lines of the runs: enter them with `python3 scripts/due_tests.py enter` in a checkout of the branch and commit the rows.
   A run that failed or cannot start there is named in the summary and stops no other; the workflow is red then, commits nothing and posts no commit status.
   A newer start on the same branch replaces the older one; a newer commit does not, and `enter` refuses a line whose test files or commands changed since.
 - `python3 -I scripts/heavy_results_check.py` names the runs that are due; `python3 scripts/heavy_tests.py` names all runs, and with the name of one it prints the commands that start it.
-- `python3 scripts/last_test_results.py --ignore "<run>" <time>` ignores a row until then, `--unignore "<run>"` takes that back.
+- `python3 scripts/last_test_results.py --ignore "<run>" <time> <task ID>` ignores a row until then, `--unignore "<run>"` takes that back.
+  For a run that is red only for an overrun, `"106.2 ms: <statement or call>"` stands in place of the task ID.
+  Which time and which reason it takes says the rule above ([ADR-3374](docs/platform/adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)).
 - `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come from their commands or from the list of jobs of a run of `heavy-results`.
 - `gh workflow run heavy-results.yml`, started by a person, runs all heavy suites on the newest commit of develop, or with `-f commit=<full SHA>` on that one, and opens a draft pull request with their rows.
 - The release gate reads the rows for `staging` -> `main` as its item `heavy results`.
 - `platform-pr-check` judges both lists early with `scripts/list_checks.py`, by the code and with the message of the release gate, and posts the statuses `heavy results check` and `response times check` ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)).
   On `develop` every row that would hold the release turns `check` red, and so holds `develop` -> `staging`.
-  On a pull request only what the change itself brings holds it, such as a new run without a row or a red row it enters; every other reason is only named.
+  On a pull request only what the change itself brings holds it, such as a new endpoint without a row or a test in no run; every other reason is only named.
+  The rows of the heavy runs hold it by `heavy test rows` alone.
   It also names the rows that get too old within the next 24 hours.
 - `gh workflow run platform-heavy-results-check.yml`, started by a person on develop, judges the heavy test runs on the head of `develop` -> `staging` again and posts the status `heavy results check` anew; it informs and is required nowhere.
 - A green status can outlive its limit between two judgements ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md) point 14), so whoever merges compares its time with the clock.
@@ -1007,7 +1022,7 @@ Ready for review requires all of:
    The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` and `platform-static` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`, ADR-1921).
    The release pull requests (drafts of `auto-release-pr.yaml`) take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1.
    The pull request of a measuring run takes them from the hub's own dispatch, without Review 1 as well ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md) point 17).
-   The heavy suites run only by hand and are no check of the pull request.
+   The heavy suites run only by hand, after the light checks, and are no check of the pull request.
    The release into `main` needs their fresh results in `docs/platform/test-results.csv` and no run on the release head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
    The local-CI comment schema for **private** product repositories is defined in [docs/local-ci-v1.md](docs/local-ci-v1.md) and verified by `agent local-ci verify`.

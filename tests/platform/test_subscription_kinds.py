@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import runpy
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Mapping
 from importlib import resources
 from pathlib import Path
@@ -313,6 +315,34 @@ OWNED = dict(ROW)
     ]
 
 
+def test_a_wrapped_and_a_joined_table_are_followed(tmp_path: Path) -> None:
+    names = """
+import types
+from types import MappingProxyType
+
+ONE = {"claude": "claude_subscription"}
+TWO = {"openai": "openai_subscription"}
+WRAPPED = MappingProxyType({**ONE, **TWO})
+FROZEN = types.MappingProxyType(dict(WRAPPED))
+JOINED = ONE | TWO
+LATER = JOINED | {"claude": "github"}
+KEYS = frozenset(JOINED)
+CYCLE = CYCLE | {**CYCLE}
+"""
+    code = """
+from agent_hub.names import CYCLE, FROZEN, JOINED, KEYS, LATER, WRAPPED
+
+
+def use() -> object:
+    return WRAPPED["claude"], FROZEN["openai"], JOINED["openai"], LATER["claude"], KEYS, CYCLE["claude"], JOINED["x"]
+"""
+    assert python(tmp_path, code, names=names) == [
+        "use | alias | WRAPPED['claude']",
+        "use | alias | FROZEN['openai']",
+        "use | alias | JOINED['openai']",
+    ]
+
+
 def test_a_condition_joined_from_the_kinds_is_no_single_kind(tmp_path: Path) -> None:
     names = """
 FAMILIES = {"openai_subscription": "openai"}
@@ -594,7 +624,7 @@ def test_more_places_than_listed_fail_and_are_named(tmp_path: Path, capsys: pyte
     entry(tmp_path, kind=1, alias=5)
     assert check(tmp_path, capsys)[0] == 1
     entry(tmp_path, kind=2)
-    assert check(tmp_path, capsys) == (0, "")
+    assert check(tmp_path, capsys) == (0, BASELESS)
     assert check(tmp_path, capsys, "--all") == (0, f"{RULE}:2: {PLACE}\n" * 2)
 
 
@@ -603,7 +633,7 @@ def test_a_move_and_a_rename_inside_a_file_change_nothing(tmp_path: Path, capsys
     entry(tmp_path, kind=2)
     first, second = HALF, HALF.replace("def use", "def other")
     write(tmp_path, {RULE: "\n\n\n" + second + "\n\n" + first})
-    assert check(tmp_path, capsys) == (0, "")
+    assert check(tmp_path, capsys) == (0, BASELESS)
 
 
 def test_a_repaired_place_is_a_hint_and_the_tool_shortens_the_list(
@@ -612,8 +642,9 @@ def test_a_repaired_place_is_a_hint_and_the_tool_shortens_the_list(
     tree(tmp_path, {RULE: HALF})
     path = entry(tmp_path, kind=2)
     hint = f"hint: {RULE}: 1 places of the shape kind, 2 listed; shorten the list with {TOOL.SHRINK}\n"
-    assert check(tmp_path, capsys) == (0, hint)
-    assert check(tmp_path, capsys, "--shrink") == (0, f"shortened {TOOL.ALLOW_LIST}/part-a/{path.name}\n")
+    assert check(tmp_path, capsys) == (0, hint + BASELESS)
+    shortened = f"shortened {TOOL.ALLOW_LIST}/part-a/{path.name}\n"
+    assert check(tmp_path, capsys, "--shrink") == (0, shortened + BASELESS)
     assert json.loads(path.read_text(encoding="utf-8"))["found"] == {"kind": 1}
     # nothing to shorten, and nothing new is ever added
     write(tmp_path, {RULE: CODE})
@@ -637,6 +668,13 @@ def test_a_broken_list_fails_before_its_numbers_are_read(tmp_path: Path, capsys:
 def test_the_tool_explains_itself_for_any_other_argument(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
     assert TOOL.main(argv) == 2
     assert "--shrink" in capsys.readouterr().out
+
+
+def test_the_script_ends_with_the_code_of_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--add"])
+    with pytest.raises(SystemExit) as ended:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert ended.value.code == 2
 
 
 def test_the_form_of_the_allow_list() -> None:
@@ -711,6 +749,53 @@ def test_a_place_the_branch_adds_fails(tmp_path: Path, capsys: pytest.CaptureFix
     assert (code, output.splitlines()[0]) == (1, f"{figures(RULE, 1, 0, 0).replace('shape kind', 'shape term')}:")
 
 
+def grown(what: str) -> str:
+    return f"{TOOL.ALLOW_LIST}: {what} at the base: a new place is repaired and never listed\n"
+
+
+def test_a_place_the_branch_adds_and_lists_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = entry(tmp_path, kind=1)
+    develop(tmp_path, {RULE: HALF, TOOL.CHECK: ""})
+    assert check(tmp_path, capsys) == (0, "")
+    write(tmp_path, {RULE: CODE})
+    entry(tmp_path, kind=2)
+    red = (1, grown(f"{RULE}: kind 2, 1") + grown("all files: kind 2, 1"))
+    assert check(tmp_path, capsys) == red
+    commit(tmp_path)
+    assert check(tmp_path, capsys) == red
+    # a new file with an entry of its own
+    new = "src/agent_hub/new.py"
+    write(tmp_path, {RULE: HALF, new: HALF})
+    entry(tmp_path, kind=1)
+    other = path.with_name(TOOL.entry_name(new))
+    TOOL.write_entry(other, {"source": new, "why": "new", "found": {"kind": 1}})
+    assert check(tmp_path, capsys) == (1, grown("all files: kind 2, 1"))
+    # a renamed file keeps the places the entry of the old one gives up
+    (tmp_path / RULE).unlink()
+    path.unlink()
+    assert check(tmp_path, capsys) == (0, "")
+
+
+def test_a_list_whose_base_cannot_be_read_decides_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry(tmp_path / "origin", kind=1)
+    origin = develop(tmp_path / "origin", {RULE: HALF, TOOL.CHECK: ""})
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    git(origin, "checkout", "-q", "-b", "change")
+    write(origin, {RULE: CODE})
+    entry(origin, kind=2)
+    commit(origin)
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--depth", "1", "--branch", "change", origin.as_uri(), str(clone))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert TOOL.merge_base(clone) is not None
+    git(clone, "remote", "set-url", "origin", (tmp_path / "gone").as_uri())
+    assert check(clone, capsys) == (0, BASELESS)
+    git(clone, "remote", "set-url", "origin", origin.as_uri())
+    assert check(clone, capsys) == (1, grown(f"{RULE}: kind 2, 1") + grown("all files: kind 2, 1"))
+
+
 def test_a_place_develop_brought_is_a_hint(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Two pull requests that pass one by one never turn develop or the branch of somebody else red together."""
     develop(tmp_path, {RULE: CODE})
@@ -778,6 +863,28 @@ def test_a_shallow_checkout_fetches_the_base_only_in_ci(
     # a complete history that knows no develop is fetched as well
     git(clone, "update-ref", "-d", "refs/remotes/origin/develop")
     assert TOOL.merge_base(clone) is not None
+
+
+def test_a_fetch_that_takes_too_long_leaves_the_list_alone_to_decide(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin = develop(tmp_path / "origin", {RULE: CODE})
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    git(origin, "commit", "-q", "--allow-empty", "-m", "another state")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--depth", "1", origin.as_uri(), str(clone))
+    git(clone, "update-ref", "-d", "refs/remotes/origin/develop")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    git(clone, "config", "remote.origin.uploadpack", "sleep 30; git-upload-pack")
+    with monkeypatch.context() as patch:
+        patch.setattr(TOOL, "FETCH_SECONDS", 0.2)
+        started = time.monotonic()
+        code, output = check(clone, capsys)
+        assert (code, output.startswith(BASELESS)) == (1, True)
+        assert time.monotonic() - started < 10
+    # the ended fetch left no lock behind, so the next one works
+    git(clone, "config", "--unset", "remote.origin.uploadpack")
+    assert check(clone, capsys) == (0, f"hint: {figures(RULE, 2, 0, 2)}{INHERITED}")
 
 
 # --- a third provider -------------------------------------------------------------------------------------------------

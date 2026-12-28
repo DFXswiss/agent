@@ -1,8 +1,0 @@
-{
-  "source": "src/agent_hub/subscriptions/usage.py",
-  "why": "The use by others is read for one kind only.",
-  "found": {
-    "kind": 1,
-    "value": 2
-  }
-}

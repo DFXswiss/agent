@@ -8,7 +8,8 @@ script would post (none: the gate starts no suite). A double of the heavy result
 one test runs the committed check on a real commit. Every run ends green unless it breaks (owner's choice "c" of
 2026-12-16): a superseded run stops green, the required run is never cancelled and never red on a pending or failed
 verdict, which only the status `release gate` carries. The gate creates one status, the overall `release gate`, which
-the hub's merge waits for, and shows every item - each light check, the results of the heavy tests, each record kind
+the hub's merge waits for (exception: ADR-1821 section 12), and shows every item - each light check, the results of the
+heavy tests, each record kind
 (`release gate / release review`, `release gate / Cloudflare security review`) - as a row of its job summary (user
 request on DFXswiss/agent#1560); a former item status that already stands on a head is kept up to date. Owner decision
 of 2026-12-14, observed on DFXswiss/agent#1079: a check that is not started or still running and a record not posted yet

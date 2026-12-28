@@ -3,6 +3,7 @@
   "why": "The candidates of a session are read with the kind of one program.",
   "found": {
     "kind": 1,
-    "alias": 1
+    "alias": 16,
+    "provider": 3
   }
 }

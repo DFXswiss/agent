@@ -59,8 +59,9 @@ const codeOf = (run: () => unknown) => {
 
 describe('operator subscriptions', () => {
   it('reads a subscription and leaves malformed ones out', () => {
-    expect(operatorSubscription(subscription())).toEqual({
+    expect(operatorSubscription(subscription({ provider: 'claude' }))).toEqual({
       label: 'team-a',
+      provider: 'claude',
       state: 'exhausted',
       readable: true,
       usedPercent: 100,
@@ -94,6 +95,7 @@ describe('operator subscriptions', () => {
     const unreadable = operatorSubscription({ label: 'b', state: 'usable', readable: false });
     expect(unreadable).toEqual({
       label: 'b',
+      provider: null, // an older hub names none
       state: 'usable',
       readable: false,
       usedPercent: null,

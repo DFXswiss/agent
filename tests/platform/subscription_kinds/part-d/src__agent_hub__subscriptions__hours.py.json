@@ -1,7 +1,0 @@
-{
-  "source": "src/agent_hub/subscriptions/hours.py",
-  "why": "The subscriptions shared with a person name no family for one kind (shared.py), so the chart fills it in.",
-  "found": {
-    "alias": 2
-  }
-}

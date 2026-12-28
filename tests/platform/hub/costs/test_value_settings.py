@@ -206,13 +206,17 @@ def test_a_write_at_the_cap_writes_only_what_changes(ai: Value) -> None:
 
 
 def test_each_assignment_names_the_provider_of_its_record(ai: Value, records: tuple[str, str, str]) -> None:
-    """The provider family of the record's program; null for a record that is gone (SUB-PROVIDER)."""
+    """The provider family of the record's program; null for a record that is gone (SUB-PROVIDER), also while a record
+    of another kind has its ID."""
     now, gone = ai.costs.now(), new_id()
     second = ai.subscription(now, kind="openai_subscription")
-    for record in (records[0], second, gone):
+    other = ai.subscription(now, kind="github")
+    for record in (records[0], second, gone, other):
         ai.assign(record, "pro", now)
-    named = {row["subscription_id"]: row["provider"] for row in ai.stored().json()["assignments"]}
-    assert named == {records[0]: "claude", second: "openai", gone: None}
+    found = {row["subscription_id"]: row for row in ai.stored().json()["assignments"]}
+    named = {record: row["provider"] for record, row in found.items()}
+    assert named == {records[0]: "claude", second: "openai", gone: None, other: None}
+    assert found[other]["owner_id"] is None
 
 
 def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str, str, str]) -> None:

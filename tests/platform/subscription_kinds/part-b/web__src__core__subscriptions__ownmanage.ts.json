@@ -1,0 +1,8 @@
+{
+  "source": "web/src/core/subscriptions/ownmanage.ts",
+  "why": "The own login of one program is loaded by a function of its own.",
+  "found": {
+    "alias": 3,
+    "value": 1
+  }
+}

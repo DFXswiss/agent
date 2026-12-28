@@ -379,8 +379,6 @@ def test_a_merge_state_that_is_not_current_waits_then_expires(ops: Ops) -> None:
 @pytest.mark.parametrize(
     ("op_type", "op_state", "since_turn"),
     [
-        ("human.question", "succeeded", False),
-        ("person.request", "executing", False),
         ("task.complete", "succeeded", True),
         ("review.verdict", "succeeded", True),
         ("test.run", "executing", False),
@@ -395,6 +393,19 @@ def test_a_legitimate_end_is_left_alone(ops: Ops, op_type: str, op_state: str, s
     _operation(ops, (task, session), op_type, op_state, now - timedelta(seconds=90))
     _report(ops, session, now - timedelta(minutes=1))
     assert _decide(ops, now) == {"legitimate": 1}
+
+
+@pytest.mark.parametrize(("op_type", "op_state"), [("human.question", "succeeded"), ("person.request", "executing")])
+def test_a_question_or_an_open_step_is_no_legitimate_end(ops: Ops, op_type: str, op_state: str) -> None:
+    """ADR-2911 as amended by #3282: a session waits for no person."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _turn(ops, session, now - timedelta(minutes=2))
+    _operation(ops, (task, session), op_type, op_state, now - timedelta(seconds=90))
+    _report(ops, session, now - timedelta(minutes=1))
+    assert _decide(ops, now) == {"ordered": 1}
 
 
 def test_operations_that_did_nothing_and_older_ones_count_for_nothing(ops: Ops) -> None:
@@ -889,14 +900,14 @@ def test_a_turn_the_device_applies_late_is_newer_by_the_hubs_order_whatever_its_
 def test_the_operations_of_step_2_are_bounded_by_the_hubs_time_of_the_person_s_prompt(ops: Ops) -> None:
     """Review 2 of b188234, item 3: `hub.operation.created_at` is the hub's time, so the person's prompt bounds them
     by the hub's time it was received (`received_at`), not by the device's time of the transition (here an hour
-    ahead, which hid a question asked in the turn)."""
+    ahead, which hid a verdict given in the turn)."""
     _runner(ops)
     now = _now(ops)
     task, session = ops.session()
     _pull(ops, task)
     _moved(ops, session, "working", now + timedelta(hours=1), received_at=now - timedelta(minutes=3))
     _moved(ops, session, "idle", now + timedelta(hours=1, minutes=1), received_at=now - timedelta(minutes=1))
-    _operation(ops, (task, session), "human.question", "succeeded", now - timedelta(minutes=2))
+    _operation(ops, (task, session), "review.verdict", "succeeded", now - timedelta(minutes=2))
     assert _report(ops, session, now) == [(SEQ[0], "ok", None)]
     assert _decide(ops, now) == {"legitimate": 1}
 

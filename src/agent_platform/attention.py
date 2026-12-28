@@ -3,7 +3,7 @@
 no-agent [--mine] [--limit N]` and `status --overview [--org ORG]` (the start page's three numbers of the open tasks:
 working, waiting for a person, no agent; contracts/changes/HOME-COUNTS.md - with its tiles, the situations, and
 `open_total`, summed over the user's orgs by the hub, `GET /v1/me/attention/summary`, contracts/changes/HOME-TOTALS.md),
-and `status --steps` (the open steps of the user over all their orgs, contracts/changes/OPEN-STEPS.md).
+and `status --steps` (the tasks assigned to the user over all their orgs, contracts/changes/OPEN-STEPS.md).
 
 The hub derives one attention record per task (`GET /v1/orgs/{org}/attention`, paged with `next_before`, and
 `/attention/summary`); the tool adds what only the client can read: the task titles (`task.meta`), the workgroup and
@@ -301,7 +301,7 @@ def overview(account: Account, org: str | None) -> dict[str, Any]:
 
 
 def steps(account: Account) -> dict[str, Any]:
-    """The open steps of the user (ADR-2911): every task that waits for them until it is closed, over all their
+    """The tasks assigned to the user (ADR-2911): every one that waits for them until it is closed, over all their
     organizations, in the hub's order - the most urgent first, then the longest waiting (`GET /v1/me/open-steps`).
     `complete` is false when more than `STATUS_MAX` wait."""
     orgs = {str(item.get("org_id")) for item in account.me().get("orgs", [])}

@@ -64,9 +64,12 @@ them:
 - `ci_rerun`, `fix_checks`: a red light check of the head is re-run once when it may be re-run (ADR-1467 §2,
   `Assessment.light_rerunnable`); `fix_checks` (the coordinator's job) follows only for a red attempt newer than that
   re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
-  (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `pending`, not `failed`.
-  Review 2 waits for green light checks, as today. An unreadable light state asks a person (`ask`,
-  `light_unreadable`).
+  (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `failed` as soon as one of
+  its jobs is red; the re-run is then carried out once the light runs have ended (`runs.going`).
+  Review 2 waits for green light checks, as today. Once they are green and only the check of the rows of the heavy
+  runs is not (`Assessment.heavy_rows_open`, ADR-3478), `fix_checks` with the attempt `HEAVY_ROWS` follows at once and
+  without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. An
+  unreadable light state asks a person (`ask`, `light_unreadable`).
 - None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
   platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
   `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
@@ -121,6 +124,9 @@ CONTEXT = "agent/hub"
 """The commit status context of the hub's explanation."""
 PENDING = "assessment_pending"
 """The explanation of a head without an assessment."""
+HEAVY_ROWS = "heavy_test_rows"
+"""The explanation of a head whose light checks passed while a heavy run it touches has no row that passed, and the
+attempt of its `fix_checks`."""
 CI_WAIT_SECONDS = 600
 """How long after a dispatch the hub waits for the first light check run before it recovers once (the 600 s CI
 coordination of the hub-only merge)."""
@@ -204,13 +210,16 @@ class Assessment:
     """Reasons that keep the head from Ready and the merge (a hard fail, a policy migration, a person's hold)."""
     explanation: str = ""
     light_rerunnable: bool = True
-    """A red light run of the head may be re-run (ADR-1467 §3: not still going, below its third attempt, not held,
-    not the failure of an older head); the engine reports a run still going as `pending`."""
+    """A red light run of the head may be re-run (ADR-1467 §3: below its third attempt, not held, not the failure of an
+    older head); for a run still going the live job waits (`runs.going`)."""
     light_read: bool = True
     """Whether the light checks of the head ran was read when the facts were built (`hubfacts.LIGHT_UNREAD`); False
     makes `light` unknown for their start (`agent_hub.prflow.start.settled`), whatever it says."""
     light_red_after_rerun: bool = False
     """The red light state comes from an attempt newer than the hub's re-run of the head."""
+    heavy_rows_open: bool = False
+    """The check of the rows of the heavy runs (`automerge.rules.checks.HEAVY_ROWS`, ADR-3478) is on the head and not
+    green: a heavy run the change touches has no renewed row yet that passed or is ignored. No light check."""
     light_timed_out: bool = False
     """The light state is `failed` only because the time limit of its jobs ended them (`facts.time_limited`)."""
     fork_approval_allowed: bool = False
@@ -377,6 +386,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
         (view.conflict, "conflict"),
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
+        (assessment.heavy_rows_open, HEAVY_ROWS),
         (assessment.review2_holds, f"review2_{assessment.review2}"),
         (assessment.waits is not None, str(assessment.waits)),
         # the hub neither readies nor merges the pull request of no admin by itself; a release says its own reason
@@ -529,7 +539,7 @@ def _transitions(
         _reviews_and_ci(view, assessment, done, now, want)
     if assessment.review1 != "clean" or assessment.review2_holds:
         return
-    if assessment.light not in {"passed", "not_required"}:
+    if assessment.light not in {"passed", "not_required"} or assessment.heavy_rows_open:
         return
     if view.draft:
         if assessment.ready_allowed and done.last_transition != "ready":
@@ -547,6 +557,11 @@ def _reviews_and_ci(view: View, assessment: Assessment, done: Done, now: datetim
         return
     if assessment.light not in {"passed", "not_required"}:
         _light(view, assessment, done, now, want)
+        return
+    if assessment.heavy_rows_open:
+        # the heavy runs start only now, and their rows make a new head: no Review 2 of this one (ADR-3478)
+        if not view.fork:
+            want("fix_checks", attempt=HEAVY_ROWS)
         return
     if assessment.review2 in {"missing", "invalid"}:
         want("review_2", attempt=assessment.review2)

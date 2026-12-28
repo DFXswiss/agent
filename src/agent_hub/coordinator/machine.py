@@ -36,6 +36,7 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    counts only when it is of that model (`store.reviews_of`: a newest record of another model leaves the head without
    a Review 2, no older one stands in for it, ADR-1153 decision 3); a
    record whose model the reader has not read yet holds the decision (`Facts.review2_unread`).
+   Review 2 comes only after the light checks ("Review 2 waits for the light checks" below).
 6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
    per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
    `CHECKS_WAIT`. With the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
@@ -51,6 +52,15 @@ and the session ends its review subagent, which the hub cannot stop. Only the he
 light checks (`State.lit`), and a review whose subagent a `rerun` or `fix_checks` job left running is waited for again
 from the start of its wait, never ordered a second time (`State.running`); the job `rerun` names it.
 
+**Review 2 waits for the light checks** (ADR-3478): after a clean Review 1 the machine orders no Review 2 while the
+light checks of the head have no result (`_light_open`); it waits in `checks` as in point 6, at most `CHECKS_WAIT`. A
+red light check gives the job of point 6 instead of Review 2, and so do missing rows of the heavy runs once every light
+check passed (`ROWS_OPEN`): the job is then `fix_checks`, whose step 1c starts the runs, and their rows make a new head.
+Missing rows never come before Review 1 or the fix of its findings (`_ends_wait`). A Review 2 that has its job keeps it.
+Three heads do not wait, because nothing would end the wait: a fork's whose light checks nobody started; one whose
+checks are held without a red or running one (`checks_held`), unless its rows are open; and, by review comments, a
+draft that gets its label `ci` only with the job `review_2`.
+
 Every wait counts from the delivery of the job that started its step (`_began`).
 
 **An unconfirmed job** (second live test of the mode, 2026-12-21: a device went away after it handed a job without
@@ -59,7 +69,9 @@ bound of the hub's supervision (`agent_hub.supervision.rules`, ADR-1490), reused
 the head carries the job's result - a review comment of its run posted after the job - that counts as the delivery and
 the machine decides on (`_answered`); otherwise the job becomes `overdue` once (`Order.overdue`), which the hub audits
 and offers again (`store.step`), and the hub starts a main session for it when the task's newest one has ended
-(`store.wake`).
+(`store.wake`). The device is told again without an end, 15, 30 and 60 minutes and then every 120 minutes after the time
+before (`growing`, `retold`), and a session that rests beside the job for `TAKE_WAIT` is replaced (ADR-3370,
+`agent_hub.coordinator.untaken`).
 
 **Silent waits** (item 6b of the second live test, 2026-12-21: the driver sat about 4 hours in `checks` with no reason
 recorded): a step that waits without a job names why (`State.wait_reason`, `_waiting`), as `start` does with
@@ -197,9 +209,10 @@ decision is the one above):
 - A conflict takes the place of the head's own job no session got yet (`_overtakes`, `_withdrawn`).
 - A conflict is ordered as soon as it is known: without the wait for auto-fix or for the list of files, also while the
   session's turn runs and after the machine asked the person for a reason a new head settles (`_urgent`, `_asked_out`);
-  the store puts it ahead of the task's other jobs. Review 2 of a head with a clean Review 1 is ordered while the turn
-  runs, too: the session has nothing to push to that head (DFXswiss/agent#2488 stood still for hours that way).
-- A red check of the head ends the wait for Review 2 also without the light checks on push (`_light_red`).
+  the store puts it ahead of the task's other jobs. Review 2 of a head with a clean Review 1 and green light checks is
+  ordered while the turn runs, too: the session has nothing to push to that head (DFXswiss/agent#2488 stood still for
+  hours that way).
+- A red light check of the head ends the wait for Review 1 also without the light checks on push (`_ends_wait`).
 - A light run that only its time limit ended (`Facts.timed_out`) is started once more by the hub after a clean Review 1
   (`agent_hub.prflow.plan`): the machine waits `RERUN_WAIT` for it before it orders a fix (`State.limited`).
 - A pull request the hub keeps as waiting for a person (`Facts.held`) gets no new job.
@@ -268,6 +281,9 @@ REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
 """Why the machine stopped at the head (`Order.reason` of the job `ask`)."""
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
+ROWS_OPEN = "rows_open"
+"""`Facts.ci` of a head whose every light check passed while the check of the rows of its heavy runs is not green
+(`agent_hub.automerge.rules.checks.HEAVY_ROWS`, ADR-3478)."""
 FORK_HEAD = "fork_head"
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
 NO_CHANGE_YET = "no_change_yet"
@@ -378,6 +394,10 @@ REST_KINDS = frozenset({FIX_REVIEW, FIX_CHECKS, CONFLICT, ASK})
 """The jobs ordered again when nobody works on them (`_rested`): those whose result is a new head."""
 REST_DOUBLINGS = 3
 """How often the idle bound of such a job doubles (`_idle`): 15, 30, 60 and then every 120 minutes (`FIX_WAIT`)."""
+TAKE_WAIT = 4 * DELIVERY_BOUND
+"""How long a session may rest beside its undelivered job before the hub replaces it (`untaken.replaced`): one hour, the
+time ADR-1517 leaves between two orders of a head, by which the device was told of the job three times. A session the
+hub started for the job rests at least as long as `start_wait` says, up to two hours."""
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
 it give the job `fix_checks`."""
@@ -579,6 +599,9 @@ class Facts:
     `agent_hub.pulls.review_carry.pending`)."""
     carry_on: bool = False
     """The switch `coordinator_review_carry` is on: only then does a judgement `carried` count (ADR-1468)."""
+    rows_open: bool = False
+    """The check of the rows of the heavy runs is on the head and not green, whatever the light checks say
+    (`checks.LIGHT_ALONE`, ADR-3478)."""
     light_ran: bool = False
     """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
     the head)."""
@@ -763,8 +786,16 @@ class Order:
     """The job stayed unconfirmed for `DELIVERY_BOUND` (module docstring, "An unconfirmed job"): set once, audited once
     `undelivered` by the hub (`store.step`), which tells the device again."""
     woken: UUID | None = None
-    """The main session the hub started for this job because the task's newest main session had ended
-    (`store.wake`); at most one per job."""
+    """The newest main session the hub started for this job because the task's newest main session had ended or did not
+    take the job (`store.wake`)."""
+    told: int = 0
+    """How often the device was told of the undelivered job again after it became `overdue` (`retold`); kept only when
+    it was, as `starts`."""
+    starts: int = 0
+    """How many main sessions the hub started for this job before `woken`; each more waits longer (`start_wait`)."""
+    able_since: datetime | None = None
+    """Since when the resting session could have taken the undelivered job without a break, in the last minutes before
+    it is replaced (`untaken.able_since`, ADR-3370); kept only while it is known."""
     involved: tuple[tuple[str, str], ...] = ()
     """The task's involvement rows of the pull request a `hand_back` job names, as `(row ID, role)`: the row ID of a
     device's row is the ID of its operation, by which the session finds the pull request the hub cannot name."""
@@ -790,6 +821,9 @@ class Order:
             **({"leads": True} if self.leads else {}),
             **({"review2": self.review2} if self.review2 is not None else {}),
             **({"reoffered": self.reoffered} if self.reoffered else {}),
+            **({"told": self.told} if self.told else {}),
+            **({"starts": self.starts} if self.starts else {}),
+            **({"able_since": format_time(self.able_since)} if self.able_since is not None else {}),
             **({"rested": self.rested} if self.rested else {}),
             **_records_json(self.carried_records),
             **({"hub": True} if self.hub else {}),
@@ -846,6 +880,9 @@ class Order:
             involved=tuple((str(item[0]), str(item[1])) for item in value.get("involved") or ()),  # `hand_back` only
             review2=value.get("review2"),  # none in a job written before ADR-1882's second amendment of 2026-12-23
             reoffered=int(value.get("reoffered") or 0),  # none in a job written before an interrupted job came again
+            told=int(value.get("told") or 0),  # neither in a job written before ADR-3370
+            starts=int(value.get("starts") or 0),
+            able_since=None if value.get("able_since") is None else parse_time(value["able_since"]),
             rested=int(value.get("rested") or 0),  # nor before ADR-3364
             leads=value.get("leads") is True,  # none in a job written before the hub leads
             carried_records=_records_of(value),
@@ -1288,15 +1325,18 @@ def _observed(facts: Facts, state: State, now: datetime) -> State:
 
 def _urgent(facts: Facts, state: State) -> bool:
     """While the hub leads, a job the machine orders although the session's turn runs (module docstring, "The hub
-    leads"): a conflict that has no job yet, and Review 2 of a head whose own Review 1 is clean, outside the steps
-    whose job is still compared (`HELD_STEPS`). The session gets it when its turn ends; a new head drops it."""
+    leads"): a conflict that has no job yet, and Review 2 of a head whose own Review 1 is clean and whose light checks
+    it no longer waits for (`_light_open`), outside the steps whose job is still compared (`HELD_STEPS`). The session
+    gets it when its turn ends; a new head drops it."""
     if not facts.leads:
         return False
     if facts.mergeable == "conflict":
         return not _fixing(state, CONFLICT) and (state.step != ASKED or _asked_out(facts, state))
     clean = facts.review1 is not None and facts.review1.result == NO_DEFECT
     first = facts.review2 is None and state.step not in HELD_STEPS | {REVIEW_2} and state.running is None
-    return clean and first and _merge_open(facts)
+    if not (clean and first and _merge_open(facts)):
+        return False
+    return not _light_open(facts, state, {1: facts.review1, 2: None})
 
 
 def _overtakes(facts: Facts, state: State) -> bool:
@@ -1467,13 +1507,36 @@ def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:
     """A job the device has not confirmed as delivered (module docstring, "An unconfirmed job"): within
     `DELIVERY_BOUND` nothing changes; after it, the job's result on the head counts as its delivery (at the job's own
     time, so its step's wait and the freshness of an invalid record count from there; the job is not overdue), else
-    the job is `overdue` once."""
+    the job is `overdue` and told again (`retold`)."""
     order = cast(Order, state.order)  # `waiting`: the state holds a job
     if now - order.at <= DELIVERY_BOUND:
         return state
     if _answered(facts, order):
         return replace(state, order=replace(order, delivered_at=order.at))
-    return state if order.overdue else replace(state, order=replace(order, overdue=True))
+    return replace(state, order=retold(order, now))
+
+
+def growing(times: int) -> timedelta:
+    """The wait after `times` repetitions: 15, 30, 60 and then every 120 minutes (`FIX_WAIT`), as `_idle` counts."""
+    wait: timedelta = min(DELIVERY_BOUND * 2 ** min(times, REST_DOUBLINGS), FIX_WAIT)
+    return wait
+
+
+def retold(order: Order, now: datetime) -> Order:
+    """The undelivered job as its device is told of it by `now` (module docstring, "An unconfirmed job"): `overdue`
+    after the first wait of `growing`, one more `told` after each later one. Waits the hub missed count, so a hub that
+    was down tells the device once and not once for each of them."""
+    due, at = 0, order.at + growing(0)
+    while now > at:
+        due, at = due + 1, at + growing(due + 1)
+    return replace(order, overdue=order.overdue or due > 0, told=max(order.told, due - 1))
+
+
+def start_wait(order: Order) -> timedelta:
+    """How long the session the hub started for the job (`Order.woken`) must have ended before the next one starts:
+    30, 60 and then every 120 minutes, so a task whose sessions keep ending costs no start every ten minutes. None for
+    the first start."""
+    return timedelta() if order.woken is None else growing(order.starts + 1)
 
 
 REOFFER_KINDS = frozenset({QUICK, REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT})
@@ -1512,6 +1575,9 @@ def _offered(facts: Facts, state: State, order: Order, now: datetime, make_id: M
         session_id=None,
         woken=None,
         overdue=False,
+        told=0,
+        starts=0,
+        able_since=None,
         light=(),  # the light step reads only this; the base names a review's prompt and Review 2's model
     )
     return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())
@@ -1565,10 +1631,32 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
         return back
     state, reviews = _reviews_of(facts, state, now)
     review2 = reviews[2]
-    # while the hub leads, a red check never waits for Review 2 either, whoever started the light checks
-    if (facts.light or facts.leads) and facts.ci == "failure" and (review2 is None or review2.result == INVALID):
+    if _ends_wait(facts, reviews[1]) and (review2 is None or review2.result == INVALID):
         return _light_red(facts, state, now, make_id, reviews[1])
     return _reviewed(facts, state, now, make_id, reviews)
+
+
+def _ends_wait(facts: Facts, review1: Review | None) -> bool:
+    """The checks of the head end its wait for the reviews (module docstring, "Review 2 waits for the light checks"):
+    a red light check once Review 1 has no defect, with the light checks on push (ADR-1478) or while the hub leads
+    also before; missing rows of the heavy runs only after that Review 1, since no heavy run starts before it."""
+    clean = review1 is not None and review1.result == NO_DEFECT
+    if facts.ci == ROWS_OPEN:
+        return clean
+    return facts.ci == "failure" and (clean or bool(facts.light) or facts.leads)
+
+
+def _light_open(facts: Facts, state: State, reviews: Mapping[int, Review | None]) -> bool:
+    """Review 2 of the head has no job yet and waits for the light checks (module docstring, "Review 2 waits for the
+    light checks")."""
+    if facts.ci != "pending" or state.step == REVIEW_2 or state.running == 2 or facts.wait[0] == FORK_HEAD:
+        return False
+    if facts.wait[0] == CHECKS_HELD:
+        return facts.rows_open
+    first = reviews[1]
+    own = first is not None and first.carried_from is None
+    # by review comments the label `ci` of the job `review_2` starts the checks of a draft that lacks it (ADR-902)
+    return facts.records or facts.light_ran or not own or not facts.draft or facts.labelled
 
 
 def _without_change(facts: Facts, state: State, now: datetime) -> bool:
@@ -1584,10 +1672,13 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
     the head counts (`_reviews_of`)."""
     for run in (1, 2):
         review = reviews[run]
-        if review is None and (_awaits_carry(facts, state, run, now) or _awaits_reviewed(facts, state, reviews, now)):
+        # a Review 2 of the head whose model the reader has not read yet: no job on unread data
+        unread = run == 2 and facts.review2_unread
+        awaited = _awaits_carry(facts, state, run, now) or _awaits_reviewed(facts, state, reviews, now)
+        if review is None and (unread or awaited):
             return state
-        if run == 2 and review is None and facts.review2_unread:
-            return state  # a Review 2 of the head whose model the reader has not read yet: no job on unread data
+        if run == 2 and (review is None or review.result == INVALID) and _light_open(facts, state, reviews):
+            return _checking(facts, state, now, make_id)
         if review is None or review.result == INVALID:
             return _review(facts, state, run, now, make_id, reviews=reviews)
         if review.result == DEFECTS:
@@ -2032,7 +2123,7 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         if hub:
             closing = _recorded(closing, CLOSING_COMMENT, now, make_id, **named)
         return replace(closing, closed_head=True)
-    if facts.ci == "failure":
+    if facts.ci in ("failure", ROWS_OPEN):
         return _red(facts, state, now, make_id)
     return _checking(facts, state, now, make_id)
 

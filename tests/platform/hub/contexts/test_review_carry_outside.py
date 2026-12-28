@@ -214,6 +214,8 @@ def test_another_own_change_lapses_and_names_why(ops: Ops) -> None:
     moved(ops, session)
     app = Outside()
     app.compared(NEWER, MAIN, file(patch="@@ -1 +1 @@\n-b\n+a conflict resolved"))
+    for ref, text in ((OLD_BASE, "a\nb\n"), (HEAD, "a\nc\n"), (MAIN, "a\nb\n"), (NEWER, "a\na conflict resolved\n")):
+        app.content("src/a.py", ref, text)
     assert judge(ops, app, Pace()) == 0
     assert comparisons(ops) == [(1, HEAD, None, "own_change", True, True), (2, HEAD, None, "own_change", True, True)]
     assert (carried(ops), words(ops)) == ([], (None, None))

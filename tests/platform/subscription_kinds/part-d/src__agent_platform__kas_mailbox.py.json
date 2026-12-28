@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_platform/kas_mailbox.py",
+  "why": "A subscription of an organization without a provider is taken for one of the first.",
+  "found": {
+    "value": 1
+  }
+}

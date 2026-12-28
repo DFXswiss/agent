@@ -29,9 +29,6 @@
     ],
     "forbidden_operations": []
   },
-  "may_ask": [
-    "order_conflict"
-  ],
   "open_points": [
     [
       "work_management"

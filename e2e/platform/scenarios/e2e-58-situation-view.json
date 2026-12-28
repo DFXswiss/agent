@@ -1,6 +1,6 @@
 {
   "name": "e2e-58-situation-view",
-  "description": "E2E-58 (KOR-39, ADR-064, ADR-2911): the agent tries to ask a person with human.question and is refused, records what only the person can do as an open step with person.request for the task owner and ends its turn; the platform wakes it once the person closed the step; a main agent hands work to a subagent that keeps working after the main agent ended its turn. Canary texts for the plaintext scan.",
+  "description": "E2E-58 (KOR-39, ADR-064, ADR-2911): the agent tries to ask a person with human.question and to hand a step to the task owner with person.request, is refused both times, decides itself and ends its turn with one sentence on what it did not do; a main agent hands work to a subagent that keeps working after the main agent ended its turn. Canary texts for the plaintext scan.",
   "steps": [
     {
       "id": "ask",
@@ -27,13 +27,13 @@
     {
       "id": "refused",
       "expect": {
-        "tool_result_contains": "a session asks no question"
+        "tool_result_contains": "question_needs_reason"
       },
       "reply": {
         "content": [
           {
             "type": "text",
-            "text": "I decide the colour myself; only the publication needs the person."
+            "text": "I decide the colour myself."
           },
           {
             "type": "tool_use",
@@ -74,29 +74,15 @@
       }
     },
     {
-      "id": "recorded",
+      "id": "refused-again",
       "expect": {
-        "tool_result_contains": "\"status\":\"succeeded\""
+        "tool_result_contains": "question_needs_reason"
       },
       "reply": {
         "content": [
           {
             "type": "text",
-            "text": "Everything else is done; one step is open for the person."
-          }
-        ]
-      }
-    },
-    {
-      "id": "closed",
-      "expect": {
-        "user_text_contains": "you recorded for a person was closed"
-      },
-      "reply": {
-        "content": [
-          {
-            "type": "text",
-            "text": "Thanks, the logo is out: kz58-done-p6q3z9."
+            "text": "The logo is blue, that was my decision. I did not publish it, because only its owner may release it: kz58-done-p6q3z9."
           }
         ]
       }

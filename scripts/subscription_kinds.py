@@ -24,11 +24,11 @@ rename inside a file changes nothing. The check fails on what the branch itself 
 than its entry allows and also more than the merge base with `origin/develop` has. Above the list alone is a hint, so
 two pull requests that pass one by one never turn develop, or the branch of somebody else, red together. Without a
 merge base the list alone decides, and the output says so. Fewer places than listed are a hint as well. The list only
-shrinks: `tests/platform/test_subscription_kinds_ceiling.py` compares it with the one of the merge base.
+shrinks: one that allows more than the list of the merge base fails (`growth`), so nobody lists the place they add.
 
 `make platform-lint` runs this script, so it is part of the static checks of every pull request.
 
-    python3 scripts/subscription_kinds.py            # what this branch added unlisted fails, the rest is a hint
+    python3 scripts/subscription_kinds.py            # what this branch added or listed anew fails, the rest is a hint
     python3 scripts/subscription_kinds.py --all      # every place found, with its line
     python3 scripts/subscription_kinds.py --shrink   # takes repaired places off the allow-list; it never adds one
 """
@@ -40,6 +40,7 @@ import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from bisect import bisect_left
@@ -62,9 +63,13 @@ ROOTS = ("src/agent_hub", "src/agent_runner", "src/agent_platform", "src/agent_g
 `agent_doubles` imitates the providers for tests."""
 SUFFIXES = frozenset({".py", ".ts", ".tsx", ".json", ".md", ".sql"})
 ALLOW_LIST = "tests/platform/subscription_kinds"
+CHECK = "scripts/subscription_kinds.py"
+"""This script: a merge base without it is from before the allow-list."""
 SHRINK = "python3 scripts/subscription_kinds.py --shrink"
 BASE_REF = "origin/develop"
 FETCH = ("fetch", "--quiet", "--no-tags")
+FETCH_SECONDS = 60.0
+"""How long a fetch for the merge base may take; after that the allow-list alone decides."""
 OWNERS = {
     "part-a": "choosing, placing and running sessions, and quota",
     "part-b": "personal subscriptions, login, renewal and the shape of the API",
@@ -309,7 +314,7 @@ class Python:
             parts = (*node.keys, *node.values)
         elif isinstance(node, ast.FormattedValue | ast.Starred):
             parts = (node.value,)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in COPIES:
+        elif isinstance(node, ast.Call) and called(node.func) in COPIES:
             parts = node.args
         elif isinstance(node, ast.Call) and called(node.func) in WRAPPERS:
             return frozenset[str]().union(*(self.iterated(module, part) for part in node.args))
@@ -323,13 +328,25 @@ class Python:
         (`repr(kind) for kind in KINDS`) what it loops over."""
         if isinstance(node, ast.GeneratorExp):
             return frozenset[str]().union(*(self.iterated(module, loop.iter) for loop in node.generators))
-        place, value = self.defined(module, node)
-        if isinstance(value, ast.Dict):
-            rows = zip(value.keys, value.values, strict=True)
-            return frozenset[str]().union(
-                *(self.strings(place, key) if key else self.iterated(place, row) for key, row in rows)
-            )
+        if rows := self.rows(module, node):
+            return frozenset[str]().union(*(self.strings(place, key) for place, key, _value in rows))
         return self.strings(module, node)
+
+    def rows(self, module: str, node: ast.expr, steps: int = 8) -> list[tuple[str, ast.expr, ast.expr]]:
+        """The rows of a constant table, each with the module it is written in, a later one of the same key last: of a
+        table by itself, wrapped by one of `COPIES`, joined with `|` or taken in by `**`. Nothing for anything else."""
+        place, table = self.defined(module, node, steps)
+        if isinstance(table, ast.Dict):
+            found: list[tuple[str, ast.expr, ast.expr]] = []
+            for key, value in zip(table.keys, table.values, strict=True):
+                found += [(place, key, value)] if key else self.rows(place, value, steps - 1)
+            return found
+        parts: Sequence[ast.expr] = ()
+        if isinstance(table, ast.Call) and called(table.func) in COPIES:
+            parts = table.args
+        elif isinstance(table, ast.BinOp) and isinstance(table.op, ast.BitOr):
+            parts = (table.left, table.right)
+        return [row for part in parts for row in self.rows(place, part, steps - 1)]
 
     def defined(self, module: str, node: ast.expr, steps: int = 8) -> tuple[str, ast.expr | None]:
         """What a name or a lookup in a constant table (`KINDS[FAMILY]["subscription"]`) stands for, with the module it
@@ -348,10 +365,9 @@ class Python:
             return self.defined(package, ast.Name(node.attr), steps - 1)
         if isinstance(node, ast.Subscript):
             keys = self.strings(module, node.slice)
-            place, table = self.defined(module, node.value, steps - 1)
-            rows = zip(table.keys, table.values, strict=True) if isinstance(table, ast.Dict) and len(keys) == 1 else ()
-            row = next((value for key, value in rows if self.strings(place, key) == keys), None)
-            return self.defined(place, row, steps - 1) if row else (place, None)
+            rows = reversed(self.rows(module, node.value, steps - 1)) if len(keys) == 1 else ()
+            row = next(((place, value) for place, key, value in rows if self.strings(place, key) == keys), None)
+            return self.defined(*row, steps - 1) if row else (module, None)
         return module, node
 
     def _named(self, module: str, node: ast.Name | ast.Attribute) -> frozenset[str]:
@@ -947,6 +963,15 @@ def more(left: Mapping[str, Counter[str]], right: Mapping[str, Counter[str]]) ->
     ]
 
 
+def growth(base: Mapping[str, Mapping[str, Any]], head: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """What the list `head` allows beyond the list `base`: more in an entry, or more of a shape in all files together.
+    A file `base` does not list takes what other entries give up, so a renamed or split file keeps its places."""
+    before, after = listed(base), listed(head)
+    totals = [{"all files": sum(lists.values(), Counter[str]())} for lists in (before, after)]
+    rows = [row for row in more(after, before) if row[0] in before] + more(totals[1], totals[0])
+    return [f"{source}: {shape} {count}, {there} at the base" for source, shape, count, there in rows]
+
+
 def shrink(root: Path, found: Mapping[str, Counter[str]]) -> list[str]:
     """Take what is no longer found off the allow-list, and name the files changed; nothing is ever added."""
     changed: list[str] = []
@@ -978,6 +1003,20 @@ def git(root: Path, *args: str, stdin: bytes | None = None) -> bytes | None:
     return done.stdout if done.returncode == 0 else None
 
 
+def fetched(root: Path, *args: str) -> bool:
+    """Whether a fetch in `root` succeeded within `FETCH_SECONDS`. One that takes longer is ended with every process it
+    started, by a signal git still removes its lock files on: a later fetch of the same checkout has to work."""
+    command = ["git", "-C", str(root), *args]
+    with subprocess.Popen(
+        command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
+    ) as running:
+        try:
+            return running.wait(FETCH_SECONDS) == 0
+        except subprocess.TimeoutExpired:
+            os.killpg(running.pid, signal.SIGTERM)
+            return False
+
+
 def merge_base(root: Path) -> str | None:
     """The merge base of `origin/develop` and HEAD. In GitHub Actions the checkout is shallow, so develop's history is
     fetched there without file contents, as `scripts/runner_raises.py --fetch` does; a clone of a person is never
@@ -986,28 +1025,31 @@ def merge_base(root: Path) -> str | None:
     if found is None and os.environ.get("GITHUB_ACTIONS") == "true":
         shallow = git(root, "rev-parse", "--is-shallow-repository") == b"true\n"
         source = ("origin", f"+refs/heads/develop:refs/remotes/{BASE_REF}")
-        git(root, *FETCH, "--filter=blob:none", *(["--unshallow"] if shallow else []), *source)
+        fetched(root, *FETCH, "--filter=blob:none", *(["--unshallow"] if shallow else []), *source)
         found = git(root, "merge-base", BASE_REF, "HEAD")
     return found.decode().strip() if found else None
 
 
-def blobs(root: Path, commit: str) -> dict[str, str]:
-    """The files of `commit` the scan reads, each with the ID of its contents."""
-    listing = git(root, "ls-tree", "-r", "-z", commit, "--", "contracts", *ROOTS) or b""
+def blobs(root: Path, commit: str, *areas: str) -> dict[str, str]:
+    """The files below `areas` in `commit` that this script reads, each with the ID of its contents."""
+    listing = git(root, "ls-tree", "-r", "-z", commit, "--", *areas) or b""
     rows = (row.split("\t", 1) for row in listing.decode().split("\0") if row)
     return {name: meta.split()[2] for meta, name in rows if PurePosixPath(name).suffix in SUFFIXES}
 
 
-def read_commit(root: Path, commit: str) -> dict[str, bytes] | None:
-    """`read_tree` of a commit. A partial clone fetches the contents HEAD does not have in one batch first, never one
-    by one; None when it cannot."""
-    wanted = blobs(root, commit)
-    absent = sorted(set(wanted.values()) - set(blobs(root, "HEAD").values()))
+def read_commit(root: Path, commit: str, *areas: str) -> dict[str, bytes] | None:
+    """The files below `areas` in a commit with their contents. A partial clone fetches the contents HEAD does not have
+    in one batch first, never one by one; None when it cannot."""
+    wanted = blobs(root, commit, *areas)
+    absent = sorted(set(wanted.values()) - set(blobs(root, "HEAD", *areas).values()))
+    complete = True
     if absent and git(root, "config", "--get", "remote.origin.promisor") == b"true\n":
         # names no commit this clone has, or the server leaves the contents out (`scripts/runner_raises.py`)
         fetch = ("-c", "fetch.negotiationAlgorithm=noop", *FETCH, "--no-write-fetch-head", "origin")
-        git(root, *fetch, *absent)
-    contents = git(root, "cat-file", "--batch", stdin="".join(f"{blob}\n" for blob in wanted.values()).encode())
+        complete = fetched(root, *fetch, *absent)
+    asked = "".join(f"{blob}\n" for blob in wanted.values()).encode()
+    # without the contents `cat-file` would fetch them one by one, without a limit
+    contents = git(root, "cat-file", "--batch", stdin=asked) if complete else None
     if contents is None:
         return None
     data = io.BytesIO(contents)
@@ -1018,13 +1060,23 @@ def read_commit(root: Path, commit: str) -> dict[str, bytes] | None:
     return found
 
 
-def base_counts(root: Path, registry: Registry) -> dict[str, Counter[str]] | None:
-    """The places of the merge base with develop, found by this scan with the registry of the base (`registry` before
+def raised(root: Path, base: str, entries: Mapping[str, Mapping[str, Any]]) -> list[str] | None:
+    """What `entries` allow beyond the allow-list of the commit `base` (`growth`): nothing when `base` has no check yet,
+    None when its list cannot be read."""
+    if not git(root, "ls-tree", base, "--", CHECK):
+        return []
+    files = read_commit(root, base, ALLOW_LIST)
+    if files is None:
+        return None
+    return growth({name: json.loads(data) for name, data in files.items() if name.endswith(".json")}, entries)
+
+
+def base_counts(root: Path, registry: Registry, base: str) -> dict[str, Counter[str]] | None:
+    """The places of `base`, the merge base, found by this scan with the registry of the base (`registry` before
     there was one), so a kind the branch registers makes the lists that leave it out its own findings. A renamed file
-    counts under its new name. None without a merge base."""
-    base = merge_base(root)
-    files = read_commit(root, base) if base else None
-    if base is None or files is None:
+    counts under its new name. None when the contents of the base cannot be read."""
+    files = read_commit(root, base, "contracts", *ROOTS)
+    if files is None:
         return None
     counts = counted(scan(registry_of(files[REGISTRY]) if REGISTRY in files else registry, chosen(files)))
     renamed = git(root, "diff", "--name-status", "-z", "-M", "--diff-filter=R", base, "--", *ROOTS) or b""
@@ -1055,8 +1107,15 @@ def main(argv: Sequence[str], root: Path = ROOT) -> int:
         return 1
     for source, shape, count, there in more(listed(entries), found):
         print(f"hint: {source}: {there} places of the shape {shape}, {count} listed; shorten the list with {SHRINK}")
+    base = merge_base(root)
+    grown = raised(root, base, entries) if base else None
     above = more(found, listed(entries))
-    return 1 if above and added(above, base_counts(root, registry), places) else 0
+    before = base_counts(root, registry, base) if base and above and grown is not None else None
+    if grown is None or (above and before is None):
+        print(f"no merge base with {BASE_REF} found: compared with the allow-list alone")
+    for problem in grown or ():
+        print(f"{ALLOW_LIST}: {problem}: a new place is repaired and never listed")
+    return 1 if added(above, before, places) or grown else 0
 
 
 def added(
@@ -1064,8 +1123,6 @@ def added(
 ) -> bool:
     """Report what stands above the allow-list, and whether this branch added any of it: only that fails. `base` holds
     the counts of the merge base, None when there is none; then the list alone decides."""
-    if base is None:
-        print(f"no merge base with {BASE_REF} found: compared with the allow-list alone")
     failed = False
     for source, shape, count, allowed in above:
         before = None if base is None else base.get(source, Counter())[shape]
@@ -1083,5 +1140,5 @@ def added(
     return failed
 
 
-if __name__ == "__main__":  # pragma: no cover
+if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
