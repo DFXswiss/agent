@@ -1292,15 +1292,21 @@ describe('All subscriptions: the rows of the list', () => {
         measured_at: iso(FRESH),
         state: 'usable',
         figure: figure(100, true, NOW + 4 * H),
+        // the newest measurement after its reading failed
+        failure: { cause: 'unreachable', at: iso(NOW - 60_000) },
       }),
-      // used up before any reading: exhausted at 0 % without a release, its part "unmeasured" (`account_free`, `_part`)
+      // used up before any reading: exhausted at 0 % without a release, its part "failed" (`account_free`, `_part`)
       sub(id(2), { state: 'exhausted', figure: figure(0, false) }),
       sub(id(3), { measured_at: iso(FRESH), unreadable: true }),
       sub(id(4), { measured_at: iso(FRESH), unreadable: true }),
       // read, but without the hub's state: no figure, its part "no-figure"
-      sub(id(5), { measured_at: iso(FRESH), factors: [factor('five_hour', 10, NOW + H, 90)] }),
+      sub(id(5), {
+        measured_at: iso(FRESH),
+        factors: [factor('five_hour', 10, NOW + H, 90)],
+        failure: { cause: 'rate_limited', at: iso(NOW - 60_000) },
+      }),
       sub(id(6)),
-      sub(id(7)),
+      sub(id(7), { failure: { cause: 'later', at: null } }),
       sub(id(8), { verdict: 'unverifiable' }),
     ];
     // the hub names Night as asking its owner (a verified record whose need names a blocker); not Auto, which the
@@ -1330,8 +1336,8 @@ describe('All subscriptions: the rows of the list', () => {
         [id(3), 'needs'],
         [id(4), 'needs'],
         [id(5), 'no-data'],
-        [id(6), 'not-measured'],
-        [id(7), 'not-measured'],
+        [id(6), 'failed'],
+        [id(7), 'failed'],
         [id(8), 'unverifiable'],
       ]),
     );
@@ -1350,12 +1356,18 @@ describe('All subscriptions: the rows of the list', () => {
     expect(cell(4, 'need.why')).toHaveTextContent(/^the provider refuses the login · /);
     missing(4, 'need.action');
     expect(cell(5, 'account.none')).toHaveTextContent(/^no data$/);
-    expect(cell(6, 'account.none')).toHaveTextContent(/^not measured yet$/);
-    expect(cell(7, 'account.none')).toHaveTextContent(/^not logged in$/);
+    // each names its cause, a cause this page does not know with the general sentence; also beside a reading, whose
+    // state stays; one with a reading alone and one that does not verify say nothing of it
+    expect(cell(6, 'account.none')).toHaveTextContent(/^measurement failed$/);
+    expect(cell(6, 'account.failure')).toHaveTextContent(/^Measurement failed: no device reported a reading\.$/);
+    expect(cell(7, 'account.none')).toHaveTextContent(/^measurement failed$/);
+    expect(cell(7, 'account.failure')).toHaveTextContent(/^Measurement failed\.$/);
+    expect(cell(1, 'account.failure')).toHaveTextContent(/^Measurement failed: the provider did not answer; /);
+    expect(cell(5, 'account.failure')).toHaveTextContent(/^Measurement failed: the provider refuses further requests /);
+    missing(3, 'account.failure');
+    missing(8, 'account.failure');
     expect(cell(8, 'account.none')).toHaveTextContent(/^not verifiable/);
-    expect(row(id(8))).toHaveTextContent(
-      `Address cannot be read: the subscription does not verify (subscription ${id(8)})`,
-    );
+    expect(row(id(8))).toHaveTextContent(id(8));
     // the one action of a row in its menu: the login it asks for, opened on this page
     expect(within(row(id(4))).queryByTestId('subscriptions.row.actions.more')).toBeNull();
     openMenu(id(7));
@@ -1455,6 +1467,12 @@ describe('My subscriptions: a subscription of the second provider', () => {
     expect(within(own).getByTestId('subscriptions.account.state')).toHaveTextContent(/^usable$/);
     expect(within(own).getByTestId('subscriptions.account.free')).toHaveTextContent('net 48% free');
     expect(within(own).getByTestId('subscriptions.account.when')).toHaveTextContent(/\(in 2 hr\)$/);
+    // it serves the own sessions and is changed where it lives
+    fireEvent.click(within(own).getByTestId('subscriptions.account.toggle'));
+    expect(within(own).getByTestId('subscriptions.account.fact.use')).toHaveTextContent(/^own sessions$/);
+    const manage = within(own).getByTestId('subscriptions.account.manage');
+    expect(manage).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
+    expect(manage).toHaveTextContent('Your login: under “Model access”');
     cleanup();
     mount(t, PAGES, '/subscriptions');
     expect(await screen.findByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 2');
@@ -1477,42 +1495,37 @@ describe('My subscriptions: a subscription of the second provider', () => {
     expect(address(router)).toBe('/subscriptions/access?renew=openai');
   });
 
-  it.each([
-    { provider: 'claude', key: id(1), renew: '1' },
-    { provider: 'openai', key: PROGRAM, renew: 'openai' },
-  ])(
-    'opens the login of the own subscription of $provider on "Model access" from its notification',
-    async ({ key, renew }) => {
-      const t = await world();
-      t.client.on(LIST, () => ({
-        subscriptions: [
-          item(1, { primary: true, need: refused }),
-          item(60, { provider: 'openai', primary: true, need: refused, reading: read() }),
-        ],
-      }));
-      const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
-      const second = await storedRecord(t, 'openai_subscription', login, { id: PROGRAM });
-      t.client.on(`GET /v1/subscriptions/${PROGRAM}`, () => ({ owner_id: t.me.id, primary: true, record: second }));
-      const record = await storedRecord(t, KIND, SUBSCRIPTION, { id: id(1) });
-      t.client.on(`GET /v1/subscriptions/${id(1)}`, () => ({ owner_id: t.me.id, primary: true, record }));
-      const figures = program({ state: 'exhausted', figure: figure(0, false) });
-      t.client.on(SUMMARY, () => asked(NOW, [id(1), PROGRAM], variant(NOW, [sub(id(1)), figures])));
-      await assertServedPair(t.client);
-      const { router } = mount(
-        t,
-        PAGES,
-        notificationTarget({
-          kind: 'subscription.attention',
-          org_id: null,
-          target: { kind: 'subscriptions', subscription: key },
-        } as never),
-      );
-      expect(await screen.findByTestId('settings')).toBeInTheDocument();
-      // the mark that opens this login there at once (`credentials.test.tsx`)
-      expect(address(router)).toBe(`/subscriptions/access?renew=${renew}`);
-      expect(router.state.location.hash).toBe('#settings-credentials');
-    },
-  );
+  it('opens its login on "Model access" from its notification', async () => {
+    // (the first provider's opens on the list: `subscriptions.test.tsx`)
+    const t = await world();
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, { primary: true, need: refused }),
+        item(60, { provider: 'openai', primary: true, need: refused, reading: read() }),
+      ],
+    }));
+    const login = { token: 'second-token-not-real', kind: 'oauth_login', email: GPT };
+    const second = await storedRecord(t, 'openai_subscription', login, { id: PROGRAM });
+    t.client.on(`GET /v1/subscriptions/${PROGRAM}`, () => ({ owner_id: t.me.id, primary: true, record: second }));
+    const record = await storedRecord(t, KIND, SUBSCRIPTION, { id: id(1) });
+    t.client.on(`GET /v1/subscriptions/${id(1)}`, () => ({ owner_id: t.me.id, primary: true, record }));
+    const figures = program({ state: 'exhausted', figure: figure(0, false) });
+    t.client.on(SUMMARY, () => asked(NOW, [id(1), PROGRAM], variant(NOW, [sub(id(1)), figures])));
+    await assertServedPair(t.client);
+    const { router } = mount(
+      t,
+      PAGES,
+      notificationTarget({
+        kind: 'subscription.attention',
+        org_id: null,
+        target: { kind: 'subscriptions', subscription: PROGRAM },
+      } as never),
+    );
+    expect(await screen.findByTestId('settings')).toBeInTheDocument();
+    // the mark that opens this login there at once (`credentials.test.tsx`)
+    expect(address(router)).toBe('/subscriptions/access?renew=openai');
+    expect(router.state.location.hash).toBe('#settings-credentials');
+  });
 
   it('names it in German', async () => {
     const t = await programWorld({});

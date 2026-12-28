@@ -58,6 +58,8 @@ describe('validRequestBody', () => {
     expect(validRequestBody('credential.check', { kind: 'github' }, false)).toBe(false);
     expect(validRequestBody('credential.check', { kind: 'anthropic_api_key' }, true)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'manual' }, false)).toBe(true);
+    expect(validRequestBody('claude.login', { mode: 'manual', email: 'claude@example.com' }, false)).toBe(true);
+    expect(validRequestBody('claude.login', { mode: 'manual', email: 'claude' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'automatic' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'other' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { code: 'abc-123' }, true)).toBe(true);
@@ -263,16 +265,22 @@ describe('program.login (the owner decision of 2026-12-14)', () => {
     expect(validRequestBody('program.login', { kind: 'google_subscription' }, false)).toBe(false);
     expect(validRequestBody('program.login', { kind: 'openai_api_key' }, false)).toBe(false);
     expect(validRequestBody('program.login', { kind: 'openai_subscription', mode: 'manual' }, false)).toBe(false);
-    // an organization's one (ADR-1882): its owner, the record only with it, the label and the note only with the record
+    // the record to fill, also a person's own (ADR-1882); an organization's names its owner, and only with both it may
+    // carry the label and the note
     const [owner, subscription_id] = ['0190f000-0000-7000-8000-0000000000d1', '0190f000-0000-7000-8000-0000000000e1'];
     const valid = (more: object) => validRequestBody('program.login', { kind: 'openai_subscription', ...more }, false);
     const byId = { owner, subscription_id };
-    for (const body of [{ owner }, byId, { ...byId, name: 'Second' }, { ...byId, note: 'for reviews' }])
-      expect(valid(body)).toBe(true);
+    const named = [
+      { ...byId, name: 'Second' },
+      { ...byId, note: 'for reviews' },
+    ];
+    for (const body of [{ owner }, { subscription_id }, byId, ...named]) expect(valid(body)).toBe(true);
     for (const body of [
       { owner: 'x' },
       { owner, subscription_id: 'x' },
-      { subscription_id },
+      { subscription_id: 'x' },
+      { subscription_id, name: 'Second' },
+      { subscription_id, note: 'for reviews' },
       { owner, name: 'Second' },
       { owner, note: 'for reviews' },
       { ...byId, name: '' },

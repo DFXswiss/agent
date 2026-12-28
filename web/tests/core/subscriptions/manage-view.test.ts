@@ -1,5 +1,6 @@
 // U-WEB-subscriptions (KOR-69, calm pages ADR-796): how "Manage subscriptions" presents the user's subscriptions –
-// which ones need a login, the order "needs attention first", the use in one word and the counts the page opens with.
+// which ones need a login, the order "needs attention first", the uses in a word each and the counts the page
+// opens with.
 import { describe, expect, it } from 'vitest';
 import type { Subscription, SubscriptionStatus } from '../../../src/core/credentials/subscriptions';
 import {
@@ -9,13 +10,14 @@ import {
   needsLogin,
   shortList,
   USE_KINDS,
-  kindOfUse,
+  usesOf,
 } from '../../../src/core/subscriptions/manage-view';
 
 const sub = (id: string, status: SubscriptionStatus, extra: Partial<Subscription> = {}): Subscription => ({
   id,
   provider: 'claude',
-  primary: false,
+  ownSessions: false,
+  plainLogin: false,
   status,
   code: null,
   name: id,
@@ -23,6 +25,7 @@ const sub = (id: string, status: SubscriptionStatus, extra: Partial<Subscription
   email: null,
   use: { pool: false, orgs: [] },
   reading: null,
+  failure: null,
   mailbox: null,
   ...extra,
 });
@@ -71,11 +74,15 @@ describe('the short list', () => {
 
 describe('the use of a subscription', () => {
   it('is the own sessions, shared with sessions, only measured, or unknown for a record that does not open', () => {
-    expect(kindOfUse(sub('a', 'logged_in', { primary: true, use: null }))).toBe('own');
-    expect(kindOfUse(sub('a', 'logged_in', { use: { pool: true, orgs: [] } }))).toBe('shared');
-    expect(kindOfUse(sub('a', 'logged_in', { use: { pool: false, orgs: ['org'] } }))).toBe('shared');
-    expect(kindOfUse(sub('a', 'logged_in'))).toBe('measure');
-    expect(kindOfUse(sub('a', 'unverifiable', { use: null }))).toBeNull();
+    const uses = (extra: Partial<Subscription> = {}) => usesOf(sub('a', 'logged_in', extra));
+    expect(uses({ ownSessions: true })).toEqual(['own']);
+    expect(uses({ use: { pool: true, orgs: [] } })).toEqual(['shared']);
+    expect(uses({ use: { pool: false, orgs: ['org'] } })).toEqual(['shared']);
+    // both at once: the own sessions are a use like the others
+    expect(uses({ ownSessions: true, use: { pool: true, orgs: [] } })).toEqual(['own', 'shared']);
+    expect(uses()).toEqual(['measure']);
+    expect(uses({ use: null })).toEqual([]);
+    expect(uses({ ownSessions: true, use: null })).toEqual([]);
     expect(USE_KINDS).toEqual(['own', 'shared', 'measure']);
   });
 });
@@ -83,7 +90,7 @@ describe('the use of a subscription', () => {
 describe('the counts of the page', () => {
   it('counts all and, per status, the rows that carry exactly that status (rule E-58: no rule of the page)', () => {
     const items = [
-      sub('a', 'logged_in', { primary: true, use: null }),
+      sub('a', 'logged_in', { ownSessions: true }),
       sub('b', 'login_needed', { use: { pool: true, orgs: [] } }),
       sub('c', 'not_logged_in'),
       sub('d', 'unverifiable', { use: null }),

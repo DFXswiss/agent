@@ -185,8 +185,8 @@ describe('Manage subscriptions: the landing page', () => {
   });
 });
 
-/** The subscription of the own sessions of `provider`, whose login the provider refuses (`refused`) or not, beside a
- *  further one of the first provider: rows of the one list. */
+/** The subscription of the own sessions of `provider`, whose login the provider refuses (`refused`) or not, beside
+ *  another one of the first provider: rows of the one list. */
 const ownSessions = (provider: string, refused: boolean) => async (hub: SubHub) => {
   await hub.add(id(1), body({ name: 'Further', email: 'further@example.com' }));
   const email = 'own@example.com';
@@ -199,18 +199,13 @@ const ownSessions = (provider: string, refused: boolean) => async (hub: SubHub) 
 };
 
 describe.each([
-  { provider: 'claude', shown: 'Claude', renew: '1' },
-  { provider: 'openai', shown: 'ChatGPT', renew: 'openai' },
-])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown, renew }) => {
+  { provider: 'claude', shown: 'Claude' },
+  { provider: 'openai', shown: 'ChatGPT' },
+])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown }) => {
   it.each([
-    { refused: false, state: 'Logged in', link: 'Model access', to: '/subscriptions/access#settings-credentials' },
-    {
-      refused: true,
-      state: 'Login needed',
-      link: 'Log in now',
-      to: `/subscriptions/access?renew=${renew}#settings-credentials`,
-    },
-  ])('is a counted row with its provider: $state', async ({ refused, state, link, to }) => {
+    { refused: false, state: 'Logged in' },
+    { refused: true, state: 'Login needed' },
+  ])('is a counted row with its provider: $state', async ({ refused, state }) => {
     await page('/subscriptions/manage', ownSessions(provider, refused));
     const own = within(await screen.findByTestId(`subcard.${id(0)}`));
     await counted(2);
@@ -220,18 +215,16 @@ describe.each([
     expect(own.getByTestId('subcard.program')).toHaveTextContent(shown);
     expect(own.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     expect(own.getByTestId('subcard.state')).toHaveTextContent(state);
-    // the link to "Model access"; the first provider's is changed there only, the second one's here as well
-    const actions = provider === 'openai';
-    expect(own.getByTestId('subcard.access')).toHaveTextContent(actions ? 'Model access' : link);
-    expect(own.getByTestId('subcard.access')).toHaveAttribute(
-      'href',
-      actions ? '/subscriptions/access#settings-credentials' : to,
-    );
-    if (actions) expect(own.getByTestId('subcard.actions')).toBeVisible();
-    else expect(own.queryByTestId('subcard.actions')).toBeNull();
-    if (actions && refused) expect(own.getByTestId('subcard.login')).toHaveTextContent('Log in now');
+    // changed here like every other one; the second provider's one has the link to "Model access" beside its actions
+    expect(own.getByTestId('subcard.actions')).toBeVisible();
+    if (refused) expect(own.getByTestId('subcard.login')).toHaveTextContent('Log in now');
+    if (provider === 'claude') expect(own.queryByTestId('subcard.access')).toBeNull();
+    else {
+      expect(own.getByTestId('subcard.access')).toHaveTextContent('Model access');
+      expect(own.getByTestId('subcard.access')).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
+    }
     expect(document.body.innerHTML).not.toContain('not-real');
-    // a further one is changed here
+    // and so is another one
     const further = within(screen.getByTestId(`subcard.${id(1)}`));
     expect(further.queryByTestId('subcard.access')).toBeNull();
     expect(further.getByTestId('subcard.actions')).toBeVisible();
@@ -377,7 +370,7 @@ describe('Manage subscriptions: while the list is read', () => {
     expect(own.getByTestId('subcard.state')).toHaveTextContent(/^Not verifiable$/);
     expect(figure('unverifiable')).toHaveTextContent(/1$/);
     expect(figure('login_needed')).toHaveTextContent(/0$/);
-    expect(own.getByTestId('subcard.title')).toHaveTextContent('Address cannot be read');
+    expect(own.getByTestId('subcard.title')).toHaveTextContent(new RegExp(`^${id(0)}$`));
     expect(own.queryByTestId('subcard.login')).toBeNull();
   });
 });
@@ -424,7 +417,7 @@ describe('Manage subscriptions: the full list', () => {
     // the orders
     fireEvent.change(screen.getByTestId('submanage.all.sort'), { target: { value: 'name' } });
     expect(address(router)).toBe('/subscriptions/manage/all?sort=name');
-    expect(cards('submanage.all.rows').slice(0, 3)).toEqual([id(11), id(10), id(9)]);
+    expect(cards('submanage.all.rows').slice(0, 3)).toEqual([id(11), id(10), id(0)]);
     fireEvent.change(screen.getByTestId('submanage.all.sort'), { target: { value: 'room' } });
     expect(cards('submanage.all.rows').slice(0, 2)).toEqual([id(0), id(1)]);
   });
@@ -432,7 +425,8 @@ describe('Manage subscriptions: the full list', () => {
   it('lists the subscriptions of both providers in one list and filters by the provider', async () => {
     const { router } = await page('/subscriptions/manage/all', async (hub) => {
       await hub.add(id(0), body({ name: 'First' }));
-      await hub.add(id(1), { token: 'not-real', name: 'Second' }, { kind: 'openai_subscription' });
+      const login = { token: 'not-real', name: 'Second', email: 'second@example.com' };
+      await hub.add(id(1), login, { kind: 'openai_subscription' });
     });
     await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '2'));
     fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'openai' } });
@@ -442,7 +436,7 @@ describe('Manage subscriptions: the full list', () => {
     expect(cards('submanage.all.rows')).toEqual([id(0)]);
   });
 
-  it('orders by name also the subscriptions without one, which come first', async () => {
+  it('orders the ones of one address by their name, the ones without a name first', async () => {
     await page('/subscriptions/manage/all?sort=name', async (hub) => {
       await hub.add(id(0), body({ name: 'Beta' }));
       await hub.add(id(1), body());

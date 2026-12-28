@@ -40,10 +40,9 @@ function useDetail(): (summary: Summary) => string | null {
         return t('credentials.list.github', { login: summary.login });
       case 'claude_subscription':
       case 'openai_subscription':
-        // never without the account: a record whose origin names no address (a setup token) says so
-        return summary.email === null
-          ? t('credentials.list.email.unknown')
-          : t('credentials.list.email', { email: summary.email });
+        // its account's address (the stored one when the body names none); one that is not opened here has no detail,
+        // and a login without any address is not listed at all (`loadCredentials`, ADR-1892 section 6e)
+        return summary.email === null ? null : t('credentials.list.email', { email: summary.email });
       case 'mailbox':
         return t('credentials.list.mailbox', { email: summary.email, host: summary.host });
       case 'dfx_debug':
@@ -101,7 +100,7 @@ function ProgramExpiry({
   );
 }
 
-/** Origin ("long-lived token" / "from the Claude Code login", ADR-056 section 7) and expiry of a subscription token;
+/** Origin ("long-lived token" / "from the Claude Code login", ADR-056 section 7 / "full login") and expiry of a subscription token;
  *  an expired token is highlighted, with why the platform cannot renew it (the section's one control of the login then
  *  reads "Log in again"). */
 function SubscriptionOrigin({

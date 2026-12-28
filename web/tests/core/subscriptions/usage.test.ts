@@ -170,7 +170,6 @@ describe('parseUsage', () => {
     expect(first).toMatchObject({
       subscriptionId: SUB,
       ownerId: ME,
-      primary: false,
       own: true,
       since: Date.parse('2026-11-26T10:00:00.000Z'),
       measured: { usedPercent: 40, resetsAt: Date.parse('2026-11-26T15:00:00.000Z') },
@@ -204,6 +203,19 @@ describe('parseUsage', () => {
       [false, false, false],
       [false, false, false],
       [true, false, true],
+    ]);
+  });
+
+  it("reads the address of another owner's subscription and none of an own one (ADR-1892 section 6e)", () => {
+    const address = { sealed: { org_id: ADA, epoch: 2, sealed: 'c2VhbGVk' } };
+    const other = (last: number, overrides: Record<string, unknown>) =>
+      entry({ subscription_id: `${OTHER.slice(0, -1)}${last}`, owner_id: ADA, own: false, ...overrides });
+    const entries = [entry({ address }), other(5, { address }), other(6, { address: { sealed: 'x' } }), other(7, {})];
+    expect(parseUsage(body('week', entries)).subscriptions.map((item) => item.address)).toEqual([
+      null,
+      { orgId: ADA, epoch: 2, sealed: 'c2VhbGVk' },
+      null,
+      null,
     ]);
   });
 
@@ -241,7 +253,7 @@ describe('parseUsage', () => {
     expect(first!.measured).toBeNull();
     expect(first!.total).toBeNull();
     // another owner's subscription never carries a total
-    expect([second!.own, second!.total, second!.primary]).toEqual([false, null, true]);
+    expect([second!.own, second!.total]).toEqual([false, null]);
   });
 
   it('refuses a malformed answer', () => {

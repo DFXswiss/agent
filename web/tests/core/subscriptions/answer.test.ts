@@ -10,6 +10,7 @@ import {
   blockedRelease,
   figure,
   headline,
+  iso,
   hubLines,
   hubOrders,
   hubSections,
@@ -163,9 +164,12 @@ describe('assertListPair', () => {
     const own = { cause: 'unreadable', blocker: 'manual', since: unreadable.fetched_at };
     const row = account(ONE, { measured_at: reading.fetched_at, unreadable: true });
     assertListPair({ subscriptions: [listed(ONE, { reading: unreadable, need: own })] }, summary([row], [ONE]));
+    // since the first refusal, which later refused readings do not move (ADR-1892 section 6f)
+    const first = { ...own, since: '2026-12-14T08:00:00.000Z' };
+    assertListPair({ subscriptions: [listed(ONE, { reading: unreadable, need: first })] }, summary([row], [ONE]));
     for (const item of [
       listed(ONE, { reading: unreadable, need: { ...own, blocker: 'human_check' } }),
-      listed(ONE, { reading: unreadable, need: { ...own, since: AT } }),
+      listed(ONE, { reading: unreadable, need: { ...own, since: new Date(AT).toISOString() } }),
     ])
       expect(() => assertListPair({ subscriptions: [item] }, summary([row], [ONE]))).toThrow(/unreadable reading/);
     expect(() =>
@@ -249,6 +253,14 @@ describe('assertHubAnswer', () => {
     check([account(ONE, { state: 'exhausted', figure: figure(0, false, null) })])();
   });
 
+  it('refuses a row with neither a reading nor a failure, and a failure before the reading beside it', () => {
+    expect(check([account(ONE, { failure: null })])).toThrow(/without a reading/);
+    const at = (ms: number) => ({ failure: { cause: 'unreachable', at: iso(ms) } });
+    expect(check([usable(ONE, 50, at(Date.parse(read) - 1000))])).toThrow(/after its reading/);
+    check([usable(ONE, 50, at(Date.parse(read) + 1000))])();
+    check([account(ONE, { failure: { cause: 'unreachable', at: read } })])();
+  });
+
   it('refuses a missing section, one of a category without rows, and sections out of order', () => {
     expect(check([usable(ONE, 50)], { sections: [] })).toThrow(/a section for every category/);
     const view = hubSections(AT, [usable(TWO, 50, { category: 'view' })]);
@@ -264,11 +276,11 @@ describe('assertHubAnswer', () => {
     const parts = (given: Record<string, unknown>[]) => ({
       sections: [section('workspace', given, { headline: headline(50, 1, Date.parse(read)), counted: 2, usable: 1 })],
     });
-    // a row without a reading is "unmeasured", not a figure
+    // a row without a reading is "failed", not a figure
     expect(check(rows, parts([part(ONE, 50), part(TWO, 10)]))).toThrow(/parts/);
     // every row of the category, in the order of the rows
     expect(check(rows, parts([part(ONE, 50)]))).toThrow(/parts/);
-    expect(check(rows, parts([part(TWO, null, 'unmeasured'), part(ONE, 50)]))).toThrow(/parts/);
+    expect(check(rows, parts([part(TWO, null, 'failed'), part(ONE, 50)]))).toThrow(/parts/);
     // a record the hub does not verify is "unverifiable", one with an unreadable reading "unreadable", a read one
     // without a figure "no-figure"
     for (const [row, left] of [
@@ -277,7 +289,7 @@ describe('assertHubAnswer', () => {
       [account(TWO, { measured_at: read }), 'no-figure'],
     ] as const) {
       check([usable(ONE, 50), row])();
-      expect(check([usable(ONE, 50), row], parts([part(ONE, 50), part(TWO, null, 'unmeasured')]))).toThrow(/parts/);
+      expect(check([usable(ONE, 50), row], parts([part(ONE, 50), part(TWO, null, 'failed')]))).toThrow(/parts/);
       expect(hubSections(AT, [row])[0]!.subscriptions).toEqual([{ key: TWO, free_percent: null, left }]);
     }
   });
@@ -293,7 +305,7 @@ describe('assertHubAnswer', () => {
     const none = [account(ONE)];
     expect(
       check(none, {
-        sections: [section('workspace', [part(ONE, null, 'unmeasured')], { headline: headline(0, 1, AT), counted: 1 })],
+        sections: [section('workspace', [part(ONE, null, 'failed')], { headline: headline(0, 1, AT), counted: 1 })],
       }),
     ).toThrow(/headline/);
   });

@@ -40,8 +40,11 @@ export const window = (name: string, used: number, resets: number | null = null)
   resets_at: maybe(resets),
 });
 
-/** One subscription: a verified record of "DFX Workspace" without a reading unless `overrides` say otherwise; a token
- *  file is measured by its file (`by_file`). */
+/** The hub's failure of a measurement no device reported (`outcomes`): what a row without a reading carries here. */
+export const NO_DEVICE: Json = { cause: 'no_device', at: null };
+
+/** One subscription: a verified record of "DFX Workspace" without a reading, so with the failure of its measurement,
+ *  unless `overrides` say otherwise; a token file is measured by its file (`by_file`). */
 export const account = (key: string, overrides: Json = {}): Json => ({
   key,
   by_file: overrides.source === 'operator',
@@ -51,6 +54,7 @@ export const account = (key: string, overrides: Json = {}): Json => ({
   verdict: 'verified',
   measured_at: null,
   unreadable: false,
+  failure: (overrides.measured_at ?? null) === null ? NO_DEVICE : null,
   state: null,
   release: null,
   figure: null,
@@ -82,7 +86,7 @@ export const part = (key: string, free: number | null, left: string | null = nul
 /** `left_out` of the totals of `parts`: how many the headline leaves out per reason. */
 const leftOut = (parts: readonly Json[]): Json =>
   Object.fromEntries(
-    ['unverifiable', 'unmeasured', 'unreadable', 'no-figure'].map((reason) => [
+    ['unverifiable', 'failed', 'unreadable', 'no-figure'].map((reason) => [
       reason,
       parts.filter((part) => part.left === reason).length,
     ]),
@@ -341,7 +345,7 @@ const CATEGORIES = ['workspace', 'view'];
 /** A row's part in the headline of its category as the hub's `_part` gives it: why it is left out, else its figure. */
 function partOf(row: Json): { left: string | null; free_percent: number | null } {
   if (row.verdict !== 'verified') return { left: 'unverifiable', free_percent: null };
-  if (row.measured_at === null) return { left: 'unmeasured', free_percent: null };
+  if (row.measured_at === null) return { left: 'failed', free_percent: null };
   if (row.unreadable === true) return { left: 'unreadable', free_percent: null };
   const figure = row.figure as Json | null;
   return figure === null
@@ -357,6 +361,13 @@ function assertShape(variant: Json, at: number): void {
     // `account_free`: no figure without a reading, unless the hub names the subscription exhausted
     if (row.measured_at === null && row.state !== 'exhausted')
       expect(row.figure ?? null, `figure of ${String(row.key)} without a reading`).toBeNull();
+    // `subscription_failure`: a row without a reading names the cause; beside a reading only a failure after it
+    const failure = (row.failure ?? null) as Json | null;
+    if (row.measured_at === null) expect(failure, `failure of ${String(row.key)} without a reading`).not.toBeNull();
+    else if (failure !== null && failure.at !== null)
+      expect(Date.parse(String(failure.at)), `failure of ${String(row.key)} after its reading`).toBeGreaterThan(
+        Date.parse(String(row.measured_at)),
+      );
     if (row.source !== 'operator' && row.verdict !== 'verified') {
       // `_records`, `shared_rows`: no state of one the hub does not verify, so no figure, and always "DFX Workspace"
       expect({ state: row.state, release: row.release, figure: row.figure }, `${String(row.key)} not verified`).toEqual(
@@ -466,6 +477,8 @@ function assertShape(variant: Json, at: number): void {
  * variant:
  * - the rows by source (`SOURCES`) and the token files by label (`subscription_rows`);
  * - no figure on a row without a reading unless it is exhausted (`account_free`);
+ * - a failure with its cause on every row without a reading, and beside a reading only one after it
+ *   (`subscription_failure`);
  * - a record or shared subscription the hub does not verify without state, release and figure, in "DFX Workspace"
  *   (`_records`, `shared_rows`), and a shared one always in "DFX Workspace";
  * - both orders of "Sorted by" name every row once, each with the rank its figure gives (`orders`, `_ranks`);
@@ -566,8 +579,9 @@ export function assertRecordOrder(list: Json, found: Json): void {
 /**
  * What the hub's `need_of` allows for the items of a list of `GET /v1/me/subscriptions` on its own (for a test that
  * serves no summary beside it; `assertListPair` runs it too): a need `provider_refused` is the hub's own and has the
- * blocker `manual`; a need `unreadable` too, with an unreadable reading and `since` its `fetched_at`; and an item whose
- * reading is unreadable always has a need - the device's stored one, `provider_refused`, or else `unreadable`.
+ * blocker `manual`; a need `unreadable` too, with an unreadable reading and `since` the first refusal, so never after
+ * the `fetched_at` of that reading (ADR-1892 section 6f); and an item whose reading is unreadable always has a need -
+ * the device's stored one, `provider_refused`, or else `unreadable`.
  */
 export function assertListItems(list: Json): void {
   for (const item of list.subscriptions as Json[]) {
@@ -575,11 +589,14 @@ export function assertListItems(list: Json): void {
     const reading = (item.reading as Json | null | undefined) ?? null;
     if (reading?.unreadable === true)
       expect(need ?? null, `the need of ${String(item.id)} with an unreadable reading`).not.toBeNull();
-    if (need?.cause === 'unreadable')
-      expect(
-        { blocker: need.blocker, unreadable: reading?.unreadable, since: need.since },
-        `the need of ${String(item.id)} from its unreadable reading`,
-      ).toEqual({ blocker: 'manual', unreadable: true, since: reading?.fetched_at });
+    if (need?.cause === 'unreadable') {
+      const label = `the need of ${String(item.id)} from its unreadable reading`;
+      expect({ blocker: need.blocker, unreadable: reading?.unreadable }, label).toEqual({
+        blocker: 'manual',
+        unreadable: true,
+      });
+      expect(Date.parse(String(need.since)), label).toBeLessThanOrEqual(Date.parse(String(reading?.fetched_at)));
+    }
     if (need?.cause === 'provider_refused') expect(need.blocker, `blocker of ${String(item.id)}`).toBe('manual');
   }
 }
@@ -592,10 +609,10 @@ export function assertListItems(list: Json): void {
  * - a verified record with a reading and the need `provider_refused` is refused by its provider, so the summary shows
  *   it `exhausted` at 0 % (`usage_of` with the block), its release and the figure's `at` the one `blockedRelease`
  *   gives for its listed reading (`subscription_state` of `further_usage`/`own_usage` with a block without an end); the
- *   stubs keep no other limit - the primary record's device limit (`quota_limit`), which `own_release` adds with its
- *   own end - and such a stub fails this check; one the hub does not verify has no state;
+ *   stubs keep no other limit - one a device observed (`subscription_limit`), which the hub adds with its own end -
+ *   and such a stub fails this check; one the hub does not verify has no state;
  * - a verified record's `state` (`fable_state` in the variant `fable`) of the list, where the stub names one, is the
- *   summary row's: `usable` or `exhausted`, with its release (`usage_of`);
+ *   summary row's: `usable` or `exhausted` (`other` with the need `unreadable`), with its release (`usage_of`);
  * - a record of the summary has the list's reading: `measured_at` its `fetched_at` (none without one), unless it takes
  *   a token file's reading (`by_file`, `subscription_rows`);
  * - a verified record of the summary is in `owner_requests` exactly when its item's need names a blocker (`owner_keys`
@@ -629,7 +646,10 @@ export function assertListPair(list: Json, found: Json, options: PairOptions = {
         expect(
           { state: row.state, release: time(row.release) },
           `the state of ${String(item.id)} in the variant ${name}`,
-        ).toEqual({ state: state.usable === true ? 'usable' : 'exhausted', release: time(state.release) });
+        ).toEqual({
+          state: state.usable === true ? 'usable' : need?.cause === 'unreadable' ? 'other' : 'exhausted',
+          release: time(state.release),
+        });
     }
     if (need?.cause !== 'provider_refused' || reading === null) continue;
     for (const { name, variant } of variants) {
@@ -704,8 +724,8 @@ const isFable = (window: string): boolean =>
  * windows at `at`, in ms, null for none (`subscription_state` with `limited` and no `until`, `_usage`): the latest of
  * "now" and every later reset of a used-up counted window - the 5 hours and the week, with `fable` also the week of
  * Fable -, shown as none when that is "now". With `fable` a used-up counted window without a known reset blocks for an
- * unknown time: none. For the primary record this holds while its device reported no limit (`quota_limit`, which
- * `own_release` adds with its own end); the stubs keep none.
+ * unknown time: none. This holds while no device reported a limit of its own end (`subscription_limit`); the stubs keep
+ * none.
  */
 export function blockedRelease(windows: readonly Json[], at: number, fable: boolean): number | null {
   const counted = (window: string) => window === 'five_hour' || window === 'seven_day' || (fable && isFable(window));

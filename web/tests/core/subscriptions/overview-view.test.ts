@@ -7,6 +7,7 @@ import {
   inOrder,
   leastFreeFirst,
   LIST_ORDERS,
+  measurementFailed,
   movedToList,
   rowAction,
   rowState,
@@ -37,7 +38,8 @@ const row = (key: string, status: Status = 'measured', extra: Partial<Subscripti
   key,
   provider: 'claude',
   source: 'record',
-  primary: false,
+  ownSessions: false,
+  plainLogin: false,
   name: key,
   note: null,
   email: null,
@@ -64,7 +66,7 @@ function page() {
     row('renewing', 'renewing', { need: { ...NEED, blocker: null } }),
     row('windows'),
     row('new', 'logged_in'),
-    row('checked', 'check_needed', { need: { ...NEED, blocker: 'human_check' }, primary: true }),
+    row('checked', 'check_needed', { need: { ...NEED, blocker: 'human_check' }, ownSessions: true }),
     // the browser's row of a record carries no state (`recordRow` sets `state` null for every record); the hub's
     // blocked state of the list (`further_state`: not usable, no binding, no release) is the account's `exhausted`
     row('refused', 'login_needed', { need: { ...NEED, cause: 'provider_refused' } }),
@@ -101,14 +103,14 @@ function page() {
     usable('checked', 30),
     // as the hub sends one the provider refused before any reading: no reading (so no used-up window), not usable
     // without a release, the figure 0 % (`account_free` of an exhausted one), but no part of the headline
-    // ("unmeasured") and never held
+    // ("failed") and never held
     account('refused', { state: 'exhausted', release: null, figure: figure(0, false, null) }),
     // the platform renews a login that ends soon; its reading is usable
     usable('renewed', 50),
     // counted by the hub, not listed by the browser yet
     account('unlisted', { category: 'view' }),
     // after every record (the hub's rows: records, then token files): a token file no device has read, not readable,
-    // as the hub sends it (`file_row`): no reading, no figure, its part "unmeasured"; its row is the browser's
+    // as the hub sends it (`file_row`): no reading, no figure, its part "failed"; its row is the browser's
     // (`operatorRow`): it asks for a login by its status, without a need
     account('operator:file', { source: 'operator', state: 'usable', entry: entry('file', { readable: false }) }),
   ];
@@ -120,7 +122,7 @@ function page() {
     keys.map((key) => {
       const found = subs.find((sub) => sub.key === key)!;
       if (found.verdict !== 'verified') return part(key, null, 'unverifiable');
-      if (found.measured_at === null) return part(key, null, 'unmeasured');
+      if (found.measured_at === null) return part(key, null, 'failed');
       const share = (found.figure as { free_percent: number } | null)?.free_percent ?? null;
       return share === null ? part(key, null, 'no-figure') : part(key, share);
     });
@@ -201,24 +203,58 @@ describe('the rows of the overview', () => {
     // the platform at work with a figure: what is left is what it says
     expect(state('renewed')).toBe('usable');
     expect(state('windows')).toBe('no-data');
-    expect(state('new')).toBe('not-measured');
+    expect(state('new')).toBe('failed');
     // a token file no device has read asks for a login by its status (no need, no figure): before the branch of
-    // `asksOwner` it said "not measured yet"
+    // `asksOwner` it said only that it has no reading
     expect(state('operator:file')).toBe('needs');
+  });
+
+  it('say that a measurement failed on every row without a reading, never on one that does not verify', () => {
+    const { found } = page();
+    const failed = [...found.values()].filter(measurementFailed).map((entry) => entry.row.key);
+    // also beside a login it asks for and beside 0 % of one the provider refused before any reading
+    expect(failed.sort()).toEqual(['asking', 'new', 'operator:file', 'refused', 'renewing']);
+    // an older hub names no failure: only the row that has nothing else to say keeps the general one
+    const older = [...found.values()]
+      .map((entry) => ({ ...entry, account: { ...entry.account, failure: null } }))
+      .filter(measurementFailed);
+    expect(older.map((entry) => entry.row.key)).toEqual(['new']);
+  });
+
+  it('say beside a reading that a later measurement failed, and keep the state of the reading', () => {
+    const { found } = page();
+    const later = (key: string) => {
+      const entry = found.get(key)!;
+      return { ...entry, account: { ...entry.account, failure: { cause: 'unreachable', at: NOW } } };
+    };
+    for (const key of ['usable', 'unusable', 'view', 'checked', 'renewed', 'windows']) {
+      expect([key, measurementFailed(found.get(key)!), measurementFailed(later(key))]).toEqual([key, false, true]);
+      expect([key, rowState(later(key))]).toEqual([key, rowState(found.get(key)!)]);
+      expect(rowState(later(key))).not.toBe('failed');
+    }
+    expect(measurementFailed(later('broken'))).toBe(false);
+  });
+
+  it('says "no data" for a reading without a window, not that it failed', () => {
+    const { found } = page();
+    const read = found.get('windows')!;
+    const empty = { ...read, account: { ...read.account, factors: [] } };
+    expect([rowState(empty), measurementFailed(empty)]).toEqual(['no-data', false]);
   });
 
   it('offer the login a subscription asks for: of a record only, a check where the provider asks for one', () => {
     expect(rowAction(row('a', 'login_needed'))).toBe('login');
     expect(rowAction(row('a', 'check_needed'))).toBe('check');
     expect(rowAction(row('a', 'not_logged_in'))).toBe('login');
-    // the own subscription without a token is logged in in its credentials: no button for "not logged in"
-    expect(rowAction(row('a', 'not_logged_in', { primary: true }))).toBeNull();
-    expect(rowAction(row('a', 'login_needed', { primary: true }))).toBe('login');
+    // one that serves the own sessions like every other
+    expect(rowAction(row('a', 'not_logged_in', { ownSessions: true }))).toBe('login');
+    expect(rowAction(row('a', 'login_needed', { ownSessions: true }))).toBe('login');
     expect(rowAction(row('a', 'renewing'))).toBeNull();
     expect(rowAction(row('a', 'measured'))).toBeNull();
     // a token file is replaced by the operator on the device; another owner's subscription offers no change
     expect(rowAction(row('a', 'login_needed', { source: 'operator' }))).toBeNull();
     expect(rowAction(row('a', 'not_logged_in', { source: 'shared' }))).toBeNull();
+    expect(rowAction(row('a', 'login_needed', { source: 'shared', need: NEED }))).toBeNull();
   });
 });
 
@@ -259,7 +295,7 @@ describe('the figures of the overview', () => {
       usable: 4,
       asking: 4,
       headline: { freePercent: 35, accounts: 4 },
-      leftOut: { unverifiable: 1, unmeasured: 5, unreadable: 0, 'no-figure': 1 },
+      leftOut: { unverifiable: 1, failed: 5, unreadable: 0, 'no-figure': 1 },
     });
     expect(general.total).toBe(13);
     expect(found.size).toBe(12);

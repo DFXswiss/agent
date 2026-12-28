@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
 import type { PlatformConfig } from '../../src/core/config/check';
+import { PROFILE_CLAIM } from '../../src/core/credentials/address';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { noteCredentialRotation } from '../../src/core/store/slices/credentials';
@@ -37,6 +38,7 @@ import {
 import { botBody, TOKEN as TELEGRAM_TOKEN } from '../core/credentials/telegram-hub';
 import { actor } from '../core/log/world';
 import { SHOWN, TASK_USAGE } from '../core/consumption/world';
+import { ownedEntry } from './addresses-world';
 import { mount } from './chat-world';
 import { explained } from './explained';
 
@@ -126,8 +128,13 @@ function device(t: CredWorld) {
   };
 }
 
+/** What a device that runs the first program's login announces; every login needs the address (ADR-1892 section 6e). */
+const LOGINS = ['subscriptions', 'subscriptions.addresses'];
+/** What a device that runs the second program's login alone announces. */
+const PROGRAM_ONLY = ['login.program', 'subscriptions.addresses'];
+
 /** The row of the world's device with the features it announced (a device that runs logins by default). */
-function deviceRow(t: CredWorld, features: readonly string[] = ['subscriptions']) {
+function deviceRow(t: CredWorld, features: readonly string[] = LOGINS) {
   return {
     device_id: t.device.id,
     kind: 'org',
@@ -234,6 +241,29 @@ describe('credentials list', () => {
     }
   });
 
+  it.each([
+    { kind: 'claude_subscription', content: { ...SUBSCRIPTION, email: null } },
+    { kind: 'openai_subscription', content: { token: 'program-login-not-real' } },
+  ])(
+    'lists no $kind without an address, and one from before by the address the hub holds',
+    async ({ kind, content }) => {
+      const t = await world();
+      const { header } = await seed(t, kind, content);
+      const { id } = header as { id: string };
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+      let held: unknown[] = [];
+      t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: held }));
+      credentialsPage(t);
+      // the body names none and the hub holds none (ADR-1892 section 6e): not shown, not even as an entry without a text
+      expect(await screen.findByTestId('credentials.empty')).toBeVisible();
+      expect(screen.queryByTestId(`credentials.item.${kind}`)).toBeNull();
+      cleanup();
+      held = [await ownedEntry(t.me.id, t.credKey, id, 'stored@example.com', { kind })];
+      credentialsPage(t);
+      expect(await screen.findByTestId(`credentials.item.${kind}.detail`)).toHaveTextContent('stored@example.com');
+    },
+  );
+
   it('lists every kind with its summary, version and codes, never a secret', async () => {
     const t = await world();
     await seed(t, 'github', GITHUB, { author: t.device });
@@ -257,10 +287,8 @@ describe('credentials list', () => {
     expect(document.body.innerHTML).not.toContain(TELEGRAM_TOKEN.split(':')[1]);
     expect(screen.getByTestId('credentials.item.anthropic_api_key.version')).toHaveTextContent(/^Version 3, changed /);
     expect(screen.queryByTestId('credentials.item.anthropic_api_key.detail')).toBeNull();
-    // a subscription is never shown without its account: one whose origin names no address says so
-    expect(screen.getByTestId('credentials.item.claude_subscription.detail')).toHaveTextContent(
-      'Account: e-mail unknown',
-    );
+    // a subscription from before whose body names no address: nothing stands in its place
+    expect(screen.queryByTestId('credentials.item.claude_subscription.detail')).toBeNull();
     expect(screen.getByTestId('credentials.item.mailbox.detail')).toHaveTextContent(
       'claude@example.com on imap.example.com',
     );
@@ -311,6 +339,7 @@ describe('credentials list', () => {
     expect(screen.queryByTestId('claude.flow')).toBeNull();
     fireEvent.click(await screen.findByTestId('claude.connect'));
     expect(await screen.findByTestId('claude.flow')).toBeVisible();
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
     expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
@@ -705,6 +734,7 @@ describe('Claude subscription', () => {
     // once the program is there, the device is offered and the login goes to it
     t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t)] }));
     fireEvent.click(screen.getByTestId('claude.devices.retry'));
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
     expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
@@ -718,7 +748,13 @@ describe('Claude subscription', () => {
     expect(await screen.findByTestId('claude.mode.automatic')).toBeDisabled();
     expect(screen.getByTestId('claude.mode')).toHaveTextContent('store a mailbox below first');
     expect(screen.getByTestId('claude.mode.manual')).toBeChecked();
-    fireEvent.click(await screen.findByTestId('claude.start'));
+    // the relay's login names no account: nothing starts without its address (ADR-1892 section 6e)
+    const start = await screen.findByTestId('claude.start');
+    expect(start).toBeDisabled();
+    fireEvent.change(screen.getByTestId('claude.email'), { target: { value: 'claude' } });
+    expect(start).toBeDisabled();
+    fireEvent.change(screen.getByTestId('claude.email'), { target: { value: ' claude@example.com ' } });
+    fireEvent.click(start);
     expect(await screen.findByTestId('claude.waiting')).toBeVisible();
     expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
     await d.respond(0, { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' });
@@ -765,7 +801,9 @@ describe('Claude subscription', () => {
     credentialsPage(t);
     fireEvent.click(await screen.findByTestId('claude.connect'));
     expect(await screen.findByTestId('claude.mode.automatic')).toBeChecked();
+    expect(screen.queryByTestId('claude.email')).toBeNull();
     fireEvent.click(screen.getByTestId('claude.mode.manual'));
+    expect(screen.getByTestId('claude.email')).toBeVisible();
     fireEvent.click(screen.getByTestId('claude.mode.automatic'));
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
@@ -785,6 +823,7 @@ describe('Claude subscription', () => {
     const d = device(t);
     credentialsPage(t);
     fireEvent.click(await screen.findByTestId('claude.connect'));
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
     await d.respond(0, { step: 'authorize', url: 'https://claude.ai/x' });
@@ -813,8 +852,11 @@ describe('Claude subscription', () => {
   });
 });
 
+const part = (value: unknown) => btoa(JSON.stringify(value)).replace(/=+$/, '');
+
 const PROGRAM_LOGIN = {
-  token: 'test-program-login-not-real-0004',
+  // names the address of its account: no login of a subscription is stored without one (ADR-1892 section 6e)
+  token: `${part({})}.${part({ [PROFILE_CLAIM]: { email: 'program@example.com' } })}.not-real-0004`,
   refresh_token: 'test-program-refresh-not-real-0005',
   account_id: 'acc-1',
   // never reached: an ended login has another label
@@ -834,7 +876,7 @@ async function programWorld(multiAgent = true): Promise<CredWorld> {
   }
   t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
   // the device runs the second program's login as well (`login.program`)
-  t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions', 'login.program'])] }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, [...LOGINS, 'login.program'])] }));
   setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: multiAgent } } as unknown as PlatformConfig);
   return t;
 }
@@ -910,19 +952,24 @@ describe('the second agent program’s login on a device', () => {
     const t = await programWorld();
     const d = device(t);
     // the device runs the first program's login only (no `login.program`): it is no choice, and the cause is named
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions'])] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, LOGINS)] }));
     credentialsPage(t);
     fireEvent.click(await screen.findByTestId('openai-login.connect'));
     const failed = await screen.findByTestId('openai-login.devices.failed');
     expect(failed).toHaveAttribute('data-code', 'device_outdated');
     expect(failed).toHaveTextContent('needs a newer release of the device');
     expect(screen.queryByTestId('openai-login.start')).toBeNull();
+    // nor is a device whose runner would store the login without its address (ADR-1892 section 6e)
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions', 'login.program'])] }));
+    fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
+    expect(await screen.findByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', 'device_outdated');
+    expect(screen.queryByTestId('openai-login.start')).toBeNull();
     // a device that runs it but is offline: no device is online
-    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t, ['login.program']), online: false }] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t, PROGRAM_ONLY), online: false }] }));
     fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
     await waitFor(() => expect(screen.getByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', ''));
     // once it is online it is offered, and the login goes to it
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['login.program'])] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
     fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
     expect(await screen.findByTestId('openai-login.start')).toBeVisible();
     expect(d.sent).toEqual([]);

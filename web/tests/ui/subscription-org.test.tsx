@@ -6,7 +6,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Subscription } from '../../src/core/credentials/subscriptions';
+import { OWN_RECORDS, PROGRAM_RECORDS, type Subscription } from '../../src/core/credentials/subscriptions';
 import { Secret } from '../../src/core/crypto/secret';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setProfile } from '../../src/core/store/slices/me';
@@ -97,7 +97,7 @@ describe('the list of the organization', () => {
     expect(second.getByTestId('subcard.program')).toHaveTextContent(/^ChatGPT$/);
     expect(second.getByTestId('subcard.state')).toHaveTextContent(/^Login needed$/);
     expect(second.queryByTestId('subcard.use-kind')).toBeNull();
-    // the primary one is nobody's "own sessions" and is managed like the others
+    // the one the forms without an ID mean is nobody's "own sessions" and is managed like the others
     const first = within(await card(P1));
     expect(first.queryByTestId('subcard.detail')).toBeNull();
     // the card's own words: this login is stored, so it does not say that it was not kept
@@ -312,8 +312,10 @@ describe('the room both lists share on the landing page', () => {
 describe('the full list of the organization', () => {
   const many = async (w: ManageWorld) => {
     await fill(w);
-    for (let index = 0; index < 8; index += 1)
-      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, body({ name: `Seat ${index}`, email: null }));
+    for (let index = 0; index < 8; index += 1) {
+      const seat = body({ name: `Seat ${index}`, email: `seat-${index}@example.com` });
+      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, seat);
+    }
   };
 
   it('is reached by "Show all" and has search, order and the filters provider and state', async () => {
@@ -478,7 +480,7 @@ describe('adding a subscription to the organization', () => {
     w.t.client.on(list, answer);
     fireEvent.click(screen.getByTestId('orgprogram.check'));
     const refused = await screen.findByTestId('orgprogram.refused');
-    expect(refused).toHaveTextContent('already has a subscription of this account: Second.');
+    expect(refused).toHaveTextContent('already has a subscription of this account: second@example.com (Second).');
     expect(refused).toHaveTextContent('https://chatgpt.com/');
     expect(w.hub.rows.has(sent.subscription_id)).toBe(false);
     // closing it reads the list again
@@ -590,7 +592,7 @@ describe('adding a subscription to the organization', () => {
 });
 
 describe("the actions of the organization's subscriptions", () => {
-  it('compares the login of the primary one without a name, which names no subscription', async () => {
+  it('compares a login that names no subscription', async () => {
     const { t, d } = await page();
     await act(P1, 'login');
     await waitFor(() => expect(d.sent).toHaveLength(1));
@@ -600,7 +602,20 @@ describe("the actions of the organization's subscriptions", () => {
     await waitFor(() => expect(screen.queryByTestId('orgprogram')).toBeNull());
   });
 
-  it('logs the primary one in plainly while it has no name, every other one by its ID', async () => {
+  it('logs every one in by its ID on a device that keeps the records by it, also an own one', async () => {
+    const w = await page();
+    manageDevices(w, undefined, [OWN_RECORDS, PROGRAM_RECORDS]);
+    for (const [index, id] of [P1, P2, MINE].entries()) {
+      const found = await act(id, 'login');
+      await waitFor(() => expect(w.d.sent).toHaveLength(index + 1));
+      const owner = id === MINE ? {} : { owner: w.t.org };
+      expect(await w.d.opened(index)).toEqual({ kind: 'openai_subscription', ...owner, subscription_id: id });
+      expect(w.d.sent[index]!.posted).toMatchObject({ slot: id });
+      fireEvent.click(await found.findByTestId('orgprogram.close'));
+    }
+  });
+
+  it('logs in without its ID only on an older device the nameless one the forms without an ID mean', async () => {
     const { t, d, put } = await page();
     for (const [index, id] of [P1, P2].entries()) {
       const found = await act(id, 'login');
@@ -649,7 +664,8 @@ describe("the actions of the organization's subscriptions", () => {
     const read = {
       id,
       provider,
-      primary: false,
+      ownSessions: false,
+      plainLogin: false,
       status: 'logged_in' as const,
       code: null,
       name,
@@ -657,6 +673,7 @@ describe("the actions of the organization's subscriptions", () => {
       email: 'seat@example.com',
       use: null,
       reading: null,
+      failure: null,
       mailbox: null,
       ...(provider === 'openai' && { owned: { org: w.t.org, sameAs: null } }),
     };
@@ -808,7 +825,8 @@ describe('moving a subscription', () => {
     const item = {
       id: SEAT,
       provider: 'claude',
-      primary: false,
+      ownSessions: false,
+      plainLogin: false,
       status: 'logged_in',
       code: null,
       name: 'My seat',
@@ -816,6 +834,7 @@ describe('moving a subscription', () => {
       email: 'seat@example.com',
       use: { pool: false, orgs: [] },
       reading: null,
+      failure: null,
       mailbox: null,
     } as const;
     mount(w.t, [{ path: '/s', element: <SubscriptionCard item={item} onChanged={() => (changed += 1)} /> }], '/s');
@@ -842,7 +861,7 @@ describe('moving a subscription', () => {
   it('moves the own login of the second provider like every own one, from its card', async () => {
     const w = await page();
     const found = await act(MINE, 'move');
-    expect(found.getByTestId('submove.text')).toHaveTextContent('no longer have it as your login');
+    expect(found.getByTestId('submove.text')).toHaveTextContent('it no longer serves your own sessions');
     fireEvent.click(found.getByTestId('submove.yes'));
     await waitFor(() => expect(rows('orgmanage.list')).toContain(MINE));
     await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT]));
@@ -867,10 +886,13 @@ describe('moving a subscription', () => {
         .of('PUT /v1/me/credentials/openai_subscription')
         .map((call) => (call.body as Record<string, unknown>).same_login);
     expect(written()).toEqual([true]);
-    // the next login names neither words nor a record: the device, which stores it, takes them from the one it replaces
+    // the next login names the record but no words: the device, which stores it, takes them from the one it replaces,
+    // so only a device that keeps them runs it
+    manageDevices(again, undefined, [OWN_RECORDS]);
     const next = await act(MINE, 'login');
     await waitFor(() => expect(again.d.sent).toHaveLength(2));
-    expect(await again.d.opened(1)).toEqual({ kind: 'openai_subscription' });
+    expect(await again.d.opened(1)).toEqual({ kind: 'openai_subscription', subscription_id: MINE });
+    expect(again.d.sent[1]!.posted).toMatchObject({ slot: MINE });
     await again.d.respond(1, { step: 'done' }, true);
     await waitFor(() => expect(next.queryByTestId('orgprogram')).toBeNull());
     // the page itself writes nothing over the record the device stored

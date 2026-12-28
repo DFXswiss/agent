@@ -664,9 +664,9 @@
 ### MQ-47  When subscriptions and the platform key are measured
 - where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110);
   `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/renewal.py` `EARLY_RETRY_S`; `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
-- names: `agent_runner.quota.tasks:TICK_S`, `agent_runner.quota.subscription:POLL_S`, `agent_runner.quota.subscription:UNAVAILABLE_S`, `agent_runner.quota.reader:RATE_LIMIT_MIN_S`, `agent_runner.quota.reader:MAX_RETRY_AFTER_S`, `agent_runner.quota.renewal:EARLY_RETRY_S`, `agent_runner.quota.openrouter:STALE_S`, `agent_runner.quota.subscription:SubscriptionPoller.eligible`
+- names: `agent_runner.quota.tasks:TICK_S`, `agent_runner.quota.subscription:POLL_S`, `agent_runner.quota.reader:RATE_LIMIT_MIN_S`, `agent_runner.quota.reader:MAX_RETRY_AFTER_S`, `agent_runner.quota.renewal:EARLY_RETRY_S`, `agent_runner.quota.openrouter:STALE_S`, `agent_runner.quota.subscription:SubscriptionPoller.eligible`
 - kind: schedule, threshold, retry-policy, local-state
-- decides: every 900 s per owner, record or key; 24 h silence after `401`/`403`; at least 300 s after `429`; early retries of a new version; all schedules in memory.
+- decides: every 900 s per owner, record or key, also after `401`/`403`; at least 300 s after `429`; a provider that names no address is asked once per record version; early retries of a new version; all schedules in memory.
 - inputs: the hub's `quota_poll_owners` (the hub elects the device, `src/agent_hub/usage/polling.py`), the device's clock.
 - hub knows today: who measures (it decides that) and the readings; not the schedule.
 - two devices differ: when the election moves, the new device starts all schedules at zero and reads at once, also inside a provider's `429` wait; every platform device with the key file polls the platform key.
@@ -689,8 +689,8 @@
 - risk: high
 
 ### MQ-49  Judging what an unmeasurable subscription needs
-- where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284); `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`, `ProgramRenewer.usage_settled` (the second program's login)
-- names: `agent_runner.quota.need:cause`, `agent_runner.quota.need:judge`, `agent_runner.quota.need:judge_primary`, `agent_runner.quota.need:EXPIRING_S`, `agent_runner.quota.need:Watch`
+- where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_manual`; `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284); `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`, `ProgramRenewer.usage_settled` (the second program's login)
+- names: `agent_runner.quota.need:cause`, `agent_runner.quota.need:judge`, `agent_runner.quota.need:judge_manual`, `agent_runner.quota.need:EXPIRING_S`, `agent_runner.quota.need:Watch`
 - kind: policy-check, estimate
 - decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
 - inputs: the opened record, the endpoint's answer, the outcome of the device's own login.

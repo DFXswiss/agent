@@ -1830,6 +1830,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.subscription_addresses",
+      "group": "read"
+    },
+    {
       "action": "agent_profile.set",
       "group": "settings"
     },

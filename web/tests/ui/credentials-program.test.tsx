@@ -2,18 +2,24 @@
 // its API key and its subscription login are records under the user's `CK` in the same list and flow as the first
 // program's - sealed in the browser (`core/crypto/credential.ts`), stored with `PUT /v1/me/credentials/{kind}`, listed
 // with version and "Delete", never shown again - and offered only while the hub has `multi_agent` on.
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { openRecord, ownKeys, programSubscriptionBody, validBody } from '../../src/core/credentials/records';
+import { PROFILE_CLAIM } from '../../src/core/credentials/address';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
 import { credWorld, type CredWorld, seed } from '../core/credentials/world';
+import { ownedEntry } from './addresses-world';
 import { mount } from './chat-world';
 
 const KEY = 'test-program-key-not-real-0002';
-const TOKEN = 'test-program-login-not-real-0003';
+const EMAIL = 'program@example.com';
+const part = (value: unknown) => btoa(JSON.stringify(value)).replace(/=+$/, '');
+/** A login's token that names the address of its account, and one that names none. */
+const TOKEN = `${part({})}.${part({ [PROFILE_CLAIM]: { email: EMAIL } })}.x`;
+const NAMELESS = 'test-program-login-not-real-0003';
 const EXPIRY = '2026-12-31T12:00:00.000Z';
 const KINDS = ['openai_api_key', 'openai_subscription'] as const;
 
@@ -36,13 +42,17 @@ async function programWorld(): Promise<CredWorld> {
 }
 
 /** The section of the user; `stored` is the body of the login their hub holds already. */
-async function shown(multiAgent = true, stored: Record<string, unknown> | null = null): Promise<CredWorld> {
+async function shown(
+  multiAgent = true,
+  stored: Record<string, unknown> | null = null,
+  locale: 'en' | 'de' = 'en',
+): Promise<CredWorld> {
   const t = await programWorld();
   if (stored !== null) await seed(t, 'openai_subscription', stored);
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
   t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
   setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: multiAgent } } as unknown as PlatformConfig);
-  mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
+  mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings', locale);
   await screen.findByTestId('credentials.section');
   return t;
 }
@@ -107,10 +117,31 @@ describe('the second agent program’s subscription login', () => {
     expect(await screen.findByTestId('openai-subscription.saved')).toBeVisible();
     expect(input).toHaveValue('');
     expect(JSON.stringify(t.hub.records.get('openai_subscription'))).not.toContain(TOKEN);
-    expect(await opened(t, 'openai_subscription')).toEqual({ token: TOKEN, expires_at: EXPIRY });
+    expect(await opened(t, 'openai_subscription')).toEqual({ token: TOKEN, email: EMAIL, expires_at: EXPIRY });
     const expiry = await screen.findByTestId('credentials.item.openai_subscription.expiry');
     expect(expiry).toHaveAttribute('data-expired', 'false');
     noSecrets();
+  });
+
+  it.each([
+    ['en', /names no address of its account/],
+    ['de', /Adresse/],
+  ] as const)('takes no token without an address and says why, with no field for one (%s)', async (locale, why) => {
+    const t = await shown(true, null, locale);
+    const input = await screen.findByTestId('openai-subscription.input');
+    const save = screen.getByTestId('openai-subscription.save');
+    expect(screen.queryByTestId('openai-subscription.email')).toBeNull();
+    expect(screen.queryByTestId('openai-subscription.unnamed')).toBeNull(); // nothing is entered yet
+    fireEvent.change(input, { target: { value: NAMELESS } });
+    expect(save).toBeDisabled();
+    expect(screen.getByTestId('openai-subscription.unnamed')).toHaveTextContent(why);
+    expect(input).toHaveAccessibleDescription(why);
+    fireEvent.submit(input.closest('form')!);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(t.hub.records.has('openai_subscription')).toBe(false);
+    fireEvent.change(input, { target: { value: TOKEN } });
+    expect(save).toBeEnabled();
+    expect(screen.queryByTestId('openai-subscription.unnamed')).toBeNull();
   });
 
   it('keeps the name and the note of the stored login when a new token replaces it', async () => {
@@ -123,13 +154,13 @@ describe('the second agent program’s subscription login', () => {
       expect(await screen.findByTestId('openai-subscription.saved')).toBeVisible();
     };
     await save(TOKEN);
-    // the login before goes as a whole, and with it the address: a pasted token names no account
-    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, token: TOKEN });
+    // the login before goes as a whole, and with it its address: the new token names its own
+    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, token: TOKEN, email: EMAIL });
     expect(t.hub.records.get('openai_subscription')!.version).toBe(2);
     noSecrets();
   });
 
-  it('replaces a stored login that does not open', async () => {
+  it('writes nothing over a stored login that does not open', async () => {
     const t = await shown();
     const record = await seed(t, 'openai_subscription', { token: 'test-program-login-before', name: 'Seat' });
     t.hub.records.set('openai_subscription', {
@@ -138,8 +169,10 @@ describe('the second agent program’s subscription login', () => {
     });
     fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: TOKEN } });
     fireEvent.click(screen.getByTestId('openai-subscription.save'));
-    expect(await screen.findByTestId('openai-subscription.saved')).toBeVisible();
-    expect(await opened(t, 'openai_subscription')).toEqual({ token: TOKEN });
+    // what the person set on it would be lost with nobody told
+    await waitFor(() => expect(screen.getByTestId('openai-subscription.save')).toBeEnabled());
+    expect(screen.queryByTestId('openai-subscription.saved')).toBeNull();
+    expect(t.client.of('PUT /v1/me/credentials/openai_subscription')).toHaveLength(0);
   });
 
   it('keeps the token and shows the reason when the hub refuses the save', async () => {
@@ -186,9 +219,12 @@ describe('the second agent program’s subscription login', () => {
     expect(input).toHaveValue(TOKEN);
   });
 
-  it('lists a login stored without expiry with no expiry element', async () => {
+  it('lists a login stored without expiry with no expiry element, by the address the hub holds for it', async () => {
     const t = await programWorld();
-    await seed(t, 'openai_subscription', { token: TOKEN });
+    const { header } = await seed(t, 'openai_subscription', { token: NAMELESS });
+    const { id } = header as { id: string };
+    const held = await ownedEntry(t.me.id, t.credKey, id, 'stored@example.com', { kind: 'openai_subscription' });
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [held] }));
     t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
     setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: false } } as unknown as PlatformConfig);
     mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
@@ -197,10 +233,11 @@ describe('the second agent program’s subscription login', () => {
     expect(screen.getByTestId('credentials.item.openai_subscription.delete')).toBeVisible();
     expect(screen.queryByTestId('credentials.item.openai_subscription.expiry')).toBeNull();
     expect(item.querySelector('[role="alert"]')).toBeNull();
-    // named like every subscription: by its provider, with the account, or that its address is unknown
+    // named like every subscription: by its provider, with the account - here the address the hub holds sealed for the
+    // owner, since the record names none (ADR-1892 section 6e)
     expect(item).toHaveTextContent('ChatGPT subscription');
-    expect(item).toHaveTextContent('Account: e-mail unknown');
-    noSecrets();
+    expect(item).toHaveTextContent('stored@example.com');
+    expect(document.body.innerHTML).not.toContain(NAMELESS);
   });
 
   it('marks an expired login and deletes it like every record', async () => {
@@ -215,7 +252,10 @@ describe('the second agent program’s subscription login', () => {
     mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
     const expiry = await screen.findByTestId('credentials.item.openai_subscription.expiry');
     expect(expiry).toHaveAttribute('data-expired', 'true');
-    expect(screen.getByTestId('credentials.item.openai_subscription')).toHaveTextContent('own@example.com');
+    // the address the token names goes before the one kept in the record (`programEmail`)
+    const item = screen.getByTestId('credentials.item.openai_subscription');
+    expect(item).toHaveTextContent(EMAIL);
+    expect(item).not.toHaveTextContent('own@example.com');
     fireEvent.click(screen.getByTestId('credentials.item.openai_subscription.delete'));
     fireEvent.click(await screen.findByTestId('credentials.delete.confirm'));
     await screen.findByTestId('credentials.empty');
@@ -234,8 +274,14 @@ describe('the parts of the second program', () => {
   });
 
   it('builds the body of the contract only', () => {
-    expect(programSubscriptionBody(` ${TOKEN} `, '')).toEqual({ token: TOKEN });
-    expect(programSubscriptionBody(TOKEN, ` ${EXPIRY} `)).toEqual({ token: TOKEN, expires_at: EXPIRY });
+    expect(programSubscriptionBody(` ${TOKEN} `, '')).toEqual({ token: TOKEN, email: EMAIL });
+    expect(programSubscriptionBody(TOKEN, ` ${EXPIRY} `)).toEqual({
+      token: TOKEN,
+      email: EMAIL,
+      expires_at: EXPIRY,
+    });
+    // a token that names no address of its account makes no body
+    expect(programSubscriptionBody(NAMELESS, '')).toBeNull();
     expect(programSubscriptionBody('has space', '')).toBeNull();
     expect(programSubscriptionBody(TOKEN, '2026-12-31')).toBeNull();
     expect(programSubscriptionBody('', '')).toBeNull();

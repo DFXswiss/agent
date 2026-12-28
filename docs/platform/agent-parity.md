@@ -173,11 +173,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: credential-claude-login
   - Screen: settings/credentials
-  - Command: `claude connect`, `claude setup-token`
+  - Command: `claude connect`, `claude setup-token --email`
   - State: done
 - Action: credential-claude-relay
   - Screen: settings/credentials
-  - Command: `claude login --device --mode --request --code --wait`
+  - Command: `claude login --device --mode --email --request --code --wait`
   - State: done
 - Action: credential-program-login
   - Screen: settings/credentials
@@ -296,7 +296,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `subscriptions transfer --org --id --back --program --domain --job --dry-run`
   - State: done
 - Action: subscriptions-addresses
-  - Screen: screens/subscriptions (no button: a visit of the page stores the e-mail address of each own subscription, and of each subscription of an organization for its admin, sealed for the members who see a row of it, where it is missing, cleared by a login, sealed under an older epoch or no longer the record's; ADR-1892 §6c)
+  - Screen: screens/subscriptions (no button and no visit of the page is needed: every write that creates or moves a record stores its e-mail address, and the measuring device stores one from before; ADR-1892 §6e)
   - Command: `subscriptions addresses --org` (without the option the own subscriptions)
   - State: done
 - Action: subscriptions-hours
@@ -320,7 +320,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-add
   - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`; "Add subscription" of screens/subscriptions leads there, ADR-642) (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100)
-  - Command: `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent`
+  - Command: `subscriptions add --name --note --own --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent`
   - State: done
 - Action: subscriptions-add-many
   - Screen: settings/subscription-logins on the page "Manage subscriptions" ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33)
@@ -347,8 +347,9 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `subscriptions logout --id`
   - State: done
 - Action: subscriptions-use
-  - Screen: settings/subscription-logins (use per subscription: only measured, organizations, the operator's pool; ADR-090 §3)
-  - Command: `subscriptions use --id --measure --pool --org`
+  - Screen: settings/subscription-logins (use per subscription, several at once: only measured, the user's own sessions, organizations, the operator's pool; ADR-090 §3, ADR-1882 as amended on 2026-12-27).
+    Written exception: the tool can give the own use while it adds a subscription (`subscriptions add --own`), the page gives it right after with the same editor; nothing is out of reach on either side
+  - Command: `subscriptions use --id --measure --pool --org --own|--no-own`
   - State: done
 - Action: subscriptions-remove
   - Screen: settings/subscription-logins (remove a subscription and its readings)

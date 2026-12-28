@@ -8,6 +8,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { type actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
 import { account, asked, assertListPair, SUMMARY, variant } from '../subscriptions/answer';
+import { type AddressedWrite, checkAddresses, type OwnerAddress } from './address-rule';
 import { credWorld, type CredWorld } from './world';
 
 export const A = '0190f000-0000-7000-8000-0000000000c1';
@@ -32,11 +33,18 @@ const isUnreadable = (value: unknown): boolean =>
   typeof value === 'object' && value !== null && (value as { unreadable?: unknown }).unreadable === true;
 
 export interface Row {
+  /** The record the forms without an ID mean. */
   primary: boolean;
+  /** Whether it serves its owner's own sessions (`own_use` of the list); left out, it follows `primary`. */
+  own?: boolean;
   record: unknown;
   version: number;
   reading: unknown;
   owner?: string;
+  /** The organizations of the mirror of its use, as the last write named them. */
+  uses?: readonly string[];
+  /** The account's address sealed for the owner, null for a record from before (absent: none in this test). */
+  address?: OwnerAddress | null;
   /** The kind of its record, the first provider's without one. */
   kind?: string;
 }
@@ -95,6 +103,7 @@ export class SubHub {
         provider: row.kind === 'openai_subscription' ? 'openai' : 'claude',
         owner_id: this.t.me.id,
         primary: row.primary,
+        own_use: row.own ?? row.primary,
         version: row.version,
         epoch: 1,
         created_at: TS,
@@ -145,7 +154,21 @@ export class SubHub {
     const failure = this.failPut.shift();
     if (failure !== undefined) throw failure;
     const header = (body.record as Sealed).header as Record<string, unknown>;
-    this.rows.set(id, { primary: false, record: body.record, version: header.version as number, reading: null });
+    const sent = body as unknown as AddressedWrite & { use?: { orgs: string[]; own?: boolean } };
+    // a new record names its account and every organization of its use; a stored one those the use newly names
+    const use = sent.use?.orgs ?? [];
+    checkAddresses(
+      sent,
+      row === undefined,
+      use.filter((org) => row?.uses?.includes(org) !== true),
+    );
+    // `use.own` sets whether it serves the own sessions, left out it stays; the forms without an ID mean one of those
+    const own = sent.use?.own ?? row?.own ?? row?.primary ?? false;
+    const others = [...this.rows.entries()].some(([key, item]) => key !== id && item.primary);
+    const primary = own && (row?.primary === true || !others);
+    const address = sent.address ?? row?.address ?? null;
+    const version = header.version as number;
+    this.rows.set(id, { primary, own, record: body.record, version, reading: null, address, uses: use });
     return { version: header.version };
   }
 
@@ -165,7 +188,8 @@ export class SubHub {
     if (extra.author !== undefined) options.author = extra.author;
     if (extra.key !== undefined) options.key = extra.key;
     const record = await sealed(this.t, options);
-    this.rows.set(id, { primary: false, record, version, reading: null, ...extra });
+    const use = (content as { use?: { orgs?: string[] } } | null)?.use?.orgs;
+    this.rows.set(id, { primary: false, record, version, reading: null, ...(use && { uses: use }), ...extra });
   }
 
   async opened(id: string): Promise<Record<string, unknown>> {

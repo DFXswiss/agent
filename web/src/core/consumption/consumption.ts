@@ -14,7 +14,7 @@ import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
-import { type HubAddress, hubAddress } from '../subscriptions/addresses';
+import { hubAddress, type SealedAddress } from '../subscriptions/addresses';
 
 export const AI = [
   'requests',
@@ -109,7 +109,6 @@ export interface ModelRow extends Ai {
 export interface ServedBy {
   readonly subscriptionId: string;
   readonly ownerId: string;
-  readonly primary: boolean;
   /** The provider family (`claude`, `openai`): `providerName` names it; null from an older hub, which names none. */
   readonly provider: string | null;
   readonly firstAt: number;
@@ -121,9 +120,9 @@ export interface ServedBy {
   readonly cacheWriteTokens: number;
   readonly tokens: number;
   readonly tokenShare: number;
-  /** Its address as the hub returns it with the entry (ADR-1892 section 6c): sealed for the session's organization or
-   *  why there is none; null from an older hub. The page opens it with the organization's member key at every load. */
-  readonly address: HubAddress | null;
+  /** Its address as the hub returns it with the entry (ADR-1892 section 6e), sealed for the session's organization. The
+   *  page opens it with the organization's member key at every load. */
+  readonly address: SealedAddress | null;
 }
 
 /** The subscription in use now: its record and the owner of the use. A record that was transferred during a session has
@@ -225,7 +224,6 @@ function servedBy(value: unknown): ServedBy | null {
   return {
     subscriptionId: value.subscription_id,
     ownerId: value.owner_id,
-    primary: value.primary,
     // an older hub names none, also for a subscription of the second program: never guessed
     provider: typeof value.provider === 'string' ? value.provider : null,
     firstAt,

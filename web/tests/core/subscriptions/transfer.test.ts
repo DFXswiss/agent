@@ -2,13 +2,18 @@
 // either provider between the own ones and an organization in the browser, without a new login: the record is
 // opened first, the job recorded, the record sealed for its new owner with the same ID and the next version. A login
 // that is renewed within the next minutes, one whose account the organization already holds and one the hub refuses do
-// not move and say why; a move that ended half-way goes on with its job. Every address and token is invented.
+// not move and say why; a move that ended half-way goes on with its job. The write of the record stores the account's
+// address with it, and a record whose address nobody can name does not move (ADR-1892 section 6e). Every address and
+// token is invented.
 import { describe, expect, it } from 'vitest';
 import type { Sealed } from '../../../src/core/crypto/signed';
+import { openAddress, openOwnerAddress } from '../../../src/core/crypto/subaddress';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { MOVE_MARGIN_MS, moveBack, moveToOrg, RENEW_BEFORE_MS } from '../../../src/core/subscriptions/transfer';
-import { fill, type ManageWorld, manageWorld, MINE, P2, P3, programBody, SEAT } from '../credentials/manage-hub';
+import { memberKey, ownedEntry } from '../../ui/addresses-world';
+import type { AddressedWrite } from '../credentials/address-rule';
+import { fill, type ManageWorld, manageWorld, MINE, P1, P2, P3, programBody, SEAT } from '../credentials/manage-hub';
 import { A, body } from '../credentials/sub-hub';
 import { idOf } from '../log/world';
 
@@ -23,7 +28,7 @@ async function filled(options: Parameters<typeof manageWorld>[0] = {}) {
 }
 
 describe('a move to an organization', () => {
-  it('moves a further subscription of the first provider with everything its record holds', async () => {
+  it('moves a subscription of the first provider with everything its record holds', async () => {
     const w = await filled();
     const before = await w.opened(SEAT);
     expect(await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT })).toEqual([]);
@@ -32,8 +37,32 @@ describe('a move to an organization', () => {
     const { header } = w.hub.rows.get(SEAT)!.record as Sealed;
     expect(header).toMatchObject({ id: SEAT, owner: w.t.org, kind: 'claude_subscription', version: 2, epoch: 1 });
     expect(starts(w)[0]!.body).toMatchObject({ direction: 'to_org', filter: 'web', subscriptions: [SEAT] });
+    // the same write stores the account's address for the organization and for its members, sealed for each of them
+    const { address, addresses } = writes(w)[0]!.body as AddressedWrite;
+    const { epoch, key } = memberKey(w.t.store, w.t.org);
+    const binding = { ownerId: w.t.org, epoch: 1, recordId: SEAT };
+    expect(await openOwnerAddress(w.key, binding, address!.sealed)).toBe('seat@example.com');
+    expect(addresses!.map((item) => [item.org_id, item.epoch])).toEqual([[w.t.org, epoch]]);
+    const read = { orgId: w.t.org, epoch, recordId: SEAT };
+    expect(await openAddress(key, read, addresses![0]!.sealed)).toBe('seat@example.com');
     // nothing readable leaves the browser
     expect(JSON.stringify(w.t.client.calls.map((call) => call.body))).not.toContain('seat@example.com');
+  });
+
+  it('ends the use for the own sessions: the sealed word goes, and a body without any words says no', async () => {
+    const w = await manageWorld();
+    const content = body({ name: 'Seat' });
+    for (const [before, after] of [
+      [{ ...content, own_sessions: true }, content],
+      // without a name, a note and a use a body from before the field would say yes
+      [body(), body({ own_sessions: false })],
+      [body({ own_sessions: true }), body({ own_sessions: false })],
+    ]) {
+      await w.put(SEAT, before, { own: true });
+      await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
+      expect([w.owner(SEAT), await w.opened(SEAT)]).toEqual(['org', after]);
+      w.hub.rows.delete(SEAT);
+    }
   });
 
   it.each([false, true])('moves the own login of the second provider, from an older hub too (%s)', async (older) => {
@@ -43,19 +72,49 @@ describe('a move to an organization', () => {
     // one of the organization's records does not open here: it was not compared, and the answer names it
     await w.put(P3, programBody(), { program: true, key: w.t.credKey });
     expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([{ id: P3, code: 'decrypt_failed' }]);
-    // a further one beside the organization's primary one
+    // beside the organization's others, of which the forms without an ID mean another one
     expect([w.owner(MINE), w.hub.rows.get(MINE)!.primary]).toEqual(['org', false]);
     expect(await w.opened(MINE)).toEqual(content);
     expect(starts(w)[0]!.body).toMatchObject({ filter: 'program=openai_subscription', subscriptions: [MINE] });
   });
 
-  it('moves one that names no address, and to an organization without one of the provider', async () => {
+  it('moves one from before by the stored address, and none whose address nobody can name', async () => {
     const w = await manageWorld();
     await w.put(MINE, programBody(), { program: true, own: true, primary: true });
+    // the body names no address and the hub holds none: nothing starts, its owner logs it in again
+    w.stored.own = [await ownedEntry(w.t.me.id, w.t.credKey, MINE, null)];
+    await expect(moveToOrg(w.t.context, w.t.org, PROGRAM)).rejects.toMatchObject({ code: 'address_required' });
+    expect(starts(w)).toEqual([]);
+    // with the one the hub holds for its owner it moves, and its record names it from then on
+    w.stored.own = [await ownedEntry(w.t.me.id, w.t.credKey, MINE, 'stored@example.com')];
     expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([]);
     expect(w.hub.rows.get(MINE)!.primary).toBe(true);
-    // without an address there is nothing to compare: the organization's list is not read
-    expect(w.t.client.of(`GET /v1/orgs/${w.t.org}/subscriptions`)).toEqual([]);
+    expect(await w.opened(MINE)).toEqual(programBody({ email: 'stored@example.com' }));
+  });
+
+  it('compares the account by the stored address as well, and with no record that holds no login', async () => {
+    const w = await manageWorld();
+    await w.put(MINE, programBody(), { program: true, own: true, primary: true });
+    w.stored.own = [await ownedEntry(w.t.me.id, w.t.credKey, MINE, 'First@example.com')];
+    await w.put(P1, programBody({ email: 'first@example.com' }), { program: true, primary: true });
+    await expect(moveToOrg(w.t.context, w.t.org, PROGRAM)).rejects.toMatchObject({ code: 'same_account' });
+    // logged out it names its last account and shares no quota
+    await w.put(P1, { relogin: 'logged_out', email: 'first@example.com' }, { program: true, primary: true });
+    expect(await moveToOrg(w.t.context, w.t.org, PROGRAM)).toEqual([]);
+    expect(w.owner(MINE)).toBe('org');
+  });
+
+  it('starts nothing the members of the organization could not read the address of', async () => {
+    const w = await filled();
+    w.t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [w.t.org]: { ...orgs.byId[w.t.org]!, keys: new Map() } },
+    }));
+    await expect(moveToOrg(w.t.context, w.t.org, PROGRAM)).rejects.toMatchObject({ code: 'address_key_missing' });
+    expect([starts(w), writes(w), w.owner(MINE)]).toEqual([[], [], 'me']);
+  });
+
+  it('moves to an organization without one of the provider', async () => {
     const other = await manageWorld();
     await other.put(MINE, programBody({ email: 'mine@example.com' }), { program: true, own: true, primary: true });
     for (const answer of [{}, null]) {
@@ -172,7 +231,7 @@ describe('a move that did not end', () => {
     again.fail.item = [new HubError('version_conflict', 409), new HubError('version_conflict', 409)];
     await expect(moveToOrg(again.t.context, again.t.org, PROGRAM)).rejects.toMatchObject({ code: 'version_conflict' });
     const due = await filled();
-    due.before.item = () => due.put(MINE, programBody({ expires_at: due.at(0) }), own);
+    due.before.item = () => due.put(MINE, programBody({ email: 'mine@example.com', expires_at: due.at(0) }), own);
     await expect(moveToOrg(due.t.context, due.t.org, PROGRAM)).rejects.toMatchObject({ code: 'renewal_due' });
     // the login was removed meanwhile
     const gone = await filled();
@@ -205,6 +264,11 @@ describe('a move back to the user', () => {
     await moveBack(w.t.context, w.t.org, 'openai', MINE);
     expect([w.owner(MINE), w.hub.rows.get(MINE)!.primary]).toEqual(['me', true]);
     expect(await w.opened(MINE)).toEqual(programBody({ email: 'mine@example.com' }));
+    // back at the user the address is stored for the user and for the members of the user's organizations
+    const { address, addresses } = writes(w).at(-1)!.body as AddressedWrite;
+    const binding = { ownerId: w.t.me.id, epoch: 1, recordId: MINE };
+    expect(await openOwnerAddress(w.t.credKey, binding, address!.sealed)).toBe('mine@example.com');
+    expect(addresses!.map((item) => item.org_id)).toEqual([w.t.org]);
     expect(starts(w).map((call) => (call.body as { direction: string }).direction)).toEqual([
       'to_org',
       'to_user',

@@ -1,19 +1,19 @@
 // The device login of the second agent program's subscription (`program.login`, 06-web.md section 8.2; the owner
 // decision of 2026-12-14): like the first program's login (`LoginFlow.tsx`) the owner picks a device that can run it
-// (`programLoginDevices`: its runner announced `login.program`), the device runs the program's device-code login and
-// answers `authorize` with the address (opened in a new tab) and, where the program shows one, the code to confirm
+// (`plainProgramLoginDevices`: its runner announced `login.program`, and it drops nothing the stored record holds), the
+// device runs the program's device-code login and answers `authorize` with the address (opened in a new tab) and, where the program shows one, the code to confirm
 // there; it stores the owner's
 // `openai_subscription` record under `CK` itself and answers `done` - the token never reaches this page. No code goes
 // back from here: the person confirms at the provider. Shown only while the hub has `multi_agent` on (its caller,
 // `ProgramSubscription.tsx`, is).
 import { useEffect, useState } from 'react';
 import { programLoginProgress, startProgramLogin } from '../../../../core/credentials/login';
-import { programLoginDevices } from '../../../../core/credentials/subscriptions';
-import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
+import { plainProgramLoginDevices } from '../../../../core/credentials/subscriptions';
+import type { PreparedRequest } from '../../../../core/requests/client';
 import { Info, InfoRow } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { useReason } from '../github/reason';
+import { failureCode, useRefusal } from '../../../subscriptions/refusal';
 import { BUTTON, DevicePicker, PRIMARY } from './DevicePicker';
 import { loginLabel, type LoginState } from './loginState';
 import { useRequestView } from './useRequestView';
@@ -39,7 +39,7 @@ export function ProgramLoginRequest({
   readonly onRetry: () => void;
 }) {
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const watched = useRequestView(prepared);
   const progress = watched.view === null ? { step: 'waiting' as const } : programLoginProgress(watched.view);
   const done = progress.step === 'done';
@@ -125,7 +125,7 @@ export function ProgramLogin({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [phase, setPhase] = useState<Phase | null>(null);
   if (asked && phase === null) setPhase({ kind: 'pick' });
   useEffect(() => {
@@ -136,7 +136,7 @@ export function ProgramLogin({
     try {
       setPhase({ kind: 'request', prepared: await startProgramLogin(app.tasks, device) });
     } catch (error) {
-      setPhase({ kind: 'error', code: requestErrorCode(error) });
+      setPhase({ kind: 'error', code: failureCode(error) });
     }
   };
   const retry = () => setPhase({ kind: 'pick' });
@@ -160,7 +160,7 @@ export function ProgramLogin({
           testId={TEST_ID}
           startLabel={t('credentials.program-login.start')}
           onPick={(device) => void start(device)}
-          load={programLoginDevices}
+          load={plainProgramLoginDevices}
         />
       )}
       {phase.kind === 'starting' && <p data-testid={`${TEST_ID}.starting`}>{t('credentials.starting')}</p>}

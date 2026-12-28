@@ -2,15 +2,17 @@
 // (and, with a stored mailbox, the mode "automatic"), then the `claude.login` request. Relay: the device answers with
 // the authorization link (opened in a new tab), the user pastes the code shown there, which goes to the device as a
 // follow-up request; the device stores the subscription token itself (CK-encrypted) and answers with the account's
-// e-mail. Automatic: the device's progress is shown; if the automation fails (`login_automation_failed`) the relay
+// e-mail. The login of the relay names no account, so its address is asked for before the start (ADR-1892 section 6e).
+// Automatic: the device's progress is shown; if the automation fails (`login_automation_failed`) the relay
 // continues with the link it sends. The token never reaches this page. KOR-73 (ADR-100 section 4): a check for humans
 // in the device's login sandbox is shown as its picture (`HumanCheck`); the owner's click goes to the device, "sign in
 // myself" gives the automation up; the reason why the automation gave up is named with the link. Where the device
 // offers the sandbox's screen, the button that takes it over stands below (ADR-106 section 3a). Only devices that can
-// run the login are offered (`loginDevices`, never one whose login program is missing; 2026-12-07), with the cause
-// when none can.
+// run the login are offered (`plainLoginDevices`: never one whose login program is missing, 2026-12-07, and none that
+// would drop what the stored record holds), with the cause when none can.
 import { type FormEvent, useEffect, useState } from 'react';
-import { loginDevices } from '../../../../core/credentials/subscriptions';
+import { isEmail } from '../../../../core/credentials/records';
+import { plainLoginDevices } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
@@ -23,11 +25,11 @@ import {
 import type { AutomationReason } from '../../../../core/requests/bodies';
 import { AUTOMATION_FAILED } from '../../../../core/credentials/login';
 import { CODE_RE } from '../../../../core/requests/bodies';
-import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
+import type { PreparedRequest } from '../../../../core/requests/client';
 import { LoginTakeOver } from '../../../browser/TakeOver';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { useReason } from '../github/reason';
+import { failureCode, useRefusal } from '../../../subscriptions/refusal';
 import { BUTTON, DevicePicker, PRIMARY } from './DevicePicker';
 import { HumanCheck } from './HumanCheck';
 import { useRequestView } from './useRequestView';
@@ -113,7 +115,7 @@ export function LoginRequest({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [followUp, setFollowUp] = useState<PreparedRequest | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   // the frame the owner last clicked into (a new frame shows the outcome)
@@ -130,7 +132,7 @@ export function LoginRequest({
     try {
       setFollowUp(await sendCode(app.tasks, prepared, code));
     } catch (error) {
-      setSendError(requestErrorCode(error));
+      setSendError(failureCode(error));
     }
   };
   const click = async (frame: number, x: number, y: number) => {
@@ -139,7 +141,7 @@ export function LoginRequest({
       await sendClick(app.tasks, prepared, x, y);
       setClickedFrame(frame);
     } catch (error) {
-      setSendError(requestErrorCode(error));
+      setSendError(failureCode(error));
     }
   };
   const relay = async () => {
@@ -147,7 +149,7 @@ export function LoginRequest({
     try {
       await sendRelay(app.tasks, prepared);
     } catch (error) {
-      setSendError(requestErrorCode(error));
+      setSendError(failureCode(error));
     }
   };
   const readError = follow.readError ?? original.readError;
@@ -223,15 +225,17 @@ export function LoginFlow({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
   const [mode, setMode] = useState<LoginMode>(automatic ? 'automatic' : 'manual');
+  const [email, setEmail] = useState('');
+  const ready = mode === 'automatic' || isEmail(email.trim());
   const start = async (device: string) => {
     setPhase({ kind: 'starting' });
     try {
-      setPhase({ kind: 'request', prepared: await startLogin(app.tasks, device, mode) });
+      setPhase({ kind: 'request', prepared: await startLogin(app.tasks, device, mode, email.trim()) });
     } catch (error) {
-      setPhase({ kind: 'error', code: requestErrorCode(error) });
+      setPhase({ kind: 'error', code: failureCode(error) });
     }
   };
   const retry = () => setPhase({ kind: 'pick' });
@@ -243,7 +247,8 @@ export function LoginFlow({
           testId="claude"
           startLabel={t('credentials.claude.start')}
           onPick={(device) => void start(device)}
-          load={loginDevices}
+          load={plainLoginDevices}
+          ready={ready}
         >
           <fieldset className="flex flex-col gap-1" data-testid="claude.mode">
             <legend>{t('credentials.claude.mode.label')}</legend>
@@ -269,6 +274,21 @@ export function LoginFlow({
               {automatic ? t('credentials.claude.mode.automatic') : t('credentials.claude.mode.needs-mailbox')}
             </label>
           </fieldset>
+          {mode === 'manual' && (
+            <>
+              <label htmlFor="claude-email">{t('credentials.claude.email')}</label>
+              <input
+                id="claude-email"
+                type="email"
+                className="min-h-11 rounded border border-gray-400 px-4"
+                autoComplete="off"
+                maxLength={254}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                data-testid="claude.email"
+              />
+            </>
+          )}
         </DevicePicker>
       )}
       {phase.kind === 'starting' && <p data-testid="claude.starting">{t('credentials.starting')}</p>}

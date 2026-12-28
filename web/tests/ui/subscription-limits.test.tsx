@@ -127,13 +127,13 @@ afterEach(() => {
 });
 
 describe('refusals and limits of a subscription', () => {
-  it('names a subscription whose record names no address by the sentence why, with its ID and its name', async () => {
+  it('names a subscription whose address is not known by its record ID, with its name', async () => {
     const t = await world({ email: null });
     t.client.on(LIMITS, () => page(EVERY));
     open(t);
-    // the title of a subscription is its address; without one it is the sentence why, never a name in its place
-    // (ADR-1892 §6b), and the own name stays the second part
-    const title = `Refusals and limits: No address stored (subscription ${SUB}) – log the subscription in again, which stores its account's address. (Team)`;
+    // the title of a subscription is its address; a record from before without one is named by its ID, never by a
+    // sentence or a name in its place (ADR-1892 section 6e), and the own name stays the second part
+    const title = `Refusals and limits: ${SUB} (Team)`;
     await waitFor(() =>
       expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(
         new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
@@ -211,7 +211,7 @@ describe('refusals and limits of a subscription', () => {
     expect(screen.getByTestId('sublimits.page.count')).toHaveTextContent('7');
   });
 
-  it('names no record version for a limit of the own subscription, and no facts where there are none', async () => {
+  it('names no record version for a limit that has none, and no facts where there are none', async () => {
     const t = await world();
     t.client.on(LIMITS, () => ({ ...page([limit(1, { identity: null })]), primary: true }));
     open(t);

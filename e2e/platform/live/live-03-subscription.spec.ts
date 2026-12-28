@@ -37,7 +37,8 @@ test('@LIVE-03 @R-4.2 @R-6.5 @R-14.4 @R-P.6 @R-P.10 @live @needs-vm subscription
     const onboarded = await onboard(page, orchestrator, 'Ada Live03');
     const userId = await depositCredential(page, onboarded.recoveryCode, 'claude_subscription', {
       token,
-      email: null,
+      // the test's own: the provider is not asked for the account of the operator's token
+      email: 'live-03@example.com',
       kind: 'setup_token',
     });
     await chooseModelAccess(page, 'subscription', MODEL);
@@ -67,7 +68,9 @@ test('@LIVE-03 @R-4.2 @R-6.5 @R-14.4 @R-P.6 @R-P.10 @live @needs-vm subscription
       .poll(
         async () =>
           (windows = await orchestrator.hubQuery<{ window: string; used_percent: number }>(
-            `SELECT "window", used_percent::float8 AS used_percent FROM hub.quota_snapshot WHERE owner_id = '${owner}'`,
+            `SELECT w->>'window' AS "window", (w->>'used_percent')::float8 AS used_percent
+               FROM hub.subscription_quota q CROSS JOIN LATERAL jsonb_array_elements(q.windows) w
+              WHERE q.owner_id = '${owner}'`,
           )).length,
         { timeout: QUOTA_WAIT_MS },
       )

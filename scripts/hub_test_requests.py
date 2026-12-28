@@ -35,6 +35,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import request as request_format
+from agent_hub.crypto import subaddress
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
@@ -157,7 +158,9 @@ def _store_credential(
     else:
         with pool.connection() as connection:
             found = connection.execute(
-                "SELECT version, header_text FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary",
+                "SELECT version, header_text FROM hub.credential WHERE owner_id = %s AND kind = %s"
+                " AND CASE WHEN kind IN ('claude_subscription', 'openai_subscription')"
+                " THEN id = hub.subscription_unnamed(owner_id, kind) ELSE is_primary END",
                 (user, kind),
             ).fetchone()
         record_id = str(uuid7()) if found is None else str(json.loads(found[1])["id"])
@@ -174,9 +177,13 @@ def _store_credential(
     record = credential_format.seal_credential(
         key, header, json.dumps(body, separators=(",", ":")).encode(), identity.sig
     )
-    answer = signed(
-        device, "PUT", target, {**owner, "record": record, "expected_version": version, "request_id": request_id}
-    )
+    written: Json = {**owner, "record": record, "expected_version": version, "request_id": request_id}
+    if kind == "claude_subscription":  # no subscription is stored without its account's address (ADR-1892 section 6e)
+        sealed = subaddress.seal_owner_address(
+            key, owner_id=user, epoch=epoch, record_id=record_id, email=str(body["email"])
+        )
+        written["address"] = {"epoch": epoch, "sealed": sealed}
+    answer = signed(device, "PUT", target, written)
     if answer.status_code != 200:
         raise RuntimeError(f"credential refused: {answer.text}")
 

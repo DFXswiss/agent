@@ -2,8 +2,8 @@
 // 2026-12-25; the twin of `agent-platform subscriptions add --for-org`): the provider (the second one only while the
 // hub has it, `multiAgentOn`), a name and a note, then the login on a device of the organization's key, which stores
 // the record itself. The organization's first key is made here when it has none (`ensureOrgKey`). The organization's
-// first subscription of the second provider without a name and a note is the plain login of its primary record, which
-// every device takes; every other one gets its ID here.
+// first subscription of the second provider without a name and a note is the plain login without an ID, which every
+// device takes; every other one gets its ID here.
 import { type FormEvent, useState } from 'react';
 import type { ProgramLoginTarget } from '../../core/credentials/login';
 import { ensureOrgKey } from '../../core/credentials/orgkeys';
@@ -15,6 +15,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
+import { PRIMARY_LOGIN } from './managed';
 import { OrgProgramLogin } from './OrgProgramLogin';
 import { failureCode, useRefusal } from './refusal';
 import { SubscriptionLogin } from './SubscriptionLogin';
@@ -25,25 +26,27 @@ const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 const labelOr = (text: string, most: number): boolean => text.trim() === '' || isLabel(text.trim(), most);
 
 /** The login of a new subscription of the second provider (module comment). */
-export function programTarget(org: string, name: string, note: string, primaryHeld: boolean): ProgramLoginTarget {
+export function programTarget(org: string, name: string, note: string, programHeld: boolean): ProgramLoginTarget {
   const words = {
     ...(name.trim() !== '' && { name: name.trim() }),
     ...(note.trim() !== '' && { note: note.trim() }),
   };
-  if (!primaryHeld && Object.keys(words).length === 0) return { org };
+  if (!programHeld && Object.keys(words).length === 0) return { org };
   return { org, subscriptionId: newSubscriptionId(), ...words };
 }
 
 export function AddOrgSubscription({
   org,
-  primaryHeld,
+  programHeld,
   onAdded,
   onClose,
 }: {
   readonly org: string;
-  /** The organization holds its primary subscription of the second provider (`OrgManaged`). */
-  readonly primaryHeld: boolean;
-  readonly onAdded: () => void;
+  /** The organization holds a subscription of the second provider (`OrgManaged`). */
+  readonly programHeld: boolean;
+  /** The login ended: the ID of the new subscription (`PRIMARY_LOGIN` for the plain one), which the list names seconds
+   *  later (`useAdded`); none when the login was taken back. */
+  readonly onAdded: (ids: readonly string[]) => void;
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
@@ -72,7 +75,7 @@ export function AddOrgSubscription({
       setStarted(
         program === 'claude'
           ? { program, id: newSubscriptionId() }
-          : { program, target: programTarget(org, name, note, primaryHeld) },
+          : { program, target: programTarget(org, name, note, programHeld) },
       );
     } catch (error) {
       setFailure(failureCode(error));
@@ -85,11 +88,18 @@ export function AddOrgSubscription({
       <SubscriptionLogin
         org={org}
         input={{ subscriptionId: started.id, mode: 'manual', name, note }}
-        onDone={onAdded}
+        onDone={() => onAdded([started.id])}
         onClose={onClose}
       />
     );
-  if (started !== null) return <OrgProgramLogin target={started.target} onDone={onAdded} onClose={onClose} />;
+  if (started !== null)
+    return (
+      <OrgProgramLogin
+        target={started.target}
+        onDone={(kept) => onAdded(kept ? [started.target.subscriptionId ?? PRIMARY_LOGIN] : [])}
+        onClose={onClose}
+      />
+    );
   return (
     <form
       className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4"

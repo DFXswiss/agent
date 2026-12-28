@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { parseJson } from '../../../src/core/encoding/json';
 import { openCredential } from '../../../src/core/crypto/credential';
+import type { Sealed } from '../../../src/core/crypto/signed';
+import { openOwnerAddress } from '../../../src/core/crypto/subaddress';
 import { Secret } from '../../../src/core/crypto/secret';
 import {
   currentKey,
@@ -13,6 +15,7 @@ import {
   isCredentialKind,
   listCredentials,
   loadCredentials,
+  loginLoses,
   openRecord,
   ownKeys,
   putCredential,
@@ -32,6 +35,7 @@ import {
 import { actor as vectorActor } from '../crypto/helpers';
 import { VECTOR_FILES } from '../crypto/vector-suite';
 import { actor, TS } from '../log/world';
+import { FULL_PROGRAM, FULL_SUBSCRIPTION, programWorld } from './full-records';
 import { API_KEY, credWorld, GITHUB, LOGIN_TOKEN, MAILBOX, seed, selfWrap, storedRecord, SUBSCRIPTION } from './world';
 
 const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
@@ -381,6 +385,29 @@ describe('putCredential', () => {
     expect(second.version).toBe(2);
   });
 
+  it('stores no subscription without the address of its account and sends it sealed with the record', async () => {
+    // ADR-1892 section 6e, both agent programs alike
+    const t = await credWorld();
+    const cases = [
+      ['claude_subscription', { ...SUBSCRIPTION, email: null }, SUBSCRIPTION],
+      ['openai_subscription', { token: 'program-token' }, { token: 'program-token', email: 'program@example.com' }],
+    ] as const;
+    for (const [kind, without, body] of cases) {
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => {
+        throw new HubError('not_found', 404);
+      });
+      t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+      const put = `PUT /v1/me/credentials/${kind}`;
+      expect(await codeOf(() => putCredential(t.context, kind, without))).toBe('address_required');
+      expect(t.client.of(put)).toHaveLength(0);
+      expect(await putCredential(t.context, kind, body)).toBe(1);
+      const sent = t.client.of(put)[0]!.body as { record: Sealed; address: { epoch: number; sealed: string } };
+      expect(JSON.stringify(sent)).not.toContain(body.email);
+      const slot = { ownerId: t.me.id, epoch: sent.address.epoch, recordId: String(sent.record.header.id) };
+      expect(await openOwnerAddress(t.credKey, slot, sent.address.sealed)).toBe(body.email);
+    }
+  });
+
   it('retries once after a version conflict or a stale epoch', async () => {
     const t = await credWorld();
     let conflicts = 1;
@@ -422,6 +449,109 @@ describe('putCredential', () => {
     expect(sent.record.header.id).toMatch(/^[0-9a-f-]{36}$/);
     t.hub.records.set('mailbox', { record: { header: { id: 7 } } as never, version: 3, epoch: 1, updated_at: TS });
     expect(await putCredential(t.context, 'mailbox', MAILBOX)).toBe(4);
+  });
+});
+
+describe('a subscription record with every field of its contract', () => {
+  it('opens, is sealed again without a loss and is no unverifiable one', async () => {
+    const t = await credWorld();
+    for (const [kind, body] of [
+      ['claude_subscription', FULL_SUBSCRIPTION],
+      ['openai_subscription', FULL_PROGRAM],
+    ] as const) {
+      expect(validBody(kind, body)).toBe(true);
+      const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+      const opened = await openRecord(t.context, kind, await storedRecord(t, kind, body, { author: t.device }), keys);
+      expect(opened.body).toEqual(body);
+      const again = await sealRecord({
+        id: '0190f000-0000-7000-8000-000000000001',
+        owner: t.me.id,
+        kind,
+        version: 2,
+        epoch: 1,
+        author: t.me.id,
+        ts: TS,
+        key: t.credKey,
+        body: opened.body,
+        signer: t.me.identity.sig.privateKey,
+      });
+      expect((await openRecord(t.context, kind, again, keys)).body).toEqual(body);
+    }
+    await seed(t, 'claude_subscription', FULL_SUBSCRIPTION, { author: t.device });
+    expect(await loadCredentials(t.context)).toEqual([
+      expect.objectContaining({
+        kind: 'claude_subscription',
+        status: 'verified',
+        // a device renews the login: the end of its access token is no end of it
+        summary: {
+          kind: 'claude_subscription',
+          email: 'claude@example.com',
+          origin: 'oauth_login',
+          expiresAt: null,
+        },
+      }),
+    ]);
+    expect(summarize('claude_subscription', { ...FULL_SUBSCRIPTION, relogin: 'renewal_refused' })).toMatchObject({
+      expiresAt: FULL_SUBSCRIPTION.expires_at,
+    });
+  });
+});
+
+describe('a login that names no record', () => {
+  it('loses what the stored record holds on a device that writes it anew', async () => {
+    const t = await programWorld();
+    for (const kind of ['claude_subscription', 'openai_subscription'] as const)
+      expect(await loginLoses(t.context, kind)).toBe(false);
+    const cases = [
+      ['claude_subscription', SUBSCRIPTION, false],
+      ['claude_subscription', { ...SUBSCRIPTION, name: 'Mine' }, true],
+      ['claude_subscription', { ...SUBSCRIPTION, note: 'Kept' }, true],
+      ['claude_subscription', { ...SUBSCRIPTION, use: { pool: false, orgs: [] } }, true],
+      ['claude_subscription', { ...SUBSCRIPTION, own_sessions: false }, true],
+      ['claude_subscription', { ...SUBSCRIPTION, mailbox: MAILBOX }, true],
+      ['openai_subscription', { token: 'double-program' }, false],
+      ['openai_subscription', { token: 'double-program', name: 'Mine' }, true],
+      ['openai_subscription', { token: 'double-program', note: 'Kept' }, true],
+      ['openai_subscription', { token: 'double-program', account_id: 'one', email: 'a@example.com' }, true],
+      // the address of a logged-out login names no account: no login keeps it
+      ['openai_subscription', { relogin: 'logged_out', email: 'a@example.com' }, false],
+    ] as const;
+    for (const [kind, body, loses] of cases) {
+      await seed(t, kind, body);
+      expect([body, await loginLoses(t.context, kind)]).toEqual([body, loses]);
+    }
+    // one that does not open here may hold any of them
+    await seed(t, 'claude_subscription', SUBSCRIPTION, { key: Secret.random() });
+    expect(await loginLoses(t.context, 'claude_subscription')).toBe(true);
+    const bare = { ...t.context, store: createStore() };
+    expect(await codeOf(() => loginLoses(bare, 'claude_subscription'))).toBe('unauthorized');
+  });
+});
+
+describe('a login that replaces a subscription', () => {
+  it('keeps what the owner set on a subscription when a login replaces it', async () => {
+    const t = await credWorld();
+    const mailbox = { ...MAILBOX, imap_password: 'double-mailbox-password' };
+    const use = { pool: false, orgs: ['0190f0f0-0000-7000-8000-0000000000a1'] };
+    const own = { name: 'Mine', note: 'Kept', use, own_sessions: true, mailbox };
+    const former = { token: 'double-former', email: null, kind: 'login_token', expires_at: TS };
+    // written by a device: the page opens it with the device's key
+    await seed(t, 'claude_subscription', { ...former, ...own }, { author: t.device });
+    expect(await putCredential(t.context, 'claude_subscription', SUBSCRIPTION)).toBe(2);
+    const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+    const stored = t.hub.records.get('claude_subscription')!.record;
+    expect((await openRecord(t.context, 'claude_subscription', stored, keys)).body).toEqual({
+      ...SUBSCRIPTION,
+      ...own,
+    });
+  });
+
+  it('does not write over a subscription that does not open', async () => {
+    const t = await credWorld();
+    const other = Secret.of(new Uint8Array(32).fill(1));
+    const record = await seed(t, 'claude_subscription', { ...SUBSCRIPTION, name: 'Mine' }, { key: other });
+    expect(await codeOf(() => putCredential(t.context, 'claude_subscription', SUBSCRIPTION))).toBeDefined();
+    expect(t.hub.records.get('claude_subscription')!.record).toEqual(record);
   });
 });
 

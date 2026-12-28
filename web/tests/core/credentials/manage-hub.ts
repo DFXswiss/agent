@@ -3,9 +3,11 @@
 // between the user and the organization is a change of that owner; the one list of either owner, the newest ID first
 // (every row has the same time of its last change); and the transfer jobs of `/v1/orgs/{org}/subscription-transfers`
 // (one pending item per record, `done` or `failed`). With `older` it is a hub before the one list (PR-3381): it refuses
-// `list=one`, names the organization's records of the second provider in `program_records` with the primary one first,
+// `list=one`, names the organization's records of the second provider in `program_records` with the one the forms
+// without an ID mean first,
 // and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`;
 // what that one needs (`needs`) it names in the figures alone.
+// Every write is checked for its addresses (`address-rule.ts`), and a record in `unlisted` is in no list yet.
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { formatTime } from '../../../src/core/encoding/time';
@@ -20,15 +22,17 @@ import { sealed } from '../github/identity-hub';
 import type { Actor } from '../log/world';
 import { TS } from '../log/world';
 import { account, SUMMARY, unchecked, variant } from '../subscriptions/answer';
+import { type AddressedWrite, checkAddresses } from './address-rule';
 import { orgWorld, refuseOneList } from './org-hub';
 import { body, type Row } from './sub-hub';
 
-/** The organization's primary subscription of the second program and two further ones, and the user's own login. */
+/** Three subscriptions of the organization of the second program - the forms without an ID mean the first - and the
+ *  user's own login. */
 export const P1 = '0190f000-0000-7000-8000-0000000000f1';
 export const P2 = '0190f000-0000-7000-8000-0000000000f2';
 export const P3 = '0190f000-0000-7000-8000-0000000000f3';
 export const MINE = '0190f000-0000-7000-8000-0000000000f9';
-/** An own further subscription of the first program. */
+/** An own subscription of the first program. */
 export const SEAT = '0190f000-0000-7000-8000-0000000000fa';
 export const PROGRAM_TOKEN = 'double-program-token-not-real';
 
@@ -70,6 +74,13 @@ export async function manageWorld(options: ManageOptions = {}) {
   hub.rows.clear();
   const me = t.me.id;
   const needs = new Map<string, unknown>();
+  /** The failures of the newest measurements by record ID, without a reading or beside one (none: an older hub). */
+  const failures = new Map<string, unknown>();
+  /** The records no list names yet: their first measurement has no outcome (ADR-1892 section 6d). */
+  const unlisted = new Set<string>();
+  /** The entries of the owners' lists (`addresses` of the organization, `own_addresses` of the user); a record without
+   *  one here is listed with an address the hub holds that does not open in the browser (`entries`). */
+  const stored: { org: unknown[]; own: unknown[] } = { org: [], own: [] };
   const jobs = new Map<string, Job>();
   /** What fails next: the start of a job, the write of its item. */
   const fail: { start: HubError[]; item: HubError[] } = { start: [], item: [] };
@@ -135,6 +146,7 @@ export async function manageWorld(options: ManageOptions = {}) {
     updated_at: TS,
     reading: row.reading,
     need: needs.get(id) ?? null,
+    failure: failures.get(id) ?? null,
   });
   /** A row of the one list. */
   const oneRow = (id: string, row: Row) => ({
@@ -151,37 +163,59 @@ export async function manageWorld(options: ManageOptions = {}) {
     [...hub.rows.entries()].filter(([, row]) => ownerOf(row) === owner).sort(([a], [b]) => (a < b ? 1 : -1));
   const of = (owner: string, program: boolean) =>
     [...hub.rows.entries()].filter(([, row]) => ownerOf(row) === owner && isProgram(row) === program);
+  const listed = (rows: [string, Row][]) => rows.filter(([id]) => !unlisted.has(id));
+  const entries = (owner: string, known: unknown[]) => [
+    ...known,
+    ...[...hub.rows.entries()]
+      .filter(([id, row]) => ownerOf(row) === owner && !known.some((item) => (item as { id?: unknown }).id === id))
+      .map(([id, row]) => ({
+        id,
+        kind: headerOf(row).kind,
+        version: row.version,
+        sealed: [],
+        due: [],
+        address: { epoch: 9, sealed: 'sealed-under-another-key' },
+        owner_due: false,
+      })),
+  ];
   const sealedOf = (rows: readonly [string, Row][]) => rows.map(([id, row]) => ({ id, record: row.record }));
   t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, (_body, target) => {
-    const common = { ...answer, rotation_due: false, owner_requests: { count: 0, subscriptions: [] } };
+    const common = {
+      ...answer,
+      rotation_due: false,
+      owner_requests: { count: 0, subscriptions: [] },
+      addresses: entries(t.org, stored.org),
+    };
     if (!older)
       return {
         ...common,
-        subscriptions: all(t.org).map(([id, row]) => oneRow(id, row)),
+        subscriptions: listed(all(t.org)).map(([id, row]) => oneRow(id, row)),
         kas: null,
+        // also of the ones no list names yet
         records: sealedOf(all(t.org)),
       };
     refuseOneList(target);
     return {
       ...common,
-      subscriptions: of(t.org, false).map(([id, row]) => meta(id, row)),
+      subscriptions: listed(of(t.org, false)).map(([id, row]) => meta(id, row)),
       records: sealedOf(of(t.org, false)),
-      program_records: of(t.org, true)
+      program_records: listed(of(t.org, true))
         .sort(([, one], [, other]) => Number(other.primary) - Number(one.primary))
         .map(([id, row]) => ({ ...meta(id, row), kind: PROGRAM_KIND, record: row.record })),
     };
   });
   t.client.on('GET /v1/me/subscriptions', (_body, target) => {
-    if (!older) return { subscriptions: all(me).map(([id, row]) => oneRow(id, row)) };
+    const own_addresses = entries(me, stored.own);
+    if (!older) return { subscriptions: listed(all(me)).map(([id, row]) => oneRow(id, row)), own_addresses };
     refuseOneList(target);
-    return { subscriptions: of(me, false).map(([id, row]) => meta(id, row)) };
+    return { subscriptions: listed(of(me, false)).map(([id, row]) => meta(id, row)), own_addresses };
   });
   if (older)
     t.client.on(SUMMARY, (_body, target) => {
       refuseOneList(target);
       const rows = [
-        ...of(me, false).map(([id]) => account(id)),
-        ...of(me, true).map(([id]) =>
+        ...listed(of(me, false)).map(([id]) => account(id)),
+        ...listed(of(me, true)).map(([id]) =>
           account(id, { source: 'program', provider: 'openai', program: { need: needs.get(id) ?? null } }),
         ),
       ];
@@ -199,6 +233,9 @@ export async function manageWorld(options: ManageOptions = {}) {
   t.client.on(`PUT ${byKind}`, (sent) => {
     // a field an older hub does not know: it points at the body
     if (older && 'same_login' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
+    // a new login names its account; the owner's words alone change nothing of it, and a hub from before asks for none
+    const { same_login: words } = sent as { same_login?: boolean };
+    checkAddresses(sent as AddressedWrite, !older && words !== true, []);
     return byId('PUT', primaryOwn()[0], sent as Record<string, unknown>);
   });
   t.client.on(`DELETE ${byKind}`, () => byId('DELETE', primaryOwn()[0], {}));
@@ -244,6 +281,7 @@ export async function manageWorld(options: ManageOptions = {}) {
     const failure = fail.item.shift();
     if (failure !== undefined) throw failure;
     const { record, expected_version: expected } = sent.body as { record: Sealed; expected_version: number };
+    checkAddresses(sent.body as AddressedWrite, true, job.direction === 'to_org' ? [t.org] : []);
     const row = hub.rows.get(subscription!)!;
     if (row.version !== expected) throw new HubError('version_conflict', 409);
     const header = record.header as Record<string, unknown>;
@@ -272,14 +310,14 @@ export async function manageWorld(options: ManageOptions = {}) {
   const owner = (id: string) => (ownerOf(hub.rows.get(id)!) === t.org ? 'org' : 'me');
   /** A header time `ms` from the world's now. */
   const at = (ms: number) => formatTime(t.clock.now + ms);
-  return { t, hub, key, needs, jobs, fail, before, put, opened, owner, at };
+  return { t, hub, key, needs, failures, unlisted, stored, jobs, fail, before, put, opened, owner, at };
 }
 
 export type ManageWorld = Awaited<ReturnType<typeof manageWorld>>;
 
-/** The organization's subscription of the first provider and three of the second one: the primary one without a name, a
- *  named further one that waits for a login, and one of the same account as the primary one; and the user's own of both
- *  providers. */
+/** The organization's subscription of the first provider and three of the second one: one without a name, which the
+ *  forms without an ID mean, a named one that waits for a login, and one of the same account as the first; and the user's own
+ *  of both providers. */
 export async function fill(w: ManageWorld): Promise<void> {
   await w.put(SEAT, body({ name: 'My seat', email: 'seat@example.com', note: 'the review seat' }), { own: true });
   await w.put(MINE, programBody({ email: 'mine@example.com' }), { program: true, own: true, primary: true });
@@ -291,7 +329,11 @@ export async function fill(w: ManageWorld): Promise<void> {
 }
 
 /** `GET /v1/me/devices` for a login of the organization's subscription of either program; `can` of the one device. */
-export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscription_login', 'program_login']) {
+export function manageDevices(
+  w: ManageWorld,
+  can: readonly string[] = ['subscription_login', 'program_login'],
+  features?: readonly string[],
+) {
   const { t } = w;
   t.client.on('GET /v1/me/devices', () => ({
     devices: [
@@ -303,6 +345,7 @@ export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscri
         online: true,
         last_seen_at: null,
         can,
+        ...(features !== undefined && { features }),
       },
     ],
     preferred: can.length > 0 ? t.device.id : null,

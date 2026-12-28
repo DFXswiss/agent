@@ -34,7 +34,7 @@ import { nameOrgs } from '../../src/ui/subscriptions/useUsage';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { account, answer as summaryAnswer, SUMMARY, variant } from '../core/subscriptions/answer';
-import { addresses, sealedAddress } from './addresses-world';
+import { addresses, sealedAddress, strangeAddress } from './addresses-world';
 import { mount } from './chat-world';
 import { infoTexts } from './explained';
 import { names } from './org-world';
@@ -195,23 +195,27 @@ async function world(): Promise<CredWorld> {
     reading: null,
     address: sealed[id],
   });
+  const own = (id: string) => ({
+    id,
+    owner_id: t.me.id,
+    primary: false,
+    version: 1,
+    epoch: 1,
+    created_at: iso(NOW),
+    updated_at: iso(NOW),
+    reading: null,
+  });
+  // the further own ones an answer of these tests names (`seat-1@example.com` …)
+  const seats = [1, 2, 3].map((n) => [sub(n), { ...SUBSCRIPTION, email: `seat-${n}@example.com` }] as const);
+  const bodies = [[SUB, { ...SUBSCRIPTION, name: 'Team' }] as const, ...seats];
   t.client.on('GET /v1/me/subscriptions', () => ({
-    subscriptions: [
-      {
-        id: SUB,
-        owner_id: t.me.id,
-        primary: false,
-        version: 1,
-        epoch: 1,
-        created_at: iso(NOW),
-        updated_at: iso(NOW),
-        reading: null,
-      },
-    ],
+    subscriptions: bodies.map(([id]) => own(id)),
     shared: [shared(POOL), shared(OTHER)],
   }));
-  const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team' }, { id: SUB });
-  t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  for (const [id, body] of bodies) {
+    const record = await storedRecord(t, KIND, body, { id });
+    t.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  }
   return t;
 }
 
@@ -571,19 +575,25 @@ describe('who used how much: the landing page', () => {
     expect(await screen.findByTestId('subusage.load-failed')).toHaveAttribute('data-code', 'unavailable');
   });
 
-  it('shows the loading state and an unnamed own subscription in the detail of a person', async () => {
+  it('shows the loading state and the own login of the second provider in the detail of a person', async () => {
     const t = await world();
     let release: (value: unknown) => void = () => undefined;
     onUsage(t, () => new Promise((resolve) => (release = resolve)));
     open(t);
     expect(await screen.findByTestId('subusage.loading')).toHaveTextContent('Loading usage');
     const alone = entry(t, { subscription_id: sub(8), people: [person(t.me.id, 10, 1, 40)] });
-    // an own subscription the list does not hold says so with its ID, never a placeholder name
+    // it is in the one list like every other own one and named by its address, once its record is read
+    const login = { token: 'not-real', kind: 'oauth_login', email: 'program@example.com' };
+    const record = await storedRecord(t, 'openai_subscription', login, { id: sub(8) });
+    const list = (await t.client.request('GET', '/v1/me/subscriptions')) as { subscriptions: object[] };
+    const own = { ...list.subscriptions[0]!, id: sub(8), provider: 'openai', primary: true };
+    t.client.on('GET /v1/me/subscriptions', () => ({ ...list, subscriptions: [own, ...list.subscriptions] }));
+    t.client.on(`GET /v1/subscriptions/${sub(8)}`, () => ({ owner_id: t.me.id, primary: true, record }));
     const me = overall(t.me.id, 40, 1, 10, [[sub(8), 10, 1, 40]]);
     await act(async () => release(answer('five_hour', [alone], [me])));
     fireEvent.click(within(persons()[0]!).getByTestId('subusage.people.detail.toggle'));
-    expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(
-      `Subscription ${sub(8)} is no longer in your list`,
+    await waitFor(() =>
+      expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(/^program@example\.com$/),
     );
     expect(screen.queryByTestId('subusage.overview.remainder')).toBeNull();
   });
@@ -730,6 +740,26 @@ describe('who used how much: the full list', () => {
     expect(allKeys()).toEqual([OTHER]);
     expect(address(router)).toBe('/subscriptions/usage/all?use=used&owner=foreign');
     expect(screen.getByTestId('subusage.all.count')).toHaveTextContent(/^1 of 4 entries$/);
+  });
+
+  it('neither shows nor counts a subscription without an address (ADR-1892 section 6e)', async () => {
+    const t = await world();
+    const unused = { people: [], total: null, measured: null };
+    onUsage(t, () => ({
+      period: 'five_hour',
+      subscriptions: [
+        entry(t),
+        // an own one no list holds, and another owner's the hub names none for
+        entry(t, { subscription_id: sub(8), ...unused }),
+        entry(t, { subscription_id: sub(9), owner_id: OWNER, own: false, address: null, ...unused }),
+      ],
+    }));
+    open(t, '/subscriptions/usage/all');
+    await waitFor(() => expect(screen.getByTestId('subusage.all.rows')).toHaveAttribute('data-total', '1'));
+    expect(allKeys()).toEqual([SUB]);
+    expect(screen.getByTestId('subusage.all.count')).toHaveTextContent(/^1 entry$/);
+    expect(screen.getByRole('main')).not.toHaveTextContent(sub(8));
+    expect(screen.getByRole('main')).not.toHaveTextContent(sub(9));
   });
 
   it('opens filtered by a link, switches the period and keeps it on the way back', async () => {
@@ -1006,10 +1036,36 @@ describe('who used how much: one subscription', () => {
     // the colour of the bar is the one "My subscriptions" gives the share that is left (a quarter: amber)
     const amber = await screen.findByTestId('subusage.subscription');
     expect(within(amber).getByTestId('subusage.measured.used')).toHaveAttribute('data-tone', 'warn');
-    // the list does not hold this own subscription: it says so with its ID, never a placeholder
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      `Subscription ${sub(3)} is no longer in your list`,
-    );
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^seat-3@example\.com$/));
+  });
+
+  it("titles another owner's subscription by the address its entry carries, never by a label (ADR-1892 section 6e)", async () => {
+    const t = await world();
+    const gone = sub(4);
+    const sealed = await addresses(t.store, t.org, { [gone]: 'left-list@example.com', [POOL]: 'new-pool@example.com' });
+    const shared = (id: string, overrides: Record<string, unknown> = {}) =>
+      entry(t, {
+        subscription_id: id,
+        owner_id: OWNER,
+        own: false,
+        workspace: true,
+        address: sealed[id],
+        ...overrides,
+      });
+    // the entry's address opens for nobody: the ID alone
+    const strange = shared(sub(5), { address: await strangeAddress(t.store, t.org) });
+    onUsage(t, () => ({ period: 'week', subscriptions: [shared(gone), shared(POOL), strange] }));
+    const heading = () => screen.getByRole('heading', { level: 1 });
+    // one the reader's list does not hold
+    open(t, `/subscriptions/usage/${gone}?period=week`);
+    await waitFor(() => expect(heading()).toHaveTextContent(/^left-list@example\.com$/));
+    cleanup();
+    // the answer is newer than the list: its address counts
+    open(t, `/subscriptions/usage/${POOL}?period=week`);
+    await waitFor(() => expect(heading()).toHaveTextContent(/^new-pool@example\.com$/));
+    cleanup();
+    open(t, `/subscriptions/usage/${sub(5)}?period=week`);
+    await waitFor(() => expect(heading()).toHaveTextContent(new RegExp(`^${sub(5)}$`)));
   });
 
   it('shows a subscription of the workspace with its total and every person by the name of its organization', async () => {
@@ -1105,7 +1161,7 @@ describe('who used how much: one subscription', () => {
         [
           row('1', { pool: false, orgs: ['org-c', 'org-a'] }),
           row('2', { pool: true, orgs: [] }),
-          row('3', 'own', 'record'),
+          row('3', { pool: false, orgs: [] }, 'record'),
           row('4', null),
           row('5', { pool: false, orgs: ['org-d'] }, 'record'),
         ],

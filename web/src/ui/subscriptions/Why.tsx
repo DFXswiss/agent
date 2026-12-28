@@ -65,15 +65,22 @@ function Measured({
   readonly account: Account;
   readonly now: number;
 }) {
-  const { t, age } = useTexts();
+  const { t, age, failureLine } = useTexts();
   if (account.measuredAt === null) return null;
   return (
-    <p className="text-gray-700" data-testid="subscriptions.why.measured">
-      {t('subscriptions.why.measured', {
-        age: age(account.measuredAt, now),
-        source: t(row.source === 'operator' ? 'subscriptions.by.file' : 'subscriptions.by.device'),
-      })}
-    </p>
+    <>
+      <p className="text-gray-700" data-testid="subscriptions.why.measured">
+        {t('subscriptions.why.measured', {
+          age: age(account.measuredAt, now),
+          source: t(row.source === 'operator' ? 'subscriptions.by.file' : 'subscriptions.by.device'),
+        })}
+      </p>
+      {account.failure !== null && (
+        <p className="text-gray-700" data-testid="subscriptions.why.failure">
+          {failureLine(account.failure, now)}
+        </p>
+      )}
+    </>
   );
 }
 
