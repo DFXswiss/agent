@@ -14,8 +14,8 @@ person's:
 - none of its cases is `unexplained`, but a write that failed and what GitHub took of it;
 - without one of its intents nothing agrees in that intent's place, and without a fact nothing agrees for it;
 - every intent is one case, and the days it is cut into have together the cases of the whole, each once;
-- none is `unexplained` either where the planner's statuses are interrupted (`_interrupted`): once in a while a pass has
-  no assessment, or names what allows the same steps otherwise;
+- none is `unexplained` either where the mirror says no run, or where the planner's statuses are interrupted
+  (`_interrupted`): once in a while a pass has no assessment, or names what allows the same steps otherwise;
 - a day judged with the statuses the job reads for it has the cases it has with all of them, also where the runs of a
   head end long after it was left (`_late`).
 
@@ -673,7 +673,7 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
     apart = Counter(split) - Counter(cases) + (Counter(c for c in cases if c.kind != "status") - Counter(split))
     assert not apart, _told(history, list(apart))
     _in_days(_late(history))
-    for other in (_interrupted(history, random.Random(seed)),):
+    for other in (_interrupted(history, random.Random(seed)), replace(history, runs=None)):
         wrong = [case for case in _cases(other) if case.result == "unexplained" and not _expected(world, case)]
         assert not wrong, _told(other, wrong)
     for kind, head, rest in _without_a_fact(history):

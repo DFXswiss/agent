@@ -315,7 +315,8 @@ LIFTS: Mapping[str, tuple[str, ...]] = {
 run (a person's hold ends with a Review 1 record, `review_columns.released`), the end of a light run, GitHub's word on
 a conflict, or the end of what the pull request waited for (`History.lifted`). Nothing kept says when `HEAVY_ROWS`,
 `not_admin` or `summary_missing` ended; the first ends by itself once the rows are there, so a Ready or a merge after
-it is never judged (`_changed`). Every other status may end with each of them."""
+it is never judged, nor one after a status of the light checks where no light run is kept (`_changed`). Every other
+status may end with each of them."""
 ACTOR_WITHIN = timedelta(minutes=10)
 """How far GitHub's event and the change the reader kept may lie apart to be the same act (`facts.SHOWN_WITHIN`)."""
 
@@ -585,13 +586,14 @@ def _turned(history: History, intent: Intent, at: datetime) -> str | None:
 
 def _changed(history: History, kind: str, head: str, at: datetime) -> datetime:
     """When something last happened to `head` before `at` that can have ended the planner's status of it then (`LIFTS`)
-    and so begun the state of the step `kind`: at any time for the rows of the heavy runs, whose end nobody keeps;
-    `EVER` when nothing did. The planner may not have seen it for a pass, nor the hub the end of a run, whose time is
-    GitHub's, for as long as the clocks lie apart."""
+    and so begun the state of the step `kind`: at any time for the rows of the heavy runs, whose end nobody keeps, and
+    for a status of the light checks where no light run is kept; `EVER` when nothing did. The planner may not have seen
+    it for a pass, nor the hub the end of a run, whose time is GitHub's, for as long as the clocks lie apart."""
     views = _views(history, head)
     # the last one that says something, also where the head has had no assessment since
     said = next((text for since, _, text in reversed(views) if since < at and text not in UNDECIDED), "")
-    if kind != "draft_hold" and said == HEAVY_ROWS:
+    ran = RAN in LIFTS.get(said, ()) and (history.platform_runs or _unread(history) is not None)
+    if kind != "draft_hold" and (ran or said == HEAVY_ROWS):
         return at - timedelta(microseconds=1)
     times = [c.at for c in history.changes if c.kind in ("head", "reopened", "draft")]
     ends = [(c.at, JUDGED) for c in history.changes if c.kind == "mergeable"]

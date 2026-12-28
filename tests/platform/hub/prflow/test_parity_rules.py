@@ -1161,6 +1161,23 @@ def test_the_planner_had_a_pass_across_every_status_that_says_the_same(name: str
         assert _judged(name, _history(name, seen, fact, saw=refused)) == [("not_judged", "between_passes")]
 
 
+@pytest.mark.parametrize("unkept", [{"platform_runs": True}, {"runs": None}, {"light": ()}])
+@pytest.mark.parametrize("status", [status for status, ends in parity.LIFTS.items() if ends == (parity.RAN,)])
+@pytest.mark.parametrize("name", ["ready", "merge_request"])
+def test_the_end_of_a_light_status_is_not_kept_where_no_light_run_is(
+    name: str, status: str, unkept: dict[str, Any]
+) -> None:
+    """The checks may have turned green right before the step, which nothing kept says; a missing review says it."""
+    fact = KINDS[name].fact(5, A)
+    assert _judged(name, _history(name, fact, saw=status, **unkept)) == [("not_judged", "between_passes")]
+    turned = _history(name, _intent(name), _seen((1, status)), KINDS[name].fact(90, A), **unkept)
+    assert _judged(name, turned) == [("not_judged", "between_passes")]
+    assert _judged(name, _history(name, fact, saw=status)) == [("unexplained", "no_intent")]
+    assert _judged(name, _history(name, fact, saw="review1_missing", **unkept)) == [("unexplained", "no_intent")]
+    hold = _history("draft_hold", KINDS["draft_hold"].fact(5, A), saw=status, **unkept)
+    assert _judged("draft_hold", hold) == [("unexplained", "no_intent")]
+
+
 Away = tuple[timedelta, timedelta]
 """When the pull request left the head and when it was back, after the first intent."""
 AWAY: dict[str, Away] = {
