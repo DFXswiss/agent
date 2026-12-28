@@ -519,7 +519,7 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
         return Next(WAITING, reason or machine.WORK_RUNNING, live.by, live.id, live.since, _bound(kept))
     if kept.job is not None:
         began, until = kept.began, _bound(kept, worked=False)
-        if kept.reviews and began is not None:
+        if kept.until is None and kept.reviews and began is not None:
             until = machine.review_again_at(began, around.quiet)
         return Next(IDLE, kept.job, since=began, until=until)
     step = reason or (NOT_SEEN if kept.step in machine.STEPS else kept.step)

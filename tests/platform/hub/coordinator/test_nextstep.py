@@ -837,9 +837,9 @@ def test_a_conflict_auto_fix_repairs_ends_when_the_machine_acts_again() -> None:
     assert (early.wait_reason, early.wait_until) == (machine.AUTO_FIX, cases.NOW + machine.CHECKS_WAIT)
 
 
-def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str, datetime]]:
+def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, datetime]]:
     """Waits whose end the reason and the step do not tell: the facts, the state before, when a pass sees them, the
-    reason it names, and the end."""
+    reason it names (none for this wait without the hub's lead), and the end."""
     at, minute, second = cases.NOW, timedelta(minutes=1), timedelta(seconds=1)
     led = cases.facts(leads=True)
     conflict = replace(led, mergeable="conflict", fix_open=True)
@@ -922,6 +922,27 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str, datetime]]:
             10 * minute,
             "review2_unread",
             at + 10 * minute + machine.FIX_WAIT,
+        ),
+        "unread review beside another that runs": (
+            replace(unread, ci="success", helpers_read=True, helper_busy_since=at, reviewing_since=at),
+            State(),
+            0 * minute,
+            "review2_unread",
+            at + machine.REVIEW_WAIT,
+        ),
+        "earlier review without the hub's lead": (
+            replace(reviewed, leads=False),
+            cases.delivered(cases.step(cases.facts(records=True), State())),
+            10 * minute,
+            None,
+            at + 9 * minute + machine.CARRY_WAIT,
+        ),
+        "earlier review while the author writes": (
+            replace(led, scopable=True, writing=True),
+            State(),
+            0 * minute,
+            "carry_pending",
+            at + machine.AUTHOR_WAIT,
         ),
     }
 

@@ -1953,7 +1953,7 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
         unread = run == 2 and facts.review2_unread and not _unread_long(state, now)
         awaited = _awaits_carry(facts, state, run, now) or _awaits_reviewed(facts, state, reviews, now)
         if review is None and (unread or awaited):
-            return _awaiting(facts, state, run, now, reviews, unread=unread) if facts.leads else state
+            return _awaiting(facts, state, run, now, reviews, unread=unread)
         if run == 2 and (review is None or review.result == INVALID) and _light_open(facts, state, reviews):
             return _checking(facts, state, now, make_id)
         if review is None or review.result == INVALID:
@@ -1969,9 +1969,10 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
 def _awaiting(
     facts: Facts, state: State, run: int, now: datetime, reviews: dict[int, Review | None], *, unread: bool
 ) -> State:
-    """While the hub leads, the wait of review run `run` for something the hub itself is to know (`_reviewed`), with its
-    end: the judgement of an earlier review (`_awaits_carry`, `_awaits_reviewed`), or the model of an unread Review 2
-    (`_unread_long`), after which the machine still waits for that run's own job (`_review`)."""
+    """The wait of review run `run` for something the hub itself is to know (`_reviewed`), with its end: the judgement
+    of an earlier review (`_awaits_carry`, `_awaits_reviewed`), or the model of an unread Review 2 (`_unread_long`), after
+    which the machine still waits for that run's own job (`_review`) or for what holds its first one (`_held_until`).
+    Only a hub that leads names the reason, and only there an unread Review 2 has an end."""
     since, first = cast(datetime, state.since), reviews[1]
     ends = [since + CARRY_WAIT] if _awaits_carry(facts, state, run, now) else []
     if _awaits_reviewed(facts, state, reviews, now):
@@ -1979,10 +1980,23 @@ def _awaiting(
     reason = CARRY_PENDING if ends else REVIEW2_UNREAD
     if unread:
         ends.append((state.unread_since or now) + FIX_WAIT)
-        began = _began(state) if state.step == REVIEW_2 else state.running_since if state.running == run else None
-        if began is not None:
-            ends.append(_run_until(facts, began))
-    return _waiting(state, (reason, None, ()), max(ends))
+    began = _began(state) if run == 2 and state.step == REVIEW_2 else None
+    if state.running == run:
+        began = state.running_since
+    if began is not None:
+        ends.append(_run_until(facts, began))
+    elif not (run == 2 and _light_open(facts, state, reviews)):  # else the wait for the light checks comes next
+        ends.extend(_held_until(facts, state, run, now))
+    if facts.leads:
+        return _waiting(state, (reason, None, ()), max(ends))
+    return _waiting(state, (state.wait_reason, state.wait_code, state.wait_read), None if unread else max(ends))
+
+
+def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[datetime]:
+    """Until when `_first_review` holds the first job of run `run` for a review that runs already or for the author."""
+    since = cast(datetime, state.since)
+    ends = [since + REVIEW_WAIT] if _review_running(facts, state, now) else []
+    return [*ends, since + AUTHOR_WAIT] if run == 1 and _authored(facts, state, now) else ends
 
 
 def _unread_long(state: State, now: datetime) -> bool:
