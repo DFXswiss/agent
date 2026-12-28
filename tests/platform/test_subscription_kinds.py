@@ -993,6 +993,23 @@ def test_a_type_parameter_before_a_parenthesis_begins_no_element(tmp_path: Path,
     ]
 
 
+@pytest.mark.parametrize(
+    ("head", "expression"),
+    [
+        ("a as Array<b> of /x/.exec(c)", "/x/"),
+        ("a satisfies Map<b, Array<c>> of /x/g[d](e)", "/x/g"),
+        ("a[b = 1] as Rule<{ c: d; e: f }, (g: h) => i> of /x/.exec(j)", "/x/"),
+        ("let i = a < b || c > of / 2 / 3; ;", None),
+        ("; a < b || c > of / 2 / 3;", None),
+        ("a > of / 2 / 3; ;", None),
+    ],
+)
+def test_a_type_ends_the_value_a_loop_binds_and_a_comparison_does_not(head: str, expression: str | None) -> None:
+    reader = TOOL.Reader(f"for ({head}) f(a);", False)
+    assert reader.problem == ""
+    assert [token.text for token in reader.tokens if token.form == "regex"] == ([expression] if expression else [])
+
+
 def test_what_a_doubtful_regular_expression_holds_is_read_as_code() -> None:
     names = "const OWN = 'claude_subscription';\n"
     for start in ("const y = {}", "const y = a as Array<b>", "yield"):

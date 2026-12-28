@@ -1198,7 +1198,20 @@ class Reader:
         level = self.levels[-1]
         if (level.opener, level.name) != ("(", "for") or self.declares(tokens):
             return False
+        if tokens[-1].text == ">":
+            return self.typed([token for token in tokens if token.start > level.start])
         return tokens[-1].text == "}" or self.declares(tokens[:-1]) or self.divides(tokens)
+
+    def typed(self, head: Iterable[Token]) -> bool:
+        """Whether the `>` that ends `head`, the begin of the head of a loop, closes a type (`a as Array<b> of xs`) and
+        compares nothing: it has its `<`, and no `=` or `;` stands before the word of the loop."""
+        depth, signs = 0, set()
+        for token in head:
+            depth -= token.text in {")", "]", "}"}
+            if depth == 0:
+                signs.add(token.text)
+            depth += token.text in {"(", "[", "{"}
+        return "<" in signs and not signs & {"=", ";"}
 
     def declares(self, tokens: Sequence[Token]) -> bool:
         """Whether `tokens` end with the word that declares the name behind it. Such a word is a name itself behind
