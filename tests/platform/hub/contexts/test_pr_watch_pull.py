@@ -662,6 +662,8 @@ def reader_plan(owner: psycopg.Connection[Any], now: datetime) -> str:
     text = "\n".join(str(row[0]) for row in rows)
     assert "Index Scan using pr_link_watch_reader on pr_link_watch" in text, text
     assert "Index Scan using pr_link_pkey on pr_link " in text, text
+    # by the whole key: a part of it would read every link of the workgroup or of its epoch
+    assert "Index Cond: ((wg_id = w_1.wg_id) AND (epoch = w_1.epoch) AND (tag = w_1.tag))" in text, text
     assert re.search(r"Seq Scan on pr_link(_watch)?\b", text) is None, text
     return text.splitlines()[0]
 
