@@ -16,15 +16,17 @@ from agent_runner.model import access
 from agent_runner.prompts.resume import Resumer, desired_of
 from agent_runner.reconcile import wire as reconcile_wire
 from agent_runner.sessions import desired as desired_module
+from agent_runner.sessions import failure
 from agent_runner.sessions.desired import Program, program_fields
 from agent_runner.sessions.start import Starter, refusal_reason
 
 from ..prompts.kit import run as run_prompts
 from ..prompts.kit import setup
 from ..reconcile.rig import Rig, standard_world
-from .kit import desired, kit, wire
+from .kit import desired, kit, session_id, wire
 
 CODEX = "codex-app-server"
+CHANGE = "SECOND-PROGRAM-TERMINAL"
 DECIDED = Program(
     model_id="gpt-5.2-codex", models_allowed=(("gpt-5.2-codex", 400_000),), permitted_kinds=(), disabled_tools=()
 )
@@ -65,6 +67,86 @@ def test_the_list_reads_the_program_and_refuses_an_unknown_one() -> None:
     for bad in ("other", "", 7):
         with pytest.raises(reconcile_wire.ResponseInvalid):
             desired_module.parse({**plain, "agent_program": bad})
+
+
+def test_the_list_reads_the_guest_change_and_refuses_a_malformed_one() -> None:
+    entry = wire(program_desired(guest_change=CHANGE))
+    assert desired_module.parse(entry).guest_change == CHANGE
+    plain = wire(program_desired())
+    assert "guest_change" not in plain
+    assert desired_module.parse(plain).guest_change is None
+    for bad in ("", 7):
+        with pytest.raises(reconcile_wire.ResponseInvalid):
+            desired_module.parse({**plain, "guest_change": bad})
+
+
+async def _golden(env: Any, *changes: str) -> None:
+    async with env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.golden SET guest_changes = %s", (list(changes),))
+
+
+@pytest.mark.parametrize("program", ["first", "second"])
+def test_a_session_starts_only_in_a_vm_whose_guest_holds_the_change_the_hub_named(
+    rig: Rig, own_access: None, program: str
+) -> None:
+    """The hub names the guest change of a window of the second program (`guest_change`): the workgroup's VMs without it
+    are left out, and a VM made from a golden without it fails the start visibly, before its guest is asked for the
+    session. An entry that names none - every session of the first program - takes any VM."""
+    entry = desired if program == "first" else program_desired
+    named = {} if program == "first" else {"guest_change": CHANGE}
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        starter = Starter(found.session_env)
+        assert (await starter.start(entry(1))).started  # an ordinary session: no change is asked for
+        first = (await found.stored(session_id(1))).vm_id
+        assert "avoid" not in found.vms.calls[-1]
+        report = await starter.start(entry(2, **named))
+        if program == "first":
+            assert (report.started, (await found.stored(session_id(2))).vm_id) == (True, first)
+            return
+        assert found.vms.calls[-1]["avoid"] == [first]
+        assert (report.started, report.reason) == (False, "combination_unavailable")
+        assert found.guest.names().count("create_session") == 1  # the first session's alone
+        assert (await found.transitions(session_id(2)))[-1] == ("failed", "combination_unavailable")
+        statuses = [item for header, item in await found.pushed_events() if header["kind"] == "session.status"]
+        [failed] = [item for item in statuses if item["state"] == "failed"]
+        assert failed["details"] == failure.change_details(CHANGE)
+        await _golden(env, CHANGE)
+        assert (await starter.start(entry(3, **named))).started
+        assert "avoid" not in found.vms.calls[-1]
+
+    run(rig, body)
+
+
+def test_a_window_is_set_up_again_only_in_a_vm_that_holds_its_change(rig: Rig, own_access: None) -> None:
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        await _golden(env, CHANGE)
+        starter = Starter(found.session_env)
+        window = program_desired(1, guest_change=CHANGE)
+        assert (await starter.start(window)).started
+        old = (await found.stored(session_id(1))).vm_id
+        assert await starter.restart(await found.stored(session_id(1)), window)
+        moved = (await found.stored(session_id(1))).vm_id
+        assert moved != old
+        # the device's golden lost the change (a rollback): neither the other VM nor a new one can run it
+        await _golden(env)
+        assert not await starter.restart(await found.stored(session_id(1)), window)
+        assert found.vms.calls[-1]["avoid"] == [moved, old]
+        assert f"start_restart_failed session_id={session_id(1)} code=combination_unavailable" in "\n".join(found.lines)
+
+    run(rig, body)
+
+
+def test_the_details_of_a_missing_guest_change_stay_within_the_bound() -> None:
+    assert failure.change_details(CHANGE) == {
+        "step": "vm",
+        "guest_change": CHANGE,
+        "cause": f"The device's VMs cannot run this session yet: their guest lacks the change {CHANGE}.",
+    }
+    for value in failure.change_details("C" * 300).values():
+        assert len(str(value)) <= failure.TEXT_MAX
 
 
 def test_the_guest_request_names_every_program_but_the_first() -> None:

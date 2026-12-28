@@ -118,10 +118,10 @@ describe('the one name of every subscription', () => {
     // Limit 2: only the operator who owns the pool's subscription can seal its address, once a member of the
     // organization (Review 2 of #2312, finding 4)
     expect(titleOf(POOLED)).toBe(
-      `Address not stored (pool subscription ${POOLED}) – only the platform operator who owns this subscription ` +
-        `can store it, and that operator is no member of this organization; an admin of this organization asks ` +
-        `the platform's support, naming the subscription's ID, to add that operator as a member, whose next visit ` +
-        `to “All subscriptions” stores it.`,
+      `Address not stored (subscription ${POOLED}) – it belongs to nobody in this organization, and only its owner ` +
+        `can store it; for a subscription of the DFX pool, an admin of this organization asks the platform's ` +
+        `support, naming the subscription's ID, to add the platform operator who owns it as a member, whose next ` +
+        `visit to “All subscriptions” stores it.`,
     );
     // Limit 1: a login with a new account cleared it; the next visit of an admin stores the new one
     expect(titleOf(CLEARED)).toBe(

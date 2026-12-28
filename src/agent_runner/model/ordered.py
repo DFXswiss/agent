@@ -185,9 +185,10 @@ async def _program_org(env: Any, desired: Desired, order: Order, choice: selecti
     the organization's credential key this device holds (`program_records.opened`); else `unreadable` - never another
     record and never the owner's own. Without an organization or a record ID the order is `order_invalid`. For a session
     of an admin's private organization while the hub's switch `admin_private_accesses`
-    is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well
-    (`hosted.private_served`, ADR-1907; inventory AP-01), opened the same way with that organization's credential key
-    and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
+    is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well,
+    and for the hosted orchestrator that of an organization its owner is an active user member of
+    (`hosted.of_desired`, ADR-1907, ADR-320; inventory AP-01), opened the same way with that organization's credential
+    key and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
     org = getattr(desired, "org_id", None)
     record = order.subscription_id
     if not org or record is None:
@@ -230,12 +231,13 @@ async def _org_opened(context: Any, org: str, kind: str, record: str) -> tuple[s
 async def _served_opened(
     env: Any, desired: Desired, org: str, kind: str, record: str
 ) -> tuple[str, tuple[str, str | None, int] | None]:
-    """The ordered record of an organization a session of an admin's private organization is served for
-    (`_program_org`, ADR-1907): the first of `hosted.private_served` (this device's verified logs, the hub's switch in
-    the desired state), in the order of their IDs, whose record is exactly the ordered one; `(org, None)` without
-    any."""
-    served = hosted.private_served(env.context, org, getattr(desired, "owner_id", None), getattr(env, "desired", None))
-    for other in sorted(served):
+    """The ordered record of another organization the session is served for (`_program_org`): the first of
+    `hosted.of_desired` - the one check of the first program's entries (`entry`): for a session of an admin's private
+    organization (ADR-1907) and for the hosted orchestrator (ADR-320), by this device's verified logs and the hub's
+    switch in the desired state -, in the order of their IDs, whose record is exactly the ordered one; `(org, None)`
+    without any."""
+    served = await hosted.of_desired(env, desired)
+    for other in sorted(served - {org}):
         try:
             return other, await _org_opened(env.context, other, kind, record)
         except Refused:

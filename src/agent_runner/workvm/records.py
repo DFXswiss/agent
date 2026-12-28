@@ -16,8 +16,9 @@ of this device: `live` and every figure of the device's slots, memory and disk l
 VMs, `every` both kinds; the lookups of one VM or of a scope (`get`, `for_scope`, `for_session`) find both.
 `runner.workvm_placement_end` keeps the end of a placement that has no such row until the hub took it.
 On the device that runs it, the row names the placement in `placement` (migration
-`20261227194730_workvm_kept_placement`), so the disk of a stopped one is found again after a restart. The row of its
-session's device keeps in `remote_resumed_at` the newest resume the hub named (the same migration).
+`20261227194730_workvm_kept_placement`), so the disk of a stopped one is found again after a restart, and in
+`kept_until` until when the hub has the disk kept (migration `20261228081500_workvm_kept_until`, `keep_until`). The row
+of its session's device keeps in `remote_resumed_at` the newest resume the hub named.
 
 All queries take the daemon's `psycopg_pool.AsyncConnectionPool` (`db`). Column names in `update` are keyword names
 of the code, never input.
@@ -47,7 +48,8 @@ COLUMNS = (
     " requested_by::text AS requested_by, implicit, org_id::text AS org_id,"
     " wg_id::text AS wg_id, owner_id::text AS owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at,"
     " last_used_at, stopped_at, triggered_by::text AS triggered_by, remote_placement::text AS remote_placement,"
-    " remote_target::text AS remote_target, remote_ticket, placement::text AS placement, remote_resumed_at"
+    " remote_target::text AS remote_target, remote_ticket, placement::text AS placement, remote_resumed_at,"
+    " kept_until"
 )
 INSERT = (
     "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, implicit, org_id, wg_id,"
@@ -103,9 +105,12 @@ class WorkVm:
     remote_resumed_at: str | None = None
     """The newest resume the hub named for a placed VM, None before the first one: what its stops and resumes name
     (`placed_source`)."""
+    kept_until: datetime | None = None
+    """Until when the hub has this device keep the disk of its `placement`, in the hub's own words (`keep_until`); None:
+    the hub named no time that holds now."""
 
 
-async def _rows(db: Any, query: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+async def _rows(db: Any, query: str, params: tuple[Any, ...] | Mapping[str, Any] = ()) -> list[dict[str, Any]]:
     async with db.connection() as conn:
         cursor = conn.cursor(row_factory=dict_row)
         await cursor.execute(query, params)
@@ -274,14 +279,28 @@ async def update(db: Any, workvm_id: str, *, expect: Sequence[str] | None = None
 
 
 async def claim_stopped(db: Any, vm: WorkVm, reason: str) -> bool:
-    """Mark a VM `deleting` only while it is still stopped since the stop `vm` names; False: it is not any more."""
+    """Mark a VM `deleting` only while it is still stopped since the stop `vm` names and the hub named no other time for
+    its disk (`keep_until`); False: it is not any more."""
     rows = await _rows(
         db,
         "UPDATE runner.workvm SET state = 'deleting', delete_reason = %s"
-        " WHERE id = %s AND state = 'stopped' AND stopped_at IS NOT DISTINCT FROM %s RETURNING id",
-        (reason, vm.id, vm.stopped_at),
+        " WHERE id = %s AND state = 'stopped' AND stopped_at IS NOT DISTINCT FROM %s"
+        " AND kept_until IS NOT DISTINCT FROM %s RETURNING id",
+        (reason, vm.id, vm.stopped_at, vm.kept_until),
     )
     return bool(rows)
+
+
+async def keep_until(db: Any, placement: str, until: datetime | None) -> None:
+    """The hub has the disk of the placement kept until `until`: only a later time than the stored one changes the row,
+    so a list or an answer that comes late takes nothing back. None: the placement runs, and no time counts."""
+    rule = "kept_until IS NOT NULL" if until is None else "(kept_until IS NULL OR kept_until < %(until)s)"
+    await _rows(
+        db,
+        "UPDATE runner.workvm SET kept_until = %(until)s"
+        f" WHERE placement = %(placement)s AND state <> 'deleted' AND {rule} RETURNING id",
+        {"until": until, "placement": placement},
+    )
 
 
 async def used_slots(db: Any) -> set[int]:

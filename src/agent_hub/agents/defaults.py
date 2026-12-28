@@ -143,8 +143,8 @@ def within(
 ) -> tuple[Combination, str | None]:
     """The combination and model of a new task that runs only `programs` (None: every program, `for_creator`): an
     admin-set default of one of them as it is, else the creator's current access with the first program's default
-    model (module docstring) - a captured task and an analysis run the first and the second program
-    (`combinations.FULL_PROGRAMS`), a window of the agent tool only the first (`pinning.WINDOW_PROGRAMS`)."""
+    model (module docstring) - a captured task, an analysis, a window of the agent tool and a task handled by an
+    orchestrator session run the first and the second program (`combinations.FULL_PROGRAMS`)."""
     combination, model = of(connection, wg)
     if combination is not None and (programs is None or combination.program in programs):
         return combination, model

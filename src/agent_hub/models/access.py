@@ -86,7 +86,8 @@ free access:
   its next decision and keeps its order only while nothing is allowed and free (`_holds`). The decision log
   names it as the excluded candidate `own` (`Reader.logged`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
-  `pooled`): never an own access and never DFX access;
+  `pooled`; pinned to the second program's family `_program_order` with `hosted`): never an own access and never DFX
+  access;
 - a session of an admin's private organization (ADR-1907, while the switch `admin_private_accesses` is on) finds
   among the organization's subscriptions also those of every organization its owner is an active admin of in which
   its device acts with an assigned workgroup while its runner (and, for a device of the central relay, every executor
@@ -440,7 +441,7 @@ class Step:
     provider refused its current version, `limits.BLOCKED`) or `token` (its current version needs a login,
     `NEEDS_LOGIN`), also of an organization's subscription of a further program's family. `runner_refused` for an
     `unusable` one of such a family that the runner of the session's device refused (`_judged`) and that is not
-    blocked or used up besides (`_unbarred`); None for every other state."""
+    blocked or used up besides and needs no login (`_unbarred`); None for every other state."""
     rank: float | None = None
     """The selection figure of a free subscription (`product`, in percent, unrounded), None without a measured one:
     the walk compares the owner's own subscription with the organization's by it (`walk`)."""
@@ -449,6 +450,8 @@ class Step:
     barred: tuple[limits.Limit, ...] = field(default=(), repr=False, compare=False)
     """The limits that hold for a subscription of a further program's family the runner of the session's device refused
     (`_judged`), from which `_unbarred` tells what an organization's record is besides; empty for every other one."""
+    login: bool = field(default=False, repr=False, compare=False)
+    """The current version of such a refused subscription needs a login besides (`NEEDS_LOGIN`), for `_unbarred`."""
 
 
 @dataclass
@@ -1981,7 +1984,8 @@ def program_step(
 def _subscription_steps(connection: Connection, facts: Facts, records: Sequence[UUID]) -> dict[str, Step]:
     """The state of each of `records`, subscriptions of the pinned further family, by its ID (`program_step`,
     `_record_step`): its limits and its newest reading (`_judged`), with its selection figure while it is free. One
-    whose current version needs a login (`needing_login`) is refused. One statement of each read for all of them."""
+    whose current version needs a login (`needing_login`) is refused; one the runner of the device refused stays that
+    and says so (`Step.login`). One statement of each read for all of them."""
     keys = [str(record) for record in records]
     active = limits.active(connection, keys, facts.now)
     readings = readings_of(connection, records)
@@ -1989,7 +1993,9 @@ def _subscription_steps(connection: Connection, facts: Facts, records: Sequence[
     found = {}
     for record, key in zip(records, keys, strict=True):
         step = _judged(facts, active.get(key, []), readings.get(record))
-        if key in stale and step.state != UNUSABLE:
+        if key in stale and step.state == UNUSABLE:
+            step = replace(step, login=True)
+        elif key in stale:
             step = Step(REFUSED, until=step.until, lasting=step.probe, probe=step.probe, why=step.why or TOKEN)
         if step.state == FREE:
             figures, read_at = _read_at(readings.get(record))
@@ -2159,8 +2165,13 @@ OWNER_ORGS = (
 
 
 def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
-    """The organization has subscriptions for a session on the device: a subscription released for it that
-    the device may open."""
+    """The organization has subscriptions for a session on the device: a subscription released for it that the device
+    may open; for a session pinned to the second program's subscription a record of that program the organization holds
+    (`org_program_steps`; a device that opens one record only opens the first of them)."""
+    if _further(facts):
+        assert facts.pinned is not None  # `_further` reads the pin
+        held = bool(own_records(connection, org, facts.pinned.credential_kind))
+        return held and org_released(connection, replace(facts, org=org))
     releases = released_in(connection, [str(org)], facts.platform)
     return bool(released_owners(connection, facts.device, [release.owner for release in releases]))
 
@@ -2892,7 +2903,8 @@ def _judge(
         keep_own=runs[2] if runs is not None and own else None,
     )
     fixed = _fixed(facts)
-    walked = fixed or _program_order(connection, facts, reader) or _walked(connection, facts, reader, hosted, runs)
+    walked = fixed or _program_order(connection, facts, reader, hosted)
+    walked = walked or _walked(connection, facts, reader, hosted, runs)
     # the hold by urgency over the walk's order, judged on the true times (`Facts.waiting` is without the offset)
     subject = _subject(connection, facts, reader, hosted, walked, raised_from)
     held_now = current is not None and current[REASON_AT] == urgency.REASON
@@ -2962,7 +2974,7 @@ def _fixed(facts: Facts) -> Order | None:
     return _pinned_order(facts, Order(reason=UNAVAILABLE))
 
 
-def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Order | None:
+def _program_order(connection: Connection, facts: Facts, reader: Reader, hosted: UUID | None = None) -> Order | None:
     """The order of a session pinned to the second agent program's family (module docstring): the records of the
     pinned subscription kind that organizations hold first, in their order (`org_program_steps`) - the session's own
     organization's (ADR-1882 as amended on 2026-12-21), then, for a session of an admin's private organization, those of
@@ -2976,6 +2988,9 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
     records read; refused by its provider: no access for any session, as `walk` (the decision keeps the order of a
     session that runs on it, `_holds`); no record, or nothing to wait for: `combination_unavailable` with the detail
     `credential` (`_pinned_order`). No other kind or family is a fallback. None for every other session.
+
+    `hosted`: the organization whose subscriptions serve the hosted orchestrator (`pool_org`, ADR-320): its records of
+    the pinned kind are the whole walk, as `pooled` for the first program - never the owner's own record.
 
     **Production logs stay with the permitted provider families** (ADR-775 section 3 as amended on 2026-12-23, the rule
     `walk` applies to the first program's steps): the second program's family `openai` is one of them
@@ -3002,7 +3017,8 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
     # of an admin's private organization takes, after its own organization's record, those of the organizations it is
     # served for (ADR-1907, `Reader.admin`), in their order, the first free one - no record after it is read; without a
     # free one the waits of all of them count as their releases
-    steps = org_program_steps(connection, facts, reader.admin, reader)
+    serving = facts if hosted is None else replace(facts, org=hosted)
+    steps = org_program_steps(connection, serving, reader.admin, reader)
     read: list[Step] = []
     free = None
     for item in steps:
@@ -3020,7 +3036,7 @@ def _program_order(connection: Connection, facts: Facts, reader: Reader) -> Orde
     if out.found is None and not out.releases and any(step.why in HELD for step in read):
         # blocked or refused by the runner, and none to wait for: only a time to look again, as in `pool`
         _take(out, OPERATOR, Step(UNUSABLE, until=recheck(facts.now, limits.PROBE, facts.waiting)))
-    if out.found is None:
+    if out.found is None and hosted is None:
         found = program_step(connection, facts, reader.keep_own, reader.own)
         reader.program[OWN_PROGRAM] = found
         # a subscription its provider refused is no access for any session and names no release, as the first
@@ -3038,11 +3054,13 @@ def _release(step: Step) -> datetime | None:
 
 
 def _unbarred(facts: Facts, step: Step, reading: dict[str, Any] | None) -> Step:
-    """The step of an organization's record in the first program's order of judgement (`candidates`): one that is
-    blocked or used up is that first, also while the runner of the session's device refused it. A record that only
-    refuses the session's model besides stays refused by the runner, as there. Every other step is unchanged."""
+    """The step of an organization's record in the first program's order of judgement (`candidates`): one that needs a
+    login, is blocked or used up is that first, also while the runner of the session's device refused it. A record that
+    only refuses the session's model besides stays refused by the runner, as there. Every other step is unchanged."""
     if step.why != RUNNER_REFUSED:
         return step
+    if step.login:
+        return Step(REFUSED, source=step.source, key=step.key, why=TOKEN, barred=step.barred)
     held = [limit for limit in step.barred if limit.kind != limits.RUNNER_REFUSED]
     found = _judged(facts, held, reading)
     if found.state != REFUSED and not _spent(held, reading, facts.now):
@@ -3061,9 +3079,9 @@ def _reread(connection: Connection, facts: Facts, step: Step) -> Step:
 
 def _alone(connection: Connection, facts: Facts, step: Step, reader: Reader) -> Step:
     """The step of a record an organization offers alone, judged (`_reread`) and logged as one of several is
-    (`_ranked_steps`, which logged its own): blocked, used up besides a refusal by the runner, or refused by the runner
-    alone - only the last can count for the device (`agent_hub.scheduler.health.DEVICE_ACCESS`). A free one, one that
-    is only used up and one that is not released to the device are not logged."""
+    (`_ranked_steps`, which logged its own): in need of a login, blocked, used up besides a refusal by the runner, or
+    refused by the runner alone - only the last can count for the device (`agent_hub.scheduler.health.DEVICE_ACCESS`).
+    A free one, one that is only used up and one that is not released to the device are not logged."""
     key = str(step.key)
     if step.why is None or any(item.key == key for item in reader.candidates):
         return step

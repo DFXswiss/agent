@@ -145,6 +145,81 @@ def test_every_subscription_that_served_a_session_names_its_provider(meter: Mete
         assert (current["provider"], current["primary"], current["owner_id"]) == ("openai", True, reader.id)
 
 
+HOLDERS = ("organization", "member", "other organization", "outsider")
+"""Who holds a subscription: the session's organization, an active member of it, another organization, a person who is
+no member."""
+STATES = {"never stored": None, "stored": "written", "cleared by a login": "login", "no address": "absent"}
+"""The address stored for the session's organization, by the reason of its row."""
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("now", HOLDERS)
+@pytest.mark.parametrize("then", ["organization", "member", "outsider"])
+@pytest.mark.parametrize("kind", BOTH)
+def test_the_reason_of_a_missing_address_goes_by_the_present_holder(
+    meter: Meter, kind: str, then: str, now: str, state: str
+) -> None:
+    """Review 1 of #3606: a use keeps its owner (`then`) when the subscription changes hands, but only the present
+    holder (`now`) can store its address, so the reason names that one's step - the admins' of the session's
+    organization, the member's -, and `outside` for a holder the readers may not know of, who is named nowhere. An
+    address stored before stays the session's organization's until a login clears it, and is shown while the holder at
+    the use or the present one is the organization or its member. A login that names no address (`absent`) says so only
+    while the present holder is one of them. The same for both kinds, in the session and in the task's consumption."""
+    writer, reader, org = meter.scene.writer, meter.scene.reader, str(meter.desk.org)
+    holders = {
+        "organization": org,
+        "member": reader.id,
+        "other organization": new_id(),
+        "outsider": meter.scene.stranger.id,
+    }
+    of_org = "organization" in now
+    # a person holds the second program's login only as the primary one (`credential_primary_check`)
+    primary = kind == "openai_subscription" and not of_org
+    record = _second(meter, holders[now], primary=primary, organization=of_org, kind=kind)
+    task, session = meter.session("subscription")
+    meter.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, %s, %s, 1,"
+        " 10, 0, 0, 0)",
+        record,
+        holders[then],
+        writer.id,
+        org,
+        session,
+        slot_of(meter.hub.clock()),
+    )
+    if STATES[state] is not None:
+        sealed = "A" * 496 if state == "stored" else None
+        meter.execute(
+            "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at,"
+            " record_version) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            record,
+            org,
+            None if sealed is None else 1,
+            sealed,
+            STATES[state],
+            None if sealed is None else writer.id,
+            meter.hub.clock(),
+            None if state == "cleared by a login" else 1,
+        )
+    reasons = {"organization": "admins", "member": "owner"}
+    if state == "stored" and (then in reasons or now in reasons):
+        address: Any = {"sealed": {"org_id": org, "epoch": 1, "sealed": "A" * 496}, "missing": None}
+    elif now not in reasons:
+        address = {"sealed": None, "missing": "outside"}
+    elif state == "no address":
+        address = {"sealed": None, "missing": "absent"}
+    else:
+        login = "_login" if state == "cleared by a login" else ""
+        address = {"sealed": None, "missing": f"{reasons[now]}{login}"}
+    [row] = _get(writer, f"/v1/tasks/{task}/consumption")["sessions"]
+    for found in (_get(writer, f"/v1/sessions/{session}")["subscriptions"], row["subscriptions"]):
+        [served] = found["served"]
+        assert (served["owner_id"], served["provider"], served["address"]) == (holders[then], BOTH[kind], address)
+        if now not in (then, "organization"):  # the organization is the session's own, which its address names
+            assert holders[now] not in str(found)
+
+
 def test_a_session_on_another_access_runs_on_no_subscription_now(meter: Meter) -> None:
     writer = meter.scene.writer
     primary = _record(meter, writer, primary=True)

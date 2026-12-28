@@ -3700,7 +3700,9 @@ wipe never changes the identity (legacy rule).
   - Columns: `id` uuid PK (the record), `renewed_version` NULL, `renewed_at` NULL, `refused_version` NULL, `refused_at` NULL (set exactly with `refused_version`), `failed_version`, `failed_blocker` and `retry_at` (all three NULL or none)
   - Notes: what a `401` of the usage endpoint already led to, for one version of a login of either program: the version the renewal after it writes, and the version whose `401` settled (`agent_runner.quota.refusals`).
     Both marks hold for 24 h; a `renewed_version` without `renewed_at` was noted by a release that does not know the time, and holds until a reading settles.
-    After a rollback such a release changes `renewed_version` alone, so a `renewed_at` noted before stays beside the new version: its mark then ends earlier, at worst with one renewal more.
+    Such a row is always from before the migration: a release that does not know `20261228005000_login_refusal_times` refuses to start on the migrated store (`migration_unknown`, §6), so there is no rollback on this store, and the comment on one in that migration file is wrong.
+    The way back is a release that goes forward, or by hand the store from before the release (`pg.before-release`, [platform-release.md](../runbooks/platform-release.md) §2.3), as long as it is still there.
+    That restore loses everything the new release recorded, also these marks and the renewals that still wait for their write: such a row is the only copy of a rotated refresh token, so that login has to be done again.
     These readings end marks, always only up to the version that was read:
     - windows end `renewed_version` and `refused_version`;
     - a `403` of a version that no `401` refused ends both as well;
@@ -3763,6 +3765,7 @@ A row of a work VM the hub placed on another device names the placement, the tar
 
 `runner.workvm` also has the scope `placed` (ML-18, migration `20261226000101_placed_workvm`, `13-work-vm.md` §12.2d): the work VM the hub placed on this device for a session of any device, `session_id`, task, organization and workgroup as the hub's order names them (the session need not have a row here), teardown reason `placement_ended`; it is billed to that session like its other work VMs.
 Its column `placement` uuid (ML-18, runner migration `20261227194730_workvm_kept_placement`; CHECK: only in the scope `placed`) names the hub's placement, so a restarted runner finds the disk of a stopped one again; NULL for every other VM.
+The column `kept_until` timestamptz (ML-18, runner migration `20261228081500_workvm_kept_until`; CHECK: only with `placement`) keeps until when the hub has that disk kept, as its last answer or order said; NULL while the hub named no time or the VM runs, and then the disk goes only by the hub's word.
 The column `remote_resumed_at` text (the same migration; CHECK: only with `remote_placement`) keeps the newest resume the hub named for a VM on another device, NULL before the first one.
 | `ping` | `id` uuid PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL CHECK in (`org`,`workgroup`,`task`) (set exactly for `whiteboard.entry`), `ref`, `created_at`, `sent_at` NULL, `delivered_at` NULL, `wake` boolean NOT NULL DEFAULT true (`20261210102738_wait_wake`) | pings this device hands to a guest:
 the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.finished`/`operation.finished` (05 §9); `sent_at` once the guest kept it (unsent rows are resent by reconcile), `delivered_at` once the guest journaled `ping.delivered`; `wake` false for the end of a child whose VM moved - only a ping with `wake` true may wake an idle main session (05 §9 "Wake");

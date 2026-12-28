@@ -233,6 +233,79 @@ def test_codex_keeps_the_same_sandbox_with_a_closed_environment_and_binary() -> 
     assert expected_common <= set(codex_properties)
 
 
+THREAD = "0190a6c4-5b7e-7c3d-9f1a-2b3c4d5e6f71"
+
+
+def test_the_terminal_client_runs_in_the_sessions_sandbox_with_less() -> None:
+    """The second program's terminal client: every hardening property of the session's own unit, but no network at all,
+    no token, none of the session's directories writable, its own small resources, and the life of that unit."""
+    base = f"/srv/sessions/{SID}"
+    home = f"{base}/terminal"
+    sockets = f"/run/agent-guest/terminal/{SID}"
+    argv = unit.terminal_command(spec(agent="codex"), THREAD)
+    assert argv[:5] == ["systemd-run", "--pty", f"--unit=agent-terminal-{SID}", "--collect", "--quiet"]
+    assert env(argv) == {
+        "CODEX_HOME": home,
+        "HOME": home,
+        "LANG": "C.UTF-8",
+        "PATH": "/usr/bin:/bin",
+        "TERM": "xterm-256color",
+    }
+    assert TOKEN not in " ".join(argv)
+    replaced = ("BindReadOnlyPaths=", "ExecPaths=", "RestrictAddressFamilies=", "IPAddressAllow=", "RuntimeMaxSec=")
+    limits = ("MemoryMax=", "MemorySwapMax=", "CPUQuota=", "TasksMax=")
+    kept = [value for value in EXPECTED_PROPERTIES if not value.startswith((*replaced, *limits))]
+    found = props(argv)
+    assert [value for value in found if value in kept] == kept
+    assert sorted(set(found) - set(kept)) == sorted(
+        [
+            f"BindReadOnlyPaths={base}/terminal.toml:{home}/config.toml {sockets} /run/agent-guest/harness/{SID}.md",
+            f"ExecPaths={unit.CODEX_BINARY} {PY} {DYNLOAD} {LIBS[1]} {LIBS[0]}",
+            "RestrictAddressFamilies=AF_UNIX",
+            "RuntimeMaxSec=infinity",
+            *unit.TERMINAL_RESOURCES,
+            f"BindsTo=agent-session-{SID}.service",
+            f"After=agent-session-{SID}.service",
+        ]
+    )
+    assert argv[argv.index("--") + 1 :] == [
+        PY,
+        "-I",
+        "/opt/agent-guest/agent_guest/sandbox/landlock.py",
+        "--session-dir",
+        base,
+        "--harness",
+        f"/run/agent-guest/harness/{SID}.md",
+        "--session-read-only",
+        "--rw",
+        home,
+        "--exec",
+        unit.CODEX_BINARY,
+        "--",
+        unit.CODEX_BINARY,
+        "resume",
+        THREAD,
+        "--remote",
+        f"unix://{sockets}/app.sock",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("agent", "thread_id", "message"),
+    [
+        ("claude", THREAD, "only the second program"),
+        ("agy", THREAD, "only the second program"),
+        ("codex", "--yolo", "no usable ID"),
+        ("codex", f"{THREAD}\n", "no usable ID"),
+    ],
+)
+def test_a_terminal_client_needs_the_second_program_and_a_plain_thread(
+    agent: str, thread_id: str, message: str
+) -> None:
+    with pytest.raises(unit.UnitError, match=message):
+        unit.terminal_command(spec(agent=agent), thread_id)
+
+
 def test_subagent_sessions_end_after_30_minutes() -> None:
     assert props(unit.build(spec(kind="subagent"), []))[-1] == "RuntimeMaxSec=30min"
 

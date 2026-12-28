@@ -113,6 +113,13 @@ def model_details(model: str, change: str) -> dict[str, object]:
     return {"step": MODEL_STEP, MODEL_GUEST_CHANGE: _text(change), "cause": _text(cause)}
 
 
+def change_details(change: str) -> dict[str, object]:
+    """The `details` of a start refused at the step `vm` because the guest of the VM made for it lacks the guest change
+    the hub named for the session (`sessions.start`, `Desired.guest_change`): the device's golden is older."""
+    cause = f"The device's VMs cannot run this session yet: their guest lacks the change {change}."
+    return {"step": "vm", "guest_change": _text(change), "cause": _text(cause)}
+
+
 def log_text(details: Mapping[str, object] | None) -> str:
     """The details as fields of a fact line (empty without details); values without spaces."""
     if not details:

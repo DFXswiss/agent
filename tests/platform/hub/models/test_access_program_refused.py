@@ -28,7 +28,7 @@ from tests.platform.hub.models.test_access import (
 )
 from tests.platform.hub.models.test_access_none import PROGRAMS, _held
 from tests.platform.hub.models.test_admin_private_access import _obeying, _program_scene, _second_admin_org
-from tests.platform.hub.models.test_org_program_records import _announce, _further, _reading, _sessions
+from tests.platform.hub.models.test_org_program_records import _announce, _further, _needs_login, _reading, _sessions
 from tests.platform.hub.models.test_pinned import _desk, _order
 from tests.platform.hub.models.test_review_child_org import _again, _refuse
 
@@ -139,6 +139,34 @@ def test_a_subscription_that_is_not_usable_is_judged_alike_for_both_programs(  #
         assert logged == dict.fromkeys(records, (False, reason, named))
         with keys.hub.pool.connection() as connection:
             assert health.device_access(connection, session) is (reason == access.RUNNER_REFUSED)
+
+
+@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_needed_login_comes_before_the_refusal_by_the_runner_for_both_programs(
+    keys: Keys, program: str, count: int
+) -> None:
+    """A subscription that needs a login is that, also while the runner of the session's device refused it: the same
+    order and the same entry of the log as without that refusal, and no reason of the device. The same with one
+    subscription and with several."""
+    _settings(keys, "subscription")
+    _announce(keys, keys.device)
+    records = [_held(keys, program, 5) for _ in range(count)]
+    for record in records:
+        _needs_login(keys, record)
+    orders = []
+    for refused in (False, True):
+        session = _session(keys)
+        if program == PROGRAM:
+            pin(keys, session)
+        for record in records if refused else ():
+            _refused_by_the_runner(keys, record, session)
+        orders.append(_decide(keys, session, T0))
+        logged = {key: (item["eligible"], item["reason"]) for key, item in _candidates(keys, session).items()}
+        assert logged == dict.fromkeys(records, (False, access.TOKEN))
+        with keys.hub.pool.connection() as connection:
+            assert not health.device_access(connection, session)
+    assert orders[0] == orders[1]
 
 
 @pytest.mark.parametrize("count", [1, 2])

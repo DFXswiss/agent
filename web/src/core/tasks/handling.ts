@@ -203,7 +203,7 @@ export const REFUSALS = ['running', 'closed', 'orchestrator', 'analysis', 'start
 export type Refusal = (typeof REFUSALS)[number];
 
 /** The hub's reason of a refused change (`409 conflict`, `403 forbidden` with `detail.reason`; `409
- *  combination_unavailable` with `profile`: a task on another agent program never becomes an orchestrator task,
+ *  combination_unavailable` with `profile`: a task on the third agent program never becomes an orchestrator task,
  *  ADR-1012 section 7), else null. */
 export function handlingRefusal(error: unknown): Refusal | null {
   if (!(error instanceof HubError) || !isRecord(error.detail)) return null;
