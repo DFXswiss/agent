@@ -1507,4 +1507,5 @@ def test_a_failed_write_leaves_no_temporary_file(
     base = Path(manager.paths.session_dir(SESSION))
     assert [*base.glob(".turn-*"), *base.glob(".prompt-*"), *Path(manager.paths.meta_dir).glob(".meta-*")] == []
     assert manager._deferred_file_read(SESSION) == (FOLLOW_UP, "older")
-    assert kept and manager._meta(SESSION) == kept
+    assert kept
+    assert manager._meta(SESSION) == kept
