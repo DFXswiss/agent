@@ -27,14 +27,17 @@ The word "closed" means: after the named package the platform refuses it, and a 
 | T7 | A session of an organization admin reads with the admin's reach | the session acts for its owner on organization routes | RA-05 for operations, RA-07 for reads: a session has the reach of its workgroup |
 | T8 | An admin's task fetches a repository into a workgroup whose members may not see it | possible | RA-05: the task is bound to the assignment |
 | T9 | The hub answers from its mirror instead of GitHub | a recent proof of the identity's right at GitHub is enough (`src/agent_hub/ghmirror/sessionread.py`) | RA-05 for every read that names an operation, RA-06 for the other reads of a device (section 6.2 of the specification) |
-| T10 | A cache on the device (archives, `runner.git_tree`, answers kept per installation and repository) serves another workgroup | the list is checked before the cache, the cache itself knows no workgroup | RA-05: the cache is read only after the decision; section 4.6 discards it after a removal |
+| T10 | A cache on the device (archives, `runner.git_tree`, kept answers) serves another workgroup | the list is checked before the cache, the cache itself knows no workgroup | RA-05: the cache is read only after the decision; section 4.6 discards it after a removal |
 | T11 | A golden image | holds no repository (`src/agent_runner/vm/golden.py`) | nothing to close |
 | T12 | A checkpoint restored in another place | sealed with the workgroup key; repositories are fetched again | RA-05: the fetch passes the decision |
 | T13 | A branch of an unassigned repository is reached through a pull request that is linked to the task | the link carries names | RA-06 |
 | T14 | An attachment or context object built from the repository | built for a task on the device or the hub | RA-06: built only after the decision |
 | T15 | A repository of its own contains the other one (submodule, copied code, vendored package) | possible | cannot be closed: the content then is content of the released repository |
-| T16 | A workflow in a released repository checks out another one with a secret, and its log or artifact shows it | possible | cannot be closed by the platform: the secret was given to that repository at GitHub; RA-06 bounds which repositories a task may start workflows in |
+| T16 | A workflow in a released repository checks out another one with a secret, and its log or artifact shows it | possible | cannot be closed by the platform; RA-06 bounds where a task may start workflows (below) |
 | T17 | A task that reaches two repositories copies contents from one to the other | possible | cannot be closed: both are released to the same people; the target's other workgroups then see the copy |
+
+- **T10:** the kept answers are kept per installation and repository, for all workgroups of the device.
+- **T16:** the secret was given to that repository at GitHub, so the platform cannot take it back.
 
 ## 3. Contents and existence through the hub's own work
 
@@ -44,12 +47,19 @@ The word "closed" means: after the named package the platform refuses it, and a 
 | T21 | A merge grant given in one workgroup works for a person who does not reach the repository | RA-06: the grant has effect only within the person's reach |
 | T22 | A check is started on it, or a workflow dispatched | RA-05 for operations, RA-06 for the hub's starts |
 | T23 | A pull request link reports news of it | RA-06; the repository watches read GitHub no more and end |
-| T24 | A deploy target of another workgroup rolls it out or shows its environment | RA-09; an assignment alone allows no rollout, and a target is sealed for each released workgroup, never with the key of the organization, which every member holds; only an admin's client writes a copy, because the hub cannot tell a changed one; what a person who left has kept is taken back only by a new target with a new reader key (section 2.13 of the specification) |
+| T24 | A deploy target of another workgroup rolls it out or shows its environment | RA-09: a release per workgroup, with a sealed copy of its own (below) |
 | T25 | A release page shows it | RA-06, RA-07 |
-| T26 | Raw webhook deliveries, stored in the clear (`hub.github_delivery_raw`) | no route gives them to members; `/device/github-events` goes to platform devices only, sealed; no export carries them; operators: section 6 |
+| T26 | Raw webhook deliveries, stored in the clear (`hub.github_delivery_raw`) | no route gives them to members, and no export carries them (below) |
 | T27 | A notice the hub writes into another task names it, also a note to the responsible task of another workgroup | RA-06: the notice is built after the decision for the receiving task's workgroup |
-| T28 | The responsible task of a pull request belongs to a workgroup without the assignment and steers auto-fix and check starts | RA-06: chosen only among assigned workgroups |
-| T29 | The export of one organization holds the audit rows of all | RA-07: only the hashes of foreign rows, and the chain stays provable (section 6.3 of the specification); until then an export goes to operators only |
+| T28 | The responsible task of a pull request, in a workgroup without the assignment, steers auto-fix and check starts | RA-06: chosen only among assigned workgroups |
+| T29 | The export of one organization holds the audit rows of all | RA-07: only the hashes of foreign rows; until then an export goes to operators only (below) |
+
+- **T24:** an assignment alone allows no rollout.
+  A target is sealed for each released workgroup, never with the key of the organization, which every member holds.
+  Only an admin's client writes a copy, because the hub cannot tell a changed one.
+  What a person who left has kept is taken back only by a new target with a new reader key (section 2.13 of the specification).
+- **T26:** `/device/github-events` goes to platform devices only, sealed; section 6 names what operators see.
+- **T29:** the chain stays provable (section 6.3 of the specification).
 
 ## 4. Existence and contents through what people see
 
@@ -76,22 +86,26 @@ All of these are closed by RA-07 unless another package is named; until then the
 | T46 | Two workgroups share a repository, and one sees the other through it | a member sees only workgroups they read; people and all workgroups are for admins (RA-02) |
 | T47 | The invitation tells an invited person what they will gain | only the inviting admin sees it |
 | T48 | Support persons with a release of a workgroup (ADR-096) | they read that workgroup's own contents, as the workgroup decided; the organization's routes are not open to them |
-| T49 | An error text, a log line or a metric names a hidden repository | the hub's log names the record's ID, and no metric holds a repository; whether a session can query the hub's own log today could not be verified |
+| T49 | An error text, a log line or a metric names a hidden repository | the hub's log names the record's ID, and no metric holds a repository (below) |
 | T64 | A milestone counts pull requests of a hidden repository | counted within the reach |
-| T65 | An entry on the whiteboard of the organization names it | sealed free text people wrote: **cannot be closed** by a filter; sessions get the rule not to name such a repository there |
-| T66 | An admin asks for the mapping of a GitHub owner and learns from the refusal that another organization has it | the request is always accepted as "not confirmed", and only the platform operator sees the conflict (section 5.7 of the specification) |
+| T65 | An entry on the whiteboard of the organization names it | sealed free text people wrote: **cannot be closed** by a filter (below) |
+| T66 | An admin asks for the mapping of a GitHub owner and learns from the refusal that another organization has it | always accepted as "not confirmed"; only the platform operator sees the conflict (below) |
+
+- **T49:** whether a session can query the hub's own log today could not be verified.
+- **T65:** sessions get the rule not to name such a repository there.
+- **T66:** section 5.7 of the specification describes the request and its confirmation.
 
 ## 5. Changes over time
 
 | No. | Case | What holds |
 |---|---|---|
-| T50 | An assignment is removed while a task runs | the decision reads the live assignment, and a registration under way excludes the removal (section 3.5 of the specification), so from the commit on no new access; a request already at GitHub finishes, and a token already minted lives at most one hour (section 4.6 of the specification) |
+| T50 | An assignment is removed while a task runs | no new access from the commit on, because the decision reads the live assignment (below) |
 | T51 | A person leaves a workgroup, or the organization | the prepared reach is not trusted from the commit on (RA-02), so the next request is refused |
 | T52 | A repository is renamed or transferred | the record keeps its ID, assignments and rules (RA-01) |
 | T53 | A repository is deleted, and another one takes its name | new ID, new record, no assignment (RA-01) |
-| T54 | A public repository becomes private | reads as public content fail at GitHub at once; the record follows by event or within 5 minutes; what was public before was public |
+| T54 | A public repository becomes private | reads as public content fail at GitHub at once; the record follows by event or within 5 minutes (below) |
 | T55 | A private repository becomes public | its content is public at GitHub; what the platform knows of it stays filtered |
-| T56 | A public fork of a private repository | GitHub keeps the objects of a fork network together, and a commit may be readable through the fork; **cannot be closed** by the platform |
+| T56 | A public fork of a private repository | a commit may be readable through the fork; **cannot be closed** by the platform (below) |
 | T57 | A new repository appears | no assignment, admins only (RA-01, from RA-05 on enforced) |
 | T58 | The discovery misses an event | the list is read every 5 minutes; an unknown repository is not released, so a miss closes and never opens |
 | T59 | The sealed list is empty at the cutover | the proposal is computed at the cutover; from then on empty means nothing (RA-05) |
@@ -99,6 +113,11 @@ All of these are closed by RA-07 unless another package is named; until then the
 | T61 | A repository with sensitive content that everybody reaches today | stays open after the cutover, because today's state is restored; an admin takes it out in the proposal (RA-03) or later |
 | T62 | A repository is assigned to the default workgroup | everybody in the organization reaches it, also everybody admitted later; the page says so before the assignment (RA-02) |
 | T63 | A revert of RA-05 | opens every empty list again, new repositories included; section 10.5 of the specification says when a revert is right |
+
+- **T50:** a registration under way excludes the removal (section 3.5 of the specification).
+  A request already at GitHub finishes, and a token already minted lives at most one hour (section 4.6 of the specification).
+- **T54:** what was public before was public.
+- **T56:** GitHub keeps the objects of a fork network together.
 
 ## 6. What cannot be closed, and why
 
