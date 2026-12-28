@@ -1351,6 +1351,13 @@ def _unplanned_cancel(history: History, head: str, left: datetime | None) -> tup
     return (UNEXPLAINED, NO_INTENT) if cause is None else (NOT_JUDGED_RESULT, cause)
 
 
+def followed(history: History, run: Run) -> str | None:
+    """The head that followed the one of `run` at the departure its end belongs to, whose statuses say whether the
+    planner had to cancel it (`_unseen_cancel`); None while it belongs to none."""
+    left = _departure(history, run.head, run.ended, CLOCKS)
+    return None if left is None or left == EVER else head_at(history, left)
+
+
 def _unseen_cancel(history: History, head: str, since: datetime, left: datetime) -> str | None:
     """Why the kept rows do not say that the planner had to cancel the runs of `head`, which the pull request was at
     from `since` to `left`; None where they do: it had recorded the head, had a pass to see that the pull request left

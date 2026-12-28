@@ -309,15 +309,17 @@ def _runs(
 
 
 def touched(history: parity.History, since: datetime) -> list[str]:
-    """The heads a case from `since` on can name or be judged by: those the pull request had since then, and those of
-    each row since then."""
+    """The heads a case from `since` on can name or be judged by: those the pull request had since then, those of
+    each row since then, and the one that followed the head of each run that ended since then."""
     moves = [change for change in history.changes if change.kind == "head" and change.at >= since]
     heads = {history.head, parity.head_at(history, since)}
     heads |= {value for move in moves for value in (move.old, move.new) if value is not None}
     heads |= {intent.head for intent in history.intents if intent.at >= since}
     heads |= {review.head for review in history.reviews if review.at >= since}
     heads |= {head for _, head, at in history.jobs if at >= since}
-    heads |= {run.head for run in history.runs or () if run.ended >= since}
+    ended = [run for run in history.runs or () if run.ended >= since]
+    heads |= {run.head for run in ended}
+    heads |= {head for run in ended if (head := parity.followed(history, run)) is not None}
     return sorted(heads)
 
 

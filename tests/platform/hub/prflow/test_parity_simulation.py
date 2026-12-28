@@ -15,7 +15,9 @@ person's:
 - without one of its intents nothing agrees in that intent's place, and without a fact nothing agrees for it;
 - every intent is one case, and the days it is cut into have together the cases of the whole, each once;
 - none is `unexplained` either where the planner's statuses are interrupted (`_interrupted`): once in a while a pass has
-  no assessment, or names what allows the same steps otherwise.
+  no assessment, or names what allows the same steps otherwise;
+- a day judged with the statuses the job reads for it has the cases it has with all of them, also where the runs of a
+  head end long after it was left (`_late`).
 
 In a second world the other path never carries out one kind of step (`World.idle`). None of its intents agrees, and one
 is explained only where the pull request moved on or a status that refuses the step really ended its time (`_lapsed`).
@@ -534,8 +536,23 @@ def _in_days(history: History) -> list[parity.Case]:
         other = replace(history, intents=tuple(i for i in history.intents if i.kind != "status"))
         heads = parity_store.touched(other, since - parity.LEFT_WITHIN)
         read = tuple(i for i in history.intents if i.kind != "status" or i.head in heads)
-        found += parity.judge(replace(history, intents=read), since, until)
+        cases = parity.judge(replace(history, intents=read), since, until)
+        whole = parity.judge(history, since, until)
+        assert cases == whole, _told(history, [*(set(cases) ^ set(whole))])
+        found += cases
     return found
+
+
+def _late(history: History) -> History:
+    """The history without the cancels the planner recorded, where every run of a head that was left ended cancelled
+    three hours after that."""
+    runs = []
+    for run in history.runs or ():
+        left = parity._left(history, run.head, parity._began(run))
+        ended = run.ended if left is None else left + 3 * HOUR
+        gone = run if left is None else replace(run, conclusion="cancelled", status="completed")
+        runs.append(replace(gone, ended=ended))
+    return replace(history, runs=tuple(runs), intents=tuple(i for i in history.intents if i.kind != "ci_cancel"))
 
 
 def _interrupted(history: History, chance: random.Random) -> History:
@@ -655,6 +672,7 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
     split = [case for case in _in_days(history) if case.kind != "status"]
     apart = Counter(split) - Counter(cases) + (Counter(c for c in cases if c.kind != "status") - Counter(split))
     assert not apart, _told(history, list(apart))
+    _in_days(_late(history))
     for other in (_interrupted(history, random.Random(seed)),):
         wrong = [case for case in _cases(other) if case.result == "unexplained" and not _expected(world, case)]
         assert not wrong, _told(other, wrong)

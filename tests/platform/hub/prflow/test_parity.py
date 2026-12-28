@@ -1825,6 +1825,19 @@ def test_a_long_lived_pull_request_is_read_without_the_statuses_of_the_heads_it_
     assert found.details()[-1]["unread"] == 1
 
 
+def test_a_late_cancel_is_judged_by_the_head_that_followed(
+    scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock
+) -> None:
+    """The head after the one of the run was left more than an hour before the day, in which the run ended."""
+    found = scene(OWN)
+    found.pull()
+    found.move(_at(-700))
+    found.move(_at(-670), B, C)
+    found.run(1, _at(-900), _at(-580), **GONE)
+    _pass(hub_pool, clock())
+    assert _cases(found.details()) == {("ci_cancel", "unexplained", "no_intent")}
+
+
 def test_an_error_of_a_read_leaves_the_day_due(
     scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
