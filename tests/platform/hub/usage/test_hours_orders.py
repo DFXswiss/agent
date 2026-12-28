@@ -650,26 +650,28 @@ def _rows(database: HubDatabase, action: str, actor: str) -> int:
     return int(count)
 
 
-@pytest.mark.parametrize("name", [ME, "org"])
+@pytest.mark.parametrize("name", list(SCOPES))
 def test_a_lost_row_of_a_read_that_leaves_no_order_is_forgotten(
-    meter: Meter, migrated_db: HubDatabase, flusher: threading.Event, name: str
+    meter: Meter, migrated_db: HubDatabase, flusher: threading.Event, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    """PR-3672, Review 1 run 2: a page that names no order asks again with a new end while the newest answer waits for
-    the disk; its read leaves no order, and its row commits without waiting. The database loses that row in a crash. The
-    flushing thread confirms such rows too, without an order, finds it missing and has the read log forget it, so the
-    next read of the same request stores a row of its own instead of counting as a repeat of the lost one."""
+    """PR-3672, Review 1 run 2: a fetch whose window of the read log has ended stores a row of its own; it leaves no
+    order, and its row commits without waiting for the disk. The database loses that row in a crash. The flushing thread
+    confirms such rows too, without an order, finds it missing and has the read log forget it, so the next fetch stores
+    a row of its own instead of counting as a repeat of the lost one."""
     writer, hub = meter.scene.writer, meter.hub.app.state.hub
-    path, scope, _asked = _path_scope(meter, name)
+    path, scope, asked = _path_scope(meter, name)
     action = SCOPES[name][1]
-    asked = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
-    assert _first(writer, path, **asked).status_code == 429
-    [made] = [order for order in orders._ORDERS.values() if order.context is hub and order.scope == scope]
+    order = _first(writer, path, **asked).json()["order"]["id"]
+    made = orders.find(hub, UUID(writer.id), order, scope=scope)
+    assert made is not None
     made.answer.result(WAIT)
-    meter.hub.clock.advance(60)
-    later = {**asked, "until": format_time(meter.hub.clock())}
-    # the made answer is not on the disk yet: told to repeat, and no order of its own
-    assert _first(writer, path, **later).status_code == 429
-    assert [order for order in orders._ORDERS.values() if order.context is hub and order.scope == scope] == [made]
+    # the window of the first request ends: the fetch is the first row of a window of its own
+    real = hub.read_log._monotonic
+    monkeypatch.setattr(hub.read_log, "_monotonic", lambda: real() + hub.read_log.window + 1)
+    before = _rows(migrated_db, action, writer.id)
+    fetched = _first(writer, path, **asked, order=order)
+    assert fetched.json().get("order") == {"id": order, "state": "working"}
+    assert _rows(migrated_db, action, writer.id) == before + 1
     _crash(meter, migrated_db, action)
     flusher.set()
     until = time.monotonic() + WAIT
@@ -677,7 +679,7 @@ def test_a_lost_row_of_a_read_that_leaves_no_order_is_forgotten(
         assert time.monotonic() < until, "the flushing thread stays busy"
         time.sleep(0.005)
     before = _rows(migrated_db, action, writer.id)
-    _first(writer, path, **later)
+    assert _first(writer, path, **asked, order=order).status_code == 200
     assert _rows(migrated_db, action, writer.id) == before + 1
 
 
