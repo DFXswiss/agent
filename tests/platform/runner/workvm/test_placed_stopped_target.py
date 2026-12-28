@@ -80,11 +80,17 @@ def at_the_hub(**script: Sequence[str | Exception]) -> Reports:
 
 
 async def restarted(world: World, former: PlacedTarget, reports: Reports) -> PlacedTarget:
-    """The daemon of `former` ends, none of its placements goes on, and a new one took its work VMs up."""
-    former.report_seconds = 60.0  # a renewal its cancelled placement leaves waits until the test is over
-    for task in former.tasks.values():
+    """The daemon of `former` ends, none of its placements and no renewal of their leases goes on, and a new one took
+    its work VMs up."""
+    renewals = [
+        task
+        for task in asyncio.all_tasks()
+        if getattr(task.get_coro(), "__qualname__", "") == PlacedTarget._alive.__qualname__
+    ]
+    left: list[asyncio.Task[Any]] = [*former.tasks.values(), *renewals]
+    for task in left:
         task.cancel()
-    await asyncio.gather(*former.tasks.values(), return_exceptions=True)
+    await asyncio.gather(*left, return_exceptions=True)
     fresh = WorkVms(world.deps(former.workvms.deps.db))
     await fresh.reconcile()
     assert fresh.placed_left
@@ -411,7 +417,8 @@ def test_a_resume_that_fails_leaves_the_keep_time_as_it_was(
     world: World, monkeypatch: pytest.MonkeyPatch, failed: str
 ) -> None:
     """One minute before its end the disk starts again, and the handover fails after the local boot; from then on the
-    hub is not reachable. The disk goes at the end the hub counts, not a whole keep time later."""
+    hub is not reachable. The disk goes at the end the hub counts, not a whole keep time later; after a restart only
+    once a list of the hub names that end again."""
 
     async def body(vms: WorkVms) -> None:
         reports = Reports()
@@ -446,6 +453,9 @@ def test_a_resume_that_fails_leaves_the_keep_time_as_it_was(
         world.now += timedelta(seconds=59)
         assert await vms.idle_pass() == []
         world.now += timedelta(seconds=1)
+        if failed == "restart":
+            assert await vms.idle_pass() == []
+            await told(carrier(vms, Reports()), {**resume, "state": "stopped"})
         assert await vms.idle_pass() == [vm.id]
         assert world.instances == {}
 
@@ -989,6 +999,7 @@ async def unended(world: World, vms: WorkVms, cause: str) -> tuple[PlacedTarget,
         world.now += timedelta(hours=1)
         world.fail = {"stop", "halt"}
         reports.script["started"] = [AWAY, HubRefusal(401, "unauthorized")]
+        reports.script["refused"] = [HubRefusal(400, "request_invalid")]  # a running VM is never refused
         await told(target, kept("placed", FIRST))
         reports.seen = [seen for seen in reports.seen if seen["event"] == "started"][:1]
         return target, reports, vm, {**order("running"), "resumed_at": FIRST}
@@ -1128,6 +1139,130 @@ def test_without_the_hub_a_restart_deletes_nothing(world: World) -> None:
     world.run(body)
 
 
+@pytest.mark.parametrize("left", ["running", "stopped"])
+def test_a_time_an_older_runner_left_in_the_row_deletes_nothing(world: World, left: str) -> None:
+    """After a rollback a runner of before the column resumed the disk and left the time of the stop before it in the
+    row. That time is over when the runner is updated again: neither the age nor a lack of room takes the disk before
+    the first list, nor after a list whose question got no answer."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        former, vm = await stopped(vms, reports)
+        stale = (await row(vms, vm)).kept_until
+        assert stale is not None
+        former.report_seconds = 60.0  # no renewal clears the time again: that runner knows no such column
+        await runs_again(former, reports)
+        await counted(vms, vm)
+        world.now = stale + timedelta(minutes=1)
+        if left == "stopped":
+            assert await vms.idle_pass() == [vm.id]
+        await records.update(vms.deps.db, vm.id, kept_until=stale)
+
+        event = "ending" if left == "running" else "stopped"
+        again = at_the_hub(**{event: [AWAY] * REPORT_TRIES})
+        target = await restarted(world, former, again)
+        assert (await row(target.workvms, vm)).kept_until == (None if left == "running" else stale)
+        for _ in range(2):
+            assert await target.workvms.idle_pass() == []
+            assert not await target.workvms._drop_one_stopped()
+            assert list(world.instances.values()) == ["Stopped"]
+            await told(target, {**order("running"), "resumed_at": FIRST})
+        if left == "running":
+            assert again.life()[1:] == [ENDED[0]] * REPORT_TRIES + ENDED
+        else:
+            assert again.life()[1:] == [("stopped", "restart")] * (REPORT_TRIES + 1)
+            assert (await row(target.workvms, vm)).kept_until == again.kept_until
+            assert await target.workvms.idle_pass() == []
+            await told(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+async def out_of_reach(world: World, vms: WorkVms, vm: WorkVm, retired: frozenset[int] = frozenset()) -> None:
+    """The VM lies in a slot the next daemon does not have."""
+    await records.update(vms.deps.db, vm.id, slot=1)
+    world.slot_of[vm.lima_name] = 1
+    world.settings = dataclasses.replace(world.settings, slots=1, retired=retired)
+
+
+async def short_of_its_slot(world: World, vms: WorkVms, ran: bool, reports: Reports) -> tuple[PlacedTarget, WorkVm]:
+    """A placement whose VM ran, or was stopped by its session, when the runner restarts with one slot fewer: the VM
+    lies in the slot the new daemon cannot act as."""
+    before = Reports()
+    if ran:
+        vms.reconciled = True
+        former = carrier(vms, before)
+        vm = await started(former, before)
+    else:
+        former, vm = await stopped(vms, before)
+    await out_of_reach(world, vms, vm)
+    return await restarted(world, former, reports), vm
+
+
+@pytest.mark.parametrize("end", ["slot-returns", "hub-ends"])
+@pytest.mark.parametrize("ran", [True, False], ids=["ran", "stopped"])
+def test_a_disk_in_a_slot_the_device_lost_goes_only_with_the_word_of_the_hub(world: World, ran: bool, end: str) -> None:
+    """The slot was not retired, so the disk is there and only out of reach: the restart, the guard of the boundary and
+    a refused resume leave it, and the hub never hears that it is gone. A daemon that has the slot again resumes it, or
+    deletes it when the hub ended the placement meanwhile."""
+
+    async def body(vms: WorkVms) -> None:
+        whole, again = world.settings, at_the_hub(ending=["stopped"])
+        target, vm = await short_of_its_slot(world, vms, ran, again)
+        state, before = "stopping" if ran else "stopped", len(world.calls)
+        assert (await row(target.workvms, vm)).state == state
+        world.boundary = False
+        await target.workvms.guard_pass()
+        world.boundary = True
+        await told(target, order("running") if ran else kept())
+        assert again.life()[1:] == (ENDED[:1] if ran else [])
+        await told(target, kept("placed", FIRST))
+        assert again.life()[-1] == ("refused", "workvm_unavailable")
+        found = await row(target.workvms, vm)
+        assert (found.state, found.kept_until is None) == (state, False)
+        assert (target.kept, target.over) == ({PLACEMENT}, {})
+        assert [slot for _, slot in world.calls[before:] if slot == 1] == []  # Lima of that account is never asked
+
+        if end == "hub-ends":
+            await told(target)
+            assert (await row(target.workvms, vm)).state == "deleting"
+            assert vm.lima_name in world.instances
+            world.settings = whole
+            back = WorkVms(world.deps(vms.deps.db))
+            await back.reconcile()
+            assert world.instances == {}
+            assert await records.live(vms.deps.db) == []
+            return
+        world.settings = whole
+        later = at_the_hub()
+        target = await restarted(world, target, later)
+        assert (await row(target.workvms, vm)).state == "stopped"
+        assert list(world.instances.values()) == ["Stopped"]
+        assert "delete" not in {name for name, _ in world.calls}
+        await runs_again(target, later, SECOND)
+        assert [found.id for found in await records.live(vms.deps.db, "running")] == [vm.id]
+        await told(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_disk_in_a_retired_slot_is_gone(world: World) -> None:
+    """`workvm install` ended that account, so the disk is no longer the device's: the hub hears it at once."""
+
+    async def body(vms: WorkVms) -> None:
+        _former, vm = await stopped(vms, Reports())
+        await out_of_reach(world, vms, vm, frozenset({1}))
+        fresh, again = WorkVms(world.deps(vms.deps.db)), Reports()
+        await fresh.reconcile()
+        assert await records.live(vms.deps.db) == []
+        await told(carrier(fresh, again), kept())
+        assert again.life() == [("ended", "disk_gone")]
+
+    world.run(body)
+
+
 @pytest.mark.parametrize("resumed", [False, True], ids=["stop", "stop-and-resume"])
 def test_an_answer_of_before_a_stop_that_comes_late_deletes_no_disk(world: World, resumed: bool) -> None:
     """Review 2 of #3629: the runner restarted, and the hub accepts the stop of the source, and its resume, while the
@@ -1213,6 +1348,8 @@ def test_the_disk_outlives_the_keep_time_of_the_device_while_its_stop_is_reporte
         world.now = end - timedelta(seconds=1)
         assert await fresh.idle_pass() == []
         world.now = end
+        assert await fresh.idle_pass() == []  # it followed no list yet
+        await told(carrier(fresh, at_the_hub()), {**kept(), "kept_until": format_time(end)})
         assert await fresh.idle_pass() == [vm.id]
         assert world.instances == {}
 

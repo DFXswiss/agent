@@ -9,11 +9,13 @@ Spec: `docs/platform/spec/13-work-vm.md` section 12.2d, `docs/platform/spec/03-a
 - The answer `stopped` of the same endpoint carries `kept_until`, the time until which the target keeps the disk.
   It is left out only for a report of an older attempt while the newer one runs.
 - The target deletes a kept disk only after the hub confirmed the end of the placement, or once the last `kept_until` it heard is over.
-  Neither its own keep time, nor a lack of disk room, nor the end of the task on the device deletes one before.
+  Neither its own keep time, nor a lack of disk room, nor the end of the task on the device, nor the loss of a slot that was not retired deletes one before.
+  After a restart of its runner no stored time counts before the first list, so while the hub stays unreachable then the disk stays.
 - A desired state without the section `work_placements` ends no placement on the target; an empty list ends all, as before.
 - **Deploy order: the hub first, then the runners.**
   - A new runner at a hub of before: `ending` is refused with 400, so the disk stays until the lease ran out and the placement is listed no more; an answer `stopped` names no time, so the next list does.
   - A hub of this change with a runner of before: the runner ignores `kept_until`, never sends `ending` and reports `ended` after it deleted the disk, which the hub accepts as before; the two gaps this change closes stay open on that device until its runner is updated.
+  - A runner rolled back and updated again: the older one resumes a disk without clearing `kept_until`, so the newer one lets no such time count before it followed a list.
   - The switch `work_vm_anywhere` goes on only after both run everywhere.
 - **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-3644.json`, kind `rule`): there is no new order to a runner.
 - `runner.workvm` gains `kept_until` (runner migration `20261228081500_workvm_kept_until`), NULL for every row that exists; the hub's tables stay as they are.

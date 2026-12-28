@@ -52,7 +52,9 @@ def world(runner_dsn: str, tmp_path: Path) -> World:
 class Reports:
     """The hub's answers to the reports of the target: the state after each event, unless `script` names the next
     answers of an event (a state, or the error the hub client raises). An answer `stopped` names until when the disk is
-    kept, as the hub does: from the first stop on, by the clock of the device (`carrier`), until the VM runs again."""
+    kept, as the hub does: from the first stop on, by the clock of the device (`carrier`), until the VM runs again. An
+    attempt (`resumed_at`) that heard `stopped` hears nothing else but the end of its disk, a refused resume is
+    `stopped` again, and only an attempt that reported `started` is `running`."""
 
     STATES: Mapping[str, str] = {
         "accepted": "accepted",
@@ -69,23 +71,34 @@ class Reports:
         self.seen: list[dict[str, Any]] = []
         self.vms: WorkVms | None = None
         self.kept_until: datetime | None = None
+        self.halted: set[str | None] = set()
+        """The attempts that heard `stopped`."""
 
     async def post(self, path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         assert path == "/v1/device/work-placements/report"
         self.seen.append(dict(body))
-        if body["event"] == "alive" and ("started", None) not in self.life():
+        event, attempt = body["event"], body.get("resumed_at")
+        served = any(seen["event"] == "started" and seen.get("resumed_at") == attempt for seen in self.seen)
+        if event == "alive" and not served and attempt not in self.halted:
             return {"state": "placed"}  # a scripted renewal is one of the running placement
-        answers = self.script.get(body["event"])
-        answer = answers.pop(0) if answers else self.STATES[body["event"]]
+        answers = self.script.get(event)
+        answer = answers.pop(0) if answers else self.answer(event, attempt)
         if isinstance(answer, Exception):
             raise answer
         if answer == "running":
             self.kept_until = None
+        if answer == "stopped":
+            self.halted.add(attempt)
         if answer != "stopped" or self.vms is None:
             return {"state": answer}
         keep = timedelta(seconds=self.vms.deps.settings.keep_stopped_seconds)
         self.kept_until = self.kept_until or self.vms.deps.now() + keep
         return {"state": answer, "kept_until": format_time(self.kept_until)}
+
+    def answer(self, event: str, attempt: str | None) -> str:
+        """The state after an event no script names."""
+        over = attempt in self.halted or (event == "refused" and attempt is not None)
+        return "stopped" if over and event != "ended" else self.STATES[event]
 
     def life(self) -> list[tuple[str, str | None]]:
         """The reported events with their reasons, without the renewals of the lease."""
@@ -818,11 +831,11 @@ def test_a_process_that_outlives_its_vm_leaves_no_last_use(world: World) -> None
         shell = source_shell(link)
         relay = await shell.spawn(AGENT)
         await echoed(relay)
-        assert await vms.delete(vm, reason="slot_gone")
+        assert await vms.delete(vm, reason="vm_lost")
         await over(target)
         assert await asyncio.wait_for(relay.wait(), 10.0) == remote.LOST
         await shell.close()
-        assert reports.life()[-1] == ("ended", "slot_gone")
+        assert reports.life()[-1] == ("ended", "vm_lost")
         await nothing_left(world, target, vm)
 
     world.run(body)

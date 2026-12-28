@@ -45,8 +45,15 @@ after the hub confirmed the end of the placement, or once the last time the hub 
 - No age and no lack of room takes a disk before that time, without one, or while a placement is worked on here
   (`WorkVms.placed_deciding`, `WorkVms._kept_for_hub`). A device that never reaches the hub again keeps a disk the hub
   named no time for.
-- A disk that is physically gone, because Lima no longer has the instance or its slot left the device, is reported
-  `ended`.
+- After a restart no time counts before this daemon followed its first list (`WorkVms.placed_judged`): a runner of
+  before `kept_until` may have run meanwhile, resumed the disk and left the old time in the row. A restart that finds a
+  VM that ran, and a list that says `running`, clear it. While the hub stays unreachable after a restart, every such
+  disk stays.
+- A VM in a slot the device lost without retiring it is only out of reach (`WorkVms._left_to_the_hub`): it stays as it
+  is, is asked about like every other one, and a resume of it is refused. With the hub's word, or once the time passed,
+  its row is `deleting`, and the disk goes with the next daemon that has the slot, or with the slot when
+  `workvm install` retires it.
+- A disk that is physically gone, because Lima no longer has the instance or its slot was retired, is reported `ended`.
 
 **A failure of this device** before it sent `started` is reported `refused`, whatever the step (the hub takes it for a
 placement `placed` or `accepted` and leaves this device out for a while, `agent_hub.workplace.store.REFUSAL_HOLD`), and
@@ -221,6 +228,7 @@ class PlacedTarget:
                     self._begin(placement, self._close(placement, *left))
             else:
                 self._take_up(placement, order)
+        self.workvms.placed_judged = True  # after every listed one is worked on, so none is without protection
 
     def _take_up(self, placement: str, order: Mapping[str, Any]) -> None:
         """What the order asks of a placement this daemon carries not now. An order of an attempt before the one this
@@ -245,7 +253,9 @@ class PlacedTarget:
         """A placement the hub lists `running` and no task here carries: a former daemon did, or its disk is kept here
         and the list is from before the stop, or the hub counted a resume whose answer never came. The hub is told or
         asked by what is left of the VM (`_asked`), and its answer decides (module docstring, "After a restart").
-        Without one the disk stays for the next list. Only a disk that is gone needs no question."""
+        Without one the disk stays for the next list. Only a disk that is gone needs no question. A time in the row is
+        from before the VM ran, so it counts no more; when the list is the older one, the answer names it again."""
+        await self._named(placement, "running", None)
         stop, vm = self.stops[placement], await self._row(placement)
         if vm is not None:
             alive = asyncio.ensure_future(self._alive(placement))  # the lease holds until the VM was taken up and ended
@@ -280,10 +290,19 @@ class PlacedTarget:
         former daemon, of the reconciliation or of a resume that failed was not confirmed."""
         workvms = self.workvms
         with contextlib.suppress(OperationFailed):  # not confirmed: its row says so
-            vm = await workvms._settled(await self._row(placement))
+            vm = await self._ended(placement)
             if vm is not None and vm.state == "running":
                 await workvms.stop(vm, reason=RESTART)
         return await self._row(placement)
+
+    async def _ended(self, placement: str) -> WorkVm | None:
+        """`_row`, a VM whose end was not confirmed ended first (`WorkVms._settled`). One in a slot this daemon cannot
+        act as is neither ended nor started: `workvm_unavailable`, its row and its disk stay
+        (`WorkVms._left_to_the_hub`)."""
+        vm = await self._row(placement)
+        if vm is not None and self.workvms._left_to_the_hub(vm):
+            raise OperationFailed("workvm_unavailable")
+        return await self.workvms._settled(vm)
 
     def _asked(self, vm: WorkVm) -> tuple[str, str | None]:
         """What the hub hears of a VM it lists `running` and nobody serves: the event and its reason. Only of a VM that
@@ -507,7 +526,7 @@ class PlacedTarget:
         end is not confirmed is left to the next list."""
         workvms = self.workvms
         try:
-            vm = await workvms._settled(await self._row(placement))
+            vm = await self._ended(placement)
         except OperationFailed:
             return True
         if vm is None or vm.state == "deleting":
@@ -545,7 +564,7 @@ class PlacedTarget:
         workvms = self.workvms
         if not await self._taken_up(placement):
             raise OperationFailed("workvm_unavailable")  # stopped or withdrawn: `carry` goes by that
-        vm = await workvms._settled(await self._row(placement))
+        vm = await self._ended(placement)
         if vm is not None and vm.state == "running":
             self._unmark(vm)
             await workvms.stop(vm, reason=STOPPED)
