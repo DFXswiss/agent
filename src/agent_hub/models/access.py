@@ -562,7 +562,7 @@ def walk(
 
 
 def outranks(rank: float | None, than: float | None) -> bool:
-    """A selection figure beats another (`product`): a measured one beats an unmeasured one, a higher one a lower
+    """A selection figure beats another (`product`): a measured one beats one without a figure, a higher one a lower
     one; an equal one does not - the tie goes by the order of the choice (`order_key`, the walk's order)."""
     return rank is not None and (than is None or rank > than)
 
@@ -847,7 +847,7 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
     subscription as well - its 5-hour window and week whole, capped by the week of Fable -, as the Fable variant of
     "My subscriptions" counts it (`summary.for_fable`, `summary.window_product`); for any other session a week of
     Fable is no window of the figure. None without a reading and for one that reports none of these windows: such a
-    subscription is not measured and ranks after every measured one (`order_key`); among the unmeasured ones, and as
+    subscription is not measured and ranks after every measured one (`order_key`); among those without a figure, and as
     the fallback when nothing is measured, it stays eligible.
 
     A readable reading that reports one of the two windows and not the other is measured, the missing window whole
@@ -896,7 +896,10 @@ def _read_at(reading: dict[str, Any] | None) -> tuple[Sequence[dict[str, Any]] |
     return reading["windows"], parse_time(reading["fetched_at"])
 
 
-LOGIN_CAUSES = "n.cause IN ('token_expired', 'token_refused', 'renewal_failed') AND n.fetched_at >= c.updated_at"
+LOGIN_CAUSES = (
+    "n.cause IN ('token_expired', 'token_refused', 'renewal_failed', 'login_incomplete')"
+    " AND n.fetched_at >= c.updated_at"
+)
 """SQL over a need `n` and its record `c`: the record's current version needs a login (`NEEDS_LOGIN`,
 `OWN_NEEDS_LOGIN`)."""
 NEEDS_LOGIN = (
@@ -2163,9 +2166,9 @@ LOGGED = (
 
 
 def _text(candidate: Candidate) -> str:
-    """A candidate in the log line: `<key>=<rank>`, `<key>=unmeasured` or `<key>=<reason>`."""
+    """A candidate in the log line: `<key>=<rank>`, `<key>=unread` (no figure) or `<key>=<reason>`."""
     rank = candidate.rank
-    return f"{candidate.key}={candidate.reason or ('unmeasured' if rank is None else format(rank, '.1f'))}"
+    return f"{candidate.key}={candidate.reason or ('unread' if rank is None else format(rank, '.1f'))}"
 
 
 def applies(facts: Facts, order: Order) -> bool:

@@ -38,9 +38,9 @@ WEB = Path(__file__).parents[4] / "web" / "index.html"
 
 
 @pytest.fixture
-def hub_config(migrated_db: HubDatabase, tmp_path: Path) -> HubConfig:
+def hub_config(scene_db: HubDatabase, tmp_path: Path) -> HubConfig:
     (tmp_path / "index.html").write_bytes(WEB.read_bytes())
-    return replace(load_config(hub_environ(migrated_db)), static_dir=tmp_path)
+    return replace(load_config(hub_environ(scene_db)), static_dir=tmp_path)
 
 
 @pytest.fixture

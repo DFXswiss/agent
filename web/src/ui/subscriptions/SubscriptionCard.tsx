@@ -7,12 +7,12 @@
 // the own sessions (one per provider) links to "Model access", where it is logged in; the first provider's is changed
 // there only. No token is ever shown.
 // KOR-73 (ADR-100 section 1): its own mailbox (address shown, set, removed, checked); a subscription with one logs in
-// automatically from it. Every form opens below the row and works as before. ADR-1882 as amended on 2026-12-25 and
-// 2026-12-27: the same card is every subscription of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`)
-// as its active admin manages it: no "Use" (its use mirror says whom it serves, by default its organization; an admin
-// changes it with the agent tool) and "Move back to me"; an own one offers "Move to an organization" to an admin of one
-// (`MoveSubscription.tsx`). Every card names its provider beside the state; a mailbox is the first provider's only until
-// #3379 builds the second one's automatic login.
+// automatically from it. Every form opens below the row and works as before. One whose newest measurement
+// failed says why below its line. ADR-1882 as amended on 2026-12-25 and 2026-12-27: the same card is every subscription
+// of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`) as its active admin manages it: no "Use" (its use
+// mirror says whom it serves, by default its organization; an admin changes it with the agent tool) and "Move back to
+// me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
+// provider beside the state; a mailbox is the first provider's only until #3379 builds the second one's automatic login.
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -90,8 +90,8 @@ export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
 };
 
 /** A managed subscription as a row of the one naming rule (`subscriptionNames`): an own record that does not verify
- *  says so, one not checked yet whose address nobody read says that it is not loaded (with the reload), every other one
- *  names the address its record holds. */
+ *  and one not checked yet whose address nobody read are named by their ID, every other one by the address its record
+ *  names (else the one stored for it). */
 export function cardRow(item: Subscription): SubscriptionRow {
   const own = item.owned === undefined;
   const broken = item.status === 'unverifiable';
@@ -288,8 +288,8 @@ export function SubscriptionCard({
   };
   // a new name has to be one; one nobody changed stays as it is, also none (the subscription is titled by its address)
   const named = !edited(name, seen.name) || isLabel(name.trim(), 64);
-  // the one name of a subscription (`subscriptionNames`, owner order of 2026-12-23): its address, else the sentence
-  // with its ID and the repair; its own name or "own sessions" is the second line
+  // the one name of a subscription (`subscriptionNames`, owner order of 2026-12-23): its address; its own name or "own
+  // sessions" is the second line
   const row = cardRow(item);
   const title = names.title(row);
   const detail = names.detail(row);
@@ -326,7 +326,7 @@ export function SubscriptionCard({
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <div className="flex min-w-0 flex-1 basis-44 flex-col">
           {/* the address its own record names (also through an expired login), never the address of another record
-              (`shownEmail`); without one the sentence why, with its ID and the repair */}
+              (`shownEmail`) */}
           <h3 className="font-semibold [overflow-wrap:anywhere]" data-testid="subcard.title">
             {title}
           </h3>
@@ -420,6 +420,11 @@ export function SubscriptionCard({
           </span>
         )}
       </div>
+      {item.failure !== null && item.status !== 'unverifiable' && item.status !== 'unchecked' && (
+        <p className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.failure">
+          {names.failureText(item.failure)}
+        </p>
+      )}
       {owned !== undefined && owned.sameAs !== null && (
         <p className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.same-account">
           {t('subscription-login.org.same-account-listed', { title: owned.sameAs })}

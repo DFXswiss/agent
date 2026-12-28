@@ -1,0 +1,2 @@
+f19f07cb,0,0,new,GET /v1/device/subscription-addresses
+f19f07cb,0,0,new,PUT /v1/device/subscriptions/{id}/addresses

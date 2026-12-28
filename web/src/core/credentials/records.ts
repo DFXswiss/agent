@@ -22,8 +22,10 @@
 //   `contracts/credentials/<kind>.json` allows it (`params_invalid` otherwise).
 // - `putCredential`: `PUT /v1/me/credentials/{kind}` with `expected_version` (0 = create; an update keeps the stored
 //   record ID, HUB-13); a `409 version_conflict` (another browser or device wrote in between) is retried once with
-//   the stored version. A new token of the second agent program's subscription keeps the owner's words of the record it
-//   replaces (`withKept`, PR-3381), as every login on a device does.
+//   the stored version. A subscription's record is stored only with its account's address in the same request
+//   (`address.ts`, ADR-1892 section 6e): `address_required` without one, and nothing is sent. A new token of the
+//   second agent program's subscription keeps the owner's words of the record it replaces (`withKept`, PR-3381), as
+//   every login on a device does.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
 //   `credentials` slice.
@@ -44,10 +46,12 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { EMAIL_RE } from '../requests/bodies';
 import { type RequestsContext, RequestError } from '../requests/client';
+import { ADDRESS_REQUIRED, addressFields, bodyEmail, ownOrgs, tokenAddress } from './address';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
-import { programEmail } from '../subscriptions/addresses';
+import { ownStored, programEmail } from '../subscriptions/addresses';
+import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kinds';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
 import { isContractUse, type SubscriptionUse } from './use';
@@ -302,11 +306,17 @@ export const isProgramSubscriptionBody = (value: unknown): value is ProgramSubsc
   optional(value.email, isEmail) &&
   optional(value.use, isContractUse);
 
-/** The `openai_subscription` body of a form (the token trimmed, the expiry only when given), or null when the contract
- *  does not allow it. */
+/** The `openai_subscription` body of a form (the token trimmed, the expiry only when given, the account's address as
+ *  the token itself names it), or null when the contract does not allow it or the token names none. */
 export function programSubscriptionBody(token: string, expiresAt: string): ProgramSubscriptionBody | null {
+  const email = tokenAddress(token.trim());
+  if (email === null) return null;
   const expiry = expiresAt.trim();
-  const body = expiry === '' ? { token: token.trim() } : { token: token.trim(), expires_at: expiry };
+  const body = {
+    token: token.trim(),
+    email,
+    ...(expiry !== '' && { expires_at: expiry }),
+  };
   return isProgramSubscriptionBody(body) ? body : null;
 }
 
@@ -731,6 +741,24 @@ export async function fetchRecord(context: RequestsContext, kind: CredentialKind
 export const openCode = (error: unknown): string =>
   error instanceof CryptoError || error instanceof RequestError ? error.code : 'unavailable';
 
+/** The summary of an opened subscription login by its account's address: the one the hub holds when the body names none
+ *  (`ownStored`), null when it holds none either - such a login is not listed (ADR-1892 section 6e). An address that
+ *  could not be read is not "none". */
+async function namedSummary(
+  context: RequestsContext,
+  kind: CredentialKind,
+  { header, body, summary }: Awaited<ReturnType<typeof openRecord>>,
+  keys: readonly OwnKey[],
+): Promise<Summary | null> {
+  if (!isSubscriptionKind(kind) || bodyEmail(kind, body) !== null) return summary;
+  const record = { id: String(header.id), version: header.version as number, owner: String(header.owner) };
+  const found = await ownStored(context, record, keys).catch(() => ({ email: null, missing: false }));
+  if (found.missing) return null;
+  // the summary of a subscription of either provider has its address (`summarize`)
+  const named = summary as Extract<Summary, { kind: SubscriptionKind }>;
+  return { ...named, email: found.email };
+}
+
 /** Loads, opens and summarizes every record into the `credentials` slice (module comment). */
 export async function loadCredentials(context: RequestsContext): Promise<readonly CredentialEntry[]> {
   const generation = context.store.generation;
@@ -744,7 +772,8 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
     if (record === null) continue;
     try {
       const opened = await openRecord(context, item.kind, record, keys);
-      entries.push({ ...item, status: 'verified', summary: opened.summary, code: null });
+      const summary = await namedSummary(context, item.kind, opened, keys);
+      if (summary !== null) entries.push({ ...item, status: 'verified', summary, code: null });
     } catch (error) {
       entries.push({ ...item, status: 'unverifiable', summary: null, code: openCode(error) });
     }
@@ -754,7 +783,8 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
 }
 
 /** What a new login keeps of the record it replaces, by kind: its owner's words, as on a device (`KEPT` in
- *  `agent_runner.credentials.subscriptions`). The account's address goes, because a pasted token names no account. */
+ *  `agent_runner.credentials.subscriptions`). The account's address is the one the new token names,
+ *  never the replaced record's. */
 const KEPT: Partial<Record<CredentialKind, readonly string[]>> = { openai_subscription: ['name', 'note', 'use'] };
 
 /** `body` with the words of the stored record it replaces (`KEPT`). A record that does not open is replaced, as a
@@ -790,8 +820,14 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
   const expected = stored === null ? 0 : listed!.version;
   const owned = await listOwnKeys(context, userId, identity);
   const key = sealingKey(context.store, owned);
+  const id = typeof storedId === 'string' ? storedId : uuid7(context.now());
+  const sealedFor = { id, owner: userId, epoch: key.epoch, key: key.key };
+  const state = context.store.getState();
+  const address = isSubscriptionKind(kind)
+    ? await addressFields(state, sealedFor, bodyEmail(kind, body), [], ownOrgs(state))
+    : {};
   const record = await sealRecord({
-    id: typeof storedId === 'string' ? storedId : uuid7(context.now()),
+    id,
     owner: userId,
     kind,
     version: expected + 1,
@@ -803,7 +839,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
     signer: identity.sig.privateKey,
   });
   const answer = await context.client.request('PUT', `/v1/me/credentials/${kind}`, {
-    body: { record, expected_version: expected },
+    body: { record, expected_version: expected, ...address },
   });
   if (!isRecord(answer) || answer.version !== expected + 1) throw new HubError('unavailable', 200);
   return expected + 1;
@@ -812,6 +848,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
 /** Stores `body` as the user's `kind` credential (module comment); returns the new version. */
 export async function putCredential(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   if (!validBody(kind, body)) refuse('params_invalid');
+  if (isSubscriptionKind(kind) && bodyEmail(kind, body) === null) refuse(ADDRESS_REQUIRED);
   try {
     return await putOnce(context, kind, body);
   } catch (error) {

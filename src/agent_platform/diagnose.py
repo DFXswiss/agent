@@ -57,9 +57,15 @@ from agent_runner.crypto.errors import CryptoError
 
 REASONS: dict[str, str] = {
     "no_org": "Create an organization or join one (`agent-platform org create` / `org join`).",
-    "claude_missing": "Run `agent-platform claude connect` or `agent-platform claude setup-token`.",
-    "claude_expired": "Run `agent-platform claude sync` after using Claude Code once, or `claude setup-token`.",
-    "claude_unreadable": "Store the Claude login again (`agent-platform claude connect` or `claude setup-token`).",
+    "claude_missing": "Run `agent-platform claude connect` or `agent-platform claude setup-token --email <address>`.",
+    "claude_expired": (
+        "Run `agent-platform claude sync` after using Claude Code once, or `agent-platform claude setup-token --email "
+        "<address>`."
+    ),
+    "claude_unreadable": (
+        "Store the Claude login again (`agent-platform claude connect` or `agent-platform claude setup-token --email "
+        "<address>`)."
+    ),
     "api_key_missing": "Store an API key (`agent-platform credentials set-api-key`) or change the model access.",
 }
 # Waiting reasons of a `scheduling` task (ADR-075 section 7, `contracts/enums/task-states.json`).

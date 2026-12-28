@@ -42,6 +42,8 @@ import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
 import { useOrgLabel } from '../../../subscriptions/orgNames';
+import { useRowAddresses, useSubscriptionRows } from '../../../subscriptions/served';
+import { useTexts } from '../../../subscriptions/texts';
 import { useUnits } from '../../monitoring/units';
 import { COMPUTED_PALETTE } from '../palette';
 import { LINK, TaskName, useMoney, usePersonName } from '../parts';
@@ -328,19 +330,50 @@ export const modelAttributes = (item: ViewItem<ValueModel>) => ({ 'data-model': 
 export const tierName = (t: (key: string) => string, tier: Tier | null): string =>
   t(tier === null ? 'value.tier.none' : `value.tier.${tier}`);
 
-/** A subscription for an admin: the organization when it holds the record itself (`owner_id` is `org`), its owner by
- *  the organization's member list, the operator's pool, or the plain wording of a record whose owner is no active
- *  member of the organization (`owner_id` null). No part of its ID is shown (C9, ADR-796): the row's tier and the
- *  creation of its record tell two of one owner apart, and `NameWithId` hands out the ID on request. */
-export function useSubscriptionLabel(org: string): (row: ValueSubscription) => string {
+/** A counted subscription as its row names it. */
+export interface SubscriptionLabel {
+  /** Its e-mail address (`titleById`). */
+  readonly title: string;
+  /** Whose it is: the organization when it holds the record itself (`owner_id` is `org`), its owner by the
+   *  organization's member list, the operator's pool, or the plain wording of a record whose owner is no active
+   *  member of the organization (`owner_id` null). */
+  readonly owner: string;
+}
+
+/** The counted `subscriptions` for an admin by the one name every place uses (`subscriptionNames`): the e-mail address.
+ *  A record of the reader's own list "My subscriptions" (read only when the answer lists subscriptions) is named as
+ *  that list names it; every other one by the address its row carried, opened for the reader (`useRowAddresses`). */
+export function useSubscriptionLabel(
+  org: string,
+  subscriptions: readonly ValueSubscription[],
+): {
+  readonly label: (row: ValueSubscription) => SubscriptionLabel;
+  /** The rows the page lists: one without an address is left out (ADR-1892 section 6e), one whose address only does not
+   *  open here stays, and so does every one while the reader's own list is not known. */
+  readonly listed: readonly ValueSubscription[];
+} {
   const { t } = useI18n();
+  const { title, titleById } = useTexts();
   const person = usePersonName(org);
   const organization = useOrgLabel(org, false);
-  return (row) => {
+  const rows = useSubscriptionRows(subscriptions.length > 0);
+  const addressOf = useRowAddresses(subscriptions);
+  const titleOf = (row: ValueSubscription): string => {
+    const found = rows?.get(row.subscriptionId);
+    return found === undefined ? titleById(row.subscriptionId, addressOf(row)) : title(found);
+  };
+  const ownerOf = (row: ValueSubscription): string => {
     if (row.ownerId === org) return organization;
     if (row.pool) return t('value.subscription.pool');
     if (row.ownerId === null) return t('value.subscription.no-member');
     return person(row.ownerId);
+  };
+  return {
+    listed: subscriptions.filter((row) => row.address !== null || rows === null || rows.has(row.subscriptionId)),
+    label: (row) => ({
+      title: titleOf(row),
+      owner: ownerOf(row),
+    }),
   };
 }
 

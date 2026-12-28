@@ -4,7 +4,7 @@
 A further subscription logged in with the full login (`kind: "oauth_login"`, `login/full_login.py`) holds a
 short-lived access token (`token`, `expires_at`) and a refresh token. The `quota` task of the device that measures
 the owner (`further.FurtherPoller`, owners of `quota_poll_owners` - never two devices at once) calls `Renewer.renew`
-for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usage endpoint answered `401`:
+for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usage endpoint answered `401` (step 5a):
 
 1. **Fresh record.** The record is fetched anew (`subscriptions.fetch`); a record without both tokens (not logged
    in, logged out by its owner, refused before) or whose fresh version is not due (a newer login) is not renewed.
@@ -42,14 +42,16 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    other answer, a malformed one or a network error is tried again after `RETRY_S`.
 5a. **Refused or waiting** (`Renewer.waits`, `Outcome`), for both programs: after a `401` of the usage endpoint the
    login is renewed once. Only the provider's own refusal of that renewal (`REFUSALS`: `400`, `401`) or a `401` for the
-   renewed login settles that the login is refused. The settled login is renewed again after the next settled reading,
-   24 h later; one whose access token ends before that is still renewed `RENEW_BEFORE_S` before its end. All of this
-   belongs to one version of the record (`refusals`; `tried` and `denied` below): another login that takes its place
-   gets its own renewal, and only after a `401` of its own: the record fetched for the renewal is renewed before its
-   time only when it still is the refused version. A renewal that failed for any other reason (a network error, a
+   renewed login settles that the login is refused. It is read on in every round, and the next refusal renews it again
+   only once the endpoint took a token of it, or `REFUSED_AGAIN_S` later: repeated refusals never use up one refresh
+   token after the other. One whose access token ends before that is still renewed `RENEW_BEFORE_S` before its end. All
+   of this belongs to one version of the record (`refusals`; `tried` and `denied` below): another login that takes its
+   place gets its own renewal, and only after a `401` of its own: the record fetched for the renewal is renewed before
+   its time only when it still is the refused version. A renewal that failed for any other reason (a network error, a
    timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) says nothing about the
-   login: nothing is reported, what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and
-   the reading is tried again soon (`EARLY_RETRY_S`), once per outage, then with every round.
+   login: no need is reported, what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and
+   the reading is tried again soon (`EARLY_RETRY_S`), once per outage, then with every round; that the reading failed
+   is told as after any other failure (`outcome`).
 
 6. **Central measurement** (ADR-538 section 6, step P2; `central.renewals`): once the hub says the measurement runs
    centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
@@ -113,6 +115,8 @@ class Outcome(Enum):
 
 RENEW_BEFORE_S = 1800.0
 """Renew this long before the access token expires (sessions on other devices learn of it through the hint)."""
+REFUSED_AGAIN_S = 86_400.0
+"""How long after a renewal for a refusal the next refusal renews no login, unless the endpoint took a token since."""
 RETRY_S = 60.0
 EARLY_RETRY_S = (30.0, 60.0, 120.0, 240.0)
 """Seconds until the next try after each passing failure of an early reading (together less than the poll interval);
