@@ -285,14 +285,32 @@ SELECT gen_random_uuid(), w.seq, gen_random_uuid(), w.session_id, %(task)s, w.ca
 """
 
 
+def _planned(connection: psycopg.Connection[Any], statement: str, params: Any) -> dict[str, Any]:
+    """The plan of `statement` as PostgreSQL explains it (`EXPLAIN (FORMAT JSON)`): `Plan`, and `JIT` where it would
+    compile it."""
+    ((explained,),) = connection.execute("EXPLAIN (FORMAT JSON) " + statement, params).fetchall()
+    return dict(explained[0])
+
+
+def _nodes(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """The node `plan` and every node below it."""
+    return [plan, *(node for below in plan.get("Plans", ()) for node in _nodes(below))]
+
+
+def _conditions(nodes: list[dict[str, Any]], index: str) -> list[str]:
+    """What each scan of `index` looks up in it (`Index Cond`); empty for a scan that walks it from end to end."""
+    return [str(node.get("Index Cond", "")) for node in nodes if node.get("Index Name") == index]
+
+
 def test_the_reservations_and_the_rollout_are_read_by_their_indexes(scene: Moves) -> None:
     """ADR-1191: every work start reads `diskroom.RESERVED_SQL`, and a waiting one in a rollout `starts.ROLLOUT_SQL`.
     Neither reads a whole table - the VMs by the partial indexes of the live and of the stopped ones, the sessions
     without a VM, the granted starts and the live placed runs and work VMs by theirs, the ticket by its primary key. The
     rows and the look share one transaction that is rolled back, so no statistics of them exist and the planner judges
     the same scene in every run; `enable_seqscan` is off, as it takes that scan for a test's few devices, sessions and
-    placements. Without its index a table is then walked by another one, so each index is asked for by its name. What
-    the plan of a whole fleet costs, the next test judges."""
+    placements. Without its index a table is then walked by another one, so each index is asked for by its name and by
+    the column it looks up: a scan of the whole index has no such condition. What the plan of a whole fleet costs, the
+    next test judges."""
     now = scene.now()
     task, session = scene.task()
     grant(scene, session, 1, gib=15, granted=None)
@@ -309,26 +327,25 @@ def test_the_reservations_and_the_rollout_are_read_by_their_indexes(scene: Moves
         for history in (_DELETED_VMS, _RUNS_ELSEWHERE):
             connection.execute(history, {**values, "now": now, "count": HISTORY})
         connection.execute("SET LOCAL enable_seqscan = off")
-
-        def plan(statement: str, sent: Any) -> str:
-            return "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, sent).fetchall())
-
-        reserving = plan(diskroom.RESERVED_SQL, params)
-        marking = plan(starts.ROLLOUT_SQL, (now - starts.ROLLOUT_MAX, seq))
+        reserving = _nodes(_planned(connection, diskroom.RESERVED_SQL, params)["Plan"])
+        marking = _nodes(_planned(connection, starts.ROLLOUT_SQL, (now - starts.ROLLOUT_MAX, seq))["Plan"])
         assert starts._rollout(connection, seq, now, now) == ({"rollout": True}, now)
-    for table in ("vm", "work_start", "run_placement"):
-        assert f"Seq Scan on {table} " not in reserving, reserving
-    for index in (
-        "vm_device_counted",
-        "vm_device_stopped",
-        "session_vm_awaited",
-        "run_placement_target",
-        "work_start_granted_at",
-        "work_placement_target",
+    whole = {node["Relation Name"] for node in (*reserving, *marking) if node["Node Type"] == "Seq Scan"}
+    assert not whole & {"vm", "work_start", "run_placement", "work_placement", "session"}, reserving
+    for index, column in (
+        ("vm_device_counted", "device_id"),
+        ("vm_device_stopped", "device_id"),
+        ("session_vm_awaited", "device_id"),
+        ("run_placement_target", "target"),
+        ("work_start_granted_at", "caller"),
+        ("work_placement_target", "target"),
     ):
-        assert index in reserving, reserving
-    assert "Seq Scan on work_start " not in marking, marking
-    assert "work_start_pkey" in marking, marking
+        found = _conditions(reserving, index)
+        assert found, (index, reserving)
+        assert all(f"({column} = " in condition for condition in found), (index, found)
+    keyed = _conditions(marking, "work_start_pkey")
+    assert keyed, marking
+    assert all("(seq = " in condition for condition in keyed), keyed
 
 
 FLEET = 300
@@ -372,35 +389,34 @@ grants of 15 GiB by its place in the fleet, a live placed run of 10 GiB and a ne
 deleted ones."""
 
 
-def test_a_whole_fleet_is_reserved_per_device_by_a_plan_postgresql_never_compiles(scene: Moves) -> None:
+def test_a_whole_fleet_is_reserved_per_device_by_a_plan_postgresql_never_compiles(
+    scene: Moves, owner: psycopg.Connection[Any]
+) -> None:
     """The one statement over every device of a fleet gives each device the sums of its own grants, runs and session
     VMs, and its plan stays below the cost at which PostgreSQL compiles it, also on a server built without the
     compilation. The control: the same statement without the floor of the grants passes that cost on the same rows, so
-    the scene is large enough to show the regression. The rows get statistics; they are rolled back."""
+    the scene is large enough to show the regression. The rows and their statistics are the owner's, in a transaction
+    that is rolled back: PostgreSQL skips the `ANALYZE` of the hub's own role, which owns no table, with a warning."""
     now = scene.now()
     task, session = scene.task()
     values = {"now": now, "devices": FLEET, "old": OLD_GRANTS, "session": session, "task": task}
     floor = " AND x.granted_at > %(floor)s"
     assert diskroom.RESERVED_SQL.count(floor) == 1
-    with seeding(scene.desk.hub.pool) as connection, connection.transaction(force_rollback=True):
-        fleet = [str(row[0]) for row in connection.execute(_FLEET, values).fetchall()]
+    with owner.transaction(force_rollback=True):
+        fleet = [str(row[0]) for row in owner.execute(_FLEET, values).fetchall()]
         for rows in (_FLEET_GRANTS, _FLEET_RUNS, _FLEET_VMS):
-            connection.execute(rows, {**values, "fleet": fleet})
-        connection.execute("ANALYZE hub.device, hub.work_start, hub.run_placement, hub.vm")
-        found = diskroom.reservations(connection, fleet, now)
+            owner.execute(rows, {**values, "fleet": fleet})
+        owner.execute("ANALYZE hub.device, hub.work_start, hub.run_placement, hub.vm")
+        found = diskroom.reservations(owner, fleet, now)
         params = {
             "ids": fleet,
             "floor": now - diskroom.WINDOW,
             "pending": now - diskroom.PENDING,
             "skew": diskroom.SKEW.total_seconds(),
         }
-
-        def planned(statement: str) -> dict[str, Any]:
-            ((explained,),) = connection.execute("EXPLAIN (FORMAT JSON) " + statement, params).fetchall()
-            return dict(explained[0])
-
-        reserving, unbounded = planned(diskroom.RESERVED_SQL), planned(diskroom.RESERVED_SQL.replace(floor, ""))
-        ((jit_above,),) = connection.execute("SELECT current_setting('jit_above_cost')::float8").fetchall()
+        reserving = _planned(owner, diskroom.RESERVED_SQL, params)
+        unbounded = _planned(owner, diskroom.RESERVED_SQL.replace(floor, ""), params)
+        ((jit_above,),) = owner.execute("SELECT current_setting('jit_above_cost')::float8").fetchall()
     assert found == {
         device: diskroom.Reserved(
             work_mib=(1 + place % 3) * 15 * GIB + 10 * GIB,
