@@ -1118,8 +1118,9 @@ a subagent's parent learns the failed start); a resume that left its own VM and 
 as before.
 Every wait of these is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
 a move is logged as `reason=moved from= via=`.
-A resume whose own VM is stopped and finds no room to start again ends `capacity_exhausted`, and the session fails with it wherever the hub then goes on elsewhere (a pending prompt, a monitor, a fix order, a conflict notice).
-Nothing of the hub follows the wake for a finished subagent, operation or open step (§9) and the continuation of a failed turn: there the session stays `suspended` without any transition (`resume_deferred reason=capacity_exhausted`, not counted as an attempt, no alert), and the next reconcile run wakes it again.
+A resume whose own VM is stopped and finds no room to start again ends `capacity_exhausted`, and the session fails with it; the hub then goes on elsewhere for a pending prompt, a monitor, a fix order or a conflict notice.
+A wake for a person's terminal or a Telegram message fails the session as well, although nothing of the hub follows it.
+The wake for a finished subagent, operation or open step (§9) and the continuation of a failed turn wait instead: the session stays `suspended` without any transition (`resume_deferred reason=capacity_exhausted`, not counted as an attempt, no alert), and the next reconcile run wakes it again.
 For a ping it does so while the ping is younger than 3600 s; after that the session sees it with its next prompt.
 New tasks and new subagents avoid a full VM by the rule above; a
 new subagent passes its parent's VM of an older golden or size over before its room is measured

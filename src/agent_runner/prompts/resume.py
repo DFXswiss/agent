@@ -155,10 +155,11 @@ UNEXPECTED = "agent_start_failed"
 VM_FULL = "vm_full"
 """The session's own VM has no room and the session may not leave it (`VmManager._stays`): the resume waits."""
 NO_ROOM = "capacity_exhausted"
-"""The device has no room for any VM of the session, its own stopped one included. The resume fails with it wherever the
-hub then goes on elsewhere: it places the next attempt for a pending prompt (03-api.md section 4.6), and a new session
-for a monitor, a fix order or a conflict notice once the last one ended. A wake nothing of the hub follows
-(`Resumer.wake` with `waits_for_room`) leaves a `suspended` session as it is instead, as with `VM_FULL`: the failure
+"""The device has no room for any VM of the session, its own stopped one included. The resume fails with it, and the hub
+then goes on elsewhere: it places the next attempt for a pending prompt (03-api.md section 4.6), and a new session for a
+monitor, a fix order or a conflict notice once the last one ended. A wake for a person's terminal or a Telegram message
+fails with it too, although nothing of the hub follows. The wake of a ping and the continuation of a failed turn
+(`Resumer.wake` with `waits_for_room`) leave a `suspended` session as it is instead, as with `VM_FULL`: the failure
 would end the task."""
 VM_REASONS = frozenset({"vm_start_failed", NO_ROOM, "vm_set_aside", VM_FULL})
 RESTART_LINE = "- Restarted session: first read the messages of task {task_id} with `get_task_messages`."
