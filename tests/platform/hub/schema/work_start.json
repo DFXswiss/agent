@@ -18,7 +18,8 @@
     ["operation_id", "uuid"],
     ["granted_at", "timestamp with time zone"],
     ["room_elsewhere", "boolean"],
-    ["rollout_at", "timestamp with time zone"]
+    ["rollout_at", "timestamp with time zone"],
+    ["vault_items", "ARRAY"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
@@ -32,7 +33,9 @@
       "whether another eligible device had room while the ticket had no grant (ML-18, migration",
       "20261222190010_work_start_room_elsewhere)",
       "when it was last judged while a rollout held its device closed (PR 3021, migration",
-      "20261226200500_work_start_rollout)"
+      "20261226200500_work_start_rollout)",
+      "the vault items a test run named with its first poll, IDs only (ADR-1776 section 5, migration",
+      "20261228133052_work_start_vault_items)"
     ],
     "writer": [
       "a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)"
