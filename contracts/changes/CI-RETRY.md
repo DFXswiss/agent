@@ -5,8 +5,9 @@ ADR-027 section 3 (additive: every message that was valid stays valid).
 A check of the platform's CI controller (spec 16 section 18.1) that ends `error` because of a fault of the platform's
 infrastructure - no CI VM (`workvm_unavailable`, `upstream_error`, `device_short`, `volume_failed`, the queue's
 `timeout`), a VM that was lost (`vm_lost`), the transfer or start in the VM (`transfer_failed`, `start_failed`), a
-runner restart (`runner_restarted`) - runs again, if it is a light check (a heavy check runs again only by a person's
-hand, ADR-902, by a new command - also one the release rule `staging` -> `main` started by itself, ADR-1929), by a schedule the hub decides and sends; the controller on the pool device only carries it out
+runner restart (`runner_restarted`) - runs again by a schedule the hub decides and sends.
+A heavy check has a schedule of its own (`heavy`): it runs again by itself once, and only after a runner restart; after every other end it runs again only by a person's new command (ADR-902), also one the release rule `staging` -> `main` started by itself (ADR-1929).
+The controller on the pool device only carries the schedule out
 (KONZEPT E-76, ADR-820 section 4: "the retry schedule of an operation as a field", "the thresholds as fields of the
 device's desired state").
 
@@ -20,14 +21,19 @@ device's desired state").
   60 s and then 300 s, the reasons listed above.
   The end of a check's own command - `failed` (its exit code) or `timed_out` (its own time limit) - is no `error` and
   never runs again by itself; nor does `passed` or `cancelled`.
+- Added 2026-12-28 (#3866): the optional object `heavy` with `attempts` (runs of one heavy check at most, the first
+  included, 1-10) and `reasons` (1-32 codes of the same form); the waits are those of `backoff_s`.
+  The hub sends 2 runs and the one reason `runner_restarted`.
+  Without it (an older hub) no heavy check runs again by itself; an older runner reads past it and leaves a heavy check
+  as it ended.
 - An older hub sends no `ci_retry`: the device repeats nothing, as before (no default of the device).
 
 ## The runner's CI area (local socket, not a contract of the hub)
 
-- Op `retry`: answers `{"retry": {attempts, backoff_s, reasons}}` from the latest device state once its shape fits the
-  contract, else `{"retry": null}`; before the first device state after a start of the runner it refuses `not_ready`
-  (not known yet).
-  The controller audits and counts an `error` end at once, but the retry decision of a light check waits until the
+- Op `retry`: answers `{"retry": {attempts, backoff_s, reasons, heavy?}}` from the latest device state once its shape
+  fits the contract, else `{"retry": null}`; before the first device state after a start of the runner it refuses
+  `not_ready` (not known yet).
+  The controller audits and counts an `error` end at once, but the retry decision, of a heavy check as well, waits until the
   answer is known - its status meanwhile `pending` "ended (REASON), waiting for the retry schedule", at most 300 s
   (`UNJUDGED_KEEP_S`), then it is judged as without a schedule.
   A person's new command that names such a check runs it again under its next key.
@@ -44,14 +50,14 @@ device's desired state").
   definition of the base with `error` "superseded by a changed .agent/ci.json on the base", for a head refused now
   with `error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
   An older runner answers `unknown_op`; the controller then repeats nothing.
-- The controller queues such a light check again under a new key and posts `pending` "retry N/M after REASON" on its
+- The controller queues such a check again under a new key and posts `pending` "retry N/M after REASON" on its
   status; after the last run its `error` names the attempts ("... after M attempts").
   The ledger keeps the count of each open check (`tries`), the end of its wait on the wall clock (`waits`, at most the
   contract's 3600 s from a restart on) and the reason with the schedule's `attempts` (`again`), all absent in a ledger
   of an older start, so a restart of the controller keeps the bound, the wait and the status.
   Of a run that ended under a later key than its first, or ended `error`, the ledger keeps the key and the end
   (`ended`, absent in a ledger of an older start), with the schedule's count (`tries`) and whether the `error` was
-  judged for good (`final`: the bound reached, a reason not listed, no schedule, a heavy check), and the description
+  judged for good (`final`: the bound reached, a reason not listed, no schedule), and the description
   of its status (`status`); it keeps every ended run of a heavy or ordered check as well.
   A restarted controller never gives a check a fresh budget of runs and never joins an old key: without a new command
   nothing runs again - a check that ended for good (`success`, `failure`, a final `error`; a success after a retry
@@ -68,4 +74,4 @@ whose run on that head ended `error` when a new comment names it - never a light
 again.
 Within one run of the controller that holds for a heavy check as well; after a restart a new command runs a heavy
 check again whatever its end (the escape hatch of ADR-889: its red status otherwise keeps blocking the merge).
-A handled comment is never applied again, and nothing runs again by itself except a light check by the retry schedule.
+A handled comment is never applied again, and nothing runs again by itself except by the retry schedule.

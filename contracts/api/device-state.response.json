@@ -2420,6 +2420,33 @@
               "minItems": 1,
               "maxItems": 32,
               "uniqueItems": true
+            },
+            "heavy": {
+              "type": "object",
+              "description": "the schedule of a heavy check, with the same backoff_s: its own number of runs and its own closed reasons. Absent (an older hub): no heavy check is repeated; an older runner reads past it",
+              "properties": {
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10,
+                  "description": "runs of one heavy check at most, the first included"
+                },
+                "reasons": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                  },
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "attempts",
+                "reasons"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

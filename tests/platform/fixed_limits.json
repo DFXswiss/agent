@@ -4014,6 +4014,8 @@
    "/oneOf/1/properties/ci_retry/properties/attempts/maximum": "retry",
    "/oneOf/1/properties/ci_retry/properties/backoff_s/items/maximum": "time",
    "/oneOf/1/properties/ci_retry/properties/backoff_s/maxItems": "retry",
+   "/oneOf/1/properties/ci_retry/properties/heavy/properties/attempts/maximum": "retry",
+   "/oneOf/1/properties/ci_retry/properties/heavy/properties/reasons/maxItems": "answer",
    "/oneOf/1/properties/ci_retry/properties/reasons/maxItems": "answer",
    "/oneOf/1/properties/credentials_changed/maxItems": "answer",
    "/oneOf/1/properties/delivered_prompt_event_ids/additionalProperties/maxItems": "answer",

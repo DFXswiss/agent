@@ -2258,7 +2258,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    escape hatch of ADR-889), and the hub's retry
    schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
-   the bound the hub's); a heavy check runs again only by a new command (ADR-902).
+   the bound the hub's); a heavy check runs again by itself once, only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 2/2 after runner_restarted", [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
    A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
    `statuses` `aggregate` (step 6, `controller.posts_check`).
    A replay never starts a check again; only a new comment
@@ -2307,7 +2307,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    before, the order the Review 1 comments were found); once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).
    A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
    A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back, it runs anew.
-   A restart of the runner ends every check; the controller marks it `error` (`runner_restarted`) and never repeats it silently (D-14 open).
+   A restart of the runner ends every check; the controller ends it `error` (`runner_restarted`) and never repeats it silently (D-14 open): the hub's schedule runs it again with a status that says so, a heavy one once (step 4).
 6. **Report.**
    Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`

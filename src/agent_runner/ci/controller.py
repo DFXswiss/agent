@@ -209,14 +209,15 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   and the VM. GitHub gets no line of the output, and nobody keeps the complete output (the hub stores no full log,
   ADR-080 addendum of 2026-12-12): the head's page shows the state, the counts and the size of the output. A check
   the runner no longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never
-  repeated silently.
+  repeated silently: the hub's schedule runs it again visibly (**again**).
 - **again** (contracts/changes/CI-RETRY.md): the hub decides whether a check that ended `error` runs again and sends
   its schedule in the device state (`ci_retry`: the closed reasons of an infrastructure fault, the number of runs and
   the waits), which the runner hands over on every tick (`retry`, `_ask_retry`). A light check that ended `error` with
   a listed reason and ran fewer than `attempts` times is queued again under a new key after its wait (`_again`), its
   status `pending` "retry <n>/<attempts> after <reason>" - visibly, never silently; after the last run its `error`
-  names the attempts. A heavy check never runs again by itself (ADR-902), only by a new command (step 2a); also
-  one the release rule `staging` -> `main` started (ADR-1929) runs once per head.
+  names the attempts. A heavy check runs again by itself only by its own part of the schedule (`heavy`): once, after a
+  restart of the runner cut it, also one the release rule `staging` -> `main` started (ADR-1929); after every other
+  end only by a new command (step 2a, ADR-902).
   `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and `cancelled` never run again
   by themselves, and without the hub's schedule nothing does.
 
@@ -2111,8 +2112,8 @@ class Controller:
                 waited = min(max(0.0, self.wall() - pending), UNJUDGED_KEEP_S)
                 self._await(run, self.clock() - waited, pending, shown)
             elif not again and (state in ENDED_FOR_GOOD or (state == "error" and final) or check.heavy):
-                # (a heavy check no command names is one the release rule `RELEASE_HEAVY` queued, ADR-1929: it ran
-                # once on the head, whatever its end, and only a person's new command runs it again)
+                # (a heavy check no command names is one the release rule `RELEASE_HEAVY` queued, ADR-1929: its end was
+                # judged by the hub's schedule before the restart, and only a person's new command runs it again)
                 # a check no command names that ended for good before the restart - a final `error` (Review 1 round 5),
                 # or a `failure` or `success` (a light check whose run again passed or failed): it stays ended - no
                 # start, so no runner that forgot its key (more than an hour later, or after a reboot) runs it afresh;
@@ -3414,11 +3415,11 @@ class Controller:
     async def _ended(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:
         """A check ended: its end is audited and counted at once (`_take_end`), then the hub's schedule decides whether
         it runs again (`_again`). While the schedule is not known (the runner has no device state yet after its start)
-        the decision of a light check's `error` waits (`Run.awaiting`, `_judge`): its status says so, and it is judged
-        on a later tick, at the latest after `UNJUDGED_KEEP_S` as without a schedule (a heavy check never runs again by
-        itself, ADR-902, so its end is judged at once)."""
+        the decision of an `error` waits (`Run.awaiting`, `_judge`): its status says so, and it is judged on a later
+        tick, at the latest after `UNJUDGED_KEEP_S` as without a schedule. That holds for a heavy check as well: the
+        restart that cut it is exactly when the schedule is not known."""
         await self._take_end(head, run, answer)
-        if run.state == "error" and not self.schedule_known and not run.check.heavy:
+        if run.state == "error" and not self.schedule_known:
             self.log(f"ci.check_unjudged number={head.number} check={run.check.name}")
             self._await(run, self.clock(), self.wall())
             return
@@ -3476,6 +3477,14 @@ class Controller:
             state, description = run.want
             run.want = (state, f"{description} after {run.tries + 1} attempts")
 
+    def _schedule_of(self, check: Check) -> Mapping[str, Any] | None:
+        """The hub's schedule for `check`: a heavy one has its own runs and reasons (`heavy`) with the same waits; None
+        while the hub sent none for it (an older hub or runner), then the check is not repeated."""
+        if self.schedule is None or not check.heavy:
+            return self.schedule
+        heavy = self.schedule.get("heavy")
+        return {**self.schedule, **heavy} if isinstance(heavy, Mapping) else None
+
     def _again(self, head: Head, run: Run) -> None:
         """Carry out the hub's retry schedule (`schedule`, contracts/changes/CI-RETRY.md) for a check that just ended
         and was audited: one that ended `error` with a reason the schedule lists and ran fewer than its `attempts`
@@ -3483,19 +3492,17 @@ class Controller:
         from now (the last value for every later retry), its status `pending` "retry <n>/<attempts> after <reason>";
         once it ran `attempts` times its `error` names them. A check that failed, timed out, passed or was cancelled,
         an `error` the schedule does not list, and every check while no schedule came (an older hub or runner) stay as
-        they ended. Only a light check runs again by itself: a heavy check starts only by a person's hand (ADR-902,
-        ADR-863), so after an `error` it runs again only by a new command (`_order_again`). The device decides none of
-        this: the hub sent the reasons, the bound and the waits (KONZEPT E-76, ADR-820 section 4)."""
-        schedule = self.schedule
+        they ended. A heavy check has a schedule of its own (`_schedule_of`): the hub lists only the restart of the
+        runner, once; after every other `error` it runs again only by a person's new command (ADR-902, `_order_again`).
+        The device decides none of this: the hub sent the reasons, the bound and the waits (KONZEPT E-76, ADR-820
+        section 4)."""
+        schedule = self._schedule_of(run.check)
         if run.state != "error":
             return
         # a run judged for good before a restart (`Run.final`) is restored as ended and never ends here again
         if schedule is None or run.reason not in schedule["reasons"]:
             run.final = True
             return
-        if run.check.heavy:
-            run.final = True
-            return  # ADR-902: a heavy suite starts only by a person's hand, also again (`_order_again`)
         if run.tries + 1 >= schedule["attempts"]:
             run.final = True
             self._name_attempts(run)
