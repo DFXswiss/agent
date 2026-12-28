@@ -2,12 +2,18 @@
 `agent_hub.prflow.plan`, ADR-1661 section 6 step 3).
 
 `World` plays one invented pull request for hours: its heads, reviews, light runs, conflicts, waits, holds and cycles
-happen at random times, once a pass the real assessor (`facts.assessment_of`) and the real `plan.plan` decide and their
-intents and statuses are kept as the store keeps them, and another path carries out each of them - a while after the
-planner recorded it, or on its own within the pass before. So every history here is one of a planner and another path
-that decide the same. Two things hold for all of them, for a repository with its own re-run and for one whose retries
-are a person's: none of its cases is `unexplained`, and without one of its intents nothing agrees in that intent's
-place.
+happen at random times, once a pass the real assessor (`facts.assessment_of`) and the real `plan.plan` decide and
+their intents and statuses are kept as the store keeps them, and another path carries out each of them - a while after
+the planner recorded it, or on its own within the pass before. In some worlds the hub itself carries out the starts,
+re-runs, cancels and Readies instead: a write that no longer holds is stale, one that fails is recorded again, and one
+GitHub took in part is completed by the next. A pull request is closed for seconds or for an hour, a head is left more
+than once, and some light runs belong to a second pull request as well. So every history here is one of a planner and
+a path that decide the same, and for all of them, for a repository with its own re-run and for one whose retries are a
+person's:
+
+- none of its cases is `unexplained`, but a write that failed and what GitHub took of it;
+- without one of its intents nothing agrees in that intent's place, and without a fact nothing agrees for it;
+- every intent is one case, and the days it is cut into have together the cases of the whole, each once.
 """
 
 from __future__ import annotations
@@ -24,10 +30,10 @@ import pytest
 
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light
-from agent_hub.prflow import facts, parity, plan, routes
+from agent_hub.prflow import facts, parity, parity_store, plan, routes
 from agent_hub.prflow.events import View
 from agent_hub.prflow.parity import Change, History, Intent, Review, Run
-from agent_hub.prflow.runs import RED
+from agent_hub.prflow.runs import CLOCKS, RED
 from tests.platform.hub.automerge.test_conditions import PASSING
 
 AT = datetime.fromisoformat("2026-11-20T10:00:00.000+00:00")
@@ -36,12 +42,16 @@ REPOS = ("a/b", "dfxswiss/agent")
 """A repository with its own re-run, and one whose retries are a person's."""
 CHAIN = routes.Chain.of(("develop", "staging", "main"))
 APP, PERSON = "invented-app[bot]", "dev-one"
-SEEDS = range(40)
+SEEDS = (*range(40), 58, 73, 220)
+"""The first ones, two in which a cancel is answered - by the hub's own write and by another path -, and one in which
+the kept rows do not say whose a run was."""
 HOURS = 8
 """How long things happen at random; then what still waits is let go and the pull request is brought to its end."""
 MORE = 6
 """The hours after them in which it ends at the latest."""
 JOBS = parity.ORDERS
+WRITES = (*parity.RUN_KINDS, "ready")
+"""What the hub carries out itself in the worlds where it writes."""
 
 
 class World:
@@ -69,6 +79,10 @@ class World:
         self.requests: list[tuple[str, str]] = []
         self.lifted: list[datetime] = []
         self.merged_by: str | None = None
+        self.writes = self.random.random() < 0.4
+        self.linked = self.random.random() < 0.3
+        self.torn: dict[tuple[str, int], datetime] = {}
+        """When the hub first claimed a start GitHub took in part, by its head and open cycle."""
 
     # --- the clock
     def later(self, low: float, high: float, call: Callable[[], None]) -> None:
@@ -170,7 +184,7 @@ class World:
         if self.state == "open":
             self.state = "closed"
             self.changes.append(Change("closed", self.now, "open", "closed"))
-            self.later(5, 3600, self.reopen)
+            self.later(5, self.random.choice((50, 3600)), self.reopen)
 
     def reopen(self) -> None:
         if self.state == "closed":
@@ -186,13 +200,17 @@ class World:
             self.later(3600, 7200, self.merge)
 
     # --- the light runs
-    def clocked(self) -> datetime:
+    def clocked(self, apart: float = 10) -> datetime:
         """GitHub's time of what the hub learns now."""
-        return self.now - timedelta(seconds=self.random.uniform(0, 10))
+        return self.now - timedelta(seconds=self.random.uniform(0, apart))
 
-    def start(self, *, dispatched: bool = True) -> None:
-        for file in FILES:
-            self.begin(Run(self.head, len(self.runs) + 1, 1, file, "", None, dispatched, self.clocked(), self.now))
+    def start(self, *, dispatched: bool = True, files: tuple[str, ...] = FILES) -> None:
+        for file in files:
+            # a run of two pull requests is none the hub writes to, and of some the kept rows do not say whose they are
+            own = self.random.choice((True, True, True, False, None)) if self.linked else True
+            made = self.clocked(4.9)
+            run = Run(self.head, len(self.runs) + 1, 1, file, "", None, dispatched, made, self.now, own, own)
+            self.begin(run)
 
     def begin(self, run: Run) -> None:
         run = replace(run, status="in_progress", conclusion=None, ended=self.now)
@@ -295,12 +313,51 @@ class World:
             detail = {"cycle": "0", **intent.detail}
             self.keys[intent.key] = (intent.kind, intent.head_sha, self.now, detail)
             self.intents.append(Intent(intent.kind, intent.head_sha, self.now, detail=detail))
-            if intent.kind == "ci_cancel":
+            if self.writes and intent.kind in WRITES:
+                place = len(self.intents) - 1
+                self.later(1, 300, lambda place=place, key=intent.key: self.write(place, key))  # type: ignore[misc]
+            elif intent.kind == "ci_cancel":
                 self.later(1, 50, lambda head=intent.head_sha: self.cancel(head))  # type: ignore[misc]
             elif intent.kind not in parity.NO_FACT:
                 high = 300 if intent.kind in parity.STARTS else 900
                 self.later(1, high, lambda kind=intent.kind: self.follow(kind, self.head))  # type: ignore[misc]
         self.later(60, 60, self.look)
+
+    # --- the hub's own writes
+    def write(self, place: int, key: str) -> None:
+        """Carry out the intent at `place` as `prflow.live` does; one whose write is lost is planned again."""
+        intent = self.intents[place]
+        kind, here = intent.kind, intent.head == self.head and self.state == "open"
+        if here and kind == "ci_rerun" and any(run.conclusion is None for run in self.newest()):
+            self.later(60, 60, lambda: self.write(place, key))
+            return
+        cycle = kind not in parity.STARTS or intent.detail["cycle"] == str(self.cycle)
+        holds = not here if kind == "ci_cancel" else here and cycle and kind in self.wanted()
+        lost = "stale" if not holds else self.random.choices(("", "refused:unsent_throttled"), (90, 10))[0]
+        partly = not lost and kind in parity.STARTS and self.random.random() < 0.2
+        outcome = lost or ("refused:again_partly" if partly else "done")
+        mode = "hub" if kind == "ready" else "live"
+        claimed = None if lost == "stale" else self.now
+        self.intents[place] = replace(intent, mode=mode, outcomes=frozenset({outcome}), claimed=claimed)
+        if outcome != "done":
+            del self.keys[key]
+        if partly:
+            self.restart(FILES[:1])
+            self.torn.setdefault((self.head, self.cycle), self.now)
+        elif kind in parity.STARTS and not lost:
+            self.restart(FILES)
+        elif kind == "ci_cancel" and not lost:
+            self.cancel(intent.head)
+        elif not lost:
+            self.did.add((kind, self.head, ""))
+            self.act(kind)
+
+    def restart(self, files: tuple[str, ...]) -> None:
+        """Start those of `files` that have no run since the first attempt GitHub took in part (`live._restarted`)."""
+        since = self.torn.get((self.head, self.cycle), self.now) - CLOCKS
+        own = [run for run in self.runs.values() if run.head == self.head and run.dispatched]
+        begun = {run.file for run in own if run.created_at is not None and run.created_at >= since}
+        self.start(files=tuple(file for file in files if file not in begun))
 
     # --- the other path
     def wanted(self) -> set[str]:
@@ -310,7 +367,7 @@ class World:
         kinds = {intent.kind for intent in self.planned(plan.Done(), found).intents}
         if any(run.conclusion is None for run in self.newest()):
             kinds.discard("ci_rerun")
-        if any(run.attempt > 1 for run in self.newest()):
+        if any(run.attempt > 1 for run in self.newest()) or ("ci_rerun", self.head, "") in self.did:
             key = plan.intent_key(self.repo, 7, self.head, "ci_rerun")
             long = plan.Done(keys=frozenset({key}), rerun_at=self.now - timedelta(hours=1))
             kinds = kinds - {"ci_rerun"} | {intent.kind for intent in self.planned(long, found).intents}
@@ -322,7 +379,7 @@ class World:
             self.later(0, 55, self.early)
 
     def early(self) -> None:
-        for kind in sorted(self.wanted() - {"ci_cancel", "status"}):
+        for kind in sorted(self.wanted() - {"ci_cancel", "status", *(WRITES if self.writes else ())}):
             self.follow(kind, self.head, again=False)
 
     def follow(self, kind: str, head: str, *, again: bool = True) -> None:
@@ -351,7 +408,7 @@ class World:
             self.start()
         elif kind == "ci_rerun":
             for run in self.newest():
-                if run.conclusion in RED:
+                if run.conclusion in RED and self.owned(run.rerunnable):
                     self.begin(replace(run, attempt=run.attempt + 1))
         elif kind == "ready":
             self.turn(False, APP)
@@ -373,10 +430,15 @@ class World:
             self.jobs.append((f"review_{run}", head, self.now))
             self.later(60, 1200, lambda: self.reviewed(run, head))
 
+    def owned(self, known: bool | None) -> bool:
+        """The run is the pull request's own, also where the kept rows do not say it."""
+        return self.random.random() < 0.5 if known is None else known
+
     def cancel(self, head: str) -> None:
         if head != self.head or self.state != "open":
             for run in [run for run in self.runs.values() if run.head == head and not run.dispatched]:
-                self.finish(run, "cancelled")
+                if self.owned(run.cancellable):
+                    self.finish(run, "cancelled")
 
     def merge(self, origin: str | None = None) -> None:
         if self.state != "open":
@@ -414,13 +476,66 @@ def _agreed(cases: list[parity.Case]) -> Counter[str]:
     return Counter(case.kind for case in cases if case.result == "agree")
 
 
+def _expected(world: World, case: parity.Case) -> bool:
+    """A difference of the hub's own write: one that failed, and what GitHub took of a start it took in part."""
+    torn = case.kind in parity.STARTS and any(head == case.head for head, _ in world.torn)
+    return case.cause == "write_failed" or torn
+
+
+def _in_days(history: History) -> list[parity.Case]:
+    """The cases of the history cut into days of a few hours, each with the statuses the job reads for it."""
+    found: list[parity.Case] = []
+    for hours in range(-3, HOURS + MORE - 1, 3):
+        since = AT + timedelta(hours=hours)
+        until = min(since + timedelta(hours=3), AT + timedelta(hours=HOURS + MORE - 1))
+        other = replace(history, intents=tuple(i for i in history.intents if i.kind != "status"))
+        heads = parity_store.touched(other, since - parity.LEFT_WITHIN)
+        read = tuple(i for i in history.intents if i.kind != "status" or i.head in heads)
+        found += parity.judge(replace(history, intents=read), since, until)
+    return found
+
+
+def _without_a_fact(history: History) -> list[tuple[str, str, History]]:
+    """The history without the facts of a step at a head, by the kind of the step and the head."""
+    found = []
+    runs = history.runs or ()
+    for kind, head in dict.fromkeys((i.kind, i.head) for i in history.intents if i.kind not in parity.NO_FACT):
+        if kind in JOBS:
+            jobs = tuple(job for job in history.jobs if job[:2] != (kind, head))
+            reviews = tuple(r for r in history.reviews if (f"review_{r.run}", r.head) != (kind, head))
+            less = replace(history, jobs=jobs, reviews=reviews)
+        elif kind == "ci_cancel":
+            less = replace(history, runs=tuple(r for r in runs if r.head != head or r.conclusion != "cancelled"))
+        elif kind == "ci_rerun":
+            less = replace(history, runs=tuple(r for r in runs if r.head != head or r.attempt == 1))
+        elif kind in parity.STARTS:  # one workflow of the two
+            less = replace(history, runs=tuple(r for r in runs if (r.head, r.file) != (head, FILES[0])))
+        else:
+            into = "true" if kind == "draft_hold" else "false"
+            gone = ("draft", into) if kind != "merge_request" else ("merged", "merged")
+            less = replace(history, changes=tuple(c for c in history.changes if (c.kind, c.new) != gone))
+        found.append((kind, head, less))
+    return found
+
+
 def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter[tuple[str, str, str]]]:
     """The cases of a history whose every intent was followed, and what became of the agreements without their
     intents."""
-    history = World(seed, repo).play()
+    world = World(seed, repo)
+    history = world.play()
     cases = _cases(history)
-    wrong = [case for case in cases if case.result == "unexplained"]
+    wrong = [case for case in cases if case.result == "unexplained" and not _expected(world, case)]
     assert not wrong, _told(history, wrong)
+    known = Counter((case.kind, case.head, case.at) for case in cases)
+    last = AT + timedelta(hours=HOURS + MORE - 1)
+    twice = [i for i in history.intents if i.at < last and known[i.kind, i.head, i.at] != 1]
+    assert not twice, _told(history, twice)
+    split = [case for case in _in_days(history) if case.kind != "status"]
+    apart = Counter(split) - Counter(cases) + (Counter(c for c in cases if c.kind != "status") - Counter(split))
+    assert not apart, _told(history, list(apart))
+    for kind, head, rest in _without_a_fact(history):
+        still = [case for case in _cases(rest) if (case.kind, case.head, case.result) == (kind, head, "agree")]
+        assert not still, _told(rest, still)
     agreed, lost = _agreed(cases), Counter[tuple[str, str, str]]()
     met = {(case.kind, case.head, case.at) for case in cases if case.result == "agree"}
     for intent in history.intents:
@@ -428,7 +543,9 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
             continue
         without = _cases(replace(history, intents=tuple(i for i in history.intents if i is not intent)))
         less = (intent.kind, intent.head, intent.at) in met
-        assert _agreed(without)[intent.kind] == agreed[intent.kind] - less, _told(history, [intent])
+        # a start GitHub took in part says since when the one that completed it counts
+        left = agreed[intent.kind] - less - (intent.kind in parity.STARTS and "refused:again_partly" in intent.outcomes)
+        assert left <= _agreed(without)[intent.kind] <= agreed[intent.kind] - less, _told(history, [intent])
         if less:
             lost += parity.counted(c for c in without if c.kind == intent.kind) - parity.counted(cases)
     return parity.counted(cases), lost
@@ -437,11 +554,19 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
 def _told(history: History, about: list[Any]) -> str:
     """The rows of the heads of `about`, in minutes, for a failure."""
     heads = {row.head for row in about}
-    rows = [(i.at, "intent", i.kind, i.detail.get("description", "")) for i in history.intents if i.head in heads]
+    rows = [
+        (i.at, "intent", i.kind, " ".join([i.detail.get("description", ""), *i.outcomes, str(i.claimed or "")]))
+        for i in history.intents
+        if i.head in heads
+    ]
     rows += [(c.at, "change", c.kind, f"{c.old} {c.new}") for c in history.changes]
     rows += [(r.at, "review", str(r.run), r.result) for r in history.reviews if r.head in heads]
     rows += [(at, "job", kind, "") for kind, head, at in history.jobs if head in heads]
-    rows += [(r.ended, "run", f"{r.id}.{r.attempt}", str(r.conclusion)) for r in history.runs or () if r.head in heads]
+    rows += [
+        (r.ended, "run", f"{r.id}.{r.attempt}", f"{r.conclusion} {r.created_at} {r.dispatched} {r.rerunnable}")
+        for r in history.runs or ()
+        if r.head in heads
+    ]
     rows += [(at, "lifted", "", "") for at in history.lifted]
     shown = [f"{(at - AT).total_seconds() / 60:.2f} {' '.join(more)}" for at, *more in sorted(rows)]
     return "\n".join([*(str(row) for row in about), *shown])
@@ -461,6 +586,8 @@ def test_the_simulation_reaches_what_it_is_for() -> None:
             cases, without = played(seed, repo)
             found += cases
             lost += without
-    kinds = set(parity.KINDS) - set(parity.NO_FACT) - {"draft_hold", "ci_recover"}
-    assert {kind for kind, result, _ in found if result == "agree"} == kinds
+    kinds = set(parity.KINDS) - set(parity.NO_FACT) - {"draft_hold"}
+    assert {kind for kind, result, _ in found if result == "agree"} | {"ci_recover"} == kinds
+    assert {kind for kind, _, cause in found if cause == "own_write"} >= set(WRITES) - {"ci_recover"}
+    assert {"stale", "write_failed", "run_shared", "owner_not_kept"} <= {cause for _, _, cause in found}
     assert {kind for kind, result, _ in lost if result == "unexplained"} >= {"review_1", "review_2", "ci_dispatch"}

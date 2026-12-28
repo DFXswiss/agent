@@ -451,16 +451,25 @@ Since #3400 every kind is compared by the rules the planner itself follows; the 
 Since #3542 it also lists since when, until when and after which wait the planner orders each step, and the tests hold every begin against one step before it, at it and after it.
 
 - The job `prflow.parity` (`agent_hub.prflow.parity_store`) compares, per listed and coordinated repository, one ended UTC day after another, each at least six hours after its end.
+  It judges every pull request that was open on the day, and one that ended before it where a review, an intent, a row of its task's coordinator or, within a day, the end of a run came later: a Review 2 may follow the merge past midnight (ADR-1153).
+  So every case counts on exactly one day.
   It runs outside every request while `hub_pr_orchestration` is on, reads the hub's own tables alone and changes no decision.
 - `agent_hub.prflow.parity` compares in both directions: a recorded intent without what it asks for, and something that happened without an intent.
   - A review is compared with the reviews of the head and the coordinator's jobs, a fix or a conflict with those jobs and the auto-fix orders issued for the pull request.
   - A review the hub carried over from an earlier head (ADR-2930) is no review of the head: it explains an intent (`review_carried`) and is no case without one.
   - A start, re-run or cancel is compared with the mirrored runs of the light workflows.
-    A start has to dispatch every light workflow within the time of its intent and all of them within one hour, a re-run has to repeat every run that was red at its first attempt, and a cancel has to end the runs that went when the pull request left the head, each by the ID of the run and each departure on its own.
-    A cancel names no dispatched run, so the end of one is no agreement (`run_starter`); what did only a part is `partly_followed`, never an agreement.
+    A start has to dispatch every light workflow within the time of its intent and all of them within one hour of the first one, also where a repeated start completed an earlier one, a re-run has to repeat every run that was red at its first attempt, and a cancel has to end the runs that went when the pull request left the head, each by the ID of the run and each departure on its own.
+    A cancel names no dispatched run and none that was started after it, so the end of one is no agreement (`run_starter`, `nothing_to_cancel`); what did only a part is `partly_followed`, never an agreement.
   - Ready and a draft hold are compared with the draft changes the reader kept, a merge request with the merge of exactly its head.
   - A fact stands for one intent at most, and only when it came after the intent, while the pull request was open at the head, and before the step was undone or planned again.
-    That holds for every kind.
+    That holds for every kind, by one notion of a stay (#3542): a fact belongs to the stay at the head that contains it, one between two stays to the earlier one, and of a time GitHub gives to the nearer one within a minute.
+    So a job right before a short close and reopening answers the intent before it, and never one after the return; a review the hub carried over explains one intent of its own stay.
+    The time of a write of the hub begins with its claim, as the write itself takes it (`live.TRIED`), so a run somebody started between the record and the claim is not the hub's.
+  - A run counts for a re-run or a cancel only where the writer's own rule lets the hub name it (`runs.own`, `runs.cancellable`).
+    One that belongs to another pull request as well is left alone and asked for nowhere (`run_shared`).
+    The mirror keeps of another pull request when it was made and when it last ended, not whether it was open in between; where that decides, or the mirror lacks the run's branch, the case is not judged (`owner_not_kept`).
+  - Each red run of a re-run is judged by its own ID: one that surely has no further attempt is missing (`partly_followed`), however late the attempt of another one ended.
+  - The hub's own Ready or hold and the planner's record are one case only in the same stay and with nothing undone between them.
     Only a job of the coordinator may come first, in the same time at the head and after the state it answers began, and only a Review 2 may follow the merge (ADR-1153).
     The state of Review 2 begins with the last of the clean Review 1, the green light checks and the rows of the heavy runs (ADR-3478), that of a fix of red checks with the last of the clean Review 1, the red check and the recorded retry.
   - A Ready, a draft hold or a merge answers no earlier intent once the planner's status refused the step for a pass.
@@ -505,7 +514,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - Any other error records nothing of the day: it stays due, and a later pass compares it whole, up to seven days back.
     The first day of a repository is recorded before it is compared (`begun`), so it stays due like every other one.
 - Limits: the mirror does not keep who started, re-ran or cancelled a run.
-  A start without an intent is therefore a difference only as the first one of an open cycle, where the planner saw the light checks as missing for a pass or GitHub refused the hub's own start before it; every other start, one before the hub's own intent included, and every re-run without an intent is not judged (`starter_not_kept`).
+  A start without an intent is therefore a difference only as the first one of an open cycle, where the planner saw the light checks as missing for a pass, with every recorded start before it lost, or GitHub refused the hub's own start before it.
+  Every other start, one before the hub's own intent included, whatever became of that intent, and every re-run without an intent is not judged (`starter_not_kept`).
   A re-run the planner failed to plan is one of them, so the evidence of `ci_rerun` rests on its recorded intents alone.
   The mirror keeps the end of a further attempt, never its beginning, so one that ended after the pull request had left the head decides nothing (`came_late`); the same holds for a review.
   Where the platform runs the light checks itself (DFXswiss/backend), no run of them is kept.
@@ -514,6 +524,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
   The hub keeps no change of the base, so where the present route and the planner's status do not agree, the step is not judged (`route_not_kept`).
   A planner that stood still shows as `planner_silent` or `planner_waited` and in the few compared cases, not as a difference.
   A session's act under a person's account reads as the person's.
+  Another pull request that was at the same commit and has moved on since is known by the links GitHub gives a run alone.
+  A row of the coordinator of an ended pull request is looked for with the task responsible for it.
   The hub keeps no end of `not_admin` and `summary_missing`, so a Ready or a merge within a pass after one reads as a difference.
   Nor does it keep when the rows of the heavy runs came, which happens by itself at the same head: a Ready or a merge right after `heavy_test_rows` is not judged.
   Of a re-run the hub sends itself, the time it was sent is not kept, so the fix of red checks counts as due only after the hour it can be sent in and the wait.
@@ -522,7 +534,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
   A bound by time alone would lose the status that stood at the begin of the day, since one stands until the next of its head.
 - `tests/platform/hub/prflow/test_parity_simulation.py` runs the real assessor and the real planner once a minute over invented pull requests of a repository with its own re-run and of one without.
   Where another path follows every intent, no case is `unexplained`; without one of the intents, nothing agrees in its place.
-  It plays no draft hold by the hub, no recovery of a start and no write by the hub itself; it shows that the comparison follows the planner, not that production does.
+  Since the second review of #3400 it also plays the hub's own starts, re-runs, cancels and Readies with stale, refused and partly sent ones, closes of seconds, and runs of two pull requests; every intent is one case, a removed intent or fact never leaves an agreement, and the days a history is cut into have together the cases of the whole.
+  It plays no draft hold by the hub and no recovery of a start; it shows that the comparison follows the planner, not that production does.
 
 ## Consequences
 

@@ -1,12 +1,12 @@
 """U-HUB-prflow parity (timing, ADR-1191): every statement of the job `prflow.parity` stays within 100 ms on each single
 call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
-Seeded: `ENDED` closed pull requests of which `RECENT` ended within the days a pass goes back, `OPEN` open ones, each
-with a wait for a person that ended and as many earlier pull requests as its text can name, and one pull request with
-nearly as many rows as a statement reads (`parity_store.ROWS`): intents of the hub with their runs beside its statuses,
-changes, reviews with their records, auto-fix orders, GitHub's events, and `HEADS` heads with their workflow runs; a
-task with more rows of the coordinator than are read among `AUDIT` other audit rows, and a repository with a long record
-of comparisons.
+Seeded: `ENDED` closed pull requests of which `RECENT` ended within the days a pass goes back, a page of the others
+with intents of their own, `OPEN` open ones, all of a task the coordinator drove, each with a wait for a person that
+ended and as many earlier pull requests as its text can name, and one pull request with nearly as many rows as a
+statement reads (`parity_store.ROWS`): intents of the hub with their runs beside its statuses, changes, reviews with
+their records, auto-fix orders, GitHub's events, and `HEADS` heads with their workflow runs; a task with more rows of
+the coordinator than are read among `AUDIT` other audit rows, and a repository with a long record of comparisons.
 Measured: each of `parity_store.STATEMENTS`, the mirror's position and repository and the trusted workflows the job
 reads as well, and the insert of a day's rows with every list full - every call, never an average.
 """
@@ -98,13 +98,14 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
         )
         run(
             "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
-            " head_sha, created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
+            " head_sha, created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by,"
+            " responsible_task)"
             f" SELECT gen_random_uuid(), %s, %s, n, 'Invented change', 'dev-one', true,"
             f" CASE WHEN n > %s THEN 'open' ELSE 'merged' END, 'develop', 'feature', {_sha('n')},"
             " %s::timestamptz - interval '90 days', %s, CASE WHEN n > %s THEN NULL WHEN n > %s"
             "   THEN %s::timestamptz - n * interval '10 seconds' ELSE %s::timestamptz - interval '30 days' END,"
-            " 'draft', true, false, false, %s, 'reconcile' FROM generate_series(1, %s::integer) n",
-            (ORG, repo, ENDED, now, now, ENDED, ENDED - RECENT, now, now, now, ENDED + OPEN),
+            " 'draft', true, false, false, %s, 'reconcile', %s FROM generate_series(1, %s::integer) n",
+            (ORG, repo, ENDED, now, now, ENDED, ENDED - RECENT, now, now, now, TASK, ENDED + OPEN),
         )
         run(
             "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
@@ -139,13 +140,14 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
             " unnest(ARRAY['claimed', 'done']) o",
             (ORG, now, 2 * ROWS),
         )
-        # the intents of the other open pull requests
+        # the intents of the other open pull requests, and those of a page of ended ones from before their end
         run(
             "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
             f" recorded_at) SELECT gen_random_uuid(), %s, %s, n, {_sha('n')}, 'review_1',"
-            " encode(sha256(('o' || n || ':' || k)::bytea), 'hex'), 'shadow', '{}', %s"
-            " FROM generate_series(%s::integer, %s::integer) n, generate_series(1, 40) k",
-            (ORG, repo, now, NUMBER + 1, ENDED + OPEN),
+            " encode(sha256(('o' || n || ':' || k)::bytea), 'hex'), 'shadow', '{}', %s::timestamptz"
+            "   - CASE WHEN n <= %s THEN interval '30 days' ELSE interval '0' END"
+            " FROM generate_series(1, %s::integer) n, generate_series(1, 40) k WHERE n <= %s OR n > %s",
+            (ORG, repo, now, parity_store.PAGE, ENDED + OPEN, parity_store.PAGE, NUMBER),
         )
         # the read changes of the pull request among as many again it does not read
         run(
@@ -267,7 +269,8 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("repositories", parity_store.REPOS, (), 1),
         ("newest day", parity_store.NEWEST, (ORG, str(repo)), 1),
         ("open pull requests", parity_store.OPEN, (repo, 0, now, page), page),
-        ("ended pull requests", parity_store.ENDED, (back, repo, 0, repo, now, page), page),
+        ("ended pull requests", parity_store.ENDED, (*[back] * 4, parity.EVER, repo, 0, repo, now, page), page),
+        ("newly ended pull requests", parity_store.ENDED, (*[back] * 4, back, repo, 0, repo, now, page), page),
         ("pull request", parity_store.PULL, pull, 1),
         ("intents", parity_store.INTENTS, (*pull, most), ROWS),
         ("statuses", parity_store.STATUSES, (*pull, every, most), ROWS),
@@ -278,6 +281,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("auto-fix orders", parity_store.FIXES, (pull_id, most), ROWS),
         ("GitHub's events", parity_store.MIRRORED, (70, NUMBER, "dfxswiss", most), ROWS),
         ("workflow runs", parity_store.RUNS, (70, heads, "dfxswiss", light, most), 6 * parity_store.HEADS),
+        ("other pull requests", parity_store.OTHERS, (70, heads, "dfxswiss", NUMBER, most), parity_store.HEADS - 1),
         ("merged requests", parity_store.MERGED, (ORG, REPO, NUMBER, most), ROWS),
     )
     assert {statement for _, statement, _, _ in timed} == set(parity_store.STATEMENTS)
