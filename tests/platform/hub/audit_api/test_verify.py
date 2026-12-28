@@ -19,7 +19,7 @@ from agent_hub.audit.chain import AuditRow, append_audit, audit_hash, read_audit
 from agent_hub.audit.checkpoint import checkpoint_signature_valid, newest_checkpoint
 from agent_hub.audit.jobs import CHECKPOINT_INTERVAL, hourly_checkpoint
 from agent_hub.audit.query import EMPTY_HASH, verify
-from agent_hub.audit.verification import CHECK_SECONDS, PASS_SECONDS, run_verify, verify_step
+from agent_hub.audit.verification import CHECK_SECONDS, PASS_SECONDS, STEP_ROWS, run_verify, verify_step
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.jobs import Job
 from agent_hub.jobs.runner import STOP_GRACE_SECONDS
@@ -160,9 +160,11 @@ def test_the_answer_reads_the_stored_state_and_no_long_table(
     assert (body["ok"], body["verified"]["seq"]) == (True, long_chain)
     assert body["unverified"] >= 1_200
     assert (body["reads_waiting"]["waiting"], body["reads_waiting"]["more"]) == (readwait.STATUS_LIMIT, True)
+    steps = 0
     with watch.hub.pool.connection() as connection:
         while verify_step(connection, watch.now()):
-            pass
+            steps += 1
+    assert steps * STEP_ROWS >= 1_200  # no step verifies more than its bound: three for the rows after the stand-ins
     body = verification(watch)
     assert (body["ok"], body["broken_seq"]) == (True, None)
     assert body["verified"]["seq"] >= long_chain + 1_200
