@@ -3,7 +3,7 @@
 // sealed use of the record (`setSubscriptionUse`); nobody else's session uses the subscription otherwise. Only what the
 // person changed is written: what another device set while the form was open stays, and the form shows it after a save.
 // A subscription without a chosen use serves its owner's own sessions (`own`): the form says so and saves nothing before
-// the person chooses one of the two, which ends that for good (ADR-1882, amendment of 2026-12-28).
+// the person chooses "only measure" or a place it serves, which ends that for good (ADR-1882, amendment of 2026-12-28).
 import { useEffect, useRef, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type SubscriptionUse, setSubscriptionUse, UseChanged } from '../../core/credentials/subscriptions';
@@ -165,6 +165,8 @@ export function UseEditor({
   };
   const [pool, setPool] = useState(use.pool);
   const [chosen, setChosen] = useState<readonly string[]>(use.orgs);
+  // nobody loses the own sessions by a release without a place: that would be stored as "Only measure"
+  const undecided = unchosen || (own && shared && !pool && chosen.length === 0);
   const [state, setState] = useState<{ readonly kind: 'idle' | 'saving' | 'saved' } | { kind: 'error'; code: string }>({
     kind: 'idle',
   });
@@ -228,7 +230,7 @@ export function UseEditor({
     // no choice changes while it is written
     <fieldset className="flex flex-col gap-1" disabled={state.kind === 'saving'} data-testid="subuse">
       <legend>{t('subscription-login.use.label')}</legend>
-      {unchosen && (
+      {undecided && (
         <p className="text-sm text-gray-700" data-testid="subuse.own">
           {t('subscription-login.use.own')}
         </p>
@@ -265,7 +267,7 @@ export function UseEditor({
       <button
         type="button"
         className={PRIMARY}
-        disabled={unchosen}
+        disabled={undecided}
         onClick={() => void save()}
         data-testid="subuse.save"
       >
