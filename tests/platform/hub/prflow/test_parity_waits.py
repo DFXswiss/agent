@@ -521,6 +521,17 @@ SHARED: dict[str, tuple[list[tuple[float, str, dict[str, Any]]], tuple[tuple[flo
         ((7, -90), (8, -80)),
         None,
     ),
+    # Review 2 of #3766: the task may have taken either of them again
+    "both were handed back": (
+        [(3, "handed_back", {"number": 7}), (4, "handed_back", {"number": 8}), (5, "review_1", JOB)],
+        ((7, -90), (8, -80)),
+        None,
+    ),
+    "both were handed back, and a number says it": (
+        [(3, "handed_back", {"number": 7}), (4, "handed_back", {"number": 8}), (5, "review_1", {**JOB, "number": 7})],
+        ((7, -90), (8, -80)),
+        7,
+    ),
     "a number says it": ([(5, "review_1", {**JOB, "number": 7})], ((7, -90), (8, -80)), 7),
     # the newest one of the task, which had another head: one of the two others had this one's
     "neither is the newest one": ([(5, "review_1", JOB)], ((7, -90), (8, -80), (9, -70)), None),

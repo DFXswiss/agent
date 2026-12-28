@@ -2512,20 +2512,32 @@ def test_a_cut_history_of_the_coordinator_excuses_no_missing_order(  # noqa: PLR
     assert _cases(found.details()) == {("fix_checks", *result)}
 
 
-@pytest.mark.parametrize("moved", [False, True], ids=["at the head", "gone from the head"])
-@pytest.mark.parametrize(("other", "ours"), [(6, True), (8, False)])
+@pytest.mark.parametrize(
+    ("other", "moved", "ours"),
+    [
+        *((6, moved, True) for moved in (None, (A, B), (B, A))),
+        *((8, moved, False) for moved in (None, (A, B))),
+        (8, (B, A), True),  # Review 2 of #3766: it came to the head only after the job
+    ],
+)
 def test_the_job_of_a_head_two_pull_requests_of_the_task_had_answers_one_of_them(  # noqa: PLR0917 - as above
-    other: int, ours: bool, moved: bool, scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock
+    other: int,
+    ours: bool,
+    moved: tuple[str, str] | None,
+    scene: Callable[[str], Scene],
+    hub_pool: Pool,
+    clock: FixedClock,
 ) -> None:
-    """The coordinator names the head alone, so its job is the one of the task's newest pull request."""
+    """The coordinator names the head alone, so its job is the one of the task's newest pull request that had it then;
+    `moved`: the change of the other one's head after the job."""
     found = scene(OWN)
     found.pull()
-    found.pull(other, head=B if moved else A)
+    found.pull(other, head=moved[1] if moved else A)
     if moved:
         found.owner.execute(
             "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
             " VALUES (%s, %s, %s, %s, %s, 'head', %s, %s, 'reconcile')",
-            (uuid7(), found.org, found.repo, other, _at(90), A, B),
+            (uuid7(), found.org, found.repo, other, _at(90), *moved),
         )
     found.linked()
     found.linked(other)
@@ -2533,6 +2545,44 @@ def test_the_job_of_a_head_two_pull_requests_of_the_task_had_answers_one_of_them
     found.job("review_1", _at(5))
     _pass(hub_pool, clock())
     assert (("review_1", "agree", "matched") in _cases(found.details())) is ours
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        (6, ("agree", "matched")),
+        (7, ("not_judged", "jobs_cut")),
+        (8, ("not_judged", "no_coordinator")),
+    ],
+    ids=["lower", "same number", "higher"],
+)
+def test_a_pull_request_of_the_task_in_another_repository_can_be_the_one_a_job_was_for(
+    other: int, expected: tuple[str, str], scene: Callable[[str], Scene], hub_pool: Pool, clock: FixedClock
+) -> None:
+    """Review 2 of #3766: a row of the coordinator names no repository, and both hold the same commit."""
+    found = scene(OWN)
+    found.pull()
+    found.linked()
+    found.intent("review_1")
+    own, found.repo = found.repo, UUID(str(uuid7()))
+    found.owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds,"
+        " private) VALUES (%s, %s, 'invented-org/invented-other', 71, now(), 'ok', 60, false)",
+        (found.repo, found.org),
+    )
+    found.owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, %s, %s, 'draft', true, false, false,"
+        " %s, 'reconcile')",
+        (uuid7(), found.org, found.repo, other, A, AT - timedelta(days=3), AT, AT),
+    )
+    found.linked(other)
+    found.repo = own
+    found.job("review_1", _at(5))
+    _pass(hub_pool, clock())
+    rows = [row for row in found.details() if row["repository"] == OWN]
+    assert _cases(rows) == {("review_1", *expected)}
 
 
 def test_the_rows_of_the_day_are_read_however_many_came_later(
