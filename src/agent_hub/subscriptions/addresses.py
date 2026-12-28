@@ -38,9 +38,10 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   organization it neither reads an address nor writes one.
 - **Limit**: the measuring device seals only for an organization whose scope key it holds. An organization with devices
   of its own keeps the platform out (ADR-538), so there a client of the owner or of an admin stores the address.
-- **Reads** (`annotate`, `own_addresses`): one statement each for every row of an answer (`CURRENT`, `MEMBERS`,
-  `EPOCHS`), each a probe of a primary key per record and organization (`hub.subscription_address_head`, which the
-  history's insert trigger keeps, `hub.org_member` and `hub.scope_epoch`), never a request per row (ADR-1191).
+- **Reads**, each statement once for every row of an answer, never a request per row (ADR-1191): `annotate` one
+  (`CURRENT`), `org_addresses` three (`OWN_RECORDS`, `CURRENT`, `EPOCHS`), `own_addresses` the same three after the
+  caller's organizations. `OWN_RECORDS` reads the index (`owner_id`, `kind`) of `hub.credential`; the others probe a
+  primary key: of `hub.subscription_address_head`, which the history's insert trigger keeps, and of `hub.scope_epoch`.
 
 **A row without its address is no row** (`shown`, `annotate`): the subscription of another owner is listed, counted and
 named in an organization only once its address is stored there, so no reader ever meets a row without one and no answer

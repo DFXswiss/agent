@@ -2780,8 +2780,9 @@ of an organization is not here yet, so its members could not read the address.
 again.
 `subscriptions list` also lists, under `shared`, the
 subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
-operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
-member name in that organization).
+operator's pool last; each carries `title`, its e-mail address, and `owner_id`: the user
+ID of the member who shared it, the organization's ID for one the organization owns, null for one of the pool; never
+the owner's member name.
 You cannot change them.
 Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
 So do the plans of `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.

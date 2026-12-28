@@ -116,6 +116,7 @@ from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, bind_record, bound_record, login_record
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import (
+    accounts,
     addresses,
     checks,
     choice,
@@ -1102,6 +1103,10 @@ async def put_device_subscription(
                 replace=account,
                 required=(owner_id,) if account and org else (),
             )
+            if found is not None and not account:
+                accounts.login_renewed(
+                    connection, record_id, version=found.version, stored_at=found.updated_at, now=now
+                )
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)

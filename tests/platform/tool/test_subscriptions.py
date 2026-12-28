@@ -584,7 +584,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     """ADR-703, ADR-754: the subscriptions of other owners the user's sessions may use, under `shared`, grouped by the
     organization they are usable through (by organization ID, the operator's pool last), most room first in each group
     - named by their address, with their reading (no device), the user's use and tasks; an organization share names its
-    owner by ID, the pool names nobody."""
+    owner by ID, never by the member name, the pool names nobody."""
     hub.anchor_user(account)
     acme, beta = team(tool, "Acme"), team(tool, "Beta")
     bob, _bob_tool = paired(hub, tmp_path, "Bob")

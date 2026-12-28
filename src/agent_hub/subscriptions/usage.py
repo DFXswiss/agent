@@ -71,8 +71,9 @@ entries as the filter leaves them: a person left out of one entry and kept in an
 `shared_rows(connection, caller, now, platform)` (ADR-703): `shared` of `GET /v1/me/subscriptions` - per subscription
 of another owner the caller's sessions may use (`agent_hub.subscriptions.shared.usable_by`) its ID, `provider` (the
 provider family of its agent program, as in the summary; ADR-1882 amendment of 2026-12-25), `via`, `owner_id`
-(ADR-754: the owner's ID when `via` names an organization - the caller and the owner are both active members of it -,
-null when only the operator's pool makes it usable; `Shared.owner_shown`), its newest
+(ADR-754: when `via` names an organization a person's user ID - the caller and the owner are both active members of
+it -, or for one an organization owns that organization's ID, ADR-1892; null when only the operator's pool makes it
+usable; `Shared.owner_shown`), its newest
 reading without the measuring device, the hub's `state` and `fable_state` by the rule of a further subscription
 (`agent_hub.models.quotas.further_usage`; not usable while no device runs sessions on it, `unopened`), `mine`: per
 running window (`five_hour`, `week`, as above) the caller's requests, tokens, sessions, `token_share` and
@@ -81,9 +82,9 @@ and `tasks`: the caller's tasks with their sessions on it in the running week, t
 (at most `MAX_SESSIONS` sessions, `tasks_truncated` when that bound left some out;
 only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest slot,
 as `last_at` of `by_session`), and `address`: the subscription's address sealed for the members of one of the caller's
-organizations through which the caller sees it, or why there is none (`agent_hub.subscriptions.addresses`,
-ADR-1892 section 6c). Nothing else about the owner (no name - the caller's client reads it in the organization's member
-list -, no plain address, no device, no owner ID of a pool-only one) and nothing of other people but the measured
+organizations through which the caller sees it (`agent_hub.subscriptions.addresses`, ADR-1892 section 6e). Nothing else
+about the owner (no name - the caller's client reads it in the organization's member list -, no plain address, no
+device, no owner ID of a pool-only one) and nothing of other people but the measured
 percentage of the whole subscription. Every such subscription is listed, with no bound: what a session
 may be placed on is shown (ADR-788 section 2 l; the page windows the list).
 """

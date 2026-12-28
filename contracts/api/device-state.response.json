@@ -1296,7 +1296,7 @@
         },
         "subscriptions": {
           "type": "object",
-          "description": "KOR-69, ADR-090: sent by a hub that accepts quota.subscription_id and the subscription endpoints of section 6.1; api tells the runner it may send them; shared lists the further subscriptions this device may be asked to use, by the one rule of the list GET /v1/me/subscriptions and of the placement (ADR-788: their mirrored use names an organization the device serves that their owner is an active member of, or - on a platform device - the operator's pool while their owner holds the platform role operator and the verified platform log grants it to such an organization; and the device holds the owner's CK), each with the organizations it is released for; the runner checks the sealed use on top",
+          "description": "KOR-69, ADR-090: sent by a hub that accepts quota.subscription_id and the subscription endpoints of section 6.1; api tells the runner it may send them; shared lists the further subscriptions this device may be asked to use, by the one rule of the list GET /v1/me/subscriptions and of the placement (ADR-788: their mirrored use names an organization the device serves that their owner is an active member of or that owns them itself, or - on a platform device - the operator's pool while their owner holds the platform role operator and the verified platform log grants it to such an organization; and the device holds the owner's CK), each with the organizations it is released for; the runner checks the sealed use on top",
           "properties": {
             "api": {
               "type": "integer",

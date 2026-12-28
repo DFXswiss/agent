@@ -590,6 +590,9 @@ async def put_device_credential(
             same_account=body.renewal is not None,
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
+        renews = body.renewal is not None and owner_kind == records.ORG
+        held = records.primary_id(connection, owner_id, kind, owner_kind) if renews else None
+        renewed = None if held is None else records.load_subscription(connection, held)
         change = records.put_record(
             connection,
             owner=owner_id,
@@ -628,6 +631,11 @@ async def put_device_credential(
                 ),
                 replace=login,
                 required=(owner_id,) if login and org else (),
+            )
+        if renewed is not None and change.stored:
+            # the same login of the organization: the account named for it stays the one of the new version
+            accounts.login_renewed(
+                connection, renewed.id, version=renewed.version, stored_at=renewed.updated_at, now=written
             )
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079);
