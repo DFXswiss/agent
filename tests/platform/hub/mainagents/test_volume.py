@@ -5,13 +5,14 @@ plans of both reads use a partial index of the open tasks: `task_open_owner`
 (ADR-095 section 5; KOR-52) or, for the reads of the other people, `task_wg_open`. The test marked `timing` does the
 same with 6 000 open tasks of 300 people (`LARGE`) and holds each page to a generous time bound.
 
-The seed is quieted before the reads (`tests/platform/hub/quiet.py`, CONTRIBUTING), so the plans are judged on fresh
-statistics, as production's analyzed tables give them. Production keeps every closed task (E-66), so most of an
-organization's tasks are closed; the seeds hold four closed tasks for every open one, or two in `LARGE`. With fewer
-closed tasks the reads of the other people need so large a share of the table that a sequential scan is the cheaper
-plan on fresh statistics: with 6 000 open and 3 000 closed tasks the planner chose one for `OTHERS` and `OTHERS_AFTER`
-(4.9 and 4.6 ms against 8.9 and 3.3 ms through the index on the stale statistics of the seed), with 6 000 closed ones it
-still did, from 9 000 on it took `task_open_owner` for all four reads (measured on a 4-core work VM, PostgreSQL 16).
+The seed is vacuumed and analyzed before the reads (for the measurement by `tests/platform/hub/quiet.py`,
+CONTRIBUTING), so the plans are judged on fresh statistics, as production's analyzed tables give them. Production keeps
+every closed task (E-66), so most of an organization's tasks are closed; the seeds hold four closed tasks for every open
+one, or two in `LARGE`. With fewer closed tasks the reads of the other people need so large a share of the table that
+a sequential scan is the cheaper plan on fresh statistics: with 6 000 open and 3 000 closed tasks the planner chose one
+for `OTHERS` and `OTHERS_AFTER` (4.9 and 4.6 ms against 8.9 and 3.3 ms through the index on the stale statistics of the
+seed), with 6 000 closed ones it still did, from 9 000 on it took `task_open_owner` for all four reads (measured on a
+4-core work VM, PostgreSQL 16).
 
 Since #2892 `task_wg_open` holds the open tasks by workgroup. For `OTHERS` and `OTHERS_AFTER` the planner's costs of the
 two indexes lie 4 % apart, so either may win: a page took 1.3 ms by `task_open_owner` and 2.8 ms by `task_wg_open`
@@ -54,7 +55,7 @@ LARGE = Size(open=6000, closed=12000, people=300, events=1000)
 PAGE_SECONDS = 5.0
 """Generous: the work device runs other suites in parallel; a page takes milliseconds on an idle machine."""
 SEEDED = ("hub.wg", "hub.wg_access", "hub.task", "hub.session", "hub.task_attention", "hub.event")
-"""The tables `_estate` fills, quieted before the first read (`tests/platform/hub/quiet.py`)."""
+"""The tables `_estate` fills, vacuumed and analyzed before the first read."""
 WORKGROUPS = 50
 CHILDREN = 4
 INDEX = "task_open_owner"
@@ -174,23 +175,28 @@ def _plan(situation: Situation, statement: str, params: Any) -> str:
     return "\n".join(str(row[0]) for row in found)
 
 
-def _load(situation: Situation, migrated_db: HubDatabase, size: Size) -> tuple[list[str], list[str]]:
+def _load(situation: Situation, size: Size) -> tuple[list[str], list[str]]:
     """`_estate` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk
     inserts are the test's own SQL, reported with the test, not hub work."""
     with statement_budget.fixture_setup("estate"):
-        found = _estate(situation, size)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the reads; fresh statistics
-    return found
+        return _estate(situation, size)
 
 
 @pytest.fixture
 def estate(situation: Situation, migrated_db: HubDatabase) -> tuple[list[str], list[str]]:
-    return _load(situation, migrated_db, SMALL)
+    """The seed of the test of every run: fresh statistics for the plans, and no wait for autovacuum, whose deadline
+    (`tests/platform/hub/quiet.py`) serves a measurement alone."""
+    found = _load(situation, SMALL)
+    with migrated_db.admin() as admin:
+        admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {', '.join(SEEDED)}")
+    return found
 
 
 @pytest.fixture
 def large_estate(situation: Situation, migrated_db: HubDatabase) -> tuple[list[str], list[str]]:
-    return _load(situation, migrated_db, LARGE)
+    found = _load(situation, LARGE)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the timed reads; fresh statistics
+    return found
 
 
 Page = Callable[[Actor, str, dict[str, str]], dict[str, Any]]
@@ -258,7 +264,11 @@ def _complete_and_by_index(situation: Situation, estate: tuple[list[str], list[s
         assert any(index in plan for index in indexes), plan
     plan = _plan(situation, statement, arguments)
     assert INDEX in plan, plan
-    assert NAME_INDEX in plan, plan  # the name of a task is found without walking its event history
+    # the name of a task is found by the task, without walking its event history or the names of every task
+    lines = plan.splitlines()
+    probes = [lines[place + 1] for place, line in enumerate(lines[:-1]) if NAME_INDEX in line]
+    assert probes, plan
+    assert all("Index Cond: (task_id = " in line for line in probes), plan
     # the busy person's main agents name their (oldest) name event
     busy = page(reader, f"/v1/orgs/{org}/main-agents", {"owner": owners[2], "limit": str(read.LIST_MAX)})
     names = situation.desk.rows(
