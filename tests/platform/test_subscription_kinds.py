@@ -282,7 +282,7 @@ def test_only_the_branches_of_one_choice_share_an_enumeration_out(tmp_path: Path
 def test_the_rules_of_one_schema_hold_together_and_alternatives_are_joined(tmp_path: Path) -> None:
     first, second = FIRST["kind"], SECOND["kind"]
     both = {"enum": [first, second]}
-    fields = {first: {}, second: {}}
+    fields: dict[str, object] = {first: {}, second: {}}
     schema = {
         "beside": {**both, "const": first},
         "choice": {**both, "oneOf": [{"const": first}, {"const": "kas"}]},
