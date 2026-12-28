@@ -1058,10 +1058,16 @@ The order supersedes every older sentence that states a difference; this section
    Both stand in the login itself, so it costs no request at the provider.
    The comparison of the clients stays for the earlier message and for a login that names no account or address.
    An own login of an account that an organization of its owner holds is skipped for both programs by the access decision, the model picker and the request of a Review 2 reviewer (`accounts.own_duplicate`).
-   For the second program a person's released record of the account does not count there while no session is ordered on it ("Not built yet"): the own login would be skipped for a record that serves nobody.
+   A person's released record of the second program counts there only where a device opens it (`model.program_personal`): elsewhere the own login would be skipped for a record that serves nobody.
 6. **A move carries the use.**
    The item of a transfer names the mirror of the sealed use (`use`).
    An older client names none: the mirror moves with the record to an organization, and a record of either program that comes back to a person loses it, because the hub cannot tell whether the body still holds that use; the person names it again.
+7. **A session gets a person's released record of either program.**
+   Whoever gives or counts an access asks the one rule for the session's program, by name and through the operator's pool (`shared.lent` for the second one): the access decision, the placement, the choice of a program, the hosted orchestrator, the request of a Review 2 reviewer, the model picker, and the state and the figure of an organization.
+   `Release.needs` names the device feature a record asks for: none for the first program and an organization's primary login, `model.program_records` for its further ones, `model.program_personal` for a person's.
+   A runner that announced the last one already gets these records in its device state and opens one the hub orders by its ID, so no message changes; a device without it is never ordered on one.
+   The operator's pool reaches a session on a platform device alone, for both programs.
+   Before, a session of the second program whose only access was a pooled record had none: the placement and the decision passed the record over, and a session pinned to the program ended with `combination_unavailable`.
 
 ### What stays different, and why
 
@@ -1070,9 +1076,8 @@ The order supersedes every older sentence that states a difference; this section
 
 ### Not built yet
 
-- Which record a session is given: the walk of the decision, the picker, the defaults and the reach ask the rule for the first program and read an organization's records of the second one by their owner and its mirror.
-  So the state of an organization as a whole ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6) and its figure ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)) count of the second program only the records the organization holds (`shared.Release.orderable`).
-  The readers named here have to ask `released_in` with `kinds=("openai_subscription",)` for a session of the second program and order a person's released record only to a device with `model.program_personal`.
+- The live read of a task that cannot start the preferred Review 2 model at all (`review2_fallback`) counts only the records the organization or the task's owner holds.
+  Where a person's released record is the only one, the gates accept the base's `review2_model` beside the preferred one, although the reviewer can start; no review is refused for it.
 - The check of a stored login (`credential.check`) for the second program.
 
 ## What remains before the preferred model applies

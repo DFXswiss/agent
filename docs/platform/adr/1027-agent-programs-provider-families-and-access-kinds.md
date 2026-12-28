@@ -208,7 +208,7 @@ The accesses of the first and of the second agent program are treated the same: 
   For a window of the agent tool a device runs the second program only when it announced `program.sessions` as well, because an older one has no terminal of that program.
   While the workgroup has no device at all, the own accesses of both programs count.
   A subscription of the organization counts only when the hub's verdict verifies its record, for both programs and for the access kind alike, because the access decision places no session on another one.
-  The choice reads exactly the records the walk of that decision reads: one an organization owns serves it only while its use names it, for both programs, and a login of the second program a person released is not among them while the walk does not take it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Not built yet").
+  The choice reads exactly the records the walk of that decision reads: one an organization owns serves it only while its use names it, for both programs, and one a person released counts for both, of the second program while a device opens it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27, point 7).
   Without any access that takes part the task runs the first program.
 - **The third program** is only ever named, never chosen.
 - **What is stored**: `hub.task_combination.by_hub` says whether the hub chose the program among both; it is false for every task created before the column and for a task whose program a person, an admin or a named model decided.

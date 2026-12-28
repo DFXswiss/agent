@@ -31,7 +31,7 @@ from agent_hub.agents import combinations
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.device import runner_version
-from agent_hub.device.features import AGENT_CODEX, PROGRAM_RECORDS, PROGRAM_SESSIONS
+from agent_hub.device.features import AGENT_CODEX, PROGRAM_PERSONAL, PROGRAM_RECORDS, PROGRAM_SESSIONS
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
@@ -54,7 +54,8 @@ OWNER_ORGS = (
 )
 """The organizations whose subscriptions may serve the user's hosted orchestrator."""
 DEVICES = (
-    "SELECT d.id, %(second)s::text[] <@ d.features, %(further)s = ANY(d.features),"
+    "SELECT d.id, %(second)s::text[] <@ d.features,"
+    " ARRAY(SELECT f FROM unnest(d.features) f WHERE f = ANY(%(opens)s::text[])),"
     " p.disconnected_at IS NULL AND COALESCE(p.last_heartbeat_at > %(after)s, false)"
     " AND d.placement_paused_at IS NULL AND "
     + runner_version.meets_sql("d")
@@ -73,8 +74,9 @@ class Device:
     id: UUID
     second: bool
     """It runs a hosted orchestrator of the second program."""
-    further: bool
-    """It opens an organization's further logins of the second program (ADR-1882)."""
+    opens: frozenset[str]
+    """What it announced of the features for logins of the second program besides an organization's primary one
+    (`shared.Release.needs`, ADR-1882)."""
 
 
 @dataclass(frozen=True)
@@ -87,8 +89,8 @@ class Access:
     reading: Mapping[str, Any] | None
     marks: tuple[str, ...] = ()
     """The other keys the hub keeps limits of it under: the family key of an organization's primary login."""
-    further: bool = False
-    """A further login of the second program: only a device that opens those runs a session on it."""
+    needs: str | None = None
+    """The feature a device needs to run a session on it (`shared.Release.needs`)."""
     devices: frozenset[UUID] = frozenset()
     """The devices a session on it could run on."""
 
@@ -103,7 +105,7 @@ class Access:
             devices=frozenset(
                 device.id
                 for device in devices
-                if (self.program == FIRST or (device.second and (device.further or not self.further)))
+                if (self.program == FIRST or (device.second and (self.needs is None or self.needs in device.opens)))
                 and str(self.owner) in opened.get(str(device.id), ())
             ),
         )
@@ -158,11 +160,11 @@ def _devices(connection: Connection, wg: UUID, now: datetime) -> list[Device]:
     values = {
         "wg": wg,
         "second": [AGENT_CODEX, PROGRAM_SESSIONS],
-        "further": PROGRAM_RECORDS,
+        "opens": [PROGRAM_RECORDS, PROGRAM_PERSONAL],
         "after": load.online_after(now, binding.online_window()),
     }
     rows = connection.execute(DEVICES, values).fetchall()
-    found = [(bool(row[3]), Device(UUID(str(row[0])), bool(row[1]), bool(row[2]))) for row in rows]
+    found = [(bool(row[3]), Device(UUID(str(row[0])), bool(row[1]), frozenset(row[2]))) for row in rows]
     return [device for online, device in found if online] or [device for _online, device in found]
 
 
@@ -195,19 +197,22 @@ def _first(connection: Connection, org: UUID, platform: PlatformState | None) ->
 
 
 def _second(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
-    """The second program's: the organization's primary login and its further ones, those the hub verified."""
+    """The second program's: the organization's primary login, its further ones and those persons released for it, the
+    operator's pool included as for the first program (`shared.lent`), those the hub verified."""
     primary = access.org_record(connection, org, SECOND_KIND)
-    records = [*(() if primary is None else (primary,)), *shared.org_further(connection, org, SECOND_KIND)]
-    judged = verdict.of_records(connection, ((record, org) for record in records), platform, kinds=(SECOND_KIND,))
-    records = [record for record in records if judged[record] == VERIFIED]
-    readings = readings_of(connection, records)
-    family = (limits.own_key(org, combinations.OPENAI),)
-    return Pool(
-        [
-            Access(SECOND, org, record, readings.get(record), family if record == primary else (), record != primary)
-            for record in records
-        ]
-    )
+    held = [] if primary is None else [Access(SECOND, org, primary, None, (limits.own_key(org, combinations.OPENAI),))]
+    held += [
+        Access(SECOND, org, record, None, needs=PROGRAM_RECORDS)
+        for record in shared.org_further(connection, org, SECOND_KIND)
+    ]
+    held += [
+        Access(SECOND, item.owner, item.id, None, needs=item.needs())
+        for item in shared.lent(connection, [org], platform, SECOND_KIND)
+    ]
+    judged = verdict.of_records(connection, ((i.record, i.owner) for i in held), platform, kinds=(SECOND_KIND,))
+    held = [item for item in held if judged[item.record] == VERIFIED]
+    readings = readings_of(connection, [item.record for item in held])
+    return Pool([replace(item, reading=readings.get(item.record)) for item in held])
 
 
 def _judged(connection: Connection, now: datetime, items: Sequence[Access]) -> list[tuple[str, access.Candidate]]:

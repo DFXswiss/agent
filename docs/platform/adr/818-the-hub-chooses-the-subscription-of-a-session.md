@@ -167,7 +167,7 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 - A session of the second program that ran on an organization's record when this rule took effect keeps exactly that record while it stays eligible.
   The migration `20261227164741_session_access_crossed` marks these orders (`hub.session_access.crossed`), and an order for another subscription drops the mark.
 - An own subscription of an account that an organization of the owner already holds is skipped for both, by the accounts the hub knows of each program's records (`agent_hub.subscriptions.accounts.own_duplicate`, since the amendment of 2026-12-27 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)).
-  While no session is ordered on a person's released record of the second program, only the records an organization holds itself count there.
+  A person's released record of the second program counts there only where the session's device opens it (`model.program_personal`).
   Otherwise the owner's own login would be skipped for a record the hub gives to no session.
 - What still differs follows from data the hub does not have for the second program.
   It has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.

@@ -739,8 +739,8 @@ def _reached(
     else:
         [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
     devices = [item.device_id for item in found if usable(item)]
-    # the operator's pool releases subscriptions of the first program alone
-    platform = None if known is None or walk.program is not None else platform_state(connection, known.root_key)
+    # the operator's pool releases subscriptions of both programs
+    platform = None if known is None else platform_state(connection, known.root_key)
     return reach.subscriptions(connection, org, owner, walk, devices, private=bool(private), platform=platform)
 
 

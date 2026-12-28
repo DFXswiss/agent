@@ -1,10 +1,12 @@
 """U-HUB-scheduler (reach): the subscriptions the operator's pool releases (ADR-788, ADR-079) in the placement. They are
-an access of the first agent program on a platform device alone, as the access decision reads them
+an access of either agent program on a platform device alone, as the access decision reads them
 (`agent_hub.models.access.Facts.platform`), and only while the verified platform log grants the organization the pool
-and their owner holds the platform role `operator`.
+and their owner holds the platform role `operator`. One of the second program needs besides a runner that opens a
+person's record of it (`model.program_personal`, ADR-1882).
 
 Red before the follow-up of #3401: the placement read the one rule without the platform state, so a platform device
-whose only access was the pool counted as one that opens no subscription."""
+whose only access was the pool counted as one that opens no subscription. Red before the follow-up of #3378 for the
+second program, whose pooled records neither the placement nor the decision read."""
 
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_hub.device.features import PROGRAM_PERSONAL
 from agent_hub.scheduler import load, reach, settings
 from agent_hub.scheduler.core import Placement
 from tests.platform.hub.device.support import org_device_scene
@@ -22,7 +25,9 @@ from tests.platform.hub.scheduler.test_core import NOW
 from tests.platform.hub.scheduler.test_reach import (
     FIRST,
     SECOND,
+    WALKS,
     both_devices,
+    features,
     lacking,
     own_key,
     own_record,
@@ -34,20 +39,22 @@ from tests.platform.hub.tasks.support import Desk
 
 @pytest.fixture
 def desk(world: World) -> Iterator[Desk]:
-    """Two online devices, the first one a platform device, with the hub's configuration bound."""
+    """Two online devices, the first one a platform device, with the hub's configuration bound; both open a person's
+    record of the second program."""
     found = Desk(org_device_scene(world))
     found.online(found.scene.device)
     found.online(found.scene.other_device)
     found.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", found.scene.device.id)
+    features(found, PROGRAM_PERSONAL, found.scene.device.id, found.scene.other_device.id)
     settings.bind(found.hub.config)
     yield found
     settings.unbind()
 
 
-def pooled(desk: Desk, owner: str) -> str:
-    """A further subscription of the first program that `owner` puts into the operator's pool, released for no
+def pooled(desk: Desk, owner: str, walk: reach.Walk) -> str:
+    """A further subscription of the walk's program that `owner` puts into the operator's pool, released for no
     organization by name; its record ID."""
-    record = stored(desk, owner)
+    record = stored(desk, owner, walk.own_kind)
     desk.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
         " VALUES (%s, %s, true, '[]'::jsonb, %s)",
@@ -72,40 +79,60 @@ def _found(desk: Desk, walk: reach.Walk, platform: Any) -> reach.Subscriptions:
         return reach.subscriptions(connection, desk.org, desk.scene.writer.id, walk, devices, platform=platform)
 
 
-def test_the_pool_counts_on_a_platform_device_alone(desk: Desk) -> None:
+@WALKS
+def test_the_pool_counts_on_a_platform_device_alone(desk: Desk, walk: reach.Walk) -> None:
     writer, platform, other = desk.scene.writer.id, desk.scene.device.id, desk.scene.other_device.id
-    record = pooled(desk, writer)
-    found = _found(desk, FIRST, granting(desk.org, writer))
+    record = pooled(desk, writer, walk)
+    found = _found(desk, walk, granting(desk.org, writer))
     assert found.released == ((record, writer),)
     assert found.served == {platform: frozenset({record}), other: frozenset()}
     assert lacking(desk, found) == {other}
 
 
+@WALKS
+def test_the_pool_counts_only_on_a_device_whose_runner_opens_its_records(desk: Desk, walk: reach.Walk) -> None:
+    """Every runner opens the first program's; one of the second program is an order an older runner would refuse."""
+    writer, platform = desk.scene.writer.id, desk.scene.device.id
+    record = pooled(desk, writer, walk)
+    desk.execute("UPDATE hub.device SET features = array_remove(features, %s)", PROGRAM_PERSONAL)
+    found = _found(desk, walk, granting(desk.org, writer))
+    assert found.served is not None
+    assert found.served[platform] == (frozenset({record}) if walk is FIRST else frozenset())
+
+
+@WALKS
 @pytest.mark.parametrize("missing", ["platform-log", "grant", "role", "program"])
-def test_the_pool_releases_nothing_without_its_grant_and_its_operator(desk: Desk, missing: str) -> None:
+def test_the_pool_releases_nothing_without_its_grant_and_its_operator(
+    desk: Desk, missing: str, walk: reach.Walk
+) -> None:
     writer = desk.scene.writer.id
-    pooled(desk, writer)
+    other = SECOND if walk is FIRST else FIRST
+    pooled(desk, writer, other if missing == "program" else walk)
     state = {
         "platform-log": None,
         "grant": granting("another", writer),
         "role": granting(desk.org),
         "program": granting(desk.org, writer),
     }[missing]
-    found = _found(desk, SECOND if missing == "program" else FIRST, state)
+    found = _found(desk, walk, state)
     assert found.released == ()
     assert lacking(desk, found) == set()  # there is nothing to open
 
 
-def test_a_platform_device_that_opens_only_the_pool_is_a_candidate(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+@WALKS
+def test_a_platform_device_that_opens_only_the_pool_is_a_candidate(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, walk: reach.Walk
+) -> None:
     """The owner's own subscription is refused on the platform device, which opens the pool's; the other device opens
     the own one: both reach a subscription, so the lower score decides. Without the grant the platform device is left
     out. Red before: it was left out with the grant as well."""
     writer, platform, other = desk.scene.writer.id, desk.scene.device.id, desk.scene.other_device.id
-    pooled(desk, writer)
-    own_record(desk, writer, reach.OWN_SUBSCRIPTION)
-    refuse(desk, own_key(FIRST, writer), platform)
+    pooled(desk, writer, walk)
+    own_record(desk, writer, walk.own_kind)
+    refuse(desk, own_key(walk, writer), platform)
     state: list[Any] = [granting(desk.org, writer)]
     monkeypatch.setattr(load, "platform_state", lambda *_arguments: state[0])
+    monkeypatch.setattr(reach, "walked", lambda *_arguments, **_options: walk)
 
     def judged() -> tuple[list[bool], str]:
         now = desk.hub.clock()

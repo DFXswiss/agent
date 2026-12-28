@@ -302,14 +302,15 @@ def test_a_refusal_any_device_would_make_takes_no_device_out(two: Desk, reason: 
     assert lacking(two, own) == {device}
 
 
-def stored(desk: Desk, owner: str) -> str:
-    """A further subscription record of `owner` as the hub keeps it (its contents do not matter here)."""
+def stored(desk: Desk, owner: str, kind: str = reach.OWN_SUBSCRIPTION) -> str:
+    """A further subscription record of `owner` of `kind` as the hub keeps it (its contents do not matter here)."""
     record = str(uuid7())
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, false)",
         record,
         owner,
+        kind,
         b"ct",
         bytes(64),
         desk.hub.clock(),

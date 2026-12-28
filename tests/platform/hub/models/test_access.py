@@ -21,7 +21,7 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
-from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_RECORDS
+from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.log.entries import entry_hash
 from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
@@ -29,7 +29,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.subscription_kinds import BY_KIND
 from agent_hub.subscriptions import summary
-from agent_hub.subscriptions.shared import usable_by
+from agent_hub.subscriptions.shared import usable_by, walk_kinds
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
@@ -37,7 +37,7 @@ from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import REGISTERED, Actor, OrgDraft, new_id
 from tests.platform.hub.usage.support import window
-from tests.platform.kind_cases import each_kind, outcome
+from tests.platform.kind_cases import each_kind
 
 CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
 DEEPSEEK = CATALOG["access"]["platform"]["allowed"][0]
@@ -1320,18 +1320,28 @@ def test_a_duplicate_own_subscription_serves_from_the_organizations(keys: Keys, 
         settings.unbind()
 
 
-@each_kind(works="claude_subscription", because="part A: no session is ordered on a person's released record")
-def test_a_duplicate_of_a_persons_released_subscription_serves_from_it(keys: Keys, subscription_kind: str) -> None:
-    """The same for a subscription a person released for the organization. While the walk orders a session on no such
-    record of a kind, the own login stays: skipped for a record that serves nobody, it would leave its owner's session
-    without any access."""
+@each_kind()
+@pytest.mark.parametrize("opens", [True, False])
+def test_a_duplicate_of_a_persons_released_subscription_serves_from_it(
+    keys: Keys, subscription_kind: str, opens: bool
+) -> None:
+    """The same for a subscription a person released for the organization. Every device opens such a record of the first
+    program, one of the second only a device that announced `model.program_personal`: without it the own login stays,
+    since skipped for a record that serves nobody there it would leave its owner's session without any access."""
     try:
         session, own = _own_login(keys, subscription_kind)
+        if opens:
+            keys.execute(
+                "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s",
+                PROGRAM_PERSONAL,
+                keys.device.id,
+            )
         lent = _further(keys, keys.bill.scene.reader.id, 20, kind=subscription_kind)
         _account(keys, own, lent)
         found = _decide(keys, session, T0), _own_offered(keys, subscription_kind)
-        wanted = Order("subscription", SHARED, lent), {False}
-        outcome(found, wanted, apart=(Order("subscription", "own"), {True}))
+        serves = opens or subscription_kind in walk_kinds()  # those every device opens
+        own_stays = Order("subscription", "own"), {True}
+        assert found == ((Order("subscription", SHARED, lent), {False}) if serves else own_stays)
     finally:
         settings.unbind()
 

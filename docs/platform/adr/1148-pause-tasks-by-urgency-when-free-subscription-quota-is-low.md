@@ -36,7 +36,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 
 1. The figure of an organization is the headline "net free" of the category `workspace` (ADR-091 §3, `summary.totals`) over the rows of the subscriptions its sessions may use.
    These are the further subscriptions `released_in` names for it, as `summary.shared_rows` builds their rows.
-   These are also the subscriptions of the second agent program the organization holds, released by the same rule (`shared.Release.orderable`, the amendment of 2026-12-27).
+   These are also the subscriptions of the second agent program, released by the same rule, while a device opens them (`shared.Release.needs`, the amendment of 2026-12-27).
    While the verified platform log grants it the operator's subscriptions, these include the further subscriptions with `use: pool` (until 2026-12-27 also the token files).
    No own subscription of a member counts: it serves only its owner's sessions.
 2. `agent_hub.subscriptions.summary` computes it, beside the figure per viewer, in one place: `org_rows` gives the rows, `org_figure` the headline of a variant.
@@ -317,7 +317,7 @@ The subscriptions of the second agent program are treated as those of the first 
   Each is the headline of section 1 over its subscriptions, with the same weights (`summary.org_figure` with `provider`).
 - A session is judged by the variant it draws on (`Subject.variant`): the family of the second program when its task is pinned to it, else the variant of its model.
   So a task is neither held while its own program has plenty left because the other one is used up, nor does it run on while its own is used up because the other one is free.
-- Of the second program's subscriptions the figure counts those of the organization itself whose use names it, which the hub's verdict verifies and a session can run on: the primary record on a device that opens the organization's records, a further one only on a device that also keeps those records by their ID (`shared.records_devices`), as the access decision orders them.
+- Of the second program's subscriptions the figure counts those the one rule releases for the organization, which the hub's verdict verifies and a session can run on: the primary record on a device that opens the organization's records, a further one only on a device that also keeps those records by their ID, and one a person released only on a device that opens those (`shared.records_devices`), as the access decision orders them.
   A limit of the primary record counts under its ID and under the family's key of the organization (`limits.states_of`).
 - A part without a reading has no figure, and nothing is held by it (section 3 point 5).
 - An order of the second program on the organization's subscription names its source in the decision log like every other one, so it is a moment the organization's subscriptions served (ADR-818 section 6, the end of an outage).

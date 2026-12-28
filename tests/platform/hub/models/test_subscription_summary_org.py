@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.device.features import PROGRAM_RECORDS
+from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
@@ -236,16 +236,27 @@ def test_the_second_programs_subscriptions_make_the_figure_of_their_own_part(key
 
 
 def test_the_figure_of_the_second_program_counts_only_what_a_session_can_get(keys: Keys) -> None:
-    """A subscription of the second program whose use names nobody serves nobody, and a member's released one is given
-    to no session yet (`Release.orderable`): neither is a row of the organization's figure."""
+    """A subscription of the second program whose use names nobody serves nobody, and one a member released, by name or
+    through the operator's pool, is a row of the organization's figure once a device opens it (`Release.needs`), with
+    `devices` only through one that does."""
     scene = keys.bill.scene
     kind = "openai_subscription"
     primary = org_further(keys, scene.admin, 30, kind, primary=True)
-    lent = _further(keys, scene.writer.id, 5)
-    keys.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", kind, lent)
-    assert {row.key for row in _rows(keys, None)} == {primary}
+    lent = _further(keys, scene.writer.id, 5, kind=kind)
+    pooled = _further(keys, scene.writer.id, 5, orgs=[], pool=True, kind=kind)
+    platform = _platform(keys, operators=(scene.writer.id,), granted=True)
+
+    def on(device: str) -> set[str]:
+        with keys.hub.pool.connection() as connection:
+            return {row.key for row in summary.org_rows(connection, UUID(keys.org), T0, platform, [UUID(device)])}
+
+    assert {row.key for row in _rows(keys, platform)} == {primary} == on(keys.device.id)
+    announced = "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s"
+    keys.execute(announced, PROGRAM_PERSONAL, keys.device.id)
+    assert {row.key for row in _rows(keys, platform)} == {primary, lent, pooled} == on(keys.device.id)
+    assert {row.key for row in _rows(keys, None)} == {primary, lent}
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", primary)  # an empty use is no row
-    assert _rows(keys, None) == []
+    assert {row.key for row in _rows(keys, None)} == {lent}
 
 
 @pytest.mark.parametrize("family_key", [False, True])

@@ -30,8 +30,8 @@ selection (ADR-081 section 3) and spend the same quota twice.
   a duplicate.
 - `own_duplicate(connection, owner, family)`: the same question as a session of the owner asks it (the walk of the
   access decision, the model picker, the Review 2 reviewer): a duplicate gives way to the organization's subscription,
-  so only one a session can be given counts. While the walk orders no person's released record of a kind
-  (`shared.walk_kinds`), the records of that kind an organization holds itself are the only ones.
+  so only one a session can be given counts. A person's released record of a further program counts where a device
+  opens those (`lent`, `model.program_personal`); elsewhere only the records an organization holds itself do.
 - `same(connection, owner, ref, kind)`: an upload of the owner's primary record is a login of the account its current
   version was named with - the upload of that version named `ref` and no measurement of another account replaced
   the naming since; never for an upload that names no account, and never by a measured naming alone. A new version
@@ -179,9 +179,10 @@ def duplicate_owners(connection: Connection, owners: Iterable[UUID] | None = Non
     return [UUID(str(row[0])) for row in kept.rows(connection, duplicates_read(owners, kind))]
 
 
-def own_duplicate(connection: Connection, owner: UUID, family: str | None = None) -> bool:
+def own_duplicate(connection: Connection, owner: UUID, family: str | None = None, *, lent: bool = False) -> bool:
     """The owner's own subscription of the provider `family` (None: of the program a task without a pin runs) gives way
-    to an organization's of the same account (module docstring)."""
+    to an organization's of the same account (module docstring). `lent`: the session's device, or one of those asked for,
+    opens a person's released record of a further program; every device opens one of the first."""
     kind = FIRST if family is None else BY_FAMILY[family].kind
-    read = duplicates_read([owner], kind, lent=kind in walk_kinds())
+    read = duplicates_read([owner], kind, lent=lent or kind in walk_kinds())
     return bool(kept.rows(connection, read))
