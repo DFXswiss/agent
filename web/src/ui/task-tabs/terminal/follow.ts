@@ -78,10 +78,17 @@ function changed(anchor: Anchor | null, targets: readonly (Node | null)[]): Anch
   return inside ? { ...over, over: null } : anchor;
 }
 
-/** Whether a change of the document is the content of a line that takes the place of its placeholder as the line comes
- *  near the view (`Near`): the line is drawn late, it does not change itself. */
-const drawnLate = (record: MutationRecord): boolean =>
-  [...record.removedNodes].some((node) => node instanceof HTMLElement && node.dataset.testid === 'list.placeholder');
+const isPlaceholder = (node: Node): boolean =>
+  node instanceof HTMLElement && node.dataset.testid === 'list.placeholder';
+
+/** Where the lines changed themselves. Not where the content of a line took the place of its placeholder as the line came
+ *  near the view (`Near`): that line is drawn late. React removes the one and adds the other in two records. */
+function ownChanges(records: readonly MutationRecord[]): Node[] {
+  const drawn = new Set(
+    records.filter((record) => [...record.removedNodes].some(isPlaceholder)).map((record) => record.target),
+  );
+  return records.map((record) => record.target).filter((target) => !drawn.has(target));
+}
 
 /** Scrolls `node` so that the line of `anchor` is again at its distance from the top edge (when it is still shown): the
  *  line below the header once older lines came in between the two. */
@@ -159,11 +166,7 @@ export function useFollowEnd(): {
     node.addEventListener('scroll', onScroll, { passive: true });
     node.addEventListener('click', onClick, { capture: true });
     const changes = new MutationObserver((records) => {
-      const own = records.filter((record) => !drawnLate(record));
-      anchor.current = changed(
-        anchor.current,
-        own.map((record) => record.target),
-      );
+      anchor.current = changed(anchor.current, ownChanges(records));
       pin();
     });
     changes.observe(node, { childList: true, subtree: true, characterData: true });

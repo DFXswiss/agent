@@ -649,12 +649,20 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(next).toBeGreaterThan(0);
     act(() => resized());
     expect(protocol.scrollTop).toBe(300);
-    // its content takes the place of the placeholder and is higher
+    // its content takes the place of the placeholder, in two steps as React does it, and is higher
     heights.set(line.dataset.key!, LINE * 3);
-    placeholder.replaceWith(document.createElement('p'));
+    placeholder.remove();
+    line.append(document.createElement('p'));
     await settle();
     expect(topOf(protocol, 'Line 6')).toBe(next);
     expect(protocol.scrollTop).toBe(300 + LINE * 2);
+    // a click on the link is one in its line, which is held then
+    scrollTo(protocol, protocol.scrollTop);
+    const top = line.getBoundingClientRect().top;
+    fireEvent.click(within(line).getByText('PAY-9'));
+    heights.set(line.dataset.key!, LINE * 4);
+    act(() => resized());
+    expect(line.getBoundingClientRect().top).toBe(top);
   });
 
   it('keeps the lines in view when older ones come in below a header that is wholly in view', async () => {
