@@ -3409,9 +3409,6 @@
   "src/agent_hub/automerge/release_hold.py": {
    "(RULE + re.sub('[^a-z_]', '_', unknown[0].lower()))[:40]": "size"
   },
-  "src/agent_hub/automerge/ignores.py": {
-   "sha256(f'{reason} {row}'.encode()).hexdigest()[:32]": "size"
-  },
   "src/agent_hub/prflow/cistatus.py": {
    "_CODE.sub('_', error.code.lower())[:40]": "size",
    "said[:140]": "external"

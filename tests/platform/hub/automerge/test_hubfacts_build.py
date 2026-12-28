@@ -597,8 +597,8 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
                                      "ran": [".github/workflows/check.yml"]}),
         (CONFIG["lifecycle"], None, {"missing": [], "running": [], "read": False}),
         ({"required_workflows": [".github/workflows/none.yml", ".github/workflows/check.yml"]}, "skipped",
-         {"missing": [".github/workflows/none.yml"], "running": [], "read": True}),
-        (CONFIG["lifecycle"], "skipped", None),
+         {"missing": [".github/workflows/check.yml", ".github/workflows/none.yml"], "running": [], "read": True}),
+        (CONFIG["lifecycle"], "skipped", {"missing": [".github/workflows/check.yml"], "running": [], "read": True}),
     ],
     ids=["nothing open", "a workflow and a check without a run", "a running workflow", "workflow runs unread",
          "a skipped workflow beside a missing one", "a skipped workflow alone"],
@@ -619,6 +619,10 @@ def test_what_the_lifecycle_waits_for_is_kept_by_name(
     built = build(read)
     assert built.facts.get(checks.LIFECYCLE_OPEN) == named
     assert (checks.LIFECYCLE_OPEN in built.facts) is (named is not None)
+    # a workflow GitHub only skipped has no result, so the start of the light checks belongs to the head
+    # (Review 1 of #3852; red before: "a skipped workflow alone" was not missing and never started)
+    lacks = named is not None and any(name.startswith(".github/workflows/") for name in named["missing"])
+    assert built.facts["light_missing"] is lacks
 
 
 ANSWERS = [(True, "clean"), (True, "unstable"), (True, "blocked"), (False, "dirty"), (None, "unknown")]
