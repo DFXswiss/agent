@@ -181,7 +181,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: credential-program-login
   - Screen: settings/credentials
-  - Command: `program login --device --request --wait`
+  - Command: `program login --device --mode --request --wait`
   - State: done
 - Action: credential-api-key
   - Screen: settings/credentials

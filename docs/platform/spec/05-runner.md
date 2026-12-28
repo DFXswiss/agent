@@ -5810,7 +5810,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   The device caches no token and
   schedules nothing; no token, secret, token address or IMAP host appears in a message, log line, audit row or
   answer.
-  The automatic Claude login and `mailbox.check` sign in with a password only; a mailbox with `oauth` is no
+  The automatic login of a subscription and `mailbox.check` sign in with a password only; a mailbox with `oauth` is no
   login mailbox for them.
 
 `mail.draft`, `mail.send`, `mail.label` (ADR-904 stage S2a; `agent_runner.mail.executors`, `writer`):

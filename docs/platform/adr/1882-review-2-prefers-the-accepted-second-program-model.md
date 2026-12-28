@@ -1012,6 +1012,7 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
    So it needs no new `subscriptions.api` level and no migration of the hub.
 7. The blocker is always `manual`: the login is a code a person enters at the provider, and the platform does not log it in again by itself yet.
    `mailbox_missing`, `human_check` and `login_failed` name what stops the platform's own login, so they do not occur until it exists.
+   *Amended 2026-12-27 (section "Amendment of 2026-12-27: one login for both programs"): the platform logs such a record in again by itself where it holds a mailbox, and the blockers are those of the first program.*
 
 ### Not built yet
 
@@ -1159,7 +1160,7 @@ Review 1 of #3379 found two paths on which the platform could store another acco
    For the second program the device reads that record and takes its mailbox and its address.
    The first program's primary record holds a setup token and keeps neither ([ADR-090](090-every-subscription-logged-in-centrally.md)), so its automatic login still uses the general mailbox.
 2. **The address of a login is the one its token names, else the stored one**, in every place that reads it.
-   A renewal and the mark `relogin` keep it as `email` when the next body would no longer name it.
+   A renewal and the mark `relogin` keep it as `email` when the next token no longer names it, also over an older stored address.
 3. **An unknown account waits for a person.**
    A record that holds or held a login and names no address is never logged in with the general mailbox: the platform's own login ends `mailbox_missing`, an automatic one `credential_missing`.
    Its own mailbox still serves, and so does the general one for a record that never had a login: it has no account to lose.

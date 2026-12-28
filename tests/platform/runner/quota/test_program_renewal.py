@@ -537,11 +537,16 @@ NAMING = jwt({"exp": EXP, program_account.PROFILE_CLAIM: {"email": SEAT}})
 """A token that alone names the address of its login, as a device stored it before 2026-12-27."""
 
 
-def test_a_dead_login_keeps_the_address_only_its_token_named(store_dsn: str) -> None:
+STORED = pytest.mark.parametrize("stored", [{}, {"email": "former@example.test"}], ids=["no-email", "older-email"])
+"""What the record keeps as `email` beside a token that names another address: nothing, or an older one."""
+
+
+@STORED
+def test_a_dead_login_keeps_the_address_only_its_token_named(store_dsn: str, stored: dict[str, Any]) -> None:
     """The mark drops the token; without the address nobody could say later which account the record is of."""
 
     async def body(env: Env, endpoint: Endpoint) -> None:
-        add(env, login(token=NAMING))
+        add(env, login(token=NAMING, **stored))
         endpoint.answers.append(httpx.Response(400, json={"error": "invalid_grant"}))
         await renewer(env, endpoint).tick(desired(ALICE), NOW)
         marked = hub_body(env)
@@ -551,13 +556,42 @@ def test_a_dead_login_keeps_the_address_only_its_token_named(store_dsn: str) -> 
     run(store_dsn, body)
 
 
-def test_a_renewed_login_keeps_the_address_the_new_token_does_not_name() -> None:
-    found = program_renewal.renewed(login(token=NAMING), {"access_token": "opaque"}, NOW)
+@STORED
+def test_a_renewed_login_keeps_the_address_the_new_token_does_not_name(stored: dict[str, Any]) -> None:
+    found = program_renewal.renewed(login(token=NAMING, **stored), {"access_token": "opaque"}, NOW)
     assert found is not None
     assert found["email"] == SEAT
-    again = program_renewal.renewed(login(token=NAMING), {"access_token": NAMING}, NOW)
+    again = program_renewal.renewed(login(token=NAMING, **stored), {"access_token": NAMING}, NOW)
     assert again is not None
-    assert "email" not in again  # the token names it
+    assert again.get("email") == stored.get("email")  # the token names it
+    assert program_account.address_of(again) == SEAT
+
+
+@STORED
+@pytest.mark.parametrize("refused", [False, True], ids=["changed", "refused"])
+def test_a_merged_renewal_keeps_the_address_the_former_token_named(
+    store_dsn: str, stored: dict[str, Any], refused: bool
+) -> None:
+    """The record changed meanwhile, or another device marked it and kept what it stored as `email` alone."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login(token=NAMING, **stored))
+
+        def meanwhile() -> httpx.Response:
+            current = login(token=NAMING, note="kept", **stored)
+            if refused:
+                current = {name: value for name, value in current.items() if name not in ("token", "refresh_token")}
+                current["relogin"] = renewal.RELOGIN
+            add(env, current, version=2)
+            return tokens()
+
+        endpoint.answers.append(meanwhile)
+        await renewer(env, endpoint).tick(desired(ALICE), NOW)
+        merged = hub_body(env)
+        assert (merged["token"], merged["note"], merged["email"]) == (NEW_ACCESS, "kept", SEAT)
+        assert SEAT not in env.log()
+
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize("case", ["newer_login", "gone", "refused", "conflicts"])

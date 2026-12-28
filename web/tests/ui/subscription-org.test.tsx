@@ -1076,18 +1076,20 @@ describe("the actions of the organization's subscriptions", () => {
     expect(failed).toHaveTextContent('Not saved (name “Earlier”): ');
   });
 
-  // the second provider has no mailbox form until #3379
+  // an own further subscription of either provider, and one of the organization
   it.each([
     { what: 'mailbox', id: SEAT },
+    { what: 'mailbox', id: FURTHER },
     { what: 'mailbox', id: A },
+    { what: 'mailbox', id: P2 },
     { what: 'use', id: SEAT },
-    // an own further subscription of the second provider
     { what: 'use', id: FURTHER },
   ])('writes the $what of a subscription after the name that was sent before ($id)', async ({ what, id }) => {
     const w = await page({}, undefined, async (world) => {
       await fill(world);
-      if (id === FURTHER) await world.put(id, programBody({ name: 'Further' }), { program: true, own: true });
-      else await world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
+      const program = id === FURTHER || id === P2;
+      const login = program ? programBody : body;
+      await world.put(id, login({ name: 'Boxed', mailbox: MAILBOX }), { program, own: id === SEAT || id === FURTHER });
     });
     const held = await holdRead(w, id);
     const found = await act(id, 'edit');

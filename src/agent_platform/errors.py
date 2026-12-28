@@ -766,7 +766,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "(repeatable), for example `--project my-app-prd --project my-app-stg`."
     ),
     ("invalid_argument", "vnc_target"): (
-        "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
+        "Name exactly one screen: `--login <request_id>` (a login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser), or `--mac <session_id>` (the "
         "dedicated Mac of a session)."
     ),

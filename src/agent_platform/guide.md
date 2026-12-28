@@ -2084,13 +2084,13 @@ revoked or expired: run that command.
 `mailbox list` shows `sign_in` (`password` or `provider`), never a token or
 secret; `mailbox check` is for password mailboxes (`invalid_argument` `provider_sign_in`); the web shows such a
 mailbox, releases and deletes it, but has no sign-in form.
-Such a mailbox serves `mail.find`, not the automatic Claude
-login.
+Such a mailbox serves `mail.find`, not the automatic login of a
+subscription.
 
 Mailboxes (ADR-099, rule E-31): your user keeps any number of mailboxes, each sealed under your user's credential key;
 the hub never sees host, user, password, address, name or purpose.
 The first one is the primary one, the mailbox of
-the automatic Claude login (`credentials set-mailbox` writes it too).
+the automatic login of a subscription of either provider (`credentials set-mailbox` writes it too).
 `mailbox add` reads the password from stdin
 only, never from the command line; `--name` (`[a-z0-9][a-z0-9._-]`, at most 64 characters) is unique among your
 user's mailboxes, `--purpose` says what it is for, `--wg` releases it at once (repeatable, workgroup IDs).
@@ -2777,7 +2777,7 @@ The counts in `summary` are per category of the page and hold more than one list
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
 `use` takes any further one the same way and refuses only your user's primary ones (`primary`).
-`mailbox` takes a Claude subscription only (`first_program_only`).
+`mailbox` takes a subscription of either provider by its `--id`, except your user's primary Claude one (`primary`).
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
