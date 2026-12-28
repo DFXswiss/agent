@@ -25,7 +25,9 @@ import gc
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.automerge.rules import policy
@@ -55,6 +57,10 @@ WORK_STATEMENTS = {"core-reviews": 2, "core-pulls": 2}
 GATE = ("SELECT d.state, d.sig_pub", "INSERT INTO hub.request_nonce", "hub.audit", "hub.read_wait", "COMMIT", "BEGIN")
 """Starts and words of the statements that are no work of the route: the signature gate's key and nonce, the read log's
 first row of a window and the commands of their transactions."""
+HEAD_INDEXES = ("pull_record_review", "pull_record_carried", "pull_record_head")
+"""The indexes of the records that lead with the pull request and its head (`repo_id`, `number`, `head_sha`). A review
+carried over to the head decides as well (`records.lists.DECIDING`), so the condition names two kinds and the partial
+indexes of one kind cannot serve it alone; `pull_record_head` can."""
 
 
 @contextmanager
@@ -142,6 +148,7 @@ def test_every_read_of_the_reviews_of_a_head_stays_within_the_bound(
 def test_the_statements_of_the_reads_are_served_by_their_indexes(
     ops: Ops,  # noqa: F811
     core_org: CoreOrg,  # noqa: F811
+    owner: psycopg.Connection[Any],
 ) -> None:
     """The one statement of each read and of the device's view read by their indexes, no sequential scan: the facts of
     a head by number and by head (`device_reviews.BY_NUMBER`, `BY_HEAD`), the pull request with its session and the
@@ -151,6 +158,19 @@ def test_the_statements_of_the_reads_are_served_by_their_indexes(
     kept(ops, repo_id)
     core_org(ops.scene.org)
     record(ops, repo_id, SHA, 1)
+    # the records of 400 earlier heads, analysed: with one record every index costs the same, and the planner took
+    # `pull_record_by_pull`, which reads all records of the pull request
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+        " passes, models, blockers, todos, hints) SELECT gen_random_uuid(), %s, %s, %s, %s, 'review',"
+        " lpad(to_hex(n), 40, '0'), gen_random_uuid(), gen_random_uuid(), now(), 1, 1, ARRAY['model-lane'], 0, 0, 0"
+        " FROM generate_series(101, 500) n",
+        ops.scene.org,
+        ops.desk.wg,
+        repo_id,
+        NUMBER,
+    )
+    owner.execute("ANALYZE hub.pull_record")  # the hub's writer may not analyse a table
     now = ops.hub.clock()
     facts = {"org": ops.scene.org, "name": REPO.lower(), "head": SHA, "number": NUMBER, "same": 2}
     read = {
@@ -164,8 +184,8 @@ def test_the_statements_of_the_reads_are_served_by_their_indexes(
         "asking": None,
     }
     expected = {
-        device_reviews.BY_NUMBER: (facts, ("core_repo_listed_name", "pull_record_review", "core_review_record")),
-        device_reviews.BY_HEAD: (facts, ("core_repo_listed_name", "core_pull_head_sha", "pull_record_review")),
+        device_reviews.BY_NUMBER: (facts, ("core_repo_listed_name", "core_review_record")),
+        device_reviews.BY_HEAD: (facts, ("core_repo_listed_name", "core_pull_head_sha", "core_review_record")),
         device_pull.READ: (read, ("on session s", "core_repo_listed_name", "core_pull_repo_id", "operation_task")),
         logs.MEMBER_ORGS_AT_HEAD: ((ops.device.id,), ("platform_entry_pkey",)),
     }
@@ -176,6 +196,8 @@ def test_the_statements_of_the_reads_are_served_by_their_indexes(
             plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {statement}", values).fetchall())
             assert "Seq Scan" not in plan, plan
             assert all(index in plan for index in indexes), plan
+            if statement in (device_reviews.BY_NUMBER, device_reviews.BY_HEAD):
+                assert any(f"using {index} on pull_record x" in plan for index in HEAD_INDEXES), plan
 
 
 @pytest.mark.timing
