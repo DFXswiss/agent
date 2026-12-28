@@ -479,9 +479,7 @@ class PlacedTarget:
                 looked = True
                 vm = await self.workvms.obtain(holder, scope=PLACED_SCOPE, cpus=cpus, hub_placed=True)
                 # before the hub hears of the VM: a disk the hub keeps is found again after a restart
-                await records.update(
-                    self.workvms.deps.db, vm.id, placement=placement, disk_proof=records.UNSTARTED
-                )
+                await records.update(self.workvms.deps.db, vm.id, placement=placement, disk_proof=records.UNSTARTED)
             self.owned[placement] = vm.id
             await self._serve(placement, order, holder, vm)
         except OperationFailed as refused:

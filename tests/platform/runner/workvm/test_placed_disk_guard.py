@@ -300,8 +300,8 @@ class Ledger(Reports):
             self.session()
         return answer
 
-    def reported(self, event: str, attempt: str) -> str:  # noqa: PLR0911, PLR0912 - as the hub's `report`
-        """The state after the report."""
+    def reported(self, event: str, attempt: str) -> str:
+        """The state after the report, as the hub's `report` answers it."""
         self.tick()
         if self.state in OVER:
             return self.state

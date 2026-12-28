@@ -4073,7 +4073,7 @@ class WorkVms:
         current = await records.get(self.deps.db, workvm_id)
         return current is not None and current.state not in ("deleting", "deleted")
 
-    async def _mark_deleting(
+    async def _mark_deleting(  # noqa: PLR0911 - one return per case
         self,
         vm: WorkVm,
         reason: str,
