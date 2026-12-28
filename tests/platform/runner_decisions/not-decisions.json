@@ -405,10 +405,6 @@
     "agent_runner.queries.refetch": {
       "latest_name": "format"
     },
-    "agent_runner.quota.operator": {
-      "MAX_WINDOWS": "bound",
-      "REPORT_S": "bound"
-    },
     "agent_runner.quota.parsers": {
       "MAX_EPOCH_S": "format",
       "MAX_PERCENT": "format",

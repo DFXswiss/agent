@@ -25,7 +25,7 @@ from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 
 from ..sessions.kit import desired, session_id
-from .fallback_kit import listed, on_file, state
+from .fallback_kit import listed, on_entry, state
 from .kit import FLASH, OPUS, Env, Kit, api_key_body, model_env, model_kit, store_record, subscription_body
 
 Body = Callable[[Env], Awaitable[None]]
@@ -307,12 +307,12 @@ def test_the_order_of_a_refusal_is_the_held_one_else_the_listed_one() -> None:
     next provisioning), the provider's wait is bound to the session's newest order the device state lists, so a later
     order can still release it; without either it stays unbound (and is never released early)."""
     sid = session_id(1)
-    obeying = state(listed(1, on_file("a", seq=7)))
+    obeying = state(listed(1, on_entry("a", seq=7)))
     env = SimpleNamespace(context=SimpleNamespace(), desired=obeying)
     assert usage._order_of(env, sid) == 7
     orders.memory(env.context).held[sid] = 5
     assert usage._order_of(env, sid) == 5
     assert usage._order_of(SimpleNamespace(context=None, desired=obeying), sid) == 7
     assert usage._order_of(SimpleNamespace(context=None, desired=state(listed(1, None))), sid) is None
-    older = state(listed(1, on_file("a", seq=7)), subscriptions={"api": 5, "shared": [], "duplicates": []})
+    older = state(listed(1, on_entry("a", seq=7)), subscriptions={"api": 5, "shared": [], "duplicates": []})
     assert usage._order_of(SimpleNamespace(context=None, desired=older), sid) is None  # a hub that sends no orders

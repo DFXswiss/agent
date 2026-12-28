@@ -167,9 +167,8 @@ def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
 
 def reasons(texts: Mapping[str, str], rows: Mapping[str, Any]) -> dict[str, str]:
     """Why the entries `texts` ignore each of `rows` until its time, empty where none says it."""
-    form = results.entries.TESTS
-    named = results.entries.lines(form, texts)
-    return {name: results.entries.reason_of(form, named.get(name, ()), row) for name, row in rows.items()}
+    found: dict[str, str] = results.entries.reasons(results.entries.TESTS, texts, rows)
+    return found
 
 
 def covers(old: Any, before: str, new: Any, why: str) -> bool:
