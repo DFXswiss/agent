@@ -161,9 +161,7 @@ def estate(situation: Situation, migrated_db: HubDatabase) -> tuple[list[str], l
     return found
 
 
-def test_many_people_with_thousands_of_main_agents(
-    situation: Situation, estate: tuple[list[str], list[str]]
-) -> None:
+def test_many_people_with_thousands_of_main_agents(situation: Situation, estate: tuple[list[str], list[str]]) -> None:
     wgs, owners = estate
     reader, org = situation.scene.reader, situation.desk.org
     readable = wgs[::2]
