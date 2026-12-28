@@ -1010,4 +1010,7 @@ def test_the_open_list_reads_the_links_of_a_pull_request_by_their_key_without_st
         if node.get("Relation Name") == "pr_link" and node["Alias"] in ("same_link", "same_age"):
             read[node["Alias"]] = node.get("Index Cond") or node.get("Recheck Cond") or ""
     assert set(read) == {"same_link", "same_age"}, plan
-    assert all("(COALESCE(same_epoch, epoch) = " in condition for condition in read.values()), read
+    # the whole key: by the epoch alone the index would still give every link of that epoch
+    for condition in read.values():
+        assert "(COALESCE(same_epoch, epoch) = " in condition, read
+        assert "(COALESCE(same_tag, tag) = " in condition, read
