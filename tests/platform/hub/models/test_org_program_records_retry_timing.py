@@ -23,7 +23,7 @@ from agent_hub.sessions import child_retry
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_org_program_records_timing import _load, _own_used_up, _report, free
-from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
+from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review2_fallback_timing import _at_hub
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.models.test_review_child_timing import (
@@ -99,7 +99,7 @@ def test_the_next_attempts_of_refused_reviewers_over_201_program_records_answer_
     desk = _desk(keys)
     _pooled(keys)
     _obeying(keys, SUBAGENT_RETRY, CAPACITY_MOVE, RUNTIME, PROGRAM_RECORDS)
-    task, session = desk.started()
+    task, session = desk.started(program=CLAUDE_LOGIN)  # a review of its own program is one of a first-program task
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, PROGRAM_RECORDS)

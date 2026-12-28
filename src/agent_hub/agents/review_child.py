@@ -1,7 +1,9 @@
 """The review subagent of the second program for a task of the first program (ADR-1882 section 4; rule E-76).
 
 ADR-1027 section 6 pins every session of a task to the task's combination: a subagent runs the task's program, family
-and access kind. ADR-1882 makes one narrow exception, for Review 2 only: once a base's preferred Review 2 model is in
+and access kind, unless the hub chose the task's program and chooses another one for the subagent (section 5,
+`agent_hub.agents.choice.for_child`, whose combination `pin` stores too). ADR-1882 makes one narrow exception, for
+Review 2 only: once a base's preferred Review 2 model is in
 effect (`agent_hub.automerge.rules.policy.in_effect`: the release accepts its program, `agent_hub.agents.acceptance`,
 and every device the hub gives gate work takes the decision, ADR-1932 section 2), a `subagent.request` of a session
 of a first-program task that asks for exactly that model with the rights profile `review` gets a child that runs the
@@ -15,8 +17,8 @@ keep the task's pin.
   gate work does not take the decision (ADR-1932 section 2 as amended on 2026-12-22,
   `agent_hub.automerge.rules.policy.in_effect`; then the hub
   decides the base's `review2_model` for Review 2, `policy.decide`, and the request takes the ordinary path, which
-  refuses a model outside the task's pin) -, the switch `multi_agent` is off, or the task is pinned to another program
-  than the first one (whose own subagents need no exception);
+  refuses a model outside the task's pin) -, the switch `multi_agent` is off, or the task runs the preferred model's
+  program itself and its access is usable: the reviewer is then an ordinary subagent of the task on the model it names;
 - a `Fallback` (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`) - such a request whose
   preferred model cannot be used for the task: neither the task's organization holds
   a subscription of the family nor the task owner an own record of it (`openai_subscription`, else `openai_api_key`),
@@ -27,7 +29,11 @@ keep the task's pin.
   logs is no reason (ADR-775 section 3 as amended on 2026-12-23: every family of `FAMILY_OF` is one of
   `combinations.LOG_PROVIDERS`; the first and the second agent program's provider families are treated
   alike): the reviewer of the second program runs for it as for any task, and the reason `logs_read` is no longer
-  decided - the rows that name it stay, read as before (`review2_fallback.LOGS`);
+  decided - the rows that name it stay, read as before (`review2_fallback.LOGS`). A task that runs the preferred
+  model's program itself falls back for the same reasons, judged for the access kind the task keeps; its pin does not
+  allow the base's model, so the `Fallback` carries the reviewer's own combination of the first program (`_first`);
+- that combination of the first program for a reviewer of such a task that asks for a base's `review2_model` itself, as
+  the hub tells it to where nobody holds a record of the family or no program is accepted (`base_models`);
 - the `Combination` of the child: the program, its family and the access kind - the subscription where the owner holds
   one of the family, or the task's organization does (its `openai_subscription`, held like its first-program
   subscriptions, ADR-1892) - for an admin's private organization also where an organization it is served for holds one
@@ -62,6 +68,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import subscription_kinds
 from agent_hub.agents import combinations, review2_fallback
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.review2_fallback import Fallback
@@ -132,6 +139,33 @@ def _preferred_map() -> dict[str, tuple[str, str]]:
     return found
 
 
+def base_models() -> frozenset[str]:
+    """The `review2_model` of every base that names a preferred one too: what Review 2 runs on instead of it
+    (`preferred_of`)."""
+    return frozenset(model for _program, model in _preferred_map().values())
+
+
+def _named(connection: Connection, owner: UUID, held: Combination | None, model: str) -> Combination | None:
+    """The own combination of a reviewer that asks for a base's `review2_model` itself beside a task of another program
+    (`_first`); None for every other model and for a first-program task, whose pin allows it."""
+    if held is None or not held.further or held.relayed or model not in base_models():
+        return None
+    return _first(connection, owner, held)
+
+
+def _first(connection: Connection, owner: UUID, held: Combination) -> Combination | None:
+    """The own combination of a reviewer on a base's `review2_model` for a task pinned to `held` of another program: the
+    first program with the access kind of the task - an own API key only while the owner holds one, else a subscription,
+    whose access decision applies its crossing rule. Never DFX access: a task on a subscription or an own key does not
+    turn into a paid one."""
+    from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
+
+    key = subscription_kinds.BY_PROGRAM[combinations.CLAUDE_CODE].api_key_kind
+    own_key = held.kind == combinations.API_KEY and access.has_record(connection, owner, key)
+    kind = combinations.API_KEY if own_key else combinations.SUBSCRIPTION
+    return combinations.find(combinations.CLAUDE_CODE, combinations.CLAUDE, kind)
+
+
 def preferred_program(model: str) -> str | None:
     """The program of `model` when it is the preferred Review 2 model of a base of the shipped policy, else None
     (`preferred_of`)."""
@@ -157,28 +191,38 @@ def decide(
     2026-12-23, `agent_hub.agents.review2_fallback`): nobody holds a record of the family, the reviewer's subscription
     is used up, or a reviewer of the program for the task failed before it worked within
     `review2_fallback.start_window` (`now`; None reads no failed reviewer). The placement adds `no_device`
-    (`agent_hub.operations.register`). Production logs the task read are no reason (module docstring)."""
+    (`agent_hub.operations.register`). Production logs the task read are no reason (module docstring). A task that runs
+    the preferred model's program itself is judged for its own access kind, and only its fallback, or a request of a
+    base's `review2_model` (`_named`), gives the reviewer a combination of its own."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     found_preferred = None if model is None else preferred_of(model)
-    if profile != PROFILE or model is None or found_preferred is None or not features.enabled(MULTI_AGENT):
+    if profile != PROFILE or model is None or not features.enabled(MULTI_AGENT):
         return None
+    if found_preferred is None:
+        return _named(connection, owner, held, model)
     program, base_model = found_preferred
-    if not policy.in_effect(program) or program not in FAMILY_OF:
+    other = held is not None and held.program not in (combinations.CLAUDE_CODE, program)
+    if other or not policy.in_effect(program) or program not in FAMILY_OF:
         return None
-    if held is not None and held.program != combinations.CLAUDE_CODE:
-        return None
+    own = held if held is not None and held.program == program else None  # the task runs the program itself
     admin_on = features.enabled(ADMIN_PRIVATE_ACCESSES)
+    only = None if own is None else own.kind
     found, reason = _access(
-        connection, program, task=task_id, owner=owner, org=org, model=model, now=now, admin_on=admin_on
+        connection, program, task=task_id, owner=owner, org=org, model=model, now=now, admin_on=admin_on, only=only
     )
-    if reason is None and now is not None and review2_fallback.start_failed(connection, task_id, program, now):
-        reason = review2_fallback.START_FAILED
+    if reason is None and now is not None:
+        failed = review2_fallback.start_failed(connection, task_id, program, model, now)
+        reason = review2_fallback.START_FAILED if failed else None
     if reason is not None or found is None:
         return Fallback(
-            model=base_model, preferred=model, program=program, reason=reason or review2_fallback.CREDENTIAL
+            model=base_model,
+            preferred=model,
+            program=program,
+            reason=reason or review2_fallback.CREDENTIAL,
+            combination=None if own is None else _first(connection, owner, own),
         )
-    return found
+    return found if own is None else None
 
 
 def usable(
@@ -188,11 +232,12 @@ def usable(
     task: UUID,
     owner: UUID,
     org: UUID,
-    model: str,
+    model: str | None,
     now: datetime,
     admin_on: bool,
 ) -> tuple[Combination | None, str | None]:
-    """The access of a reviewer of `program` now, as its request decides it (`_access`): the combination with the device
+    """The access of a reviewer of `program` now, as its request decides it (`_access`; `model` None: a subagent whose
+    program the hub chose, which a refusal of one model does not touch): the combination with the device
     feature it needs (`Combination.needs`), or None with the reason of the fallback (`quota`, `credential`). The next
     attempt of a refused reviewer asks it again (`agent_hub.sessions.child_retry`), because the records may have been
     used up since its request. `(None, None)` for a program without a family here, without a statement."""
@@ -220,9 +265,10 @@ def _access(
     task: UUID,
     owner: UUID,
     org: UUID | None,
-    model: str,
+    model: str | None,
     now: datetime | None,
     admin_on: bool = False,
+    only: str | None = None,
 ) -> tuple[Combination | None, str | None]:
     """The combination the reviewer runs on and, when there is none it could use now, why (`decide`): by the walk of
     every session (`agent_hub.models.access.walk`), asked before the reviewer exists - the owner's own subscription of
@@ -246,7 +292,9 @@ def _access(
     The records of one organization are judged at once (`review2_fallback.judged`): one that is used up or needs a login
     is passed over for another. So is one the hub's verdict does not verify, by the rule of the walk (`_verified`): its
     writer left the organization or is no admin any more. The combination names the device feature (`needs`) when the
-    one every runner opens is not usable, so the reviewer goes only to a device that opens the further one."""
+    one every runner opens is not usable, so the reviewer goes only to a device that opens the further one.
+
+    `only`: the one access kind that counts, for a reviewer that runs its task's own combination; None: both."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
     from agent_hub.subscriptions import accounts, shared  # noqa: PLC0415 - their imports reach this package
 
@@ -257,7 +305,12 @@ def _access(
     assert api_key is not None
     kind = subscription.credential_kind
     quota = barred = False
-    if access.has_record(connection, owner, kind) and not accounts.own_duplicate(connection, owner, family):
+    subscribed = only in (None, combinations.SUBSCRIPTION)
+    if (
+        subscribed
+        and access.has_record(connection, owner, kind)
+        and not accounts.own_duplicate(connection, owner, family)
+    ):
         if now is None:
             return subscription, None
         own = limits.own_key(owner, family)
@@ -279,7 +332,7 @@ def _access(
         runner opens and its verified ones among that and the further ones (while `takes`): the task's own, then - for
         an admin's private organization, while `admin_on` - each it is served for, read only when the own ones are
         missing or not usable."""
-        if org is None or barred:
+        if org is None or barred or not subscribed:
             return
         primary = access.org_record(connection, org, kind)
         further = shared.org_further(connection, org, kind)
@@ -306,7 +359,7 @@ def _access(
             quota = quota or used_up
         if free:
             return subscription if primary in free else replace(subscription, needs=PROGRAM_RECORDS), None
-    if access.has_record(connection, owner, api_key.credential_kind):
+    if only in (None, combinations.API_KEY) and access.has_record(connection, owner, api_key.credential_kind):
         return api_key, None
     return None, review2_fallback.QUOTA if quota else review2_fallback.CREDENTIAL
 
@@ -334,8 +387,10 @@ def _verified(connection: Connection, held: Mapping[UUID, list[UUID]], kind: str
     return {org: [record for record in records if found[record] == verdict.VERIFIED] for org, records in held.items()}
 
 
-def pin(connection: Connection, session: UUID, combination: Combination, model: str, now: datetime) -> None:
-    """Write the child's own combination (`hub.session_combination`), once, in the transaction that creates it."""
+def pin(connection: Connection, session: UUID, combination: Combination, model: str | None, now: datetime) -> None:
+    """Write the child's own combination (`hub.session_combination`), once, in the transaction that creates it. `model`:
+    the reviewer's preferred Review 2 model; None for a subagent that names no model and whose program the hub chose
+    (`agent_hub.agents.choice.for_child`), which runs its program's default - the two kinds of rows differ only here."""
     connection.execute(
         "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
         " created_at) VALUES (%s, %s, %s, %s, %s, %s)",

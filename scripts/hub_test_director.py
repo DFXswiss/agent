@@ -32,8 +32,9 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
 - `POST /sessions/<id>/transitions {"states": [...], "reason": str | null, "interval_ms": int}`: the transitions as
   the outbox applies them (`agent_hub.sessions.transitions.apply`, reported by the session's device, device time =
   hub time - 40 ms), one every `interval_ms` in a background thread (`reason` for a final `failed`).
-- `POST /sessions/<id>/events {"events": [{"kind", "body", "ts_offset_ms"?}]}`: device-authored session events sealed
-  and stored like the runner's outbox would (`scripts/hub_test_events.py`, WEB-05); answers `{"scope_seqs": [...]}`.
+- `POST /sessions/<id>/events {"events": [{"kind", "body", "ts_offset_ms"?, "ref"?}]}`: device-authored session events
+  sealed and stored like the runner's outbox would (`scripts/hub_test_events.py`, WEB-05), `ref` the event's header
+  reference (a `ci.check` names its run with it); answers `{"scope_seqs": [...]}`.
 - `POST /sessions/<id>/children {"state": str, "model_id": str | null}`: a subagent session of the session (WEB-05);
   answers `{"session_id"}`.
 - `POST /sessions/<id>/operations {"type", "params", "outcome"?, "dedupe"?}`: an operation registered and finished

@@ -1,6 +1,6 @@
 // The parts of a chart with a preview (`ChartPreview`, ADR-091 section 3d) that every presentation of the chart shares:
-// which point is measured, now or foreseen, the label of a point's time, the values at now (the label of a phone's
-// sparkline), the measured and the foreseen part of a series, and the point the cursor stands on in the preview (a value
+// which point is measured, now or foreseen, the label of a point's time, the values at now (the names of the drawing
+// below the wide breakpoint), the measured and the foreseen part of a series, and the point the cursor stands on in the preview (a value
 // holds until the next point).
 import type { ChartData } from '../../core/monitoring/series';
 import type { ChartPreview } from './types';
@@ -18,7 +18,7 @@ export function pointTime(seconds: number, preview: ChartPreview | undefined, ti
 }
 
 /** The value of every series at the point of now (null where it has none there, or the chart has no such point): what
- *  the sparkline names as now – never an older value, never a foreseen one. */
+ *  the narrow drawing names as now – never an older value, never a foreseen one. */
 export function nowValues(data: ChartData, preview: ChartPreview): (number | null)[] {
   const index = data.x.indexOf(preview.from);
   return data.series.map((series) => series.values[index] ?? null);

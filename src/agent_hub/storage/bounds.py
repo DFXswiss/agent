@@ -535,7 +535,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "session_access": ("latest", "one row per session: its current model access order (ADR-818)"),
         "session_combination": (
             "entity",
-            "at most one per session: the own combination of a review subagent of the second program (ADR-1882)",
+            "at most one per session: the own combination of a subagent (ADR-1882; ADR-1027 section 5)",
         ),
         "review2_fallback": (
             "record",
