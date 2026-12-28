@@ -257,7 +257,12 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     const own = { ...of, ...automatic, create: { name: 'Team', mailbox: MAILBOX }, ownMailbox: true };
     await startSubscriptionLogin(t.context, t.device.id, { ...own, subscriptionId: A, screen: true }, true);
     await startSubscriptionLogin(t.context, t.device.id, { ...own, subscriptionId: B, screen: false }, true);
-    await startSubscriptionLogin(t.context, t.device.id, { ...of, subscriptionId: A, mode: 'manual', screen: true }, true);
+    await startSubscriptionLogin(
+      t.context,
+      t.device.id,
+      { ...of, subscriptionId: A, mode: 'manual', screen: true },
+      true,
+    );
     const bodies = (await sent(t)).map((item) => item.body);
     expect(bodies.map((item) => [item.mode, item.vnc])).toEqual([
       ['automatic', true],

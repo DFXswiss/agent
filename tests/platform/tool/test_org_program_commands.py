@@ -76,9 +76,7 @@ class Routes:
         self.logins: dict[str, str] = {}  # the record each `program.login` wrote, as the hub names it
         found.hub.call = self.call  # type: ignore[method-assign]
 
-    def hold(
-        self, body: Json, *, primary: bool = False, version: int = 1, ts: str = TS, kind: str = PROGRAM
-    ) -> str:
+    def hold(self, body: Json, *, primary: bool = False, version: int = 1, ts: str = TS, kind: str = PROGRAM) -> str:
         record = _program(self.account, kind=kind, plain=body_json(body), version=version, ts=ts)
         return self.keep(record, primary=primary)
 

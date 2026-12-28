@@ -61,13 +61,7 @@ export function ProgramSubscription({
   return (
     <div className="flex flex-col gap-2" data-testid={TEST_ID}>
       <h3 className="font-semibold">{t('credentials.program-subscription.title')}</h3>
-      <ProgramLogin
-        login={{ stored, ended }}
-        automatic={automatic}
-        onDone={onSaved}
-        asked={asked}
-        onAsked={onAsked}
-      />
+      <ProgramLogin login={{ stored, ended }} automatic={automatic} onDone={onSaved} asked={asked} onAsked={onAsked} />
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
         <label htmlFor={`${TEST_ID}-input`}>
           {stored ? t('credentials.program-subscription.replace') : t('credentials.program-subscription.label')}

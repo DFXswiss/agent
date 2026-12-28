@@ -5077,10 +5077,6 @@
    "/properties/scopes/maxItems": "answer",
    "/properties/use/properties/orgs/maxItems": "open"
   },
-  "contracts/credentials/openai_subscription.json": {
-   "/anyOf/0/properties/mailbox/properties/imap_port/maximum": "integer",
-   "/anyOf/1/properties/mailbox/properties/imap_port/maximum": "integer"
-  },
   "contracts/credentials/cloudflare_pages.json": {
    "/properties/projects/maxItems": "answer",
    "/properties/use/properties/wgs/maxItems": "answer"
@@ -5100,7 +5096,9 @@
    "/$defs/smtp_port/maximum": "integer"
   },
   "contracts/credentials/openai_subscription.json": {
+   "/anyOf/0/properties/mailbox/properties/imap_port/maximum": "integer",
    "/anyOf/0/properties/use/properties/orgs/maxItems": "open",
+   "/anyOf/1/properties/mailbox/properties/imap_port/maximum": "integer",
    "/anyOf/1/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/credentials/orchestrator_instructions.json": {

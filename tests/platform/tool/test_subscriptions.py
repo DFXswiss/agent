@@ -25,7 +25,7 @@ from agent_runner.crypto.subaddress import seal_address
 
 from .conftest import Tool, wait_for
 from .fakes import onelist
-from .fakes.programs import BOTH, Program, runs_both
+from .fakes.programs import BOTH, SECOND, Program, runs_both
 from .fakes.relay import opened, relay, respond
 from .fakes.subscriptions import KIND, KINDS, PROGRAM_KIND, add, second, state_of
 from .hubfake import HubFake, Json, Request, User, now_ms_text
@@ -899,7 +899,7 @@ def test_the_own_login_of_the_second_provider_is_logged_in_again_by_its_id(
     hub.features = {"multi_agent": True}
     _org, _wg, device = assign_device(tool, hub, account)
     state_of(hub).programs.add(device)
-    relay(hub).script["program.login"] = [[({**AUTHORIZE, "user_code": "ABCD-1234"}, False)]]
+    relay(hub).script["program.login"] = [[(SECOND.authorize, False)]]
     rid = second(hub, account, GPT)
     code, started = tool.run("subscriptions", "login", "--id", rid, "--wait", "5")
     assert code == 0, started
