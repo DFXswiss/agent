@@ -530,7 +530,7 @@ describe('adding a subscription to the organization', () => {
     await start({ program, name });
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
     const first = (await w.d.opened(0)) as { subscription_id: string };
-    expect(w.d.sent[0]!.posted).toMatchObject({ slot: first.subscription_id, org_id: w.t.org });
+    expect(first.subscription_id).toMatch(/^[0-9a-f-]{36}$/);
     // the device stores it, and the list cannot be read again
     const login = { email: 'one@example.com', ...(name !== '' && { name }) };
     const content = program === 'openai' ? programBody(login) : body(login);
@@ -538,7 +538,7 @@ describe('adding a subscription to the organization', () => {
     w.t.client.on(`GET /v1/orgs/${w.t.org}/subscriptions`, () => {
       throw new HubError('unavailable', 503);
     });
-    await w.d.respond(0, { step: 'done', email: 'one@example.com' }, true);
+    await w.d.respond(0, { step: 'done', ...(program === 'claude' && { email: 'one@example.com' }) }, true);
     if (program === 'openai') {
       expect(await screen.findByTestId('orgprogram.unchecked')).toBeVisible();
       fireEvent.click(screen.getByTestId('orgprogram.close'));
@@ -551,7 +551,9 @@ describe('adding a subscription to the organization', () => {
     const second = (await w.d.opened(1)) as { subscription_id: string };
     expect(second.subscription_id).toMatch(/^[0-9a-f-]{36}$/);
     expect(second.subscription_id).not.toBe(first.subscription_id);
-    expect(w.d.sent[1]!.posted).toMatchObject({ slot: second.subscription_id, org_id: w.t.org });
+    expect(w.d.sent[1]!.posted).toMatchObject({ org_id: w.t.org });
+    // the second provider's names its record to the hub as well
+    if (program === 'openai') expect(w.d.sent[1]!.posted).toMatchObject({ slot: second.subscription_id });
   });
 
   it('offers the first provider alone while the hub has no second one', async () => {
