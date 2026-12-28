@@ -302,9 +302,9 @@ def test_the_hub_s_own_statuses_are_no_check(scene: Checks, state: str, context:
         assert scene.reason(kind) == "incomplete"
     scene.send(("status", status(32, "success", 2)))
     scene.reader(ci="success", ci_counts=Jsonb({"success": 1}))
-    assert scene.read()["statuses"] == [
-        {"context": context, "state": state},
+    assert scene.read()["statuses"] == [  # newest first (`ci.HeadChecks`)
         {"context": "other/ci", "state": "success"},
+        {"context": context, "state": state},
     ]
 
 
