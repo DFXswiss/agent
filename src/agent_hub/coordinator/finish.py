@@ -1,0 +1,150 @@
+"""What holds a finished pull request (ADR-3371): why the hub does not take it out of draft, or does not merge it.
+
+The hub itself makes a finished pull request Ready and merges it (`agent_hub.automerge.hubdecide`,
+`agent_hub.prflow.ready`, the merge executor). The coordinator's step `done` waits for that. `hold_of` names what keeps
+the hub from it, by the functions auto-merge decides with (`agent_hub.automerge.conditions.holding` on the facts of
+`agent_hub.prflow.facts`), so the coordinator never waits for something the hub does not do:
+
+- a hold a session can remove (`conditions.SESSION_ENDS`): the machine orders exactly that job;
+- a hold only a person ends (`machine.PERSON_HOLDS`): the author is no admin, a release or another base the hub does not
+  merge into, a fork, a protected path, a person's draft hold, missing approvals, a check a link names that did not
+  pass; also a link of the pull request a person set `off` (`SET_OFF`), and a workgroup without a merge account or a
+  hub that hands no merge to its executor (`NO_ACCOUNT`); and before the merge what auto-merge waits for when every
+  condition holds: the organization's merge freeze (`FROZEN`), merge constraints of the workgroup the executor cannot
+  pass (`UNJUDGED`) and an organization its writer cannot write for (`NO_EXECUTOR`);
+- an earlier pull request of the line `Merge order` that is still open (`machine.EARLIER_OPEN`), and the quiet time of
+  a link (`machine.QUIET_TIME`): both end by themselves, and the hub's own time starts then;
+- None: nothing holds it, or only something the hub waits for itself, so its next step is due.
+
+It reads the hub's own records only, in the background job `coordinator.sweep`, and nothing at GitHub.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import MISSING, fields, replace
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.automerge import conditions, hubfacts, orders, selfmerge
+from agent_hub.mergepolicy import constraints
+from agent_hub.merging import conditions as merge_conditions
+from agent_hub.merging import policy
+from agent_hub.merging.requests import off_at
+
+from . import machine
+
+SET_OFF, NO_ACCOUNT = "set_off", "no_merge_account"
+FROZEN, UNJUDGED, NO_EXECUTOR = "frozen", "constraints_unjudged", "executor_unavailable"
+_BY_GITHUB = ("guard", "not_mergeable")
+"""What GitHub also reports while only an approval is missing: the hold behind them is looked for as well."""
+_KEYS = frozenset({"head_key", "facts_key", "named_checks", "criteria"})
+"""The facts `hubfacts.facts_of` adds itself."""
+_NEEDED = frozenset(item.name for item in fields(conditions.Facts) if item.default is MISSING) - _KEYS
+"""The kept facts a decision needs; a row without one of them decides nothing."""
+_READ = ("head_release", "migration_files", "wording", "merge_methods")
+"""The kept facts whose condition fails closed while a build did not read them: a merge waits then, but nobody holds it,
+so a row without one of them decides nothing here either."""
+_LINKS = 10
+"""The newest task links of the pull request whose merge order counts (`hubdecide.ROWS_PER_PULL`)."""
+_SET = (
+    "SELECT " + off_at("o", "p.repo_id", "p.number") + ","
+    " EXISTS (SELECT 1 FROM hub.auto_merge_release w JOIN hub.credential c ON c.id = w.identity_id"
+    " JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = w.wg_id WHERE w.wg_id = t.wg_id AND w.enabled"
+    " AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = p.org_id),"
+    " EXISTS (SELECT 1 FROM (SELECT ct.id FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id"
+    f" AND ct.number = p.number ORDER BY ct.at DESC LIMIT {_LINKS}) ct JOIN hub.pr_involvement i ON i.id = ct.id"
+    " JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
+    " JOIN hub.task lt ON lt.id = l.task_id WHERE "
+    + orders.COVERING.format(link="l", task="lt")
+    + " IS NOT NULL), t.wg_id, p.org_id,"
+    " EXISTS (SELECT 1 FROM hub.merge_freeze z WHERE z.org_id = p.org_id AND z.frozen),"
+    " (SELECT COALESCE(jsonb_agg(q.conditions), '[]'::jsonb) FROM hub.pr_link_auto_merge q"
+    " WHERE q.repo_id = p.repo_id AND q.number = p.number AND q.setting <> 'off'),"
+    " COALESCE((SELECT g.github_approvals FROM hub.wg_merge_constraints g WHERE g.wg_id = t.wg_id), 0)"
+    " FROM hub.core_pull p, hub.task t WHERE p.repo_id = %s AND p.number = %s AND t.id = %s"
+)
+"""Whether a person set a link of the pull request `off`, whether the task's workgroup has a merge account
+(`automerge.store.Link.blocker`), whether a person's merge order covers it, the workgroup and the organization, whether
+its merges are frozen (`merging.freeze.frozen`), the conditions of every link of the pull request
+(`pr_link_auto_merge_by_pull`) and the approvals the workgroup's merge constraints ask for."""
+_CHECKS = (
+    "SELECT c.kind, c.name, c.status, c.conclusion FROM hub.core_pull p LEFT JOIN hub.core_pull_facts f"
+    " ON f.repo_id = p.repo_id AND f.number = p.number JOIN hub.core_check c ON c.repo_id = p.repo_id"
+    " AND c.head_sha IN (p.head_sha, f.merge_sha) AND c.kind IN ('check_run', 'status')"
+    " WHERE p.repo_id = %s AND p.number = %s"
+)
+"""The checks of the head and of its merge commit (`hubfacts.kept_many`), read only when a link names checks
+(`_named`)."""
+
+
+def _judged(found: conditions.Facts, kept: Mapping[str, Any]) -> conditions.Facts:
+    """The facts a hold is named by. Migrations nobody judged yet - no status, a pending one, or one the build could not
+    read - are no defect of the branch, so they are no hold: the hub waits for them itself."""
+    if found.migrations != "failure" or kept.get(hubfacts.MIGRATIONS_UNREAD) is True:
+        return replace(found, migrations="success")
+    return found
+
+
+def _named(connection: psycopg.Connection[Any], repo_id: UUID, number: int, names: tuple[str, ...]) -> str:
+    """The state of the checks the links name (`hubfacts.named_checks`); one that runs holds nothing."""
+    if not names:
+        return "none"
+    rows = connection.execute(_CHECKS, (repo_id, number)).fetchall()
+    state = hubfacts.named_checks(names, hubfacts.Kept(repo_id, number, "", {}, True, tuple(rows)))
+    return "success" if state == "pending" else state
+
+
+def hold_of(
+    connection: psycopg.Connection[Any],
+    task_id: UUID,
+    repo_id: UUID,
+    number: int,
+    base: str,
+    *,
+    kept: Mapping[str, Any],
+) -> tuple[bool, str | None]:
+    """`(True, what holds the pull request)` (module docstring), or `(False, None)` while the hub has no usable facts of
+    its head; `kept` the facts of the head the coordinator read."""
+    from agent_hub.prflow.facts import FactsAssessor  # noqa: PLC0415 - the flow reads the coordinator's light checks
+
+    whole = kept.keys() >= _NEEDED and all(kept.get(name) is not None for name in _READ)
+    usable = FactsAssessor().read(connection, repo_id, number, base) if whole else None
+    row = None if usable is None else connection.execute(_SET, (repo_id, number, task_id)).fetchone()
+    if usable is None or row is None:
+        return False, None
+    off, account, ordered, wg, org, frozen, stored, approvals = row
+    asked = merge_conditions.strictest(stored)
+    given = replace(
+        asked,
+        github_approvals=max(asked.github_approvals, approvals),
+        merge_order=ordered,
+        self_merge=selfmerge.on(),
+        review2_after=usable.after,
+    )
+    facts = replace(_judged(usable.facts, usable.kept), named_checks=_named(connection, repo_id, number, given.checks))
+    hold = conditions.holding(facts, given, usable.now)
+    if hold in _BY_GITHUB:
+        hold = conditions.holding(replace(facts, guard="success", mergeable=True), given, usable.now)
+    if hold in conditions.SESSION_ENDS:
+        return True, hold
+    if off or not (account and policy.hands_over()):
+        return True, SET_OFF if off else NO_ACCOUNT
+    if hold == "draft_hold" and facts.draft_hold != "held":
+        return True, None  # the reader has not read who set the draft yet
+    if hold in machine.PERSON_HOLDS or hold in (machine.EARLIER_OPEN, machine.QUIET_TIME):
+        return True, hold
+    return True, None if facts.draft is not False else _handed(connection, wg, org, frozen=frozen)
+
+
+def _handed(connection: psycopg.Connection[Any], wg: UUID, org: UUID, *, frozen: bool) -> str | None:
+    """Why auto-merge hands no merge of the workgroup to the executor now (`automerge.store._hand_over`), None when it
+    does. Of a draft nobody asks it: its next step is Ready, which waits for none of these."""
+    if frozen:
+        return FROZEN
+    if wg not in constraints.judged(connection, (wg,)):
+        return UNJUDGED
+    writable = policy.hand_over_orgs()  # from memory
+    return None if writable is None or str(org).lower() in writable else NO_EXECUTOR

@@ -2346,7 +2346,8 @@ def test_a_stuck_coordinator_lets_the_session_repair_the_cause_and_asks_nobody()
         assert "Ask nobody and hand nothing over." in text
         assert "person.request" not in text
         assert "human." not in text
-    assert set(reasons) == set(machine.REASONS)
+    # the job of a finished head names the one step that is left instead (ADR-3371, `test_finish.py`)
+    assert set(reasons) == set(machine.REASONS) - set(texts.HOLD_REPAIR)
 
 
 def test_a_review_needs_no_fresh_read_of_the_merge_state() -> None:

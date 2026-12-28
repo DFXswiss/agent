@@ -287,6 +287,8 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
         (tree.Driver("ask"), tree.OPEN, "driver_job_ask"),
         (tree.Driver("ask", "person_asked"), tree.OPEN, "driver_waits_person_asked"),
         (tree.Driver(None, "person_wait"), tree.OPEN, "driver_waits_person_wait"),
+        (tree.Driver(None, "person_merge"), tree.OPEN, "driver_waits_person_merge"),
+        (tree.Driver(None, "earlier_open"), tree.RUNNING, "driver_waits_earlier_open"),
         (tree.Driver(None, "a_reason_of_a_newer_hub"), tree.RUNNING, "driver_waits"),
         (tree.Driver(), tree.NOT_NEEDED, "driver_idle"),
         (tree.Driver(None, "merge_unknown", "merge_unknown"), tree.OPEN, "driver_late_merge_unknown"),

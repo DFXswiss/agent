@@ -5193,6 +5193,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "carry_pending",
                         "review2_unread",
                         "silent",
+                        "person_merge",
+                        "earlier_open",
                         "review_late",
                         "light_late",
                     ],

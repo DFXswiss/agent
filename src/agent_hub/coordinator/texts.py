@@ -171,7 +171,30 @@ REASON_TEXT = {
     " fix job",
     machine.CHECKS_REASON: "the checks of the head did not finish within"
     f" {int(machine.CHECKS_WAIT.total_seconds() // 3600)} hours",
+    machine.PR_TEXT: "its title or text does not keep the repository's rules",
+    machine.SUMMARY_MISSING: "its text lacks a summary block the repository requires",
+    machine.MIGRATIONS: "its migrations do not fit the tip of the base branch",
+    machine.CHANGES_REQUESTED: "a reviewer on GitHub requests changes",
+    machine.NOT_MERGED: "nothing the hub knows holds it, yet it was not marked ready or merged within"
+    f" {int(machine.HUB_WAIT.total_seconds() // 60)} minutes",
 }
+HOLD_REPAIR = {
+    machine.PR_TEXT: "Compare the title and the text with CONTRIBUTING.md (section Pull request text) and the documents"
+    " it names, and correct them with github.update_pull_request.",
+    machine.SUMMARY_MISSING: "Add the missing summary with github.update_pull_request: CONTRIBUTING.md (section Pull"
+    " request text) names every block the text needs.",
+    machine.MIGRATIONS: "Bring the base in with github.merge_base, give each migration of the branch its place behind"
+    " those of the base as the repository's rules say, commit and push.",
+    machine.CHANGES_REQUESTED: "Read the review that requests changes, make every change it asks for, run the targeted"
+    " tests, commit and push. When the branch already has a change, answer with github.comment where it is. Only the"
+    " reviewer takes the request back.",
+    machine.NOT_MERGED: "Find what holds it with github.get_pull_request and github.get_checks: a draft, a check that"
+    " never ended, a status that is not green, a queue. Remove it. A finished draft you mark ready yourself with"
+    " github.update_pull_request. When the hub's own step failed, bring the base in with github.merge_base, commit"
+    " with merge: true and push (commit with allow_empty: true instead when it answers up_to_date), so the new head"
+    " goes through the steps again, and record the cause in the pull request.",
+}
+"""The step of the job `ask` of a finished head (`machine.SESSION_HOLDS`, `machine.NOT_MERGED`; ADR-3371)."""
 
 
 def _short(sha: str) -> str:
@@ -926,8 +949,19 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
     """The steps of the job `ask`: the coordinator is stuck, and the session finds the cause and repairs it itself
     (ADR-2911: no session asks a question). A new head starts the head's steps again with the rounds at zero
     (`machine._observed`). While the hub leads, the job comes again until there is one (ADR-3364), so the same cause
-    asks for another way, and only what is technically impossible for the session ends with a report."""
+    asks for another way, and only what is technically impossible for the session ends with a report. A finished head
+    gets the one step that removes what holds it instead (`HOLD_REPAIR`, ADR-3371)."""
     reason = REASON_TEXT[cast(str, order.reason)].format(run=order.run, tries=machine.REVIEW_TRIES)
+    repair = HOLD_REPAIR.get(cast(str, order.reason))
+    if repair is not None:
+        return [
+            f"1. The reviews and the checks of this head are done; one thing keeps it from its merge: {reason}. Ask"
+            " nothing and decide yourself how it goes on.",
+            f"2. {repair}",
+            "3. Do nothing else to a finished head: a change of the text needs no new commit, and every new commit"
+            " starts the reviews again. The hub reads the result itself and goes on with Ready and the merge; request"
+            " no merge unless your task's instructions ask for it.",
+        ]
     return [
         f"1. The coordinator stopped at this head: {reason}. Ask nothing and decide yourself how it goes on.",
         "2. Find the cause: read the pull request with its review findings, checks and conflicts, and what the earlier"
