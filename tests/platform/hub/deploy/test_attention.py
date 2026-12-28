@@ -420,15 +420,19 @@ def test_a_long_status_history_is_not_read_for_the_open_request(bench: Bench, ow
         (now, [target, silent]),
     )
     owner.execute("ANALYZE hub.deploy_entry")
-    looks: tuple[tuple[str, tuple[Any, ...], str], ...] = (
-        (attention._NEWEST_PROPOSAL, (target,), "deploy_entry_proposal"),
-        (attention._NEWEST_PROPOSAL, (silent,), "deploy_entry_proposal"),
-        (attention._DEPLOYED, (target, 1, request), "deploy_entry_deployed"),
+    named = (f"(target_id = '{target}'", f"(deployed = '{request}'", "(seq > '1'")
+    looks: tuple[tuple[str, tuple[Any, ...], str, tuple[str, ...]], ...] = (
+        (attention._NEWEST_PROPOSAL, (target,), "deploy_entry_proposal", named[:1]),
+        (attention._NEWEST_PROPOSAL, (silent,), "deploy_entry_proposal", (f"(target_id = '{silent}'",)),
+        (attention._DEPLOYED, (target, 1, request), "deploy_entry_deployed", named),
     )
     with bench.hub.pool.connection() as connection:
-        for sql, params, index in looks:
+        for sql, params, index, key in looks:
             plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {sql}", params).fetchall())
             assert index in plan, plan
+            # by its whole key: by less of it the look would read other targets' entries or the target's history
+            [condition] = [line for line in plan.splitlines() if "Index Cond: " in line]
+            assert all(part in condition for part in key), plan
         assert connection.execute(attention._NEWEST_PROPOSAL, (silent,)).fetchone() is None
         found = connection.execute(attention._NEWEST_PROPOSAL, (target,)).fetchone()
         assert found is not None
