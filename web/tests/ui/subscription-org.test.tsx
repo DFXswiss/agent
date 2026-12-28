@@ -1472,6 +1472,8 @@ describe("the actions of the organization's subscriptions", () => {
       return within(bare().find((row) => row.dataset.key === id)!);
     };
     const bare = () => screen.queryAllByTestId('subscriptions.unfigured');
+    const choose = (provider: string) =>
+      fireEvent.change(screen.getByLabelText('Provider'), { target: { value: provider } });
     const failing = () => {
       throw new HubError('unavailable', 503);
     };
@@ -1526,12 +1528,22 @@ describe("the actions of the organization's subscriptions", () => {
       expect(bare()).toHaveLength(1);
       fireEvent.click(row.getByTestId('subscriptions.need.action'));
       expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', SEAT);
-      await router.navigate(`${ALL}?provider=openai`);
+      await router.navigate(ALL);
+      await waitFor(() => expect(bare()).toHaveLength(2));
+      const region = screen.getByTestId('subscriptions.unfigured.status');
+      expect(region).toBeEmptyDOMElement();
+      expect(region).toHaveAttribute('role', 'status');
+      choose('openai');
       await waitFor(() => expect(bare().map((found) => found.dataset.key)).toEqual([MINE]));
+      expect(router.state.location.search).toBe('?provider=openai');
+      choose('claude');
+      await waitFor(() => expect(bare().map((found) => found.dataset.key)).toEqual([SEAT]));
       // which category one counts in is the hub's word
       await router.navigate(`${ALL}?category=view`);
       await waitFor(() => expect(bare()).toHaveLength(0));
       expect(screen.getByTestId('subscriptions.unfigured.none')).toHaveTextContent('No entry loaded so far');
+      // said in the live region that stood there before
+      expect(screen.getByTestId('subscriptions.unfigured.none').parentElement).toBe(region);
       await router.navigate(ALL);
       await waitFor(() => expect(bare()).toHaveLength(2));
       const search = screen.getByRole('searchbox');
@@ -1589,7 +1601,8 @@ describe("the actions of the organization's subscriptions", () => {
       await waitFor(() => expect(shown()).toEqual([SEAT, MINE, A]));
       await w.router.navigate(`${ALL}?sort=state`);
       await waitFor(() => expect(shown()).toHaveLength(3));
-      await w.router.navigate(`${ALL}?provider=openai`);
+      // the figures know one provider, the new row the other one
+      choose('openai');
       await waitFor(() => expect(shown()).toEqual([MINE]));
       // which category a new one counts in and how many wait the hub has not said yet
       await w.router.navigate(`${ALL}?category=view`);
