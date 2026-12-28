@@ -1224,6 +1224,140 @@ describe("the actions of the organization's subscriptions", () => {
     await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed'));
   });
 
+  it('keeps "Login needed" and its button while the list of an older hub is read again', async () => {
+    let ready = true;
+    const w = await older(() => (ready ? undefined : { order: { id: 'o1' } }));
+    const own = within(await card(MINE));
+    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed'));
+    ready = false;
+    const reads = () => w.t.client.of('GET /v1/me/credentials/openai_subscription').length;
+    const before = reads();
+    const asked = w.t.client.of(SUMMARY).length;
+    fireEvent.click((await act(SEAT, 'edit')).getByTestId('subcard.save'));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before + 1));
+    await waitFor(() => expect(w.t.client.of(SUMMARY).length).toBeGreaterThan(asked + 1));
+    await waitFor(() => expect(screen.queryByTestId('submanage.loading')).toBeNull());
+    expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed');
+    expect(own.getByTestId('subcard.login')).toBeVisible();
+  });
+
+  it("shows the organization's rows as soon as the own list is whole, before an older hub's slow figures", async () => {
+    let ready = false;
+    await older(() => (ready ? undefined : { order: { id: 'o1' } }));
+    await waitFor(() => expect(rows('orgmanage.list')).toHaveLength(4));
+    const own = within(await card(MINE));
+    expect(own.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
+    // they stay while the own list is read again before the figures were ever there
+    fireEvent.click((await act(SEAT, 'edit')).getByTestId('subcard.save'));
+    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
+    expect(rows('orgmanage.list')).toHaveLength(4);
+    ready = true;
+    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed'));
+    expect(rows('orgmanage.list')).toHaveLength(4);
+  });
+
+  describe('the list of every subscription at an older hub', () => {
+    const ALL = '/subscriptions/all';
+    const NEED = { cause: 'token_refused', blocker: 'manual', since: TS };
+    const plain = async (id: string) => {
+      await waitFor(() => expect(bare().map((row) => row.dataset.key)).toContain(id));
+      return within(bare().find((row) => row.dataset.key === id)!);
+    };
+    const bare = () => screen.queryAllByTestId('subscriptions.unfigured');
+    const failing = () => {
+      throw new HubError('unavailable', 503);
+    };
+
+    it.each([
+      { state: 'pending', answer: () => ({ order: { id: 'o1' } }) },
+      { state: 'failing', answer: failing },
+    ])('shows names and actions of both providers while the figures are $state', async ({ state, answer }) => {
+      let ready = false;
+      const w = await older(() => (ready ? undefined : answer()), ALL);
+      const first = await plain(SEAT);
+      await waitFor(() =>
+        expect(first.getByTestId('subscriptions.unfigured.title')).toHaveTextContent('seat@example.com'),
+      );
+      expect(first.getByTestId('subscriptions.unfigured.state')).toHaveTextContent('logged in');
+      expect(first.getByTestId('subscriptions.unfigured.manage')).toHaveAttribute('href', '/subscriptions/manage');
+      expect(first.getByTestId('subscriptions.unfigured.limits')).toBeVisible();
+      const second = await plain(MINE);
+      expect(second.getByTestId('subscriptions.unfigured.title')).toHaveTextContent('mine@example.com');
+      expect(second.getByTestId('subscriptions.unfigured.state')).toHaveTextContent('Not checked yet');
+      expect(second.getByTestId('subscriptions.unfigured.manage')).toHaveAttribute(
+        'href',
+        '/subscriptions/access#settings-credentials',
+      );
+      expect(second.queryByTestId('subscriptions.unfigured.limits')).toBeNull();
+      expect(screen.queryByTestId('subscriptions.account')).toBeNull();
+      // both readers of the figures asked: the page and the need of the second provider's login
+      await waitFor(() => expect(w.t.client.of(SUMMARY).length).toBeGreaterThan(1));
+      if (state === 'failing') {
+        expect(await screen.findByTestId('subscriptions.load-failed')).toHaveAttribute('data-code', 'unavailable');
+        expect(bare()).toHaveLength(2);
+        ready = true;
+        fireEvent.click(screen.getByTestId('subscriptions.reload'));
+      }
+      ready = true;
+      // the rows with the figures take their place
+      await waitFor(() => expect(screen.getAllByTestId('subscriptions.account')).toHaveLength(2));
+      expect(bare()).toHaveLength(0);
+      if (state === 'pending')
+        await waitFor(() => expect(screen.getByTestId('subscriptions.need')).toHaveTextContent('Login needed'));
+    });
+
+    it('starts the login a row asks for, and searches and filters without the figures', async () => {
+      const w = await older(failing, `${ALL}?waiting=1`);
+      expect(await screen.findByTestId('subscriptions.unfigured.unknown')).toHaveTextContent('It is not known');
+      expect(bare()).toHaveLength(0);
+      cleanup();
+      w.needs.set(SEAT, NEED);
+      const { router } = mount(w.t, PAGES, `${ALL}?waiting=1`);
+      const row = await plain(SEAT);
+      await waitFor(() => expect(row.getByTestId('subscriptions.unfigured.title')).toHaveTextContent('seat@'));
+      expect(bare()).toHaveLength(1);
+      fireEvent.click(row.getByTestId('subscriptions.need.action'));
+      expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', SEAT);
+      await router.navigate(`${ALL}?provider=openai`);
+      await waitFor(() => expect(bare().map((found) => found.dataset.key)).toEqual([MINE]));
+      // which category one counts in is the hub's word
+      await router.navigate(`${ALL}?category=view`);
+      await waitFor(() => expect(bare()).toHaveLength(0));
+      await router.navigate(ALL);
+      await waitFor(() => expect(bare()).toHaveLength(2));
+      const search = screen.getByRole('searchbox');
+      fireEvent.change(search, { target: { value: 'mine@' } });
+      await waitFor(() => expect(bare().map((found) => found.dataset.key)).toEqual([MINE]));
+      fireEvent.change(search, { target: { value: 'nobody' } });
+      expect(await screen.findByTestId('subscriptions.unfigured.none')).toBeVisible();
+    });
+
+    it('offers the login of a record without a token', async () => {
+      const w = await older(failing, '/subscriptions/manage');
+      cleanup();
+      const { token: _token, ...without } = body({ name: 'My seat', email: 'seat@example.com' });
+      await w.put(SEAT, { ...without, relogin: 'logged_out' }, { own: true });
+      mount(w.t, PAGES, ALL);
+      const row = await plain(SEAT);
+      expect(await row.findByTestId('subscriptions.unfigured.state')).toBeVisible();
+      fireEvent.click(await row.findByTestId('subscriptions.unfigured.login'));
+      expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', SEAT);
+    });
+
+    it('opens no record of a current hub before its figures', async () => {
+      const w = await page({}, ALL, async (world) => {
+        await fill(world);
+        world.t.client.on(SUMMARY, () => ({ order: { id: 'o1' } }));
+        setPhase(world.t.store, 'unlocked');
+      });
+      await waitFor(() => expect(w.t.client.of('GET /v1/me/subscriptions')).not.toHaveLength(0));
+      await waitFor(() => expect(w.t.client.of(SUMMARY).length).toBeGreaterThan(1));
+      expect(w.t.client.of(`GET /v1/subscriptions/${SEAT}`)).toHaveLength(0);
+      expect(bare()).toHaveLength(0);
+      expect(screen.getByTestId('subscriptions.loading')).toBeVisible();
+    });
+  });
+
   it('asks an older hub for its figures no more once the page is left', async () => {
     const { t } = await older(() => ({ order: { id: 'o1' } }));
     await card(MINE);

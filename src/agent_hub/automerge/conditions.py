@@ -462,8 +462,8 @@ def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:
 
 
 SUMMARY_MISSING = "summary_missing"
-"""The text of a draft lacks a summary block its repository requires (`Facts.summary_both`), the one hold of Ready that
-is no condition of the merge (`holding`)."""
+"""The text of a draft lacks a summary block its repository requires (`Facts.summary_both`), the one hold of Ready
+beside the open rows of the heavy runs (`Facts.rows_open`) that is no condition of the merge (`holding`)."""
 SESSION_ENDS = ("pr_text", SUMMARY_MISSING, "migrations", "changes_requested")
 """What holds a finished head that a session can remove (`holding`), in the order it is named: a change of the text
 needs no new head, a requested change does."""
@@ -473,7 +473,8 @@ def holding(facts: Facts, conditions: Conditions, now: datetime) -> str | None:
     """What keeps the hub from the next step of a finished head - Ready of a draft (the conditions outside
     `READY_WAITS` and the summary blocks), else the merge -, None when nothing does. Of several the first one a session
     can remove (`SESSION_ENDS`), whoever has to merge: everything before a person's step is finished first. The
-    coordinator orders the next job by it (`agent_hub.coordinator.finish`)."""
+    coordinator orders the next job by it (`agent_hub.coordinator.finish`), only of a head whose rows of the heavy runs
+    are complete, so `Facts.rows_open` is no hold here."""
     draft = facts.draft is not False
     missing = [reason for reason, test in CHECKS if test(facts, conditions, now)]
     left = [reason for reason in missing if not (draft and reason in READY_WAITS)]

@@ -8,9 +8,9 @@
 // is the one of `loadOwnManaged`, read again after every change; the rows stay while it is read, so an open dialog and
 // its outcome stay visible. A card with an open form keeps its place among the shown rows until the form is closed,
 // whichever rows come before it now (`useShortList`), and in the full list also when its state or use no longer passes
-// the filter or its place is behind the first rows (`useFullList`). Each row is shown as soon as it is read; while the list is read,
-// at first and again, and when it could not be read, the page states no number of it. ADR-1882 as amended on
-// 2026-12-25: an active admin of an organization manages its subscriptions below the own ones (`OrgManager`), with the
+// the filter or its place is behind the first rows (`useFullList`). Each row is shown as soon as it is read; while the
+// list is read, at first and again, and when it could not be read, the page states no number of it. ADR-1882 as amended
+// on 2026-12-25: an active admin of an organization manages its subscriptions below the own ones (`OrgManager`), with the
 // same rows; their full list is the same sub-page with the organization in its address (`?org=`). The page keeps the
 // height of a calm page with both lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own
 // ones first.
@@ -49,7 +49,8 @@ import { STATUS_TONE } from './SubscriptionCard';
 import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The user's own subscriptions, each as soon as it is read. */
+/** The user's own subscriptions, each as soon as it is read. `ended`: a read has ended before or a part of one held
+ *  every row (`useLoaded`), so what is shown is no longer the first read's beginning. */
 function useManaged(): {
   readonly state: Loaded<OwnManaged>;
   readonly reload: () => void;
@@ -87,8 +88,9 @@ export function SubscriptionManager() {
   const room = useAdminOrgs().length > 0 ? ROWS_TOGETHER : OVERVIEW_LIMIT;
   const { count: listed, shown, limit } = useShortList(items, room, reload, moved);
   const whole = state.kind === 'ready' && state.found.whole;
-  // what the own list leaves; none during the first read, so no row goes away again. While the list is read again its
-  // rows stay, and so does what they leave
+  // what the own list leaves; none until the first read has every row, so no row goes away again: what an older hub
+  // still has to say of a login's need changes no number of rows. While the list is read again its rows stay, and so
+  // does what they leave
   const left = ended ? Math.max(0, room - listed) : 0;
   const counts = manageCounts(items ?? []);
   // no number of a list some of which is not read

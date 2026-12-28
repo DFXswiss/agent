@@ -39,7 +39,8 @@ device time. Failures end the session `failed` with the reason of `session-failu
   the next start of the task goes without it (`contexts.restore`). The request is sent once more without the sender
   line only when the refusal names no field or one of the initial prompt (`without_speaker`);
 - the guest cannot run the agent program the session's task is pinned to (`Desired.agent_program`, named in the
-  request by `program_fields`; ADR-1027): `combination_unavailable` (`refusal_reason`) - never another program;
+  request by `program_fields`; ADR-1027): `combination_unavailable` (`refusal_reason`) - never another program; so for
+  a session whose guest change the hub names (`Desired.guest_change`) when the VM made for it lacks that change;
 - the organization's skill source could not be used (the amender `skills.org`, ADR-433): `skills_unavailable`;
 - guest reports that the agent did not start: `agent_start_failed` (from the journal).
 
@@ -61,7 +62,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -580,12 +581,13 @@ class Starter:
         if old is None or desired.vm_dedicated or await self._dedicated(old):
             env.line(f"start_restart_failed session_id={sid} code=not_movable")
             return False
+        others = [row.id for row in await vm_records.of_workgroup(env.db, desired.wg_id) if row.id != old]
         try:
             row = await env.vms.ensure_vm(
                 desired.org_id,
                 desired.wg_id,
                 session_id=sid,
-                avoid=[old],
+                avoid=[old, *await self._lacking(desired, others)],
                 task_id=desired.task_id,
                 **vm_size_choice(desired),
                 **vm_program(desired),
@@ -618,6 +620,7 @@ class Starter:
         """Steps 2-4 of `restart` on the new VM `row`, inside the attempt that owns their proposal."""
         env = self.env
         sid = desired.session_id
+        await self._holds_change(desired, row.id)
         async with await self._client(row) as guest:
             await self._check_guest(guest, desired)
             env.watch(row)
@@ -677,8 +680,13 @@ class Starter:
         return None if found is None else found.vm_id
 
     async def _ensure_vm(self, desired: Desired, timer: StartTimer) -> VmRow:
+        """The VM of the session (module docstring, step 1). When the hub names a guest change the session needs
+        (`Desired.guest_change`: the terminal of the second program for a window), the workgroup's VMs whose guest
+        lacks it are left out, and a VM made from a golden without it fails the start visibly
+        (`combination_unavailable`): a session that cannot be used never starts."""
         env = self.env
         before = {row.id: row.state for row in await vm_records.of_workgroup(env.db, desired.wg_id)}
+        avoid = await self._lacking(desired, before)
         pool = {row.id for row in await vm_records.live(env.db, "pool")}
         prefer = [vm for vm in (desired.vm_id_pref, await self._origin_vm(desired)) if vm is not None]
         try:
@@ -687,6 +695,7 @@ class Starter:
                 desired.wg_id,
                 session_id=desired.session_id,
                 prefer=prefer,
+                avoid=avoid,
                 bond=Bond(desired.session_id, desired.task_id, desired.depth),
                 task_id=desired.task_id,
                 **vm_choice(desired),
@@ -706,7 +715,21 @@ class Starter:
         elif timer.path is None:
             timer.path = "pool" if row.id in pool else "clone"
         self.observe(desired.session_id, "vm")
+        await self._holds_change(desired, row.id)
         return row
+
+    async def _lacking(self, desired: Desired, vms: Iterable[str]) -> list[str]:
+        """The VMs among `vms` whose guest lacks the guest change the hub named for the session; none without one."""
+        change = desired.guest_change
+        if change is None:
+            return []
+        return [vm for vm in vms if not await guest_features.holds_change(self.env.db, vm, change)]
+
+    async def _holds_change(self, desired: Desired, vm_id: str) -> None:
+        """`StartFailed` when the guest of `vm_id` lacks the guest change the hub named for the session."""
+        change = desired.guest_change
+        if change is not None and not await guest_features.holds_change(self.env.db, vm_id, change):
+            raise StartFailed(COMBINATION_UNAVAILABLE, failure.change_details(change))
 
     async def _check_guest(self, guest: GuestClient, desired: Desired) -> None:
         try:

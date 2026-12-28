@@ -5,7 +5,7 @@
 // sees its label and value; the row in the store follows the hub's answer. The hub
 // alone decides whether the change is allowed now: a refusal is said in words – only while no session runs
 // (`running`), a closed task (`closed`), the hosted orchestrator's task or an analysis (`orchestrator`, `analysis`),
-// "To-do only" for a task whose agent has started (`started`), an orchestrator session for a task on another agent
+// "To-do only" for a task whose agent has started (`started`), an orchestrator session for a task on the third agent
 // program (`409 combination_unavailable` with `profile`, ADR-1012 section 7; for such a task, pinned while the hub has
 // `multi_agent` on, the option is shown but cannot be chosen, with the same sentence) –, any other in the words of the
 // error catalog.
@@ -17,7 +17,7 @@ import {
   taskHandling,
   taskHandlingOn,
 } from '../../../core/tasks/handling';
-import { CLAUDE_CODE, taskCombination } from '../../../core/tasks/combination';
+import { fullProgram, taskCombination } from '../../../core/tasks/combination';
 import { requestErrorCode } from '../../../core/requests/client';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { Info, InfoField } from '../../calm/Info';
@@ -38,10 +38,10 @@ export function TaskHandling({ row, writer }: { readonly row: TaskRow; readonly 
   const reason = useReason();
   const on = useStore(taskHandlingOn, app.store);
   const current = taskHandling(row);
-  // an orchestrator session runs only the first agent program (ADR-1012 section 7): a task pinned to another one keeps
+  // an orchestrator session does not run the third agent program (ADR-1012 section 7): a task pinned to it keeps
   // the option shown but not choosable, with the hub's reason
   const pinned = taskCombination(row);
-  const otherProgram = pinned !== null && pinned.agent_program !== CLAUDE_CODE;
+  const otherProgram = pinned !== null && !fullProgram(pinned.agent_program);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Failure | null>(null);
   if (!on) return null;
