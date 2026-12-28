@@ -274,6 +274,12 @@ def excluded(source: str, text: str, copied: bool) -> bool:
     return copied or bool(GENERATED.search(text[:600]))
 
 
+@cache
+def words_in(text: str) -> frozenset[str]:
+    """The names and other words of a source, kept for the reading of the merge base."""
+    return frozenset(re.findall(r"[\w$]+", text))
+
+
 def relevant(
     registry: Registry, texts: Mapping[str, str], holders: Callable[[Mapping[str, str]], Iterable[str]]
 ) -> dict[str, str]:
@@ -283,7 +289,7 @@ def relevant(
     marks = "|".join(re.escape(mark) for mark in registry.marks)
     seed = re.compile(rf"_subscription\b|['\"`](?:{marks})['\"`]|\b(?:{marks}):|{TERM.pattern}")
     chosen = {name for name, text in texts.items() if seed.search(text) or TEXT.search(text)}
-    words = {name: frozenset(re.findall(r"[\w$]+", text)) for name, text in texts.items() if name not in chosen}
+    words = {name: words_in(text) for name, text in texts.items() if name not in chosen}
     known: set[str] = set()
     while new := set(holders({name: texts[name] for name in texts if name in chosen})) - known:
         known |= new
@@ -319,6 +325,8 @@ class Module:
     are uncertain and hide no constant."""
     outer: str = ""
     """The scope around, none for a module."""
+    lends: bool = False
+    """Whether a function in the module takes a name of another one by `nonlocal`."""
 
 
 def bound(target: ast.expr, value: ast.expr) -> Iterator[tuple[str, ast.expr]]:
@@ -334,17 +342,24 @@ Scope = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef
 Loop = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
 
 
+def children(node: ast.AST) -> Iterator[ast.AST]:
+    """The parts of a node, without those that are a mere sign and hold nothing, such as `ast.Load` and `ast.Add`."""
+    return (child for child in ast.iter_child_nodes(node) if child._fields)
+
+
 def own_nodes(nodes: Iterable[ast.AST], around: bool = True) -> Iterator[ast.AST]:
     """The nodes that belong to a scope itself: of a function, class or lambda in it the node and, with `around`, what
     runs around it (`ahead`), and of a comprehension only what it reads and `:=`."""
-    for node in nodes:
+    rest = [*nodes][::-1]
+    while rest:
+        node = rest.pop()
         yield node
         if isinstance(node, Loop):
             yield from assignments([node], around)
         elif not isinstance(node, Scope):
-            yield from own_nodes(ast.iter_child_nodes(node), around)
+            rest += [*children(node)][::-1]
         elif around:
-            yield from own_nodes(ahead(node))
+            rest += [*ahead(node)][::-1]
 
 
 def assignments(nodes: Iterable[ast.AST], around: bool = True) -> Iterator[ast.AST]:
@@ -452,6 +467,7 @@ def module_of(name: str, text: str) -> Module:
     times.subtract(names_of(typed))
     shared = {word for node in every if isinstance(node, ast.Global) for word in node.names}
     module = Module(tree, imports=imports_of(name, every), values=values_of(own))
+    module.lends = any(isinstance(node, ast.Nonlocal) for node in every)
     module.rebound = frozenset({*shared, *(word for word, count in times.items() if count > 1)})
     # an import inside a function counts for a name the module does not import itself, or that the function binds there
     module.imports |= imports_of(name, own)
@@ -470,15 +486,18 @@ def module_of(name: str, text: str) -> Module:
     return module
 
 
-def scope_of(name: str, node: Scope | Loop) -> Module:
-    """What a function, a class or a comprehension of the module `name` binds itself."""
+def scope_of(name: str, node: Scope | Loop, lends: bool = True) -> Module:
+    """What a function, a class or a comprehension of the module `name` binds itself. Without `lends` no function in
+    it takes a name by `nonlocal`, so none is looked for."""
     if isinstance(node, Loop):
         targets = (part for loop in node.generators for part in ast.walk(loop.target))
         return Module(names=Counter(names_of(targets)), values=values_of(node.generators))
     body = [node.body] if isinstance(node, ast.Lambda) else node.body
     inside = list(own_nodes(body))
     times, values = Counter(names_of(inside)), values_of(inside)
-    unproven = times.keys() - set(names_of(own_nodes(body, around=False)))
+    unproven = set[str]()
+    if any(isinstance(one, ast.NamedExpr) for one in inside):  # nothing else in what runs around a scope binds a name
+        unproven = times.keys() - set(names_of(own_nodes(body, around=False)))
     if not isinstance(node, ast.ClassDef):
         taking = [argument.arg for argument in arguments(node.args)]
         times.update(taking)
@@ -488,7 +507,7 @@ def scope_of(name: str, node: Scope | Loop) -> Module:
     outside = {word for part in inside if isinstance(part, ast.Global) for word in part.names}
     around = {word for part in inside if isinstance(part, ast.Nonlocal) for word in part.names}
     # a function inside that takes a name by `nonlocal` binds it here
-    for part in ast.walk(node):
+    for part in ast.walk(node) if lends else ():
         if isinstance(part, ast.FunctionDef | ast.AsyncFunctionDef) and part is not node:
             deeper = list(own_nodes(part.body))
             taken = {word for one in deeper if isinstance(one, ast.Nonlocal) for word in one.names}
@@ -579,7 +598,8 @@ class Python:
 
     def scope(self, module: str, node: Scope | Loop) -> str:
         """The name of the scope `node` opens in the module or scope `module`; one that binds nothing opens none."""
-        found = scope_of(module.partition(":")[0], node)
+        root = module.partition(":")[0]
+        found = scope_of(root, node, self.modules[root].lends)
         if not (found.names or found.outside):
             return module
         name = f"{module}:{id(node)}"
@@ -999,7 +1019,7 @@ class PythonScan:
             return
         if isinstance(node, Loop):  # the first thing a comprehension loops over is read around it
             self.reads[id(node.generators[0].iter)] = scope
-        for child in ast.iter_child_nodes(node):
+        for child in children(node):
             place = self.reads.get(id(child), inner if id(child) in within else scope)
             if isinstance(node, ast.ClassDef) and isinstance(child, ast.Assign | ast.AnnAssign) and child.value:
                 self.judge_default(child.value, where, place)
@@ -2091,10 +2111,35 @@ def unread(texts: Mapping[str, str], pages: Mapping[str, Script]) -> list[str]:
     return found
 
 
-def scan(registry: Registry, texts: Mapping[str, str], pages: dict[str, Script] | None = None) -> list[Found]:
-    """Every place of `texts` that names or singles out a kind. `pages` takes the scripts read."""
-    modules: dict[str, Module] = {}
-    pages = {} if pages is None else pages
+@dataclass(frozen=True)
+class Read:
+    """The sources a scan has parsed: what it makes of one depends on its name and its text alone."""
+
+    texts: Mapping[str, str] = field(default_factory=dict)
+    modules: dict[str, Module] = field(default_factory=dict)
+    pages: dict[str, Script] = field(default_factory=dict)
+
+    def again(self, texts: Mapping[str, str]) -> Read:
+        """What stays of it for a scan of `texts`: the sources that are the same there."""
+        ours, theirs = (
+            {module_name(source): text for source, text in some.items() if source.endswith(".py")}
+            for some in (self.texts, texts)
+        )
+        return Read(
+            texts,
+            {name: module for name, module in self.modules.items() if ours[name] == theirs.get(name)},
+            {source: page for source, page in self.pages.items() if self.texts[source] == texts.get(source)},
+        )
+
+
+def scan(
+    registry: Registry, texts: Mapping[str, str], read: Read | None = None, wanted: Container[str] | None = None
+) -> list[Found]:
+    """Every place of `texts` that names or singles out a kind. `read` gives the sources parsed before and takes the
+    others. With `wanted` the places of other Python files are left out: judging them takes most of the time. The
+    constants are followed through all files either way, so what is found in a wanted one stays the same."""
+    read = read or Read(texts)
+    modules, pages = read.modules, read.pages
     python = Python(
         registry,
         relevant(
@@ -2115,7 +2160,7 @@ def scan(registry: Registry, texts: Mapping[str, str], pages: dict[str, Script] 
     found: list[Found] = []
     for source, text in texts.items():
         if source.endswith(".py"):
-            if module_name(source) in python.modules:
+            if module_name(source) in python.modules and (wanted is None or source in wanted):
                 found += PythonScan(registry, python, module_name(source), source).run()
         elif source.endswith((".ts", ".tsx")):
             if source in scripts.modules:
@@ -2408,21 +2453,31 @@ def raised(
     changed = here is not None and here.decode().strip() != check[CHECK]
     if not changed:
         return growth(before, entries)
-    return growth(before, entries, held() if held else read_base(root, load_registry(root), base))
+    # what `entries` do not list counts for nothing in `growth`
+    held = held or partial(read_base, root, load_registry(root), base, wanted=listed(entries).keys())
+    return growth(before, entries, held())
 
 
-def read_base(root: Path, registry: Registry, base: str) -> Base:
+def read_base(
+    root: Path, registry: Registry, base: str, read: Read | None = None, wanted: Container[str] | None = None
+) -> Base:
     """The places of `base`, the merge base, found by this scan with the registry of the base (`registry` before
     there was one), so a kind the branch registers makes the lists that leave it out its own findings. A renamed file
-    counts under its new name and no longer under the old one. NoBaseError when the base cannot be read."""
+    counts under its new name and no longer under the old one. NoBaseError when the base cannot be read. `read` are the
+    sources of the branch, parsed already, and `wanted` the files, by their new names, whose counts are asked for: a
+    count of another Python file may be missing (`scan`)."""
     files = read_commit(root, base, *AREAS)
-    counts = counted(scan(registry_of(files[REGISTRY]) if REGISTRY in files else registry, chosen(files)))
     # in a partial clone git fetches here what it compares and this script does not read, a moved picture for example;
     # that fetch meets the network like the others, and a repeat only reads again and keeps what came before
     diff = ("diff", "--name-status", "-z", "-M", "--diff-filter=R", base, "--", *AREAS)
     renamed = limited(root, "the comparison of renamed files", *diff, attempts=FETCH_ATTEMPTS)
     parts = renamed.decode().split("\0")  # R<likeness>, old name, new name, ...
     moved = dict(zip(parts[1::3], parts[2::3], strict=True))
+    texts = chosen(files)
+    if wanted is not None:
+        wanted = {source for source in texts if moved.get(source, source) in wanted}
+    before = registry_of(files[REGISTRY]) if REGISTRY in files else registry
+    counts = counted(scan(before, texts, read.again(texts) if read else None, wanted))
     return Base({moved.get(source, source): places for source, places in counts.items()}, moved)
 
 
@@ -2431,9 +2486,9 @@ def main(argv: Sequence[str], root: Path = ROOT) -> int:
         print(__doc__)
         return 2
     registry, texts = load_registry(root), sources(root)
-    pages: dict[str, Script] = {}
-    places = scan(registry, texts, pages)
-    if problems := unread(texts, pages):
+    read = Read(texts)
+    places = scan(registry, texts, read)
+    if problems := unread(texts, read.pages):
         print(*problems, sep="\n")
         return 1
     if "--all" in argv:
@@ -2456,9 +2511,11 @@ def main(argv: Sequence[str], root: Path = ROOT) -> int:
     before = None
     try:
         base = merge_base(root)
-        held = cache(partial(read_base, root, registry, base))
+        reading, asked = partial(read_base, root, registry, base, read), {source for source, *_ in above}
+        held = cache(partial(reading, asked | listed(entries).keys()))
         grown = raised(root, base, entries, held)
-        before = held().counts if above else None
+        # `raised` reads the base only for a branch that changes this script; without that fewer files are asked for
+        before = (held() if held.cache_info().currsize else reading(asked)).counts if above else None
     except NoBaseError as reason:
         print(f"{reason}: compared with the allow-list alone")
     for problem in grown:

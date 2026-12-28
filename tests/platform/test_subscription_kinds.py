@@ -1930,13 +1930,79 @@ def test_the_base_is_read_once(
     reads: list[str] = []
     read = TOOL.read_base
 
-    def counted(root: Path, registry: object, base: str) -> object:
+    def counted(root: Path, registry: object, base: str, *further: object) -> object:
         reads.append(base)
-        return read(root, registry, base)
+        return read(root, registry, base, *further)
 
     monkeypatch.setattr(TOOL, "read_base", counted)
     assert check(tmp_path, capsys) == (0, brought(RULE, 2, 0, 2))
     assert len(reads) == 1
+
+
+CHANGES: dict[str, dict[str, str | None]] = {
+    "nothing": {},
+    "a constant becomes a kind": {"src/agent_hub/names.py": "KEY = 'openai_subscription'\nPART = 'x'\n"},
+    "a constant becomes none": {"src/agent_hub/names.py": "KEY = 'plain'\nPART = 'x'\n"},
+    "a constant is bound again": {"src/agent_hub/names.py": "KEY = 'claude_subscription'\nKEY = other()\n"},
+    "a constant in between": {"src/agent_hub/between.py": "from agent_hub.names import PART as KEY\n"},
+    "an imported file goes": {"src/agent_hub/names.py": None, "web/src/names.ts": None},
+    "a constant of a script": {"web/src/names.ts": "export const KEY = 'openai_subscription';\n"},
+    "a constant of a script becomes none": {"web/src/names.ts": "export const KEY = 'plain';\n"},
+    "a module becomes a package": {
+        "src/agent_hub/names.py": None,
+        "src/agent_hub/names/__init__.py": "KEY = 'openai_subscription'\nPART = 'claude'\n",
+    },
+    "the file itself": {"src/agent_hub/use.py": "from agent_hub.between import KEY\nprint(KEY, KEY, KEY)\n"},
+}
+"""What a branch does to `SHARED`; None deletes a file."""
+SHARED = {
+    "src/agent_hub/names.py": "KEY = 'claude_subscription'\nPART = 'claude'\n",
+    "src/agent_hub/between.py": "from agent_hub.names import KEY\n",
+    "src/agent_hub/use.py": "from agent_hub.between import KEY\n\nsame = [kind == KEY for kind in 'ab']\n",
+    "src/agent_hub/joined.py": "from agent_hub import names\n\nprint(f'{names.PART}_subscription', names.KEY)\n",
+    "src/agent_hub/other.py": "print('claude_subscription')\n",
+    "web/src/names.ts": "export const KEY = 'claude_subscription';\n",
+    "web/src/use.ts": "import { KEY } from './names';\nexport const same = (kind: string) => kind === KEY;\n",
+}
+
+
+@pytest.mark.parametrize("turned", [False, True], ids=["there", "back"])
+@pytest.mark.parametrize("change", CHANGES)
+def test_the_short_reading_of_the_base_finds_what_the_full_one_finds(change: str, turned: bool) -> None:
+    """The base is scanned with the sources of the branch that are the same there, and only the Python files asked for
+    are judged. A constant that an unchanged file imports has the value of the base, not that of the branch."""
+    registry = TOOL.Registry((FIRST, SECOND))
+    changed = {**SHARED, **CHANGES[change]}
+    branch, base = {name: text for name, text in changed.items() if text is not None}, SHARED
+    if turned:
+        branch, base = base, branch
+    read = TOOL.Read(branch)
+    TOOL.scan(registry, branch, read)
+    full = TOOL.scan(registry, base)
+    assert TOOL.scan(registry, base, read.again(base)) == full
+    for source in base:
+        short = TOOL.scan(registry, base, read.again(base), {source})
+        assert short == [place for place in full if place.source == source or not place.source.endswith(".py")]
+    kept = read.again(base)
+    assert not [name for name in kept.modules if f"src/{name.replace('.', '/')}.py" in CHANGES[change]]
+    assert not kept.pages.keys() & CHANGES[change].keys()
+
+
+def test_a_constant_changed_in_an_imported_file_counts_as_added(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The file that uses the constant is the same in the branch and the base, and holds a place in the branch alone."""
+    use, names = "src/agent_hub/use.py", "src/agent_hub/names.py"
+    code = "from agent_hub.names import KEY\n\nprint(KEY)\n"
+    develop(tmp_path, {use: code, names: "KEY = 'plain'\n"})
+    assert check(tmp_path, capsys) == (0, "")
+    write(tmp_path, {names: "KEY = 'claude_subscription'\n"})
+    status, output = check(tmp_path, capsys)
+    assert status == 1
+    assert f"{use}: 1 places of the shape alias, 0 allowed, 0 at the merge base" in output
+    commit(tmp_path)
+    git(tmp_path, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    assert check(tmp_path, capsys)[0] == 0
 
 
 def test_only_the_remote_tracking_reference_is_the_base(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

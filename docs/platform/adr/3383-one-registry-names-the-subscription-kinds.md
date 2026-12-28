@@ -96,7 +96,9 @@ Status: Accepted (2026-12-27).
 6. **It runs in `make platform-lint`.**
    The light consistency tests have no planned second left (`PLANNED_SECONDS` of `tests/platform/test_light_consistency.py`), and the lint runs beside the type check on every pull request, as the checks of migrations and Markdown do.
    The platform check `static` of `.agent/ci.json` starts for a change of any folder the script reads (`AREAS`), so also for one of `web/src` or `contracts` alone (`STATIC_PATHS` of `scripts/agent_ci_check.py`).
-   A run takes about 27 s on one core, and about twice that when a place stands above the list or the branch changes the script, because only then the code of the merge base is read, once.
+   A run takes about 27 s on one core, and about 7 s more when a place stands above the list or the branch changes the script, because only then the code of the merge base is read, once.
+   Of the merge base it judges only the files the answer needs, and it parses a file again only when its text differs from the tree.
+   The constants are still resolved across all files, so a constant that changes in an imported file counts.
 7. **The suites run for every kind.**
    A test takes `subscription_kind` through `each_kind` of `tests/platform/kind_cases.py`.
    Where the code does not treat every kind alike yet, the other kinds are strict expected failures that name who repairs it; the repair makes them pass, which fails the run until the exception is deleted.

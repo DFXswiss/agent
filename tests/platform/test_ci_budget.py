@@ -91,13 +91,13 @@ LISTS_ESTIMATE = {"develop": 10}
 """The step `The two lists of the release gate` of the part `platform` (ADR-2559, amendment of 2026-12-27), which
 judges both lists on develop and on a pull request; on staging and main it ends at once. `scripts/list_checks.py` took
 9.6 s on one core over the whole repository; no run has measured the step yet."""
-KINDS_ESTIMATE = {"develop": 63}
-KINDS_RUN = "tr-95dad3f7ce7b"
+KINDS_ESTIMATE = {"develop": 45}
+KINDS_RUN = "tr-af0c07aeca2c"
 """The check of the subscription kinds in the static checks of the part `platform` (ADR-3383), which staging and main
 get with the next release: the longest of three runs of `scripts/subscription_kinds.py` on one core in the platform's
-test run `KINDS_RUN`, rounded up, without the fetch of develop's history. Each run read the repository twice, the tree
-and the merge base, because places inherited from develop stand above the allow-list; one reading took 27 s. It counts
-in full although it runs beside mypy, and no run of the job has measured it yet."""
+test run `KINDS_RUN`, rounded up, without the fetch of develop's history. Each run read the whole tree
+and of the merge base the files it asks for, because places inherited from develop stand above the allow-list. It
+counts in full although it runs beside mypy, and no run of the job has measured it yet."""
 PLATFORM_BASIS: dict[str, tuple[tuple[int, str], tuple[int, str]]] = {
     "develop": ((265, "51646842928"), (109, "51639683775")),
     "staging": ((250, "51611509571"), (109, "51639683775")),
@@ -211,7 +211,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 526, "develop": 499, "staging": 443, "main": 273}
+SUMS = {"pull_request": 526, "develop": 481, "staging": 443, "main": 273}
 """The sum of each event, as docs/ci-runner-budget.md names it, each of a cold run: measured for a pull
 request update, estimates for a push since ADR-2775 until the first push runs measure them."""
 PUSHES = ("develop", "staging", "main")
@@ -265,15 +265,11 @@ def test_every_light_job_has_its_safety_net_of_ten_minutes_on_every_event(files:
 
 def test_the_safety_net_lies_far_above_every_measured_healthy_run() -> None:
     """No healthy run is cancelled by the safety net: every measured running time of a light job stays under the
-    warning of 7 minutes, so 3 minutes are left to the net. An estimate stays under `COLD_LIMIT`, so 2 minutes are
-    left; the one of the part `platform` on develop lies over the warning (`KINDS_ESTIMATE`)."""
-    over = []
+    warning of 7 minutes, so 3 minutes are left to the net."""
     for event, jobs in INVENTORY.items():
-        for (name, job), (seconds, run) in jobs.items():
+        for (name, job), (seconds, _run) in jobs.items():
             if name in (CHECK, STATIC):
-                assert seconds < (COLD_LIMIT if run == ESTIMATE else WARN_SECONDS), (event, name, job)
-                over += [(event, job)] if seconds >= WARN_SECONDS else []
-    assert over == [("develop", "platform")]
+                assert seconds < WARN_SECONDS, (event, name, job)
 
 
 def test_the_parts_run_on_runners_of_their_own_and_the_last_job_decides(files: dict[str, Any]) -> None:
@@ -451,8 +447,8 @@ def test_the_part_platform_with_the_static_checks_stays_far_under_its_safety_net
     """ADR-2775: on a push the part `platform` runs the static checks with its one setup. Even counted as both measured
     jobs with their own setups, the saves of a cold run, the two lists and the check of the kinds, without the setup it
     saves, it stays under `COLD_LIMIT`, so far under its safety net of 10 minutes. Without the check of the kinds it
-    stays under its warning of 7 minutes too; with that check counted in full a push to develop may warn. Its figure is
-    that sum less the saved setup, an estimate until a push run measures it."""
+    stays under its warning of 7 minutes too. Its figure is that sum less the saved setup, an estimate until a push run
+    measures it, and stays under that warning with the check of the kinds counted in full."""
     (part, run), (static, static_run) = PLATFORM_BASIS[event]
     assert run.isdigit()
     assert static_run.isdigit()
