@@ -1034,7 +1034,7 @@ describe('a record whose read started before a write ended says nothing of that 
       expect(await w.opened(id)).toMatchObject({ name, note: 'slow note' });
     });
 
-    it.each(LABELLED)('the form then opens with what the newest card shows, not the old one ($provider)', async (seat) => {
+    it.each(LABELLED)('the form then opens with what the newest card shows ($provider)', async (seat) => {
       const { w, hub, release, next } = await replaced(seat, 'Third', 'lost');
       hub.lists = 'hangs';
       release();
