@@ -356,7 +356,7 @@ def held() -> Iterator[Released]:
 
 def call(command: list[str], released: Released) -> str:
     """What a program says that ended well. It gets a session of its own: a Ctrl-C of the terminal reaches this program
-    alone, which then ends the whole session, for `runuser` would leave the program it started behind."""
+    alone, which then ends the whole process group, for `runuser` would leave the program it started behind."""
     with subprocess.Popen(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd="/", start_new_session=True
     ) as process:

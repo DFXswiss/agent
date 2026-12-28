@@ -468,34 +468,50 @@ def test_a_signal_ends_a_running_measurement_at_once(tmp_path: Path, monkeypatch
     script = threading.main_thread().ident
     assert script is not None
     told = threading.Timer(1.0, signal.pthread_kill, (script, signal.SIGTERM))
+    # outside of the measurement the signal fails this test and does not end the process of the tests
+    signal.signal(signal.SIGTERM, lambda *_: pytest.fail("the signal came outside of the measurement"))
     began = time.monotonic()
     told.start()
-    with pytest.raises(SystemExit) as raised:
-        vm.main()
+    try:
+        with pytest.raises(SystemExit) as raised:
+            vm.main()
+    finally:
+        told.cancel()
+        told.join()
     assert raised.value.code == 2
     assert 1 <= time.monotonic() - began < 20
     assert vm.multiprocessing.active_children() == []
     assert list((tmp_path / "files").iterdir()) == []
 
 
+def ended(pid: str) -> bool:
+    """The kernel ends a process, and init collects it a moment later, also between two looks at it."""
+    try:
+        return "\nState:\tZ" in Path("/proc", pid, "status").read_text(encoding="utf-8")
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+
+
 def test_a_stopped_call_ends_what_its_program_started(tmp_path: Path) -> None:
+    stopped: list[float] = []
+
     @contextlib.contextmanager
     def released() -> Iterator[None]:
         until = time.monotonic() + 20
         while not (tmp_path / "started").exists() and time.monotonic() < until:
             time.sleep(0.01)
+        stopped.append(time.monotonic())
         vm.sys.exit(2)
         yield
 
     started = f"sleep 60 & echo $! > {tmp_path / 'pid'}; mv {tmp_path / 'pid'} {tmp_path / 'started'}; wait"
     with pytest.raises(SystemExit):
         vm.call(["bash", "-c", started], released)
-    status = Path("/proc", (tmp_path / "started").read_text(encoding="utf-8").strip(), "status")
-    until = time.monotonic() + 20
-    # the kernel ends it, and init collects it a moment later
-    while (alive := status.exists() and "\nState:\tZ" not in status.read_text()) and time.monotonic() < until:
+    pid = (tmp_path / "started").read_text(encoding="utf-8").strip()
+    while not (gone := ended(pid)) and time.monotonic() < stopped[0] + 20:
         time.sleep(0.01)
-    assert not alive
+    assert gone
+    assert time.monotonic() < stopped[0] + 20  # and not at the planned end of the program
 
 
 def test_a_call_says_how_its_program_ended() -> None:
@@ -646,8 +662,9 @@ def test_one_insert_over_the_bound_makes_the_measurement_red(
         def sql(self, _: str) -> str:
             return "on"
 
-        def inserts(self, seconds: float, rate: int, _: object) -> list[tuple[int, int]]:
+        def inserts(self, seconds: float, rate: int, released: object) -> list[tuple[int, int]]:
             assert (seconds, rate) == (1, 100)
+            assert released is not contextlib.nullcontext  # a signal ends the wait for the client
             return [(0, MS), (0, slow_ms * MS)]
 
     monkeypatch.setattr(vm, "Cluster", Cluster)
@@ -730,8 +747,14 @@ def test_an_idle_measurement_traces_every_layer_and_writes_the_load_beside_it(
 def test_the_cluster_keeps_the_defaults_and_reads_every_insert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
-    def run(command: list[str], _: object) -> str:
+    @contextlib.contextmanager
+    def released() -> Iterator[None]:
+        yield
+
+    def run(command: list[str], given: object) -> str:
         assert command[:4] == ["runuser", "-u", "postgres", "--"]
+        # a signal ends the measuring client, and nothing that makes or stops the cluster
+        assert given is (released if command[4].endswith("pgbench") else contextlib.nullcontext)
         calls.append(command[4:])
         if command[4].endswith("pgbench"):
             # client, transaction, latency in us with the lag, script, second, microsecond, lag in us
@@ -745,7 +768,7 @@ def test_the_cluster_keeps_the_defaults_and_reads_every_insert(tmp_path: Path, m
     monkeypatch.setattr(vm.shutil, "chown", lambda *_: None)
     with vm.Cluster(tmp_path) as cluster:
         assert cluster.sql("SHOW fsync") == "on"
-        inserts = cluster.inserts(2.0, 100)
+        inserts = cluster.inserts(2.0, 100, released)
     assert [ended - began for began, ended in inserts] == [MS, 101 * MS]
     assert inserts[1][1] - inserts[0][1] == 500 * MS
     assert [Path(call[0]).name for call in calls] == ["initdb", "pg_ctl", "psql", "psql", "pgbench", "pg_ctl"]
