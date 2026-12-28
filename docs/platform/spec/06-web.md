@@ -1071,7 +1071,9 @@ It shows, in this order, and nothing else:
 
 The period of the filter line holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
 The page has no filter by workgroup: the workgroup selector of the composer chooses where a new task goes and stays there.
-On "My subscriptions", the monitoring page and the platform overview the same charts keep their own range switch and their own parameter in the address.
+On other pages the charts keep a range switch of their own.
+"My subscriptions" holds its choice in the page alone: it is not in the address, and the page starts with 24 hours again when it is opened anew.
+The monitoring page keeps the range of each chart in the address (`capacity_range`, `runners_range`, `hours_range`), and so does the platform overview with its own charts (`fleet_range`).
 
 The first tile always stands at its place, also with 0, because the web knows no fact that says whether the reader may approve deploys: the hub decides it per request and workgroup, and somebody who may approve none reads 0.
 A failed read says so below the tile with "Reload" (`home.deploys.failed`), beside the last good number or a dash.
@@ -1087,9 +1089,13 @@ A failed read, also the first one, says so at both places with "Reload" (`home.s
 While work management is off the hub cannot filter the open tasks: the tile is then "My tasks", every own task, and leads to `/o/:org/tasks?org=<org>&mine=1`.
 Both count this organization alone; without `org` the Tasks page lists and counts every organization of the user, so the links name it.
 A failed read of their counters says so once below the tiles (`home.work.failed`).
+When the organization changes, the tiles that count one organization (the deploy requests, the five task states, "Waiting for you" and "My open tasks" or "My tasks") show a dash until the hub answered for the new one, never the number of the one before.
+"Tasks assigned to you" counts every organization and keeps its number then, unless the page first has to load the new organization.
 
 The page's opening summary is the first tile and the five tiles of the organization card, six figures (C14).
 A tile of the card leads to the tasks of this organization with the hub's filter of its state: `/o/:org/tasks/all?org=<org>&work_state=<state>`, for "Finished today" `/o/:org/tasks/all?org=<org>&done_today=1`.
+The rows of that list are the tasks the tile counts.
+The counters of the Tasks page behind "More filters" have a wider scope: for a state the number of tasks is the tile's, but the counters by situation leave the state out (03-api.md section 4.6), and for "Finished today" none of them narrows, so they count every task of the organization.
 A failed read of the card's counters says so below its tiles (`home.org-card.failed`), which then show a dash.
 "Model availability" is a card of its own, not part of the summary.
 The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
@@ -2363,7 +2369,8 @@ a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists).
 They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
-person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps the last numbers and says so.
+person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group).
+Until the answer for another organization, filter or workgroup is there, and after a failed request, which says so, they show dashes, never the numbers of an earlier read; a read again of the same question keeps its numbers until the new ones are there.
 While the hub answers `counting` instead of figures (KEPT-COUNTS), every place that shows its figures shows dashes or nothing, never an earlier figure and no error, says that the tasks are being counted, and asks again after five seconds (`COUNTING_RETRY_MS`).
 The note is one element (`CountingNote` of `ui/screens/tasks/TaskCounters.tsx`, the text `tasks.dashboard.counting`), quiet and in place, so a figure that arrives replaces it without a jump.
 It stands under the counters of the task overview (`dashboard.counts.counting`), under the summary of the task list of a workgroup (`tasks.summary.counting`), once under Home's tiles "Waiting for you" and "My open tasks" (`home.work.counting`) and under the tiles of an organization's card (`home.org-card.counting`).
