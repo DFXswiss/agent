@@ -77,7 +77,7 @@
                 "type": "null"
               }
             ],
-            "description": "null for a model of a relayed family: its table names no output limit"
+            "description": "null for a model of a further program's family: the family's table names no output limit"
           },
           "price_per_mtok": {
             "anyOf": [
@@ -113,7 +113,7 @@
                 "type": "null"
               }
             ],
-            "description": "list prices in USD per million tokens; null for a model of a relayed family: its table names no price"
+            "description": "list prices in USD per million tokens, those of the model catalog for every provider family; a higher price of long requests (long_context_price of the catalog) is not named here; null for a model the catalog names no price for: its use is valued at 0"
           },
           "available": {
             "type": "boolean",

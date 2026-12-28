@@ -16,9 +16,12 @@ statement):
 - every open ticket of kind `run` without a live attempt closes as well, for the same reason: no poll of it can be
   judged while the switch is off.
 
-The hub, not a device, ends them (rule E-76). A run whose test VM already runs on its target goes on there and is never
-started again (the attempt is no longer live, and `run_placement_operation_started` keeps its one start), as a run of
-an attempt the source cancelled.
+The hub, not a device, ends them (rule E-76). A test VM that already runs on its target does not go on: the target's
+next report gets the `404`, which it reads as `gone`, so it cancels the job, deletes the VM and drops the result
+(`agent_runner.runplace.target`). A source that still asks is refused and closes its ticket, which ends the attempt as
+well (`operation_ended`), mostly before this job. A command that started, or may have, is never started again: its run
+ends `vm_lost`, and only a run whose command cannot have started is tried again, on the session's own device
+(`agent_runner.runplace.source`).
 
 Each pass works in steps of at most `STEP` tickets, each step one transaction (`step`): it takes the tickets' rows
 first and skips one another transaction holds (`FOR UPDATE SKIP LOCKED`), in the lock order of the source's poll and of

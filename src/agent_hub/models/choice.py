@@ -17,21 +17,18 @@
   default (`user_settings`), every model of the catalog in catalog order with its label, retirement day, limits and list
   prices and, per access, whether it offers the model now and why not:
   * `subscription` (the caller's own primary `claude_subscription` record, not a duplicate of an organization's
-    subscription, HOT-39) and `operator` (the organization's pool as the runner serves it: the token files of the
-    platform devices the verified platform log grants the organization, ADR-079, and the further subscriptions the one
-    rule of list and placement releases for the organization, ADR-788, `shared_with`; for an admin's private
-    organization also those of the organizations its owner is an active admin of, as the decision places its
-    sessions, ADR-1907):
-    `not_offered` when the catalog does not allow the model for `subscription`,
-    `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
-    that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
-    of that family; for Fable the week of Fable) - the earliest release among them, null when none is known; the own
-    subscription whose current version its provider refused or that needs a login is `no_access`, and a further
-    subscription that needs a login offers nothing, as the hub's decision excludes them (`access.own_refusal`,
-    `access.NEEDS_LOGIN`); an
-    operator file the device reports `blocked` or `ignored` offers nothing, and a `deferred` one counts as used up
-    until its deferral ends - or until the release of a window it has used up -: a task on the model waits for that
-    time, as the hub's decision orders it (`agent_hub.models.access.pool`, ADR-818 section 3);
+    subscription, HOT-39) and `operator` (the organization's pool as the runner serves it: the further subscriptions the
+    one rule of list and placement releases for the organization, ADR-788, `shared_with`; for an admin's private
+    organization also those of the organizations its owner is an active admin of, as the decision places its sessions,
+    ADR-1907): `not_offered` when the catalog does not allow the model for `subscription`, `no_access` without the
+    access, `quota_used_up` with `until` when every subscription of it has used up a window that counts for the model
+    (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week of that family; for Fable
+    the week of Fable) - the earliest release among them, null when none is known; the own subscription whose current
+    version its provider refused or that needs a login is `no_access`, and a further subscription that needs a login
+    offers nothing, as the hub's decision excludes them (`access.own_refusal`, `access.NEEDS_LOGIN`); a blocked one
+    offers nothing, and a `deferred` one counts as used up until its deferral ends - or until the release of a window it
+    has used up -: a task on the model waits for that time, as the hub's decision orders it
+    (`agent_hub.models.access.pool`, ADR-818 section 3);
   * `api_key` (the caller's own primary `anthropic_api_key` record; never limited): `not_offered` or `no_access`;
   * `platform` (`quotas.platform_available`): `not_offered` or `no_access`.
   The caller's access preference (`user_settings.model_access`, the person's default) decides which accesses a task
@@ -54,7 +51,7 @@
   used-up one runs once its quota is free again).
   `withheld`: the catalog's models the provider does not offer at all, with their reason. The readings are those of
   "My subscriptions" for the own subscription (its primary reading, the newest measuring device's windows with its
-  latest limit, `agent_hub.subscriptions.store.reading_of`), of `GET /v1/orgs/{org}/quotas` for the token files and
+  latest limit, `agent_hub.subscriptions.store.reading_of`), of `GET /v1/orgs/{org}/quotas` for the
   DFX access (`agent_hub.models.quotas`) and of `subscription_quota` for the shared subscriptions; nothing here is a
   list of its own.
   While the feature `multi_agent` is on (ADR-1027) every model names its `provider_family` - a catalog model `claude`
@@ -65,8 +62,9 @@
   organization those it is served for - holds of it (ADR-1882). A task is pinned to one access kind, so the caller's
   preference decides nothing here: the crossing rules are those of a task pinned to the subscription, whose own step an
   API key is not (`agent_hub.models.access.plan`). For the relayed `google` only the access `api_key` (the caller's own
-  record of the family, sealed to the central executor). No output limit and no price (null). While it is off the answer
-  is as before ADR-1027.
+  record of the family, sealed to the central executor). No output limit (null), and
+  the list prices the catalog names for it (null without: `programs.offered` models stand in the catalog only to value
+  their use, and are never listed as a catalog model). While it is off the answer is as before ADR-1027.
 """
 
 from __future__ import annotations
@@ -311,14 +309,14 @@ def _own(
     return _quota_entry("subscription", [] if release is None else [_release(release, now)], release is None)
 
 
-def _operator(files: list[dict[str, Any]] | None, model: str, now: datetime) -> dict[str, Any]:
-    if files is None:
+def _operator(entries: list[dict[str, Any]], model: str, now: datetime) -> dict[str, Any]:
+    if not entries:
         return _entry("operator", available=False, reason=NO_ACCESS)
     family = quotas.model_family(model)
     usable, releases = False, []
-    for entry in files:
+    for entry in entries:
         if entry["state"] not in (USABLE, EXHAUSTED, DEFERRED):
-            continue  # blocked or ignored: offers nothing
+            continue  # blocked: offers nothing
         until = None if entry["until"] is None else parse_time(entry["until"])
         limited = entry["state"] == EXHAUSTED
         found = quotas.subscription_state(entry["windows"], now, limited=limited, until=until, family=family)
@@ -346,7 +344,7 @@ def shared_with(
     now: datetime,
     admin: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
-    """The further subscriptions the organization's pool serves besides the operator's token files: those the one rule
+    """The further subscriptions the organization's pool serves: those the one rule
     of the list and of the placement releases for the organization (`agent_hub.subscriptions.shared.released_in`,
     ADR-788) - for an admin's private organization also for the organizations `admin` it is served for (ADR-1907,
     `shared.admin_orgs`) -, as pool entries (`_entries`)."""
@@ -446,12 +444,14 @@ def _family_model(
     *,
     accesses: dict[str, Any],
     crossing: dict[str, bool],
+    catalog: ModelCatalog,
     now: datetime,
 ) -> dict[str, Any]:
     """A model of a further program's family (`programs.FAMILY_MODELS`, ADR-1027) in the form of a catalog model, its
     accesses `_family_access` judged as those of a catalog model (`_own`, `_operator`, `_crossing` with the fallback
-    settings `crossing`, `_summary`); an access the family does not have is `not_offered`, and the family's table names
-    no output limit and no price (null)."""
+    settings `crossing`, `_summary`); an access the family does not have is `not_offered`, the family's table names no
+    output limit (null), and the list prices are the catalog's, null for a model it does not name."""
+    priced = catalog.models().get(item.model_id)
     found: list[dict[str, Any]] = []
     for kind in ACCESSES:
         if kind not in accesses:
@@ -471,7 +471,7 @@ def _family_model(
         "retires": None,
         "context_window": item.context_window,
         "max_output": None,
-        "price_per_mtok": None,
+        "price_per_mtok": None if priced is None else dict(priced["price_per_mtok"]),
         "available": state == AVAILABLE,
         "state": state,
         "until": until,
@@ -536,15 +536,19 @@ def _family_models(
     admin: Sequence[str],
     *,
     crossing: dict[str, bool],
+    catalog: ModelCatalog,
     now: datetime,
 ) -> list[dict[str, Any]]:
     """The models of every further program's family (`programs.FAMILY_MODELS`), in the order of the table, each judged
-    over the family's accesses (`_family_access`), which are read once per family."""
+    over the family's accesses (`_family_access`), which are read once per family, with the list prices of `catalog`."""
     listed: list[dict[str, Any]] = []
     for family, items in programs.FAMILY_MODELS.items():
         accesses = _family_access(connection, user, family, root_key, org, admin=admin, now=now)
         listed.extend(
-            _family_model(connection, family, item, accesses=accesses, crossing=crossing, now=now) for item in items
+            _family_model(
+                connection, family, item, accesses=accesses, crossing=crossing, catalog=catalog, now=now
+            )
+            for item in items
         )
     return listed
 
@@ -616,11 +620,7 @@ def org_models(
     # decision places its sessions (ADR-1907, `shared.admin_orgs`); `admin` holds those organizations, none while the
     # caller's reading of the switch (`admin_on`) is off
     admin = shared_rule.admin_orgs(connection, org, user, on=admin_on)
-    served = [str(org), *admin]
-    granted_to = [found for found in served if platform is not None and platform.operator_subscribed(found)]
-    granted = bool(granted_to)
-    shared = shared_with(connection, org, platform, now, admin)
-    pool = (quotas.operator_files(connection, UUID(granted_to[0]), now) if granted else []) + shared
+    pool = shared_with(connection, org, platform, now, admin)
     held = access.has_record(connection, user, "claude_subscription") and user not in duplicate_owners(
         connection, [user]
     )
@@ -634,7 +634,7 @@ def org_models(
         # a refused or login-required own subscription is no own access, as for the decision (`access.walk`): it bars
         # no DFX access by the crossing rules and offers nothing
         "subscription": held and not refused,
-        "operator": pool if granted or shared else None,
+        "operator": pool,
         "api_key": access.has_record(connection, user, "anthropic_api_key"),
         "platform": quotas.platform_available(connection, org, now, window),
     }
@@ -648,8 +648,14 @@ def org_models(
             *(
                 _model(connection, model, info, catalog=catalog, accesses=accesses, now=now, families=families)
                 for model, info in catalog.models().items()
+                # a further program's model is chosen from its family's table, never as a model of the catalog
+                if not programs.offered(model)
             ),
-            *(_family_models(connection, user, root_key, org, admin, crossing=crossing, now=now) if families else ()),
+            *(
+                _family_models(connection, user, root_key, org, admin, crossing=crossing, catalog=catalog, now=now)
+                if families
+                else ()
+            ),
         ],
         "withheld": [
             {"model_id": model, "label": entry["label"], "reason": entry["reason"]}

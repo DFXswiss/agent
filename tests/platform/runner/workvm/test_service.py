@@ -1662,8 +1662,8 @@ def test_the_lease_reads_the_hub_client_and_the_desired_state(monkeypatch: pytes
 def test_a_start_asks_for_another_device_only_once_the_connection_announced_the_feature(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """ML-18: `Deps.asks_elsewhere` follows what the current connection announced; no runner announces `work.placed`
-    yet, so a device that can start no work VM refuses it as before."""
+    """ML-18: `Deps.asks_elsewhere` follows what the current connection announced: before a connection announced
+    `work.placed` a device that can start no work VM refuses it without asking the hub."""
     import agent_runner.sync.runtime as sync_runtime  # noqa: PLC0415
 
     env = SimpleNamespace(db=None, wall=lambda: WALL, device_kind="platform", desired=None)

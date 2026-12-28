@@ -90,13 +90,15 @@ permissions:
   contents: read
 
 concurrency:
-  # A push to develop has a group of its own per head, so no newer merge replaces or cancels its run and every head a
-  # release pull request develop -> staging carries gets a finished result (ADR-957, addendum "Every head of develop
-  # gets its light result"). Every other run shares the group of its ref: a newer commit cancels the older run at once.
+  # Develop has a group per head, so no newer merge replaces or cancels its run and every head a release pull request
+  # develop -> staging carries gets a finished result (ADR-957, addendum "Every head of develop gets its light
+  # result"). A re-run or a start by hand for the same head waits for the run before it. Its name begins with no ref, so
+  # no other branch leads into it, except one whose name differs from develop only in case, at the same commit; it
+  # cancels no run in progress. Every other run shares the group of its ref: a newer commit cancels the older run at
+  # once.
   group: >-
-    platform-pr-check-${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
-    format('{0}-{1}', github.ref, github.sha) || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}
+    platform-pr-check-${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
 
 jobs:
   # The JSON and Markdown checks, the static checks of the platform's Python (lint, format, types, the migration series)
@@ -353,6 +355,41 @@ jobs:
           fi
           echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
           exit 1
+      # A head of develop is open from the start of each run (ADR-957, addendum "Every head of develop gets its light
+      # result"), so a re-run that is cut off never leaves the result of the run before it. The job `check` posts the
+      # result; runs of one head wait for each other, so the run that started last always decides.
+      - name: Open the light result of this head of develop
+        if: github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: light checks of develop
+          RESULT: pending
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-2111: every value reaches this script through env; the description is fixed words only
+          case "$RESULT" in
+            pending) state=pending description=running ;;
+            success) state=success description=passed ;;
+            failure) state=failure description=failed ;;
+            cancelled) state=error description=cancelled ;;
+            *) state=error description="unknown result" ;;
+          esac
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$state" = pending ]; then
+            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
+            exit 0
+          fi
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -523,7 +560,8 @@ jobs:
             refs/heads/develop) hold=(all) ;;
             # the queue judges one squashed commit, on which the rows the branch entered do not show
             refs/heads/gh-readonly-queue/*) hold=(own) ;;
-            # `heavy test rows` (ADR-3478): no light check, so its verdict is a commit status alone and fails no step
+            # `heavy test rows` (ADR-3478): no light check, so a red verdict fails no step. The hub reads the verdict
+            # from the annotation of this title on this job (`agent_hub.automerge.heavyrows`); the status shows it
             *) hold=(own --rows) ;;
           esac
           out="$RUNNER_TEMP/lists"
@@ -534,6 +572,12 @@ jobs:
             echo "::error title=lists of the release gate::not judged (exit code $code)"
             exit 1
           fi
+          # into a file first: a loop over a process substitution would not see that jq failed
+          if ! jq -r '.[] | [.context, .state, .level, .description, .soon] | @tsv' "$out.json" > "$out.tsv"; then
+            echo "::error title=lists of the release gate::the entries of the lists do not read"
+            exit 1
+          fi
+          rows=missing
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           while IFS=$'\t' read -r context state level description soon; do
             echo "::$level title=$context::$description"
@@ -541,10 +585,12 @@ jobs:
             for try in 1 2 3; do
               if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$state" -f context="$context" \
                 -f description="$description" -f target_url="$url" > /dev/null; then
+                if [ "$context" = "heavy test rows" ]; then rows=posted; fi
                 break
               fi
               if [ "$try" = 3 ] && [ "$context" = "heavy test rows" ]; then
-                # nothing else says that the rows are missing, so the part fails without it
+                # nothing on the page of the pull request says that the rows are missing, so the part fails without it
+                rows=refused
                 echo "::error::the commit status ${context} (${state}) was not posted"
                 if [ "$code" = 0 ]; then code=1; fi
               elif [ "$try" = 3 ]; then
@@ -553,7 +599,12 @@ jobs:
                 sleep 2
               fi
             done
-          done < <(jq -r '.[] | [.context, .state, .level, .description, .soon] | @tsv' "$out.json")
+          done < "$out.tsv"
+          # the branch of a pull request owes the verdict on its rows: green without it would say that none is missing
+          if [ "${hold[*]}" = "own --rows" ] && [ "$rows" = missing ]; then
+            echo "::error::the lists have no verdict heavy test rows"
+            if [ "$code" = 0 ]; then code=1; fi
+          fi
           exit "$code"
       - name: The time of this part
         env:

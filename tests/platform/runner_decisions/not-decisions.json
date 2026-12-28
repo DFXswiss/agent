@@ -399,10 +399,6 @@
     "agent_runner.queries.refetch": {
       "latest_name": "format"
     },
-    "agent_runner.quota.operator": {
-      "MAX_WINDOWS": "bound",
-      "REPORT_S": "bound"
-    },
     "agent_runner.quota.parsers": {
       "MAX_EPOCH_S": "format",
       "MAX_PERCENT": "format",
@@ -618,9 +614,14 @@
       "POLL_AFTER_MIN": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
+      "SILENT_HUB_S": "transport",
+      "START_TIMEOUT": "transport",
       "SYNC_TIMEOUT": "transport",
       "WAIT_LOG_S": "format",
       "_budget": "transport"
+    },
+    "agent_runner.workvm.placed_source": {
+      "RESUME_SECONDS": "transport"
     },
     "agent_runner.workvm.calls": {
       "BUSY_SECONDS": "transport",
@@ -639,6 +640,9 @@
     },
     "agent_runner.workvm.resultfiles": {
       "COLLECT_SECONDS": "transport"
+    },
+    "agent_runner.workvm.runkeep": {
+      "AGAIN_SECONDS": "transport"
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",

@@ -109,7 +109,7 @@ def _walk(steps: dict[str, Step], preference: str = "auto", **options: Any) -> a
 STEPS = {
     "subscription": Step(FREE),
     "api_key": Step(FREE),
-    OPERATOR: Step(FREE, FILE, "operator:a", offered=True),
+    OPERATOR: Step(FREE, SHARED, "a", offered=True),
     "platform": Step(FREE, offered=True),
 }
 
@@ -232,9 +232,9 @@ def test_the_order_of_an_outcome() -> None:
     assert order(access.Outcome(found=("platform", Step(FREE, offered=True)))) == Order("platform")
     assert order(access.Outcome()) == Order(reason=access.UNAVAILABLE)
     # a wait: the earliest release, on the access with it; the first of the walk on a tie
-    own, used = Step(USED_UP, until=LATER), Step(USED_UP, FILE, "operator:b", T0)
+    own, used = Step(USED_UP, until=LATER), Step(USED_UP, SHARED, "b", T0)
     waits = access.Outcome(releases=[(LATER, "subscription", own), (T0, OPERATOR, used)], choice=True)
-    assert order(waits) == Order("subscription", FILE, "operator:b", T0, True)
+    assert order(waits) == Order("subscription", SHARED, "b", T0, True)
     assert order(waits).wait() == {"until": format_time(T0), "dfx_choice": True}
     assert order(waits, exhausted=True).dfx_choice is False  # never while the organization's credit is used up
     tie = access.Outcome(releases=[(LATER, "subscription", own), (LATER, OPERATOR, used)])
@@ -244,7 +244,7 @@ def test_the_order_of_an_outcome() -> None:
     closed = access.Outcome(releases=[(T0, "subscription", None)])
     assert order(closed) == Order(wait_until=T0, reason=access.UNAVAILABLE)
     assert order(access.Outcome(releases=[(T0, "subscription", None), (LATER, OPERATOR, used)])) == Order(
-        "subscription", FILE, "operator:b", T0, False
+        "subscription", SHARED, "b", T0, False
     )
     assert Order("platform").wait() is None
 
@@ -594,7 +594,8 @@ def _read(keys: Keys, record: str, owner: str, windows: list[Json], fetched: dat
 
 
 def _files(keys: Keys, device: Actor, *entries: Json) -> None:
-    """The newest `operator_quota` snapshot of a device."""
+    """A leftover snapshot of token files of a device, as an earlier hub stored it (`hub.operator_quota`): no code reads
+    it any more (ADR-538, amended 2026-12-27)."""
     keys.execute(
         "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)"
         " ON CONFLICT (device_id) DO UPDATE SET snapshot = EXCLUDED.snapshot",
@@ -605,13 +606,8 @@ def _files(keys: Keys, device: Actor, *entries: Json) -> None:
     )
 
 
-def _snapshot(keys: Keys, device: Actor) -> list[Json]:
-    """The entries of the newest `operator_quota` snapshot of a device."""
-    found: list[Json] = keys.rows("SELECT snapshot FROM hub.operator_quota WHERE device_id = %s", device.id)[0][0]
-    return found
-
-
 def _file(name: str, used: float | None = None, state: str = "usable", **fields: Any) -> Json:
+    """A token file as an earlier runner reported it (`_files`)."""
     # a complete reading: the week unused, so the selection figure is the share left of the 5 hours
     windows = (
         []
@@ -819,49 +815,36 @@ def test_a_burst_onto_subscriptions_without_a_reading_spreads(keys: Keys) -> Non
     assert start(8) == measured
 
 
-def test_token_files_on_two_devices_are_one_subscription(keys: Keys) -> None:
-    writer = keys.bill.scene.writer.id
-    one, two = keys.bill.platform(keys.device), keys.bill.platform(keys.issuer)
-    shared = _further(keys, writer, 70)  # 30 free
-    # not granted: the token files are no candidates
-    _files(keys, one, _file("max-01", 30))
-    session = _session(keys, one)
-    _settings(keys, "subscription")
-    assert _decide(keys, session, T0) == Order("subscription", SHARED, shared)
-    assert set(_candidates(keys, session)) == {shared}
+def test_a_token_file_is_no_candidate_and_an_order_on_one_is_decided_again(keys: Keys) -> None:
+    """ADR-538, amended 2026-12-27: a token file of a device is no subscription and no access. A granted organization
+    is offered none, whatever a snapshot an earlier hub stored still says, and a session whose order names one leaves it
+    by the walk every session takes (`_former`, reason `token`)."""
+    device = keys.bill.platform(keys.device)
     _grant_operator_subscriptions(keys)
-    # the newest reading of a label counts on every device: 50 free, not the older 70
-    newer = format_time(T0 + timedelta(seconds=30))
-    _files(keys, two, _file("max-01", 50, fetched_at=newer), _file("max-02", 45))
-    assert _decide(keys, session, T0 + timedelta(minutes=1), applied=True) == Order(
-        "subscription", FILE, "operator:max-01"
+    _settings(keys, "subscription")
+    _files(keys, device, _file("max-01", 0), _file("max-02", 5))
+    session = _session(keys, device)
+    assert _decide(keys, session, T0, applied=True) == Order(reason=access.UNAVAILABLE)
+    assert _candidates(keys, session) == {}
+    # the order an earlier hub made, carried out by the session's runner: no candidate and nothing to wait for
+    keys.execute(
+        "UPDATE hub.session_access SET kind = 'subscription', source = 'file', key = 'operator:max-01', wait = NULL,"
+        " applied = true WHERE session_id = %s",
+        session,
     )
+    seq = _current(keys, session)[0]
+    shared = _further(keys, keys.bill.scene.writer.id, 20)  # 80 free: less than the file's 100
+    order = _decide(keys, session, T0 + timedelta(minutes=1), again=True)
+    assert order == Order("subscription", SHARED, shared)
+    assert _current(keys, session)[:5] == (seq + 1, "subscription", SHARED, shared, None)
     found = _candidates(keys, session)
-    assert set(found) == {shared, "operator:max-01"}  # `max-02` is no file of this device
-    assert (found["operator:max-01"]["free"], found["operator:max-01"]["measured_at"]) == (50.0, newer)
-    assert found["operator:max-01"]["source"] == FILE
-    # the other device sees the same label once, with its placement counted: 50 against 55, by the figure alone
-    other = _session(keys, two)
-    assert _decide(keys, other, T0 + timedelta(minutes=2), applied=True) == Order(
-        "subscription", FILE, "operator:max-02"
-    )
-    assert _candidates(keys, other)["operator:max-01"]["rank"] == 50.0
-    assert _candidates(keys, other)["operator:max-01"]["placements"] == 1
-    # the placements never outweigh the higher figure (2026-12-16): every further start takes `max-02`
-    for minute in (3, 4):
-        further = _session(keys, two)
-        assert _decide(keys, further, T0 + timedelta(minutes=minute), applied=True) == Order(
-            "subscription", FILE, "operator:max-02"
-        )
-    # a device that is no platform device gets no token files, also in a granted organization
-    _kind(keys, one, "org")
-    plain = _session(keys, one)
-    assert _decide(keys, plain, T0 + timedelta(minutes=5)) == Order("subscription", SHARED, shared)
-    # a device without a snapshot has none either
-    _kind(keys, one, "platform")
-    keys.execute("DELETE FROM hub.operator_quota WHERE device_id = %s", one.id)
-    assert _decide(keys, plain, T0 + timedelta(minutes=6)) == Order("subscription", SHARED, shared)
-    assert set(_candidates(keys, plain)) == {shared}
+    assert set(found) == {shared, "operator:max-01"}
+    left = found["operator:max-01"]
+    assert (left["source"], left["eligible"], left["reason"]) == (FILE, False, "token")
+    assert (left["free"], left["measured_at"], left["until"]) == (None, None, None)
+    # the next decision knows nothing of it any more
+    assert _decide(keys, session, T0 + timedelta(minutes=2)) == Order("subscription", SHARED, shared)
+    assert set(_candidates(keys, session)) == {shared}
 
 
 def test_two_simultaneous_starts_on_different_devices_see_each_other(keys: Keys) -> None:
@@ -918,8 +901,6 @@ def test_two_simultaneous_starts_on_different_devices_see_each_other(keys: Keys)
 
 def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
-    device = keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
     _settings(keys, "subscription")
     soon = T0 + timedelta(hours=1)
     full = _further(keys, writer, 100)  # used up until LATER
@@ -934,16 +915,23 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     )
     keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", reader)
     gone = uuid7()
-    _files(
-        keys,
-        device,
-        _file("ignored", state="ignored"),
-        _file("blocked", 5, "blocked"),
-        _file("deferred", 5, "deferred"),
-        _file("exhausted", 5, "exhausted", until=format_time(soon + timedelta(hours=1))),
-        _file("unknown", state="exhausted"),  # never read, used up without a known release
+    # what holds for every session: a login the record needs, a block, a deferral and a mark with and without an end
+    login, blocked, deferred, exhausted = (_further(keys, writer, 5) for _ in range(4))
+    unknown = _further(keys, writer)  # never read, used up without a known release
+    keys.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+        " VALUES (%s, %s, 'token_expired', NULL, %s, %s, %s)",
+        login,
+        writer,
+        T0,
+        T0,
+        keys.device.id,
     )
-    session = _session(keys, device)
+    session = _session(keys)
+    _limit(keys, blocked, "blocked", session)
+    _limit(keys, deferred, "deferred", session, until=T0 + limits.DEFER)
+    _limit(keys, exhausted, "exhausted", session, until=soon + timedelta(hours=1))
+    _limit(keys, unknown, "exhausted", session)
     keys.execute(
         "INSERT INTO hub.session_access (session_id, seq, kind, source, key, cause, applied, decided_at)"
         " VALUES (%s, 1, 'subscription', 'shared', %s, '{}', true, %s)",
@@ -967,50 +955,43 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
         throttled: "rate_limited",
         foreign: "not_eligible",
         gone: "not_released",
-        "operator:ignored": "token",
-        "operator:blocked": "blocked",
-        "operator:deferred": "deferred",
-        "operator:exhausted": "used_up",
-        "operator:unknown": "used_up",
+        login: "token",
+        blocked: "blocked",
+        deferred: "deferred",
+        exhausted: "used_up",
+        unknown: "used_up",
     }
     assert {item["reason"] for item in found.values()} - {None} == set(access.REASONS)
     assert all(item["eligible"] is (item["reason"] is None) for item in found.values())
     assert (found[full]["until"], found[full]["free"]) == (format_time(LATER), 0.0)
-    assert found["operator:exhausted"]["until"] == format_time(soon + timedelta(hours=1))
-    # a file that was never read has no figure, also while its device names it used up
-    assert (found["operator:unknown"]["until"], found["operator:unknown"]["free"]) == (None, None)
+    assert found[exhausted]["until"] == format_time(soon + timedelta(hours=1))
+    # one that was never read has no figure, also while the hub keeps it used up
+    assert (found[unknown]["until"], found[unknown]["free"]) == (None, None)
     assert (found[gone]["free"], found[gone]["source"]) == (None, SHARED)
-    assert (found["operator:deferred"]["free"], found["operator:ignored"]["free"]) == (0.0, None)
-    # a deferred one names the end of its deferral: without an end from its device the longest a deferral lasts
-    assert found["operator:deferred"]["until"] == format_time(T0 + limits.DEFER)
+    # a deferred one names the end of its deferral
+    assert (found[deferred]["free"], found[deferred]["until"]) == (0.0, format_time(T0 + limits.DEFER))
     # the refusal of the runner and of the model name no release of the subscription's quota
     assert (found[refused]["until"], found[refusing]["until"]) == (None, format_time(LATER))
-    # a token file the session ran on that its device no longer reports
-    keys.execute("UPDATE hub.session_access SET source = 'file', key = 'operator:gone' WHERE session_id = %s", session)
-    _decide(keys, session, T0)
-    assert _candidates(keys, session)["operator:gone"]["reason"] == "token"
     # used up for the session's model: the week of Fable counts for a Fable session only
     _settings(keys, "subscription", FABLE)
     waits = _decide(keys, session, T0)
     assert _candidates(keys, session)[fable_full]["reason"] == "used_up"
-    # nothing is eligible: the session waits for the earliest release - the end of the deferral of the deferred file
-    assert waits == Order("subscription", FILE, "operator:deferred", T0 + limits.DEFER, False)
-    # ... or, with a deferral its device reports to end later, on the used-up subscription with the earliest release
-    files = [entry for entry in _snapshot(keys, device) if entry["name"] != "deferred"]
-    _files(keys, device, *files, _file("deferred", 5, "deferred", until=format_time(LATER)))
+    # nothing is eligible: the session waits for the earliest release - the end of the deferral of the deferred one
+    assert waits == Order("subscription", SHARED, deferred, T0 + limits.DEFER, False)
+    # ... or, with a deferral that ends later, on the used-up subscription with the earliest release
+    keys.execute("UPDATE hub.access_limit SET until = %s WHERE access_key = %s", LATER, deferred)
     waits = _decide(keys, session, T0)
-    assert _candidates(keys, session)["operator:deferred"]["until"] == format_time(LATER)
+    assert _candidates(keys, session)[deferred]["until"] == format_time(LATER)
     assert waits == Order("subscription", SHARED, fable_full, soon, False)
     assert _current(keys, session)[4] == {"until": format_time(soon), "dfx_choice": False}
     # no known release at all: the session waits on the used-up one until the time of the next try - never no access
     # for a subscription that is only used up (2026-12-14)
     _settings(keys, "subscription")
-    used = [full, fable_full, refusing, refused, throttled]
+    used = [full, fable_full, refusing, refused, throttled, login, blocked, deferred, exhausted]
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])", used)
-    _files(keys, device, _file("unknown", state="exhausted"))
-    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:unknown", T0 + limits.PROBE, False)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, unknown, T0 + limits.PROBE, False)
     # no subscription that serves the session at all: no access
-    _files(keys, device)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", unknown)
     assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
     assert _current(keys, session)[1:7] == (
         None,
@@ -1023,36 +1004,35 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
 
 
 def test_a_session_whose_only_access_is_held_for_an_unknown_time_waits(keys: Keys) -> None:
-    """2026-12-14: the organization's only token file was used up with a release nobody knew, and every subagent on
+    """2026-12-14: the organization's only subscription was used up with a release nobody knew, and every subagent on
     it got no access (`model_access_unavailable`) instead of a wait. A subscription that serves the session but is
     used up, blocked or refused by the runner for a time nobody knows gives a wait until the time of its next try
     (`limits.PROBE`), for a main session and a child alike; only a session nothing serves gets no access."""
-    device = keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
+    writer = keys.bill.scene.writer.id
     _settings(keys, "subscription")
     retry = T0 + limits.PROBE
     # used up by its windows, the reset unknown
-    used_up = window("five_hour", 100, None)
-    _files(keys, device, _subscription("herni", "usable", windows=[used_up], fetched_at=format_time(T0)))
-    session = _session(keys, device)
-    child = _child(keys, session, device)
-    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:herni", retry)
-    herni = _candidates(keys, session)["operator:herni"]
-    assert (herni["reason"], herni["until"]) == ("used_up", None)  # the time of the next try is no release
+    only = _further(keys, writer, windows=[window("five_hour", 100, None)])
+    session = _session(keys)
+    child = _child(keys, session)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, only, retry)
+    found = _candidates(keys, session)[only]
+    assert (found["reason"], found["until"]) == ("used_up", None)  # the time of the next try is no release
     # decided again before that time: the same time stands
-    assert _decide(keys, session, T0 + timedelta(minutes=5)) == Order("subscription", FILE, "operator:herni", retry)
+    assert _decide(keys, session, T0 + timedelta(minutes=5)) == Order("subscription", SHARED, only, retry)
     assert _decide(keys, child, T0, trigger=access.CHILD) == Order(wait_until=retry, reason=access.QUOTA)
     # blocked by its provider: the child waits as well, the main session has nothing to start on
-    _files(keys, device, _file("herni", 5))
-    _limit(keys, limits.operator_key("herni"), "blocked", session)
+    _read(keys, only, writer, [window("five_hour", 5, format_time(LATER))], T0)
+    _limit(keys, only, "blocked", session)
     assert _decide(keys, child, T0, trigger=access.CHILD) == Order(wait_until=retry, reason=access.QUOTA)
-    assert _candidates(keys, child)["operator:herni"]["reason"] == "blocked"
+    assert _candidates(keys, child)[only]["reason"] == "blocked"
     assert _decide(keys, session, T0) == Order(wait_until=retry, reason=access.UNAVAILABLE)
     # a used-up one is preferred to a blocked one: the main session can start there and wait
-    _files(keys, device, _file("herni", 5), _file("zeta", state="exhausted"))
-    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:zeta", retry)
-    # the device reports no file at all: nothing serves the session
-    _files(keys, device)
+    used_up = _further(keys, writer)
+    _limit(keys, used_up, "exhausted", session)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, used_up, retry)
+    # none is released any more: nothing serves the session
+    keys.execute("DELETE FROM hub.subscription_use")
     assert _decide(keys, child, T0, trigger=access.CHILD) == Order(reason=access.UNAVAILABLE)
 
 
@@ -1365,19 +1345,21 @@ def test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of
     _task(keys, session, model_id=DEEPSEEK)
     assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
     _task(keys, session, model_id=None)
-    # the operator's subscriptions by the verified platform log serve it as well
+    # the operator's pool by the verified platform log serves it as well
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", pooled)
+    operator = _further(keys, writer, 10, orgs=[], pool=True)
     assert _decide(keys, session, T0) == Order("subscription", "own")
-    _grant_operator_subscriptions(keys)
-    _files(keys, device, _file("max-01", 10))
-    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    _grant_operator_subscriptions(keys, writer)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, operator)
     # a subscription the device may not open serves nobody
     _kind(keys, device, "org")
     foreign = _further(keys, keys.bill.scene.reader.id, 20)
     keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", keys.bill.scene.reader.id)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", operator)
     assert _decide(keys, session, T0) == Order("subscription", "own")
     assert foreign not in _candidates(keys, session)
     _kind(keys, device, "platform")
+    operator = _further(keys, writer, 10, orgs=[], pool=True)
     # only the main session of the built-in profile in the private organization of its owner
     child = _child(keys, session, device, org_id=private)
     _task(keys, child, org_id=private, agent_profile=profile)
@@ -1389,11 +1371,11 @@ def test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of
     keys.execute("UPDATE hub.org SET private = false WHERE id = %s", private)
     assert _decide(keys, session, T0) == Order("subscription", "own")
     keys.execute("UPDATE hub.org SET private = true WHERE id = %s", private)
-    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, operator)
     # the name decides, with or without the read-only lookups of ADR-912 (the snapshot before its migration)
     assert BUILTIN[ORCHESTRATOR].operations
     _task(keys, session, agent_profile=json.dumps({**BUILTIN[ORCHESTRATOR].as_json(), "operations": []}))
-    assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, operator)
     _task(keys, session, agent_profile=profile)
     # an organization that is gone from the hub is nobody's private organization
     keys.execute("UPDATE hub.session SET org_id = %s WHERE id = %s", new_id(), session)

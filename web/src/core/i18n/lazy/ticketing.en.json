@@ -70,6 +70,7 @@
   "custom.no-topic": "Choose a topic to use its custom fields.",
   "custom.none": "This topic has no custom fields yet.",
   "custom.elsewhere": "Fields of another topic",
+  "custom.search": "Search the fields",
   "field.archived": "{name} (archived)",
   "field.unknown": "Unknown field",
   "option.unknown": "Unknown option",

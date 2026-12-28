@@ -5,9 +5,7 @@
 import { untilLabel } from '../../core/calm/time';
 import {
   ageParts,
-  FULLEST,
   opening,
-  providerName,
   shownEmail,
   type SubscriptionRow,
   unloaded,
@@ -36,34 +34,28 @@ export type { MissingReason };
  * placeholder name is not allowed; ADR-1892 section 6c as amended on 2026-12-23), for every
  * place that names a subscription - the subscriptions page, the usage screens, the access of a session, what a
  * subscription needs, its limits, the served subscriptions: its e-mail address, for every row alike - an own record by
- * the address it names, the own login of the second program by the address its opened record names, a subscription of
+ * the address it names, whatever its provider, a subscription of
  * another owner (an organization's, a person's share, the operator's pool) by the address its record carries sealed
  * for the reader's organization, which the load of the row opened (`core/subscriptions/addresses.ts`). Never a
  * person's name and never a placeholder: where no address can be shown the title says exactly why, with the
  * subscription's ID and the step that repairs it (`missingText`; the visible ID is the justified deviation from C4/C9
  * of ADR-1892 section 6c). A record that does not verify is never named by what it claims (ADR-082 section 9.14): it
- * says that its address cannot be read. The own name, the use or the program of a row is its second line (`detail`).
+ * says that its address cannot be read. The own name or the use of a row is its second line (`detail`).
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
   /** Where no address can be shown (function comment): the reason, the ID and the step that repairs it. */
-  const missingText = (reason: MissingReason, id: string, extra: { code?: string; label?: string } = {}): string =>
+  const missingText = (reason: MissingReason, id: string, extra: { code?: string } = {}): string =>
     reason === 'loading'
       ? t('subscriptions.address.loading')
-      : t(`subscriptions.address.missing.${reason}`, { id, code: extra.code ?? '', label: extra.label ?? '' });
+      : t(`subscriptions.address.missing.${reason}`, { id, code: extra.code ?? '' });
   /** The title of a subscription by its ID and the address its row carried (the served subscriptions, the access of a
    *  session, a use the list no longer names): the address, else why there is none. */
-  const titleById = (id: string, address: RowAddress, label = ''): string =>
-    address.status === 'found' ? address.email : missingText(address.reason, id, { label });
+  const titleById = (id: string, address: RowAddress): string =>
+    address.status === 'found' ? address.email : missingText(address.reason, id);
   /** The title of a row (function comment). */
   const title = (row: SubscriptionRow): string => {
     if (row.source === 'shared')
       return titleById(row.key, row.shared?.address ?? { status: 'missing', reason: 'unloaded' });
-    if (row.source === 'operator') return missingText('file', row.key, { label: row.name ?? row.key });
-    if (row.source === 'program') {
-      // the own login of the second program: the address its opened record names (`programRow`)
-      if (unverifiable(row)) return missingText('unverifiable', row.key);
-      return titleById(row.key, row.program ?? { status: 'missing', reason: 'loading' }, providerName(row.provider));
-    }
     if (opening(row)) return missingText('loading', row.key);
     if (unloaded(row)) return missingText('unloaded', row.key, { code: row.code! });
     return recordTitle(
@@ -78,10 +70,9 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
     if (code !== null) return missingText('unverifiable', id, { code });
     return email ?? missingText('none', id);
   }
-  /** The second line of a row: an own record's own name (or "own sessions" for the one of the own sessions), the
-   *  program of the second program's login; null for every other row. */
+  /** The second line of a row: an own record's own name (or "own sessions" for the one of the own sessions); null for
+   *  every other row. */
   const detail = (row: SubscriptionRow): string | null => {
-    if (row.source === 'program') return t('subscriptions.program.name', { program: providerName(row.provider) });
     if (row.source !== 'record') return null;
     const name = opening(row) || unverifiable(row) || unloaded(row) ? null : row.name;
     return name ?? (row.primary ? t('subscriptions.own') : null);
@@ -114,20 +105,15 @@ export function useTexts() {
     return t(`subscriptions.age.${parts.unit}`, { n: parts.value });
   };
   const windowName = (window: string): string =>
-    window === FULLEST
-      ? t('subscriptions.fullest')
-      : window.startsWith('weekly:')
-        ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
-        : t(`subscriptions.window.${window}`);
+    window.startsWith('weekly:')
+      ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
+      : t(`subscriptions.window.${window}`);
   // the one name of a subscription (`subscriptionNames`), the same functions while the locale stays
   const { missingText, titleById, title, recordTitle, detail, fullName } = useMemo(() => subscriptionNames(t), [t]);
   /** The status of a row in a word, with the code of a record that does not verify here ("not verifiable
-   *  (header_invalid)"); one without a code - the hub's verdict alone, the second agent program's own login - without
-   *  the bracket ("not verifiable"). */
+   *  (header_invalid)"). */
   const statusText = (row: SubscriptionRow): string =>
-    row.status === 'unverifiable' && row.code === null
-      ? t('subscriptions.row.unverifiable')
-      : t(`subscriptions.status.${row.status}`, { code: row.code ?? '' });
+    t(`subscriptions.status.${row.status}`, { code: row.code ?? '' });
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */

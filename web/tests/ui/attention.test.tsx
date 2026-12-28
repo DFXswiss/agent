@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TILE_FIELD, TILES } from '../../src/core/attention/tiles';
+import { shownTile, TILE_FIELD, TILES } from '../../src/core/attention/tiles';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
@@ -41,7 +41,8 @@ import { arrange } from '../../src/ui/screens/home/AttentionGroup';
 import { AttentionItem } from '../../src/ui/screens/home/AttentionItem';
 import { AttentionBadge } from '../../src/ui/screens/home/Badge';
 import { RETRY_MS } from '../../src/ui/screens/home/WaitingBadge';
-import { HomeScreen, HomeSituationScreen, REQUESTS_LIMIT, shownTile } from '../../src/ui/screens/home/HomeScreen';
+import { HomeElsewhereScreen } from '../../src/ui/screens/home/ElsewhereScreen';
+import { HomeScreen, HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
 import { nav } from '../../src/ui/screens/home/nav';
 import { OTHER_ORGS_MS } from '../../src/ui/screens/home/Overview';
 import { NotificationText } from '../../src/ui/screens/notifications/text';
@@ -51,13 +52,10 @@ import { Nav } from '../../src/ui/shell/Nav';
 import { type CredWorld, storedRecord } from '../core/credentials/world';
 import { idOf, T0 } from '../core/log/world';
 import { MODELS } from '../core/tasks/models-fixtures';
-import { Secret } from '../../src/core/crypto/secret';
 import {
   asked,
   assertListItems,
-  assertListPair,
   account as hubRow,
-  answer as hubAnswer,
   SUMMARY as HUB_SUMMARY,
   variant,
 } from '../core/subscriptions/answer';
@@ -141,6 +139,7 @@ function mount(t: TaskWorld, path = `/o/${t.org}/situation`) {
     [
       { path: '/o/:org', element: <HomeScreen /> },
       { path: '/o/:org/situation', element: <HomeSituationScreen /> },
+      { path: '/o/:org/situation/organizations', element: <HomeElsewhereScreen /> },
       { path: '*', element: <p data-testid="elsewhere">elsewhere</p> },
     ],
     { initialEntries: [path] },
@@ -392,7 +391,7 @@ describe('situation view', () => {
       'No question or approval waits.',
       'No task waits for a person.',
       'No pull request waits for the merge.',
-      'Nothing waits for a decision.',
+      'No task waits for a decision.',
       'Nothing is stuck.',
       'No result waits.',
       'No agent is running.',
@@ -531,7 +530,7 @@ describe('situation view', () => {
     expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
   });
 
-  it('puts a subscription that needs its owner first into "Needs a decision" and counts it in its tile', async () => {
+  it('counts a subscription that needs its owner in the tile "Needs a decision" and lists no other than tasks', async () => {
     const SUB = '0190f000-0000-7000-8000-0000000006a1';
     const at = '2026-11-21T00:00:00.000Z';
     const need = { cause: 'token_expired', blocker: 'human_check', since: at };
@@ -581,28 +580,23 @@ describe('situation view', () => {
         subscription_requests: count,
       }));
     };
-    // on purpose without `GET /v1/me/subscriptions/summary`: the fallback, the list follows the browser statuses (the
-    // hub's set `owner_requests` is the next test's)
-    // only the subscription asks: the list is not empty, the tile counts it (0 tasks of the summary + the hub's 1), the
-    // sum of the open tasks does not (it is no task)
+    // on purpose without `GET /v1/me/subscriptions/summary`: the way to the subscriptions stands without a number then
+    // only the subscription asks: the tile counts it (0 tasks of the summary + the hub's 1), the sum of the open tasks
+    // does not (it is no task), and the list, of tasks only, says that none waits
     const t = await world();
     t.client.on('GET /v1/me/subscriptions', () => listed(true));
     requests(t, 1);
     await serveRecord(t);
     const router = mount(t, `/o/${t.org}?show=decision`);
     const group = screen.getByTestId('attention.group.situation:decision');
-    const entry = await within(group).findByTestId('attention.subscription');
-    expect(entry).toHaveAttribute('data-key', SUB);
-    expect(entry).toHaveTextContent('Check needed – pass the check now');
-    expect(within(entry).getByTestId('subscriptions.need.action')).toHaveAttribute(
-      'href',
-      `/subscriptions/all?login=${SUB}`,
-    );
+    expect(await within(group).findByTestId('attention.empty')).toHaveTextContent('No task waits for a decision.');
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '1'));
-    expect(within(group).queryByTestId('attention.empty')).toBeNull();
-    // a new `subscription.attention` reloads the list at once - and with it the hub's count of the tile, so tile and
-    // list follow the same reads (owner rule 2026-12-10)
-    const lists = t.client.of('GET /v1/me/subscriptions').length;
+    const way = await screen.findByTestId('home.situation.subscriptions');
+    expect(way).toHaveAttribute('href', '/subscriptions/all');
+    expect(group).not.toContainElement(way);
+    // a new `subscription.attention` reads the hub's figures again at once - and with them the hub's count of the tile
+    // (owner rule 2026-12-10)
+    const figures = t.client.of(HUB_SUMMARY).length;
     const counts = t.client.of('GET /v1/me/attention/summary').length;
     act(() =>
       t.store.update('notifications', (notifications) => ({
@@ -617,29 +611,18 @@ describe('situation view', () => {
         },
       })),
     );
-    await waitFor(() => expect(t.client.of('GET /v1/me/subscriptions').length).toBeGreaterThan(lists));
+    await waitFor(() => expect(t.client.of(HUB_SUMMARY).length).toBeGreaterThan(figures));
     // (at most once a second: `refreshAcross` reads after its throttle)
     await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(counts), {
       timeout: 3000,
     });
-    // the list of another tile shows no subscription; the first tile shows it again
+    // another tile leads to no subscription
     fireEvent.click(count('working'));
     expect(router.state.location.search).toBe('?show=working');
-    expect(await screen.findByTestId('attention.empty')).toBeInTheDocument();
-    expect(screen.queryByTestId('attention.subscription')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull());
     fireEvent.click(tile());
-    expect(await screen.findByTestId('attention.subscription')).toBeInTheDocument();
-    // with a task as well: the subscription stands first
-    const both = await world((w) => ({ needs_decision: [item(w, 'q', { reason: 'credit_empty' })] }));
-    both.client.on('GET /v1/me/subscriptions', () => listed(true));
-    await serveRecord(both);
-    cleanupAll();
-    mount(both, `/o/${both.org}?show=decision`);
-    const second = screen.getByTestId('attention.group.situation:decision');
-    const lead = await within(second).findByTestId('attention.subscriptions');
-    const list = await within(second).findByTestId('attention.list');
-    expect(lead.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // a subscription that needs nothing asks nobody: the empty list says so
+    expect(await screen.findByTestId('home.situation.subscriptions')).toBeInTheDocument();
+    // a subscription that needs nothing asks nobody: no way leads there
     const none = await world();
     none.client.on('GET /v1/me/subscriptions', () => listed(false));
     requests(none, 0);
@@ -647,11 +630,11 @@ describe('situation view', () => {
     cleanupAll();
     mount(none, `/o/${none.org}?show=decision`);
     const third = screen.getByTestId('attention.group.situation:decision');
-    expect(await within(third).findByTestId('attention.empty')).toHaveTextContent('Nothing waits for a decision.');
+    expect(await within(third).findByTestId('attention.empty')).toHaveTextContent('No task waits for a decision.');
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '0'));
-    expect(within(third).queryByTestId('attention.subscription')).toBeNull();
+    expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
     // the tile shows the hub's number, also where it differs from the rows this browser opened (a record it cannot
-    // open, a token file it does not load): the database decides
+    // open): the database decides
     const differs = await world();
     differs.client.on('GET /v1/me/subscriptions', () => listed(false));
     requests(differs, 3);
@@ -661,104 +644,7 @@ describe('situation view', () => {
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '3'));
   });
 
-  it('lists in "Needs a decision" exactly the subscriptions the hub names in `owner_requests` of its summary', async () => {
-    const [NAMED, UNNAMED] = ['0190f000-0000-7000-8000-0000000006c1', '0190f000-0000-7000-8000-0000000006c2'];
-    const since = (hours: number) => new Date(T0 - hours * 3_600_000).toISOString();
-    /** Two records of the user whose needs name a blocker, none read yet, seen differently by the browser and by the
-     *  hub, as the hub can send them:
-     *  - `NAMED`, whose login ended (a need its device stored, blocker `manual`), is sealed for the epoch 2 of the `CK`,
-     *    which the hub holds but this browser has no key of yet (no wrap of it): the hub verifies it and names it
-     *    (`verdict.py` does not ask whether a client holds the key of the epoch, step 4; `owner_keys`), the browser
-     *    cannot open it (`epoch_stale` with its keys loaded), so its status is `unverifiable` and asks nobody.
-     *  - `UNNAMED` opens with a check needed (a need its device stored, blocker `human_check`), which the hub does not
-     *    name: the summary was read just before the device stored that need, the list just after - two reads of two
-     *    instants, each as the hub gives it (`need_of`: no stored need, no block and no unreadable reading is no need,
-     *    so `owner_keys` leaves the verified record out; a moment later `rows_for` lists the stored need).
-     *  `named`: false for an older hub whose summary has no `owner_requests`. */
-    const apart = async (named: boolean) => {
-      const w = await world();
-      const list = {
-        subscriptions: [NAMED, UNNAMED].map((id, index) => ({
-          id,
-          owner_id: 'x',
-          primary: false,
-          version: 1,
-          epoch: index === 0 ? 2 : 1,
-          created_at: since(48),
-          // `NAMED` changed last: the hub's order (`owner_records`, newest change first)
-          updated_at: since(48 + index),
-          reading: null,
-          need: { cause: 'token_expired', blocker: index === 0 ? 'manual' : 'human_check', since: since(index + 1) },
-        })),
-      };
-      w.client.on('GET /v1/me/subscriptions', () => list);
-      w.client.on('GET /v1/wraps', () => ({ wraps: [{ ...w.credWrap, created_at: since(48) }] }));
-      for (const [id, epoch] of [
-        [NAMED, { epoch: 2, key: Secret.random() }],
-        [UNNAMED, {}],
-      ] as const) {
-        const sealed = await storedRecord(
-          w as unknown as CredWorld,
-          'claude_subscription',
-          { kind: 'setup_token', email: null },
-          { id, ...epoch },
-        );
-        w.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
-      }
-      // the hub's rows: both own records, verified and not read, in its order; it names only `NAMED`; the section
-      // ("DFX Workspace", two counted, no headline) and the line of the preview as the hub gives them (`variant`)
-      const general = variant(T0, [hubRow(NAMED), hubRow(UNNAMED)]);
-      const found = named ? asked(T0, [NAMED], general) : hubAnswer(T0, general);
-      // two instants: `UNNAMED`'s need was stored between the summary's read and the list's
-      assertListPair(list, found, { instants: 2 });
-      // the summary answers once the test lets it (`release`), so the list is seen first without it
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
-      w.client.on(HUB_SUMMARY, async () => {
-        await gate;
-        return found;
-      });
-      // the tile: every hub that sends `subscription_requests` counts `NAMED` (a verified record whose need names a
-      // blocker, read at the same instant as the summary), also the older one whose summary names no keys
-      const across = w.client.routes.get('GET /v1/me/attention/summary')!;
-      w.client.on('GET /v1/me/attention/summary', async (body, target) => ({
-        ...((await across(body, target)) as object),
-        subscription_requests: 1,
-      }));
-      cleanupAll();
-      mount(w, `/o/${w.org}?show=decision`);
-      // before the summary: both records opened, the list follows the browser statuses (the fallback): only `UNNAMED`
-      // (the read of "Needs a decision"; the card "Model availability" reads the summary with its course as well)
-      await waitFor(() =>
-        expect(w.client.of(HUB_SUMMARY).filter((call) => !call.target.includes('step='))).toHaveLength(1),
-      );
-      await waitFor(() => expect(shown()).toEqual([UNNAMED]));
-      return { w, release };
-    };
-    const shown = () =>
-      within(screen.getByTestId('attention.subscriptions'))
-        .getAllByTestId('attention.subscription')
-        .map((node) => node.dataset.key);
-
-    // the hub names `NAMED`: it is listed although its status in the browser asks nobody, and `UNNAMED`, whose status
-    // asks, is left out - the list holds exactly the hub's keys, beside the tile's number of the hub
-    const hub = await apart(true);
-    hub.release();
-    await waitFor(() => expect(shown()).toEqual([NAMED]));
-    await waitFor(() => expect(screen.getByTestId('overview.count.decision')).toHaveAttribute('data-count', '1'));
-    expect(shown()).toEqual([NAMED]);
-
-    // the fallback, and only it: an older hub whose summary has no `owner_requests` keeps the rows whose browser
-    // status asks
-    const older = await apart(false);
-    older.release();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-    expect(shown()).toEqual([UNNAMED]);
-  });
-
-  it('shows at most three subscriptions above the tasks of "Needs a decision" and lists every task below them', async () => {
+  it('leads from "Needs a decision" to the subscriptions that need the user and lists its tasks only', async () => {
     const at = (day: number) => `2026-11-${String(day).padStart(2, '0')}T00:00:00.000Z`;
     const sub = (index: number) => `0190f000-0000-7000-8000-0000000006b${index}`;
     /** A world whose user has `subs` subscriptions that need a check, the first one waiting longest, and `tasks` tasks
@@ -807,43 +693,26 @@ describe('situation view', () => {
       cleanupAll();
       mount(w, `/o/${w.org}?show=decision`);
       const group = screen.getByTestId('attention.group.situation:decision');
-      await waitFor(() =>
-        expect(within(group).getAllByTestId('attention.subscription')).toHaveLength(Math.min(subs, REQUESTS_LIMIT)),
-      );
+      await screen.findByTestId('home.situation.subscriptions');
       if (tasks > 0) await within(group).findByTestId('attention.list');
       return { w, group };
     };
-    const shown = (group: HTMLElement) =>
-      within(group)
-        .getAllByTestId('attention.subscription')
-        .map((node) => node.dataset.key);
     const tile = () => screen.getByTestId('overview.count.decision');
-    expect(REQUESTS_LIMIT).toBe(3);
 
-    // five subscriptions and no task: the three that wait longest, and the way to all of them at their one place,
-    // with the hub's number; the list of tasks is not empty in words, and "Show all" of the tasks is not offered
-    const many = await scene(5, 0);
-    expect(shown(many.group)).toEqual([sub(0), sub(1), sub(2)]);
-    // the way to all of them stands once, in the intro of the sub-page above the list
+    // five subscriptions and no task: the one way to all of them at their one place, with the hub's number, above the
+    // list; the list holds tasks only and says that none waits
+    const none = await scene(5, 0);
     const all = screen.getByTestId('home.situation.subscriptions');
-    expect(within(many.group).queryByTestId('attention.subscriptions.all')).toBeNull();
+    expect(none.group).not.toContainElement(all);
     expect(all).toHaveTextContent(/^Show all 5 subscriptions that need you$/);
     expect(all).toHaveAttribute('href', '/subscriptions/all?waiting=1');
     expect(all).toHaveAttribute('data-total', '5');
-    expect(within(many.group).queryByTestId('attention.empty')).toBeNull();
+    expect(await within(none.group).findByTestId('attention.empty')).toHaveTextContent('No task waits for a decision.');
     // the tile keeps counting the tasks and the subscriptions
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '5'));
 
-    // nine tasks and three subscriptions: everything is shown in the list (twelve entries of the tile, nine tasks)
-    const nine = await scene(3, 9);
-    expect(shown(nine.group)).toEqual([sub(0), sub(1), sub(2)]);
-    expect(within(nine.group).queryByTestId('attention.subscriptions.all')).toBeNull();
-    expect(within(nine.group).getAllByTestId('attention.item')).toHaveLength(9);
-    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '12'));
-
-    // twelve tasks and three subscriptions: the sub-page lists every task below the subscriptions
+    // twelve tasks and three subscriptions: the sub-page lists every task
     const twelve = await scene(3, 12);
-    expect(within(twelve.group).getAllByTestId('attention.subscription')).toHaveLength(3);
     await waitFor(() => expect(within(twelve.group).getAllByTestId('attention.item')).toHaveLength(12));
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '15'));
   });
@@ -1053,9 +922,41 @@ describe('situation view', () => {
     fireEvent.click(count('stuck'));
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
     expect(within(opened('m')).getByTestId('attention.model')).toHaveAttribute('href', '/subscriptions/access');
+    expect(within(opened('m')).getByTestId('attention.model')).toHaveTextContent(/^Connect a subscription$/);
     fireEvent.click(within(opened(F)).getByTestId('attention.retry'));
     await waitFor(() => expect(within(entry(F)).getByTestId('attention.sent')).toBeInTheDocument());
     expect(await sent(t, F)).toEqual(['Build it']);
+  });
+
+  it.each([
+    ['auto', 'Connect a subscription'],
+    ['subscription', 'Connect a subscription'],
+    ['api_key', 'Connect an API key'],
+    ['platform', 'Choose another access'],
+  ])('names the access that continues the task, with the preference %s: %s', async (access, link) => {
+    const missing = { category: 'blocked', reason: 'model_access_missing', ref_id: null, ref_kind: null };
+    const pinned = (agent_program: string, provider_family: string, access_kind: string) => ({
+      combination: { agent_program, provider_family, access_kind, model_id: null },
+    });
+    const t = await world((w) => ({
+      'situation:stuck': [
+        item(w, 'own', missing),
+        item(w, 'other', missing, { owner_id: 'x' }),
+        item(w, 'first', missing, pinned('claude-code', 'claude', 'api_key')),
+        item(w, 'second', missing, pinned('codex-app-server', 'openai', 'api_key')),
+        item(w, 'login', missing, pinned('codex-app-server', 'openai', 'subscription')),
+      ],
+    }));
+    const settings = { model_access: access };
+    act(() => t.store.update('me', (me) => ({ ...me, profile: { ...me.profile, settings } })));
+    mount(t, `/o/${t.org}?show=stuck`);
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(5));
+    const named = (task: string) => within(opened(task)).getByTestId('attention.model').textContent;
+    // without a pin the owner's preference; somebody else's task says nothing of it, and a pin goes before it
+    expect(named('own')).toBe(link);
+    expect(named('other')).toBe('Connect a subscription');
+    for (const task of ['first', 'second']) expect(named(task)).toBe('Connect an API key');
+    expect(named('login')).toBe('Connect a subscription');
   });
 
   it('names a failed computer and offers nothing, also for a task with a chosen computer (KOR-58, E-78)', async () => {
@@ -1355,29 +1256,34 @@ describe('model quota (ADR-081)', () => {
 });
 
 describe('agent tree', () => {
-  it('loads the agents when opened: main agent, subagents indented below their parent, the rest counted', async () => {
+  it('loads the newest agents when opened, subagents indented below their parent, and links all of them', async () => {
     const t = await world((w) => ({
       working: [item(w, 'w', { category: 'working', reason: 'subagents', subagents_total: 150, subagents_active: 1 })],
     }));
-    const session = (id: string, parent: string | null, depth: number, state: string, minute: number) => ({
+    const session = (id: string, parent: string | null, path: string, state: string, minute: number) => ({
       session: sessionRow(t, {
         session_id: id,
         task_id: 'w',
         parent_session_id: parent,
-        depth,
+        depth: path === '' ? 0 : path.split('.').length,
+        agent_path: path === '' ? null : path,
         state,
         created_at: at(minute),
       }),
-      transitions: [],
+      usage: null,
+      children: 0,
     });
-    t.client.on('GET /v1/tasks/w', () => ({
-      task: taskRow(t, { task_id: 'w', main_session_id: 'm' }),
+    // the hub's list: newest first, the ten asked for with the number of all; one parent is not among them
+    t.client.on('GET /v1/tasks/w/sessions', () => ({
       sessions: [
-        session('m', null, 0, 'working', 0),
-        session('s1', 'm', 1, 'working', 1),
-        session('s2', 'm', 1, 'stopped', 2),
-        session('s11', 's1', 2, 'idle', 3),
+        session('s911', 's91', '9.1.1', 'idle', 4),
+        session('s11', 's1', '1.1', 'idle', 3),
+        session('s2', 'm', '2', 'stopped', 2),
+        session('s1', 'm', '1', 'working', 1),
+        session('m', null, '', 'working', 0),
       ],
+      next_before: 'c1',
+      total: 151,
     }));
     mount(t, `/o/${t.org}?show=working`);
     // the agent tree is part of the entry's detail
@@ -1387,14 +1293,21 @@ describe('agent tree', () => {
     expect(toggle).toHaveTextContent('Show agents');
     fireEvent.click(toggle);
     expect(screen.getByTestId('attention.tree')).toHaveTextContent('Loading the agents…');
-    await waitFor(() => expect(screen.getAllByTestId('attention.tree.node')).toHaveLength(4));
+    await waitFor(() => expect(screen.getAllByTestId('attention.tree.node')).toHaveLength(5));
     expect(screen.getAllByTestId('attention.tree.node').map((node) => [node.textContent, node.dataset.depth])).toEqual([
       ['Main agentRunning', '0'],
       ['Subagent 1Running', '1'],
       ['Subagent 1.1Waiting', '2'],
       ['Subagent 2Finished', '1'],
+      ['Subagent 9.1.1Waiting', '3'],
     ]);
-    expect(screen.getByTestId('attention.tree.more')).toHaveTextContent('147 more');
+    // ten are shown, so ten are read; the rest stands on the task's page
+    expect(t.client.of('GET /v1/tasks/w/sessions').map((call) => call.target)).toEqual([
+      '/v1/tasks/w/sessions?limit=10',
+    ]);
+    const all = screen.getByTestId('attention.tree.all.show-all');
+    expect(all).toHaveTextContent('Show all 151');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/w?tab=sessions`);
     fireEvent.click(toggle);
     expect(screen.queryByTestId('attention.tree')).toBeNull();
   });
@@ -1412,7 +1325,7 @@ describe('agent tree', () => {
         item(w, 'x', { category: 'done', reason: 'closed', since: today }),
       ],
     }));
-    t.client.on('GET /v1/tasks/d', () => ({ task: taskRow(t, { task_id: 'd', main_session_id: null }), sessions: [] }));
+    t.client.on('GET /v1/tasks/d/sessions', () => ({ sessions: [], next_before: null, total: 0 }));
     mount(t, `/o/${t.org}?show=done`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item.detail.toggle')).toHaveLength(2));
     for (const task of ['d', 'x']) opened(task);
@@ -1685,24 +1598,107 @@ describe('the one overview of all tasks', () => {
     expect(infoTexts('home.situation.info')).toEqual(['Failed – somebody has to give it a push']);
     // "Waiting for an answer" counts the other organization's two
     fireEvent.click(count('answer'));
-    // the other organizations are a detail of the summary (C6): behind a control that says how many they are
+    // the other organizations are a detail of the summary (C6): one link that says how many they are
     const others = screen.getByTestId('overview.elsewhere');
-    expect(others).toHaveAttribute('data-open', 'false');
-    expect(within(others).getByTestId('overview.elsewhere.toggle')).toHaveTextContent(/^In other organizations \(1\)$/);
+    expect(others).toHaveTextContent(/^In other organizations \(1\)$/);
+    expect(others).toHaveAttribute('href', `/o/${t.org}/situation/organizations?show=answer`);
     expect(screen.queryByTestId('overview.elsewhere.org')).toBeNull();
-    fireEvent.click(within(others).getByTestId('overview.elsewhere.toggle'));
-    expect(within(screen.getByTestId('overview.elsewhere.list')).getAllByTestId('overview.elsewhere.org')).toHaveLength(
-      1,
-    );
-    const elsewhere = screen.getByTestId('overview.elsewhere.org');
-    expect(elsewhere).toHaveAttribute('data-org', other);
-    expect(elsewhere).toHaveAttribute('href', `/o/${other}/situation?show=answer`);
-    expect(elsewhere).toHaveAttribute('data-count', '2');
-    expect(elsewhere).toHaveTextContent('2 in another organization: Organization');
     // the tile counts 2, the list below shows this organization's none: the split stands right at the list, after
     // what the situation means
     expect(infoTexts('home.situation.info')).toEqual(['A question or an approval of the agent']);
     expect(screen.getByTestId('home.situation.scope')).toHaveTextContent(/0 here, 2 in other organizations/);
+  });
+
+  it('leads to the page of all other organizations, by situation or by person', async () => {
+    const t = await world(() => ({}));
+    const others = Array.from({ length: 12 }, (_, index) => `0190f000-0000-7000-8000-0000000001${index + 10}`);
+    const summary = { ...SUMMARY, open_working: 3 };
+    let known = false;
+    t.client.on('GET /v1/me/attention/summary', () => {
+      if (!known) throw new HubError('unavailable', 503);
+      return { total: summary, orgs: [t.org, ...others].map((org_id) => ({ org_id, summary })) };
+    });
+    for (const org of others)
+      t.client.on(`GET /v1/scopes/${org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    // before the numbers are known the page never says that there is none
+    mount(t, `/o/${t.org}/situation/organizations?show=working`);
+    expect(await screen.findByTestId('home.elsewhere.empty')).toHaveTextContent(/^Loading/);
+    cleanupAll();
+    known = true;
+    const router = mount(t, `/o/${t.org}/situation?show=working`);
+    const all = await screen.findByTestId('overview.elsewhere', {}, { timeout: 4000 });
+    expect(all).toHaveTextContent(/^In other organizations \(12\)$/);
+    expect(all).toHaveAttribute('href', `/o/${t.org}/situation/organizations?show=working`);
+    fireEvent.click(all);
+    expect(await screen.findByTestId('home.elsewhere')).toHaveAttribute('data-calm-page', 'full-list');
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'working');
+    expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/situation?show=working`);
+    expect(screen.getAllByTestId('overview.elsewhere.org').map((node) => node.dataset.org)).toEqual(others);
+    expect(screen.getByTestId('home.elsewhere.count')).toHaveTextContent(/^12 entries$/);
+    // the open tasks of the view by person: its own numbers, its own rows and its own way back
+    await act(() => router.navigate(`/o/${t.org}/situation/organizations?by=person`));
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'open');
+    expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/people`);
+    // no other organization has a task of the situation
+    await act(() => router.navigate(`/o/${t.org}/situation/organizations?show=paused`));
+    expect(screen.getByTestId('home.elsewhere.empty')).toHaveTextContent('No other organization has such a task.');
+  });
+
+  /** Other organizations with their numbers, each without a readable name. */
+  async function elsewhereWorld(numbers: readonly { readonly open_person: number; readonly open_total: number }[]) {
+    const t = await world(() => ({}));
+    const orgs = numbers.map((of, index) => ({
+      org_id: `0190f000-0000-7000-8000-0000000002${index + 10}`,
+      summary: { ...SUMMARY, ...of },
+    }));
+    t.client.on('GET /v1/me/attention/summary', () => ({
+      total: { ...SUMMARY, open_person: 9, open_total: 99 },
+      orgs: [{ org_id: t.org, summary: SUMMARY }, ...orgs],
+    }));
+    for (const { org_id } of orgs)
+      t.client.on(`GET /v1/scopes/${org_id}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    return { t, ids: orgs.map(({ org_id }) => org_id) };
+  }
+  const listed = () =>
+    screen
+      .getAllByTestId('overview.elsewhere.org')
+      .map((node) => [node.dataset.org, node.dataset.count, node.getAttribute('href')]);
+
+  it('counts the tasks "With a person" elsewhere and leads to that situation, never to the view by person', async () => {
+    const { t, ids } = await elsewhereWorld([
+      { open_person: 3, open_total: 20 },
+      { open_person: 0, open_total: 30 },
+    ]);
+    mount(t, `/o/${t.org}/situation?show=person`);
+    const all = await screen.findByTestId('overview.elsewhere', {}, { timeout: 4000 });
+    expect(all).toHaveTextContent(/^In other organizations \(1\)$/);
+    fireEvent.click(all);
+    // the page behind it: the same situation, its own number, the way back to it
+    await waitFor(() => expect(listed()).toEqual([[ids[0], '3', `/o/${ids[0]}/situation?show=person`]]));
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'person');
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveTextContent('With a person');
+    expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/situation?show=person`);
+  });
+
+  it('counts every open task elsewhere for the view by person and leads to that view', async () => {
+    const { t, ids } = await elsewhereWorld([
+      { open_person: 3, open_total: 20 },
+      { open_person: 0, open_total: 30 },
+    ]);
+    mount(t, `/o/${t.org}/situation/organizations?by=person`);
+    await waitFor(() =>
+      expect(listed()).toEqual([
+        [ids[0], '20', `/o/${ids[0]}/people`],
+        [ids[1], '30', `/o/${ids[1]}/people`],
+      ]),
+    );
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'open');
+    expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/people`);
+    // the most tasks first, and no organization of a name nobody reads
+    fireEvent.change(screen.getByTestId('home.elsewhere.sort'), { target: { value: 'count' } });
+    expect(listed().map(([org]) => org)).toEqual([ids[1], ids[0]]);
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
+    await waitFor(() => expect(screen.queryAllByTestId('overview.elsewhere.org')).toHaveLength(0));
   });
 
   it('loads the counters again every half minute and after a reconnect', async () => {
@@ -2278,14 +2274,22 @@ const deployItem = (wg: string) => ({
   not_after: '2099-12-22T09:00:00.000Z',
 });
 
-describe('the open deploy requests at the head of "Needs a decision" (ADR-849 section 7)', () => {
-  it('lists them first and counts them as entries, so the list does not say nothing waits', async () => {
+describe('the open deploy requests beside "Needs a decision" (ADR-849 section 7)', () => {
+  it("leads to their page with the hub's number, and stands beside no other situation", async () => {
     const t = await world();
-    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({ items: [deployItem(t.wg)], next_before: null }));
+    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
+      items: [deployItem(t.wg)],
+      next_before: 'c1',
+      total: 12,
+    }));
     mount(t, `/o/${t.org}/situation?show=decision`);
-    const group = screen.getByTestId('attention.group.situation:decision');
-    const row = await within(group).findByTestId('home.situation.deploys.list.item');
-    expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', deployItem(t.wg).link);
-    await waitFor(() => expect(within(group).queryByTestId('attention.empty')).toBeNull());
+    const way = await screen.findByTestId('home.situation.deploys');
+    expect(way).toHaveTextContent(/^Production deploys waiting for your approval \(12\)$/);
+    expect(way).toHaveAttribute('href', `/o/${t.org}/deploys`);
+    // the page has one list, the tasks: no request is a row of it
+    expect(screen.getByTestId('attention.group.situation:decision')).not.toContainElement(way);
+    expect(screen.queryByTestId('home.deploys.open')).toBeNull();
+    fireEvent.click(count('answer'));
+    await waitFor(() => expect(screen.queryByTestId('home.situation.deploys')).toBeNull());
   });
 });

@@ -104,6 +104,8 @@
   "policy.no-tool": "No tool may use it.",
   "policy.personal": "A personal item serves only your own tasks, and only in workgroups of your private organization where only you write and no support person may write. The platform refuses other workgroups and checks this at every use.",
   "policy.wgs.label": "Workgroups",
+  "policy.sort.policy": "order of the policy",
+  "policy.sort.name": "alphabetical",
   "policy.no-wgs": "You have explicit access to no workgroup.",
   "policy.tasks.label": "Tasks",
   "policy.task-ids": "Task IDs, one per line",

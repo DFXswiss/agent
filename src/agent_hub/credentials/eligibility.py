@@ -22,7 +22,7 @@ The same set serves
 
 - `GET /v1/me/devices`: the devices a user may address with device requests, one row per device and org with the
   workgroups that make it eligible and its presence (for an active admin's subscription purpose with `org` the rows of
-  that organization are its key holders instead, `org_key_holders`, ADR-1892);
+  that organization are its key holders instead, `HOLDERS`, ADR-1892);
 - `GET/PUT /v1/device/credentials/{owner}/{kind}` and `GET/PUT /v1/device/github-identities/{id}`: the device must
   be eligible for the owner;
 - the `credentials` hints and notices after a change of the owner's credentials (`agent_hub.credentials.notices`).
@@ -58,12 +58,15 @@ _RULE = (
     " WHERE d.unassigned_seq IS NULL"
 )
 """The rule of the module docstring over a device assignment `d` and a user's workgroup access `a`."""
-_ELIGIBLE = (
+_OWN_WORKGROUPS = (
     "WITH u AS MATERIALIZED (SELECT a.wg_id, w.org_id FROM hub.wg_access a"
     " JOIN hub.wg w ON w.id = a.wg_id"
     " JOIN hub.org_member mu ON mu.org_id = w.org_id AND mu.principal_id = a.user_id AND mu.removed_seq IS NULL"
     " AND mu.consented"
-    " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND NOT a.inherited)"
+    " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND NOT a.inherited"
+)
+_ELIGIBLE = (
+    _OWN_WORKGROUPS + ")"
     " SELECT dv.id, dv.kind, u.org_id, d.wg_id, dv.enrolled_at FROM u"
     " JOIN hub.wg_device d ON d.wg_id = u.wg_id"
     " JOIN hub.org_member md ON md.org_id = u.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
@@ -138,16 +141,18 @@ def is_eligible(connection: Connection, device_id: UUID | str, user_id: UUID | s
     return connection.execute(query, {"user": user_id, "device": device_id}).fetchone() is not None
 
 
+_HOLDS = (
+    "EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'cred' AND k.scope_id = {org}"
+    " AND k.recipient_id = {device} AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e"
+    " WHERE e.scope = 'cred' AND e.scope_id = {org}))"
+)
 ORG_KEY_HOLDER = (
     " FROM hub.wg_device d"
     " JOIN hub.wg w ON w.id = d.wg_id"
     " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
     " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
     " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
-    " WHERE d.unassigned_seq IS NULL"
-    " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'cred' AND k.scope_id = w.org_id"
-    " AND k.recipient_id = d.device_id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e"
-    " WHERE e.scope = 'cred' AND e.scope_id = w.org_id))"
+    " WHERE d.unassigned_seq IS NULL AND " + _HOLDS.format(org="w.org_id", device="d.device_id")
 )
 """The rule of the devices that hold an organization's credential key now, over a device assignment `d` of a workgroup
 `w` (ADR-1892): an active device, member of the organization and assigned to one of its workgroups (the device
@@ -160,16 +165,32 @@ _ORG_OWNERS = (
     "SELECT DISTINCT w.org_id" + ORG_KEY_HOLDER + " AND d.device_id = %(device)s AND w.org_id = ANY(%(users)s::uuid[])"
 )
 """The organizations among some whose credential key the device holds (`ORG_KEY_HOLDER`, ADR-1892)."""
-_ORG_HOLDERS = "SELECT dv.id, dv.kind, w.org_id, d.wg_id, dv.enrolled_at" + ORG_KEY_HOLDER + " AND w.org_id = %(org)s"
-
-
-def org_key_holders(connection: Connection, org_id: UUID | str) -> list[EligibleDevice]:
-    """The devices that hold an organization's credential key now (`ORG_KEY_HOLDER`, ADR-1892), one item per device
-    with the organization's workgroups it is assigned to, in the order of `eligible_devices`: the devices of
-    `GET /v1/me/devices` for an active admin's login of the organization's subscription (`agent_hub.requests.routes`),
-    whatever the admin's own `CK` eligibility - no consent and no own workgroup access is needed (ADR-1892, the rule
-    `agent_hub.requests.store` admits such a request by)."""
-    return _grouped(connection.execute(_ORG_HOLDERS, {"org": org_id}))
+USER_WORKGROUPS = _OWN_WORKGROUPS + ")"
+"""The common table `u` (`wg_id`, `org_id`) of a statement over the devices a user may address: the workgroups that make
+a device eligible (`_ELIGIBLE`)."""
+USER_ORG_WORKGROUPS = _OWN_WORKGROUPS + " AND w.org_id = %(org)s)"
+"""`USER_WORKGROUPS` of one organization alone."""
+ORG_WORKGROUPS = "WITH u AS NOT MATERIALIZED (SELECT w.id AS wg_id, w.org_id FROM hub.wg w WHERE w.org_id = %(org)s)"
+"""`USER_WORKGROUPS` for the devices of an organization: all of its workgroups, read with the statistics of `hub.wg`
+(materialized, 20,000 of them were estimated a hundredfold)."""
+_ASSIGNED = (
+    ", g AS MATERIALIZED (SELECT DISTINCT d.device_id, u.org_id FROM u"
+    " JOIN hub.wg_device d ON d.wg_id = u.wg_id AND d.unassigned_seq IS NULL),"
+    " found AS (SELECT dv.id, dv.kind, md.org_id, dv.enrolled_at{more} FROM hub.org_member md"
+    " JOIN hub.device dv ON dv.id = md.principal_id AND dv.state = 'active'"
+    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
+    " WHERE md.removed_seq IS NULL AND (md.org_id, md.principal_id) IN (SELECT g.org_id, g.device_id FROM g)"
+)
+ASSIGNED = _ASSIGNED + ")"
+"""After `USER_WORKGROUPS`: the devices of `eligible_devices` as `found` (`id`, `kind`, `org_id`, `enrolled_at` and
+`more`, further columns of `dv`), one row per device and org without the workgroups. Each device is judged once, however
+many workgroups it is assigned to: with 300 devices in 500 workgroups 23 ms, where the rows of `_ELIGIBLE` took more
+than 100 ms (ADR-1191)."""
+HOLDERS = _ASSIGNED + " AND " + _HOLDS.format(org="%(org)s", device="dv.id") + ")"
+"""After `ORG_WORKGROUPS`: the devices that hold an organization's credential key now (`ORG_KEY_HOLDER`, ADR-1892) as
+`ASSIGNED` gives them: the devices of `GET /v1/me/devices` for an active admin's login of the organization's
+subscription (`agent_hub.requests.device_list`), whatever the admin's own `CK` eligibility - no consent and no own
+workgroup access is needed (ADR-1892, the rule `agent_hub.requests.store` admits such a request by)."""
 
 
 def eligible_users(connection: Connection, device_id: UUID | str) -> set[UUID]:

@@ -10,7 +10,8 @@ is shared with another device's process but the hub.
 
 `run_device(spec)` is the process's entry point. Like a runner daemon, every device follows its desired state
 (`run_placements`) with `Target` until the parent creates its stop file; the session's device also runs the one
-`test.run` through `TestRuns` and `Source` and writes its result to `spec["result"]` as soon as it has it. At the end
+`test.run` through `TestRuns` and `Source` and writes its result to `spec["result"]` as soon as it has it. With
+`spec["next_operation"]` it tries that run again as the operation pipeline would, and then runs a second one. At the end
 each device writes what it saw as JSON to `spec["out"]`.
 """
 
@@ -36,6 +37,7 @@ from agent_runner.contexts import offload
 from agent_runner.crypto.keys import ed25519_private, x25519_private
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.runplace import stream
 from agent_runner.runplace.source import Keys, Source
 from agent_runner.runplace.stream import channel_for
 from agent_runner.runplace.target import Target
@@ -118,7 +120,10 @@ async def _main(spec: dict[str, Any], home: Path) -> dict[str, Any]:
     (home / "tmp").mkdir(parents=True, exist_ok=True)
     machine.workspace = {name: bytes.fromhex(data) for name, data in spec.get("workspace", {}).items()}
     machine.executable = set(spec.get("executable", [])) or None
-    machine.scripts["pytest -q"] = (bytes.fromhex(spec["output"]), "exited", 0)
+    machine.scripts["pytest -q"] = (
+        bytes.fromhex(spec["output"]),
+        *(("running", None) if spec.get("never_ends") else ("exited", 0)),
+    )
     machine.free_mib = int(spec.get("free_mib", machine.free_mib))
     if spec["role"] == "source":
 
@@ -205,26 +210,49 @@ async def _source(  # noqa: PLR0917 - one device's parts
         kem=kem,
         signing=signing,
         log=machine.logs.append,
-        poll=0.05,
-        follow_poll=0.05,
+        poll=float(spec.get("poll", 0.05)),
+        follow_poll=float(spec.get("poll", 0.05)),
         queue_seconds=float(spec["queue_seconds"]),
     )
     local = dataclasses.replace(
         local_session(spec["session"], task_id=spec["task"]), org_id=spec["org"], wg_id=spec["wg"]
     )
     params = {"cpus": spec["cpus"], "kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"}
-    ctx = OperationContext(
-        context=None,
-        operation=cast(Any, SimpleNamespace(id=spec["operation"], actor_id=None)),
-        session=local,
-        params=params,
-        data={},
-        attempt=1,
-        env="env",
-    )
+
+    def ctx(operation: str, attempt: int = 1) -> OperationContext:
+        return OperationContext(
+            context=None,
+            operation=cast(Any, SimpleNamespace(id=operation, actor_id=None)),
+            session=local,
+            params=params,
+            data={},
+            attempt=attempt,
+            env="env",
+        )
+
     runs.placed = lambda _context: source
-    result = await asyncio.wait_for(runs.execute(ctx), 120)
-    return {"result": result}
+    first = ctx(spec["operation"])
+    if "next_operation" not in spec:
+        return {"result": await asyncio.wait_for(runs.execute(first), 120)}
+    found: dict[str, Any] = {"retried": []}
+    try:
+        found["result"] = await asyncio.wait_for(runs.execute(first), 120)
+    except OperationFailed as failed:
+        if not runs._goes_again(first, failed):
+            raise
+        found["retried"].append(failed.code)
+        await _switched_off(runs)  # the pipeline waits a minute, and by then the device knows
+        found["result"] = await asyncio.wait_for(runs.execute(ctx(spec["operation"], 2)), 120)
+    await _switched_off(runs)
+    found["next"] = await asyncio.wait_for(runs.execute(ctx(spec["next_operation"])), 120)
+    return found
+
+
+async def _switched_off(runs: Runs) -> None:
+    """The newest desired state of this device says that the hub places none of its runs."""
+    async with asyncio.timeout(30):
+        while runs.served is None or runs.served(None) is not False:
+            await asyncio.sleep(0.05)
 
 
 async def _target(  # noqa: PLR0917 - one device's parts
@@ -238,6 +266,8 @@ async def _target(  # noqa: PLR0917 - one device's parts
     machine: Machine,
     hub: HubClient,
 ) -> dict[str, Any]:
+    # a target whose attempt ends while it waits for the workspace notices it at the end of this wait
+    stream.PAIR_SECONDS = float(spec.get("pair_seconds", stream.PAIR_SECONDS))
     target = Target(
         device=spec["device"],
         runs=runs,
@@ -254,8 +284,13 @@ async def _target(  # noqa: PLR0917 - one device's parts
     stop = Path(spec["stop"])
     deadline = time.monotonic() + 150
     while not stop.exists() and time.monotonic() < deadline:
-        state = await hub.request("GET", "/v1/device/state")
-        target.follow(list(cast(Any, state).get("run_placements") or []))
+        state = cast(dict[str, Any], await hub.request("GET", "/v1/device/state"))
+        word = "run_placements" in state
+        runs.served = lambda _context, word=word: word  # as `agent_runner.runplace.reconcile.step`
+        if word:
+            target.follow(list(state["run_placements"] or []))
+        if machine.started:
+            stop.with_name("started").touch()
         await asyncio.sleep(0.05)
     for task in list(target.tasks.values()):
         if not task.done():

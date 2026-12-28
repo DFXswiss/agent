@@ -1,0 +1,172 @@
+"""The kept facts of a draft after its Ready (ADR-3487): a Ready changes the draft and nothing else, so the facts of the
+same head take the new value instead of a whole build.
+
+The Ready moves `hub.core_pull.changed_at` like every other change, and facts older than that time decide nothing
+(`hubfacts.fresh`). `hubfacts._carry` keeps them for the new time only when each of these holds; any doubt, a restart of
+the hub included, ends in the whole build as before:
+
+- **Nothing else was delivered**: the delivery of the Ready changed only the draft (`pulls.told.Told.readied`), the kept
+  facts knew the row's `changed_at` right before it, and the row still has the one right after it (`_SAME`). A check, a
+  review record, a push, a label or a text that came in between or since moved one of the two times, and so did a
+  GitHub review and, while the comments decide, an edited or deleted comment (`pulls.handoff.OUTDATED`).
+- **GitHub's own answer says the same**: the pull request is asked once more, which its merge state needs anyway - a
+  draft has none -, and everything it says beside the draft and the merge state is what the build of the draft read
+  (`digest`), so a change whose delivery is still on its way shows as well.
+- **The build of the draft is the one remembered** (`Drafted`): the same kept build, the same inputs of the hub's own
+  tables and switches and the same proven tip of the base, not older than `hubfacts.REBUILD_S`, without a failed read.
+- **No person holds the draft**, the head is no fork's and no release's (`carriable`): the facts of these depend on more
+  than the draft.
+- **The merge commit says the same**: GitHub may make another merge commit of the same head and base at the Ready; then
+  neither the old nor the new one may have a check or a workflow run of its own.
+
+The facts keep the time of their build (`built_at`): nothing but the pull request and its merge state was read again.
+A pull request that goes back to draft is always built: who holds it is another fact.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from collections import OrderedDict
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from psycopg.types.json import Jsonb
+
+from agent_hub.automerge.rules import draft_hold
+
+DRAFTED_MAX = 4096
+"""The most drafts remembered (`tests/platform/fixed_limits.json`), the least recently built dropped first."""
+Key = tuple[UUID, int]
+Times = tuple[datetime, datetime]
+"""The row's `changed_at` before and after the delivery of the Ready (`pulls.told.Told.readied`)."""
+_SAME = (
+    " f.repo_id = %(repo)s AND f.number = %(number)s AND p.state = 'open' AND NOT p.draft"
+    " AND p.changed_at = %(after)s AND f.source_read_at >= %(before)s AND f.head_sha = p.head_sha"
+    " AND f.base_ref = p.base AND f.failure IS NULL AND f.built_at = %(built)s AND f.built_at >= %(aged)s"
+    " AND f.facts -> 'draft' = 'true'::jsonb"
+)
+_KEPT = "SELECT f.facts FROM hub.core_pull_facts f JOIN hub.core_pull p USING (repo_id, number) WHERE" + _SAME
+_CARRY = (
+    "UPDATE hub.core_pull_facts f SET facts = %(facts)s, merge_sha = %(merge)s, source_read_at = %(after)s"
+    " FROM hub.core_pull p WHERE p.repo_id = f.repo_id AND p.number = f.number AND" + _SAME
+)
+"""Both by the keys of the two rows; the second asks everything of the first again, right at the write."""
+
+
+@dataclass(frozen=True)
+class Drafted:
+    """What the kept build of a draft was built from, as far as a Ready does not change it."""
+
+    inputs: str
+    """What the build took from the hub's own tables and switches (`hubfacts._inputs`)."""
+    pull: str
+    """GitHub's answer of the pull request (`digest`)."""
+    base: str
+    tip: str
+    """The proven tip of `base` (`standing.tips`)."""
+    merge: str | None
+    """GitHub's merge commit, None when it named none."""
+    built_at: datetime
+
+
+class Drafts:
+    """The remembered drafts of the process. Every method takes one lock and is called on any thread."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._kept: OrderedDict[Key, Drafted] = OrderedDict()
+
+    def of(self, key: Key) -> Drafted | None:
+        with self._lock:
+            return self._kept.get(key)
+
+    def keep(self, key: Key, drafted: Drafted | None) -> None:
+        """Remember the newest build of `key`, or with None that it is no draft a Ready may carry."""
+        with self._lock:
+            self._kept.pop(key, None)
+            if drafted is not None:
+                self._kept[key] = drafted
+                if len(self._kept) > DRAFTED_MAX:
+                    self._kept.popitem(last=False)
+
+    def renewed(self, key: Key, built: datetime, proven: datetime) -> None:
+        """The kept facts built at `built` got the time `proven` without a build (`unchanged.renew`): what they were
+        built from is still the same. A draft of another build stays as it is."""
+        with self._lock:
+            found = self._kept.get(key)
+            if found is not None and found.built_at == built:
+                self._kept[key] = replace(found, built_at=proven)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._kept.clear()
+
+
+DRAFTS = Drafts()
+"""The memory of the hub process, which the pull reader and the job `pulls.ready` share."""
+
+
+def _of(value: object, *names: str) -> list[Any]:
+    found = value if isinstance(value, Mapping) else {}
+    return [found.get(name) for name in names]
+
+
+def digest(pull: Mapping[str, Any]) -> str:
+    """GitHub's answer of a pull request beside its draft, its merge state and its times, hashed: what a rule reads of
+    it, and the counts that show a comment whose delivery has not arrived yet."""
+    labels = pull.get("labels")
+    said = [
+        _of(pull, "state", "merged", "title", "body", "comments", "review_comments"),
+        _of(pull, "commits", "changed_files", "additions", "deletions"),
+        sorted(str(_of(label, "name")[0]) for label in labels) if isinstance(labels, list) else None,
+        *(_of(pull.get(side), "ref", "sha") for side in ("head", "base")),
+    ]
+    return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()
+
+
+def _params(key: Key, times: Times, drafted: Drafted, aged: datetime) -> dict[str, Any]:
+    names = {"repo": key[0], "number": key[1], "built": drafted.built_at, "aged": aged}
+    return {**names, "before": times[0], "after": times[1]}
+
+
+def kept(connection: Any, key: Key, times: Times, drafted: Drafted, aged: datetime) -> dict[str, Any] | None:
+    """The kept facts of the draft when nothing but its Ready was delivered since they knew the pull request (module
+    docstring) and they were built since `aged`, else None."""
+    row = connection.execute(_KEPT, _params(key, times, drafted, aged)).fetchone()
+    return None if row is None else dict(row[0])
+
+
+def carriable(facts: Mapping[str, Any], unread: tuple[str, ...], apart: tuple[str, ...]) -> bool:
+    """Whether the draft alone changes these facts at a Ready: nobody holds it, every fact was read (`unread`: the facts
+    that name one that was not) and it is neither a fork's nor a release's (`apart`: the facts only these have)."""
+    hold = facts.get("ready_hold")
+    if facts.get("draft_hold") != "none" or not isinstance(hold, Mapping) or draft_hold.hold_for(hold) != "none":
+        return False
+    return facts.get("fork") is False and not any(name in facts for name in (*unread, *apart))
+
+
+def readied(facts: Mapping[str, Any], *, mergeable: bool) -> dict[str, Any]:
+    """`facts` out of draft. Who made it ready was not read, so the fact names nobody and no newest event: the
+    compensation of an unclear Ready (`prflow.ready`) waits for a build that names it, never for an older Ready."""
+    hold = {name: value for name, value in dict(facts["ready_hold"]).items() if name != "ready"}
+    return {**facts, "draft": False, "mergeable": mergeable, "ready_hold": {**hold, "newest": None}}
+
+
+def carry(
+    connection: Any,
+    key: Key,
+    times: Times,
+    drafted: Drafted,
+    *,
+    aged: datetime,
+    facts: Mapping[str, Any],
+    merge: str | None,
+) -> bool:
+    """Keep `facts` for the state right after the Ready; False when anything changed since `kept`."""
+    values = {**_params(key, times, drafted, aged), "facts": Jsonb(dict(facts)), "merge": merge}
+    return bool(connection.execute(_CARRY, values).rowcount)

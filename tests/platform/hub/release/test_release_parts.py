@@ -96,12 +96,13 @@ def test_the_lists_in_short_name_their_totals(checkpoints: Checkpoints) -> None:
         {"series": "hub", "names": HUB[:10], "total": 12},
         {"series": "runner", "names": [], "total": 2},
     ]
+    assert body["migrations_total"] == 14
     assert (body["switches"], body["switches_total"]) == (SWITCHES[:10], 11)
     assert body["checks"] == whole["checks"][:10]
     assert [body[name] for name in COUNTS] == [15, 0, 0]
     same = ("pull", "head", "base", "read_at", *CONFIRMED)
     assert {name: body[name] for name in same} == {name: whole[name] for name in same}
-    assert set(body) - set(whole) == {"switches_total", *COUNTS}
+    assert set(body) - set(whole) == {"migrations_total", "switches_total", *COUNTS}
 
 
 def test_without_a_parameter_the_answer_stays_whole(checkpoints: Checkpoints) -> None:
@@ -227,8 +228,8 @@ def test_a_pair_the_hub_has_not_read_names_no_total(checkpoints: Checkpoints) ->
     filled(checkpoints)
     release_pull(checkpoints, head=OTHER)
     short = read(checkpoints, limit="10")
-    names = ("read_at", "pulls", "pulls_total", "migrations", "switches", "switches_total")
-    assert [short[name] for name in names] == [None] * 6
+    names = ("read_at", "pulls", "pulls_total", "migrations", "migrations_total", "switches", "switches_total")
+    assert [short[name] for name in names] == [None] * 7
     assert (short["checks"], short["checks_total"]) == ([], 0)
     for part in ("pulls", "migrations", "switches"):
         body = read(checkpoints, part=part)
@@ -237,12 +238,47 @@ def test_a_pair_the_hub_has_not_read_names_no_total(checkpoints: Checkpoints) ->
     assert (body["checks"], body["total"], body["next_before"]) == ([], 0, None)
 
 
+def test_a_closed_release_names_no_check_and_still_what_it_brought(checkpoints: Checkpoints) -> None:
+    filled(checkpoints)
+    release_pull(checkpoints, state="closed")
+    confirmed: dict[str, Any] = {"checks_state": "unread", "open": [], "exception": None, "lock": "not_open"}
+    short = read(checkpoints, limit="10")
+    assert {name: short[name] for name in CONFIRMED} == confirmed
+    assert [short["checks"], *(short[name] for name in COUNTS)] == [[], 0, 0, 0]
+    assert (len(short["pulls"]), short["pulls_total"], short["migrations_total"]) == (10, 1200, 14)
+    page = read(checkpoints, part="checks", limit="10")
+    assert {name: page[name] for name in CONFIRMED} == confirmed
+    assert (page["head"], page["checks"], page["total"], page["next_before"]) == (HEAD, [], 0, None)
+
+
+@pytest.mark.parametrize("params", [{}, {"limit": "10"}, {"part": "checks"}], ids=str)
+def test_the_checks_are_those_of_the_head_the_answer_names(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, params: dict[str, str]
+) -> None:
+    """The head moves between the answer's statements. Red without the snapshot: the old head with the new one's
+    checks and lock."""
+    filled(checkpoints)
+    original = exception.read
+
+    def late(*args: Any, **options: Any) -> Found | None:
+        monkeypatch.setattr(exception, "read", original)
+        release_pull(checkpoints, head=OTHER)
+        return original(*args, **options)
+
+    monkeypatch.setattr(exception, "read", late)
+    old, new = read(checkpoints, **params), read(checkpoints, **params)
+    shown = int(params.get("limit", 15))  # a list with a limit is cut to it
+    assert (old["head"], len(old["checks"]), old["checks_state"]) == (HEAD, shown, exception.GREEN)
+    assert (new["head"], new["checks"]) == (OTHER, [])
+
+
 @pytest.mark.parametrize(
     ("params", "pointers"),
     [
         ({"part": "files"}, ["/part"]),
         ({"before": "AAAA"}, ["/part"]),
         ({"part": "checks", "before": "*"}, ["/before"]),
+        ({"part": "checks", "before": "AAAA"}, ["/before"]),  # names no entry
         ({"part": "checks", "before": "A" * (parts.CURSOR_MAX + 4)}, ["/before"]),  # well formed but too long
         ({"part": ""}, ["/part"]),
         ({"part": "checks", "before": ""}, ["/before"]),
@@ -274,20 +310,43 @@ def test_a_page_asks_for_the_right_to_read_and_for_the_release(checkpoints: Chec
     assert checkpoints.scene.writer.browser.get(path, params={**asked, "number": 1829}).status_code == 404
 
 
-def test_a_cursor_fits_the_contract_and_tells_long_names_apart() -> None:
-    long = "ü" * 2100
-    one, two = parts.key(4, long + "a"), parts.key(4, long + "b")
-    assert one != two
-    found, following = parts.page([(one, "a"), (two, "b")], parts.Asked(1))
-    assert following is not None
-    assert len(following) <= 256
-    asked = parts.asked("checks", following, "1")
+def walked(items: list[tuple[bytes, str]], limit: int) -> list[list[str]]:
+    """The names of every page, each cursor read as the hub reads it."""
+    found, asked = [], parts.Asked(limit)
+    while True:
+        names, following = parts.page(items, asked)
+        found.append(names)
+        if following is None:
+            return found
+        assert len(following) <= parts.CURSOR_MAX
+        following_page = parts.asked("checks", following, str(limit))
+        assert following_page is not None
+        asked = following_page
+
+
+@pytest.mark.parametrize("limit", [1, 2, 5])
+def test_long_names_alike_at_the_start_come_in_the_order_of_the_whole_names(limit: int) -> None:
+    """Red with the hash in the key: names alike in their first 150 bytes were ordered by it."""
+    start = "ü" * 75
+    names = [start, *(f"{start}{'x' * 1900}{n:02d}" for n in range(8)), start + "y", "ü" * 76]
+    items = [(parts.key(4, name), name) for name in reversed(names)]
+    found = walked(items, limit)
+    assert [name for page in found for name in page] == sorted(names)
+    assert {len(page) for page in found[:-1]} <= {limit}
+
+
+def test_a_long_name_that_is_gone_leaves_no_other_out() -> None:
+    names = [f"{'a' * 150}{n}" for n in range(4)]
+    items = [(parts.key(4, name), name) for name in names]
+    _first, following = parts.page(items, parts.Asked(2))
+    asked = parts.asked("checks", following, "50")
     assert asked is not None
-    rest, end = parts.page([(one, "a"), (two, "b")], asked)
-    assert (sorted(found + rest), end) == (["a", "b"], None)
+    assert parts.page(items, asked) == (names[2:], None)
+    # the entry of the cursor went: the names it cannot be told from come once more
+    assert parts.page([items[0], *items[2:]], asked) == ([names[0], *names[2:]], None)
 
 
 def test_the_order_of_the_keys_is_that_of_the_names() -> None:
-    names = ["a", "ab", "a b", "b", "ä", "Z", "a" * 149, "a" * 150]
+    names = ["a", "ab", "a b", "b", "ä", "Z", "a" * 149, "a" * 150, "a" * 151]
     assert sorted(names) == sorted(names, key=lambda name: parts.key(0, name))
     assert parts.key(0, "z") < parts.key(1, "a")

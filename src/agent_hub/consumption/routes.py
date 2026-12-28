@@ -2,7 +2,10 @@
 
 - `GET /v1/tasks/{task}/consumption` (`task:read`): what the task has consumed (`agent_hub.consumption.read`).
   Whoever reads the task reads its consumption, in no other organization; an unknown, malformed or foreign task
-  answers `404 not_found` alike. Read-logged by the pipeline (`read.task.consumption`).
+  answers `404 not_found` alike. Read-logged by the pipeline (`read.task.consumption`). With `limit` at most that many
+  sessions and work VMs beside the number of each; `GET /v1/tasks/{task}/consumption/sessions` and `.../workvms` answer
+  the two lists page by page with their total (contracts/changes/LISTS-HUB-PARTS.md; `read.task.consumption.sessions`,
+  `read.task.consumption.workvms`).
 - `GET /v1/orgs/{org}/market-prices` (`org:admin`): the market price list of the USD equivalent
   (`agent_hub.consumption.prices`): every entry with its source, newest valid-from first, and per resource the entry
   in force now; with `before` or `limit` one page of the entries and their total. The list is the platform's, the same
@@ -13,11 +16,14 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from collections.abc import Callable
 from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.consumption import prices
-from agent_hub.consumption.read import task_consumption
+from agent_hub.consumption.read import session_page, task_consumption, workvm_page
+from agent_hub.db import snapshot
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.events.routes import parse_count
@@ -31,17 +37,30 @@ CURSOR_MAX = 256
 """The most characters of a cursor (`q_before` of contracts/common.json)."""
 
 
-def _read(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
-    """The consumption of the task from one snapshot: its statements (the sessions' counters, the split per model, the
-    measurements, the reservations) see the same commits, so a `usage` item committed meanwhile is in all or none of
-    them and the split per model always adds up to the total."""
-    with context.pool.connection() as connection, connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+def _read(context: HubContext, user: UUID, task: UUID, read: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
+    """`read(connection)` of a task the user reads: the consumption of the task from one snapshot.
+
+    Its statements (the sessions' counters, the split per model, the measurements, the reservations) see the same
+    commits, so a `usage` item committed meanwhile is in all or none of them and the split per model always adds up to
+    the total."""
+
+    def work(connection: Any) -> dict[str, Any]:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
-        return task_consumption(connection, task, context.clock())
+        return read(connection)
+
+    return snapshot.read(context.pool, work)
+
+
+_WORKVM = re.compile(r"wvm-[0-9a-f]{8}")
+
+
+def _workvm_key(text: str) -> str:
+    if _WORKVM.fullmatch(text) is None:
+        raise ValueError("not a work VM")
+    return text
 
 
 def market_prices(connection: Any, now: Any) -> dict[str, Any]:
@@ -74,9 +93,46 @@ def _prices(context: HubContext, user: UUID, org: UUID, window: paging.Window | 
 
 
 @router.get("/v1/tasks/{task}/consumption", auth="browser", right="task:read", read_resource="task.consumption")
-async def get_task_consumption(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
-    user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_read, context, user, path_id(task))
+async def get_task_consumption(
+    context: Context, principal: CurrentPrincipal, task: str, *, limit: str | None = None
+) -> dict[str, Any]:
+    user, task_id = cast(UUID, principal.principal_id), path_id(task)
+    rows = None if limit is None else paging.page(None, limit).limit
+    return await asyncio.to_thread(
+        _read, context, user, task_id, lambda connection: task_consumption(connection, task_id, context.clock(), rows)
+    )
+
+
+@router.get(
+    "/v1/tasks/{task}/consumption/sessions",
+    auth="browser",
+    right="task:read",
+    read_resource="task.consumption.sessions",
+)
+async def get_task_consumption_sessions(
+    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    user, task_id = cast(UUID, principal.principal_id), path_id(task)
+    window = paging.page(before, limit, UUID)
+    return await asyncio.to_thread(
+        _read, context, user, task_id, lambda connection: session_page(connection, task_id, context.clock(), window)
+    )
+
+
+@router.get(
+    "/v1/tasks/{task}/consumption/workvms",
+    auth="browser",
+    right="task:read",
+    read_resource="task.consumption.workvms",
+)
+async def get_task_consumption_workvms(
+    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    user, task_id = cast(UUID, principal.principal_id), path_id(task)
+    window = paging.page(before, limit, _workvm_key)
+    return await asyncio.to_thread(
+        _read, context, user, task_id, lambda connection: workvm_page(connection, task_id, window)
+    )
 
 
 @router.get("/v1/orgs/{org}/market-prices", auth="browser", right="org:admin", read_resource="org.market_prices")

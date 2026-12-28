@@ -206,13 +206,23 @@ def lines(form: Form, files: Mapping[str, str]) -> dict[str, list[tuple[str, Val
 
 def reason_of(form: Form, named: Iterable[tuple[str, Values, str]], values: Values) -> str:
     """Why the row `values` is ignored until its time, by the lines `named` of its name (`lines`); empty when none says
-    it. Of several the latest one decides (`later`). An overrun counts for the run it was given for alone, so one of
-    another run hides no reason of this one."""
-    found = ""
+    it. Of several of its own run the latest one decides (`later`), whatever a line of another run says. Where none of
+    its own run names a reason, the latest task of another one does; an overrun counts for its own run alone."""
+    own = other = ""
     for file, line, why in named:
-        if line[-1] == values[-1] and (line[form.time] == values[form.time] or not overrun(why)):
-            found = later(file, values[-1], found, why)
-    return found
+        if line[-1] != values[-1]:
+            continue
+        if line[form.time] == values[form.time]:
+            own = later(file, values[-1], own, why)
+        elif not overrun(why):
+            other = later(file, values[-1], other, why)
+    return own or other
+
+
+def reasons(form: Form, files: Mapping[str, str], rows: Mapping[str, Values]) -> dict[str, str]:
+    """Why the entries `files` ignore each of `rows` until its time (`reason_of`), empty where none says it."""
+    named = lines(form, files)
+    return {name: reason_of(form, named.get(name, ()), values) for name, values in rows.items()}
 
 
 def _entered(file: str) -> datetime:
@@ -392,7 +402,10 @@ def write(
         return
     known = repairs(form, files)
     ahead = {name: values[-1] for name, values in lines.items() if (moment(values[-1]) or FIRST) > now}
-    named = {name: known.get((name, until), "") for name, until in ahead.items()} | dict(tasks or {})
+    # a line that keeps the time of its row keeps the reason of the run that counts, whatever another run names
+    same = {name: rows[name] for name, until in ahead.items() if name in rows and rows[name][-1] == until}
+    named = {name: known.get((name, until), "") for name, until in ahead.items()}
+    named |= reasons(form, files, same) | dict(tasks or {})
     lines |= {name: _gone(form, base.get(name)) for name, values in lines.items() if values[-1] == GONE}
     went = {name for one, text in files.items() for name, values in read(form, one, text).items() if values[-1] == GONE}
     back = _anew(form, lines, went - rows.keys())

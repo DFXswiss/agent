@@ -1,7 +1,7 @@
 """U-HUB-subscriptions (summary, SUB-SUMMARY, ADR-091 sections 3b-3d): `GET /v1/me/subscriptions/summary` through the
 running hub with a real PostgreSQL against fixed readings - the own records with their readings and mirrored uses, the
-client's verdicts and name keys, the token files of a granted organization for the holder of the platform role
-`operator`, the course from the stored samples, the rights and the read log.
+hub's verdicts, the course from the stored samples, the rights and the read log. A token file is no subscription: what
+is left of one in the tables shows nowhere.
 
 The answer of the fixed scene is the shared fixture
 `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`, and what the page and the agent tool
@@ -26,19 +26,21 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto import credential as credential_format
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
-from agent_hub.subscriptions.summary import name_key
 from agent_runner.sync.http import MAX_RESPONSE_BYTES
 from tests.platform.hub import statement_budget
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.leftover import write_leftovers
 from tests.platform.hub.models.steps_support import filled
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_quotas import _subscription
-from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.outbox.support import item
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.walking import refused, walk
 
 FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 SHOWN = Path(__file__).with_name("subscriptions-summary.shown.json")
@@ -50,6 +52,8 @@ FORGED = "0193002d-0000-7000-8000-0000000000a5"
 """A record whose stored signature does not verify: the hub's verdict `unverifiable`."""
 UNOPENED = "0193002d-0000-7000-8000-0000000000a6"
 """A record that verifies at the hub, whatever a client could open of it (it once came as `unloaded`)."""
+SPENT = "0193002d-0000-7000-8000-0000000000a7"
+"""A record whose week is used up."""
 
 
 def _epoch(meter: Meter, owner: Actor) -> None:
@@ -107,23 +111,16 @@ def _reading(meter: Meter, owner: Actor, record: str, fetched: str, *windows: Js
     assert meter.status("quota", body, meter.low) == ("ok", None)
 
 
-def _operator(keys: Keys, user: str) -> None:
-    """The platform log grants the organization the operator's subscriptions and `user` the role `operator`."""
-    log = PlatformLog()
-    log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
-    log.add("org_operator_subscriptions", org=keys.org, granted=True)
-    log.add("role_grant", subject=user, role="operator")
-    insert_platform_entries(keys.hub.pool, log.entries, keys.hub.clock())
-
-
 def _scene(keys: Keys) -> dict[str, str]:
-    """The fixed readings (module docstring); the query of the page for them."""
+    """The fixed readings (module docstring); the query of the page for them. The answer names the hub's time, which
+    every push moves on, so the two readings of one push are part of the fixture."""
     meter = keys.bill.meter
     writer = meter.scene.writer
-    for record in (PRIMARY, POOL, NAMED, VIEW, FORGED, UNOPENED):
+    for record in (PRIMARY, POOL, NAMED, VIEW, FORGED, UNOPENED, SPENT):
         _record(meter, writer, record, primary=record == PRIMARY, forged=record == FORGED)
     _use(meter, writer, POOL, pool=True, orgs=[])
-    _use(meter, writer, NAMED, pool=False, orgs=[keys.org])
+    for record in (NAMED, SPENT):
+        _use(meter, writer, record, pool=False, orgs=[keys.org])
     clock = meter.hub.clock()
     soon, later, week = (format_time(clock + timedelta(hours=hours)) for hours in (1, 2, 72))
     earlier = format_time(bucket_start(clock) - timedelta(minutes=40))
@@ -143,17 +140,14 @@ def _scene(keys: Keys) -> dict[str, str]:
     _reading(meter, writer, VIEW, fetched, window("five_hour", 33, later), window("seven_day", 50, week))
     _reading(meter, writer, FORGED, fetched, window("seven_day", 10, week))
     _reading(meter, writer, UNOPENED, fetched, window("seven_day", 30, week))
-    keys.bill.platform(keys.issuer)
-    snapshot = [
-        _subscription("Seat-A", "usable", fetched_at=fetched, windows=[window("five_hour", 60, later)]),
-        _subscription(
-            "seat-b", "exhausted", fetched_at=fetched, until=later, windows=[window("seven_day", 100, later)]
-        ),
+    both = ((NAMED, window("five_hour", 60, later)), (SPENT, window("seven_day", 100, later)))
+    bodies = [
+        {**meter.quota_body(writer.id, used, fetched=fetched), "subscription_id": record} for record, used in both
     ]
-    assert keys.status("operator_quota", {"at": fetched, "subscriptions": snapshot}) == ("ok", None)
+    pushed = meter.outbox.push(*(item(meter.next_seq(meter.low), "quota", body) for body in bodies), device=meter.low)
+    assert [result["status"] for result in pushed.json()["results"]] == ["ok", "ok"], pushed.text
     since = bucket_start(clock) - timedelta(hours=1)
     return {
-        "names": f"{NAMED}:{name_key('seat-a')},{VIEW}:{name_key('View')}",
         "since": format_time(since),
         "until": format_time(since + timedelta(hours=1, minutes=30)),
         "step": "1800",
@@ -217,15 +211,14 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     start = keys.hub.clock()
     query = _scene(keys)
     filled(keys.hub)  # the course is complete (`history_page.prepared`)
-    _operator(keys, writer.id)
     response = _summary(writer, **query)
     assert response.status_code == 200, response.text
     answer = response.json()
     assert answer["at"] == format_time(keys.hub.clock())
     general = answer["general"]
     by_key = {item["key"]: item for item in general["subscriptions"]}
-    # the records in the hub's order, then the token file that is no record (Seat-A is the record named seat-a)
-    assert set(by_key) == {PRIMARY, POOL, NAMED, VIEW, FORGED, UNOPENED, "operator:seat-b"}
+    # the records in the hub's order, the newest first
+    assert list(by_key) == [SPENT, UNOPENED, FORGED, VIEW, NAMED, POOL, PRIMARY]
     assert by_key[PRIMARY]["figure"] == {
         "free_percent": 60 * 70 / 100,
         "usable": True,
@@ -237,15 +230,12 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     assert by_key[PRIMARY]["uncounted"] == []
     assert by_key[POOL]["figure"]["usable"] is False
     assert by_key[POOL]["state"] == "exhausted"
-    # the record named like the token file has the file's reading
+    assert (by_key[SPENT]["figure"]["free_percent"], by_key[SPENT]["state"]) == (0.0, "exhausted")
     assert by_key[NAMED]["figure"]["free_percent"] == 40.0
-    assert [factor["window"] for factor in by_key[NAMED]["factors"]] == ["fullest"]
-    # its reading is the file's, as that of a token file; a record's own is not
-    assert (by_key[NAMED]["by_file"], by_key["operator:seat-b"]["by_file"], by_key[PRIMARY]["by_file"]) == (
-        True,
-        True,
-        False,
-    )
+    assert [factor["window"] for factor in by_key[NAMED]["factors"]] == ["five_hour"]
+    # every reading is the record's own, none a token file's
+    assert {item["by_file"] for item in general["subscriptions"]} == {False}
+    assert all("entry" not in item for item in general["subscriptions"])
     # the hub's own verdicts from the stored records (owner rule 2026-12-10), never the client's
     assert (by_key[VIEW]["category"], by_key[FORGED]["verdict"], by_key[UNOPENED]["verdict"]) == (
         "view",
@@ -254,7 +244,6 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     )
     assert by_key[FORGED]["figure"] is None
     assert by_key[UNOPENED]["figure"]["free_percent"] == 70.0
-    assert by_key["operator:seat-b"]["entry"]["label"] == "seat-b"
     workspace, view = general["sections"]
     assert (workspace["category"], workspace["counted"], workspace["usable"], workspace["unverifiable"]) == (
         "workspace",
@@ -266,7 +255,7 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     assert view["headline"]["free_percent"] == (67 * 50 / 100 + 70) / 2
     assert view["view_only"] == 2
     # both used up (0 %): one rank, first
-    assert {item["key"] for item in general["orders"]["least_free"] if item["rank"] == 0} == {POOL, "operator:seat-b"}
+    assert {item["key"] for item in general["orders"]["least_free"] if item["rank"] == 0} == {POOL, SPENT}
     assert general["history"]["step"] == 1800
     assert len(general["history"]["x"]) == 3
     # with Fable the week of Fable binds the primary record
@@ -294,7 +283,6 @@ def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys:
     meter = keys.bill.meter
     writer = meter.scene.writer
     query = _scene(keys)
-    _operator(keys, writer.id)
 
     def preview() -> Json:
         response = _summary(writer, **query)
@@ -321,6 +309,9 @@ def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys:
     limit(f"own:{writer.id}", "blocked", None)
     found = preview()
     assert found["held"] == [{"reason": "blocked", "count": 2, "subscriptions": [POOL, PRIMARY]}]
+    # a page names the first `limit` of them, with the number of all
+    page = _summary(writer, **query, limit="1").json()["general"]["preview"]["lines"][0]
+    assert page["held"] == [{"reason": "blocked", "count": 2, "subscriptions": [POOL]}]
     # the others recover to 100 % within the week
     assert found["values"][-1] == 100.0
 
@@ -381,7 +372,7 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     writer = meter.scene.writer
     query = _scene(keys)
     clock = meter.hub.clock()
-    assert list(_needs(writer).values()) == [None] * 6
+    assert list(_needs(writer).values()) == [None] * 7
     assert (_requests(writer), _held(writer, query)) == (0, [])
     # two blocks of the pool's record made while it has version 1, and one of the primary record; a deferral and a
     # block that ended name nothing
@@ -395,7 +386,7 @@ def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) ->
     needs = _needs(writer)
     assert needs[POOL] == {**refused, "since": format_time(first)}
     assert needs[PRIMARY] == {**refused, "since": format_time(own)}
-    assert [needs[record] for record in (NAMED, VIEW, FORGED, UNOPENED)] == [None] * 4
+    assert [needs[record] for record in (NAMED, VIEW, FORGED, UNOPENED, SPENT)] == [None] * 5
     assert _requests(writer) == 2
     assert _held(writer, query) == [{"reason": "blocked", "count": 2, "subscriptions": [POOL, PRIMARY]}]
     # a record that does not verify shows its need but is no decision of the tile
@@ -446,47 +437,52 @@ def test_the_need_of_a_refused_record_ends_when_a_reading_ends_its_block(keys: K
     assert (_requests(writer), _held(writer, query)) == (0, [])
 
 
-def test_an_unreadable_token_file_asks_the_operator_in_the_decision_tile(keys: Keys) -> None:
-    """`subscription_requests` of `GET /v1/me/attention/summary` counts, for the holder of the role `operator`, every
-    token file of a granted organization that cannot be read (owner rule 2026-12-10: the hub counts it)."""
-    writer = keys.bill.meter.scene.writer
+def test_an_unreadable_record_asks_its_owner_in_the_decision_tile(keys: Keys) -> None:
+    """`subscription_requests` of `GET /v1/me/attention/summary` counts every own record that asks its owner to act
+    (owner rule 2026-12-10: the hub counts it): one that cannot be read and one the provider refused; the summary names
+    the same ones (the figure "Action needed" and its list)."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
     _scene(keys)
-
-    def requests() -> int:
-        response = writer.browser.get("/v1/me/attention/summary")
-        assert response.status_code == 200, response.text
-        # own ones and token files: none of them is an organization's, whatever the page folds into a record
-        assert response.json()["org_subscription_requests"] == 0
-        return int(response.json()["subscription_requests"])
-
-    # the scene's token files can be read, and without the role nobody is shown a token file
-    assert requests() == 0
-    at = keys.bill.meter.time()
-    unreadable = [_subscription("seat-c", "exhausted", readable=False, limited_at=at, fetched_at=at)]
-    assert keys.status("operator_quota", {"at": at, "subscriptions": unreadable}) == ("ok", None)
-    assert requests() == 0
-    _operator(keys, writer.id)
-    assert requests() == 1
-    # the summary names it as the one subscription that asks (the figure "Action needed" and its list)
-    assert _owner_requests(writer) == {"count": 1, "subscriptions": ["operator:seat-c"]}
-    # one no device has read yet asks as well; one the provider refused that is still readable does not: the block of a
-    # token file ends with its next reading (`limits.read`), which no person brings (it counts in `held` only)
-    later, read = keys.bill.meter.time(), keys.bill.meter.time(-120)
-    resets = format_time(keys.hub.clock() + timedelta(hours=2))
-    files = [
-        *unreadable,
-        _subscription("seat-d", "usable", readable=False),
-        _subscription("seat-e", "usable", fetched_at=read, windows=[window("five_hour", 10, resets)]),
-    ]
-    assert keys.status("operator_quota", {"at": later, "subscriptions": files}) == ("ok", None)
-    # refused after its reading
-    _limit(keys, "operator:seat-e", "blocked", keys.hub.clock() - timedelta(minutes=1))
-    assert requests() == 2
-    assert _owner_requests(writer) == {"count": 2, "subscriptions": ["operator:seat-c", "operator:seat-d"]}
+    assert (_requests(writer), _owner_requests(writer)) == (0, {"count": 0, "subscriptions": []})
+    unreadable = {"owner_id": writer.id, "subscription_id": VIEW, "unavailable": True, "fetched_at": meter.time()}
+    assert meter.status("quota", unreadable, meter.low) == ("ok", None)
+    assert (_requests(writer), _owner_requests(writer)) == (1, {"count": 1, "subscriptions": [VIEW]})
+    # refused after its reading, which can still be read
+    _limit(keys, NAMED, "blocked", keys.hub.clock() - timedelta(minutes=1))
+    assert (_requests(writer), _owner_requests(writer)) == (2, {"count": 2, "subscriptions": [VIEW, NAMED]})
+    # own ones: none of them is an organization's
+    attention = writer.browser.get("/v1/me/attention/summary")
+    assert attention.json()["org_subscription_requests"] == 0
     lines = _summary(writer).json()["general"]["preview"]["lines"]
     assert [line["held"] for line in lines if line["category"] == "workspace"] == [
-        [{"reason": "blocked", "count": 1, "subscriptions": ["operator:seat-e"]}]
+        [{"reason": "blocked", "count": 1, "subscriptions": [NAMED]}]
     ]
+
+
+def test_what_is_left_of_a_token_file_shows_nowhere(keys: Keys) -> None:
+    """A token file is no subscription any more (ADR-538, amended 2026-12-27): with a row of one in every table that
+    kept them - used up, unreadable and refused, named like nothing else -, the summary of a holder of the platform role
+    `operator` whose organization has the operator's subscriptions stays the same in every list, count, figure, preview
+    and course, and so do the page's list and the tile "Needs a decision"."""
+    writer = keys.bill.meter.scene.writer
+    query = _scene(keys)
+    filled(keys.hub)
+    _grant_operator_subscriptions(keys, writer.id)
+    keys.bill.platform(keys.issuer)
+
+    def answers() -> list[Json]:
+        paths = ("/v1/me/subscriptions", "/v1/me/attention/summary")
+        found = [_summary(writer, **query), _summary(writer), *(writer.browser.get(path) for path in paths)]
+        assert [answer.status_code for answer in found] == [200] * len(found)
+        return [answer.json() for answer in found]
+
+    before = answers()
+    assert before[0]["history_page"]["counted"] == 6  # every record but the one that does not verify
+    write_leftovers(keys.execute, keys.issuer.id, keys.org, "seat-b", keys.hub.clock())
+    after = answers()
+    assert after == before
+    assert not any(word in json.dumps(after) for word in ("operator:", "seat-b"))
 
 
 def _owner_requests(actor: Actor) -> Json:
@@ -521,29 +517,23 @@ def test_a_variant_asked_for_is_the_one_of_both_and_the_other_is_null(keys: Keys
     assert refused.json()["error"] == "request_invalid"
 
 
-def test_the_summary_is_the_callers_own_and_needs_the_role_for_token_files(keys: Keys) -> None:
+def test_the_summary_is_the_callers_own(keys: Keys) -> None:
     meter = keys.bill.meter
     writer = meter.scene.writer
     query = _scene(keys)
-    # without the role the token files are not listed, the record named like one has no reading
-    general = _summary(writer, **query).json()["general"]
-    keys_listed = [item["key"] for item in general["subscriptions"]]
-    assert not any(key.startswith("operator:") for key in keys_listed)
-    assert {item["key"]: item for item in general["subscriptions"]}[NAMED]["measured_at"] is None
-    # another person sees none of the writer's subscriptions, whatever its query names
+    mine = _summary(writer, **query).json()
+    # another person sees none of the writer's subscriptions
     stranger = _summary(meter.scene.stranger, **query).json()
     assert stranger["general"]["subscriptions"] == []
     assert stranger["general"]["sections"] == []
     assert stranger["general"]["history"]["lines"] == []
+    # what a client of earlier says of the records it could or could not open changes no figure
+    earlier = {"skip": POOL, "unloaded": f"{VIEW},{UNOPENED}", "names": f"{NAMED}:0123456789abcdef"}
+    assert _summary(writer, **query, **earlier).json() == mine
     # no span: no course
     plain = _summary(writer).json()
     assert plain["general"]["history"] is None
     assert plain["fable"]["history"] is None
-    refused = writer.browser.get(
-        "/v1/me/subscriptions/summary", params={"names": "nope"}, extensions={"contract": False}
-    )
-    assert refused.status_code == 400
-    assert refused.json()["error"] == "request_invalid"
     # the route of the raw samples is gone: the summary gives the course (with a query, the pipeline refuses its
     # parameters first: no route declares them)
     gone = writer.browser.get("/v1/me/subscriptions/history", extensions={"contract": False})
@@ -616,3 +606,98 @@ def test_two_hundred_subscriptions_over_90_days_fit_into_one_answer(
     assert len(line["values"]) == 360
     page = response.json()["history_page"]
     assert page == {"next": None, "counted": 200, "total": 200, "restarted": False, "prepared": True}
+
+
+def _by_figure(parts: list[Json]) -> list[Json]:
+    """The parts of a total as a page lists them: the least free first, then what is left out, each by its key."""
+    return sorted(parts, key=lambda item: (item["free_percent"] is None, item["free_percent"] or 0, item["key"]))
+
+
+@pytest.mark.parametrize("sort", ["least_free", "usable_again"])
+def test_the_subscriptions_of_a_variant_are_read_by_pages(keys: Keys, sort: str) -> None:
+    """Every subscription once in the order asked for, with its rank and in its section as in the whole answer; the
+    figures stay those of all of them."""
+    query = {**_scene(keys), "variant": "fable"}
+    writer = keys.bill.scene.writer
+    whole = _summary(writer, **query).json()["fable"]
+    ranks = {item["key"]: item["rank"] for item in whole["orders"][sort]}
+    by_key = {item["key"]: item for item in whole["subscriptions"]}
+    seen: list[str] = []
+    page: Json = {"next_before": ""}
+    while page["next_before"] is not None:
+        after = {"before": page["next_before"]} if page["next_before"] else {}
+        response = _summary(writer, **query, sort=sort, limit="2", **after)
+        assert response.status_code == 200, response.text
+        page = response.json()["fable"]
+        found = [item["key"] for item in page["subscriptions"]]
+        assert page["subscriptions"] == [by_key[key] for key in found]
+        assert {item["key"]: item["rank"] for item in page["orders"][sort]} == {key: ranks[key] for key in found}
+        for mine, all_of in zip(page["sections"], whole["sections"], strict=True):
+            for part, every in zip([mine, *mine["groups"]], [all_of, *all_of["groups"]], strict=True):
+                assert part["subscriptions"] == _by_figure(every["subscriptions"])[:2]
+                assert part["total"] == len(every["subscriptions"])
+            assert (mine["usable"], mine["counted"], mine["headline"]) == (
+                all_of["usable"],
+                all_of["counted"],
+                all_of["headline"],
+            )
+        assert (page["total"], page["preview"]) == (len(ranks), whole["preview"])
+        seen += found
+        assert len(seen) <= len(ranks)
+    assert sorted(seen) == sorted(ranks)
+    assert [ranks[key] for key in seen] == sorted(ranks.values())
+
+
+def test_a_page_of_the_summary_names_its_variant_and_an_order(keys: Keys) -> None:
+    writer, path = keys.bill.scene.writer, "/v1/me/subscriptions/summary"
+    assert refused(writer.browser, path, sort="name") == ["/sort"]
+    assert refused(writer.browser, path, before="x") == ["/before"]
+    assert refused(writer.browser, path, before="x", variant="general") == ["/before"]
+    assert refused(writer.browser, path, limit="0") == ["/limit"]
+
+
+SUMMARY = "/v1/me/subscriptions/summary"
+
+
+def test_the_lists_of_the_summary_are_read_by_pages(keys: Keys) -> None:
+    """`part`: the subscriptions of a variant and the parts of each total, as the whole answer names them."""
+    _scene(keys)
+    writer = keys.bill.scene.writer
+    whole = _summary(writer).json()["fable"]
+    by_key = {item["key"]: item for item in whole["subscriptions"]}
+    asked = {"variant": "fable"}
+    for sort in ("least_free", "usable_again"):
+        ranks = {item["key"]: item["rank"] for item in whole["orders"][sort]}
+        rows, totals = walk(writer.browser, SUMMARY, "entries", limit=2, part="subscriptions", sort=sort, **asked)
+        assert totals == {len(by_key)}
+        assert rows == [by_key[row["key"]] for row in rows]
+        assert [row["key"] for row in rows] == sorted(ranks, key=lambda key: (ranks[key], key))
+    for section in whole["sections"]:
+        own = {**asked, "part": "parts", "section": section["category"]}
+        parts = _by_figure(section["subscriptions"])
+        assert walk(writer.browser, SUMMARY, "entries", limit=1, **own) == (parts, {len(parts)})
+        for group in section["groups"]:
+            parts = _by_figure(group["subscriptions"])
+            found = walk(writer.browser, SUMMARY, "entries", limit=2, provider=group["provider"], **own)
+            assert found == (parts, {len(parts)})
+    answer = _summary(writer, part="subscriptions", variant="fable", provider="google").json()
+    assert (answer["general"], answer["fable"]) == (None, None)
+    assert (answer["entries"], answer["total"], answer["next_before"]) == ([], 0, None)
+
+
+def test_a_page_of_one_list_of_the_summary_names_its_wrong_parameter(keys: Keys) -> None:
+    browser = keys.bill.scene.writer.browser
+    span = format_time(keys.hub.clock() - timedelta(days=1))
+    for asked, pointer in (
+        ({"part": "orders"}, "/part"),
+        ({"part": "owner_requests", "since": span, "step": "3600"}, "/since"),
+        ({"part": "parts", "section": "view"}, "/variant"),
+        ({"part": "parts", "variant": "general"}, "/section"),
+        ({"part": "subscriptions", "variant": "general", "section": "view"}, "/section"),
+        ({"section": "view"}, "/section"),
+        ({"provider": "claude"}, "/provider"),
+        ({"part": "urgency_holds", "provider": "claude"}, "/provider"),
+        ({"part": "owner_requests", "sort": "least_free"}, "/sort"),
+        ({"part": "owner_requests", "before": "x"}, "/before"),
+    ):
+        assert refused(browser, SUMMARY, **asked) == [pointer], asked

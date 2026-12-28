@@ -9,10 +9,16 @@ time it was built for (`built_at`); a request reads the stored answer with the r
 two together name it, since the number starts again at 0 when the row is deleted and written anew. A process keeps the
 bytes of the answer it read last (`Copies`); a request sends the number and the `built_at` of that copy, and the
 statement returns the answer's bytes only when the stored number or `built_at` differs, else the right, the two and the
-reader's orgs alone. So a request holds its pooled connection for a
-read of one small row and decodes nothing large while no new answer was stored, and the database still decides every
-time which answer is current. Whether a listed device holds other `fleet.Marks` now than in the build is compared by the
-database in the same statement (`fleet.MARK_SQL`); their values come only when one changed.
+reader's orgs alone. The builder keeps the answer it stored as that copy (`Builds._built`), so no request of its process
+reads the bytes of its builds, the first one after a build neither; only an answer another process stored is read once.
+So a request holds its pooled connection for a read of one small row and decodes nothing large while no other process
+stored an answer, and the database still decides every time which answer is current. Whether a listed device holds
+other `fleet.Marks` now than in the build is compared by the database in the same statement (`fleet.MARK_SQL`); only
+the values of the changed ones come.
+
+**Pages read only their rows.** The build also prepares the index of the answer - where each row begins, every order and
+what the filters compare (`fleet_pages.prepared`) - and stores it in the same statement (`pages`, migration
+`20261227124027_fleet_answer_pages`). A request with `limit` or `part` cuts nothing and sorts no list itself.
 
 **Built at the start.** A hub that runs its jobs asks its builder once for one build when it starts serving
 (`Builds.start`, from `agent_hub.app`, outside every request and without holding the start up): the row holds an answer
@@ -45,7 +51,7 @@ lock back, a builder reads the sign once more (`WANTED_SQL`), so a sign written 
 committed before the sign it took. A change is in the answer a reader gets once the build that began after the change
 is stored: when a build is running as the change commits, after that build and the next one at the latest. What an
 operator changes through the hub - a device's pause, class and retirement - is read with every request in the statement
-of the answer and laid over it (`agent_hub.platform.fleet.marked`): whoever made the change sees it in the very next
+of the answer and laid over it (`agent_hub.platform.fleet_pages.View`): whoever made the change sees it in the very next
 answer.
 
 Why no job of `agent_hub.jobs.JobRunner`: a job runs every interval in every hub, read or not; a build every second
@@ -60,13 +66,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cached_property
 from typing import Any, Literal
 from uuid import UUID
 
@@ -76,7 +82,7 @@ from agent_hub import collector
 from agent_hub.db import advisory
 from agent_hub.errors import HubError
 from agent_hub.http import timing
-from agent_hub.platform import fleet
+from agent_hub.platform import fleet, fleet_pages
 
 LOG = logging.getLogger("agent_hub.platform")
 
@@ -96,11 +102,13 @@ REFRESH_SECONDS = 3.0
 """While it keeps the answer current, a new build begins once the newest one is this old by the database's clock: an
 answer a reader gets is at most this and one build old, below `OUTDATED_SECONDS`."""
 
-FORM = 1
+FORM = 2
 """The form of the answer this release builds. Raise it with every change of the fields of the shared answer that
 the contract of an answer stored before does not allow (contracts/api/platform-fleet.response.json): a hub never serves
 an answer of another form (`READ_SQL`). 0 is an answer from before the forms were counted; 1 has no counter of VM slots
-(contracts/changes/VM-SLOTS.md)."""
+(contracts/changes/VM-SLOTS.md); 2 names failed starts as no reason of a state any more and adds the summary's
+`capacity_low` and `test_vms_total` (contracts/changes/FLEET-STATE-STARTS.md, FLEET-SUMMARY-TOTALS.md): an answer of
+form 1 may hold the reason `start_failures`, which the contract no longer allows."""
 
 NO_DISK_WAIT = "(SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
 """The source of a statement of the builder whose commit does not wait for the disk: `synchronous_commit` off for its
@@ -140,8 +148,7 @@ WANTED_SQL = "SELECT wanted FROM hub.fleet_answer WHERE id = 1"
 """Whether a reader asked since the newest build began (no row: none ever asked)."""
 STORE_SQL = (
     "UPDATE hub.fleet_answer SET seq = seq + 1, built_at = %s, overview = %b, checks = %s, marks = %s::jsonb,"
-    f" form = {FORM}"
-    f" FROM {NO_DISK_WAIT} WHERE id = 1"
+    f" form = {FORM}, pages = %b, pages_of = seq + 1 FROM {NO_DISK_WAIT} WHERE id = 1 RETURNING seq"
 )
 """The newest answer built, in the place of the one before, with the next number (`seq`), and in the same statement
 `synchronous_commit` off for its transaction only (in autocommit the statement is its transaction), as
@@ -153,76 +160,97 @@ they are, not the hex text of twice their size that the database would parse bac
 where it can (migration `20261226202027_fleet_answer_lz4`): written whole, the answer of a large fleet filled the
 write-ahead log's buffers with every store, and the statement wrote the log itself (213.9 ms in a heavy run)."""
 READ_SQL = (
-    "SELECT r.admin, r.orgs, f.seq, f.built_at,"
-    " CASE WHEN (f.seq, f.built_at) IS DISTINCT FROM (%s::bigint, %s::timestamptz) THEN f.overview END,"
-    " CASE WHEN (f.seq, f.built_at) IS DISTINCT FROM (%s::bigint, %s::timestamptz) THEN f.checks END, m.changed,"
-    " CASE WHEN m.changed THEN m.ids END, CASE WHEN m.changed THEN m.states END, CASE WHEN m.changed THEN m.at END,"
-    " CASE WHEN m.changed THEN m.by END, CASE WHEN m.changed THEN m.reasons END,"
-    " CASE WHEN m.changed THEN m.releases END, CASE WHEN m.changed THEN m.classes END"
+    "SELECT r.admin, r.orgs, f.seq, f.built_at, CASE WHEN n.newer THEN f.overview END,"
+    " CASE WHEN n.newer AND f.pages_of = f.seq THEN f.pages END,"
+    " CASE WHEN n.newer AND f.pages_of IS DISTINCT FROM f.seq THEN f.checks END,"
+    " m.ids, m.states, m.at, m.by, m.reasons, m.releases, m.classes"
     f" FROM (SELECT EXISTS (SELECT 1 FROM hub.platform_role WHERE {fleet.ADMIN_WHERE}) AS admin,"
     f" ARRAY({fleet.READER_ORGS_SQL}) AS orgs) r"
     f" LEFT JOIN hub.fleet_answer f ON r.admin AND f.id = 1 AND f.overview IS NOT NULL AND f.form = {FORM}"
+    " LEFT JOIN LATERAL (SELECT (f.seq, f.built_at) IS DISTINCT FROM (%s::bigint, %s::timestamptz) AS newer) n ON true"
     " LEFT JOIN LATERAL (SELECT"
-    f" coalesce(jsonb_object_agg(d.id::text, {fleet.MARK_SQL}), '{{}}') <> f.marks AS changed,"
-    " array_agg(d.id::text) AS ids, array_agg(d.state::text) AS states,"
+    " array_agg(k.id) AS ids, array_agg(d.state::text) AS states,"
     " array_agg(d.placement_paused_at) AS at, array_agg(d.placement_paused_by) AS by,"
     " array_agg(d.placement_pause_reason::text) AS reasons, array_agg(d.placement_paused_release::text) AS releases,"
-    " array_agg(d.vm_class::text) AS classes FROM hub.device d"
-    " WHERE d.id IN (SELECT k::uuid FROM jsonb_object_keys(f.marks) AS k)) m ON true"
+    " array_agg(d.vm_class::text) AS classes FROM jsonb_each(f.marks) AS k(id, mark)"
+    " LEFT JOIN hub.device d ON d.id = k.id::uuid"
+    f" WHERE d.id IS NULL OR {fleet.MARK_SQL} <> k.mark) m ON true"
 )
 """Only an answer of this release's form (`FORM`).
 The right (`fleet.is_admin`), the orgs the reader is an active member of (`fleet.READER_ORGS_SQL`, for
-`fleet.ci_pulls_json`) and, only for a platform admin, the number of the stored answer (`seq`) with the hub time it was
-built for; its bytes and the orgs' parts of its CI checks only when the process holds no copy of that number and that
-time (the first four parameters, the copy's `seq` and `built_at` twice, NULL without a copy); and whether a device it
-lists holds now other `fleet.Marks` than in the build's snapshot, compared by the database (`fleet.MARK_SQL`, by the
-devices' primary keys), with those `Marks` only then: one statement, one row."""
+`fleet_pages.Index.pulls`) and, only for a platform admin, the number of the stored answer (`seq`) with the hub time it
+was built for; its bytes and its index only when the process holds no copy of that number and that time (the last two
+parameters, NULL without a copy), and instead of the index the orgs' parts of its CI checks when a hub of an earlier
+release stored the answer: it leaves the index of an older one (`pages_of`, the number of the answer it belongs to);
+and the `fleet.Marks` now of those devices it lists that hold others than in the build's snapshot or have no row any
+more (then without a `state`), compared by the database (`fleet.MARK_SQL`, by the devices' primary keys): one
+statement, one row."""
 
 
 @dataclass(frozen=True)
 class Copy:
-    """The bytes of the stored answer number `seq` built for `built_at` this process read (`Copies`), the same for
-    every reader, and the orgs' own parts of its CI checks, each encoded once (`fleet.ci_pull_parts`). The two name the
-    answer together: the number alone starts again at 0 when the row is deleted and written anew, and could then meet
-    the number of this copy with another answer."""
+    """The stored answer number `seq` built for `built_at` this process read (`Copies`), the same for every reader: its
+    bytes and the index the build stored beside them (`fleet_pages.prepared`; without one it is made of `checks`, the
+    orgs' own parts of the CI checks). The two name the answer together: the number alone starts again at 0 when the
+    row is deleted and written anew, and could then meet the number of this copy with another answer."""
 
     seq: int
     built_at: datetime
     answer: bytes
-    pulls: list[tuple[str, bytes]]
+    pages: bytes | None
+    checks: list[dict[str, Any]] | None
+
+    @cached_property
+    def index(self) -> fleet_pages.Index:
+        if self.pages is None:
+            return fleet_pages.Index.made(self.answer, self.checks or ())
+        return fleet_pages.Index(self.answer, self.pages)
 
 
 class Copies:
-    """The copy of the newest stored answer one hub process read (`read`): a request reads only the number and the
-    `built_at` of the stored answer with the right and takes the bytes from here while both are the same (a conditional
-    read, as an HTTP client with its `ETag`), so no request transfers or decodes the answer of a build another request
-    of the process read already. The database decides each time: a copy of another number or another `built_at` is
-    never served. Also the answer
-    laid over with the `fleet.Marks` the database holds now, for the next request that finds the same ones."""
+    """The copy of the newest stored answer one hub process built (`Builds._built`) or read (`read`): a request reads
+    only the number and the `built_at` of the stored answer with the right and takes the bytes from here while both are
+    the same (a conditional read, as an HTTP client with its `ETag`), so no request transfers or decodes the answer of
+    a build another request of the process read already. The database decides each time: a copy of another number or
+    another `built_at` is never served. Also the answer laid over with the `fleet.Marks` the database holds now, for
+    the next request that finds the same ones."""
 
     def __init__(self) -> None:
         self.copy: Copy | None = None
-        self._marked: tuple[Copy, fleet.Marks, bytes] | None = None
+        self._view: tuple[Copy, fleet.Marks, fleet_pages.View] | None = None
 
-    def marked(self, copy: Copy, marks: fleet.Marks) -> bytes:
-        """The answer of `copy` laid over with `marks` (`fleet.marked`), encoded once per copy and `marks`."""
-        found = self._marked
-        if found is not None and found[0] is copy and found[1] == marks:
-            return found[2]
-        body = fleet.marked(json.loads(copy.answer), marks)
-        answer = copy.answer if body is None else fleet.encode(body)
-        self._marked = (copy, marks, answer)
-        return answer
+    def view(self, copy: Copy, marks: fleet.Marks) -> fleet_pages.View:
+        """The answer of `copy` laid over with `marks`, those of its changed devices."""
+        found = self._view
+        if found is None or found[0] is not copy or found[1] != marks:
+            found = self._view = (copy, marks, fleet_pages.View(copy.index, marks))
+        return found[2]
 
 
 @dataclass(frozen=True)
 class Stored:
-    """The stored answer as one reader may see it: the hub time it was built for, the shared answer (JSON, with what
-    the database holds now of the devices' `fleet.Marks`) and the reader's own `ci_pulls` (JSON)."""
+    """The stored answer as one reader may see it: the hub time it was built for, the shared answer with what the
+    database holds now of the devices' `fleet.Marks` (`view`; `answer` is its JSON) and the orgs of the reader,
+    whose `ci_pulls` it gets."""
 
     built_at: datetime
-    answer: bytes
-    pulls: bytes
+    copy: Copy
+    copies: Copies
+    marks: fleet.Marks
+    orgs: frozenset[str]
+
+    @property
+    def view(self) -> fleet_pages.View:
+        return self.copies.view(self.copy, self.marks)
+
+    @property
+    def answer(self) -> bytes:
+        return self.view.whole() if self.marks else self.copy.answer
+
+    @property
+    def pulls(self) -> bytes:
+        """`ci_pulls` of the reader as JSON."""
+        return self.copy.index.pulls(self.orgs)
 
 
 def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
@@ -231,14 +259,14 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     One statement in autocommit on a pooled connection, handed back as it was lent - no `BEGIN`,
     no `COMMIT` beside the request (as `agent_hub.http.nonces.insert_nonce`); the answer's bytes only when `copies`
     holds none of its number and `built_at` (then kept there). When a device it lists holds no longer the `Marks` of
-    the build, the answer is written again with them (`fleet.marked`)."""
-    known = copies.copy
+    the build, `Stored.view` lays them over it."""
+    known = kept = copies.copy
     seq, built_at = (None, None) if known is None else (known.seq, known.built_at)
     with pool.connection() as connection:
         connection.autocommit = True
         try:
             row = connection.execute(
-                READ_SQL, (seq, built_at, seq, built_at, user, list(fleet.ADMIN_ROLES), user), binary=True
+                READ_SQL, (user, list(fleet.ADMIN_ROLES), user, seq, built_at), binary=True
             ).fetchone()
         finally:
             if not connection.closed:  # a broken connection is closed, and the pool discards it
@@ -248,22 +276,28 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     if row[2] is None:
         return None
     if row[4] is not None:  # another answer than the copy: the database sent its bytes
-        answer = row[4] if isinstance(row[4], bytes) else bytes(row[4])
-        known = Copy(int(row[2]), row[3], answer, fleet.ci_pull_parts(row[5]))
-        copies.copy = known
+        answer, pages = (None if value is None else bytes(value) for value in (row[4], row[5]))
+        assert answer is not None  # checked above
+        known = Copy(int(row[2]), row[3], answer, pages, row[6])
+        if copies.copy is kept:  # else the builder stored a newer one meanwhile
+            copies.copy = known
     # the database sends the bytes whenever the number or the time built for differs
     if known is None or (known.seq, known.built_at) != (row[2], row[3]):
         raise RuntimeError("fleet: the stored answer came without its bytes")
-    answer = known.answer
-    if row[6]:
-        answer = copies.marked(known, fleet.marks_of(zip(*(column or () for column in row[7:14]), strict=True)))
-    return Stored(row[3], answer, fleet.ci_pulls_json(known.pulls, (str(org) for org in row[1])))
+    marks = fleet.marks_of(zip(*row[7:14], strict=True)) if row[7] else {}
+    return Stored(row[3], known, copies, marks, frozenset(str(org) for org in row[1]))
 
 
-def store(connection: Any, built_at: datetime, body: dict[str, Any], pulls: list[dict[str, Any]], marks: str) -> None:
+def store(
+    connection: Any, built_at: datetime, body: dict[str, Any], pulls: list[dict[str, Any]], marks: str
+) -> Copy | None:
     """Store the answer `body` built for `built_at` (`fleet.overview` without `fleet.CI_PULLS`, which is `pulls`) with
-    what its devices held of their `fleet.Marks` in the build's snapshot (`fleet.raw_marks`, `STORE_SQL`)."""
-    connection.execute(STORE_SQL, (built_at, fleet.encode(body), Jsonb(pulls), marks))
+    what its devices held of their `fleet.Marks` in the build's snapshot (`fleet.raw_marks`) and the index of its pages
+    (`fleet_pages.prepared`, `STORE_SQL`). The stored answer as a copy of this process, None without the row."""
+    answer, places = fleet.encoded(body)
+    pages = fleet_pages.prepared(body, places, pulls)
+    row = connection.execute(STORE_SQL, (built_at, answer, Jsonb(pulls), marks, pages)).fetchone()
+    return None if row is None else Copy(int(row[0]), built_at, answer, pages, None)
 
 
 Build = Callable[[Any, datetime], tuple[dict[str, Any], list[dict[str, Any]]]]
@@ -280,8 +314,9 @@ class Builds:
     """The builder of one hub app (`builds_of`, module docstring): one task at a time, started by a reader's `ask` or
     the hub's `start`, each step on the builder's own worker thread."""
 
-    def __init__(self, pool: Any, clock: Callable[[], datetime], build: Build) -> None:
+    def __init__(self, pool: Any, clock: Callable[[], datetime], build: Build, copies: Copies | None = None) -> None:
         self._pool, self._clock, self._build = pool, clock, build
+        self._copies = Copies() if copies is None else copies
         self._asked = False
         self._task: asyncio.Task[None] | None = None
         self._retry_at = 0.0
@@ -443,8 +478,11 @@ class Builds:
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                 body, pulls = self._build(connection, now)
                 marks = fleet.raw_marks(connection, body["devices"])
-            store(connection, now, body, pulls, marks)
+            copy = store(connection, now, body, pulls, marks)
             del body, pulls  # freed by their counts before the collector runs again
+            if copy is not None:
+                _ = copy.index  # decoded here, not in the first request
+                self._copies.copy = copy
         self.stored = began
 
 
@@ -452,7 +490,7 @@ def builds_of(state: Any, pool: Any, clock: Callable[[], datetime], build: Build
     """The builder of the app whose `state` this is (`app.state`), made on first use."""
     builds = getattr(state, "fleet_builds", None)
     if builds is None:
-        builds = state.fleet_builds = Builds(pool, clock, build)
+        builds = state.fleet_builds = Builds(pool, clock, build, copies_of(state))
     return builds
 
 

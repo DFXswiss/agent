@@ -1,6 +1,6 @@
 {
   "name": "e2e-61-no-approval",
-  "description": "E2E-61: no approval as a precondition. A team organization works at once on the platform device with the switch open_platform_access on; the operator's subscription pool serves an organization granted in the platform log and stops after the revocation, without a runner restart; a task that failed for want of model access continues by itself once the owner stores an API key; a push to main goes through without a workgroup list and a commit to main is refused branch_protected once the workgroup lists main.",
+  "description": "E2E-61: no approval as a precondition. A team organization works at once on the platform device with the switch open_platform_access on; the operator's subscriptions are released for an organization in the platform log and revoked again; a task that failed for want of model access continues by itself once the owner stores an API key; a push to main goes through without a workgroup list and a commit to main is refused branch_protected once the workgroup lists main.",
   "steps": [
     {
       "id": "open",
@@ -14,54 +14,6 @@
           {
             "type": "text",
             "text": "Open platform kz59-open-a3f7."
-          }
-        ]
-      }
-    },
-    {
-      "id": "sub-before",
-      "expect": {
-        "user_text_contains": "E2E59-SUB-BEFORE",
-        "has_tools": true,
-        "has_tool_result": false
-      },
-      "reply": {
-        "content": [
-          {
-            "type": "text",
-            "text": "Before the grant kz59-before-b4g8."
-          }
-        ]
-      }
-    },
-    {
-      "id": "sub-granted",
-      "expect": {
-        "user_text_contains": "E2E59-SUB-GRANTED",
-        "has_tools": true,
-        "has_tool_result": false
-      },
-      "reply": {
-        "content": [
-          {
-            "type": "text",
-            "text": "With the operator subscription kz59-granted-c5h9."
-          }
-        ]
-      }
-    },
-    {
-      "id": "sub-revoked",
-      "expect": {
-        "user_text_contains": "E2E59-SUB-REVOKED",
-        "has_tools": true,
-        "has_tool_result": false
-      },
-      "reply": {
-        "content": [
-          {
-            "type": "text",
-            "text": "After the revocation kz59-revoked-d6j1."
           }
         ]
       }

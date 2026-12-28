@@ -1395,6 +1395,7 @@ class HubFake:
         return 200, {
             "needs_decision": count("needs_decision"),
             "needs_decision_mine": count("needs_decision", mine=True),
+            "needs_decision_mine_tasks": count("needs_decision", mine=True),
             "blocked": count("blocked"),
             "working": count("working"),
             "done_since": count("done"),
