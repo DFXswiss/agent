@@ -84,8 +84,6 @@ test('one click from Home groups the open tasks by responsible person with the h
   await expect(bobs).toHaveAttribute('data-open', '1');
   await expect(bobs).toHaveAttribute('data-active', '0');
   await expect(bobs).toContainText('Bob Builder: 1 open, 0 active now');
-  // one page of the list is loaded: the figure counts beyond it, and the header says how many are shown
-  await expect(adas.getByTestId('tasks.group.header.shown')).toBeVisible();
   // no group without a person, and the completed task is not among the open ones
   await expect(page.locator('[data-testid="tasks.group.header"][data-group="none"]')).toHaveCount(0);
   await expect(page.getByTestId('tasks.row.title').filter({ hasText: 'Already done' })).toHaveCount(0);
@@ -93,8 +91,7 @@ test('one click from Home groups the open tasks by responsible person with the h
   // by its handle before its title (work management on; 06-web.md section 12.3a): after Ada's prompt (#1) and the
   // captured ideas (#2 to #53), the 54th task of the organization
   await expect(bobSection.getByTestId('tasks.row.title')).toHaveText([`#${CAPTURED + 2} Handed to Bob`]);
-  // the next page: every open task of Ada is shown, the figure stays the hub's
-  await page.getByTestId('tasks.more').click();
+  // the grouped list reads its further page by itself: every open task of Ada is counted, the figure stays the hub's
   await expect(adas.getByTestId('tasks.group.header.shown')).toHaveCount(0, { timeout: 20_000 });
   await expect(adas).toHaveAttribute('data-open', String(CAPTURED + 1));
   // a filter of the browser narrows the rows, never the hub's figures, and the page says so; a person without a

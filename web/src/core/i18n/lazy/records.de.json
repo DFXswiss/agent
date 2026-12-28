@@ -157,7 +157,6 @@
   "todos.none": "Der Task hat keine To-dos.",
   "todos.open": "{count} offene To-dos",
   "todos.open.one": "1 offenes To-do",
-  "todos.show_all": "Alle To-dos zeigen",
   "todos.no_write": "Du liest diese Liste; eine Person mit Schreibrecht in der Workgroup ändert sie.",
   "todos.page.title": "To-dos von {task}",
   "todos.page.search": "To-dos durchsuchen",

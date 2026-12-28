@@ -168,6 +168,9 @@ export type WindowedListProps<T> = Content<T> & {
   readonly total?: number;
   /** Shown instead of the list when there are no items; the list reads on below it while `hasMore`. */
   readonly empty?: ReactNode;
+  /** The window of `renderWindow` stands also without a row (a table whose head holds its filters, groups that are all
+   *  collapsed), so nothing in it is built anew when the last row goes; `empty` is not shown then. */
+  readonly frame?: boolean;
 };
 
 interface Snapshot {
@@ -600,7 +603,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   }, [holding]);
 
   // no row to show and nothing further to read
-  if (n === 0 && !reads) return <>{props.empty ?? null}</>;
+  const stands = n > 0 || props.frame === true;
+  if (!stands && !reads) return <>{props.empty ?? null}</>;
 
   const reading = loading && range.older === 0;
   /** The failed read is all that is left at the older end. */
@@ -702,7 +706,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
           {newestButton}
         </>
       )}
-      {n === 0 ? (
+      {!stands ? (
         (props.empty ?? null)
       ) : (
         <ScrollKeeper
