@@ -31,8 +31,8 @@ events of the workgroup scope with the one reader (`reader.settle`); an event wh
 sessions (`workvm.run`, `workvm.state`) and the errors the guest reported (`session.error`); `task show` keeps only
 the latest `workvm.run` of a job, as the web's timeline, and both `task show` and `task follow` fold the waiting events
 of held operations into one card per reason with its state (`waiting`). `task show` gives the task's runtime (from its
-creation to its close, or to now while it is open). After a lost answer (`hub_unreachable`) `task list` shows whether
-the task exists; the
+creation to its close, or to now while it is open). After a lost answer (`hub_unreachable`, `hub_timeout`) `task list`
+shows whether the task exists; the
 tool does not resend on its own.
 
 ADR-075: `task create --device [--vm]` sends the chosen device and VM (`placement`; only a platform operator may name

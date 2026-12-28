@@ -1697,6 +1697,7 @@ def test_every_moved_subscription_names_the_provider_of_the_hubs_item(account: A
     ("lost", "code"),
     [
         (PlatformError("hub_unreachable"), "hub_unreachable"),  # the answer was lost
+        (PlatformError("hub_timeout"), "hub_timeout"),  # the answer did not come in time
         (PlatformError("hub_refused", status=200), "hub_refused"),  # the answer did not verify (no `hub_error`)
     ],
 )

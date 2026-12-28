@@ -328,6 +328,7 @@ def test_only_a_failure_the_hub_did_not_decide_may_have_taken_effect() -> None:
     assert taken(PlatformError("hub_refused", hub_error="rate_limited", status=429))
     assert taken(PlatformError("hub_refused", reason="response_invalid"))
     assert taken(PlatformError("hub_unreachable"))
+    assert taken(PlatformError("hub_timeout"))
     assert not taken(PlatformError("hub_refused", hub_error="forbidden", status=403))
     assert not taken(PlatformError("agent_revoked"))
     assert not taken(PlatformError("not_paired", hub_error="key_unknown"))

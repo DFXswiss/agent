@@ -448,6 +448,41 @@ def test_new_looks_again_while_the_hub_is_away_and_takes_a_conflict_for_a_lost_s
     assert unconfirmed.value.fields.get("hub_error") == "id_conflict"
 
 
+@pytest.mark.parametrize("stored", [True, False])
+def test_new_treats_an_answer_that_did_not_come_in_time_as_a_lost_one(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, stored: bool
+) -> None:
+    """`hub_timeout` at the send and at the lookup: the window looks the task up until the hub answers and sends it
+    again only when the hub does not have it, so there is one task; it says that the hub, not the network, is late."""
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+    real, real_answer = tasks.task_create, tasks.task_answer
+    sent: list[str] = []
+
+    def create(account_: Any, wg_: str, text: Any, **options: Any) -> dict[str, Any]:
+        sent.append(options["task"])
+        if len(sent) > 1:
+            return real(account_, wg_, text, **options)
+        if stored:
+            real(account_, wg_, text, **options)
+        raise PlatformError("hub_timeout")
+
+    late = [PlatformError("hub_timeout")]
+
+    def answer(account_: Any, task: str) -> dict[str, Any]:
+        if late:
+            raise late.pop()
+        return real_answer(account_, task)
+
+    monkeypatch.setattr(tasks, "task_create", create)
+    monkeypatch.setattr(tasks, "task_answer", answer)
+    mac = Mac(tmp_path, tty=False, present=set())
+    created = window.window_new(signed_in(tool), mac.make(), wg)
+    assert sent == [created["task_id"]] * (1 if stored else 2)
+    assert list(hub.tasks) == [created["task_id"]]
+    assert mac.text().count("agent.dfx.swiss was reached but did not answer in time") == 1
+    assert "refused" not in mac.text()
+
+
 def test_new_shows_a_lookup_the_hub_refuses_for_another_reason(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

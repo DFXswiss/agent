@@ -23,6 +23,10 @@ NEXT: dict[str, str] = {
         "<url>` and its recovery code."
     ),
     "hub_unreachable": "Check the network connection and the hub address, then run the command again.",
+    "hub_timeout": (
+        "The hub was reached but did not answer in time: a defect of the hub, not of the network. Run a command that "
+        "only reads again. A command that writes may have taken effect: check that before you repeat it."
+    ),
     "hub_refused": "The hub refused the request or sent an answer that does not verify; see `hub_error`/`reason`.",
     "pairing_timeout": (
         "The pairing expired. Run the agent on the computer where the browser runs, or forward the port (for example "
@@ -328,6 +332,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_unreachable", "transfer_unconfirmed"): (
         "The answer to the start of the transfer `transfer_id` was lost, so the hub may or may not hold it: look it up "
         "and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
+        "answers `not_found` when it was never recorded, then start the transfer again."
+    ),
+    ("hub_timeout", "transfer_unconfirmed"): (
+        "The hub did not answer the start of the transfer `transfer_id` in time, so it may or may not hold it: look it "
+        "up and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
         "answers `not_found` when it was never recorded, then start the transfer again."
     ),
     ("hub_refused", "transfer_unconfirmed"): (
@@ -1449,6 +1458,13 @@ class PlatformError(Exception):
             # follow-up never resolves to another organization of the caller (ADR-418 as amended, `for_org`)
             step = step.replace("<org_id>", org)
         return {"ok": False, "error": self.code, "next": step, **self.fields}
+
+
+def unanswered(error: PlatformError) -> bool:
+    """Whether the tool got no answer of the hub: no connection (`hub_unreachable`) or none in time (`hub_timeout`,
+    `agent_platform.hub.no_answer`). Every place that retries, waits or keeps something after a lost answer asks this,
+    so that the two codes differ only in what they tell the user."""
+    return error.code in ("hub_unreachable", "hub_timeout")
 
 
 @contextmanager
