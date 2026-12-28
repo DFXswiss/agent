@@ -406,11 +406,12 @@ def test_every_preferred_model_is_listed_labelled_and_no_default() -> None:
     assert preferred, "the shipped policy names a preferred Review 2 model"
     for entry in preferred:
         assert entry["program"] == CODEX
-        assert programs.allows("openai", entry["model"])
+        assert programs.allows("openai", entry["model"], "subscription")  # a subscription login runs it
         assert entry["model"] in a38_models.PROGRAM_LABELS
     for model in a38_models.PROGRAM_LABELS:
         assert programs.offered(model)
-    assert programs.FAMILY_DEFAULTS["openai"] == "gpt-5.2-codex"  # listing changes no default
+    assert programs.FAMILY_DEFAULTS["openai"] == "gpt-6.2-sol"  # listing changes no default
+    assert ASTRA != programs.FAMILY_DEFAULTS["openai"]
     [astra] = [item for item in programs.FAMILY_MODELS["openai"] if item.model_id == ASTRA]
     assert astra.context_window == 1_050_000
 

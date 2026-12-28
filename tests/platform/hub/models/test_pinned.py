@@ -328,6 +328,58 @@ def test_a_request_names_its_own_combination_or_is_refused(keys: Keys) -> None:
     assert keys.rows("SELECT count(*) FROM hub.task_combination") == [(1,)]
 
 
+@pytest.mark.parametrize(
+    ("default", "model", "pinned"),
+    [
+        # a model of the second program under a default of the first one, and the other way round
+        (CLAUDE_KEY, "gpt-5.2-codex", ("codex-app-server", "openai", "api_key")),
+        (CODEX_LOGIN, SUBSCRIPTION_MODEL, ("claude-code", "claude", "subscription")),
+        (CLAUDE_LOGIN, "gpt-6.2-sol", ("codex-app-server", "openai", "subscription")),
+    ],
+)
+def test_a_model_of_the_other_program_decides_the_program_of_a_new_task_under_an_admin_default(
+    keys: Keys, default: dict[str, str], model: str, pinned: tuple[str, str, str]
+) -> None:
+    """`pinning.of_model` (ADR-1027 section 5, amendment of 2026-12-28): a request that names only a model of the other
+    program's family gets the row of that family with the default's access kind, as a request naming that combination
+    does - the workgroup's default program is no reason to refuse it, for both programs alike."""
+    desk, scene = _desk(keys), keys.bill.scene
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, default).status_code == 200
+    task = new_id()
+    response = scene.writer.browser.post(
+        "/v1/tasks",
+        json={"task_id": task, "wg_id": desk.wg, "events": desk.task_events(scene.writer, task), "model_id": model},
+    )
+    assert response.status_code == 200, response.text
+    assert _pinned(keys, task) == [pinned]
+    assert response.json()["task"]["combination"]["model_id"] == model
+
+
+def test_a_model_no_row_of_the_defaults_access_kind_runs_is_refused_at_the_model(keys: Keys) -> None:
+    """The model decides the family, the default keeps the access kind: a model that kind of its family does not run - a
+    retired model of the second program on a subscription - is `400 request_invalid` at `/model_id`, never a task
+    pinned elsewhere."""
+    desk, scene = _desk(keys), keys.bill.scene
+    _obeying(keys, "agent.codex-app-server")
+    for default in (CODEX_LOGIN, CLAUDE_LOGIN):
+        assert _put(keys, default).status_code == 200
+        fresh = new_id()
+        refused = scene.writer.browser.post(
+            "/v1/tasks",
+            json={
+                "task_id": fresh,
+                "wg_id": desk.wg,
+                "events": desk.task_events(scene.writer, fresh),
+                "model_id": "gpt-5.2-codex",
+            },
+            **NO_CONTRACT,
+        )
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), default
+        assert refused.json()["detail"] == {"pointers": ["/model_id"]}
+    assert keys.rows("SELECT count(*) FROM hub.task_combination") == [(0,)]
+
+
 def test_the_combination_never_changes_and_the_model_stays_inside_it(keys: Keys) -> None:
     desk, writer = _desk(keys), keys.bill.scene.writer
     _obeying(keys, TASK_MODEL)

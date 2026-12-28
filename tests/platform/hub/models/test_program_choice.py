@@ -81,7 +81,7 @@ KINDS = (FIRST, SECOND)
 PROGRAM = {FIRST: "claude-code", SECOND: CODEX}
 KEYS = {FIRST: "anthropic_api_key", SECOND: "openai_api_key"}
 OTHER = {FIRST: SECOND, SECOND: FIRST}
-MODEL = {FIRST: "claude-sonnet-5-5", SECOND: "gpt-5.2-codex"}
+MODEL = {FIRST: "claude-sonnet-5-5", SECOND: "gpt-6.3-astra"}
 RUNS = (
     MODEL_ACCESS_ORDER,
     TASK_MODEL,

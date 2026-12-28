@@ -899,6 +899,37 @@ class Through:
         return body
 
 
+RETIRED = "The 'gpt-5.2-codex' model is not supported when using Codex with a ChatGPT account."
+"""The subscription endpoint's answer for a model its provider retired for its own sign-in (the case of 2026-12-28)."""
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param({"detail": RETIRED}, id="detail"),
+        pytest.param({"error": {"message": RETIRED, "type": "invalid_request_error"}}, id="error-message"),
+    ],
+)
+def test_a_retired_model_of_a_subscription_is_a_refused_model_and_its_text_stays_unjournaled(
+    answer: dict[str, Any],
+) -> None:
+    """The refusal of the second program's subscription endpoint is a refused model, as the first program's gateway
+    reads its provider's (`gateway.refusal_of`): the record carries `model_not_in_plan`, never the message itself."""
+    meter = ResponsesMeter(status=400)
+    meter.feed(json.dumps(answer).encode())
+    meter.finish()
+    assert meter.refusal == "model_not_in_plan"
+    assert RETIRED not in json.dumps(vars(meter), default=str)
+    plain = ResponsesMeter(status=400)
+    plain.feed(json.dumps({"detail": "Invalid request body."}).encode())
+    plain.finish()
+    assert plain.refusal is None  # another 400 is no refused model
+    answered = ResponsesMeter(status=200)
+    answered.feed(json.dumps({"detail": RETIRED}).encode())
+    answered.finish()
+    assert answered.refusal is None  # only an error answer refuses
+
+
 def tokens_of(record: dict[str, Any]) -> dict[str, int]:
     return {name: record[name] for name in READ}
 
