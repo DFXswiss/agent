@@ -647,7 +647,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/orgs/{org}/quotas`
   - Right: org:member
   - Request → Response: → `{own:{windows:[as GET /v1/me/quotas],unreadable:{since}|null,limited:{at,until,readable}|null},operator:{granted,subscriptions:[]},platform:{available}}`:
-    the caller's own subscription with its latest observed limit, whether the operator's subscriptions are released for the organization (`operator.granted`, verified platform log, ADR-079), and whether DFX access over OpenRouter is available.
+    the caller's own subscription with its latest observed limit, whether the organization may use the operator's pool (`operator.granted`, verified platform log, ADR-079; the permission alone, which says nothing of a released subscription), and whether DFX access over OpenRouter is available.
     `operator.subscriptions` is always empty since 2026-12-27: it listed the token files of the platform devices, which are no subscriptions any more (ADR-538 §5a); the pool's subscriptions are in `shared` of `GET /v1/me/subscriptions`.
     For the owner of an admin's private organization, while the switch `admin_private_accesses` is on, `operator.granted` also holds when an organization its owner is an active admin of may use the operator's subscriptions and a device of the private organization can serve it (ADR-1907).
     For that owner, while the rule names such organizations, the answer also holds `admin_private {state:served|withheld,bound}`: `withheld` while the private organization's candidates exceed the volume bound `bound` of ADR-1907 section 7, which then gives it only its own accesses; absent for every other caller and while the switch is off.

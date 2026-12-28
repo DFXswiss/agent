@@ -281,17 +281,7 @@ async def _subscription_target(
         _line(env, f"pool_unknown_kept session_id={session.id}")
         return KEEP
     if installed == access.UNKNOWN_HOLDER and evidence and pool is not None:
-        name = await operator.bound(env.context, session.id)
-        if name is not None:
-            return await _unknown_bound(env, session, name)
-        # unbound before a delivery that never completed, or running since before the holder was kept: no entry is
-        # known to test, and only an order or a verified end of a release takes the access away (owner decision on
-        # #2371) - here the end of every release for the session's organizations, else the gateway keeps what it holds
-        if await _origin_ended(env, session):
-            _line(env, f"shared_release_ended session_id={session.id}")
-            return ENDED
-        _line(env, f"pool_holder_unknown_kept session_id={session.id}")
-        return KEEP
+        return await _unknown_holder(env, session)
     if installed not in (None, access.UNKNOWN_HOLDER) and pool is not None:
         return await bound_target(env, session, str(installed))
     return await owner_target(env, session, wanted)
@@ -325,6 +315,22 @@ async def _holds_token_file(env: SessionEnv, session: LocalSession, held: Holdin
     if env.context is not None and name == access.UNKNOWN_HOLDER:
         name = await operator.stored_binding(env.context, session.id)
     return name not in (None, access.UNKNOWN_HOLDER) and not str(name).startswith(orders.SHARED_PREFIX)
+
+
+async def _unknown_holder(env: SessionEnv, session: LocalSession) -> str:
+    """`_subscription_target` of a session that may hold an entry of the pool but whose holder is not known: the test
+    of the entry it is bound to (`_unknown_bound`), else the end of every release (`_origin_ended`)."""
+    name = await operator.bound(env.context, session.id)
+    if name is not None:
+        return await _unknown_bound(env, session, name)
+    # unbound before a delivery that never completed, or running since before the holder was kept: no entry is known to
+    # test, and only an order or a verified end of a release takes the access away (owner decision on #2371) - here the
+    # end of every release for the session's organizations, else the gateway keeps what it holds
+    if await _origin_ended(env, session):
+        _line(env, f"shared_release_ended session_id={session.id}")
+        return ENDED
+    _line(env, f"pool_holder_unknown_kept session_id={session.id}")
+    return KEEP
 
 
 async def _unknown_bound(env: SessionEnv, session: LocalSession, name: str) -> str:

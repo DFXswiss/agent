@@ -608,7 +608,8 @@ describe('situation view', () => {
         subscription_requests: subs,
       }));
       // the figures of the hub name every one of them as asking (`owner_requests`); the page reads no list of them
-      const ids = Array.from({ length: subs }, (_, index) => sub(index));
+      // in the hub's order, the newest first
+      const ids = Array.from({ length: subs }, (_, index) => sub(subs - 1 - index));
       const rows = ids.map((id) => hubRow(id, { measured_at: '2026-11-01T00:00:00.000Z', unreadable: true }));
       w.client.on(HUB_SUMMARY, () => asked(T0, ids, variant(T0, rows)));
       cleanupAll();
