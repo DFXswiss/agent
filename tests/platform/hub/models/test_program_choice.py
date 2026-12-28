@@ -1131,6 +1131,7 @@ def test_the_operators_pool_takes_no_part_without_a_platform_device(keys: Keys, 
     """The walk reads the pool on a platform device alone, for either program, so without one an unused pooled record
     neither beats a nearly used-up one of the other program nor decides the access kind: DFX access stays."""
     _dfx(keys)
+    _kind(keys, keys.issuer, "org")  # it issued the DFX key as a platform device
     keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
     _features(keys, keys.device, *RUNS, PROGRAM_PERSONAL)
     reader = keys.bill.scene.reader.id

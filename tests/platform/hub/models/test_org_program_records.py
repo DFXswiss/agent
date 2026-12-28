@@ -37,6 +37,7 @@ from tests.platform.hub.models.test_access import (
     _account,
     _current,
     _decide,
+    _kind,
     _log,
     _refused,
     _settings,
@@ -875,6 +876,7 @@ def test_a_task_with_a_released_record_alone_starts_the_preferred_model_only_onc
         "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, keys.issuer.id
     )
     if pool:
+        _kind(keys, keys.issuer, "org")
         assert named() == base
         assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
         keys.bill.platform(keys.issuer)

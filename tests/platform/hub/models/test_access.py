@@ -1316,7 +1316,8 @@ def _own_login(keys: Keys, kind: str, *opens: str) -> tuple[str, str]:
 
 
 def _own_offered(keys: Keys, kind: str) -> set[bool]:
-    """Whether the writer's model picker offers the models of the kind's family on the own subscription."""
+    """Whether the writer's model picker offers the models of the kind's family on the own subscription, of those a
+    subscription runs at all."""
     response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
     assert response.status_code == 200, response.text
     return {
@@ -1324,7 +1325,7 @@ def _own_offered(keys: Keys, kind: str) -> set[bool]:
         for model in response.json()["models"]
         if model["provider_family"] == BY_KIND[kind].family
         for entry in model["access"]
-        if entry["kind"] == "subscription"
+        if entry["kind"] == "subscription" and entry["reason"] != "not_offered"
     }
 
 

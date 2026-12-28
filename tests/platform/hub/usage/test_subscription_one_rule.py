@@ -159,7 +159,11 @@ def test_the_set_placed_equals_the_set_listed_for_every_difference(meter: Meter)
     listed = _listed(writer)
     placed = _placed(meter, [org, second], platform, org)
     assert listed == placed == {named, pooled}
-    # the model picker of the organization counts the same ones
+    # the model picker of the organization counts the same ones, the operator's pool only with a platform device
+    with meter.hub.pool.connection() as connection:
+        assert len(shared_with(connection, UUID(org), platform, meter.hub.clock())) == len(placed - {pooled})
+    other = meter.scene.other_device
+    meter.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", other.id)
     with meter.hub.pool.connection() as connection:
         assert len(shared_with(connection, UUID(org), platform, meter.hub.clock())) == len(placed)
     # (b) the other organization keeps its own release; the device is told for which organization each row counts
