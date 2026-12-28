@@ -17,6 +17,7 @@ import secrets
 from collections.abc import Coroutine, Mapping, Sequence
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
@@ -71,6 +72,13 @@ class WorkVmError(RunnerError):
 ANSWER_BY: ContextVar[float | None] = ContextVar("workvm_answer_by", default=None)
 """When the answer of the tool call in progress is due (`time.monotonic`; None: no tool call): a call of a VM on another
 device whose stream is broken is not tried again beyond it (`placed_source.PlacedShell`)."""
+CAME: ContextVar[datetime | None] = ContextVar("workvm_call_came", default=None)
+"""When the call that runs for another device came in here (`remote.RemoteServer.serve`), before anything of it was
+prepared; None: the call came from this device."""
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 def outliving[T](work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:

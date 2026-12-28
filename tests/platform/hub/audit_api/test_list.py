@@ -21,6 +21,10 @@ from agent_hub.audit.query import (
     NO_JIT,
     READ_AHEAD,
     SEQ_MAX,
+    TARGET_SCAN,
+    TASK_AHEAD,
+    TASK_TAIL,
+    UNSEEN_ROWS,
     Window,
     account_rows_statement,
     account_statement,
@@ -30,16 +34,20 @@ from agent_hub.audit.query import (
     list_account_audit,
     list_audit,
     parse_window,
+    task_edge_statement,
+    task_window_statement,
 )
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
-from agent_hub.events import paging, tally
+from agent_hub.events import ahead, paging, tally, totals
+from agent_hub.http.readlog import ReadLog
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.sessions.test_routing_indexes import _vacuum
+from tests.platform.hub.walking import refused
 
 EVERY_TIME = Window()
 
@@ -820,3 +828,190 @@ def test_rows_are_logged_as_reads(watch: Watch) -> None:
     watch.hub.flush_read_log()
     found = rows(watch, watch.admin, action="read.org.audit", actor=watch.member.id)
     assert [(row["result"], row["target_kind"], row["target_id"]) for row in found] == [("ok", "org", watch.mine.id)]
+
+
+def of_task(watch: Watch, who: Actor, task: str, **query: str) -> tuple[list[int], Any, Any]:
+    """The rows, the `total` and the `next_before` of a task's audit."""
+    response = who.browser.get(f"/v1/orgs/{watch.mine.id}/audit", params={"task": task, **query})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    return seqs(body["rows"]), body.get("total"), body["next_before"]
+
+
+@pytest.fixture
+def unread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No row of a read: the hub records the first read of a task's audit as a row of that task, which the next answer
+    lists and counts as well."""
+    monkeypatch.setattr(ReadLog, "admit", lambda *_: None)
+
+
+@pytest.mark.usefixtures("unread")
+def test_the_first_page_of_a_task_names_its_total_on_request(watch: Watch) -> None:
+    """`total=true` counts the rows of the task the reader may read and the filters keep; no other request does."""
+    task, shown = new_id(), watch.mine.default_wg
+    found = [add(watch, "operation.accepted", watch.admin, wg=shown, task=task) for _ in range(3)][::-1]
+    add(watch, "operation.accepted", watch.admin, wg=shown, task=new_id())
+    assert of_task(watch, watch.admin, task, limit="2") == (found[:2], None, encode_before(found[1]))
+    asked = {"limit": "2", "total": "true"}
+    for who in (watch.admin, watch.member):
+        assert of_task(watch, who, task, **asked) == (found[:2], 3, encode_before(found[1]))
+        assert of_task(watch, who, task, total="true", wg=shown) == (found, 3, None)
+    assert of_task(watch, watch.admin, new_id(), **asked) == ([], 0, None)
+    closed = add(watch, "task.close", watch.admin, wg=shown, task=task)
+    for action in ("operation.accepted", "operation"):  # one action, a dotted group
+        assert of_task(watch, watch.member, task, action=action, **asked)[:2] == (found[:2], 3)
+    assert of_task(watch, watch.admin, task, action="task.close", **asked) == ([closed], 1, None)
+    ended = {"to": format_time(watch.now() - timedelta(days=1))}
+    assert of_task(watch, watch.admin, task, **asked, **ended) == ([], 0, None)
+    nothing = {"from": format_time(watch.now()), **ended}
+    assert of_task(watch, watch.admin, task, **asked, **nothing) == ([], 0, None)
+    hidden = add(watch, "operation.accepted", watch.admin, wg=watch.hidden, task=task)
+    own = add(watch, "operation.accepted", watch.member, wg=watch.hidden, task=task)
+    assert of_task(watch, watch.member, task, total="true") == ([own, closed, *found], 5, None)
+    assert of_task(watch, watch.admin, task, total="true") == ([own, hidden, closed, *found], 6, None)
+
+
+@pytest.mark.usefixtures("unread")
+def test_the_total_of_a_task_is_never_a_wrong_one(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The request reads the newest `TARGET_SCAN` rows of the task: when they do not settle the total none is named, and
+    the next page goes on below them, so no row is lost."""
+    task, shown = new_id(), watch.mine.default_wg
+    closed = add(watch, "task.close", watch.admin, wg=shown, task=task)
+    found = [add(watch, "operation.accepted", watch.admin, wg=shown, task=task) for _ in range(4)][::-1]
+    monkeypatch.setattr("agent_hub.audit.query.TARGET_SCAN", 4)
+    assert of_task(watch, watch.admin, task, limit="2", total="true") == (found[:2], None, encode_before(found[1]))
+    assert of_task(watch, watch.admin, task, limit="9", total="true") == (found, None, encode_before(found[-1]))
+    asked = {"action": "task.close", "limit": "9"}
+    assert of_task(watch, watch.admin, task, total="true", **asked) == ([], None, encode_before(found[-1]))
+    assert of_task(watch, watch.admin, task, before=encode_before(found[-1]), **asked) == ([closed], None, None)
+    monkeypatch.setattr("agent_hub.audit.query.TASK_MAX", 3)
+    assert of_task(watch, watch.admin, task, limit="1", total="true")[:2] == (found[:1], 4)  # more than 3
+    monkeypatch.setattr("agent_hub.audit.query.TARGET_SCAN", 6)
+    assert of_task(watch, watch.admin, task, limit="1", total="true")[:2] == (found[:1], 4)
+    assert of_task(watch, watch.admin, task, limit="1", total="true", action="task.close")[:2] == ([closed], 1)
+
+
+TASK_ROWS = """
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, detail, prev_hash, hash)
+SELECT 1000000 + n, date_trunc('milliseconds', now()), 'user', 'operation.accepted', 'ok', %(org)s::uuid,
+  %(wg)s::uuid, %(task)s::uuid, '{}'::jsonb, repeat('a', 64), repeat('b', 64)
+  FROM generate_series(%(first)s::integer, %(last)s::integer) n
+"""
+
+
+@pytest.mark.usefixtures("unread")
+def test_a_task_the_member_cannot_read_answers_like_an_unknown_one(
+    watch: Watch, owner: psycopg.Connection[Any]
+) -> None:
+    """More rows than a window holds, in a workgroup the member does not read: no total, cursor or row tells them from
+    no rows. Red on the old state: an empty page without a `total` and with the `seq` of a foreign row as its cursor."""
+    task, unknown, full = new_id(), new_id(), TARGET_SCAN + 50
+    own = add(watch, "operation.accepted", watch.member, wg=watch.hidden, task=task)  # older than the whole window
+    alone = add(watch, "operation.accepted", watch.member, wg=watch.hidden, task=unknown)
+    foreign = new_id()
+    for number, named in enumerate((task, foreign)):
+        first = number * full + 1
+        values = {"org": watch.mine.id, "wg": watch.hidden, "task": named, "first": first, "last": first + full - 1}
+        owner.execute(TASK_ROWS, values)
+    nothing = new_id()
+    since = format_time(watch.now() - timedelta(days=1))
+    filters = {"limit": "10", "action": "operation", "wg": watch.hidden, "from": since}
+    cases: list[dict[str, str]] = [{}, *({name: value} for name, value in filters.items())]
+    totalled: list[dict[str, str]] = [{}, {"total": "true"}]
+    for asked in cases:
+        for total in totalled:
+            expected: tuple[list[int], int | None, None] = ([], 0 if total else None, None)
+            assert of_task(watch, watch.member, nothing, **asked, **total) == expected
+            assert of_task(watch, watch.member, foreign, **asked, **total) == expected, (asked, total)
+            counted = 1 if total else None  # the member's own action, and nothing of the rows above it
+            assert of_task(watch, watch.member, unknown, **asked, **total) == ([alone], counted, None)
+            assert of_task(watch, watch.member, task, **asked, **total) == ([own], counted, None), (asked, total)
+    listed, total_rows, following = of_task(watch, watch.admin, task, limit="10", total="true")
+    newest = 1000000 + full
+    assert (listed, total_rows) == (list(range(newest, newest - 10, -1)), 201)
+    assert following == encode_before(newest - 9)
+
+
+@pytest.mark.usefixtures("unread")
+def test_the_window_of_a_member_holds_the_rows_the_member_reads(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """A member who reads the task gets the total and the cursor of the admin, and rows of another workgroup above and
+    between them take no place in the window."""
+    task, full = new_id(), TARGET_SCAN + 50
+    values = {"org": watch.mine.id, "task": task}
+    owner.execute(TASK_ROWS, {**values, "wg": watch.mine.default_wg, "first": 1, "last": full})
+    newest = 1000000 + full
+    page = (list(range(newest, newest - 10, -1)), 201, encode_before(newest - 9))
+    rare = {"action": "task.close", "total": "true"}
+    for who in (watch.admin, watch.member):
+        assert of_task(watch, who, task, limit="10", total="true") == page
+        assert of_task(watch, who, task, **rare) == ([], None, encode_before(newest - TARGET_SCAN + 1))
+    owner.execute(TASK_ROWS, {**values, "wg": watch.hidden, "first": full + 1, "last": 2 * full})
+    assert of_task(watch, watch.member, task, limit="10", total="true") == page
+    assert of_task(watch, watch.member, task, **rare) == ([], None, encode_before(newest - TARGET_SCAN + 1))
+    above = encode_before(newest + full - TARGET_SCAN + 1)
+    assert of_task(watch, watch.admin, task, **rare) == ([], None, above)
+
+
+def test_the_total_of_a_task_goes_with_the_first_page_of_a_task_alone(watch: Watch) -> None:
+    path, task = f"/v1/orgs/{watch.mine.id}/audit", new_id()
+    for asked in (
+        {"total": "true"},
+        {"total": "false", "task": task},
+        {"total": "true", "task": task, "before": encode_before(9)},
+        {"total": "true", "task": task, "target": task},
+    ):
+        assert refused(watch.admin.browser, path, **asked) == ["/total"], asked
+
+
+OLD_TASK = """
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, detail, prev_hash, hash)
+SELECT 1000000 + n, date_trunc('milliseconds', now()), 'user', 'operation.accepted', 'ok', %(org)s,
+  CASE WHEN n <= 5000 THEN %(task)s::uuid END, '{}'::jsonb, repeat('a', 64), repeat('b', 64)
+  FROM generate_series(1, 60000) n
+"""
+"""The 5,000 rows of a task, all older than 55,000 others of its organization."""
+
+
+def _audit_rows(found: dict[str, Any]) -> int:
+    """The rows and index entries every scan of `hub.audit` below a plan read."""
+    own = 0
+    if found.get("Relation Name") == "audit" or found["Node Type"] == "Bitmap Index Scan":
+        removed = found.get("Rows Removed by Filter", 0) + found.get("Rows Removed by Index Recheck", 0)
+        own = round((found["Actual Rows"] + removed) * found["Actual Loops"])
+    return own + sum(_audit_rows(part) for part in found.get("Plans", ()))
+
+
+def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """At most `TARGET_SCAN` rows of the audit in each step, before the table has statistics and after, with a plan for
+    the task and with one for every task. Red on the old state: it walked the whole table backwards to the rows of the
+    old task."""
+    org, task = UUID(watch.mine.id), UUID(new_id())
+    owner.execute("ALTER TABLE hub.audit SET (autovacuum_enabled = false)")
+    owner.execute(OLD_TASK, {"org": org, "task": task})
+    edge = (1005000 - TARGET_SCAN + 1, 1005000)
+    right = ("(actor_id = %s OR wg_id IS NULL)", [UUID(watch.member.id)])  # admits every row, as for a task one reads
+    asked: dict[str, Any] = {"clauses": ["org_id = %s", HIDDEN, "task_id = %s"], "params": [org, task]}
+    window = task_window_statement(org, task, edge, **asked, limit=10)
+    steps = (
+        (ahead.ON, (TASK_TAIL, [task, org, 1060000 - UNSEEN_ROWS]), 0),
+        (totals.PINNED, task_edge_statement(org, task), TARGET_SCAN),
+        (ahead.ON, window, 2 * TARGET_SCAN),  # the entries of the index and their rows, by a bitmap scan
+        (ahead.ON, (TASK_AHEAD, [task, org, *edge]), 2 * TARGET_SCAN),
+        (totals.PINNED, task_edge_statement(org, task, right), TARGET_SCAN),
+        (ahead.ON, task_window_statement(org, task, edge, right, **asked, limit=10), 2 * TARGET_SCAN),
+    )
+    with watch.hub.pool.connection() as connection:
+        assert connection.execute(*task_edge_statement(org, task)).fetchone() == edge
+        assert connection.execute(*task_edge_statement(org, task, right)).fetchone() == edge
+    for analyzed in (False, True):
+        if analyzed:
+            owner.execute("ANALYZE hub.audit")
+        for mode in ("force_custom_plan", "force_generic_plan"):
+            for pinned, (statement, values), read in steps:
+                with watch.hub.pool.connection() as connection:
+                    connection.execute(pinned)
+                    connection.execute(sql.SQL("SET LOCAL plan_cache_mode = {}").format(sql.Identifier(mode)))
+                    explained = f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}"
+                    line = connection.execute(explained, values, prepare=True).fetchone()
+                assert line is not None
+                assert _audit_rows(line[0][0]["Plan"]) == read, (analyzed, mode, line)

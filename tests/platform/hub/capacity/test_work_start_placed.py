@@ -222,7 +222,7 @@ def test_a_caller_without_the_feature_keeps_todays_answers(scene: Moves) -> None
 
 @pytest.mark.parametrize("switches", [True], indirect=True)
 def test_with_the_switch_off_nothing_is_placed(scene: Moves) -> None:
-    """`work_vm_anywhere` off (staging and production): the same full caller with the feature waits as today, and the
+    """`work_vm_anywhere` off: the same full caller with the feature waits as today, and the
     ticket records the room it cannot reach - the figure the switch makes fall."""
     started = scene.now()
     task, session = scene.task(state="working")
@@ -553,6 +553,48 @@ def test_a_running_vm_on_a_silent_target_ends_lost_at_the_poll_of_its_closed_tic
     )
     assert placements(scene, session) == [(scene.room.id, "lost", work.REASON_LOST)]
     assert ticket_of(scene, session)[2] is True  # the ticket stays closed: a lost VM is lost
+
+
+@pytest.mark.parametrize("state", ["suspended", "vm_assigning", "resuming"])
+def test_the_closed_ticket_of_a_session_that_has_not_ended_answers_its_placement(scene: Moves, state: str) -> None:
+    """The session that requested the VM is suspended while another one of the task uses it: its device still reads how
+    the VM stands, the end of the placement as well, and a poll of another size is refused as before."""
+    _task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["placement_id"], answer["placement_state"]) == ("placed", placement, "running")
+    other_size = scene.fleet.client(scene.short).post(PATH, json=sized(session, 1, 2))
+    assert (other_size.status_code, other_size.json()["error"]) == (400, "request_invalid")
+    assert report(scene, scene.room, placement, "ended").json() == {"state": "ended"}
+    answer = poll(scene, session)
+    assert (answer["state"], answer["placement_id"], answer["placement_state"]) == ("placed", placement, "ended")
+
+
+@pytest.mark.parametrize("over", ["stopping", "stopped", "failed", "task"])
+def test_the_closed_ticket_of_a_session_that_is_over_answers_closed(scene: Moves, over: str) -> None:
+    task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    if over == "task":
+        scene.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", scene.now(), task)
+    else:
+        scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", over, session)
+    assert poll(scene, session) == {"state": "closed"}
+
+
+def test_only_the_sessions_own_device_reads_the_placement_of_its_closed_ticket(scene: Moves) -> None:
+    """Neither the VM's target nor a session of another task with a ticket of the same name learns of the placement."""
+    _task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
+    foreign = scene.fleet.client(scene.room).post(PATH, json=sized(session, 1, 1))
+    assert (foreign.status_code, foreign.json()["error"]) == (403, "forbidden")
+    _other_task, other = scene.task(state="working")
+    assert poll(scene, other).get("placement_id") != placement
+    assert poll(scene, session)["placement_id"] == placement
 
 
 def test_a_placed_ticket_neither_waits_nor_holds_a_turn(scene: Moves) -> None:

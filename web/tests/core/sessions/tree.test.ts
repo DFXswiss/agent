@@ -1,7 +1,15 @@
 // KOR-52 (ADR-095 section 1): the session tree takes a subagent's place from the hub (`agent_path`, unique within the
 // task also across main sessions) and falls back to the creation order of an older hub; nodes have handles.
 import { describe, expect, it } from 'vitest';
-import { flatten, nodeFacts, nodeHandle, ownIdentity, sessionMeta, sessionTree } from '../../../src/core/sessions/tree';
+import {
+  flatten,
+  nodeFacts,
+  nodeHandle,
+  ownIdentity,
+  partialTree,
+  sessionMeta,
+  sessionTree,
+} from '../../../src/core/sessions/tree';
 import type { SessionEntry, SessionRow, TasksState } from '../../../src/core/store/slices/tasks';
 
 const TASK = 't1';
@@ -60,6 +68,30 @@ describe('agent paths', () => {
     expect(nodeHandle({ depth: 0, path: [] }, 42)).toBe('#42');
     expect(nodeHandle({ depth: 2, path: [1, 2] }, 42)).toBe('#42.1.2');
     expect(nodeHandle({ depth: 0, path: [] }, null)).toBeNull();
+  });
+});
+
+describe('a part of the tree', () => {
+  it('nests what it holds and puts an agent without its parent at the top with its own place', () => {
+    const nodes = flatten(
+      partialTree([
+        entry('c911', 5, { parent_session_id: 'c91', depth: 3, agent_path: '9.1.1' }),
+        entry('c11', 2, { parent_session_id: 'c1', depth: 2, agent_path: '1.1' }),
+        entry('c1', 1, { parent_session_id: 'm', depth: 1, agent_path: '1' }),
+        entry('m', 0),
+      ]),
+    );
+    expect(nodes.map((node) => [node.entry.row.session_id, node.depth, node.path.join('.')])).toEqual([
+      ['m', 0, ''],
+      ['c1', 1, '1'],
+      ['c11', 2, '1.1'],
+      ['c911', 3, '9.1.1'],
+    ]);
+    expect(partialTree([])).toEqual([]);
+  });
+
+  it('names no place where an older hub gave none', () => {
+    expect(partialTree([entry('c', 0, { parent_session_id: 'm', depth: 1 })])[0]).toMatchObject({ depth: 1, path: [] });
   });
 });
 

@@ -962,6 +962,31 @@ def test_a_pair_of_branches_off_the_path_is_left_to_a_person(
     assert holds_audited(ops) == [("stage", merger)]
 
 
+@pytest.mark.parametrize("known", [{"fork": True}, {"protected": True}], ids=["fork", "protected"])
+def test_a_fork_or_a_protected_path_is_left_to_a_person_while_the_file_does_not_read(
+    ops: Ops, known: dict[str, bool]
+) -> None:
+    """Red before: the stage alone was judged without the file, so the hub was named for a head of a fork."""
+    ready(ops, guardless(**known), seen={**READ, "guard_file": True}, config=None)
+    assert merged(ops) == {"stage": 1}
+    assert shown(ops) == ("stage", "person")
+    assert holds_audited(ops) == [("stage", "person")]
+
+
+@pytest.mark.parametrize(("admin", "merger"), [(True, "hub"), (False, "person")], ids=["admin", "no-admin"])
+@pytest.mark.parametrize("facts", [{}, {"head_at": "yesterday"}], ids=["empty", "time"])
+def test_a_build_whose_facts_do_not_read_still_names_who_can_merge(
+    ops: Ops, facts: dict[str, Any], admin: bool, merger: str
+) -> None:
+    """Red before: a time of another form is an error of its own kind, and the page of the records failed."""
+    kept(ops, admin=admin)
+    read(ops, READ)
+    built(ops)
+    whole = {**stored(guardless(), config=NO_FILE), **facts} if facts else {}
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_facts = %s, merge_failure = 'held:pr_text'", Jsonb(whole))
+    assert shown(ops) == ("pr_text", merger)
+
+
 def test_a_hold_the_job_kept_while_github_answered_is_audited_once(
     ops: Ops, answered: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

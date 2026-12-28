@@ -1365,23 +1365,25 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     _ended(ops, started[0], "stopped", now)
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", second)  # the newest closes
     events.clear()
-    _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(seconds=1))
+    at = now + timedelta(minutes=31)  # that start counted for the older one's job as well (`store._shared`)
+    _sweep(ops, at)
     # the newest one's `closed` and the start for the older one's job, which no session took: both read first, the start
     # next, every row after it
-    assert events == ["read", "read", "start", "audit closed", "audit review_1"]
+    assert events == ["read", "read", "start", "audit closed", *["audit review_1"] * 2]
     assert _state(ops, task).step == "closed"
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     review1 = {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD, "number": NUMBER}
-    assert hub[-2:] == [{"mode": "coordinator", "step": "closed"}, {**review1, "reason": "session_ended"}]
+    late = [{**review1, "reason": reason} for reason in ("undelivered", "session_ended")]
+    assert hub[-3:] == [{"mode": "coordinator", "step": "closed"}, *late]
     # the older one closes: decided `closed` with its number, its state kept; a later pass reads it no more
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", repo)
-    _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(minutes=1))
+    _sweep(ops, at + timedelta(minutes=1))
     kept = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
     assert (kept.step, kept.order) == ("closed", None)
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     assert hub[-1] == {"mode": "coordinator", "step": "closed", "number": NUMBER}
     events.clear()
-    assert _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(minutes=2)) == 0
+    assert _sweep(ops, at + timedelta(minutes=2)) == 0
     assert "audit closed" not in events
     assert events.count("read") == 1  # the newest one's facts only: a kept `closed` one is not read again
 
@@ -2077,6 +2079,89 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     assert switched[-1] is False  # the switch off: the build is asked as before
 
 
+def _step_pull(ops: Ops, repo: str, now: datetime, number: int = NUMBER) -> int:
+    config = ops.hub.app.state.hub.config
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=config)
+    return jobs.step_pull(context, (UUID(repo), number))
+
+
+def test_the_tasks_of_a_changed_pull_request_are_stepped_without_the_sweep(ops: Ops) -> None:
+    """ADR-3487: the step of exactly the pull request's tasks right after the facts of its change. Red on the old state:
+    only the sweep decided, up to `SWEEP_INTERVAL_SECONDS` later."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    other, other_session = _on(ops)
+    _session(ops, other_session, "idle")
+    assert _step_pull(ops, repo, now, NUMBER + 1) == 0
+    assert _step_pull(ops, repo, now) == 1
+    assert _state(ops, task).step == "review_1"
+    assert _state(ops, other) == machine.State()  # the other task waits for the sweep
+    assert _step_pull(ops, repo, now) == 0  # decided: nothing new
+
+
+@pytest.mark.parametrize("how", ["closed", "off"])
+def test_a_closed_pull_request_and_a_task_without_the_mode_are_not_stepped(ops: Ops, how: str) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    if how == "closed":
+        _set(ops, repo, state="closed")
+    else:
+        _off(ops, task)
+    assert _step_pull(ops, repo, now) == 0
+
+
+@pytest.mark.parametrize(
+    ("mode", "head", "age", "steps"),
+    [("hub", HEAD, 1, 0), ("hub", HEAD, 61, 1), ("hub", "d" * 40, 1, 1), ("shadow", HEAD, 1, 1)],
+    ids=["the hub's own", "an older one", "another head", "never carried out"],
+)
+def test_the_hubs_own_ready_is_never_ordered_from_the_session_as_well(
+    ops: Ops, mode: str, head: str, age: int, steps: int
+) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, %s, %s, 'ready', %s, %s, '{}', %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        head,
+        "e" * 64,
+        mode,
+        now - timedelta(seconds=age),
+    )
+    assert _step_pull(ops, repo, now) == steps
+
+
+def test_a_step_that_fails_is_logged_and_left_to_the_sweep(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+
+    def broken(*_args: Any, **_named: Any) -> None:
+        raise RuntimeError("an invented failure")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "step", broken)
+        assert _step_pull(ops, repo, now) == 0
+        assert f"coordinator.sweep task={task} failed" in caplog.text
+        patched.setattr(jobs, "transaction", broken)
+        assert _step_pull(ops, repo, now) == 0
+        assert f"coordinator.step_pull pull={repo}#{NUMBER} failed" in caplog.text
+    assert _sweep(ops, now) == 1
+
+
 def test_a_due_pull_request_outside_the_reader_s_scope_is_neither_built_nor_kept(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2314,8 +2399,15 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
     assert store.checks_of(found(False, "pending"), triage) == "pending"
     assert store.checks_of(found(True, "failure"), triage) == "failure"
     assert store.checks_of({**found(False, "success"), "light_missing": True}, triage) == "pending"
-    nothing = cast(Any, None)
-    assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == (machine.CHECKS_PENDING, None, ())
+    unjudged = found(False, "success")
+    unjudged["light_alone"]["rows"] = "pending"
+    assert store.checks_of(unjudged, triage) == "pending"  # nobody judged the rows: no job for them
+    nothing, pending = cast(Any, None), (machine.CHECKS_PENDING, None, ())
+    assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == pending
+    # the gate holds a head already while a check of it runs; only without one nothing turns it green
+    gated = found(False, "failure")
+    assert store.wait_of(nothing, UUID(int=1), gated, triage) == (machine.CHECKS_HELD, None, ())
+    assert store.wait_of(nothing, UUID(int=1), {**gated, "checks_running": True}, triage) == pending
 
 
 def test_the_light_checks_are_those_of_the_repository_for_an_own_branch_with_the_switch() -> None:

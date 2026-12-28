@@ -1,0 +1,22 @@
+{
+  "at": "2026-11-21T12:00:02.223Z",
+  "general": null,
+  "fable": null,
+  "part": "parts",
+  "entries": [
+    {
+      "key": "019b76a3-b980-7001-8dcc-509a6f75849b",
+      "provider": "claude",
+      "free_percent": 12.5,
+      "left": null
+    },
+    {
+      "key": "operator:seat-a",
+      "provider": "claude",
+      "free_percent": null,
+      "left": "unreadable"
+    }
+  ],
+  "next_before": null,
+  "total": 2
+}

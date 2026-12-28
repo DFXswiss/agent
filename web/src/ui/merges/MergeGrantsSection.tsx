@@ -11,22 +11,32 @@
 //
 // The look is the DFX Work design's, as the other cards of the settings page: one card (`CARD_SECTION`), the grants as
 // the kit's card table (person, repository and base, until, the state as ring and word, Revoke in the row's menu behind
-// its confirmation), the design's form below it (fields one under the other, at most 560 px, the primary button left
-// below them), the freeze as one row with its state as ring and word and its action, and the merge managers last.
+// its confirmation) - the newest ten open ones with the links to every open and to the revoked ones on their list page
+// (`MergeGrantsAll.tsx`) -, the design's form below it (fields one under the other, at most 560 px, the primary button
+// left below them), the freeze as one row with its state as ring and word and its action, and the merge managers last.
 import { useCallback, useEffect, useId, useState } from 'react';
-import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGrant } from '../../core/merges/api';
+import { formatNumber } from '../../core/i18n';
+import {
+  type GrantList,
+  listGrants,
+  loadFreeze,
+  revokeGrant,
+  ROWS_COUNTED,
+  setFreeze,
+  setGrant,
+} from '../../core/merges/api';
 import { isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../calm/Card';
 import { Info } from '../calm/Info';
-import { Disclosure } from '../calm/Disclosure';
-import { OVERVIEW_LIMIT } from '../calm/Overview';
+import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { ConfirmDanger } from './ConfirmDanger';
 import { MergeManagersSection } from './MergeManagersSection';
-import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker } from './parts';
+import { useNewestRead } from './pages';
+import { Again, type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker, useChange } from './parts';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
 import { BUTTON as KIT_BUTTON, PRIMARY } from '../screens/members/ActionDialog';
@@ -42,8 +52,8 @@ type Load<T> =
   | { readonly kind: 'ready'; readonly value: T }
   | { readonly kind: 'failed'; readonly code: string };
 
-/** A grant of the table with what its row needs from the section. */
-interface GrantItem {
+/** A grant with what its row needs from the section or the list page. */
+export interface GrantItem {
   readonly org: string;
   readonly grant: MergeGrant;
   readonly manage: boolean;
@@ -51,7 +61,7 @@ interface GrantItem {
   readonly onRevoke: (id: string) => void;
 }
 
-const grantKey = (item: GrantItem): string => item.grant.id;
+export const grantKey = (item: GrantItem): string => item.grant.id;
 
 /** Revoke in the row's menu, named with the person, the repository and the base, behind the confirmation that says
  *  exactly what is revoked. */
@@ -77,8 +87,9 @@ function GrantMenu({ item }: { readonly item: GrantItem }) {
   );
 }
 
-/** The columns of the grants table (the kit's card table). */
-function useGrantColumns(): readonly Column<GrantItem>[] {
+/** The columns of the grants table (the kit's card table); `headless`: no header names them (a row of the list
+ *  page). */
+export function useGrantColumns(headless = false): readonly Column<GrantItem>[] {
   const { t } = useI18n();
   return [
     {
@@ -106,7 +117,7 @@ function useGrantColumns(): readonly Column<GrantItem>[] {
         grant.until !== null && grant.revoked_at === null ? (
           <span className="inline-flex items-center gap-1" data-testid="merge.grants.until.line">
             {/* the header names the column from `md`; on a phone the word stands before the time */}
-            <span className="md:sr-only">{t('merge.grants.until')}</span>
+            <span className={headless ? '' : 'md:sr-only'}>{t('merge.grants.until')}</span>
             <TimeLabel at={Date.parse(grant.until)} testId="merge.grants.until" />
           </span>
         ) : null,
@@ -136,46 +147,28 @@ function useGrantColumns(): readonly Column<GrantItem>[] {
   ];
 }
 
-const grantRow = (item: GrantItem) => ({
+export const grantRow = (item: GrantItem) => ({
   'data-testid': 'merge.grants.row',
   'data-grant': item.grant.id,
   'data-revoked': String(item.grant.revoked_at !== null),
 });
 
-/** The first ten grants in the card table, the rest in place on request (calm pages C3). */
+/** The newest open grants in the card table. */
 function GrantTable({ items }: { readonly items: readonly GrantItem[] }) {
   const { t } = useI18n();
   const columns = useGrantColumns();
-  const rest = items.slice(OVERVIEW_LIMIT);
   return (
-    <>
-      {/* the table reaches the card's edges, as the profiles table of the same page */}
-      <div className="-mx-4 border-y border-gray-200">
-        <ResponsiveTable<GrantItem>
-          label={t('merge.grants.title')}
-          columns={columns}
-          rows={items}
-          getKey={grantKey}
-          rowAttributes={grantRow}
-          testId="merge.grants.list"
-        />
-      </div>
-      {rest.length > 0 && (
-        <Disclosure summary={t('merge.grants.all', { count: String(items.length) })} testId="merge.grants.all">
-          <div className="-mx-4 border-y border-gray-200">
-            <ResponsiveTable<GrantItem>
-              label={t('merge.grants.title')}
-              columns={columns}
-              rows={rest}
-              limit={rest.length}
-              getKey={grantKey}
-              rowAttributes={grantRow}
-              testId="merge.grants.rest"
-            />
-          </div>
-        </Disclosure>
-      )}
-    </>
+    // the table reaches the card's edges, as the profiles table of the same page
+    <div className="-mx-4 border-y border-gray-200">
+      <ResponsiveTable<GrantItem>
+        label={t('merge.grants.title')}
+        columns={columns}
+        rows={items}
+        getKey={grantKey}
+        rowAttributes={grantRow}
+        testId="merge.grants.list"
+      />
+    </div>
   );
 }
 
@@ -376,33 +369,23 @@ export function MergeGrantsSection({
   readonly members: readonly string[];
 }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const headingId = useId();
   const [grants, setGrants] = useState<Load<GrantList>>({ kind: 'loading' });
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<ChangeFailure | null>(null);
+  const { busy, failed, act } = useChange();
   // the hub's answer whether the reader is a merge manager; never a role of the browser's own
   const manage = grants.kind === 'ready' && grants.value.canManage;
+  const begin = useNewestRead();
   const read = useCallback(() => {
-    listGrants(app.tasks, wg).then(
-      (value) => setGrants({ kind: 'ready', value }),
-      (caught: unknown) => setGrants({ kind: 'failed', code: requestErrorCode(caught) }),
+    const isNewest = begin();
+    listGrants(app.tasks, wg, { state: 'open', limit: OVERVIEW_LIMIT }).then(
+      (value) => isNewest() && setGrants({ kind: 'ready', value }),
+      (caught: unknown) => isNewest() && setGrants({ kind: 'failed', code: requestErrorCode(caught) }),
     );
-  }, [app, wg]);
+  }, [app, wg, begin]);
   useEffect(read, [read]);
-  const act = async (work: () => Promise<unknown>) => {
-    setBusy(true);
-    setFailed(null);
-    try {
-      await work();
-      read();
-    } catch (caught) {
-      setFailed(changeFailure(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const count = grants.kind === 'ready' && grants.value.grants.length > 0 ? grants.value.grants.length : null;
+  const total = grants.kind === 'ready' ? grants.value.total : null;
+  const all = `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/settings/merge-grants`;
   return (
     <section className={CARD_SECTION} aria-labelledby={headingId} data-testid="merge.grants">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -412,9 +395,11 @@ export function MergeGrantsSection({
         <Info topic={t('merge.grants.title')} testId="merge.grants.info">
           {t('merge.grants.intro')}
         </Info>
-        {count !== null && (
+        {total !== null && total > 0 && (
           <span className="font-mono text-xs text-gray-500" data-testid="merge.grants.count">
-            {count}
+            {total > ROWS_COUNTED
+              ? t('calm.list.over', { count: formatNumber(ROWS_COUNTED, locale) })
+              : formatNumber(total, locale)}
           </span>
         )}
       </div>
@@ -425,26 +410,35 @@ export function MergeGrantsSection({
       )}
       {grants.kind === 'failed' && (
         <p role="alert" className="text-sm text-red-800" data-testid="merge.grants.failed" data-code={grants.code}>
-          {t('merge.grants.failed')}
+          {t('merge.grants.failed')} <Again onClick={read} testId="merge.grants.retry" />
         </p>
       )}
-      {grants.kind === 'ready' &&
-        (grants.value.grants.length === 0 ? (
-          <p className="text-sm text-gray-600" data-testid="merge.grants.none">
-            {t('merge.grants.none')}
-          </p>
-        ) : (
-          <GrantTable
-            items={grants.value.grants.map((grant) => ({
-              org,
-              grant,
-              manage,
-              busy,
-              onRevoke: (id: string) => void act(() => revokeGrant(app.tasks, wg, id)),
-            }))}
-          />
-        ))}
-      {grants.kind === 'ready' && grants.value.cut && <p className="text-xs text-gray-500">{t('merge.grants.cut')}</p>}
+      {grants.kind === 'ready' && (
+        <Overview
+          total={grants.value.total}
+          bound={ROWS_COUNTED}
+          more={grants.value.next !== null}
+          allTo={`${all}?state=open`}
+          remainder={{ label: t('merge.grants.ended'), to: `${all}?state=revoked` }}
+          testId="merge.grants.overview"
+        >
+          {grants.value.grants.length === 0 ? (
+            <p className="text-sm text-gray-600" data-testid="merge.grants.none">
+              {t('merge.grants.none')}
+            </p>
+          ) : (
+            <GrantTable
+              items={grants.value.grants.map((grant) => ({
+                org,
+                grant,
+                manage,
+                busy,
+                onRevoke: (id: string) => void act(() => revokeGrant(app.tasks, wg, id), read),
+              }))}
+            />
+          )}
+        </Overview>
+      )}
       {failed !== null && <ChangeFailed failure={failed} testId="merge.grants.action_failed" />}
       {manage ? (
         <GrantForm
@@ -452,7 +446,7 @@ export function MergeGrantsSection({
           org={org}
           busy={busy}
           onGrant={(personId, repo, base, until) =>
-            void act(() => setGrant(app.tasks, wg, { personId, repo, base, until }))
+            void act(() => setGrant(app.tasks, wg, { personId, repo, base, until }), read)
           }
         />
       ) : (
@@ -464,7 +458,7 @@ export function MergeGrantsSection({
         )
       )}
       <Freeze org={org} />
-      <MergeManagersSection org={org} admin={admin} candidates={members} />
+      <MergeManagersSection org={org} wg={wg} admin={admin} candidates={members} />
     </section>
   );
 }

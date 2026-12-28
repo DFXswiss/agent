@@ -682,7 +682,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: attention-tree
   - Screen: screens/home
-  - Command: `task show --task` (the task with its session tree)
+  - Command: `task show --task` (the task with its session tree; the screen shows the ten newest agents of the task and links the rest)
   - State: done
 - Action: attention-connect-github
   - Screen: screens/home
@@ -718,7 +718,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: members-access
   - Screen: screens/members (accounts and access for admins: passkeys, agent pairings, valid browser sessions; ADR-1811)
-  - Command: `member access --org`
+  - Command: `member access --org --user`
   - State: done
 - Action: members-invite
   - Screen: screens/members
@@ -1178,8 +1178,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `device retire --device --reason`
   - State: done
 - Action: task-model-access
-  - Screen: screens/task (the card that connects the Claude subscription after `model_access_unavailable`; the hub continues the task, ADR-079)
-  - Command: `task show`, `claude connect`
+  - Screen: screens/task (the card that connects the missing access of either agent program after `model_access_unavailable` or `combination_unavailable` with the detail `credential`; the hub continues the task, ADR-079)
+  - Command: `task show`, `claude connect`, `program login`
   - State: done
 - Action: task-auto-assign
   - Screen: screens/home (an admin's first task in a workgroup without a device assigns a platform device, ADR-079)
@@ -1762,6 +1762,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: step-confirmations-confirm
 - Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
   - Actions: step-confirmations-decline
+- Route: `GET /v1/me/passkeys`
+  - Actions: passkey-list
 - Route: `GET /v1/me/approval-passkeys`
   - Actions: release-keys-list, deploy-approve
 - Route: `POST /v1/me/approval-passkeys/register/begin`
@@ -1917,7 +1919,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `GET /v1/orgs/{org}/session-starts`
   - Actions: session-starts
 - Route: `GET /v1/tasks/{task}/sessions`
-  - Actions: task-sessions-all
+  - Actions: attention-tree, task-sessions-all
 - Route: `PUT /v1/tasks/{task}/watch`
   - Actions: task-watchers
 - Route: `DELETE /v1/tasks/{task}/watch`
@@ -2114,6 +2116,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: org-list, members-list
 - Route: `GET /v1/orgs/{org}/access`
   - Actions: members-access
+- Route: `GET /v1/orgs/{org}/access/{user}/entries`
+  - Actions: members-access
+- Route: `GET /v1/orgs/{org}/members/count`
+  - Actions: members-list
 - Route: `GET /v1/orgs/{org}/support`
   - Actions: support-release-list
 - Route: `POST /v1/orgs/{org}/log`

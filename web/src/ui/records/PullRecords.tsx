@@ -232,7 +232,8 @@ function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => 
     };
   }, [on, visible, shown, read]);
   // an offer differs from what the page shows: it is set only then, and dropped whenever the page shows another read
-  // (`apply`, `retry`, the read of the first effect) or a later read finds what the page shows; the line that applies it stands only while there is one
+  // (`apply`, `retry`, the read of the first effect) or a later read finds what the page shows; the line that applies
+  // it stands only while there is one
   const apply = () => {
     setLoad({ kind: 'ready', view: fresh! });
     setFresh(null);

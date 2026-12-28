@@ -94,6 +94,7 @@ def test_the_admin_sees_devices_vms_and_sessions(watch: Watch) -> None:
         "latest": vms[vm]["latest"],
         "stale": False,
         "cpu_state": None,
+        "sessions_total": 0,
     }
     assert vms[hidden_vm]["state"] == "stopped"
     assert vms[hidden_vm]["latest"] is None
@@ -282,7 +283,8 @@ def test_a_work_vm_whose_deletion_was_confirmed_is_listed_no_more(watch: Watch) 
 
 def test_a_deletion_confirmed_between_the_two_reads_is_not_shown(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #1887: the list of work VMs (`org_view`) and their newest samples (`latest_samples`) are two
-    statements; a `deleted` sample that commits between them never shows a work VM in the state `deleted`."""
+    statements; a `deleted` sample that commits between them never shows a work VM in the state `deleted`. Both read
+    one snapshot, so this answer shows the VM as it was and the next one shows it no more."""
     session = watch.session(watch.own, watch.mine.default_wg)[1]
     watch.sample("workvm", "wvm-0c000004", watch.own, age=30, session=session)
     original = read.org_view
@@ -293,8 +295,10 @@ def test_a_deletion_confirmed_between_the_two_reads_is_not_shown(watch: Watch, m
         return view
 
     monkeypatch.setattr(read, "org_view", racing)
-    body = overview(watch, watch.member)
-    assert body["workvms"] == []
+    (shown,) = overview(watch, watch.member)["workvms"]
+    assert (shown["workvm_id"], shown["latest"]["state"]) == ("wvm-0c000004", "running")
+    monkeypatch.setattr(read, "org_view", original)
+    assert overview(watch, watch.member)["workvms"] == []
 
 
 def test_a_sample_carries_the_network_rates_since_the_sample_before(watch: Watch) -> None:

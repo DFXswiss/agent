@@ -6,14 +6,15 @@ An answer outside the API shape is refused."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from .conftest import Tool
-from .fakes.repo_overview import repos
+from .fakes.repo_overview import RULES_MAX, repos
 from .hubfake import HubFake, User
-from .seeding import default_wg
+from .seeding import default_wg, reader
 from .test_attention import org_of
 
 AGENT, APP = "example-org/agent", "example-org/app"
@@ -67,14 +68,77 @@ def test_the_release_gate_of_main_is_set(tool: Tool, hub: HubFake, org: str) -> 
     assert (code != 0, shown["error"]) == (True, "hub_refused")
 
 
-@pytest.mark.parametrize(("option", "value"), [("--base", "main"), ("--base", "staging"), ("--repo", "example-org/no")])
-def test_a_refusal_of_the_hub_is_shown(tool: Tool, hub: HubFake, org: str, option: str, value: str) -> None:
-    named = {"--repo": AGENT, "--merge-after": "review1", option: value}
+def test_the_default_is_stored_only_in_place_of_a_rule(tool: Tool, hub: HubFake, org: str) -> None:
+    """Both reviews for everybody hold without a rule, so a first save of them stores none; after another value they
+    are the stored form of the default."""
+    save = ("repo", "merge-rule", "set", "--org", org, "--repo", AGENT, "--merge-after")
+    for value, stored in (("both", []), ("review1", ["review1"]), ("both", ["both"])):
+        code, shown = tool.run(*save, value)
+        assert (code, [rule["merge_after"] for rule in shown["rules"]]) == (0, stored)
+
+
+def test_the_rules_are_listed_by_repository_and_base(tool: Tool, hub: HubFake, org: str) -> None:
+    for repo, base in ((APP, "develop"), (AGENT, "next"), (AGENT, "develop")):
+        code, shown = tool.run(
+            "repo", "merge-rule", "set", "--org", org, "--repo", repo, "--base", base, "--merge-after", "review1"
+        )
+        assert code == 0, shown
+    code, shown = tool.run("repo", "merge-rule", "list", "--org", org)
+    assert (code, [(rule["repo"], rule["base"]) for rule in shown["rules"]]) == (
+        0,
+        [(AGENT, "develop"), (AGENT, "next"), (APP, "develop")],
+    )
+
+
+def test_an_ordinary_member_reads_the_rules_and_changes_none(
+    tool: Tool, hub: HubFake, org: str, tmp_path: Path
+) -> None:
+    member, _bob, team, _wg = reader(tool, hub, tmp_path)
+    save = ("repo", "merge-rule", "set", "--org", team, "--repo", AGENT, "--merge-after")
+    code, shown = tool.run(*save, "review1")
+    assert code == 0, shown
+    stored = [dict(rule) for rule in repos(hub).rules]
+    code, shown = member.run(*save, "both")
+    assert (code != 0, shown["hub_error"], shown["status"]) == (True, "forbidden", 403)
+    assert repos(hub).rules == stored
+    code, shown = member.run("repo", "merge-rule", "list", "--org", team)
+    assert (code, [rule["merge_after"] for rule in shown["rules"]]) == (0, ["review1"])
+
+
+def test_no_new_rule_beyond_the_limit(tool: Tool, hub: HubFake, org: str) -> None:
+    row = {"repo": AGENT, "merge_after": "review1", "pulls": "all", "repair_ignores": False}
+    row = {**row, "set_by": None, "set_at": "2026-12-26T12:00:00.000Z"}
+    repos(hub).rules = [{**row, "base": f"base-{number:03d}"} for number in range(RULES_MAX)]
+    save = ("repo", "merge-rule", "set", "--org", org, "--repo", AGENT)
+    code, shown = tool.run(*save, "--merge-after", "review1")  # `develop`, a new rule
+    assert (code != 0, shown["error"], repos(hub).refused) == (True, "hub_refused", [""])
+    assert len(repos(hub).rules) == RULES_MAX
+    code, shown = tool.run(*save, "--base", "base-000", "--merge-after", "both")  # a stored one still changes
+    assert (code, shown["rules"][0]["merge_after"]) == (0, "both")
+
+
+@pytest.mark.parametrize(
+    ("changed", "pointer"),
+    [
+        ({"--base": "main"}, "/base"),
+        ({"--base": "staging"}, "/base"),
+        ({"--base": "Main"}, "/base"),
+        ({"--base": "Staging"}, "/base"),
+        ({"--repo": "example-org/no"}, "/repo"),
+        ({"--merge-after": "both", "--pulls": "admins"}, "/pulls"),
+        ({"--base": "main", "--merge-after": "release_gate", "--repair-ignores": "on"}, "/repair_ignores"),
+    ],
+)
+def test_a_refusal_of_the_hub_is_shown(
+    tool: Tool, hub: HubFake, org: str, changed: dict[str, str], pointer: str
+) -> None:
+    named = {"--repo": AGENT, "--merge-after": "review1", **changed}
     code, shown = tool.run(
         "repo", "merge-rule", "set", "--org", org, *(word for pair in named.items() for word in pair)
     )
     assert code != 0
     assert shown["error"] == "hub_refused"
+    assert repos(hub).refused == [pointer]
     assert repos(hub).rules == []
 
 

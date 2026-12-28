@@ -216,8 +216,8 @@ class Inputs:
     guard_pin: str | None = None
     """The revision the repository's guard workflow pins, for the provenance only."""
     release_gate: str | None = None
-    """The state on the head of the release gate of the base, declared or named by the organization's setting, and of
-    every check its rulesets require (`RELEASE_GATE_STATES`); None when the hub did not read it."""
+    """The state on the head of the release gate of the base, named by the organization's setting, and of every check
+    its rulesets require (`RELEASE_GATE_STATES`); None when the hub did not read it."""
     classes: bool = False
     """The switch `finding_classes` of the hub (ADR-2294): on, a feature head also needs `merge_blockers`."""
     open_blockers: int | None = None

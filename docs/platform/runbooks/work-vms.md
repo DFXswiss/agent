@@ -345,7 +345,7 @@ its content moves to a volume without one, with supported commands only (`agent_
   (`03-api.md` §4.6.2) -, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work
   VM and did nothing outside the platform yet by a cut and a repeat there), places new subagents there;
   a test run's VM the hub places by itself on the least loaded eligible device while the feature switch
-  `placed_test_runs` is on (ADR-1776; it ships off in `dev`, `stg` and `prd`, and while it is off a test run stays on its
+  `placed_test_runs` is on (ADR-1776; its environments in `src/agent_hub/features.json`; while it is off a test run stays on its
   session's device, an open deviation of E-78 that ML-19 of `runner-host-inventory.md` names), and CI checks stay on
   their device (ADR-631, addendum of 2026-12-12).
   On the short device this shows as sessions ending `stopped` with `device_short` and their work

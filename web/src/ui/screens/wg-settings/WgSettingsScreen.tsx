@@ -22,7 +22,7 @@ import { useParams } from 'react-router-dom';
 import { USER, WG } from '../../../core/log/state';
 import { mergeRequestsOn } from '../../../core/work/features';
 import { MergeGrantsSection } from '../../merges/MergeGrantsSection';
-import { DeployTargetsSection } from '../../release/DeployTargetsSection';
+import { DeployTargetsSection, readersOf } from '../../release/DeployTargetsSection';
 import { pullOnce } from '../../../core/tasks/pull';
 import {
   type FieldError,
@@ -350,18 +350,7 @@ export function WgSettingsScreen() {
       />
       <MacBookingSection wg={wg} writer={state.canWriteWg(userId, wg)} />
       <ProductionLogsSection wg={wg} admin={state.isAdmin(userId)} />
-      <DeployTargetsSection
-        org={org}
-        wg={wg}
-        writer={state.canWriteWg(userId, wg)}
-        members={[...state.principals.values()]
-          .filter(
-            (principal) =>
-              principal.kind === USER && state.member(principal.id) !== null && state.canRead(principal.id, WG, wg),
-          )
-          .map((principal) => principal.id)
-          .sort()}
-      />
+      <DeployTargetsSection org={org} wg={wg} writer={state.canWriteWg(userId, wg)} members={readersOf(state, wg)} />
       {state.canRelease(userId, wg) && <SupportSection org={org} wg={wg} state={state} directory={directory} />}
       {mergesOn && (
         <MergeGrantsSection
