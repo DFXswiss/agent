@@ -5,8 +5,8 @@
 // phone with its CPU ×4), or a request the page waited for that took longer than 50 ms at the hub (`Server-Timing:
 // hub`), both scaled by the slowdown of the test device calibrated in the tab (`speed.ts`), is printed and annotated
 // and fails no test (ADR-3753, `helpers/time-report.ts`); the line `PAGE-TIME` of each visit carries its times, as
-// measured, into the list of the page times, which judges them (`pageTimeLine`). The check fails when the content did not show, when the
-// visit read nothing from the hub or when a request names no hub time.
+// measured and unrounded, into the list of the page times, which judges them (`pageTimeLine`). The check fails when
+// the content did not show, when the visit read nothing from the hub or when a request names no hub time.
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { reportTimes } from '../helpers/time-report.ts';
 import { slowdown } from './speed.ts';
@@ -152,11 +152,14 @@ export async function inAppVisit(
         )
         .map((entry) => {
           const hub = (entry as PerformanceResourceTiming).serverTiming.find((timing) => timing.name === 'hub');
-          return { name: new URL(entry.name).pathname, hubMs: hub === undefined ? null : Math.round(hub.duration) };
+          // as the hub sends it (one decimal, `Server-Timing` of `agent_hub/http/headers.py`), not rounded further:
+          // 50.4 ms at the hub is over 50 ms (the list judges the value as it arrives)
+          return { name: new URL(entry.name).pathname, hubMs: hub === undefined ? null : hub.duration };
         }),
     { from: since, to: until },
   );
-  return { ms: shown === null ? null : Math.round(shown - since), waited };
+  // unrounded as well: a visit of 100.4 ms is over 100 ms
+  return { ms: shown === null ? null : shown - since, waited };
 }
 
 /** Measures the page `id` at `path` against the budget when it is held (`HELD`); prints the visit and reports its times

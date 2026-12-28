@@ -761,8 +761,9 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   per kind costs at most twice the chat at 1 000 (time until usable, heap).
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
-- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown.
-  A visit that reads nothing from the hub, or a request without `Server-Timing`, fails as well; each visit prints a `PAGE-BUDGET …` line.
+- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and timed until it shows its content, with the hub time of every request of the visit (`Server-Timing`).
+  A time over its bound (100 ms, phone 400 ms, 50 ms at the hub) fails no test (ADR-3753): each visit prints a `PAGE-BUDGET …` line and the line `PAGE-TIME` with its times as measured, and the list of the page times ([page-times.csv](../measurements/page-times.csv), `scripts/page_times.py`) judges them at the bounds.
+  The test fails only when the content did not show, the visit read nothing from the hub or a request has no `Server-Timing`.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
   multiplied by the slowdown of the tab calibrated in the run (`web/e2e/volume/speed.ts`: a fixed piece of work timed
