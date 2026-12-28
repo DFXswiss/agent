@@ -89,9 +89,9 @@ MISSING = {
         " `" + COMMAND + "` or opens “All subscriptions”, which stores the new one for the members."
     ),
     "outside": (
-        "Address not stored (pool subscription {id}) - only the platform operator who owns this subscription can store"
-        " it, and that operator is no member of this organization; an admin of this organization asks the platform's"
-        " support, naming the subscription's ID, to add that operator as a member, whose next `"
+        "Address not stored (subscription {id}) - it belongs to nobody in this organization, and only its owner can"
+        " store it; for a subscription of the DFX pool, an admin of this organization asks the platform's support,"
+        " naming the subscription's ID, to add the platform operator who owns it as a member, whose next `"
         + COMMAND
         + "` or visit to “All subscriptions” stores it."
     ),
@@ -245,8 +245,9 @@ class Opener:
 def named(opener: Opener, record_id: str, address: object, owner: str | None = None) -> dict[str, Any]:
     """The title of a subscription of another owner by the hub's `address` of its row (module docstring): `{title,
     email}` with its address, else `missing` with the reason - the hub's, `unloaded` for an answer without one or a key
-    the reader does not hold, `unopened` for one that does not open; `owner` names the organization in an admin's
-    step."""
+    the reader does not hold, `unopened` for one that does not open. `owner` names the organization in an admin's step:
+    the hub's reasons `admins` and `admins_login` say that an organization holds the record; for `unopened` it is one
+    only when the address is sealed for that very owner, and a person's ID is never named."""
     parsed = hub_address(address)
     if parsed is None:
         return missing("unloaded", record_id)
@@ -257,7 +258,7 @@ def named(opener: Opener, record_id: str, address: object, owner: str | None = N
     if email is None:
         return missing("unloaded", record_id)
     if email is False or not is_address(email):
-        return missing("unopened", record_id, org=owner)
+        return missing("unopened", record_id, org=owner if owner == sealed["org_id"] else None)
     return {"title": email, "email": email}
 
 
