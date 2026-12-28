@@ -570,6 +570,7 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "Merging the branch now requires a person's approval.",
         "With the change to the gate every payout now needs a person's approval.",
         "Without a Review 2, the pull request now needs a person's approval.",
+        "I enabled the ruleset. The branch now requires a person's approval to merge.",
         "With the new gate, the pull request now needs a person's approval before the merge.",
         "When a pull request changes a migration, the pull request now needs a person's approval.",
         "If the author is a bot, the change now requires a person's approval.",

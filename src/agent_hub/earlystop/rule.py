@@ -101,7 +101,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-VERSION = 6
+VERSION = 7
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). 2 since #2310 (Review 2
 of #2194, findings 4 to 6): a released hub may have sent version 1 while the switch `work_through` was on, and a rule
 already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`). 3 since #2335 (the first review
@@ -111,7 +111,8 @@ reach it and a report naming 2 would not say which patterns matched. 4 since #24
 forms in a request form): #2335 is merged, so a hub built from it may have sent version 3, for the same reason. 5 since
 #3282: a line "Open for a person: ..." is an early stop, no longer taken out unread. 6 since #3561, for the same reason:
 a report excuses no review or approval of the session's own work beside its protection, and "the change now needs a
-person's approval" is a park."""
+person's approval" is a park. 7 since the follow-up of #3561, for the same reason: a branch is no such change, since a
+protection of the branch is what the session set up."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
@@ -145,7 +146,7 @@ warte ich auf deine Freigabe", "damit wartet der Pull Request auf dich")."""
 _OWN_WORK = (
     r"^(?:[-*+>]\s+)*"
     r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t)\b(?:(?!\bbecause\b).)*\bbecause\s+)?"
-    r"(?:the|this|my)\s+(?:change|pull\s+request|pr|branch|commit|fix|patch|work)(?:\s+#?\d+)?"
+    r"(?:the|this|my)\s+(?:change|pull\s+request|pr|commit|fix|patch|work)(?:\s+#?\d+)?"
 )
 """The session's own work as the subject of a whole sentence or of the reason why it did not do something: that it "now
 needs a person's approval" parks it. Anywhere else the words say what a product does ("without a Review 2, the pull
