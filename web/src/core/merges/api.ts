@@ -9,21 +9,21 @@
 // - `requestMerge`: `POST /v1/workgroups/{wg}/merge-requests {repo, number, base, head_sha, idempotency_key}` with the
 //   target the person confirmed, never another one; the hub checks it again and pins the request. The page sends it
 //   only as a person's approval of a release into `main`.
-// - `listRequests`, `findRequest` (one request from the list: ADR-1660 has no route of one request), `cancelRequest`.
-// - `loadHistory`: the decision history of a request from the audit the hub writes for every transition
-//   (`GET /v1/orgs/{org}/audit?action=pr.merge_request&wg=`), or why the reader may not see it.
+// - `newestRequest`: the newest request of one pull request, the only one a view of it shows; `cancelRequest`. The
+//   decision history of a request is `history.ts`.
 // - `listGrants`, `setGrant`, `revokeGrant`, `loadFreeze`, `setFreeze`: set by a merge manager, a dedicated right (the
-//   owner's decision of 2026-12-18); the hub says with `can_manage` whether the reader is one.
+//   owner's decision of 2026-12-18); the hub says with `can_manage` whether the reader is one. `holdsGrant`: whether
+//   one person holds an open grant the caller looks for.
 // - `listManagers`, `setManager`, `endManager`: the merge managers of the organization, appointed and ended by an
 //   admin.
+// - The grants and the managers come as pages, newest first, with the hub's total on the first one
+//   (contracts/changes/LISTS-MERGES.md).
 // - `mergeErrorReason`: the reason of a refusal (`409 conflict` or `403 forbidden` with `detail.reason`), else null.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import {
-  AUDIT_ACTION,
-  eventOfAuditRow,
   isBranch,
   isCanManage,
   isMergeFreeze,
@@ -33,7 +33,6 @@ import {
   isReleaseBase,
   isSha,
   KEY,
-  type MergeEvent,
   type MergeFreeze,
   type MergeGrant,
   type MergeManager,
@@ -173,78 +172,67 @@ export async function requestMerge(context: Client, target: MergeTarget, key?: s
   return requestOf(found);
 }
 
-export interface RequestList {
-  readonly requests: readonly MergeRequest[];
-  readonly cut: boolean;
+/** What a page of a merge list asks for: its state, the most rows and the place behind which it begins. */
+export interface Paged<S extends string> {
+  /** Only the rows of this state; null for every row. */
+  readonly state: S | null;
+  readonly limit: number;
+  readonly before?: string | null;
 }
 
-export async function listRequests(context: Client, wg: string): Promise<RequestList> {
-  const answer = await context.client.request('GET', requests(wg));
-  if (!isRecord(answer) || !Array.isArray(answer.requests) || typeof answer.cut !== 'boolean') return invalid();
-  if (!answer.requests.every(isMergeRequest)) return invalid();
-  return { requests: answer.requests.map(requestOf), cut: answer.cut };
+/** The most rows the hub counts exactly (contracts/changes/LISTS-MERGES.md): one more says that there are more. */
+export const ROWS_COUNTED = 10_000;
+
+/** The end of a page: the hub's place of the next one, null at the end of the list, and on the first page its number of
+ *  all rows of the filter, null on every other page; above `ROWS_COUNTED` it says "more than" that bound. */
+export interface PageEnd {
+  readonly next: string | null;
+  readonly total: number | null;
 }
 
-/** One request from the workgroup's list (ADR-1660 has no route of one request); `not_found` when the list has none. */
-export async function findRequest(context: Client, wg: string, id: string): Promise<MergeRequest> {
-  const found = (await listRequests(context, wg)).requests.find((item) => item.id === id);
-  if (found === undefined) throw new HubError('not_found', 404);
-  return found;
+/** The parameters of a page (`Paged`). */
+const pageQuery = (page: Paged<string>): string =>
+  new URLSearchParams({
+    ...(page.state !== null && { state: page.state }),
+    limit: String(page.limit),
+    ...(page.before !== undefined && page.before !== null && { before: page.before }),
+  }).toString();
+
+/** The hub's place of the next page of `answer`, null at the end; `unavailable` for another form. */
+export function nextOf(answer: Readonly<Record<string, unknown>>): string | null {
+  const next = answer.next_before ?? null;
+  return next === null || (typeof next === 'string' && next.length > 0 && next.length <= 256) ? next : invalid();
 }
 
-/** The audit rows of one page of a history: the hub's most (`q_limit_list`). */
-export const HISTORY_ROWS = 200;
-/** The pages a history reads at most; beyond them it says that older transitions are left out (`cut`). */
-export const HISTORY_PAGES = 5;
+/** The hub's number of all rows in `answer`, null where it names none; `unavailable` for another form. */
+export function totalOf(answer: Readonly<Record<string, unknown>>): number | null {
+  const total = answer.total ?? null;
+  if (!(total === null || (Number.isSafeInteger(total) && (total as number) >= 0))) return invalid();
+  return total as number | null;
+}
 
-/** A request's decision history, or why it is not shown. */
-export type History =
-  /** `cut`: the window since the request was created held more rows than `HISTORY_PAGES` pages. */
-  | { readonly kind: 'events'; readonly events: readonly MergeEvent[]; readonly cut: boolean }
-  /** The audit refused the reader (`forbidden`) or is not there (`not_found`): the request stays shown. */
-  | { readonly kind: 'refused'; readonly code: string };
+/** The end of the page `answer`; `unavailable` for another form. */
+const endOf = (answer: Readonly<Record<string, unknown>>): PageEnd => ({
+  next: nextOf(answer),
+  total: totalOf(answer),
+});
 
-/** The decision history of a request, oldest first: the audit rows `pr.merge_request` of the workgroup since the
- *  request was created that name it (`GET /v1/orgs/{org}/audit?action=&wg=&target=&from=`, the audit the hub writes
- *  for every transition, filtered by the hub to the request), page by page along `next_before`, at most
- *  `HISTORY_PAGES` pages; a row of another request is left out here as well. */
-export async function loadHistory(
+/** The newest request of one pull request in the workgroup, null when it has none. At most one request of a pull
+ *  request waits or runs and a new one is refused meanwhile (ADR-1660 section 2), so a live one is the newest. */
+export async function newestRequest(
   context: Client,
-  org: string,
   wg: string,
-  request: Pick<MergeRequest, 'id' | 'created_at'>,
-): Promise<History> {
-  const rows: unknown[] = [];
-  let before: string | null = null;
-  for (let page = 0; page < HISTORY_PAGES; page += 1) {
-    const query = new URLSearchParams({
-      action: AUDIT_ACTION,
-      wg,
-      target: request.id,
-      from: request.created_at,
-      limit: String(HISTORY_ROWS),
-      ...(before !== null && { before }),
-    });
-    let answer: unknown;
-    try {
-      answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/audit?${query.toString()}`);
-    } catch (caught) {
-      if (caught instanceof HubError && (caught.code === 'forbidden' || caught.code === 'not_found')) {
-        return { kind: 'refused', code: caught.code };
-      }
-      throw caught;
-    }
-    if (!isRecord(answer) || !Array.isArray(answer.rows)) return invalid();
-    const after = answer.next_before ?? null;
-    if (!(after === null || (typeof after === 'string' && after.length > 0 && after.length <= 256))) return invalid();
-    rows.push(...answer.rows);
-    before = after;
-    if (before === null) break;
-  }
-  const mine = rows.filter((row) => isRecord(row) && row.target_id === request.id).map(eventOfAuditRow);
-  if (mine.some((event) => event === null)) return invalid();
-  const events = (mine as MergeEvent[]).sort((a, b) => a.at.localeCompare(b.at));
-  return { kind: 'events', events, cut: before !== null };
+  repo: string,
+  number: number,
+): Promise<MergeRequest | null> {
+  const query = new URLSearchParams({ repo: repo.toLowerCase(), number: String(number), limit: '1' });
+  const answer = await context.client.request('GET', `${requests(wg)}?${query.toString()}`);
+  if (!isRecord(answer) || !Array.isArray(answer.requests) || !answer.requests.every(isMergeRequest)) return invalid();
+  const [found] = answer.requests;
+  if (found === undefined) return null;
+  // the hub answered another pull request than the one asked for: never taken as this one's
+  if (found.repo.toLowerCase() !== repo.toLowerCase() || found.number !== number) return invalid();
+  return requestOf(found);
 }
 
 export async function cancelRequest(context: Client, wg: string, id: string): Promise<MergeRequest> {
@@ -254,18 +242,42 @@ export async function cancelRequest(context: Client, wg: string, id: string): Pr
   return requestOf(found);
 }
 
-export interface GrantList {
+/** The states of the grants the hub filters by: a grant whose end passed is open until somebody revokes it. */
+export type GrantState = 'open' | 'revoked';
+
+export interface GrantList extends PageEnd {
   readonly grants: readonly MergeGrant[];
-  readonly cut: boolean;
   /** Whether the reader is a merge manager who sets and revokes grants: the hub's `can_manage`, false without it. */
   readonly canManage: boolean;
 }
 
-export async function listGrants(context: Client, wg: string): Promise<GrantList> {
-  const answer = await context.client.request('GET', grants(wg));
-  if (!isRecord(answer) || !Array.isArray(answer.grants) || typeof answer.cut !== 'boolean') return invalid();
-  if (!answer.grants.every(isMergeGrant) || !isCanManage(answer.can_manage)) return invalid();
-  return { grants: answer.grants.map(grantOf), cut: answer.cut, canManage: answer.can_manage === true };
+async function readGrants(context: Client, wg: string, query: string): Promise<GrantList> {
+  const answer = await context.client.request('GET', `${grants(wg)}?${query}`);
+  if (!isRecord(answer) || !Array.isArray(answer.grants) || !answer.grants.every(isMergeGrant)) return invalid();
+  if (!isCanManage(answer.can_manage)) return invalid();
+  return { grants: answer.grants.map(grantOf), canManage: answer.can_manage === true, ...endOf(answer) };
+}
+
+/** One page of the grants of a workgroup, newest first. */
+export const listGrants = (context: Client, wg: string, page: Paged<GrantState>): Promise<GrantList> =>
+  readGrants(context, wg, pageQuery(page));
+
+/** Whether `person` holds an open grant in the workgroup that `fits`: the hub's pages of the person's own open grants
+ *  until one does. */
+export async function holdsGrant(
+  context: Client,
+  wg: string,
+  person: string,
+  fits: (grant: MergeGrant) => boolean,
+): Promise<boolean> {
+  let before: string | null = null;
+  do {
+    const query = new URLSearchParams({ state: 'open', person, ...(before !== null && { before }) });
+    const page: GrantList = await readGrants(context, wg, query.toString());
+    if (page.grants.some(fits)) return true;
+    before = page.next;
+  } while (before !== null);
+  return false;
 }
 
 export interface GrantDraft {
@@ -306,9 +318,11 @@ export async function setFreeze(context: Client, org: string, frozen: boolean): 
   return isMergeFreeze(answer) ? freezeOf(answer) : invalid();
 }
 
-export interface ManagerList {
+/** The states of the merge managers the hub filters by. */
+export type ManagerState = 'live' | 'ended';
+
+export interface ManagerList extends PageEnd {
   readonly managers: readonly MergeManager[];
-  readonly cut: boolean;
   /** Whether the reader is a live merge manager (the hub's `can_manage`). */
   readonly canManage: boolean;
 }
@@ -322,12 +336,12 @@ const managerOf = (value: MergeManager): MergeManager => ({
   ended_at: value.ended_at ?? null,
 });
 
-/** The merge managers of an organization: every live one and the newest ended ones. */
-export async function listManagers(context: Client, org: string): Promise<ManagerList> {
-  const answer = await context.client.request('GET', managers(org));
-  if (!isRecord(answer) || !Array.isArray(answer.managers) || typeof answer.cut !== 'boolean') return invalid();
-  if (!answer.managers.every(isMergeManager) || !isCanManage(answer.can_manage)) return invalid();
-  return { managers: answer.managers.map(managerOf), cut: answer.cut, canManage: answer.can_manage === true };
+/** One page of the merge managers of an organization, newest first. */
+export async function listManagers(context: Client, org: string, page: Paged<ManagerState>): Promise<ManagerList> {
+  const answer = await context.client.request('GET', `${managers(org)}?${pageQuery(page)}`);
+  if (!isRecord(answer) || !Array.isArray(answer.managers) || !answer.managers.every(isMergeManager)) return invalid();
+  if (!isCanManage(answer.can_manage)) return invalid();
+  return { managers: answer.managers.map(managerOf), canManage: answer.can_manage === true, ...endOf(answer) };
 }
 
 /** Makes one person a merge manager (an admin of the organization, as the hub allows). */

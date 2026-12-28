@@ -251,6 +251,29 @@ def test_a_post_the_provider_refuses_never_stops_the_others_and_only_a_rate_limi
     assert raised.value.partly is (passes and not unsent)
 
 
+QUOTA = WriteRefused("github_403", limited=True, declined=True)
+
+
+@pytest.mark.parametrize(
+    ("answers", "code", "declined"),
+    [
+        ((QUOTA,), "github_403", True),
+        ((WriteRefused("timeout", unsent=True), QUOTA), "github_403", True),
+        ((201, QUOTA), "github_403", False),  # one workflow started
+        ((422, QUOTA), "github_403", False),
+        ((WriteRefused("timeout"), QUOTA), "timeout", False),  # one may have started
+        ((403, 403), "github_403", False),  # a missing permission
+    ],
+)
+def test_a_start_is_declined_only_where_no_workflow_can_have_started(
+    answers: tuple[Any, ...], code: str, *, declined: bool
+) -> None:
+    _asked, call = _calls(*answers)
+    with pytest.raises(WriteRefused, match=f"^{code}$") as raised:
+        GitHubWriter(call, {REPO: ("pr-check.yml", "static.yml")}).write(_write("ci_dispatch"))
+    assert (raised.value.declined, raised.value.unsent) == (declined, False)
+
+
 @pytest.mark.parametrize(
     ("refusal", "passes"),
     [

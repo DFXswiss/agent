@@ -29,7 +29,8 @@ its open calls under their IDs on a new stream, each run once by the target.
 
 The daemon's wiring is `placed_source` on the source (`Deps.shell_for`), and `placed_target` (the placements of the
 desired state) and `hints` (the hint `work.call`) on the target. The hub places a work VM only while its switch
-`work_vm_anywhere` is on, so until then none of them calls anything here.
+`work_vm_anywhere` is on (its environments in `src/agent_hub/features.json`); while it is off, none of them calls
+anything here.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ import hmac
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -207,6 +209,7 @@ class _Placed:
     scratch: Path
     spawn: remote.Spawn | None = None
     hold: remote.Hold = contextlib.nullcontext
+    now: Callable[[], datetime] = jobs.utc_now
     server: remote.RemoteServer | None = None
     task: asyncio.Task[None] | None = None
     again: bool = False
@@ -245,14 +248,16 @@ class Calls:
         scratch: Path,
         spawn: remote.Spawn | None = None,
         hold: remote.Hold = contextlib.nullcontext,
+        now: Callable[[], datetime] = jobs.utc_now,
     ) -> None:
         """The target holds the VM of `placement` and serves its calls from now on (once; a repetition changes
         nothing). `spawn` starts its long-lived processes (`remote.PROCESSES`: `browser_live.spawn_process` of the same
-        shell); without it each of them is refused. `hold` surrounds each while it lives."""
+        shell); without it each of them is refused. `hold` surrounds each while it lives. `now` is the clock `shell`
+        measures the age of a call with (`jobs.CAME`)."""
         found = _checked(placement)
         name = str(found["placement_id"])
         if name not in self.placed:
-            self.placed[name] = _Placed(found, org, shell, scratch, spawn, hold)
+            self.placed[name] = _Placed(found, org, shell, scratch, spawn, hold, now)
 
     def server(self, placement: str) -> remote.RemoteServer | None:
         """The placement's server once a stream brought its key (its `served` is the time of the last call)."""
@@ -311,6 +316,7 @@ class Calls:
                         seal,
                         scratch=found.scratch,
                         clock=self.clock,
+                        now=found.now,
                         spawn=found.spawn,
                         hold=found.hold,
                     )

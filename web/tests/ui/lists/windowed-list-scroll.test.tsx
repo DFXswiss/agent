@@ -3,6 +3,7 @@
 // control; a failed read keeps the rows and is repeated on request only. Where the focus goes is held by
 // `windowed-list.test.tsx`.
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useCallback, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
@@ -71,6 +72,64 @@ beforeEach(() => {
 afterEach(() => {
   watching = [];
   vi.unstubAllGlobals();
+});
+
+/** A capped table: its rows scroll in a frame of their own, and its button turns their order around, of which the list
+ *  hears nothing. */
+function Capped({ items }: { readonly items: readonly Item[] }) {
+  const [turned, setTurned] = useState(false);
+  const frame = useCallback((node: HTMLElement | null) => {
+    if (node === null) return;
+    Object.defineProperty(node, 'scrollHeight', { value: 500 });
+    Object.defineProperty(node, 'clientHeight', { value: 100 });
+  }, []);
+  return (
+    <div ref={frame} style={{ overflowY: 'auto' }}>
+      <button type="button" data-testid="turn" onClick={() => setTurned(!turned)}>
+        turn
+      </button>
+      {(turned ? [...items].reverse() : items).map((item) => (
+        <p key={item.id} data-key={item.id}>
+          <Row item={item} />
+        </p>
+      ))}
+    </div>
+  );
+}
+const capped = (items: readonly Item[]) => view({ items, renderWindow: (rows) => <Capped items={rows} /> });
+
+/** The reader comes near the first or last row in the frame; whether that very row is watched. */
+function edge(at: 0 | -1): boolean {
+  const row = [...document.querySelectorAll('[data-key]')].at(at)!;
+  const found = watching.find(({ targets }) => targets.has(row));
+  if (found === undefined) return false;
+  act(() =>
+    found.report([{ target: row, isIntersecting: true } as unknown as IntersectionObserverEntry], null as never),
+  );
+  return true;
+}
+
+describe('a capped table that brings rows while its frame is scrolled', () => {
+  it('goes on at the row at its edge once a focused row the window had left is gone', async () => {
+    render(capped(make(9)));
+    act(() => screen.getAllByTestId('row')[0]!.focus());
+    edge(-1);
+    edge(-1);
+    // the focused row stays at the edge of the window that left it
+    expect(shown()).toEqual(['r0', ...span(2, 8)]);
+    await act(async () => screen.getAllByTestId('row')[0]!.blur());
+    expect(shown()).toEqual(span(2, 8));
+    expect(edge(0)).toBe(true);
+    expect(shown()).toEqual(span(0, 6));
+  });
+
+  it('goes on at the row at its edge after the table ordered its rows anew', async () => {
+    render(capped(make(9)));
+    await act(async () => fireEvent.click(screen.getByTestId('turn')));
+    expect(shown()).toEqual(span(0, 4).reverse());
+    expect(edge(-1)).toBe(true);
+    expect(shown()).toEqual(span(0, 6).reverse());
+  });
 });
 
 describe('a list that brings rows while scrolling', () => {

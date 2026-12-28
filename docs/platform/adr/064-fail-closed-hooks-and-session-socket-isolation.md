@@ -98,6 +98,7 @@ Changed 2026-12-11 by section 1a: in the compaction window of the `PreCompact` h
   An event stream without any event is passed on empty: nothing in it can make the agent act, and the client then asks
   again without streaming, which it does not do after a refusal.
   An answer that is neither JSON nor holds an event, such as an error page, is refused when the request asked for JSON; when it asked for a stream, it counts as one without any event and nothing of its text is passed on.
+  A text whose last line has no end, or an answer of only the first one or two bytes of a byte order mark, is refused for a stream too, because it may be cut off.
   **Canonical re-serialization:** the upstream's
   bytes of a window answer never reach the client.
   The client gets only the gateway's own serialization of exactly

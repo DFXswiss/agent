@@ -116,6 +116,8 @@ OTHER_BRACES = {
     # the routes of a model credential write named in a comment and the empty array default of the raised tasks of the
     # model retry mark (ADR-2431)
     "20261224160512_model_retry_due": "`PUT /v1/device/credentials/{owner}/{kind}`",
+    # the empty object a mark of the model retry starts from (ADR-2431)
+    "20261227164632_model_retry_kinds": "kinds jsonb NOT NULL DEFAULT '{}'",
     "20261224090004_pull_record_pull_head": "`GET /v1/device/core-reviews/{owner}/{name}/{head}`",
     "20261224090137_subscription_address_head": "`PUT /v1/subscriptions/{id}/addresses`",
     "20261224093002_device_vm_queue_task": '`[{"task_id": <task>}]`',

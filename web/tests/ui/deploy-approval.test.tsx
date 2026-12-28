@@ -344,7 +344,7 @@ describe('the approval page', () => {
     expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
   });
 
-  it('lists the first ten keys in their order, two at rest, and links every key with "Show all"', async () => {
+  it('lists the first two keys in their order and links every key with "Show all"', async () => {
     const made = await setup({ keys: 12 });
     const id = await made.propose();
     // the first key signed in another tab: it stays first and is shown as signed
@@ -358,17 +358,11 @@ describe('the approval page', () => {
     const signs = screen.getAllByTestId('deploy.sign.key')[0];
     expect(signs).toHaveTextContent('Sign with this key');
     expect(signs).toHaveAccessibleDescription(`Only for approvals: ${await nameOf(made, 1)}`);
-    const toggle = screen.getByTestId('deploy.keys.rest.toggle');
-    expect(toggle).toHaveTextContent('8 more approval keys');
-    // "Show all" stands beside the toggle, visible while the rest is closed (C3)
-    expect(screen.getByTestId('deploy.keys.rest')).toHaveAttribute('data-open', 'false');
-    const all = screen.getByTestId('deploy.keys.all');
+    const all = screen.getByTestId('deploy.keys.all.show-all');
     expect(all).toBeVisible();
     expect(all).toHaveTextContent(/^Show all$/);
     expect(all).toHaveAttribute('href', `/deploy/${made.target.id}/${id}/keys`);
-    fireEvent.click(toggle);
-    expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(8);
-    expect(screen.getAllByTestId('deploy.key')).toHaveLength(10);
+    expect(screen.getAllByTestId('deploy.key')).toHaveLength(2);
     // the sub-page lists every key, the first as signed, and the last signs this request from there
     fireEvent.click(all);
     await waitFor(() => expect(screen.getAllByTestId('deploy.all.rows')).toHaveLength(1));
@@ -406,7 +400,7 @@ describe('the approval page', () => {
     await waitFor(() => expect(screen.getAllByTestId('deploy.key')[0]).toHaveTextContent(lastName));
     expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
     expect(screen.getAllByTestId('deploy.key')[1]).toHaveTextContent(await nameOf(made, 0));
-    expect(screen.getByTestId('deploy.keys.all')).toHaveTextContent(/^Show all$/);
+    expect(screen.getByTestId('deploy.keys.all.show-all')).toHaveTextContent(/^Show all$/);
   });
 
   it("keeps the hub's order on the sub-page of keys and sorts by fingerprint when asked", async () => {
@@ -531,13 +525,18 @@ describe('the approval page', () => {
     expect(made.t.client.of(made.signatures)).toHaveLength(1);
   });
 
-  it('opens the rest in place without "Show all" while the person has at most ten keys', async () => {
-    const made = await setup({ keys: 3 });
-    made.page(await made.propose());
+  it('links every key from the third on, and none while all of them are shown', async () => {
+    const three = await setup({ keys: 3 });
+    three.page(await three.propose());
     await ready();
-    fireEvent.click(screen.getByTestId('deploy.keys.rest.toggle'));
-    expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(1);
-    expect(screen.queryByTestId('deploy.keys.all')).toBeNull();
+    expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(2);
+    expect(screen.getByTestId('deploy.keys.all.show-all')).toHaveTextContent(/^Show all$/);
+    cleanup();
+    const two = await setup({ keys: 2 });
+    two.page(await two.propose());
+    await ready();
+    expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(2);
+    expect(screen.queryByTestId('deploy.keys.all.show-all')).toBeNull();
   });
 
   it('says on the sub-page of keys a failed read, no key, a refusal and a send to repeat', async () => {

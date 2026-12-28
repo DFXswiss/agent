@@ -103,8 +103,8 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/open-pulls/OpenPullsScreen.tsx', 'open-pulls.info', 'repos.open.intro'],
   ['src/ui/screens/open-pulls/OpenPullsScreen.tsx', 'open-pulls.person.info', 'repos.open.person.hint'],
   ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'open-pulls.section.info', 'pulls.one.differ'],
-  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'pulls.all.info', 'pulls.every.linked.intro'],
-  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
+  ['src/ui/screens/open-pulls/LinkedPulls.tsx', 'pulls.all.info', 'pulls.every.linked.intro'],
+  ['src/ui/screens/open-pulls/LinkedPulls.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
   ['src/ui/screens/open-pulls/EveryOpenPull.tsx', 'pulls.every.release.info', 'pulls.every.release.intro'],
   ['src/ui/screens/pulls/PullsObligationsScreen.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
   ['src/ui/pulls/AutoMerge.tsx', 'pulls.auto-merge.info', 'pulls.auto-merge.intro'],
@@ -236,6 +236,9 @@ const SHARED: Readonly<Record<string, string>> = {
   'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': 'ValueInfo',
 };
 
+/** The file whose previews hand their text to the one (i) of their shared frame (`Preview`, `info`). */
+const PREVIEWS = 'src/ui/screens/open-pulls/LinkedPulls.tsx';
+
 /** The (i) with the text of `textKey` in the reader's locale, as a page shows it. */
 function Probe({ textKey }: { readonly textKey: string }) {
   const { t } = useI18n();
@@ -351,6 +354,13 @@ describe('Info', () => {
 describe('the restored explanations', () => {
   it.each(RESTORED)('%s shows %s behind the (i) %s', (source, testId, key) => {
     const text = readSource(source);
+    if (source === PREVIEWS) {
+      const frames = text.split('<Preview\n').slice(1);
+      const frame = frames.find((part) => part.includes(`testId="${testId.replace(/\.info$/, '')}"`));
+      expect(frame, `${testId} in ${source}`).toContain(`info={t('${key}')}`);
+      expect(text).toMatch(/<Info topic=\{title\} testId=\{`\$\{testId\}\.info`\}>\s*\{info\}\s*<\/Info>/);
+      return;
+    }
     // the text is a child of the (i) of its place, not a sentence of the page
     const tag = SHARED[source] ?? 'Info';
     const at = text.indexOf(tag === 'Info' ? `testId="${testId}"` : `<${tag} `);

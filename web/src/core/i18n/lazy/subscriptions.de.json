@@ -163,7 +163,6 @@
   "since.min": "seit {n} min",
   "since.h": "seit {n} h",
   "since.d": "seit {n} T",
-  "needs.item": "Abo „{name}“",
   "no-data": "keine Daten",
   "not-measured": "noch nicht gemessen",
   "recorded": "gemessen {age}",

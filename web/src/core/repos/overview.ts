@@ -4,10 +4,12 @@
 //
 // - `loadSummary`: `GET /v1/orgs/{org}/pulls/summary` - per core repository and in total the counts, the CI of the
 //   listed branches, `blocked`, the newest read and the reader's state (`ok`, `throttled` until a time,
-//   `not_configured`).
+//   `not_configured`). A page that shows only the first repositories asks for them (`SummaryView`,
+//   contracts/changes/LISTS-REPOSITORIES.md): the hub filters and orders, and every figure stays that of all of them.
 // - `loadPulls`: `GET /v1/orgs/{org}/pulls?repo=…` - one repository's pull requests with the filters the route offers
 //   (class, author, `task=none`, `release=1`, `ignored=1`, or `counted_as`: exactly the pull requests behind a count of
-//   the overview page of a GitHub owner, ADR-2895), one page of at most 1000, the next one after `next`.
+//   the overview page of a GitHub owner, ADR-2895), one page of `limit` (at most 50), the next one after `next`; the
+//   first page names the number of all of them when asked (`total`).
 // - `ignorePull`, `unignorePull`: the caller's own ignore list (ADR-1035 amendment 1 as ADR-1137 re-keys it):
 //   `POST /v1/orgs/{org}/pulls/ignores {repo, number}`, `GET …/pulls/ignores` and `POST …/ignores/{id}/remove`.
 //
@@ -66,10 +68,36 @@ export interface RepoRow {
 }
 
 export interface RepoSummary {
+  /** The repositories the read asked for (`SummaryView`), all of them without one. */
   readonly repos: readonly RepoRow[];
+  /** How many repositories the filter of the read holds before its `limit`; null for a read without one, whose `repos`
+   *  are all of them. */
+  readonly total: number | null;
   readonly totals: Readonly<Record<Count, number>>;
   readonly blocked: number;
+  /** The first ten names of the `blocked` repositories, only for a read with a `limit`. */
+  readonly blockedNames: readonly string[];
+  /** The state of the first repository whose reader does not read, null when all do. */
+  readonly reader: Reader | null;
   readonly ignored: number;
+}
+
+/** What the overview can show alone: the blocked repositories, or those with superseded pull requests. */
+export const SHOWS = ['blocked', 'superseded'] as const;
+export type RepoShow = (typeof SHOWS)[number];
+/** The orders of the summary's repositories: the name or a count, in both directions. */
+export type RepoSortName = 'name' | Exclude<Count, 'superseded' | 'release'>;
+export type RepoSort = `${RepoSortName}_${'asc' | 'desc'}`;
+
+/** What a page shows of the summary's repositories; none of it changes a figure. The text a person searches for is
+ *  none of it: the hub takes none, so it stays in the browser. */
+export interface SummaryView {
+  readonly show?: RepoShow | undefined;
+  /** Only this repository (`owner/name`). */
+  readonly repo?: string | undefined;
+  readonly sort?: RepoSort | undefined;
+  /** At most so many repositories (1 to 50). */
+  readonly limit?: number | undefined;
 }
 
 export interface RepoTask {
@@ -102,6 +130,9 @@ export interface PullPage {
   readonly pulls: readonly RepoPull[];
   /** The ID to read the next page after, null at the end. */
   readonly next: string | null;
+  /** How many pull requests the filters hold, on the first page of a read with `total`: at most `PULLS_COUNTED` + 1,
+   *  which says more than `PULLS_COUNTED`; null on every other page. */
+  readonly total: number | null;
 }
 
 /** A refused answer: the hub sent something outside the API form. */
@@ -178,11 +209,40 @@ function row(value: unknown): RepoRow {
 
 const orgPath = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/pulls`;
 
-/** The summary of `org` (module comment). */
-export async function loadSummary(context: TasksContext, org: string): Promise<RepoSummary> {
-  const body = await context.client.request('GET', `${orgPath(org)}/summary`);
+const names = (value: unknown): readonly string[] => {
+  if (!Array.isArray(value) || !value.every((name) => typeof name === 'string')) invalid();
+  return value as readonly string[];
+};
+
+/** The query of the summary for `view` (only what it names). */
+export function summaryParams(view: SummaryView): URLSearchParams {
+  const params = new URLSearchParams();
+  if (view.show !== undefined) params.set('show', view.show);
+  if (view.repo !== undefined) params.set('repo', view.repo);
+  if (view.sort !== undefined) params.set('sort', view.sort);
+  if (view.limit !== undefined) params.set('limit', String(view.limit));
+  return params;
+}
+
+/** The summary of `org` (module comment), its repositories as `view` asks for them. */
+export async function loadSummary(context: TasksContext, org: string, view: SummaryView = {}): Promise<RepoSummary> {
+  const query = summaryParams(view).toString();
+  const body = await context.client.request('GET', `${orgPath(org)}/summary${query === '' ? '' : `?${query}`}`);
   if (!isRecord(body) || !Array.isArray(body.repos) || !isCount(body.blocked) || !isCount(body.ignored)) invalid();
-  return { repos: body.repos.map(row), totals: totals(body.totals), blocked: body.blocked, ignored: body.ignored };
+  const repos = body.repos.map(row);
+  const all = { repos, totals: totals(body.totals), blocked: body.blocked, ignored: body.ignored };
+  if (view.limit === undefined) {
+    // every repository is here: the first whose reader does not read names it
+    const held = repos.find((found) => found.reader.state !== 'ok');
+    return { ...all, total: null, blockedNames: [], reader: held?.reader ?? null };
+  }
+  if (!isCount(body.repos_total)) invalid();
+  return {
+    ...all,
+    total: body.repos_total,
+    blockedNames: names(body.blocked_repos),
+    reader: body.reader === null ? null : reader(body.reader),
+  };
 }
 
 function task(value: unknown): RepoTask | null {
@@ -227,6 +287,11 @@ function pull(value: unknown): RepoPull {
   };
 }
 
+/** The most pull requests of one page of the list (`agent_hub.pulls.read.ROWS_MAX`). */
+export const PULL_PAGE = 50;
+/** The hub counts the pull requests of a filter up to here; one more says that there are more. */
+export const PULLS_COUNTED = 1000;
+
 export interface PullQuery {
   /** `owner/name` of the repository. */
   readonly repo: string;
@@ -243,6 +308,10 @@ export interface PullQuery {
   readonly countedAs?: CountedAs | undefined;
   /** The page after this pull request. */
   readonly after?: string | undefined;
+  /** The pull requests of the page (1 to `PULL_PAGE`). */
+  readonly limit?: number | undefined;
+  /** The number of all of them on the first page, only with `limit`. */
+  readonly total?: boolean | undefined;
 }
 
 /** The query of `GET /v1/orgs/{org}/pulls` for `query` (only the values the route takes). */
@@ -257,6 +326,8 @@ export function pullParams(query: PullQuery): URLSearchParams {
     if (query.ignored === true) params.set('ignored', '1');
   }
   if (query.after !== undefined) params.set('after', query.after);
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  if (query.total === true) params.set('total', 'true');
   return params;
 }
 
@@ -265,7 +336,9 @@ export async function loadPulls(context: TasksContext, org: string, query: PullQ
   const body = await context.client.request('GET', `${orgPath(org)}?${pullParams(query).toString()}`);
   if (!isRecord(body) || !Array.isArray(body.pulls) || typeof body.more !== 'boolean') invalid();
   const next = body.more && isUuid7(body.next) ? (body.next as string) : null;
-  return { pulls: body.pulls.map(pull), next };
+  const total = body.total ?? null;
+  if (total !== null && !isCount(total)) invalid();
+  return { pulls: body.pulls.map(pull), next, total };
 }
 
 /** Puts a pull request on the caller's ignore list; false when it was there already. */

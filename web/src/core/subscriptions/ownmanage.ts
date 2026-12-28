@@ -8,6 +8,9 @@
 //   first, with the hub's numbers of all of them. The list page reads every one, most room first.
 // - No part is whole before the read has ended, also when the list is read again: the rows shown before stay, but
 //   nobody knows yet whether they still hold. A row whose read failed before loses that failure until its next answer.
+// - What the own login of the second provider needs an older hub says later than the list (`needIn` of `onelist.ts`):
+//   once every record is read the list is whole without it (the one exception to the line before), that row has no
+//   verdict until then, and once the page is left (`live`) nobody asks for it.
 import {
   type FirstNumbers,
   loadFirstSubscriptions,
@@ -21,6 +24,8 @@ export interface Reading<T> {
   /** What the page shows from an earlier read, null at the first one. */
   readonly shown: T | null;
   readonly onPart: (part: T) => void;
+  /** Whether the page still waits for this read: false once it is left or reads again. */
+  readonly live: () => boolean;
 }
 
 export interface OwnManaged {
@@ -29,27 +34,27 @@ export interface OwnManaged {
   /** Only for the first ones: the hub's numbers of all, once it named them. */
   readonly numbers?: FirstNumbers;
   /** Whether `items` are all the read asked for, as the last read found them: false while a read runs, the first one or
-   *  a further one, and after a failure. */
+   *  a further one (module comment), and after a failure. */
   readonly whole: boolean;
   /** Why the list could not be read, null without a failure. */
   readonly failed: string | null;
 }
 
 /** Whether the read of `item` failed. A record whose author no log names yet was read: reading it again does not bring
- *  the log. */
+ *  the log; and so was one whose need alone is not known (`needCode`). */
 const failedRead = (item: Subscription): boolean =>
   item.status === 'unchecked' && item.code !== null && item.code !== 'author_not_writer';
 
 /** Why a listed subscription of `found` could not be read, null when none failed so far. */
 export const unreadCode = (found: OwnManaged): string | null => found.items.find(failedRead)?.code ?? null;
 
-const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined };
+const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined, live: () => true };
 
 /** Every own subscription of both providers (module comment), most room first, or with `first` the first ones;
  *  `unauthorized` without an identity. */
 export async function loadOwnManaged(
   context: RequestsContext,
-  { shown, onPart }: Reading<OwnManaged> = ONCE,
+  { shown, onPart, live }: Reading<OwnManaged> = ONCE,
   first = false,
 ): Promise<OwnManaged> {
   const { userId, identity } = context.store.getState().me;
@@ -65,17 +70,17 @@ export async function loadOwnManaged(
     failed,
     ...(numbers !== undefined && { numbers }),
   });
-  const part = () => onPart(now(false, null));
-  const onRows = (rows: readonly Subscription[]) => {
+  const part = (whole = false) => onPart(now(whole, null));
+  const onRows = (rows: readonly Subscription[], all: boolean) => {
     items = rows;
-    part();
+    part(all);
   };
   // the failure of the read before is over
   if (shown !== null) part();
   try {
     items = first
-      ? await loadFirstSubscriptions(context, (found) => void (numbers = found), onRows, items)
-      : await loadSubscriptions(context, onRows, items);
+      ? await loadFirstSubscriptions(context, (found) => void (numbers = found), onRows, items, live)
+      : await loadSubscriptions(context, onRows, items, live);
     return now(true, null);
   } catch (error) {
     return now(false, requestErrorCode(error));
