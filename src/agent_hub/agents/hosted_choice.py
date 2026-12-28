@@ -51,7 +51,7 @@ OWNER_ORGS = (
 )
 """The organizations whose subscriptions may serve the user's hosted orchestrator."""
 DEVICES = (
-    "SELECT d.id, d.kind = 'platform', %(second)s::text[] <@ d.features, %(further)s = ANY(d.features),"
+    "SELECT d.id, %(second)s::text[] <@ d.features, %(further)s = ANY(d.features),"
     " p.disconnected_at IS NULL AND COALESCE(p.last_heartbeat_at > %(after)s, false)"
     " AND d.placement_paused_at IS NULL AND "
     + runner_version.meets_sql("d")
@@ -68,7 +68,6 @@ class Device:
     """A device of the workgroup."""
 
     id: UUID
-    platform: bool
     second: bool
     """It runs a hosted orchestrator of the second program."""
     further: bool
@@ -112,13 +111,11 @@ class Pool:
     """The subscriptions of one program an organization serves its hosted orchestrators with."""
 
     items: list[Access] = field(default_factory=list)
-    operator: bool = False
-    """The operator's subscriptions as well, which a platform device serves."""
     usable: bool = False
     """Some device of the workgroup can run a session on what the pool holds."""
 
     def __bool__(self) -> bool:
-        return self.operator or bool(self.items)
+        return bool(self.items)
 
 
 def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: datetime) -> str | None:
@@ -134,10 +131,7 @@ def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: 
     pools = {name: pool for name, pool in pools.items() if pool and (pool.usable or not usable)}
     if len(pools) < 2:
         return next(iter(pools), None)
-    judged = _judged(connection, now, [item for pool in pools.values() for item in pool.items])
-    if pools[FIRST].operator:
-        judged.append((FIRST, access.Candidate(limits.OPERATOR, access.OPERATOR, None)))
-    return _best(judged, now)
+    return _best(_judged(connection, now, [item for pool in pools.values() for item in pool.items]), now)
 
 
 def _best(judged: Sequence[tuple[str, access.Candidate]], now: datetime) -> str:
@@ -165,7 +159,7 @@ def _devices(connection: Connection, wg: UUID, now: datetime) -> list[Device]:
         "after": load.online_after(now, binding.online_window()),
     }
     rows = connection.execute(DEVICES, values).fetchall()
-    found = [(bool(row[4]), Device(UUID(str(row[0])), bool(row[1]), bool(row[2]), bool(row[3]))) for row in rows]
+    found = [(bool(row[3]), Device(UUID(str(row[0])), bool(row[1]), bool(row[2]))) for row in rows]
     return [device for online, device in found if online] or [device for _online, device in found]
 
 
@@ -178,23 +172,23 @@ def _pool(connection: Connection, devices: Sequence[Device], pools: Iterable[Poo
             continue
         opened = owners_by_device(connection, [device.id for device in devices], {item.owner for item in pool.items})
         items = [item for item in (item.on(devices, opened) for item in pool.items) if item.devices]
-        found = Pool(items, pool.operator and any(device.platform for device in devices), usable=True)
-        if found:
-            return found
+        if items:
+            return Pool(items, usable=True)
         held = held or pool
     return held
 
 
 def _first(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
-    """The first program's: the releases of the organization the hub verified, and the operator's by the verified
-    platform log."""
+    """The first program's: the releases for the organization the hub verified, the operator's pool included while the
+    verified platform log grants it. A token file of a device is no subscription (ADR-538)."""
     found = candidate_rows.current(connection, org, platform)
-    items = [
-        Access(FIRST, release.owner, release.id, found.readings.get(release.id))
-        for release, verdict in zip(found.releases, found.verdicts, strict=True)
-        if verdict == VERIFIED
-    ]
-    return Pool(items, platform is not None and platform.operator_subscribed(str(org)))
+    return Pool(
+        [
+            Access(FIRST, release.owner, release.id, found.readings.get(release.id))
+            for release, verdict in zip(found.releases, found.verdicts, strict=True)
+            if verdict == VERIFIED
+        ]
+    )
 
 
 def _second(connection: Connection, org: UUID) -> Pool:

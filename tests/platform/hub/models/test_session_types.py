@@ -348,23 +348,24 @@ def test_a_freer_subscription_that_cannot_serve_now_yields_to_the_other_program(
 def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_other(keys: Keys, second: bool) -> None:
     """While no device of the workgroup can run either, the program with a subscription is taken all the same: the task
     waits for a device. The second program needs its runtime, its session types and the organization's key there, a
-    further login of it one feature more, as the walk asks for."""
+    further login of it one feature more, as the walk asks for. The grant of the operator's subscriptions alone is none:
+    a token file of a platform device serves no session (ADR-538)."""
     free = _subscription(keys, second, 0)
     other = _subscription(keys, not second, 60)
     login = free if second else other
     _obeying(keys, AGENT_CODEX)
     assert _hosted(keys) == CHOSEN[False]
+    keys.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", login)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
+    assert _hosted(keys) == CHOSEN[False]
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
+    assert _hosted(keys) == CHOSEN[second]
+    _obeying(keys, AGENT_CODEX)
     keys.execute("DELETE FROM hub.subscription_use")
     assert _hosted(keys) == CHOSEN[True]
-    keys.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", login)
     keys.bill.platform(keys.device)
     _grant_operator_subscriptions(keys)
-    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
-    assert _hosted(keys) == CHOSEN[False]  # the operator's, on the platform device
-    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
-    assert _hosted(keys) == CHOSEN[True]  # the login's figure, which the operator's subscriptions have none of
-    keys.execute("UPDATE hub.subscription_quota SET windows = %s", json.dumps([USED_UP]))
-    assert _hosted(keys) == CHOSEN[False]
+    assert _hosted(keys) == CHOSEN[True]
 
 
 @BOTH
