@@ -4634,7 +4634,7 @@ all still shown, in these places:
   **The charts** stand between the tiles and the devices, in a disclosure "Load over time" that is open at load, an exception to C6 by the owner's order of 2026-12-26 ("Here I miss the charts", ADR-3035).
   A person can still close it; the choice stands in the address (`?charts=0` closed, `?charts=1` open) and its padlock keeps it.
   The charts of one device on its page stay in a disclosure closed by default (C6).
-  Opened, it reads `GET /v1/platform/fleet/series?range=` and shows two compact charts with the shared chart component, side by side from `lg` on, and the range switch of the monitoring (1 h, 5 h, 24 h, 7 d, 30 d, 90 d; 24 h by default, `?fleet_range=`) on the line of its heading, only while it is open.
+  Opened, it reads `GET /v1/platform/fleet/series?range=` and shows two compact charts with the shared chart component, one below the other at every width, each in the full width of the section (ADR-3757), and the range switch of the monitoring (1 h, 5 h, 24 h, 7 d, 30 d, 90 d; 24 h by default, `?fleet_range=`) on the line of its heading, only while it is open.
   The first chart is the platform's load in percent per step (`load_pct`), one line of the hub's total.
   Its data table also names the devices behind it per step: those that reported (`devices`) and those with a load figure (`measured`), so a device without a figure is told and never hidden in the load; they are no chart of their own.
   The second shows the work the platform carried per step in CPU core hours (`core_hours`).
@@ -4642,6 +4642,7 @@ all still shown, in these places:
   Below 861 px each compact card draws its chart across its content width, 64 px high, with its value range and its newest value in one row above the drawing and its time range below it (§12.1, ADR-3670).
   These charts and the five rows of the devices (below) keep the landing page with the charts open and drawn within C2 (§12.3c), measured in the volume gate with the app shell and a day of the hub's fleet steps; ADR-3035 names the figures.
   Without the charts, develop at `32c791ac` was already 1 390 px high on the desktop with ten rows, over the 1 385 px of C2.
+  The figures of C2 with the charts were measured with the two charts side by side on the desktop; #3758, which sets them one below the other (ADR-3757), measures the page again.
   A step without a value, and a step the hub has not computed yet (`computed: false`), is a gap of its line, never a zero.
   A range without any value reads "No data", a failed read is a sentence with its reason, and the charts load only while the disclosure is open.
   **The rows**: each row shows, in this order, the device's own name, its one state, its load, the last contact, its active work, the number of its VMs and the row menu with "Copy ID".
@@ -5780,9 +5781,10 @@ task by its number and, where the caller reads it, its title.
   stand below them, each in a `Disclosure` closed by default (C6; `?types=1`, `?course=1` open them for a link).
   From
   top to bottom: 1 over the whole width, then 4 and 5 side by side where there is room, then 2 and 3.
-  Where the course and the models stand as cards of their own (`CostsScreen.tsx`), they stand side by side from `lg`
-  as well, above 4 and 5, and the models card shows the first three rows like 4 and 5 (`OVERVIEW_ROWS`): stacked in the
-  full width the volume gate measured 2 160 px on the desktop, over C2:
+  Where the course and the models stand as cards of their own (`CostsScreen.tsx`), they stand above 4 and 5, and the models card shows the first three rows like 4 and 5 (`OVERVIEW_ROWS`).
+  The course card, which holds the charts, fills the full width at every width and the models card stands below it, never beside it ([ADR-3757](../adr/3757-every-chart-fills-the-full-width.md)).
+  Before that rule the two cards stood side by side from `lg`, because stacked in the full width the volume gate had measured 2 160 px on the desktop, over C2; ADR-3757 point 9 decides how the page keeps C2 or names its exception.
+  The parts:
   1. Two headline figures side by side, never added: "Real costs (charged)" and "Computed costs (equivalent at market
      prices)", each with an (i) that opens the shared `Explain` sheet (`web/src/ui/responsive/Explain`, not
      `ChartInfo`: one explanation pattern on every screen) naming its formula and rates (below), and the hub's
@@ -6198,7 +6200,8 @@ The long-task monitor
 - Every chart spans its card ([ADR-3670](../adr/3670-every-chart-spans-its-card.md), CONTRIBUTING.md "Every chart spans its card").
   Every chart of a time series is drawn with the shared `Chart` (`web/src/ui/charts`) or the line chart `LineChart` (`web/src/ui/calm`), and at every viewport width it spans the content width of its card or container, at a height that makes its course readable.
   A small drawing beside a label is never the only drawing of a chart that has a card of its own.
-  From 861 px the shared chart is the uPlot chart of §9.1, its plot 200 px high and at least 80 px where a caller gives it a `height` (the compact cards of §7.6), named by its title with its data table as the accessible alternative; in a cell of a table it spans its cell, and the cell is at least 18 rem (288 px) wide while the chart is open.
+  From 861 px the shared chart is the uPlot chart of §9.1, its plot 200 px high and at least 80 px where a caller gives it a `height` (the compact cards of §7.6), named by its title with its data table as the accessible alternative.
+  A chart that a row of a table opens stands in a row of its own across every column of the table at every width, never in a cell beside other cells (ADR-3757 point 6).
   The rest of this item up to the line chart holds for the shared chart below 861 px.
   Below 861 px the shared chart is an SVG drawing across the content width of its card, 128 px high, 64 px in a compact card (the only form of the drawing).
   A row above the drawing names its value range from 0 to the top of its scale, written as the value axis of the wide chart writes it, with a unit both ends share written once at the end (`0–100 %`, `0.00–4.50 core hours`).
@@ -6214,8 +6217,8 @@ The long-task monitor
   A screen reader hears the drawing's name once: the names with their values, the value range and the time range; the visible rows are hidden from it.
   The line chart `LineChart` has one form at every width (§12.3a "Charts"): it spans the content width of its card body less the card's inset of 16 px left and right, 220 px high and 180 px below `md`, and at least 180 px where a caller gives it a `height`, with its largest value and its unit and 0 in a gutter at its left and its first, middle and last x label below it.
   Its accessible name is its title alone, its axis texts are hidden from a screen reader, and the table of its figures in a disclosure of the same card is its accessible alternative.
-  Below 861 px (`md`) a place inside a card that is narrower than the card (a cell of a table, a column of a grid) gives the chart the width of the card: the cell of the CI checks that opens the memory and CPU timeline takes a line of its own (`line` of `ResponsiveTable`).
-  From 861 px that cell is a column of the table, and the open timeline keeps a least width of 18 rem (288 px) there (`inCell` of `OpenJobMemory`), so its charts span a cell that is wide enough to read their course and the page does not scroll sideways (C12).
+  At every width a place inside a card that is narrower than the card (a cell of a table, a column of a grid) gives the chart the width of the card: the open memory and CPU timeline of the CI checks takes a line of its own across the table (`line` of `ResponsiveTable` below 861 px, a row across every column from 861 px), so the page does not scroll sideways (C12).
+  Until the implementation of ADR-3757, from 861 px that timeline still opens in its cell with a least width of 18 rem (288 px, `inCell` of `OpenJobMemory`); that is open work of ADR-3757 point 11, never a placement the rule allows.
   `web/tests/ui/charts-span-their-card.test.ts` reads the text of `web/src` and fails on uPlot or a part of the shared chart imported outside `web/src/ui/charts` (also lazily and with `.tsx`) and on another chart library anywhere.
   Outside the shared charts it fails on a polyline, a polygon, `points={…}`, a `<rect>` sized from values, a `Path2D`, a 2D canvas and the commands of an SVG path built from values (the forms of ADR-3670 point 11).
   From the parsed tree of each file, with every value it may have (a constant of its own scope, both sides of a condition, every object or class string it may be, also returned by an arrow function constant of the file; an expression it cannot judge so is reported),
@@ -6223,6 +6226,15 @@ The long-task monitor
   `w-0` beside `flex-1`, `grow` or `flex-grow` of the same variant in the same class string fills the rest of its line and passes.
   These lists of what it fails on are complete and exact; every other form is for the review, among them a relative path command alone in its template, bars of `<div>`s sized in a style, a path built by a helper of another name and the caller's forms ADR-3670 point 13 names (a wrapper in another component, a computed key, a `function` declaration …);
   the two arrows of the timeline screen are accepted by their exact code, not by their file.
+- Every chart fills the full width ([ADR-3757](../adr/3757-every-chart-fills-the-full-width.md), CONTRIBUTING.md "Every chart fills the full width").
+  At every viewport width every chart (every use of the shared `Chart` or `LineChart`, every component that renders one, and anything else that draws a series of values) fills the full width of its content area: the content box of the page's content column, or of the innermost container it stands in that itself spans the full width up to the content column.
+  Such a container is a card, a section, the panel of a disclosure, a dialog, a drawer, a popover or a row of a table across every column (ADR-3757 point 3).
+  Two charts never stand side by side: their boxes never share a horizontal line of the page, and several charts stand one below the other, each in the full width.
+  No element between a chart and the content column is a grid with more than one column at any breakpoint, CSS columns, a flex row with other content beside the chart, a table cell or column shared with other content, a fraction or percentage of the width below the full, a maximum width other than the page's own, or a width that does not stretch (ADR-3757 point 6).
+  Only horizontal spacing counts, and vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is allowed.
+  No element between a chart and the content column has a horizontal margin (such as `ml-4 sm:ml-8` of an indented row of a chat), and no plain wrapper inside a container has a horizontal padding; the own horizontal padding of a container (the card's inset, the page's padding, `pl-6` of the panel of `Disclosure`, `md:px-4` of a row of a table) is allowed.
+  The chart's own header line (title, i symbol, value, range switch, switch "Preview", the control of its data table), its legend, its range rows, one row of controls shared by charts one below the other, and text above or below it stay allowed.
+  The heights above stay as they are, and the rule has no exception by page, breakpoint or feature; it takes precedence over the height of C2 (§12.3c) as ADR-3757 point 9 says.
 
 ### 12.1a The navigation of work management (WM-18; [ADR-906](../adr/906-work-management.md) §§2, 10)
 

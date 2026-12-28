@@ -28,10 +28,10 @@ The mapping:
 - `light_timed_out`: a failed light state that only the time limit of its jobs ended (`time_limited`).
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
-- `send_back`: whether a pull request out of draft goes back to it for that hold (`send_back`, `FactsAssessor`): True
-  for a Ready of a bot or app newer than the hold, and for the hub's own Ready whose request had not judged the hold
+- `send_back`: whether a pull request out of draft would go back to it for that hold (`send_back`, `FactsAssessor`):
+  True for a Ready of a bot or app newer than the hold, and for the hub's own Ready whose request had not judged it
   (`_judged`); False where none holds as the Ready rule reads it, or the Ready rule had judged it (a session's own
-  draft); None - no `draft_hold` is planned, a recorded one waits - for a person's Ready and whenever the newest event
+  draft); None - no `draft_hold` is planned - for a person's Ready and whenever the newest event
   the timeline names is a draft although the pull request is out of draft: the Ready after it is missing, and may be a
   person's. None as well while the hub's own records of the pull request (`hub.core_pull_change`) hold a draft or ready
   change newer than the Ready the timeline names last (`_outdated`): the timeline then misses events, and the newest
