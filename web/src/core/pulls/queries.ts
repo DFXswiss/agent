@@ -4,8 +4,9 @@
 // scrolling.
 //
 // - `LinkQuery`: what a list asks for. The person and the age are the page's filters; `sort`, `kept` (the filter
-//   "State") and `auto` (the filter "Auto-merge") are the list's, which only the open list has; `people` asks for the
-//   first persons of the hub's numbers per person, `total` for the total of the whole filtered list.
+//   "State") and `auto` (the filter "Auto-merge") are the list's, which only the open list has (the merged ones have the
+//   orders by time); `people` asks for the first persons of the hub's numbers per person, `total` for the total of the
+//   whole filtered list.
 // - `linkSearch`: the query of the request in one fixed order, without the cursor. It is the list's key in the store as
 //   well (`queryKey`), so two lists that ask for different things never share IDs or figures.
 // - `watchQuery` and `rereadQueries`: a list on the screen is read again after a link, an unlink or a change of a link's
@@ -54,8 +55,9 @@ export function linkSearch(query: LinkQuery): string {
   };
   set('person', query.person);
   set('age', query.age);
+  // the merged ones have the orders by time only
+  if (!obligations || query.sort !== 'need') set('sort', query.sort);
   if (!obligations) {
-    set('sort', query.sort);
     set('kept', query.kept);
     set('auto', query.auto);
     if (query.people !== undefined) params.set('people', String(query.people));

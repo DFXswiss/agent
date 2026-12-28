@@ -432,10 +432,12 @@ describe('the repository overview', () => {
   });
 
   it.each([
-    ['', ['dfxswiss/middle', 'dfxswiss/zebra', 'dfxswiss/alpha']],
-    ['?sort=name', ['dfxswiss/alpha', 'dfxswiss/middle', 'dfxswiss/zebra']],
-    ['?sort=open', ['dfxswiss/zebra', 'dfxswiss/alpha', 'dfxswiss/middle']],
-  ])('orders the sub-page of all repositories as the address %s says', async (search, order) => {
+    ['', '', ['dfxswiss/middle', 'dfxswiss/zebra', 'dfxswiss/alpha']],
+    ['?sort=name', 'sort=name_asc', ['dfxswiss/alpha', 'dfxswiss/middle', 'dfxswiss/zebra']],
+    ['?sort=open', 'sort=open_desc', ['dfxswiss/zebra', 'dfxswiss/alpha', 'dfxswiss/middle']],
+    // no order of the list: the hub's own one
+    ['?sort=toString', '', ['dfxswiss/middle', 'dfxswiss/zebra', 'dfxswiss/alpha']],
+  ])('asks the hub for all repositories in the order the address %s says', async (search, asked, order) => {
     const t = await taskWorld();
     const repo = (name: string, open: number) =>
       summaryRepo({
@@ -443,10 +445,11 @@ describe('the repository overview', () => {
         repo: `dfxswiss/${name}`,
         counts: { ...ZERO, open },
       });
-    serveSummary(t, () => summary([repo('middle', 1), repo('zebra', 9), repo('alpha', 4)]));
+    const state = serveSummary(t, () => summary([repo('middle', 1), repo('zebra', 9), repo('alpha', 4)]));
     mount(t, `/o/${t.org}/repos/all${search}`);
     const rows = await screen.findAllByTestId('repos.all.row');
     expect(rows.map((row) => /dfxswiss\/(?:alpha|middle|zebra)/.exec(row.textContent!)?.[0])).toEqual(order);
+    expect(state.queries.map(String)).toEqual([asked]);
   });
 });
 

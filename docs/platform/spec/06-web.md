@@ -3143,7 +3143,8 @@ The task list links here
   "relates to", "duplicates", "is duplicated by"), newest first: the first ten, and "Show all {n}" leads to
   their list page `/o/:org/t/:task/links` (`LinksScreen.tsx`, §12.3c C3; at most 1000, the hub's bound per task, read in pages of 100 with the hub's cursor in the windowed list `task.links`), with the other task's number and title (a
   linked task not loaded is read with `GET /v1/tasks/{task}` when its link is shown, at most 8 at a time; on the list page a search and the order by name read those of every loaded link,
-  and a link whose task could not be read just now stays in the search, with the failure and "Read again" above the list); "Remove"
+  and a link whose task could not be read just now stays in the search, with the failure and "Read again" above the list;
+  the title pages of the workgroups are read on for them, at most ten at a time, while a title is missing and the reads get further back, else that counts as such a failure); "Remove"
   for writers (`DELETE /v1/tasks/{task}/links/{link}`; "Removing …" while it runs, every "Remove" waits meanwhile; the
   links are read again after it, also after a refusal – the link may be gone already);
   "Add link": the kind and a
@@ -3842,7 +3843,7 @@ pull requests the user ignores (left out of every figure), and a table with one 
 drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the age or the error of the
 newest read (a readable text per error code) or the reader's state - and the total row with the hub's totals, the one
 place of the column totals (no figure repeats them).
-The table has at most ten rows, which the hub filters and orders (`show`, `sort` and `limit=10` of the summary), and "Show all {n}" with the hub's `repos_total` leads to `/o/:org/repos/all`, the list page of all of them.
+The table has at most ten rows, which the hub filters and orders (`show`, `sort` and `limit=10` of the summary), and "Show all {n}" with the hub's `repos_total` leads to `/o/:org/repos/all`, the list page of all of them, whose orders by name and by open pull requests the hub makes too (`sort=name_asc`, `sort=open_desc`).
 The chosen figure (`?show=blocked` or `superseded`) stands in the address and goes with that link; every figure stays that of all repositories.
 The search opens the list page with its text (`#q=`, in the fragment, so no address log holds it): the hub takes no search text, and a search among the first ten rows would look like one of all.
 The note of the blocked repositories names at most ten (`blocked_repos`) and with more leads to all of them (`/o/:org/repos/all?show=blocked`); the note of the reader is the hub's (`reader`).
@@ -4041,7 +4042,7 @@ Until the setting names a task no run can start, and the page says so.
   The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
   "Merged, reviews or fixes pending" stands below the list and leads to the sub-page `.../pulls/obligations` (ADR-1153 decision 8): a merged pull request is no open one, so the open list never holds it, and that sub-page reads the hub's own list of the links whose merge obligation is open (`GET …/pr-links?state=obligation`).
   That sub-page shows each row with its words "Merged, review pending" or "Merged, fix pending" and a search over `owner/name#n`; further pages come while scrolling.
-  While `pulls_one_page` is on it has the orders "Newest first" (the hub's order) and "Oldest first" (`?sort=oldest`), for which the page reads the whole list and keeps the hub's order until it holds it.
+  While `pulls_one_page` is on it has the orders "Newest first" (the hub's order) and "Oldest first" (`?sort=oldest`), which the hub makes as well (`sort` of the request); further rows come while scrolling in both.
   The approval keys of a production release stand in the dialog of the card "Production release" and in the release pull request (ADR-1821 section 2): "Details for an operator" shows the first ten, the sign-in passkeys first; these pages and the approval page of a deploy request read no more than ten (`limit=10`).
   While the hub has a further page, "Show all" without a number leads to the sub-page `.../pulls/release-keys` (`ReleaseKeysScreen`, list `release.keys`, C3/C4); the hub names no number of all keys, which would cost work that grows with them (03-api.md section 4.1b).
   That sub-page and the one of a deploy request show every key with a search over the fingerprint and the orders "Sign-in passkeys first" (the hub's order) and "By fingerprint" (`?sort=fingerprint`).
