@@ -716,10 +716,11 @@ The reference functions are `agent_hub.deploy.mailbox` and `agent_hub.deploy.ssh
 
 ### 4.5 Device request and response **(new)**
 
-Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code; the GitHub approval of a release `github.release_review` of ADR-1821 section 7, to a central executor only, which verifies the signed body itself; a person's own act on GitHub `github.person_act` of ADR-3726, to a central executor only and signed by the person's own identity, never by an agent):
+Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code; the GitHub approval of a release `github.release_review` of ADR-1821 section 7, to a central executor only, which verifies the signed body itself):
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
+A person's own act on GitHub, `github.person_act` of ADR-3726, is such a request as well: it goes to a central executor only, and the person's own identity signs it, never an agent.
 Responses use the same format, encrypted to the user
 identity X25519 key and signed by the device, with the exact header key set
 `{"v","id","user","device","kind","in_reply_to","seq","final","ts","enc_alg"}` (`seq` starting at 1, `final`

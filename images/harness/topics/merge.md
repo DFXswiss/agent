@@ -43,8 +43,7 @@ it, and why.
   When an instruction says draft only or no merge and the hub would merge it by itself, only a person's opt-out holds
   it.
   No session can set that hold: set the pull request back to draft right away and say so in your last answer.
-- A person can merge, mark ready or approve on the pull request's page through their own GitHub account, as GitHub lets
-  them, also past an open condition; you cannot, and it is no reason to wait or to ask.
+- On the pull request's page a person may merge past open conditions with their own GitHub account; you may not.
 <!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
 - In a repository the organization does not list, Ready and the merge: the platform refuses both to you.
   Once both reviews of the head hold, your work on it is done.
@@ -71,7 +70,6 @@ that no admin's task created, and that "What stays with a person" does not name.
 Request `github.merge` only when the task's instructions ask for the merge.
 "Draft only", "no merge", "Ready only", a person's hold and an opt-out win over every state that would allow a merge.
 After `no_grant` the merge stays undone: a merge manager alone gives a grant.
-Your answer may say that a person can merge it on the pull request's page without one.
 
 ## When a finished pull request still waits
 
