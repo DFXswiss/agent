@@ -197,6 +197,43 @@ describe('a write that never ends', () => {
     expect(await w.opened(id)).toMatchObject({ name: 'Reached', note: 'a new note' });
   });
 
+  it.each(
+    LABELLED.flatMap((seat) =>
+      (['name', 'note'] as const).flatMap((field) => [true, false].map((reread) => ({ ...seat, field, reread }))),
+    ),
+  )(
+    'may have stored the $field: the former one typed again is sent ($provider, read again: $reread)',
+    async ({ id, field, reread, ...seat }) => {
+      const w = await page();
+      await card(id);
+      const time = bounds();
+      const lost = silent(w, 'PUT', id, true);
+      const found = await change(id, field, 'Reached');
+      await waitFor(() => expect(lost.sent).toBe(true));
+      if (!reread) {
+        // the list that is read again does not arrive
+        const request = w.t.client.request.bind(w.t.client);
+        w.t.client.request = (method: string, target: string, options?: RequestOptions) =>
+          method === 'GET' && /\/subscriptions(\?|$)/.test(target)
+            ? new Promise(() => undefined)
+            : request(method, target, options);
+      }
+      time.end();
+      expect(await found.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'unavailable');
+      const shown = field === 'name' ? 'subcard.detail' : 'subcard.note.text';
+      if (reread) {
+        if (field === 'note') fireEvent.click(found.getByText('Details'));
+        await waitFor(() => expect(found.getByTestId(shown)).toHaveTextContent(/^Reached$/));
+      }
+      expect(await w.opened(id)).toMatchObject({ [field]: 'Reached' });
+      fireEvent.change(found.getByTestId(`subcard.${field}`), { target: { value: seat[field] } });
+      fireEvent.click(found.getByTestId('subcard.save'));
+      await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+      expect(await w.opened(id)).toMatchObject({ name: seat.name, note: seat.note });
+      expect(putsOf(w, id)).toHaveLength(2);
+    },
+  );
+
   // the second provider has no mailbox form until #3379
   it.each([SEAT, A])('of a mailbox is given up as well, and its form can be used again (%s)', async (id) => {
     const w = await page();
@@ -246,11 +283,19 @@ describe('a logout or a removal that never ends', () => {
       await waitFor(() => expect(screen.queryByTestId(`subcard.${id}`)).toBeNull());
       return;
     }
+    if (reaches) {
+      // the record that is read again holds no login: it was logged out, and the token is still to be revoked
+      const provider = id === SEAT ? 'claude.ai/settings' : 'https://chatgpt.com/';
+      expect(await found.findByTestId('subcard.revoke')).toHaveTextContent(provider);
+      expect(screen.getByTestId(`subcard.${id}`)).toHaveAttribute('data-status', 'not_logged_in');
+      await settle();
+      expect(found.queryByTestId('subcard.failed')).toBeNull();
+      expect(await w.opened(id)).not.toHaveProperty('token');
+      return;
+    }
     const failed = await found.findByTestId('subcard.failed');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(failed).toHaveTextContent(what === 'logout' ? /^The logout failed: / : /^The removal failed: /);
-    if (what === 'logout' && reaches) expect(await w.opened(id)).not.toHaveProperty('token');
-    if (reaches) return;
     // nothing was done: the next one does it
     if (what === 'remove') fireEvent.click(found.getByTestId('subcard.remove.yes'));
     else await start();

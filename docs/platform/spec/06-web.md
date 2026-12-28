@@ -5002,6 +5002,8 @@ Once the keys change nothing at all is left: the save that runs is aborted and t
 An opened subscription is never kept beside the list it stands in.
 A save that is not done within 45 s, the time after which the client counts the hub's connection as gone, is aborted and has failed as "unavailable", so it never holds the later ones back; the hub may have stored it all the same, so the list is read again and the next save reads the record anew.
 A logout and a removal have the same time, and the list is read again after it as well.
+A logout that got no answer but whose record then holds no login is no failure: the row says where to revoke the token, as after every logout.
+A name or note whose save got no answer counts as changed in the open form, and against what the record holds once it is read again, so the former text typed again is sent.
 A save that still waits when the browser is locked or unlocked with other keys is not sent.
 After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.

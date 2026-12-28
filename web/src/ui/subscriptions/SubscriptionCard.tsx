@@ -38,7 +38,7 @@ import { useFocusReturn } from './focusReturn';
 import { MoveBack, MoveToOrg } from './MoveSubscription';
 import { useAdminOrgs } from './orgNames';
 import { OrgProgramLogin } from './OrgProgramLogin';
-import { useRefusal } from './refusal';
+import { failureCode, useRefusal } from './refusal';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
@@ -207,8 +207,30 @@ export function SubscriptionCard({
   useEffect(() => {
     lastForm.current = form;
   }, [form]);
+  // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all -
+  // unless it opened and only what it needs is not known (`needCode`)
+  const locked = owned === undefined && item.primary && item.provider !== 'openai';
+  const changeable =
+    !locked && item.status !== 'unverifiable' && (item.status !== 'unchecked' || item.needCode !== undefined);
+  // the labels of the open form whose save got no answer, each with the record as it was shown then: the hub may have
+  // stored them, so such a field counts as changed until the record is read again, and then against what it holds
+  const [unsure, setUnsure] = useState<Partial<Record<keyof Labels, Subscription>>>({});
+  const lastItem = useRef(item);
+  useEffect(() => {
+    lastItem.current = item;
+  }, [item]);
+  const differs = (field: keyof Labels, value: string): boolean => {
+    const over = unsure[field];
+    if (over === undefined) return edited(value, seen[field]);
+    return over === item || !changeable || edited(value, item[field] ?? '');
+  };
   const wrote = (labels: Partial<Labels>, shown: boolean) => {
-    if (shown) setSeen((before) => ({ ...before, ...labels }));
+    if (shown) {
+      setSeen((before) => ({ ...before, ...labels }));
+      setUnsure((before) =>
+        Object.fromEntries(Object.entries(before).filter(([field]) => labels[field as keyof Labels] === undefined)),
+      );
+    }
     writes.wrote(labels);
   };
   // the use the record was last read with: a read that fails below the open form "Use" leaves the form and what the
@@ -219,11 +241,20 @@ export function SubscriptionCard({
     setForm(form + 1);
     const labels = { name: item.name ?? '', note: item.note ?? '', ...writes.labels(item) };
     setSeen(labels);
+    setUnsure({});
     setName(labels.name);
     setNote(labels.note);
     setOpen('edit');
   };
   const [revoke, setRevoke] = useState(false);
+  // a logout that got no answer and reached the hub all the same: the record read again holds no login, so it did not
+  // fail, and the token is still to be revoked at the provider
+  const loggedOut =
+    item.status === 'not_logged_in' && failures.some(({ what, code }) => what === 'logout' && code === 'unavailable');
+  if (loggedOut && !revoke) setRevoke(true);
+  useEffect(() => {
+    if (loggedOut) writes.done('logout');
+  }, [writes, loggedOut]);
   const run = async (
     what: () => Failure['what'],
     work: () => Promise<void>,
@@ -247,8 +278,8 @@ export function SubscriptionCard({
     const returnFocus = holdFocus();
     const shown = () => lastForm.current === form;
     let unsaved: Partial<Labels> = {
-      ...(edited(name, seen.name) && { name: name.trim() }),
-      ...(edited(note, seen.note) && { note: note.trim() }),
+      ...(differs('name', name) && { name: name.trim() }),
+      ...(differs('note', note) && { note: note.trim() }),
     };
     const save = async (context: RequestsContext) => {
       const { name: newName, note: newNote } = unsaved;
@@ -274,6 +305,12 @@ export function SubscriptionCard({
         try {
           await writes.inTurn(app.tasks, save);
         } catch (error) {
+          if (shown() && failureCode(error) === 'unavailable') {
+            // the name is written before the note
+            const field = unsaved.name === undefined ? 'note' : 'name';
+            const over = lastItem.current;
+            setUnsure((before) => ({ ...before, [field]: over }));
+          }
           returnFocus();
           throw error;
         } finally {
@@ -287,17 +324,12 @@ export function SubscriptionCard({
     );
   };
   // a new name has to be one; one nobody changed stays as it is, also none (the subscription is titled by its address)
-  const named = !edited(name, seen.name) || isLabel(name.trim(), 64);
+  const named = !differs('name', name) || isLabel(name.trim(), 64);
   // the one name of a subscription (`subscriptionNames`, owner order of 2026-12-23): its address, else the sentence
   // with its ID and the repair; its own name or "own sessions" is the second line
   const row = cardRow(item);
   const title = names.title(row);
   const detail = names.detail(row);
-  // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all -
-  // unless it opened and only what it needs is not known (`needCode`)
-  const locked = owned === undefined && item.primary && item.provider !== 'openai';
-  const changeable =
-    !locked && item.status !== 'unverifiable' && (item.status !== 'unchecked' || item.needCode !== undefined);
   const removable = !locked && item.status === 'unverifiable';
   const asksLogin = needsLogin(item.status);
   const use = owned === undefined ? kindOfUse(item) : null;
@@ -528,9 +560,9 @@ export function SubscriptionCard({
           </button>
         </div>
       )}
-      {failures.map((failure, index) => (
-        <CardFailure key={index} {...failure} />
-      ))}
+      {failures.map(
+        (failure, index) => !(loggedOut && failure.what === 'logout') && <CardFailure key={index} {...failure} />,
+      )}
     </article>
   );
 }

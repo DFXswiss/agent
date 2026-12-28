@@ -211,6 +211,11 @@ export class Writes {
     this.set([...this.current.failures, { code: failureCode(error), what }]);
   }
 
+  /** What counted as failed was done all the same, as the record read again shows. */
+  done(what: Failure['what']): void {
+    this.set(this.current.failures.filter((failure) => failure.what !== what));
+  }
+
   /** A card shows the record as `item` read it: what was written over an earlier read is over. */
   show(item: Subscription): void {
     const read = this.unlocked.read(item);
