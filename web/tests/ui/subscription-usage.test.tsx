@@ -772,16 +772,16 @@ describe('who used how much: the full list', () => {
     expect(address(router)).toBe('/subscriptions/usage/all');
     expect(allKeys()).toEqual([OTHER]);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    // two filters stand beside the search: by what the hub lists (people or none) and by its flag `own`; the one by a
-    // person is among the further ones – no filter by a fill level of the page's own (rule E-58)
-    expect(screen.queryByLabelText('Person')).toBeNull();
-    expect(screen.getByTestId('calm.filter.more')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Fill level')).toBeNull();
+    // one filter stands beside the search: by what the hub lists (people or none); the ones by its flag `own` and by a
+    // person are behind "More filters" – no filter by a fill level of the page's own (rule E-58)
+    for (const label of ['Owner', 'Person', 'Fill level']) expect(screen.queryByLabelText(label)).toBeNull();
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'unused' } });
     expect(address(router)).toBe('/subscriptions/usage/all?use=unused');
     expect(allKeys()).toEqual([sub(1)]);
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'used' } });
     expect(allKeys()).toEqual([sub(2), SUB, OTHER]);
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
+    expect(screen.getByLabelText('Person')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'own' } });
     expect(allKeys()).toEqual([sub(2), SUB]);
     fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'foreign' } });
