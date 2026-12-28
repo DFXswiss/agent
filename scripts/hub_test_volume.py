@@ -550,6 +550,12 @@ def chunks[T](items: Sequence[T], size: int = BATCH) -> Iterator[Sequence[T]]:
 
 
 NEVER_SEEDED = {
+    "list:settings.github": (
+        "a GitHub account of the member is sealed by a device after a sign-in at GitHub (ADR-078): the member has none"
+    ),
+    "list:github.company": (
+        "a company account is a GitHub App an admin registers with the agent tool (ADR-681), so the volume org has none"
+    ),
     "chat:session.input": (
         "the hub takes no session.input since the local session was removed (ADR-484); the volume data set has none"
     ),
@@ -1295,7 +1301,10 @@ class Seeder:
                 "chat:browser.state",
                 "chat:mac.state",
                 "tab:ci",
+                "route:/o/:org/t/:task/ci",
                 "list:task.ci",
+                "route:/o/:org/t/:task/ci/checks",
+                "list:task.ci.checks",
             )
             self.unseedable.update(
                 dict.fromkeys(ids, (f"the hub refuses workvm.* events of the session's device ({error.code})"))

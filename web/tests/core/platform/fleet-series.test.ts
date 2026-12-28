@@ -42,8 +42,8 @@ describe('the series of the platform', () => {
     expect(series.steps).toEqual([
       { at: time('2026-12-26T10:05:00.000Z'), free: 58.3, devices: 3, measured: 2, cores: 36, coreHours: 1.25 },
       { at: time('2026-12-26T10:10:00.000Z'), free: null, devices: 2, measured: 0, cores: 0, coreHours: null },
-      // a platform that carries nothing is wholly free, no gap
-      { at: time('2026-12-26T10:15:00.000Z'), free: 100, devices: 0, measured: 0, cores: 0, coreHours: 0 },
+      // measured devices that carry nothing are wholly free, no gap
+      { at: time('2026-12-26T10:15:00.000Z'), free: 100, devices: 2, measured: 2, cores: 36, coreHours: 0 },
       // not computed yet: every figure a gap, also the counts of 0 the hub sends with it
       { at: time('2026-12-26T10:20:00.000Z'), free: null, devices: null, measured: null, cores: null, coreHours: null },
     ]);

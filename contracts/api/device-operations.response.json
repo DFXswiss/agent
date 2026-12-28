@@ -634,6 +634,28 @@
         "replayed": {
           "type": "boolean"
         },
+        "rerun_target": {
+          "type": "object",
+          "description": "github.rerun rejected rights_denied by check H4d (ADR-3800, rule E-76): the reason, so the session reads its sentence - fork, release_event, tag, unknown (neither the facts nor the deliveries the hub keeps prove that it is a branch's run and no release), release_branch (main, master, staging or a name that holds a word of the hard deny), release_workflow (a run of any event but push whose workflow file the hard deny holds), coordinated (a run that is not of a pull request of the task in a repository the hub coordinates); on a repetition absent when the facts would pass now",
+          "properties": {
+            "refused": {
+              "type": "string",
+              "enum": [
+                "fork",
+                "release_event",
+                "tag",
+                "unknown",
+                "release_branch",
+                "release_workflow",
+                "coordinated"
+              ]
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "additionalProperties": false
+        },
         "dispatch_pull": {
           "type": "object",
           "description": "github.workflow_dispatch rejected rights_denied by check H4c (ADR-1259 section 3, rule E-76), also on a repetition: the reason, so the session reads its sentence - not_own (no tag of the registration is a link of the task under its epoch), workflow_changed or workflow_new (the registration's fact workflow), light_not_coordinated (the fact light of a task without the working mode coordinator or with the hub's switch coordinator_light_on_push off, ADR-1478); the hub checks the facts before the tags",

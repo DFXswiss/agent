@@ -25,6 +25,10 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    A test VM lives up to 90 minutes, a drain holds a device at most 20 (`MAX_DRAIN_S`): no wait that fits a release fits a test run.
    Moving the runs away first is no way either, since the VM and its job are on the device.
    So the drain neither waits for nor counts the types of `drain.RESUMABLE`; it waits for every other operation as before.
+   Amended 2026-12-28: a new `test.run` is not held by the drain either (`drain.UNHELD`).
+   Where `placed_test_runs` is off, the hub gives it a VM on its session's device during a rollout as well; where it is on, the hub places it on a device that takes starts.
+   The restart ends neither, so holding it only made the session wait for up to 20 minutes.
+   A new `subagent.request` or `subagent.instruct` is still held.
 2. **The next process takes them up.**
    The pipeline calls the executor again with `resumed`, on the attempt it was in.
    This serves every restart alike: a release, every restart the runner asks for itself (`Supervisor.restart`: its self-check, new decisions of the hub), a crash.
@@ -90,6 +94,6 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 - A placed run whose VM does not outlive the restart of its device, or whose device stays away longer than the lease, still ends `vm_lost` once it has started: the hub gives its one authorization to a run once (ADR-1776 section 3).
   In the first case its device reports that end at once, with the output kept last; in the second the hub ends it without output.
 - A placed run cut off after the hub's authorization and before its job was noted also ends `vm_lost` when the deletion of its VM takes longer than the stop of the runner.
-- A placed run settled by the next runner from its kept end has no result files; the session's device says so.
+- A placed run settled by the next runner from its kept end has its result files only while its VM still runs; else the session's device says that there are none.
 - The start of a child placed here for a parent on another device still fails `device_shutdown` when it is cut off.
 - A device that fails or is reinstalled loses its runs as before ([ADR-087](087-device-failure.md) section 3.3).

@@ -2,11 +2,12 @@
 // drill-down person -> tasks -> task consumption. The person's two headline figures (real and computed, never added),
 // the course open in its card (as the prototype's page of a person), the split by type (its tokens by model: the first
 // five, then the person's full list `.../models`) closed until asked for (C6; `?types=1`), then the person's first ten
-// tasks in the hub's order with "Show all {n}" to the full list `.../tasks`, each linking to the task's tab
+// tasks in the hub's order with "Show all {n}" to the full list `.../tasks` with its search (also when the ten are all), each linking to the task's tab
 // "Consumption" where the caller reads it. A person without costs in the period answers zeros. The period is the
 // overview's, kept in the address.
 import '../../../core/i18n/lazy/costs';
-import { Link, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
+import { SORT_KEY } from '../../../core/calm/query';
 import { PREVIEW } from '../../../core/org/pages';
 import { Disclosure } from '../../calm/Disclosure';
 import { PageHead } from '../../calm/Page';
@@ -19,8 +20,16 @@ import { useCostPerson, useCostPeriod } from './useCosts';
 
 const taskRow = (item: TaskItem): RowAttributes => ({ ...taskAttributes(item), 'data-testid': 'costs.task.row' });
 
+/** The page; an address of before with an order or a search of the tasks (`?sort=`, `#q=`) leads to their list. */
 export function CostsPersonScreen() {
   const { org, user } = useParams() as { org: string; user: string };
+  const { search, hash } = useLocation();
+  if (new URLSearchParams(search).has(SORT_KEY) || new URLSearchParams(hash.slice(1)).has('q'))
+    return <Navigate replace to={`${personPath(org, user, '/tasks')}${search}${hash}`} />;
+  return <PersonPage org={org} user={user} />;
+}
+
+function PersonPage({ org, user }: { readonly org: string; readonly user: string }) {
   const { t } = useI18n();
   const state = useCostPeriod();
   const read = useCostPerson(org, user, state.query, PREVIEW);
@@ -65,6 +74,7 @@ export function CostsPersonScreen() {
             total={answer.totals.tasks}
             allTo={personPath(org, user, `/tasks${state.search}`)}
             none={t('costs.person.none')}
+            linked
             testId="costs.person.tasks"
           />
         </>

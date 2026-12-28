@@ -20,7 +20,7 @@ from agent_hub.scheduler.core import Capacity
 from agent_hub.vm_size import memory_mib
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH
-from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, m6, sized, ticket
+from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, ROOMY, child, m6, sized, ticket
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
@@ -66,6 +66,32 @@ def test_a_disk_wait_names_the_disk_with_its_figures(scene: Moves) -> None:
     assert found["cores"] == {"need": 1, "device": 8}
     assert "the disk of this device does not hold the VM now" in found["message"]
     assert "8.0 GiB of disk free for 15.0 GiB needed" in found["message"]
+
+
+def test_a_wait_says_when_another_device_had_room(scene: Moves) -> None:
+    """Red before: a start bound to its session's full device named only that device, although the same judgement had
+    found room on the other one (production 2026-12-28). Without room there the sentence says nothing of it."""
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    scene.desk.online(scene.short, {**MINI_FULL, "cpus": 8})
+    scene.desk.online(scene.room, ROOMY)
+    client = scene.fleet.client(scene.short)
+    found = _held(client.post(PATH, json=sized(sub, 1, 1)).json())
+    assert found["reason"] == "disk"
+    assert found["message"].endswith(f"8 cores for 1 asked.{held.ELSEWHERE}")
+    scene.desk.offline(scene.room)
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.short, {**MINI_FULL, "cpus": 8})
+    alone = _held(client.post(PATH, json=sized(sub, 1, 1)).json())
+    assert alone["message"].endswith("8 cores for 1 asked.")
+
+
+@pytest.mark.parametrize("reason", sorted(held.TEXTS))
+def test_the_sentence_with_room_elsewhere_fits_the_contract_uncut(reason: str) -> None:
+    capacity = Capacity.of({**ROOM, disk.ROOM: 1000 * GIB, disk.MAX: 1000 * GIB})
+    found = held.held_back(reason, capacity, cpus=16, memory_mib=65536, disk_mib=2000 * GIB, elsewhere=True)
+    assert not list(_contract().iter_errors({"state": "waiting", "held_back": found})), found
+    assert found["message"].endswith(f" cores for 16 asked.{held.ELSEWHERE}")
 
 
 def test_a_wait_on_a_device_short_of_memory_names_the_memory(scene: Moves) -> None:

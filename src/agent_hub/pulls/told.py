@@ -12,7 +12,10 @@ request that changes again while it is built stays announced and is built once m
 An event is not the only sign that facts are missing: a build may fail, or keep facts whose draft hold did not read,
 and nothing changes afterwards (DFXswiss/agent#2924 on 2026-12-26: five refused Ready in six minutes).
 The job itself then builds such a pull request once more (`again`), after the waits of `AGAIN_S` and no more until an
-event names it.
+event names it - but while GitHub still computes its merge state (`hubfacts.MERGEABLE_UNREAD`), for which GitHub sends
+no event when it is done, every `STEADY_S` up to `STEADY_TRIES` times more, until the ordinary rebuild
+(`hubfacts.REBUILD_S`) takes over: the hub orders the merge within `STEADY_S` of GitHub's answer instead of up to five
+minutes later.
 No refusal, approval or execution asks for a build (KONZEPT E-93 points 3 and 4): only this synchronization does.
 
 A delivery that took a pull request out of draft and changed nothing else leaves a note here as well (`Told.readied`,
@@ -38,7 +41,14 @@ KEYS_MAX = 4096
 """The most pull requests kept (`tests/platform/fixed_limits.json`), the oldest announcement dropped first."""
 AGAIN_S = (0.0, 4.0, 15.0, 60.0)
 """The waits before the hub's own next builds of a pull request whose facts stay missing (`again`), one after the
-other; after the last one its facts wait for their ordinary rebuild or an event."""
+other; after the last one its facts wait for their ordinary rebuild or an event, unless GitHub still computes the merge
+state (`STEADY_S`)."""
+STEADY_S = 30.0
+"""The wait before each further build of a pull request whose merge state GitHub still computes once the waits of
+`AGAIN_S` are used (`again` with `steady`)."""
+STEADY_TRIES = 10
+"""How many such further builds at most, since the last event: ten times `STEADY_S`, the time of the ordinary rebuild
+(`hubfacts.REBUILD_S`), so a merge state GitHub never computes costs at most this many reads more."""
 _monotonic = time.monotonic
 """The clock of `AGAIN_S` (a test replaces it)."""
 Key = tuple[UUID, int]
@@ -89,16 +99,19 @@ class Told:
                 _put(self._keys, key, self._last)
                 self._agains.pop(key, None)  # something changed: the tries begin anew
 
-    def again(self, key: Key) -> bool:
-        """`key` is due once more after the next wait of `AGAIN_S`; False when that is so already or every wait was
+    def again(self, key: Key, *, steady: bool = False) -> bool:
+        """`key` is due once more after the next wait of `AGAIN_S`, with `steady` (GitHub still computes its merge
+        state) then after `STEADY_S` up to `STEADY_TRIES` times more; False when that is so already or every wait was
         used since its last event."""
         with self._lock:
             used = self._agains.get(key, 0)
-            if key in self._asked or used >= len(AGAIN_S):
+            bound = len(AGAIN_S) + (STEADY_TRIES if steady else 0)
+            if key in self._asked or used >= bound:
                 return False
             _put(self._agains, key, used + 1)
             self._last += 1
-            _put(self._asked, key, (_monotonic() + AGAIN_S[used], self._last))
+            wait = AGAIN_S[used] if used < len(AGAIN_S) else STEADY_S
+            _put(self._asked, key, (_monotonic() + wait, self._last))
             return True
 
     def due_in(self, key: Key) -> float:
@@ -144,8 +157,8 @@ def announce(keys: Iterable[Key]) -> None:
     wake(JOB)
 
 
-def again(key: Key) -> None:
-    """The facts of `key` are still missing after a build: build them once more (`Told.again`), in a pass that begins
-    when that build is due, not before."""
-    if TOLD.again(key):
+def again(key: Key, *, steady: bool = False) -> None:
+    """The facts of `key` are still missing after a build: build them once more (`Told.again`; `steady`: GitHub still
+    computes the merge state), in a pass that begins when that build is due, not before."""
+    if TOLD.again(key, steady=steady):
         wake(JOB, after=TOLD.due_in(key))

@@ -1,0 +1,137 @@
+// The full lists of the platform's own checks of a task (ADR-691, 06-web.md section 5.6a; calm pages C4), sub-pages of
+// the task page, whose tab "CI" shows the ten newest runs and of each its first ten checks. The runs,
+// `/o/:org/t/:task/ci`: the newest run of each head, newest first or oldest first, with a search over the pull request,
+// the commit and the names of the checks. The checks of one run, `/o/:org/t/:task/ci/checks?run=<run>`: every check (at
+// most 20) with the same cells as in the tab and its memory and CPU timeline across the row (ADR-3757), in the order
+// they were first reported or by name. Both read the task's events as the tab does (`useCiRuns`).
+import { useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import '../../../core/i18n/lazy/ci';
+import { type CiCheck, type CiRun, runParam } from '../../../core/ci/checks';
+import type { TaskRow } from '../../../core/store/slices/tasks';
+import { ColumnRow } from '../../calm/ColumnRow';
+import { FullListPage } from '../../calm/FullListPage';
+import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
+import {
+  checkAttributes,
+  checkKey,
+  CiNothing,
+  RunRow,
+  type RunItem,
+  runKey,
+  timelinePanel,
+  useCheckColumns,
+  useCiRuns,
+} from '../../task-tabs/ci/CiTab';
+import { LoadError } from '../errors/pages';
+import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
+import { TaskOfPage } from './work/TaskOfPage';
+
+/** The most runs rendered: a run is a heavy row, a table of up to ten checks (ADR-086 section 1). */
+const MAX_RUNS = 50;
+
+const taskPath = (row: TaskRow): string => `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}`;
+
+const runText = ({ run }: RunItem): string =>
+  `${run.repo}#${run.number} ${run.sha} ${run.checks.map((check) => check.check).join(' ')}`;
+
+function RunsPage({ row }: { readonly row: TaskRow }) {
+  const { t } = useI18n();
+  const task = useTaskWords(row);
+  const { load, current, again } = useCiRuns(row.org_id, row.task_id, null);
+  const tab = taskPath(row);
+  const items = useMemo(
+    () => current.map((run): RunItem => ({ run, org: row.org_id, tab })),
+    [current, row.org_id, tab],
+  );
+  const sorts = useListSorts(items, runKey, { given: 'newest', back: true });
+  return (
+    <FullListPage<RunItem>
+      title={t('ci.runs.all.title', { task })}
+      back={{ to: `${tab}?tab=ci`, label: t('watching.page.back') }}
+      searchLabel={t('ci.runs.all.search')}
+      searchPlaceholder={t('ci.runs.all.search')}
+      text={runText}
+      sorts={sorts}
+      listId="task.ci"
+      items={items}
+      getKey={runKey}
+      Row={RunRow}
+      maxRows={MAX_RUNS}
+      ready={items.length > 0}
+      {...(items.length > 0 &&
+        load.status === 'failed' && { intro: <LoadError code={load.code!} testId="ci.failed" retry={again} /> })}
+      empty={<CiNothing load={load} again={again} none={t('ci.empty')} />}
+      testId="ci.runs.all"
+    />
+  );
+}
+
+interface CheckItem {
+  readonly run: CiRun;
+  readonly check: CiCheck;
+}
+
+const itemKey = ({ check }: CheckItem): string => checkKey(check);
+const itemName = ({ check }: CheckItem): string => check.check;
+const itemAttributes = ({ check }: CheckItem) => checkAttributes(check);
+
+/** One check with the cells of the tab's table, its timeline below them across the whole row. */
+function CheckRow({ item }: RowProps<CheckItem>) {
+  const [open, setOpen] = useState(false);
+  const columns = useCheckColumns(
+    item.run,
+    () => open,
+    () => setOpen((before) => !before),
+  );
+  return (
+    <>
+      <ColumnRow item={{ row: item.check, columns }} />
+      {open && timelinePanel(item.check)}
+    </>
+  );
+}
+
+function ChecksPage({ row }: { readonly row: TaskRow }) {
+  const { t } = useI18n();
+  const id = runParam(useLocation().search);
+  const { load, runs, again } = useCiRuns(row.org_id, row.task_id, id);
+  const run = runs.find((found) => found.run === id);
+  const items = useMemo(() => (run === undefined ? [] : run.checks.map((check) => ({ run, check }))), [run]);
+  const sorts = useListSorts(items, itemKey, { given: { label: t('ci.checks.all.sort.given') }, name: itemName });
+  const tab = `${taskPath(row)}?tab=ci`;
+  return (
+    <FullListPage<CheckItem>
+      title={
+        run === undefined
+          ? t('ci.title')
+          : t('ci.run.head', { repo: run.repo, number: run.number, sha: run.sha.slice(0, 12) })
+      }
+      back={{ to: id === null ? tab : `${tab}&run=${id}`, label: t('watching.page.back') }}
+      searchLabel={t('ci.checks.all.search')}
+      searchPlaceholder={t('ci.checks.all.search')}
+      text={itemName}
+      sorts={sorts}
+      listId="task.ci.checks"
+      items={items}
+      getKey={itemKey}
+      Row={CheckRow}
+      rowAttributes={itemAttributes}
+      ready={run !== undefined}
+      {...(run !== undefined &&
+        load.status === 'failed' && { intro: <LoadError code={load.code!} testId="ci.failed" retry={again} /> })}
+      empty={<CiNothing load={load} again={again} none={t('ci.run.missing')} />}
+      testId="ci.checks.all"
+    />
+  );
+}
+
+export function CiRunsScreen() {
+  return <TaskOfPage testId="ci.runs.all">{(row) => <RunsPage key={row.task_id} row={row} />}</TaskOfPage>;
+}
+
+export function CiChecksScreen() {
+  return <TaskOfPage testId="ci.checks.all">{(row) => <ChecksPage key={row.task_id} row={row} />}</TaskOfPage>;
+}

@@ -1,27 +1,12 @@
 // U-WEB-ten-entries (the owner's rule of 2026-12-26): a list on a page that shows anything else as well has at most ten
 // entries and loads no more than these; one link with the hub's total leads to the page of the list; no control brings
 // further entries. This source test finds every place of `web/src` that does not keep the rule (`ten-entries/scan.ts`
-// says how). The places not converted yet stand in `ten-entries/open-<area>.json`, one file per area (a: pull requests,
-// repositories, GitHub, release, start page; b: tasks, boards, milestones, monitors, messages, whiteboards,
-// notifications, support, prepared starts; c: administration, account, subscriptions, costs, monitoring, platform).
-// Each file only shrinks: a place that is gone must leave its file, and a new place fails here. The places of kind
-// `asked` (what a view asks the hub for) are found by the volume suite (`e2e/volume/calm.ts`), not by this test.
+// says how), and there is none: the guard has no exceptions. What a page shows and asks the hub for is checked by the
+// volume suite (`e2e/volume/calm.ts`).
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  AREAS,
-  catalogTexts,
-  EVERY_VIEW,
-  moreKeys,
-  NO_CONTROL,
-  openAsked,
-  type OpenPlace,
-  openPlaces,
-  openTexts,
-  plain,
-  saysMore,
-} from '../../e2e/volume/more-controls.ts';
+import { catalogTexts, moreKeys, NO_CONTROL, plain, saysMore } from '../../e2e/volume/more-controls.ts';
 import { readSource, WEB_DIR } from '../helpers';
 import {
   aliases,
@@ -33,6 +18,7 @@ import {
   markupBounds,
   mayLimit,
   parts,
+  type Place,
   places,
   silentReads,
   tags,
@@ -45,36 +31,14 @@ const files = (dir: string): string[] =>
     return /\.tsx?$/.test(path) ? [path] : [];
   });
 
-const line = ({ file, kind, what, count }: OpenPlace): string => `${file} | ${kind} | ${what} | ${count}`;
+const line = ({ file, kind, what, count }: Place): string => `${file} | ${kind} | ${what} | ${count}`;
 
 describe('the rule of ten entries', () => {
   const sources = new Map(files('src').map((path) => [path, readSource(path)]));
 
-  it('is kept everywhere but at the open places of the three areas', () => {
+  it('is kept everywhere', () => {
     const found = places(sources, readSource('tests/scripts/list-markup.test.ts'), moreKeys(catalogTexts(WEB_DIR)));
-    const open = AREAS.flatMap((area) => openPlaces(WEB_DIR, area)).filter(({ kind }) => kind !== 'asked');
-    expect(found.map(line).sort()).toEqual(open.map(line).sort());
-  });
-
-  it('has each file in one area only', () => {
-    const owner = new Map<string, string>();
-    for (const area of AREAS)
-      for (const { file } of openPlaces(WEB_DIR, area)) {
-        expect(owner.get(file) ?? area, file).toBe(area);
-        owner.set(file, area);
-      }
-  });
-
-  it('names only views the volume suite opens where a view still asks for more than ten entries', () => {
-    const views = files('e2e/volume')
-      .filter((path) => path.endsWith('.spec.ts'))
-      .flatMap((path) => readSource(path).match(/route:\/[^'"`\s]*/g) ?? []);
-    for (const area of AREAS)
-      for (const { kind, file, count } of openPlaces(WEB_DIR, area))
-        if (kind === 'asked') {
-          expect([EVERY_VIEW, ...views]).toContain(file);
-          expect(count).toBeGreaterThan(10);
-        }
+    expect(found.map(line)).toEqual([]);
   });
 
   it('holds for a preview that names no limit: both show ten then', () => {
@@ -89,12 +53,6 @@ describe('the rule of ten entries', () => {
 
   it('names list pages that exist and show a windowed list', () => {
     for (const path of Object.keys(LIST_PAGES)) expect(tags(sources.get(path)!, 'WindowedList'), path).not.toEqual([]);
-  });
-
-  it('lets a page show the texts of the open controls and no other', () => {
-    const texts = openTexts(WEB_DIR);
-    for (const text of texts) expect(text).toBe(plain(text));
-    expect(texts.has('Save')).toBe(false);
   });
 });
 
@@ -237,13 +195,6 @@ describe('the scan', () => {
     expect(silentReads(sources)).toEqual(['src/ui/b.tsx | FullListPage', 'src/ui/b.tsx | WindowedList']);
   });
 
-  it('knows what a view may still ask for, its own places and those of every view', () => {
-    const place = (file: string, what: string, count: number): OpenPlace => ({ file, kind: 'asked', what, count });
-    const open = [place('route:/a', '/v1/x', 50), place(EVERY_VIEW, '/v1/x', 20), place('route:/b', '/v1/y', 30)];
-    expect([...openAsked(open, 'route:/a')]).toEqual([['/v1/x', 50]]);
-    expect([...openAsked(open, 'route:/c')]).toEqual([['/v1/x', 20]]);
-  });
-
   it('reads the expression of an attribute', () => {
     const tag = '<T limit={open ? { a: 1 }.a :\n  rows.length} label="limit" />';
     expect(attribute(tag, 'limit')).toBe('open ? { a: 1 }.a : rows.length');
@@ -316,10 +267,6 @@ describe('the scan', () => {
         'src/ui/alias.tsx',
         "import { WindowedList as Rows, OverviewList as Few } from './lists';\n<FullListPage items={i} />",
       ],
-      [
-        'src/ui/hand.tsx',
-        '<Tasks byHand /><Tasks a={1} /><Rows {...(few ? {} : { byHand: true })} /><Rows byHand={byHand} />',
-      ],
       ['src/ui/kept.tsx', '<Overview total={1} /><ResponsiveTable limit={10} /><ResponsiveTable rows={r} />'],
       ['src/ui/list.tsx', '<WindowedList<Row> a={1} /><WindowedList />'],
       [
@@ -340,8 +287,6 @@ describe('the scan', () => {
       'src/core/i18n (b) | text | b.more | 1',
       'src/ui/alias.tsx | limit | OverviewList as Few | 1',
       'src/ui/alias.tsx | list | WindowedList as Rows | 1',
-      'src/ui/hand.tsx | form | Rows | 2',
-      'src/ui/hand.tsx | form | Tasks | 1',
       'src/ui/list.tsx | list | WindowedList | 2',
       'src/ui/made.tsx | markup | list-markup.test.ts | 1',
       'src/ui/open.tsx | limit | rows.length | 1',

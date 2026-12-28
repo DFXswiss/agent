@@ -16,7 +16,10 @@ Each call is measured as ADR-1191 section 2 says, by the timer around the hub ap
 timing test (`Timer`): from the hand-over of the request to the app to the hand-over of the answer's last byte. Every
 one of the `CALLS` measured calls of each route stays below 100 ms; the 99th percentile and the median are printed as
 an aid for reports. `delivered` is measured from undelivered notices each time: the reset sets them undelivered again
-through the owner's connection, outside the timer."""
+through the owner's connection, outside the timer.
+
+Every test run (ADR-3753): `test_one_prompt_takes_the_oldest_open_items_up_to_the_list_s_maximum` proves what one prompt
+covers and the answers to its outcomes, on a small scene with a small maximum and without a time."""
 
 from __future__ import annotations
 
@@ -33,10 +36,11 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device import state as device_state
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.http import limits
+from agent_hub.monitorops import notices
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitor.test_monitor import _now, _on
-from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
+from tests.platform.hub.monitorops.test_notices import _insert, _listed, _orchestrator, _put
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 
@@ -159,6 +163,39 @@ def _measure(
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {name: [round(v * 1000, 1) for v in durations if v >= BOUND_SECONDS] for name, durations in measured.items()}
     assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+@pytest.mark.parametrize("messages", [False, True], ids=["notices", "with-messages"])
+def test_one_prompt_takes_the_oldest_open_items_up_to_the_list_s_maximum(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, messages: bool
+) -> None:
+    """The orchestrator's prompt covers the oldest `notices.LIST_MAX` of the owner's open items, oldest first, and its
+    key is the newest of them; with `messages` dead-man messages (ADR-1495) and notices take turns in it. An outcome
+    that delivers nothing leaves the list as it is; the delivered one makes room for the items that waited, and its
+    repeated report changes nothing."""
+    monkeypatch.setattr(notices, "LIST_MAX", 4)
+    now = _now(ops)
+    tasks = [_on(ops)[0] for _ in range(6)]
+    _orchestrator(ops)
+    found = []
+    for index, task in enumerate(tasks):  # written newest first, so the order of the list is the one of their time
+        at = now - timedelta(seconds=index)
+        found.append(_message(ops, task, at) if messages and index % 2 else _insert(ops, task, "degraded", at))
+    ordered = found[::-1]
+    first, waiting = ordered[:4], ordered[4:]
+
+    def covered() -> list[tuple[str, list[str]]]:
+        return [(item["id"], item["covers"]) for item in _listed(ops)]
+
+    assert covered() == [(first[-1], first)]
+    for outcome, state, left in (
+        ("held", "open", first),
+        ("refused", "open", first),
+        ("delivered", "delivered", waiting),
+        ("delivered", "delivered", waiting),
+    ):
+        assert ok(_put(ops, first[-1], first, outcome=outcome)) == {"state": state}
+        assert covered() == [(left[-1], left)]
 
 
 @pytest.mark.timing

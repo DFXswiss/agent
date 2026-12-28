@@ -22,7 +22,8 @@ from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import ignores
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.notices import pull
+from agent_hub.monitorops.notices import LIST_MAX
+from agent_hub.notices import pull, routes
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs, store
 from agent_hub.sessions.effects import Effects
@@ -30,6 +31,8 @@ from agent_hub.sessions.prompts import OPEN_PULL_REASON, RETRY_REASONS
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks.service import PROMPT_LOCK
 from tests.platform.hub import person_waits
+from tests.platform.hub.monitor.test_monitor import _on
+from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -250,7 +253,7 @@ def test_a_task_is_told_of_a_refused_row_as_soon_as_its_turn_ended(ops: Ops, pub
     assert notice["text"] == pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
     _refused(ops, repo, own)
     [notice] = _notices(ops)  # refused again before the handover: the handed text names it
-    assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
+    assert _post(ops, notice["id"], session, covers=notice["covers"]).json() == {"state": "delivered"}
     _session(ops, session, "idle", now + timedelta(minutes=1))
     assert _sweep(ops, now + timedelta(minutes=2)) == {"left": 1}  # the same row at once only one time
     assert _sweep(ops, now + store.REPEAT_AFTER + LATER) == {"notice": 1}
@@ -285,9 +288,9 @@ def test_a_notice_names_each_refused_row_on_one_line_and_at_most_ten() -> None:
 
 
 def _delivered(ops: Ops, session: str, now: datetime) -> dict[str, Any]:
-    """The one open notice, handed to the session, whose turn on it ended at `now`."""
+    """The one open notice, handed to the session, whose turn on it ended at `now`; the device reports its `covers`."""
     [notice] = _notices(ops)
-    assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
+    assert _post(ops, notice["id"], session, covers=notice["covers"]).json() == {"state": "delivered"}
     _session(ops, session, "idle", now)
     return notice
 
@@ -355,7 +358,7 @@ def test_a_row_whose_notice_was_never_handed_is_told_to_the_next_session(
 
 
 def test_a_row_refused_between_the_order_and_its_handover_is_told_once(ops: Ops) -> None:
-    """Review 2 of #3801. Red before: the handed text named the row, but the order did not keep it, so a second notice
+    """Review 2 of #3801. Red before: the handed text named the row, but its order did not keep it, so a second notice
     of the same row followed at once. A row repaired before the handover is not kept as told."""
     now = _now(ops)
     task, session = ops.session()
@@ -372,18 +375,40 @@ def test_a_row_refused_between_the_order_and_its_handover_is_told_once(ops: Ops)
     assert _sweep(ops, now + timedelta(minutes=2)) == {"notice": 1}
 
 
-def test_a_notice_whose_order_another_transaction_holds_follows_with_the_next_fetch(ops: Ops) -> None:
-    """The listing waits for no lock (ADR-1191)."""
+def test_a_row_refused_after_a_handover_whose_report_was_lost_is_told(ops: Ops) -> None:
+    """Review 1 of #3852. Red before: the next fetch kept the new row as told, though the runner only reports the
+    earlier hand-over again and no session ever got a text that names the row."""
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task)
-    _session(ops, session, "idle", now - LATER)
+    first, second = ("hub/tasks", ignores.CLOSED), ("web", ignores.UNNAMED)
+    _refused(ops, repo, first)
+    _session(ops, session, "idle", now)
     assert _sweep(ops, now) == {"notice": 1}
-    _refused(ops, repo, ("web", ignores.UNNAMED))
-    with ops.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT 1 FROM hub.core_pull_order WHERE repo_id = %s FOR UPDATE", (repo,))
-        assert _notices(ops) == []
-    assert len(_notices(ops)) == 1
+    [handed] = _notices(ops)  # the session got it, and the report of it was lost
+    _refused(ops, repo, first, second)
+    [listed] = _notices(ops)
+    assert (listed["id"], len(handed["covers"]), len(listed["covers"])) == (handed["id"], 2, 3)
+    assert _post(ops, handed["id"], session, covers=handed["covers"]).json() == {"state": "delivered"}
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now + timedelta(minutes=1)) == {"notice": 1}
+    assert ignores.told([first, second]) in _delivered(ops, session, now)["text"]
+    assert _sweep(ops, now + timedelta(minutes=2)) == {"left": 1}
+
+
+@pytest.mark.parametrize("stored", [ignores.SHOWN, 100])
+def test_the_covers_of_the_most_refused_rows_are_taken(ops: Ops, stored: int) -> None:
+    """Every row one head keeps (`ignores.SHOWN`) fits with the order's ID into the `covers` a device may report. 100:
+    the most that facts built before #3872 hold (Review 2 of #3872). Red before: the hub refused every report of the
+    notice with `400`, so it stayed undelivered and no later one followed."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _refused(ops, repo, *((f"row {n}", ignores.UNNAMED) for n in range(stored)))
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now) == {"notice": 1}
+    assert len(_delivered(ops, session, now)["covers"]) == ignores.SHOWN + 1
+    assert _sweep(ops, now + timedelta(minutes=1)) == {"left": 1}
 
 
 def test_the_guard_leads_a_supervised_head_it_ordered_for(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -837,3 +862,34 @@ def test_a_failing_decision_ends_only_its_own_pull_request(ops: Ops, monkeypatch
     assert _sweep(ops, now + LATER) == {"notice": 1}
     assert _orders(ops, first) == []
     assert [row[0] for row in _orders(ops, second)] == ["notice"]
+
+
+def test_one_answer_holds_at_most_the_list_s_maximum_and_the_rest_follow(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The orders take the room the monitor's prompt leaves of `LIST_MAX`, the bound of the contract
+    (`contracts/api/device-notices.response.json`); the rest is listed once these are delivered."""
+    assert LIST_MAX == 100
+    now = _now(ops)
+    for name in ("first", "second", "third"):
+        task, session = ops.session()
+        _pull(ops, task, name=f"invented-org/{name}-core")
+        _session(ops, session, "idle", now)
+    assert _sweep(ops, now + LATER) == {"notice": 3}
+    monitored, _session_id = _on(ops)
+    _orchestrator(ops)
+    _insert(ops, monitored, "degraded", now)
+    monkeypatch.setattr(routes, "LIST_MAX", 3)
+
+    def answer() -> list[dict[str, Any]]:
+        response = ops.fleet.client(ops.device).get("/v1/device/notices")
+        assert response.status_code == 200, response.text
+        return cast(list[dict[str, Any]], response.json()["notices"])
+
+    listed = answer()
+    assert [item["kind"] for item in listed] == ["monitor", "pull", "pull"]
+    for item in listed[1:]:
+        assert _post(ops, item["id"], item["session_id"]).json() == {"state": "delivered"}
+    rest = answer()
+    assert [item["kind"] for item in rest] == ["monitor", "pull"]
+    assert rest[1]["id"] not in {item["id"] for item in listed}

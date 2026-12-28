@@ -278,7 +278,7 @@
         },
         "usable": {
           "$ref": "../common.json#/$defs/count",
-          "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the devices that take new work: online, or restricted by capacity_low alone, which is a warning; never one that is offline, paused, below the minimum version, not active or not reachable; absent from an older hub"
+          "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the devices usable by their state alone: online, or restricted by capacity_low alone, which is a warning; never one that is offline, paused, below the minimum version, not active or not reachable; a device whose starts keep failing still counts, since failed starts are no reason of a state; the count of the newest build: absent from an older hub, and from an answer an operator changed a device of since that build, until the next build"
         },
         "vms": {
           "$ref": "../common.json#/$defs/count"
@@ -734,7 +734,8 @@
         "queue",
         "summary",
         "overview",
-        "device"
+        "device",
+        "orgs"
       ],
       "description": "the list this page is of, `summary`, or what one page of the overview shows; only in an answer to `part`"
     },
@@ -994,12 +995,17 @@
             "$ref": "../common.json#/$defs/uuid"
           },
           "maxItems": 100,
-          "description": "the orgs the device is an active member of, ascending; at most 100 (org_ids_truncated)"
+          "description": "the orgs the device is an active member of, ascending; at most 100, with `limit` or `part` at most 10 (org_ids_truncated); `part=orgs` has all"
         },
         "org_ids_truncated": {
           "type": "boolean",
           "const": true,
           "description": "present only when the device serves more orgs than org_ids lists"
+        },
+        "orgs_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "LISTS-ADMIN: every org the device is an active member of, counted while the answer is built; absent from an answer of an older hub"
         },
         "online": {
           "type": "boolean"
@@ -1375,6 +1381,7 @@
             "owner_org": {},
             "org_ids": {},
             "org_ids_truncated": {},
+            "orgs_total": {},
             "online": {},
             "last_seen_at": {},
             "agent_version": {},
@@ -1416,6 +1423,7 @@
             "owner_org": {},
             "org_ids": {},
             "org_ids_truncated": {},
+            "orgs_total": {},
             "online": {},
             "last_seen_at": {},
             "agent_version": {},
@@ -1805,7 +1813,7 @@
     },
     {
       "type": "object",
-      "description": "one page of the VMs, the organizations and images they name and the reader's `ci_pulls` of them",
+      "description": "one page of the VMs, the organizations and images they name, the core cap of the ordinary work VMs and the reader's `ci_pulls` of them",
       "properties": {
         "part": {
           "type": "string",
@@ -1814,6 +1822,7 @@
         "vms": {},
         "orgs": {},
         "images": {},
+        "assignment_cap": {},
         "ci_pulls": {},
         "built_at": {},
         "outdated": {},
@@ -1848,6 +1857,27 @@
         "entries",
         "next_before",
         "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the organizations of a device, by ID; `total` is absent while the stored answer is one of an older hub",
+      "properties": {
+        "part": {
+          "type": "string",
+          "const": "orgs"
+        },
+        "orgs": {},
+        "built_at": {},
+        "outdated": {},
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "orgs",
+        "next_before"
       ],
       "additionalProperties": false
     },

@@ -161,7 +161,7 @@ From this moment, once the executor's runner is connected:
   (the credential functions belong here), and `login_cli` must be ok;
 - the hub prefers it for the device requests that need a credential (`GET /v1/me/devices?purpose=`): new subscription
   logins, credential checks and mailbox checks of users of platform organizations go to it;
-- it alone gives the GitHub approval that goes with a release approval of DFXswiss/agent (`github.release_review`, ADR-1821 section 7); while none is online, the person approves at GitHub;
+- it alone gives the GitHub approval that goes with a release approval of DFXswiss/agent (`github.release_review`, ADR-1821 section 7), written by the GitHub App `dfx-agent`, whose company record it must be able to open (section 13); while none is online, a release merges only when GitHub has a review already, else the person approves again;
 - it alone carries out a person's own act on GitHub with the person's connected account (`github.person_act`, [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)), a release past open conditions included; while none is online, the page says so when the person confirms an act, and a signed release approval waits to be sent again;
 - the election of the device that measures and renews an owner's subscriptions runs among the central executors
   only, for every owner a central executor is eligible for; the runner devices of the platform are no longer named in
@@ -470,7 +470,20 @@ The hub runs the loop of the build rules ([ADR-538 section 4c](../adr/538-a-runn
 It reads the head of each rule's branch with its read-only App, keeps every state of a build in `hub.central_build` and orders the central executor's steps and the runner device's build.
 Release order: the hub first, then the runner devices, then the central executor.
 
-Built: the hub's loop, its states, the placement, the desired-state fields and the reports; the executor's steps (`agent_runner.central.builds`) with its setting `CENTRAL_BUILDS=on`; the device's build job (`agent_runner.ci.central_build`) with its `ci.job` rows; the archive channel kinds `ci_head` and `ci_image` of the chunked form.
+**The switch.**
+The hub's feature switch `central_builds` (`src/agent_hub/features.json`, [ADR-538 section 4c](../adr/538-a-runner-is-only-hardware.md) point 12) is the one control of the builds: a pull request changes its line for an environment, and the hub's next release there carries it.
+The lines of Staging and Production always change together (`docs/a38.md`, "Feature switches").
+No setting on a host turns the builds on or off.
+
+- Before it is switched on in an environment: the records and rules of section 9 and, for external rules, the socket of section 9a are there, and the archive channel below is set up; all of it can be prepared while the switch is off.
+- Check: `curl -s https://<hub>/v1/config` names `features.central_builds`.
+- Off, the hub orders no build and reads no branch head; the rules stay stored and listed.
+  A build that runs at that moment is cancelled on its device and its VM deleted, and its row stays as it was.
+- On again, the loop goes on from the newest row of every rule.
+  A build whose archives are gone ends `failed` or `error` (`image_missing`); the rule builds its next head, or the current one after a new version of the rule is signed (section 9 step 5).
+- Way back: the switch off by a pull request.
+
+Built: the hub's loop, its states, the placement, the desired-state fields and the reports; the executor's steps (`agent_runner.central.builds`); the device's build job (`agent_runner.ci.central_build`) with its `ci.job` rows; the archive channel kinds `ci_head` and `ci_image` of the chunked form.
 Built as well: the CI area's build without a repository (`agent_runner.ci.central_build.build`, pull request #1461): the device builds from the head archive in its spool in a fresh CI VM of scope `ci` of the rule's fixed task, billed to that task's main session and ended by its organization's credit, which the hub's order names (`org_id`, `wg_id`, `session_id`).
 The spools are apart: the central executor keeps the fetched heads and received images in `<home>/central-builds`, the building runner device its heads and images in `<home>/central-device-builds`; the device's job runs on the executor too and clears only its own directory of builds no longer ordered.
 The executor reports the address of its archive channel, its setting `ARCHIVE_URL`, in the outbox item `central_channel`.
@@ -483,20 +496,18 @@ A runner device with a CI area announces `ci.central_build`.
 It fails closed until provisioned: without `ARCHIVE_URL`, `ARCHIVE_LISTEN` and `ARCHIVE_TLS` whose material loads, `agent_runner.central.buildseams.channel_ready` is false, so the executor announces no `central.builds` and the hub orders no step and places no build, whatever the rules say.
 Not built: the archives of handed-over sessions (section 4b of ADR-538), which take the same transport later.
 
-**The archive channel** (on the central executor only, before its `CENTRAL_BUILDS`):
+**The archive channel** (on the central executor only):
 
 1. A DNS name for the executor's channel (for example `archive.<executor host>`) and a TLS certificate for it from the operator's usual CA (for example Let's Encrypt with DNS validation), as `cert.pem` (the full chain) and `key.pem` in a directory readable only by the runner's account (`chmod 0700`, the files `0600`).
 2. The runner configuration of the executor: `ARCHIVE_URL=https://<that name>:<port>`, `ARCHIVE_LISTEN=0.0.0.0:<port>`, `ARCHIVE_TLS=<that directory>`, then a restart of the runner.
 3. The port reachable from the runner devices of the platform (the firewall of the executor's host), and from nothing else where the network allows it.
 4. A renewed certificate is put into the same directory; the runner reads it at its next start.
 
-- Check: the runner log shows `runner.central archive_listening port=<port>` once `CENTRAL_BUILDS` is set too, and `curl -s https://<that name>:<port>/archive/v1/builds/x/ci_head` from a runner device answers `{"error": "request_invalid"}` over a certificate that verifies.
+- Check: the runner log shows `runner.central archive_listening port=<port>`, and `curl -s https://<that name>:<port>/archive/v1/builds/x/ci_head` from a runner device answers `{"error": "request_invalid"}` over a certificate that verifies.
 - Check: the hub holds the executor's channel (`SELECT url FROM hub.central_channel WHERE executor_id = '<executor id>' ORDER BY id DESC LIMIT 1`).
+- Check: the executor's announced features name `central.builds` (`SELECT features FROM hub.device WHERE id = '<executor id>'`); the archive channel is the only condition of it.
+- A `CENTRAL_BUILDS` left in a runner configuration has no effect: the runner accepts any value, reads none and logs `runner.config_ignored name=CENTRAL_BUILDS reason=decided_by_hub` at its start; it can be removed at any time.
 - Way back: the three settings removed and the runner restarted; the executor serves nothing and announces no `central.builds`.
-
-The executor's setting (on the central executor only, after the archive channel): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.
-Check: the executor's announced features name `central.builds` (`SELECT features FROM hub.device WHERE id = '<executor id>'`).
-Way back: the setting removed and the runner restarted; the executor stops announcing `central.builds` and the hub orders no step and places no build any more.
 
 Release order of pull request #1632: the hub first (hub migration `20261218133619_central_build_external`: the columns `digest` and `tag` and their index), then the runner devices (they announce `ci.central_build` and run the external build command), then the central executor.
 Its way back: a release without it; the hub's columns stay NULL and unread, and nothing is built while no executor announces `central.builds`.
@@ -504,18 +515,18 @@ The central secrets are those of develop: records stored before this release kee
 
 Checks after the hub release, each read-only:
 
-1. The job runs: the hub's log shows no error of `centralbuilds.loop`, and while no rule is in force it reads nothing.
+1. The job runs: the hub's log shows no error of `centralbuilds.loop`, and while the switch is off or no rule is in force it reads nothing.
 2. A rule's branch is read: the hub's log shows `centralbuilds.read label=<label> head=<sha> failure=None ...` once per change of the read, and the audit row `central_build.read` carries the label and the head.
    A failed read shows `head=None`, GitHub's code (`failure=`), HTTP status (`status=`), the App account's quota (`remaining=`, `limit=`, `reset=` in UTC) and GitHub's message (`message=`) in the log line, once until it changes.
    The audit row `central_build.read` carries the same without the message, and `hub.central_build_read` keeps all of it.
    The codes: `not_configured` without the hub's read App, `not_found` for a branch the App cannot see or that does not exist, `rate_limited` or `throttled` while the account's quota is spent until `reset`.
 3. A build's states: the audit rows `central_build.state` with the build's ID, the rule's label, the state and its reason, one per state, and the log line `centralbuilds.loop rows=<n>` of every pass that wrote some.
-4. A build that waits names why by its newest row: `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost`, `executor_lost` or `no_owner`.
+4. With the switch on, a build that waits names why by its newest row: `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost`, `executor_lost` or `no_owner`.
    `no_owner`: the rule's fixed task is gone or has no main session, so nobody would bear the build's VM.
    `placing` with `refused`: a device refused the build's VM before it existed (ADR-1774 section 1.4); the hub places it on another eligible device and keeps the refusing one out for its refusal hold.
    `error` with `refused`: the fourth placement of the build was refused (each earlier one refused or lost); the hub judges the same head again at its next poll.
 
-Way back of the hub part: a hub release without it; the tables stay and nothing reads them, and the hub orders no build any more.
+Way back of the hub part: the switch `central_builds` off; the tables stay, and the hub orders no build any more.
 No device changes by it, and the channel tags stay on the last image pushed.
 
 ## 11. Operations of P4: the protocol and the execution (part 6)

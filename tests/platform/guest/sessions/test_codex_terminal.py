@@ -861,11 +861,12 @@ def test_a_setup_that_fails_leaves_nothing_behind_and_is_tried_again(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    refused = [OSError("the client's directory"), OSError("the socket")]
+    refused = {unit.TERMINAL_DIR: "the client's directory", unit.TERMINAL_SOCKET: "the socket"}
 
-    def chown(_path: str, _uid: int) -> None:
-        if refused:
-            raise refused.pop(0)
+    def chown(path: str, _uid: int) -> None:
+        reason = refused.pop(os.path.basename(path), None)  # each place refuses once
+        if reason is not None:
+            raise OSError(reason)
 
     def full(*_args: Any) -> None:
         raise OSError("no space left")

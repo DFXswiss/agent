@@ -13,7 +13,7 @@ import {
   type TestCounts,
   type VmGroupEntry,
 } from './fleet';
-import { type StateCounts, statePlace } from './fleet-status';
+import { type Resource, type StateCounts, statePlace } from './fleet-status';
 
 /** The states of a VM the monitoring names (`monitoring.vm-state.*`); any other state is named as "another state",
  *  never shown as its code. */
@@ -74,7 +74,7 @@ export interface FleetCounts {
   readonly capacityLow: number | null;
   /** FLEET-SUMMARY-TOTALS: the hub's test VMs of both kinds together; null from an older hub, never added up here. */
   readonly testVmsTotal: number | null;
-  /** FLEET-FREE-CAPACITY: the hub's devices that take new work; null from an older hub, never counted from the rows. */
+  /** FLEET-FREE-CAPACITY: the hub's devices usable by their state; null from an older hub, never counted from the rows. */
   readonly usable: number | null;
 }
 
@@ -224,7 +224,7 @@ export const DEVICE_SORTS = ['name', 'state', 'load', 'active', 'vms'] as const;
 
 /** The orders of the full list `/platform/fleet/all`: those of the landing page, then the orders the list had before
  *  the one state, with their address values (`?sort=`) unchanged - by the parts of the hardware name, by the hardware's
- *  figures and by the hub's shares of CPU, memory and disk. The rows show none of these as a column: the values stand
+ *  figures and by the hub's free shares of CPU, memory and disk. The rows show none of these as a column: the values stand
  *  on the page of one device (06-web.md section 7.6). */
 export const FULL_LIST_SORTS = [
   ...DEVICE_SORTS,
@@ -241,18 +241,9 @@ export const FULL_LIST_SORTS = [
 ] as const;
 export type DeviceSort = (typeof FULL_LIST_SORTS)[number];
 
-/** The columns that hold a number a person orders with the most first. The free capacity (`load`) is none of them: its
- *  first order is the least free first, the devices that were the most loaded. */
-export const NUMERIC_SORTS: readonly DeviceSort[] = [
-  'active',
-  'vms',
-  'cores',
-  'ram',
-  'disk',
-  'cpu',
-  'memory',
-  'disk_use',
-];
+/** The columns that hold a number a person orders with the most first. The free capacity (`load`) and the free shares
+ *  (`cpu`, `memory`, `disk_use`) are none of them: their first order is the least free first. */
+export const NUMERIC_SORTS: readonly DeviceSort[] = ['active', 'vms', 'cores', 'ram', 'disk'];
 
 /** The model a device is ordered by: the model of its hardware name in a Mac's form, else its whole hardware name (one
  *  that is not of a Mac's form), else nothing. */
@@ -267,13 +258,16 @@ const modelOf = (device: FleetDevice): string => {
  *  sessions, then its VMs; a device whose work the hub did not send before every other) and by their VMs; on the full
  *  list also by the parts of the hardware name (a device without the part before every other; the chips by their
  *  number, "M3" before "M10"; the model as `modelOf`), by the hardware's figures (a device without the figure before
- *  every other) and by the hub's shares of CPU, memory and disk (a device without a share before every other). */
+ *  every other) and by the hub's free shares of CPU, memory and disk, the figures the device's page shows (a device
+ *  without one after every other; from a hub that sends none the devices keep the hub's order). */
 export function deviceOrder(
   column: DeviceSort,
   name: (device: FleetDevice) => string,
   locale: string,
 ): (a: FleetDevice, b: FleetDevice) => number {
-  const share = (value: number | null | undefined) => value ?? -1;
+  // 2: above every share, so a device without a figure is never among the least free ones
+  const free = (resource: Resource) => (a: FleetDevice, b: FleetDevice) =>
+    (a.free_shares?.[resource] ?? 2) - (b.free_shares?.[resource] ?? 2);
   const active = (a: FleetDevice, b: FleetDevice) =>
     (a.active?.sessions ?? -1) - (b.active?.sessions ?? -1) || (a.active?.vms ?? -1) - (b.active?.vms ?? -1);
   const text = (a: string, b: string) => a.localeCompare(b, locale, { numeric: true });
@@ -300,9 +294,9 @@ export function deviceOrder(
     cores: figure('cores'),
     ram: figure('memoryBytes'),
     disk: figure('diskBytes'),
-    cpu: (a, b) => share(a.cpu_share) - share(b.cpu_share),
-    memory: (a, b) => share(a.latest?.mem_share) - share(b.latest?.mem_share),
-    disk_use: (a, b) => share(a.latest?.disk_share) - share(b.latest?.disk_share),
+    cpu: free('cpu'),
+    memory: free('memory'),
+    disk_use: free('disk'),
   };
   return orders[column];
 }

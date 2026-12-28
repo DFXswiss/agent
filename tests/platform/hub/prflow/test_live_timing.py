@@ -20,10 +20,15 @@ of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation read
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
 switch `records_decide`) and the workgroup of the merge handoff
 (`handoff._WORKGROUP`, of a pull request whose oldest link alone is one auto-merge would take, behind `CLOSED` ones).
+
+The test marked `timing` measures; the test of every run holds the same answers and plans at the volumes `PLANNED`
+without a clock.
 """
 
 from __future__ import annotations
 
+import re
+import sys
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -55,6 +60,17 @@ CHANGES = 2_000
 TASKS = 5_000
 CLOSED = 2_000
 DRIVERS = 20
+PLANNED = {
+    "PULLS": 300,
+    "OLD": 10_000,
+    "RUN": 400,
+    "READIES": 50,
+    "CHANGES": 200,
+    "TASKS": 500,
+    "CLOSED": 200,
+}
+"""The volumes of the test of every run, each of the constant of its name: enough rows that the planner reads by the
+same indexes. The pending intents stay `PENDING`, more than two pages of them."""
 BRANCH = "release/1000"
 ORG = UUID("01930000-0000-7000-8000-000000000005")
 SEEDED = (
@@ -133,6 +149,40 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     _tasks(owner, repo, now)
     _links(owner, repo, now)
     return repo
+
+
+@pytest.fixture
+def planned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scene and the call of the test of every run (ADR-3753): the volumes `PLANNED`, each statement once and no
+    clock."""
+    module = sys.modules[__name__]
+    for name, value in PLANNED.items():
+        monkeypatch.setattr(module, name, value)
+    monkeypatch.setattr(module, "_each_call", _once)
+    monkeypatch.setattr(module, "quiet", _vacuumed)
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def _enters(plan: list[Any], index: str, *conditions: str) -> None:
+    """Every scan of `index` in the rows of `plan` enters it by `conditions`: the line below the scan is its
+    `Index Cond` and holds each of them, so a walk of the whole index that only names it fails."""
+    lines = [str(row[0]) for row in plan]
+    keys = [lines[number + 1] for number, line in enumerate(lines[:-1]) if re.search(rf"\b{index}\b", line)]
+    assert keys != [], "\n".join(lines)
+    for key in keys:
+        assert key.strip().startswith("Index Cond: "), "\n".join(lines)
+        assert [condition for condition in conditions if condition not in key] == [], "\n".join(lines)
+
+
+def _once(_label: str, call: Callable[[], object]) -> None:
+    call()
 
 
 def _each_call(label: str, call: Callable[[], object]) -> None:
@@ -337,31 +387,8 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     _each_call("workgroup", lambda: handoff.workgroup(writer, pull))
 
 
-@pytest.mark.timing
-def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
-    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
-) -> None:
-    repo = _seed(owner, clock)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
-    now = clock()
-    start = now - live.LIVE_WINDOW
-    params = (start, start, UUID(int=0), list(live.ORDER[-1]), live.LIVE_LIMIT)
-    first = writer.execute(live._PENDING, params).fetchall()
-    assert len(first) == live.LIVE_LIMIT
-    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + live._PENDING, params).fetchall())
-    assert "core_pull_intent_recorded" in plan
-    _each_call("pending read", lambda: writer.execute(live._PENDING, params).fetchall())
-    # the next page of a pass after a full page of deferred intents (`live.PAGES`)
-    page = (start, first[-1][7], first[-1][8], list(live.ORDER[-1]), live.LIVE_LIMIT)
-    following = writer.execute(live._PENDING, page).fetchall()
-    assert len(following) == live.LIVE_LIMIT
-    assert following[0][7:9] > first[-1][7:9]
-    # the kinds a pass reads first, of which none is pending: the read walks the whole window
-    urgent = (start, start, UUID(int=0), list(live.ORDER[0]), live.LIVE_LIMIT)
-    assert writer.execute(live._PENDING, urgent).fetchall() == []
-    _each_call("pending read of the first kinds", lambda: writer.execute(live._PENDING, urgent).fetchall())
-    _each_call("pending page", lambda: writer.execute(live._PENDING, page).fetchall())
-
+def _claims(writer: psycopg.Connection[Any], now: datetime) -> None:
+    """The check whether an intent was claimed, and the claim of one with its outcome, each in its own transaction."""
     ran = writer.execute("SELECT encode(sha256(('i' || %s::text)::bytea), 'hex')", (OLD + 1,)).fetchone()
     assert ran is not None
     assert writer.execute(live._RAN, (ORG, ran[0])).fetchone() is not None
@@ -377,6 +404,34 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
             writer.execute(live._RUN, (uuid7(), ORG, key, "done", now))
 
     _each_call("claim and outcome", claim_and_record)
+
+
+def _statements(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    """Every statement on the seeded volume, its answers and its plans checked, each run by `_each_call`."""
+    repo = _seed(owner, clock)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    now = clock()
+    start = now - live.LIVE_WINDOW
+    params = (start, start, UUID(int=0), list(live.ORDER[-1]), live.LIVE_LIMIT)
+    first = writer.execute(live._PENDING, params).fetchall()
+    assert len(first) == live.LIVE_LIMIT
+    plan = writer.execute("EXPLAIN " + live._PENDING, params).fetchall()
+    _enters(plan, "core_pull_intent_recorded", "(recorded_at > ")
+    _each_call("pending read", lambda: writer.execute(live._PENDING, params).fetchall())
+    # the next page of a pass after a full page of deferred intents (`live.PAGES`)
+    page = (start, first[-1][7], first[-1][8], list(live.ORDER[-1]), live.LIVE_LIMIT)
+    following = writer.execute(live._PENDING, page).fetchall()
+    assert len(following) == live.LIVE_LIMIT
+    assert following[0][7:9] > first[-1][7:9]
+    # the kinds a pass reads first, of which none is pending: the read walks the whole window
+    urgent = (start, start, UUID(int=0), list(live.ORDER[0]), live.LIVE_LIMIT)
+    assert writer.execute(live._PENDING, urgent).fetchall() == []
+    _each_call("pending read of the first kinds", lambda: writer.execute(live._PENDING, urgent).fetchall())
+    _each_call("pending page", lambda: writer.execute(live._PENDING, page).fetchall())
+
+    _claims(writer, now)
 
     middle = PULLS // 2
     pull = store.read_pull(writer, repo, middle)
@@ -402,8 +457,8 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     quiet(migrated_db, "hub.core_pull_intent")
     starts = (start, start, UUID(int=0), dispatch.LIMIT)
     assert len(writer.execute(dispatch._PENDING, starts).fetchall()) == dispatch.LIMIT
-    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + dispatch._PENDING, starts).fetchall())
-    assert "core_pull_intent_start" in plan
+    plan = writer.execute("EXPLAIN " + dispatch._PENDING, starts).fetchall()
+    _enters(plan, "core_pull_intent_start", "(recorded_at > ")
     _each_call("dispatch pending read", lambda: writer.execute(dispatch._PENDING, starts).fetchall())
     for measured in (_own_reruns, _hub_readies, _unclear_starts):
         measured(writer, owner, repo, now)
@@ -413,3 +468,17 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     # the pending read of `prflow.live` again, now that it walks past the marked starts it leaves to `prflow.dispatch`
     for label, read in (("pending read beside the marked starts", params), ("pending page beside them", page)):
         _each_call(label, partial(_pending, writer, read))
+
+
+@pytest.mark.usefixtures("planned")
+def test_every_statement_of_the_live_job_answers_rightly_and_both_pending_reads_enter_their_index(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)

@@ -60,6 +60,9 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}/all",
     "/o/{org}/t/{task}",
     "/o/{org}/t/{task}/pulls",
+    "/o/{org}/t/{task}/pulls/linked",
+    "/o/{org}/t/{task}/ci",
+    "/o/{org}/t/{task}/ci/checks",
     # the list pages of a task: every entry of a list its page shows ten of (06-web.md section 12.3c C3)
     "/o/{org}/t/{task}/links",
     "/o/{org}/t/{task}/fields",
@@ -190,6 +193,7 @@ SPA_ROUTES = (
     "/o/{org}/monitoring/runner-usage",
     "/o/{org}/audit",
     "/o/{org}/github",
+    "/o/{org}/github/all",
     "/o/{org}/billing",
     "/o/{org}/billing/credits",
     "/o/{org}/billing/days",
@@ -248,6 +252,7 @@ SPA_ROUTES = (
     "/settings/preferences",
     "/settings/preferences/push",
     "/settings/connections",
+    "/settings/connections/github",
     "/settings/connections/mailboxes",
     "/settings/connections/mailboxes/workgroups",
     "/settings/connections/vault",
@@ -274,6 +279,7 @@ SPA_ROUTES = (
     "/platform/fleet/all",
     "/platform/fleet/work-starts",
     "/platform/fleet/{device}",
+    "/platform/fleet/{device}/orgs",
     "/platform/fleet/{device}/vms",
     "/security",
     # the public page of the offers and prices (rule E-84 point 8), linked from the landing page

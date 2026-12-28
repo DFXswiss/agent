@@ -5,7 +5,8 @@ follows the answer. One path for every placement, also one on this device itself
 
 1. **Ask** (`_ask`): `POST /v1/device/work-start` with a fresh ticket, the cores, the kind `run`, the operation and
    the command's resource declaration (`declared`: the hub places the run only on a class whose table holds it), every
-   `QUEUE_POLL` seconds, or sooner when the hub names it (`manager.poll_after`). `unplaced` waits (the hub names why);
+   `QUEUE_POLL` seconds, or sooner when the hub names it (`manager.poll_after`). `unplaced` waits (the hub names why,
+   and the session hears it, `wait_said`);
    `impossible` ends the run with the hub's message; `placed` names the attempt and its target. A cancel of the
    run (its session ended, its task closed, the credit ran out) is told to the hub
    (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`. This and every other early end on this side
@@ -92,8 +93,19 @@ MAY_HAVE_RUN = (
     " again."
 )
 """The output of a run lost that way, which has none of its target."""
-
-
+PENDING = "pending"
+"""The hub's reason of a run it has not judged yet (`agent_hub.capacity.starts.PENDING`): no wait for room."""
+UNPLACED = {
+    "turn": "an older start goes first",
+    "busy": "no device that has the disk for it has the memory and the cores free now",
+    "disk": "no device of the workgroup has the disk for it now",
+    "refused": "the only devices that could take it refused it or lost it a short while ago",
+    "ineligible": (
+        "no device of the workgroup may take it now - its size, vault items or model access, or the devices' keys or"
+        " versions"
+    ),
+}
+"""What each reason of the hub's answer `unplaced` means for the session; an unknown one is named as it is."""
 SWITCHED_OFF = "switched_off"
 """The hub's reason of an attempt its switch `placed_test_runs` ended (`agent_hub.runplace.jobs.REASON`)."""
 
@@ -169,6 +181,29 @@ class Order:
     and binds it to the operation. The sealed order says only that there is one."""
 
 
+def why_unplaced(reason: object, order: Order) -> str:
+    """The sentence of a run the hub has not placed: its `reason` and what the run needs. What its command does not
+    declare the hub adds by the size (`agent_hub.capacity.starts`); this device names no figure for it (rule E-76)."""
+    needs = [f"{order.cpus} core{'' if order.cpus == 1 else 's'}"]
+    declared, open_ = order.declared or {}, []
+    if declared.get("memory_mib"):
+        needs.append(f"{declared['memory_mib'] / 1024:.1f} GiB of memory")
+    else:
+        open_.append("memory")
+    if declared.get("disk_gib"):
+        needs.append(f"{declared['disk_gib']} GiB of disk")
+    else:
+        open_.append("disk")
+    if open_:
+        needs.append(f"the {' and '.join(open_)} the platform gives a test VM of that size")
+    why = UNPLACED.get(str(reason), f"the hub names the reason {reason}")
+    return f"Waiting for a device that takes the test run: {why}. The run needs {', '.join(needs)}."
+
+
+def _nobody_told(_operation_id: str, _said: str | None, _end: float) -> None:
+    return None
+
+
 @dataclass
 class Source:
     """The session's side (module docstring). Production wiring: `agent_runner.runplace.wiring.source_for`."""
@@ -194,6 +229,10 @@ class Source:
     follow_poll: float = FOLLOW_POLL
     placed: Callable[[str, str], Awaitable[None]] | None = None
     """Called with the run ID and the attempt once the hub placed it (the run's row keeps it for a restart)."""
+    wait_said: Callable[[str, str | None, float], None] = _nobody_told
+    """Told why the operation's run waits for a device (`why_unplaced`) after each such answer, and None once it waits
+    no more (`agent_runner.workvm.manager.Deps.wait_said`)."""
+    wall: Callable[[], float] = time.time
     keep_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     """The real wait between two asks that keep the ticket while the workspace streams (`_keep_ticket`)."""
     unstarted: bool = False
@@ -254,6 +293,8 @@ class Source:
                 self.unstarted = isinstance(error, Unstarted) or not follow.begun
                 raise
             ended = follow.held
+        finally:
+            self.wait_said(order.operation_id, None, self.wall())
         if follow.held is None:
             return ended
         # the command had ended and only its files were on their way: its result stands, however the wait for them ended
@@ -288,6 +329,7 @@ class Source:
                 continue
             state = str(answer.get("state"))
             if state == "placed":
+                self.wait_said(order.operation_id, None, self.wall())
                 follow.attempt = answer
                 done = await self._step(run_id, order, exported, answer, body=body, follow=follow, record=record)
                 if done is not None:
@@ -298,13 +340,16 @@ class Source:
             if state == "unplaced":
                 if answer.get("rollout") is True:  # a rollout holds the device closed: the wait counts from its end
                     deadline = self.clock() + self.queue_seconds
-                if self.clock() >= deadline:  # `run` closes the ticket, as for every end before the result
+                left, said = deadline - self.clock(), why_unplaced(answer.get("reason"), order)
+                if left <= 0:  # `run` closes the ticket, as for every end before the result
                     raise OperationFailed(
                         "timeout",
                         retryable=True,
                         retry_after=60,
-                        message=f"No device could take the test run in time ({answer.get('reason')}).",
+                        message=f"No device could take the test run in time ({answer.get('reason')}). {said}",
                     )
+                if answer.get("reason") != PENDING:
+                    self.wait_said(order.operation_id, said, self.wall() + left)
                 await self.sleep(poll_after(answer, self.poll))
                 continue
             raise Unanswered("upstream_error", retryable=True, message="The run's start was closed.")
@@ -415,7 +460,9 @@ class Source:
         meanwhile goes on after that task, and the `_leave` it leads to waits for the same one. The daemon's stop bounds
         the wait: it cancels the task as well (`agent_runner.lifecycle`). Each request is one try. After a crash, a
         failed close, a close that overtakes the ticket's first ask or a hub client the stop already closed
-        (`agent_runner.sync.shutdown`), the hub's lease of the ticket and `source_gone` end what is left."""
+        (`agent_runner.sync.shutdown`), the hub's lease of the ticket and `source_gone` end what is left. The session
+        reads no wait any more while they go (`wait_said`)."""
+        self.wait_said(str(body["operation_id"]), None, self.wall())
         if follow.ending is None:
             if not follow.asked:
                 return

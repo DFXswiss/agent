@@ -18,9 +18,22 @@ export function useMailboxes(limit: number) {
   const reload = useCallback(() => setTurn((value) => value + 1), []);
   const { rows, more } = list;
   const known = useMemo((): Known => ({ items: rows ?? [], whole: rows !== null && !more }), [rows, more]);
-  const items = useMemo(
-    () => known.items.map((mailbox): MailboxRow => ({ mailbox, known, onChanged: reload })),
-    [known, reload],
+  // the cards with an open dialog: neither the search nor the scrolling of the list page takes one away (`held`)
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const onOpen = useCallback(
+    (id: string, opened: boolean) =>
+      setOpen((before) => {
+        const next = new Set(before);
+        if (opened) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+    [],
   );
-  return { list, known, items, reload };
+  const held = useCallback((row: MailboxRow) => open.has(row.mailbox.id), [open]);
+  const items = useMemo(
+    () => known.items.map((mailbox): MailboxRow => ({ mailbox, known, onChanged: reload, onOpen })),
+    [known, reload, onOpen],
+  );
+  return { list, known, items, reload, held };
 }

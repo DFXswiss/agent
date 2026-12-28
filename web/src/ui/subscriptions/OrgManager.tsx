@@ -136,12 +136,12 @@ function OrgList({
       {found !== null && found.rotationDue && <RotationDue org={org} />}
       <AddedNote waiting={waiting} testId="orgmanage" />
       <LoadState state={state} reload={reload} testId="orgmanage" rows={count} />
-      {whole && count === 0 && waiting.length === 0 && (
+      {whole && count === 0 && !more && waiting.length === 0 && (
         <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
       )}
-      {count > 0 && (
+      {(count > 0 || more) && (
         <Overview total={whole ? total : null} more={more} limit={limit} allTo={allTo} testId="orgmanage.overview">
-          {limit > 0 && (
+          {limit > 0 && count > 0 && (
             <OverviewList
               items={shown}
               getKey={managedKey}

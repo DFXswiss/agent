@@ -200,6 +200,7 @@
     "identities.company.remove.body": "warning",
     "identities.company.unverifiable": "error",
     "identities.company.workgroups.none": "empty",
+    "identities.own.none": "empty",
     "identities.outdated": "state",
     "identities.outdated.devices": "state",
     "identities.release-not-given-back": "error",

@@ -10,6 +10,9 @@ gives `not_configured`; a read GitHub refused or that did not reach it gives Git
 status (`agent_hub.pulls.github_app.GitHubAppError`) with the tightest live window of the
 installation's quotas (`RateGuard.tightest`), a branch that does not exist `not_found` - each recorded for the rule and
 shown, never a silent wait (ADR-1316 section 4). Nothing is read while no rule is in force.
+
+While the switch `central_builds` is off (`agent_hub.features.CENTRAL_BUILDS`) a pass does nothing: it reads no rule
+and no head, writes no row and tells nobody.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from agent_hub import github_access
 from agent_hub.centralbuilds import store
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.binding import HEAD_READ_BOUND, head_read_of
+from agent_hub.features import CENTRAL_BUILDS
 from agent_hub.jobs import Job
 from agent_hub.pulls import etag_figures, overview
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
@@ -158,9 +162,9 @@ def head_allowed(connection: Any, org_id: str, app_id: int, verified: tuple[int,
 
 
 def run(context: Any) -> int:
-    """One pass (module docstring); the number of rows written."""
+    """One pass (module docstring); the number of rows written, none while the switch `central_builds` is off."""
     root = context.config.platform_root_key
-    if root is None:
+    if root is None or not context.config.features.enabled(CENTRAL_BUILDS):
         return 0
     settings.bind(context.config)  # the refusal hold of this pass is the configured one (`store.refusal_hold`)
     reads = heads_of(context)

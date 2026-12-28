@@ -13,7 +13,9 @@ takes the audit lock, to the end of its commit, which releases it (`LOCKED`, a p
 (`COMMITS`). The bound is asserted for every single pass and every single COMMIT, the suite's guard holds every
 statement to it; the figures are printed (`pytest -s`).
 
-Marked `timing` like the other volume tests of the hub: it runs without the coverage tracer.
+That test is marked `timing` like the other volume tests of the hub: it runs without the coverage tracer, in a measuring
+run (ADR-3753). In every test run `test_a_report_heavier_than_a_whole_pass_is_folded_alone` asserts, without a seed,
+that the route takes and keeps the same two reports and that a pass folds each of them.
 """
 
 from __future__ import annotations
@@ -77,6 +79,29 @@ def _fold_passes(watch: Watch) -> list[float]:
         COMMITS.append(ended - WRITTEN[0])
         if APPENDS:
             LOCKED.append(ended - APPENDS[0])
+
+
+def test_a_report_heavier_than_a_whole_pass_is_folded_alone(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each of the largest reports weighs more than a pass may take: the route accepts and keeps it, and a pass folds it
+    alone, appends the audit rows of its holds once and deletes it."""
+    device = watch.fleet.client(watch.shared)
+    reports = volume.largest_reports(watch)
+    for budgets in reports:
+        sent = device.post(PATH, json={"budgets": budgets})
+        assert sent.status_code == 200, sent.text
+    kept = watch.desk.rows("SELECT budgets FROM hub.github_budget_report")
+    assert len(kept) == len(reports)
+    assert all(store._weight([store._item(found) for found in row[0]]) > store.FOLD_MAX_WEIGHT for row in kept)
+    appended: list[int] = []
+
+    def counted(connection: Any, rows: Any) -> Any:
+        appended.append(len(rows))
+        return append_audits(connection, rows)
+
+    monkeypatch.setattr(defects, "append_audits", counted)  # the name `defects` calls
+    assert [jobs.fold_reports(watch.hub) for _ in range(len(reports) + 1)] == [1, 1, 0]
+    assert appended == [3 * len(budgets) for budgets in reports]  # one row per held lane, all in one append per pass
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report") == [(0,)]
 
 
 @pytest.mark.timing

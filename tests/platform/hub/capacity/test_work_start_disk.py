@@ -372,10 +372,32 @@ def test_a_start_that_waits_for_disk_ends_at_the_backstop(scene: Moves) -> None:
         120 * GIB,
         188 * GIB,
     )
-    assert answer["message"].startswith(f"A VM of 8 cores waited {BACKSTOP_S + 12} s for 120 GiB of disk")
+    assert answer["message"].startswith(f"A VM of 8 cores waited {BACKSTOP_S + 12} s for 16 GiB of disk")
     assert ticket(scene, session) == [(None, "disk", 120 * GIB, True)]
     assert client.post(PATH, json=sized(session, 1, 8)).json() == {"state": "closed"}
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE target IS NOT NULL") == [(0,)]
+
+
+@pytest.mark.parametrize(
+    ("reason", "cpus", "charged", "fewer"),
+    [
+        (starts.DISK, 12, "16 GiB of disk", False),
+        (starts.DISK, 1, "15 GiB of disk", False),
+        (starts.MOVING, 12, "the move of its task", True),
+        (starts.INELIGIBLE, 12, "a device that may take a placed test run", True),
+        (starts.MOVING, 1, "the move of its task", False),
+    ],
+)
+def test_a_refusal_names_the_disk_its_start_was_weighed_on(reason: str, cpus: int, charged: str, fewer: bool) -> None:
+    """Production 2026-12-28: a test VM of 12 cores was refused after 317 s "for 180 GiB of disk" with the advice to ask
+    for fewer cores, and 8 cores then "for 120 GiB". The judgement had weighed the 16 GiB a start is charged
+    (`disk.judge_measured`), so fewer cores could not help."""
+    need = disk.need_mib(cpus, "M6")
+    answer = starts.waited(None, need, cpus, starts.BACKSTOP, reason, bound="the device of its session")
+    assert answer["need_mib"] == need  # the size itself, unchanged
+    assert f"waited {BACKSTOP_S} s for {charged}" in answer["message"]
+    assert ("sk for fewer cores" in answer["message"]) is fewer
+    assert answer["message"].endswith("nd work VMs you no longer need, or ask again later.")
 
 
 def test_the_backstop_counts_from_when_the_wait_for_disk_began(scene: Moves) -> None:
@@ -398,13 +420,40 @@ def test_the_backstop_counts_from_when_the_wait_for_disk_began(scene: Moves) -> 
         answer: dict[str, Any] = client.post(PATH, json=sized(second, 2, 2)).json()
         return answer
 
+    assert waits(poll()) == ("waiting", "disk")  # the last judgement, which waited for something else, was 20 s before
+    scene.desk.hub.clock.advance(BACKSTOP_S - 1)
     assert waits(poll()) == ("waiting", "disk")
-    scene.desk.hub.clock.advance(BACKSTOP_S - 21)  # the last judgement that waited for something else was 20 s before
-    assert waits(poll()) == ("waiting", "disk")
-    scene.desk.hub.clock.advance(4)
+    scene.desk.hub.clock.advance(3)
     answer = poll()
     assert (answer["state"], answer["reason"]) == ("impossible", "wait")
-    assert answer["message"].startswith(f"A VM of 2 cores waited {BACKSTOP_S + 3} s for 30 GiB of disk")
+    assert answer["message"].startswith(f"A VM of 2 cores waited {BACKSTOP_S + 2} s for 16 GiB of disk")
+
+
+@pytest.mark.parametrize("gap", [BACKSTOP_S - 1, BACKSTOP_S, 10 * BACKSTOP_S])
+def test_a_gap_between_two_judgements_is_no_wait_for_disk(scene: Moves, gap: int) -> None:
+    """Review 2 of #3871: a start that waited for its turn and is judged again only after a gap (a hub or runner that
+    was away) finds the disk short for the first time. It waits the whole backstop from that judgement, 299 s and not
+    300, while judgements that name the disk one after another never move its beginning. Red before for a gap of the
+    backstop or more: that first judgement answered `impossible`."""
+    first, second = (scene.task(state="working")[1] for _ in range(2))
+    scene.desk.offline(scene.room)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(first, 1, 2)).json() == {"state": "grant"}
+    assert waits(client.post(PATH, json=sized(second, 2, 2)).json()) == ("waiting", "busy")
+
+    def poll(after: int) -> dict[str, Any]:
+        scene.desk.hub.clock.advance(after)
+        scene.desk.online(scene.short, MINI_FULL)
+        answer: dict[str, Any] = client.post(PATH, json=sized(second, 2, 2)).json()
+        return answer
+
+    assert waits(poll(gap)) == ("waiting", "disk")
+    assert waits(poll(BACKSTOP_S - 100)) == ("waiting", "disk")
+    assert waits(poll(99)) == ("waiting", "disk")
+    scene.desk.execute("UPDATE hub.work_start SET retry_at = %s WHERE session_id = %s", scene.now(), second)
+    answer = poll(1)  # judged again one second later
+    assert (answer["state"], answer["reason"]) == ("impossible", "wait")
+    assert answer["message"].startswith(f"A VM of 2 cores waited {BACKSTOP_S} s for 16 GiB of disk")
 
 
 def test_a_grant_lets_the_backstop_count_anew(scene: Moves) -> None:

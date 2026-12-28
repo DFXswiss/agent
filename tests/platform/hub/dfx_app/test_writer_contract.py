@@ -9,6 +9,7 @@ and never escapes as an unexpected exception. GitHub is the inert double of `sup
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import httpx
@@ -206,7 +207,8 @@ def test_the_merge_goes_to_the_intended_repository_with_the_apps_token_of_the_ch
     writer = AppWriter(
         HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
     )
-    written = writer.merge(_request(), "squash")
+    # a head whose kept facts rule out a change of a workflow file: the operation `merge` (ADR-1759 section 3)
+    written = writer.merge(replace(_request(), workflows=False), "squash")
     assert (written.outcome, written.merge_sha) == ("merged", MERGED)
     (mint,) = github.mints()
     assert mint.path == f"/app/installations/{INSTALLATION}/access_tokens"
@@ -222,6 +224,11 @@ def test_the_merge_goes_to_the_intended_repository_with_the_apps_token_of_the_ch
         {"sha": HEAD, "merge_method": "squash"},
     )
     assert put.authorization.startswith("token ghs_")
+    # a head that may change one (the default of an unread fact): the operation `merge.workflows`, its own token
+    assert writer.merge(_request(), "squash").outcome == "merged"
+    assert [mint.body["permissions"] for mint in github.mints()][1:] == [
+        {"contents": "write", "metadata": "read", "pull_requests": "write", "workflows": "write"}
+    ]
 
 
 def test_a_request_of_another_organization_gets_no_token_and_sends_nothing(
