@@ -21,7 +21,7 @@ import pytest
 from agent_hub.capacity import marks, rebalance, room, stuck
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
-from agent_hub.features import WORK_VM_ANYWHERE,WORK_VM_ONE_CORE_ALL
+from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL
 from agent_hub.scheduler.core import Candidate, Capacity, Placement
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow

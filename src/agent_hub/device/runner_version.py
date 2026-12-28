@@ -208,7 +208,7 @@ KEPT_DISK_VERSION = 141
 the 130 raise files of develop up to and including it (`tests/platform/hub/device/test_runner_minimum_vm_only.py`). An
 older runner may delete the disk of a stopped VM the hub still keeps. `MINIMUM` stays below it: such a runner gets all
 other work, only no placed work VM (`keeps_disks`)."""
-VERSION_MAX =2**31 - 1
+VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"
 """The state of a device whose running runner is below `MINIMUM`, and the point it fails on in the placement log."""

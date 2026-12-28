@@ -18,11 +18,6 @@ placements (`PARTICIPANT_SQL`: an active certified platform device or an own dev
 keys the source reads from its own verified logs) and have a known class. Every other runner keeps today's answers
 (`agent_hub.capacity.starts`), and the hub places no start on a target without the feature.
 
-The runner of both must be at least `agent_hub.device.runner_version.KEPT_DISK_VERSION`; an older one, which may delete
-a disk the hub still keeps, and one of an unknown version count as without the feature for every new start and for a
-resume on their device, so the switch waits for no device's update. A device that falls below it keeps the placements
-it has: its orders still list them, since a disk they do not list is deleted, and its reports count as before.
-
 **The life of a placement** (each step one guarded `UPDATE`; a repetition or a race changes nothing twice):
 
 - `placed`: the target lists it in `work_placements` of its desired state (`orders`) and gets the hint `reconcile`.
@@ -94,6 +89,12 @@ serve every placement that exists, so one made while it was on is settled after 
 `workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running or stopped placement, whose VM no session can
 call then, and an unstarted one whose source fell silent: `cancelled` with the reason `switched_off`; a resume ends it
 the same way at once.
+
+**The runner version.** The runner of the caller and of the target must be at least
+`agent_hub.device.runner_version.KEPT_DISK_VERSION`; an older one, which may delete a disk the hub still keeps, and one
+of an unknown version count as without `work.placed` for every new start and for a resume on their device, so the
+switch waits for no device's update. A device that falls below it keeps the placements it has: its orders still list
+them, since a disk they do not list is deleted, and its reports count as before.
 
 Only metadata is written: IDs, devices, the size, states, reasons and times. The session's calls, their input and output
 and the workspace pass between the two devices as sealed records (`agent_runner.workvm.remote`) and are kept nowhere
@@ -244,7 +245,8 @@ ELIGIBLE_SQL = (
     f" AND {runner_version.keeps_disks_sql('d')}"
 )
 """The devices that may take a placed work VM of the ticket (`eligible`): one statement over the device's primary key
-and the ticket's placements (`work_placement_ticket`)."""
+and the ticket's placements (`work_placement_ticket`); a runner that may delete a kept disk is none
+(`runner_version.keeps_disks`)."""
 
 
 def eligible(
@@ -253,8 +255,8 @@ def eligible(
     """`device -> vm_class` of the devices of `devices` and the caller a work VM of the ticket may be placed on - the
     caller among them, judged like every other (rule E-92) - and of those left out only by a refusal or loss of this
     ticket within `REFUSAL_HOLD` (judged again after it, never for good): devices that take part in placements of
-    `org`, of a known class, that announced `work.placed` and whose runner keeps the disks of placed VMs. Empty while
-    the caller itself is no such device. One statement."""
+    `org`, of a known class, that announced `work.placed`. Empty while the caller itself is no such device. One
+    statement."""
     wanted = sorted({str(item) for item in devices} | {caller})
     rows = db.execute(ELIGIBLE_SQL, (work_start, now - REFUSAL_HOLD, wanted, org, WORK_PLACED)).fetchall()
     if caller not in {str(row[0]) for row in rows}:
