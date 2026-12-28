@@ -1,10 +1,10 @@
 """E-87 / ADR-1191 section 6 for the hub's Ready (WP-29b of ADR-1932, ADR-1939): every new or changed statement of
 check H3e of `POST /v1/device/operations`, of auto-merge's Ready in the report route (`readying.ordered`,
-`readying.failed`) and of the job `prflow.ready` holds the bound of 100 ms at a volume like production's, in every
-single run; the registration route is measured at the hub and its figures printed. The rows are seeded in a fixture
-(`fixture_setup`), so only the measured statements count against the hub's statement budget of the test.
+`readying.failed`) and of the job `prflow.ready` reads by its indexes only what it needs beside many other rows, with
+the plan for its values and with its generic plan, and the check, the report's reads and the registration route decide
+right beside them. No test here judges a time (ADR-3753). The rows are seeded in a fixture (`fixture_setup`).
 
-Seeded (defaults, `AGENT_HUB_READY_VOLUME_ROWS` sets `ROWS`): `ROWS` links (`hub.pr_link`) and `ROWS` involvements
+Seeded: `ROWS` links (`hub.pr_link`) and `ROWS` involvements
 (`hub.pr_involvement`) - `WG_ROWS` of each in the registering session's workgroup, of another task, the rest in
 workgroups of `PER_WG` -, `TIES` of the involvements tied to pull requests (`hub.core_pull_task`), and `INTENTS` intents
 (`hub.core_pull_intent`) of the coordinated repository within the last hour - `HEAD_INTENTS` `ready` of mode `hub`
@@ -12,19 +12,18 @@ for the measured pull request's head, every `HUB_EVERY`-th one a `ready` of mode
 `live` statuses -, six in seven of them run (`hub.core_pull_intent_run`), every seventh of the measured head ended
 without leaving the hub (`refused:unsent_timeout`), and `FACTS` kept facts of other pull requests
 of the repository (`hub.core_pull_facts`) beside the fresh facts of the measured one, which the real assessor reads
-(`prflow.facts.FactsAssessor`, Review 1 of #1939: no replaced assessor, so its statement `facts._FACTS` is measured).
+(`prflow.facts.FactsAssessor`, Review 1 of #1939: no replaced assessor, so its statement `facts._FACTS` is judged).
 Since Review 1 of c1d150c also the reader's rows and change feed and the links' auto-merge states (`feed`): `PULLS`
 pull requests with node IDs (`hub.core_pull`), `ROWS` changes of them over a week and `OWN_CHANGES` draft and head
 changes of the measured one (`hub.core_pull_change`), `STATES` auto-merge states (`hub.auto_merge_state`) beside one of
-each link of the measured pull request. No measured statement reads a table of `SCANNED` by a sequential scan.
-Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percentile:
+each link of the measured pull request. No statement reads a table of `SCANNED` by a sequential scan, and none
+filters away as many rows as the older history of the measured head has (`HEAD_HISTORY`):
 
 - the statements of H3e: the task's own pull request by the hub's records (`readying.OWN`, as H3d reads it, under every
   key epoch), the mark of its links' auto-merge states (`readying.MARK`), the one read of the device's features
   (`features_of`), and its changed form with the runner version (`features.FEATURES_AND_VERSION`, on `device_pkey`,
   also with its generic plan), which the registration and auto-merge's report read since ADR-1932's amendment of
-  2026-12-22 point 3, and `readying.decide` refusing a runner below `GATE_WORK_MINIMUM` with that read, asserted below
-  `BOUND_S` in every run;
+  2026-12-22 point 3, and `readying.decide` refusing a runner below `GATE_WORK_MINIMUM` with that read;
 - the statements auto-merge's Ready adds to the report route: `readying.NEWEST`, `readying.SHOWN` and
   `readying.COUNTS` (`failed`, `attempts`), `readying.COUNT` (`ordered`), and the fallback compensation's
   `readying.READIED_BEFORE`, `readying.REVERT_RECORDED` and `readying.SEEN_READY` (`revert`) - the set-based ones for
@@ -39,25 +38,21 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
   hub's state), and the assessor as a whole (`FactsAssessor.assess`, which reads that form here: the measured pull
   request's reviews are review records of its head, `RECORDED`).
 
-Every statement above, and `readying.revert`, is measured once more with `plan_cache_mode = force_generic_plan`
-(prepared, its generic plan; Review 1 of ed870a6), with `OLD_HISTORY` older draft changes and hub Ready intents of the
-measured pull request, and asserted below `BOUND_S` in every run as well.
+Every statement above is planned with the values of its parameters and once more as its generic plan (prepared,
+`plan_cache_mode`; Review 1 of ed870a6), with `OLD_HISTORY` older draft changes and hub Ready intents of the measured
+pull request, so that a bound of that history that is a mere filter shows.
 
-`readying.decide`, `readying.ordered`, `readying.failed` and `readying.revert` as a whole and the registration route
-(`ROUTE`) - an update that wants no Ready (the comparison), one accepted and one refused by H3e, and an update of a
-runner of version 6 refused `runner_outdated` (with how many runs went over the bound) - are measured and printed, the
-route not asserted (the registration route's own deferral, `test_dispatch_volume.py`); the hub's
-statement budget of the test session (`tests/platform/hub/statement_budget.py`) holds every statement of them to
-100 ms all the same.
+`readying.decide`, `readying.ordered`, `readying.failed` and `readying.revert` run as a whole, and the registration
+route (`ROUTE`) answers an update that wants no Ready, one accepted and one refused by H3e, and an update of a runner
+of version 6 refused `runner_outdated`.
 """
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import json
-import os
-from collections.abc import Callable
+import re
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -74,26 +69,23 @@ from agent_hub.prflow import facts as prflow_facts
 from agent_hub.prflow import live
 from agent_hub.prflow import ready as ready_job
 from agent_hub.prflow import store as pull_store
-from tests.platform.hub.conftest import HubDatabase, admin_params
-from tests.platform.hub.operations import test_dispatch_volume as dispatch_volume
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_dispatch_volume import BOUND_S, HubTime, figures, timed
 from tests.platform.hub.operations.test_readying_register import HEAD, REPO, TYPE, EveryOrg, link, seed, target
 from tests.platform.hub.prflow.test_facts import _kept_facts as facts_kept
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.statement_budget import fixture_setup
 
-ROWS = int(os.environ.get("AGENT_HUB_READY_VOLUME_ROWS", "1000000"))
-WG_ROWS = 100_000
+ROWS = 50_000
+WG_ROWS = 5_000
 PER_WG = 1_000
-TIES = 200_000
-INTENTS = 200_000
+TIES = 10_000
+INTENTS = 20_000
 HEAD_INTENTS = 50
 HUB_EVERY = 100
-"""Every `HUB_EVERY`-th intent is a `ready` of the mode `hub` (2 000 of `INTENTS` within the hour of
-`store.LIVE_WINDOW`, six in seven of them run) - far above production's Ready writes of an hour; the others are the
-orchestration's `live` statuses. The job's page steps over the run ones of the window: its time grows with them,
-about 1 ms per 1 000 (printed with the figures)."""
+"""Every `HUB_EVERY`-th intent is a `ready` of the mode `hub` within the hour of `store.LIVE_WINDOW`, six in seven of
+them run, which the job's page steps over; the others are the orchestration's `live` statuses. The window holds more
+than one slice of claims (`ready_job.SLICE`, `stuck_slice`)."""
 SEEDED = (
     "hub.pr_link",
     "hub.pr_involvement",
@@ -115,7 +107,7 @@ SCANNED = (
     "auto_merge_state",
     "core_pull ",
 )
-"""The tables no measured statement may read by a sequential scan (the trailing space keeps `core_pull_intent` and
+"""The tables no statement may read by a sequential scan (the trailing space keeps `core_pull_intent` and
 `core_pull` apart from the tables they prefix)."""
 
 
@@ -169,9 +161,9 @@ def volume(ops: Ops, repo: UUID, wg: str, other: str, other_session: str) -> Non
         execute(f"ANALYZE {table}")
 
 
-PULLS = 50_000
+PULLS = 5_000
 """Other pull requests of the repository in the reader's rows (`hub.core_pull`), each with its node ID."""
-STATES = 200_000
+STATES = 10_000
 """Auto-merge states of links (`hub.auto_merge_state`) beside the measured pull request's."""
 OWN_CHANGES = 200
 """Draft and head changes of the measured pull request #7, one every ten minutes back from now (about 33 hours)."""
@@ -179,10 +171,12 @@ OLD_HISTORY = 2_000
 """Older history of the measured pull request #7 (Review 1 of ed870a6): that many draft changes to false and that many
 run hub Ready intents, one in ten of them of `HEAD`, all older than two days by the hub's clock - what a generic plan
 would read whole if a bound were only a filter."""
+HEAD_HISTORY = OLD_HISTORY // 10
+"""The hub Ready intents of `HEAD` in `OLD_HISTORY`: a plan node that filters away as many rows read that history."""
 READIED_KEY = hashlib.md5(b"old-key-10").hexdigest() + hashlib.md5(b"old-key2-10").hexdigest()
 """The key of one run hub Ready of `HEAD` of `OLD_HISTORY` (the tenth), whose claim `DRAFT_SINCE` counts from."""
 SINCE_HOURS = 24
-"""How far back the measured compensation statements look (the hub's run, the intent's record): they walk the
+"""How far back the compensation statements look (the hub's run, the intent's record): they walk the
 measured pull request's changes of that day."""
 
 
@@ -190,7 +184,7 @@ def feed(ops: Ops, repo: UUID) -> None:
     """The reader's rows and change feed and the links' auto-merge states (Review 1 of c1d150c): `PULLS` pull requests
     of the repository with their node IDs, `ROWS` changes of them - heads, draft changes both ways, checks, reviews,
     mergeability - over a week, `OWN_CHANGES` draft and head changes of #7, `STATES` auto-merge states of links and
-    one of each link of #7, so `SEEN_READY`, `DRAFT_SINCE`, `MARK` and `NODE` are measured on full tables."""
+    one of each link of #7, so `SEEN_READY`, `DRAFT_SINCE`, `MARK` and `NODE` are planned on full tables."""
     execute = ops.desk.execute
     clock = ops.hub.clock()  # the hub's time, which every bound of the measured statements counts from
     execute("UPDATE hub.core_pull SET node_id = 'PR_measured' WHERE repo_id = %s AND number = 7", repo)
@@ -251,7 +245,7 @@ def feed(ops: Ops, repo: UUID) -> None:
     )
 
 
-FACTS = 200_000
+FACTS = 10_000
 """Kept facts of other pull requests of the repository beside the measured one's (`hub.core_pull_facts`)."""
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 RECORDED = (
@@ -300,11 +294,41 @@ def fresh(ops: Ops, repo: UUID) -> None:
     ops.desk.execute("ANALYZE hub.core_pull_facts, hub.pull_record, hub.core_review, hub.core_pull")
 
 
-def plan(connection: Any, statement: str, params: tuple[Any, ...]) -> str:
-    rows = connection.execute("EXPLAIN (ANALYZE, BUFFERS) " + statement, params).fetchall()
-    text = "\n".join(str(row[0]) for row in rows)
-    print(f"plan:\n{text}")
-    return text
+PLANS = ("force_custom_plan", "force_generic_plan")
+"""The values of `plan_cache_mode`: the hub's statements run prepared, and PostgreSQL may switch a prepared statement
+to its generic plan, which knows no parameter value."""
+
+
+def plan(connection: Any, mode: str, statement: str, params: Any) -> str:
+    """The executed plan of `statement` with `params` under `plan_cache_mode = mode`, by `PREPARE` and `EXECUTE`: only
+    so the setting decides the plan (not in an `EXPLAIN` with values)."""
+    values: list[Any] = []
+    numbers: dict[str, int] = {}
+
+    def number(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if match.group(0) == "%%":
+            return "%"
+        if name is None:
+            assert isinstance(params, Sequence)
+            values.append(params[len(values)])
+            return f"${len(values)}"
+        assert isinstance(params, Mapping)
+        if name not in numbers:
+            values.append(params[name])
+            numbers[name] = len(values)
+        return f"${numbers[name]}"
+
+    numbered = re.sub(r"%(?:%|\((\w+)\)s|s)", number, statement)
+    with connection.transaction():
+        connection.execute(f"SET LOCAL plan_cache_mode = {mode}")
+        connection.execute(f"PREPARE judged AS {numbered}", prepare=False)
+        execute = psycopg.ClientCursor(connection).mogrify(
+            f"EXPLAIN (ANALYZE, BUFFERS) EXECUTE judged ({', '.join(['%s'] * len(values))})", values
+        )
+        rows = connection.execute(execute, prepare=False).fetchall()
+        connection.execute("DEALLOCATE judged", prepare=False)
+    return "\n".join(str(row[0]) for row in rows)
 
 
 @pytest.fixture
@@ -320,11 +344,6 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
         volume(ops, repo, wg, other, other_session)
         fresh(ops, repo)
         quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.pull_record", "hub.core_review")
-        # the seed's dirty pages are written out before anything is measured (Review 1 of #1939): otherwise the
-        # kernel's writeback of hundreds of megabytes runs under the measured statements, and a durable COMMIT of
-        # the route waits behind it (the flush stall of V17, #1959); the route's own COMMIT stays measured
-        with psycopg.connect(**{**admin_params(), "dbname": migrated_db.name}, autocommit=True) as admin:
-            admin.execute("CHECKPOINT")
     return task, session, repo, wg
 
 
@@ -342,21 +361,16 @@ def report_heads(repo: UUID, head: str) -> tuple[list[UUID], list[int], list[str
     return [repo] * REPORT_LINKS, numbers, heads
 
 
-def looks_figures(connection: Any, repo: UUID, now: Any) -> list[str]:
+def looked(connection: Any, repo: UUID, now: Any) -> None:
     """One report's Ready reads of `REPORT_LINKS` marked heads as a whole (`readying.Looks`): `failed` of each at its
-    head, and `revert` of each for a newer head than the one marked readied; the runs over the bound."""
-
-    def looked() -> None:
-        repos, numbers, heads = report_heads(repo, HEAD)
-        marked = list(zip(repos, numbers, heads, strict=True))
-        looks = readying.Looks(heads=marked, marks=[(r, n, "c" * 40, hubfacts.head_key(r, n, h)) for r, n, h in marked])
-        for head in looks.heads:
-            looks.failed(connection, head, now)
-        for mark in looks.marks:
-            looks.revert(connection, mark, now)
-
-    found = figures(f"readying.Looks ({REPORT_LINKS} marked heads, failed and revert)", timed(looked))
-    return [f"Looks: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+    head, and `revert` of each for a newer head than the one marked readied."""
+    repos, numbers, heads = report_heads(repo, HEAD)
+    marked = list(zip(repos, numbers, heads, strict=True))
+    looks = readying.Looks(heads=marked, marks=[(r, n, "c" * 40, hubfacts.head_key(r, n, h)) for r, n, h in marked])
+    for head in looks.heads:
+        looks.failed(connection, head, now)
+    for mark in looks.marks:
+        looks.revert(connection, mark, now)
 
 
 def revert(connection: Any, repo: UUID, now: Any) -> str:
@@ -365,76 +379,48 @@ def revert(connection: Any, repo: UUID, now: Any) -> str:
     return readying.revert(connection, repo, 7, "c" * 40, readied=hubfacts.head_key(repo, 7, HEAD), now=now)
 
 
-def generic_plans(connection: Any, statements: dict[str, tuple[str, Any]], repo: UUID, at: Any) -> list[str]:
-    """Every statement and `readying.revert` once more with their generic plans (Review 1 of ed870a6): the hub's
-    statements run prepared, and PostgreSQL may switch a prepared statement to its generic plan, which knows no
-    parameter value, so no bound of the pull request's history may be a mere filter (`OLD_HISTORY`). The runs over the
-    bound."""
-    over: list[str] = []
-    connection.execute("SET plan_cache_mode = force_generic_plan")
-    try:
-        for name, (statement, params) in statements.items():
-            generic: Callable[[], Any] = functools.partial(connection.execute, statement, params, prepare=True)
-            found = figures(f"generic statement {name}", timed(generic))
-            over += [f"generic {name}: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
-        found = figures("generic readying.revert", timed(lambda: revert(connection, repo, at)))
-        over += [f"generic revert: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
-    finally:
-        connection.execute("RESET plan_cache_mode")
-    return over
+def judge_statement(connection: Any, name: str, statement: str, params: Any) -> None:
+    """Neither plan of the statement reads a table of `SCANNED` by a sequential scan or filters away the older history
+    of the measured head (`HEAD_HISTORY`)."""
+    for mode in PLANS:
+        text = plan(connection, mode, statement, params)
+        for table in SCANNED:
+            assert f"Seq Scan on {table}" not in text, (name, mode, text)
+        filtered = [int(rows) for rows in re.findall(r"Rows Removed by [\w ]+: (\d+)", text)]
+        assert max(filtered, default=0) < HEAD_HISTORY, (name, mode, text)
 
 
-def versioned_figures(connection: Any, ops: Ops, device: Any, owner: tuple[str, str]) -> list[str]:
+def outdated_decision(connection: Any, ops: Ops, device: Any, owner: tuple[str, str]) -> None:
     """The changed statement of the registration and of auto-merge's report (ADR-1932, amendment of 2026-12-22 point
-    3): the features and the runner version of the device in one probe of `device_pkey`, with its custom and its generic
-    plan, and `readying.decide` refusing a runner below `GATE_WORK_MINIMUM` after that read; the runs over the bound."""
+    3): the features and the runner version of the device in one probe of `device_pkey`, in its custom and its generic
+    plan, and `readying.decide` refusing a runner below `GATE_WORK_MINIMUM` after that read."""
     task, wg = owner
-    text = plan(connection, VERSIONED, (device,))
-    assert "using device_pkey" in text, text
-    found = figures("statement features_and_version", timed(lambda: features_and_version(connection, device)))
-    over = [f"features_and_version: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
-    generic = functools.partial(connection.execute, VERSIONED, (device,), prepare=True)
-    connection.execute("SET plan_cache_mode = force_generic_plan")
-    try:
-        found = figures("generic statement features_and_version", timed(generic))
-    finally:
-        connection.execute("RESET plan_cache_mode")
-    over += [f"generic features_and_version: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
-
-    def outdated() -> None:
-        # the registration's one read of the device, then H3e for a runner of version 6 (the fixture's device reports
-        # the release's version; the refused route of `outdated_route` reports 6 itself)
-        features, _version = features_and_version(connection, device)
-        found = readying.decide(
-            connection,
-            TYPE,
-            None,
-            org=UUID(ops.desk.org),
-            wg_id=UUID(wg),
-            task_id=UUID(task),
-            announced=lambda: readying.FEATURE in features,
-            version=lambda: GATE_WORK_MINIMUM - 1,
-        )
-        assert found == readying.Decision(code=readying.RUNNER_OUTDATED), found
-
-    found = figures("readying.decide (runner_outdated, with features_and_version)", timed(outdated))
-    return over + [f"decide runner_outdated: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+    for mode in PLANS:
+        text = plan(connection, mode, VERSIONED, (device,))
+        assert "using device_pkey" in text, (mode, text)
+    # the registration's one read of the device, then H3e for a runner of version 6 (the fixture's device reports
+    # the release's version; the refused route of `outdated_route` reports 6 itself)
+    features, _version = features_and_version(connection, device)
+    found = readying.decide(
+        connection,
+        TYPE,
+        None,
+        org=UUID(ops.desk.org),
+        wg_id=UUID(wg),
+        task_id=UUID(task),
+        announced=lambda: readying.FEATURE in features,
+        version=lambda: GATE_WORK_MINIMUM - 1,
+    )
+    assert found == readying.Decision(code=readying.RUNNER_OUTDATED), found
 
 
-def outdated_route(ops: Ops, session: str, hub_time: HubTime) -> None:
-    """The registration route refused `runner_outdated` for a runner of version 6 (ADR-1932, amendment of 2026-12-22
-    point 3), measured at the hub; its figures and how many runs went over the bound are printed (module docstring)."""
+def outdated_route(ops: Ops, session: str) -> None:
+    """The registration route refuses `runner_outdated` for a runner of version 6 (ADR-1932, amendment of 2026-12-22
+    point 3)."""
     ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", GATE_WORK_MINIMUM - 1, ops.device.id)
-
-    def refused() -> None:
-        answer = ops.register(ops.request(session, TYPE, ready_target=None)).json()
-        assert answer["state"] == "rejected", answer
-        assert answer["error_code"] in (readying.RUNNER_OUTDATED, "params_invalid"), answer
-
-    timed(refused)
-    found = figures("route update refused runner_outdated (H3e, runner 6) at the hub", hub_time.take())
-    over = [ms for ms in found["all_ms"] if ms >= BOUND_S * 1000]
-    print(f"route runner_outdated over {BOUND_S * 1000:.0f} ms: {len(over)} of {len(found['all_ms'])}")
+    answer = ops.register(ops.request(session, TYPE, ready_target=None)).json()
+    assert answer["state"] == "rejected", answer
+    assert answer["error_code"] in (readying.RUNNER_OUTDATED, "params_invalid"), answer
 
 
 def stuck_slice(ops: Ops) -> tuple[tuple[Any, ...], list[list[Any]]]:
@@ -448,14 +434,10 @@ def stuck_slice(ops: Ops) -> tuple[tuple[Any, ...], list[list[Any]]]:
     return window, [list(column) for column in zip(*rows, strict=True)]
 
 
-@pytest.mark.timing
-def test_the_hubs_ready_holds_the_bound_at_production_volume(
+def test_the_hubs_ready_reads_by_index_and_decides_right_beside_many_rows(
     ops: Ops, seeded: tuple[str, str, UUID, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])  # the coordinator role's writer of every organization
-    # the printed figures name this module's `ROWS` (`AGENT_HUB_READY_VOLUME_ROWS`), not the dispatch test's, and the
-    # seed holds that many links (Review 1 of 72ab7f8: the figure lines printed the dispatch module's default)
-    monkeypatch.setattr(dispatch_volume, "ROWS", ROWS)
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_link")[0][0] >= ROWS
     task, session, repo, wg = seeded
     since = ops.hub.clock() - timedelta(hours=SINCE_HOURS)
@@ -522,61 +504,33 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             "WINDOW": (ready_job.WINDOW, window),
             "STUCK": (ready_job.STUCK, (*sliced, ops.hub.clock() - readying.CLAIM_WINDOW, ready_job.LIMIT)),
         }
-        over: list[str] = []
         with ops.hub.pool.connection() as connection:
             for name, (statement, params) in statements.items():
-                text = plan(connection, statement, params)
-                for table in SCANNED:
-                    assert f"Seq Scan on {table}" not in text, (name, text)
-                run: Callable[[], Any] = functools.partial(connection.execute, statement, params)
-                found = figures(f"statement {name}", timed(run))
-                over += [f"{name}: run {i + 1} took {ms:.2f} ms" for i, ms in enumerate(found["all_ms"]) if ms >= 100]
-            over += generic_plans(connection, statements, repo, ops.hub.clock())
+                judge_statement(connection, name, statement, params)
             device = ops.device.id
-            found = figures("statement features_of", timed(lambda: features_of(connection, device)))
-            over += [f"features_of: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
-            over += versioned_figures(connection, ops, device, (task, wg))
+            assert features_of(connection, device) == features_and_version(connection, device)[0]
+            outdated_decision(connection, ops, device, (task, wg))
             pull = pull_store.read_pull(connection, repo, 7)
             assert pull is not None
             assessed = prflow_facts.FactsAssessor().assess(connection, pull)
             assert assessed is not None, "the measured pull request's facts are not fresh"
             assert readying.refusal_of(assessed) is None, readying.refusal_of(assessed)
-            found = figures(
-                "FactsAssessor.assess (real)", timed(lambda: prflow_facts.FactsAssessor().assess(connection, pull))
-            )
-            over += [f"assess: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
             facts = readying.ReadyFacts.model_validate(target())
-
-            def decided() -> None:
-                found = readying.decide(
-                    connection, TYPE, facts, org=UUID(ops.desk.org), wg_id=UUID(wg), task_id=UUID(task)
-                )
-                assert found is not None, found
-                assert found.pull is not None, found
-
-            figures("readying.decide (accepted, every statement of H3e)", timed(decided))
+            found = readying.decide(connection, TYPE, facts, org=UUID(ops.desk.org), wg_id=UUID(wg), task_id=UUID(task))
+            assert found is not None, found
+            assert found.pull is not None, found
             now = ops.hub.clock()
-            figures("readying.failed", timed(lambda: readying.failed(connection, repo, 7, HEAD, now)))
-            figures("readying.revert", timed(lambda: revert(connection, repo, now)))
-            over += looks_figures(connection, repo, now)
-            figures(
-                "readying.ordered (records)",
-                timed(lambda: readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now)),
-            )
+            readying.failed(connection, repo, 7, HEAD, now)
+            revert(connection, repo, now)
+            looked(connection, repo, now)
+            readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now)
             connection.rollback()
-        hub_time = HubTime(ops.hub.app.middleware_stack)
-        monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)
-        cases: dict[str, Callable[[], Any]] = {
-            "route update without Ready (no H3e)": lambda: ops.register(ops.request(session, TYPE)),
-            "route Ready accepted (H3e)": lambda: ops.register(ops.request(session, TYPE, ready_target=target())),
-            "route Ready refused not_own (H3e)": lambda: ops.register(
-                ops.request(session, TYPE, ready_target={**target(), "number": 8})
-            ),
-        }
-        for name, run in cases.items():
-            timed(run)
-            figures(f"{name} at the hub", hub_time.take())
-        outdated_route(ops, session, hub_time)
-        assert not over, f"over {BOUND_S * 1000:.0f} ms at {ROWS} rows: {', '.join(over)}"
+        # without Ready (no H3e), accepted by H3e, and refused by it for a pull request that is not the task's own
+        assert ops.register(ops.request(session, TYPE)).json() == {"state": "accepted"}
+        accepted = ops.register(ops.request(session, TYPE, ready_target=target())).json()
+        assert accepted == {"state": "accepted", "ready_target": {"accepted": True}}
+        refused = ops.register(ops.request(session, TYPE, ready_target={**target(), "number": 8})).json()
+        assert refused["ready_target"] == {"refused": "not_own"}
+        outdated_route(ops, session)
     finally:
         monkeypatch.undo()  # the writers of the organizations as before

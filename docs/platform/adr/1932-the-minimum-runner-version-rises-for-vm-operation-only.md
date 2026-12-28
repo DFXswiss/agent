@@ -106,7 +106,7 @@ This amendment replaces the condition of section 2 that kept it from taking effe
 6. The evidence of the refusals is in tests of the real paths (`tests/platform/hub/operations/test_readying_register.py`, `tests/platform/hub/automerge/test_decision.py`).
    Check H3e answers `runner_outdated` to a runner of version 6 and to one of an unknown version, passes a runner of version 7 and 11, and leaves a device with `ready.hub` on its own path.
    Auto-merge sends a runner of version 6 or of an unknown version no `ready` order and audits `not_ready` once per head.
-   The volume test of the Ready paths (`tests/platform/hub/operations/test_readying_volume.py`, ADR-1191) asserts the changed statement and the refusal of H3e below 100 ms in every run, and measures and prints the refused route at the hub.
+   The volume test of the Ready paths (`tests/platform/hub/operations/test_readying_volume.py`, ADR-1191) asserts in every test run that the changed statement probes `device_pkey` and that H3e and the route refuse such a runner; it judges no time (ADR-3753).
 7. The pin of section 2 in `test_runner_minimum_vm_only.py` holds while `gates_take_decision` is false, instead of while `MINIMUM` is below 7.
    A runner of version 6 keeps its own code (amendment of 2026-12-21, point 3); since `GATE_WORK_MINIMUM` is 7 it no longer judges a Ready, so its own model decides nothing.
 
