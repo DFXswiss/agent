@@ -2243,6 +2243,10 @@
             "until": {
               "description": "conflict with reason `claim_held` or `led_by_other`: when the claim or the lead ends by itself (ADR-2807)",
               "$ref": "#/$defs/time"
+            },
+            "compared": {
+              "description": "version_conflict of a write or removal of a subscription: the ID of the other record it was compared with, which is no longer in the named state (contracts/changes/PR-3715.md)",
+              "$ref": "#/$defs/uuid"
             }
           },
           "additionalProperties": false
