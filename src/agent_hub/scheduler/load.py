@@ -328,11 +328,15 @@ def load_use_json(found: Load | None, now: datetime) -> dict[str, Any] | None:
     time of that measurement and whether it is fresh at `now`, as `load_json` gives them. The same stored figure as
     `load.free` of every device list: `pct` is `100 * (1 - free)` rounded up. None (null) for a device that never
     reported a measurement and for a measurement without a free figure - a device that reports no disk figures or no
-    container size has none, and the hub never falls back to the CPU and memory alone (ADR-2020 D-2020-15)."""
+    container size has none, and the hub never falls back to the CPU and memory alone (ADR-2020 D-2020-15). `free_pct`
+    is what the pages show: 100 less `pct`, so the free figure in whole percent, rounded down
+    (contracts/changes/FLEET-FREE-CAPACITY.md)."""
     if found is None or found.free is None or found.free.milli is None or found.free.binding is None:
         return None
+    used = use_pct(found.free.milli)
     return {
-        "pct": use_pct(found.free.milli),
+        "pct": used,
+        "free_pct": 100 - used,
         "binding": found.free.binding,
         "measured_at": format_time(found.measured_at),
         "fresh": found.fresh(now),

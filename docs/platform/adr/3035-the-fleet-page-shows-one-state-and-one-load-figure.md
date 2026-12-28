@@ -114,3 +114,19 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 
 - Point 4: the charts of the platform load and of the work carried stand one below the other in the section "Load over time", each in the full width of the section, also from `lg` on.
 - The figures of the table of point 4 were measured with the two charts side by side on the desktop; the pull request that sets them one below the other measures the page again and keeps C2 or names its exception as ADR-3757 point 9 says.
+
+## Amendment of 2026-12-28: the pages show what is free
+
+The pages of the fleet state what is still free, not how much is in use (contracts/changes/FLEET-FREE-CAPACITY.md).
+
+- The overview opens with the free capacity of the whole platform as one large figure with a short bar, in the look of "Model availability", and beside it how many devices are usable.
+- The figure is 100 less the platform's load of point 4, read from the newest computed 300-s step (`agent_hub.platform.fleet_series.newest_free`), so it equals the end of the chart; one function takes every such figure from 100 (`fleet_series.free_pct`).
+- The background build of the stored answer reads it, so no request gains a statement.
+- A step that ended more than 15 minutes before the build is no current measurement: the hub sends null and the page says so in words, never 0 % free.
+- A device is usable while it takes new work: `online`, or `restricted` by `capacity_low` alone, since a low capacity is a warning and closes no device.
+- The one figure per device is its free share (`load_use.free_pct`), ordered with the least free first, which is the order of the highest load before; a device without a figure comes last.
+- The meter warns from 20 % free down and is red at 0 %: the thresholds stay, read from the free side, and "Restricted" keeps its meaning.
+- The charts of the platform and of one device draw the free shares, for one device also those of its CPU, memory and disk, so no page holds percentages of both directions.
+- "Work carried" stays, since core hours are no share.
+- The fields of the use stay in every answer for older clients, the new ones are optional, and `fleet_store.FORM` stays 2.
+- No feature switch: the change is on wherever it is deployed.

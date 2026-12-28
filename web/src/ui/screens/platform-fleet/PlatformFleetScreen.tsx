@@ -2,18 +2,18 @@
 // 08-monitoring.md section 6.2), as a calm page with its sub-pages (ADR-796):
 //
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page in the prototype's layout ("Fleet"): the card of tiles -
-//   the devices per state (the hub's `summary.states`, the four adding up to its devices), active sessions (with the
+//   first how much of the platform is still free (`FreeCapacity.tsx`), then the devices per state (the hub's `summary.states`, the four adding up to its devices), active sessions (with the
 //   active VMs) and every VM (the inventory, with reserve, stopped and set aside, and the test VMs) -, the charts of the
-//   platform's load and work over time (`FleetChartsSection.tsx`, open at load), the filters (search, sort,
+//   platform's free capacity and work over time (`FleetChartsSection.tsx`, open at load), the filters (search, sort,
 //   state, kind; each applies on change to the rows the page has) and the card table of the devices: the device's own
-//   name with its hardware model below it, exactly one state (the hub's `status`, its reasons in the hint), one load
-//   figure (the hub's `load_use`, the binding resource in the hint), the last contact, the active work and every VM with
+//   name with its hardware model below it, exactly one state (the hub's `status`, its reasons in the hint), its
+//   free capacity (the hub's `load_use`, the binding resource in the hint), the last contact, the active work and every VM with
 //   its groups in neutral words, ordered by a click on a head; the page shows the first `LANDING_ROWS` rows of that
 //   order at every size (as cards on a phone), with "Show all {n}". CPU, memory and disk of a device and its hardware
 //   sizes are details of the page of one device;
 // - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters, in the same row;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its one state with its reasons in words, its
-//   load figure with the binding resource, CPU, memory and disk with their absolute values and the time of the
+//   free capacity with the binding resource, CPU, memory and disk with their absolute values and the time of the
 //   measurement, its hardware sizes and their course over time (`DeviceResources.tsx`, `FleetChartsSection.tsx`), its
 //   further values (kind, version, uptime, last contact, network, the organizations it serves) and
 //   its VMs in the hub's six groups – agent VMs, reserve (pool), work VMs, CI VMs, stopped and set aside
@@ -147,7 +147,8 @@ import { Info } from '../../calm/Info';
 import { PAGE, Page, PageHead } from '../../calm/Page';
 import { DeviceResources } from './DeviceResources';
 import { DeviceChartsSection, PlatformChartsSection } from './FleetChartsSection';
-import { HostValue, LoadOf, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
+import { FreeOf, HostValue, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
+import { FreeCapacity } from './FreeCapacity';
 import { LiveLine } from './LiveLine';
 import { POLL_MS, useFleet } from './useFleet';
 
@@ -676,7 +677,7 @@ export const LANDING_ROWS = 5;
 /** The address of "Show all" with the landing page's filters and order taken along (ADR-796 C4: a link leads to the
  *  same view): the search text in the fragment (`#q=`), the state, the kind and the column of the order in the query
  *  under the full list's own keys (`state`, `kind`, `sort`), each only while it is chosen. The full list orders a
- *  column in one direction (a number with the most first), so a landing order turned round opens there in that one
+ *  column in one direction (a number with the most first, the free capacity with the least first), so a landing order turned round opens there in that one
  *  direction. */
 export function showAllAddress(chosen: {
   readonly search: string;
@@ -754,7 +755,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           {t('platform-fleet.col.load.info')}
         </Info>
       ),
-      cell: (item) => <LoadOf device={item.device} name={item.name} />,
+      cell: (item) => <FreeOf device={item.device} name={item.name} />,
       numeric: true,
       sortable: true,
     },
@@ -824,6 +825,8 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       {/* from `lg` every tile in one row: the four states of the hub, adding up to its devices, then the work and the
           inventory (six figures, C14) */}
       <Card title={t('platform-fleet.devices')} testId="platform-fleet.tiles">
+        {/* the first thing of the page: how much of the platform is still free, the hub's figure */}
+        <FreeCapacity fleet={fleet} />
         <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))] lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
           {STATES.map((shown) => (
             <Tile
@@ -924,7 +927,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           />
         </div>
       </Card>
-      {/* the platform's load and the work it carries over time, open at load (06-web.md 7.6, a C6 exception) */}
+      {/* the platform's free capacity and the work it carries over time, open at load (06-web.md 7.6, a C6 exception) */}
       <PlatformChartsSection />
       {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
           hub's total stands below the first tile. The filters stand in the card of the table they filter, below its
@@ -1225,7 +1228,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
       <StateOf status={device.status} device={device} testId="platform-fleet.device.status" />
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
         {t('platform-fleet.col.load')}
-        <LoadOf device={device} name={item.name} />
+        <FreeOf device={device} name={item.name} />
       </span>
       <span className="flex min-w-0 items-start gap-1 text-sm text-gray-700">
         {t('platform-fleet.col.active')}: <ActiveWork device={device} />

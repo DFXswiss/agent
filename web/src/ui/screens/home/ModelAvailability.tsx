@@ -21,6 +21,7 @@ import { formatPercent } from '../../../core/monitoring/units';
 import { workspaceOf } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE, historyRange } from '../../../core/subscriptions/summary';
 import { CARD } from '../../calm/Card';
+import { FREE_ROW, FreeShare } from '../../calm/FreeShare';
 import { useChartCode } from '../../charts/Chart';
 import { GitHubQuotaChart, useGitHubQuota } from '../../subscriptions/GitHubQuotaChart';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
@@ -99,22 +100,15 @@ export function ModelAvailability({
         {page !== null && page.entries.size > 0 && (
           <>
             {/* the prototype's `quota-summary`: the share in bold with its bar, then the counts and the release */}
-            <div
-              className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700"
-              data-testid={`${testId}.summary`}
-            >
+            <div className={FREE_ROW} data-testid={`${testId}.summary`}>
               {headline === null ? (
                 <span data-testid={`${testId}.none`}>{t('home.availability.none')}</span>
               ) : (
-                <>
-                  <strong
-                    className="text-[26px] font-bold leading-8 tracking-tight text-gray-900"
-                    data-testid={`${testId}.free`}
-                  >
-                    {t('home.availability.free', { percent: formatPercent(headline.freePercent / 100, locale) })}
-                  </strong>
-                  <ShareBar percent={headline.freePercent} />
-                </>
+                <FreeShare
+                  text={t('home.availability.free', { percent: formatPercent(headline.freePercent / 100, locale) })}
+                  percent={headline.freePercent}
+                  testId={`${testId}.free`}
+                />
               )}
               {workspace !== null && workspace.counted > 0 && (
                 <span data-testid={`${testId}.usable`}>
@@ -149,15 +143,5 @@ export function ModelAvailability({
         )}
       </div>
     </section>
-  );
-}
-
-/** The share bar of the prototype (`PROTO.shareBar`): the free part of a thin track, its width the share. */
-function ShareBar({ percent }: { readonly percent: number }) {
-  const width = Math.min(100, Math.max(0, percent));
-  return (
-    <span className="inline-flex h-1.5 w-60 max-w-full overflow-hidden rounded bg-gray-200" aria-hidden="true">
-      <span className={width === 0 ? 'bg-red-700' : 'bg-blue-700'} style={{ width: `${width}%` }} />
-    </span>
   );
 }
