@@ -18,7 +18,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.models import access, limits, occasions, quotas
+from agent_hub.models import access, limits, moves, occasions, quotas
 from agent_hub.models.access import SHARED, Order
 from agent_hub.models.limits import Limit
 from agent_hub.outbox import bodies
@@ -69,6 +69,18 @@ def _placed(keys: Keys, device: Actor | None = None) -> tuple[str, Order]:
     order = _decide(keys, session, _now(keys), applied=True)
     assert order is not None
     return session, order
+
+
+def _model_unavailable(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(to_access, until, cause)` of the audit rows `session.model_switched` of a session that waits for its model
+    (`moves.MODEL_UNAVAILABLE`), in order."""
+    return keys.rows(
+        "SELECT detail->>'to_access', detail->>'until', detail->>'cause' FROM hub.audit WHERE action = %s"
+        " AND session_id = %s AND detail->>'cause' = %s ORDER BY seq",
+        moves.ACTION,
+        session,
+        moves.MODEL_UNAVAILABLE,
+    )
 
 
 def _observe(keys: Keys, session: str, status: str, seq: int = 1, device: Actor | None = None, **fields: Any) -> Any:
@@ -1711,6 +1723,10 @@ def test_the_own_subscription_a_streak_a_refused_model_and_a_reading(keys: Keys)
         None,
         {"until": format_time(refused), "dfx_choice": True},
     )
+    # the wait names the refused model, as on a subscription of the organization that refuses it (amendment of
+    # 2026-12-28): not a used-up subscription with a release
+    assert _current(keys, other)[5]["former"] == {"access": "subscription", "why": "model", "until": None}
+    assert _model_unavailable(keys, other) == [("subscription", None, "model_unavailable")]
     _settings(keys, "auto", OPUS)
     assert _placed(keys)[1] == Order("subscription", "own")
     assert pooled in _candidates(keys, other)

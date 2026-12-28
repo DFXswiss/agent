@@ -122,6 +122,18 @@ def _renewed_rows(keys: Keys, session: str) -> int:
     return int(count)
 
 
+def _model_unavailable(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(to_access, until, cause)` of the audit rows `session.model_switched` of a session that waits for its model
+    (`moves.MODEL_UNAVAILABLE`), in order."""
+    return keys.rows(
+        "SELECT detail->>'to_access', detail->>'until', detail->>'cause' FROM hub.audit WHERE action = %s"
+        " AND session_id = %s AND detail->>'cause' = %s ORDER BY seq",
+        moves.ACTION,
+        session,
+        moves.MODEL_UNAVAILABLE,
+    )
+
+
 def _decisions(keys: Keys, session: str) -> int:
     """The orders the hub made for the session (a decision that gives the same order records none)."""
     [(count,)] = keys.rows("SELECT count(*) FROM hub.access_decision WHERE session_id = %s", session)
@@ -437,6 +449,11 @@ def test_a_model_refused_at_the_start_of_a_second_program_session_is_judged_with
     assert _held(keys, key) == [("refused_model", until, None)]
     # the hub decided again for the session at once (`outbox._again`): it waits for the end of the refusal
     assert _current(keys, session)[4]["until"] == format_time(until)
+    # and the task shows why, the same for the owner's own subscription as for the organization's, and the same as for
+    # the first program (amendment of 2026-12-28): the model is refused - not a used-up subscription with a release
+    label = "subscription" if of == "own" else access.OPERATOR
+    assert _current(keys, session)[5]["former"] == {"access": label, "why": "model", "until": None}
+    assert _model_unavailable(keys, session) == [(label, None, "model_unavailable")]
     waits = _decide(keys, session, _now(keys), again=True)
     assert waits is not None
     assert (waits.kind, waits.source, waits.key, waits.wait_until) == (order.kind, order.source, order.key, until)
