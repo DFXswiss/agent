@@ -12,6 +12,7 @@ import { Link } from 'react-router-dom';
 import {
   type Assumption,
   METHOD_ASSUMPTIONS,
+  PLANS,
   type Tier,
   VALUE_VIEWS,
   type ValueAnswer,
@@ -23,8 +24,10 @@ import {
   type ValueTier,
   type ValueView,
 } from '../../../../core/costs/value';
+import { type Program, PROGRAMS } from '../../../../core/credentials/subscriptions';
 import { formatCompact, formatNumber } from '../../../../core/i18n';
 import type { ChartData, Range } from '../../../../core/monitoring/series';
+import { providerName } from '../../../../core/subscriptions/subscriptions';
 import { costMonitoringOn } from '../../../../core/work/features';
 import { Info } from '../../../calm/Info';
 import { NameWithId } from '../../../calm/NameWithId';
@@ -38,6 +41,7 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
+import { useOrgLabel } from '../../../subscriptions/orgNames';
 import { useRowAddresses, useSubscriptionRows } from '../../../subscriptions/served';
 import { useTexts } from '../../../subscriptions/texts';
 import { useUnits } from '../../monitoring/units';
@@ -330,8 +334,9 @@ export const tierName = (t: (key: string) => string, tier: Tier | null): string 
 export interface SubscriptionLabel {
   /** Its e-mail address (`titleById`). */
   readonly title: string;
-  /** Whose it is: its owner by the organization's member list, the operator's pool, or the plain wording of a record
-   *  whose owner is no active member of the organization (`owner_id` null). */
+  /** Whose it is: the organization when it holds the record itself (`owner_id` is `org`), its owner by the
+   *  organization's member list, the operator's pool, or the plain wording of a record whose owner is no active
+   *  member of the organization (`owner_id` null). */
   readonly owner: string;
 }
 
@@ -350,21 +355,24 @@ export function useSubscriptionLabel(
   const { t } = useI18n();
   const { title, titleById } = useTexts();
   const person = usePersonName(org);
+  const organization = useOrgLabel(org, false);
   const rows = useSubscriptionRows(subscriptions.length > 0);
   const addressOf = useRowAddresses(subscriptions);
   const titleOf = (row: ValueSubscription): string => {
     const found = rows?.get(row.subscriptionId);
     return found === undefined ? titleById(row.subscriptionId, addressOf(row)) : title(found);
   };
+  const ownerOf = (row: ValueSubscription): string => {
+    if (row.ownerId === org) return organization;
+    if (row.pool) return t('value.subscription.pool');
+    if (row.ownerId === null) return t('value.subscription.no-member');
+    return person(row.ownerId);
+  };
   return {
     listed: subscriptions.filter((row) => row.address !== null || rows === null || rows.has(row.subscriptionId)),
     label: (row) => ({
       title: titleOf(row),
-      owner: row.pool
-        ? t('value.subscription.pool')
-        : row.ownerId === null
-          ? t('value.subscription.no-member')
-          : person(row.ownerId),
+      owner: ownerOf(row),
     }),
   };
 }
@@ -375,39 +383,95 @@ export function useDays(): (days: number) => string {
   return (days) => (days === 1 ? t('value.days.one') : t('value.days.many', { days: formatNumber(days, locale) }));
 }
 
-/** The tiers of the period: per tier the subscriptions, their active days, the monthly price (with the number of other
- *  prices in force in the period) and the cost with the hub's share; then the counted subscriptions without a tier. */
+/** The monthly price of a tier at the end of the period, with the number of other prices in force in it. */
+function TierPrice({ row }: { readonly row: ValueTier }) {
+  const { t, locale } = useI18n();
+  const money = useMoney();
+  return (
+    // the note of the other prices beside the price: left of it in the table, so the prices stay in one column
+    <span className="inline-flex flex-wrap gap-x-2 md:flex-row-reverse" data-testid="value.tier.price">
+      <span>{row.monthlyPriceMicroUsd === null ? t('value.price.none') : money(row.monthlyPriceMicroUsd)}</span>
+      {row.priceChanges > 0 && (
+        <span className="font-sans text-xs text-gray-600" data-testid="value.tier.changes">
+          {row.priceChanges === 1
+            ? t('value.price.changes.one')
+            : t('value.price.changes.many', { count: formatNumber(row.priceChanges, locale) })}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** `items` per provider in the order of the subscription pages (`PROGRAMS`), each item with its plan's provider; a
+ *  provider without an item is left out. */
+export const byProvider = <T,>(items: readonly T[], tierOf: (item: T) => Tier) =>
+  PROGRAMS.map((provider) => ({
+    provider,
+    items: items.filter((item) => PLANS[provider].includes(tierOf(item))),
+  })).filter((group) => group.items.length > 0);
+
+/** The entries of one provider's plans under its name. Its test id ends with the provider, so every group is a list of
+ *  its own. */
+export function ProviderGroup({
+  provider,
+  testId,
+  children,
+}: {
+  readonly provider: Program;
+  readonly testId: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid={`${testId}.${provider}`} data-provider={provider}>
+      <h3 className="text-sm font-semibold">{providerName(provider)}</h3>
+      {children}
+    </div>
+  );
+}
+
+/** A figure of a tier with its column's name before it below `md`, where the card table has no head row. */
+function Named({ name, children }: { readonly name: string; readonly children: ReactNode }) {
+  return (
+    <>
+      <span className="mr-1 font-sans md:hidden">{name}</span>
+      {children}
+    </>
+  );
+}
+
+/** The tiers of the period, one card table per provider with every plan of it: per tier the subscriptions, their active
+ *  days, the monthly price (with the number of other prices in force in the period) and the cost with the hub's share;
+ *  then the counted subscriptions without a tier. On a phone a tier is its name and one line of figures, which keeps
+ *  the page within its height with every plan of both providers priced (C2). */
 export function Tiers({ answer }: { readonly answer: ValueAnswer }) {
   const { t, locale } = useI18n();
   const money = useMoney();
   const days = useDays();
   const columns: Column<ValueTier>[] = [
-    { id: 'tier', header: t('value.col.tier'), cell: (row) => tierName(t, row.tier) },
+    { id: 'tier', header: t('value.col.tier'), kind: 'title', cell: (row) => tierName(t, row.tier) },
     {
       id: 'subscriptions',
       header: t('value.col.subscriptions'),
-      align: 'end',
-      cell: (row) => formatNumber(row.subscriptions, locale),
+      kind: 'num',
+      cell: (row) => <Named name={t('value.col.subscriptions')}>{formatNumber(row.subscriptions, locale)}</Named>,
     },
-    { id: 'days', header: t('value.col.days'), align: 'end', priority: 2, cell: (row) => days(row.activeDays) },
+    { id: 'days', header: t('value.col.days'), kind: 'num', priority: 2, cell: (row) => days(row.activeDays) },
     {
       id: 'price',
       header: t('value.col.price'),
-      align: 'end',
+      kind: 'num',
       cell: (row) => (
-        <span className="flex flex-col" data-testid="value.tier.price">
-          <span>{row.monthlyPriceMicroUsd === null ? t('value.price.none') : money(row.monthlyPriceMicroUsd)}</span>
-          {row.priceChanges > 0 && (
-            <span className={QUIET} data-testid="value.tier.changes">
-              {row.priceChanges === 1
-                ? t('value.price.changes.one')
-                : t('value.price.changes.many', { count: formatNumber(row.priceChanges, locale) })}
-            </span>
-          )}
-        </span>
+        <Named name={t('value.col.price')}>
+          <TierPrice row={row} />
+        </Named>
       ),
     },
-    { id: 'cost', header: t('value.col.cost'), align: 'end', cell: (row) => money(row.costMicroUsd) },
+    {
+      id: 'cost',
+      header: t('value.col.cost'),
+      kind: 'num',
+      cell: (row) => <Named name={t('value.col.cost')}>{money(row.costMicroUsd)}</Named>,
+    },
     {
       id: 'share',
       header: t('value.col.share'),
@@ -436,14 +500,19 @@ export function Tiers({ answer }: { readonly answer: ValueAnswer }) {
           {t('value.tiers.none')}
         </p>
       ) : (
-        <ResponsiveTable
-          label={t('value.tiers.title')}
-          columns={columns}
-          rows={answer.tiers}
-          getKey={(row) => row.tier}
-          rowAttributes={(row) => ({ 'data-tier': row.tier })}
-          testId="value.tiers.table"
-        />
+        byProvider(answer.tiers, (row) => row.tier).map(({ provider, items }) => (
+          <ProviderGroup key={provider} provider={provider} testId="value.tiers">
+            <ResponsiveTable
+              label={`${t('value.tiers.title')} · ${providerName(provider)}`}
+              columns={columns}
+              rows={items}
+              card
+              getKey={(row) => row.tier}
+              rowAttributes={(row) => ({ 'data-tier': row.tier })}
+              testId={`value.tiers.table.${provider}`}
+            />
+          </ProviderGroup>
+        ))
       )}
       {unassigned.subscriptions > 0 && (
         <p className="text-sm text-gray-700" data-testid="value.unassigned">

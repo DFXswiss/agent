@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -166,6 +167,42 @@ def test_value_prints_the_hub_answer_with_labels_names_and_headline(
     assert shown["factor_reason"] is None
 
 
+def test_the_organization_is_named_as_the_owner_of_its_own_records(
+    tool: Tool, on: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record of either program the organization itself holds (`owner_id` is its ID) has the organization's name, in
+    the overview, the stored settings and after a write; none while the names cannot be read."""
+    _bob_tool, bob, org, _wg = reader(tool, on, tmp_path)
+    kinds = {
+        "subscriptions": answer_of(org, "both-programs"),
+        "assignments": stored_of(org, "both-programs"),
+        "written": settings_of(org, "both-programs"),
+    }
+    for key, answer in kinds.items():
+        for row in answer["subscriptions" if key == "subscriptions" else "assignments"]:
+            row["owner_id"] = org
+    value_route(on, org, (200, kinds["subscriptions"]))
+    stored_route(on, org, (200, kinds["assignments"]))
+    settings_route(on, org, (200, kinds["written"]))
+
+    def owners() -> list[list[str | None]]:
+        shown = tool.run("costs", "value", "--org", org)[1]["subscriptions"]
+        stored = tool.run("costs", "value-settings", "--org", org)[1]["assignments"]
+        written = tool.run("costs", "value-settings", "--org", org, "--price", "pro=20")[1]["assignments"]
+        return [[row["owner_name"] for row in rows] for rows in (shown, stored, written)]
+
+    assert owners() == [["Acme", "Acme"]] * 3
+    # beside it a member's record keeps the member's name
+    kinds["subscriptions"]["subscriptions"][0]["owner_id"] = bob.id
+    assert owners()[0] == ["Bob", "Acme"]
+
+    def refused(self: Account, org: str) -> Any:
+        raise PlatformError("hub_refused")
+
+    monkeypatch.setattr(Account, "names", refused)
+    assert owners() == [[None, None]] * 3
+
+
 def test_value_passes_every_option(tool: Tool, on: HubFake, account: User) -> None:
     org = private_org(on, account)
     route = value_route(on, org, (200, answer_of(org)))
@@ -224,7 +261,7 @@ def test_value_passes_every_option(tool: Tool, on: HubFake, account: User) -> No
         SCHEMAS.validate("api/org-costs-value.request.json", query)
 
 
-@pytest.mark.parametrize("name", ["admin", "member-without-subscriptions", "truncated", "no-tokens"])
+@pytest.mark.parametrize("name", ["admin", "both-programs", "member-without-subscriptions", "truncated", "no-tokens"])
 def test_value_of_the_shared_fixtures(tool: Tool, on: HubFake, account: User, name: str) -> None:
     """The hub's answers of `contracts/fixtures/api/org-costs-value.response/valid` pass unchanged besides the tool's
     additions: a member's answer gets no `subscriptions`, a cut list keeps its flags, an empty span its nulls."""
@@ -367,7 +404,7 @@ def test_settings_send_exact_micro_usd_and_print_the_hub_answer(
     ]
 
 
-@pytest.mark.parametrize("name", ["prices", "assignments", "both", "at-the-cap"])
+@pytest.mark.parametrize("name", ["prices", "assignments", "both", "both-programs", "at-the-cap"])
 def test_settings_of_the_shared_fixtures(tool: Tool, on: HubFake, account: User, name: str) -> None:
     """The bodies of `contracts/fixtures/api/org-costs-value-settings-put.request/valid` come from the options, and
     the hub's answers pass unchanged (also one with nothing stored)."""
@@ -380,7 +417,7 @@ def test_settings_of_the_shared_fixtures(tool: Tool, on: HubFake, account: User,
         argv += ["--price", f"{row['tier']}={text}"]
     for row in wanted.get("assignments", []):
         argv += ["--tier", f"{row['subscription_id']}={row['tier'] or 'none'}"]
-    for reply in ("basic", "nothing-stored", "record-gone"):
+    for reply in ("basic", "both-programs", "nothing-stored", "record-gone"):
         answer = settings_of(org, reply)
         route = settings_route(on, org, (200, copy.deepcopy(answer)))
         code, shown = tool.run("costs", "value-settings", "--org", org, *argv)
@@ -457,6 +494,19 @@ def test_an_unknown_tier_and_an_uncounted_subscription_are_refused_by_the_hub(
     settings_route(on, org, (400, {"error": "request_invalid", "detail": {"pointers": ["/prices/0", "/x", 5]}}))
     shown = tool.run("costs", "value-settings", "--org", org, *argv)[1]
     assert (shown["reason"], shown["options"]) == ("ai_value_setting_refused", ["--price pro=20"])
+
+
+def test_the_help_the_refusal_and_the_guide_name_every_tier_of_the_contract() -> None:
+    """The tiers of both providers, as the contract lists them."""
+    schema = json.loads((CONTRACTS / "api" / "org-costs-value.response.json").read_text())
+    tiers = schema["$defs"]["tier"]["enum"]
+    guide = (Path(aivalue.__file__).with_name("guide.md")).read_text(encoding="utf-8")
+    source = Path(aivalue.__file__).read_text(encoding="utf-8")
+    refusal = NEXT_FOR_REASON[("hub_refused", "ai_value_setting_refused")]
+    for tier in tiers:
+        assert f"`{tier}`" in guide
+        assert re.search(rf"\b{tier}\b", refusal)
+        assert re.search(rf"\b{tier}\b", source)
 
 
 def test_other_refusals_of_the_settings_route(tool: Tool, on: HubFake, account: User) -> None:

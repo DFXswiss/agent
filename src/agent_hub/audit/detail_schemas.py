@@ -2740,8 +2740,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^(pro|max_5x|max_20x|team_standard|team_premium|enterprise)(,(pro|max_5x|max_20x"
-                        "|team_standard|team_premium|enterprise)){0,5}$"
+                        "^(pro|max_5x|max_20x|team_standard|team_premium|enterprise|openai_plus|openai_pro_100"
+                        "|openai_pro_200|openai_pro_500|openai_business_standard|openai_business_premium"
+                        "|openai_enterprise|openai_edu)(,(pro|max_5x|max_20x|team_standard|team_premium|enterprise"
+                        "|openai_plus|openai_pro_100|openai_pro_200|openai_pro_500|openai_business_standard"
+                        "|openai_business_premium|openai_enterprise|openai_edu)){0,13}$"
                     ),
                 }
             ],

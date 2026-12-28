@@ -250,6 +250,13 @@ const ROWS: Readonly<Record<string, string>> = {
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  // the frame of one provider's plans on the assumptions page of the AI value overview (ADR-1164)
+  ProviderGroup: {
+    modules: ['src/ui/screens/costs/value/parts.tsx', 'src/ui/screens/costs/value/prices.tsx'],
+    reason:
+      "the heading of one provider around the tiers of the period and around an admin's price fields: a frame of two " +
+      'different lists on one page, no figure of its own',
+  },
   // the to-do list of a task (switch task_todos, pull-request-records.md "The to-do list of a task")
   TodoList: {
     modules: ['src/ui/records/PullRecords.tsx', 'src/ui/records/TaskTodos.tsx'],

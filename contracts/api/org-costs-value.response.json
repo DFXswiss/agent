@@ -185,7 +185,7 @@
     },
     "tiers": {
       "type": "array",
-      "maxItems": 6,
+      "maxItems": 14,
       "items": {
         "type": "object",
         "properties": {
@@ -307,7 +307,7 @@
               "served",
               "both"
             ],
-            "description": "use: the one rule of the shared subscriptions releases it for the organization (its use mirror names the organization while its owner is an active member of it, or the operator's pool reaches the organization through it; ADR-788 section 1); served: it served a session of the organization in the span"
+            "description": "use: the organization owns it, or the one rule of the shared subscriptions releases it for the organization (its use mirror names the organization while its owner is an active member of it, or the operator's pool reaches the organization through it; ADR-788 section 1); served: it served a session of the organization in the span"
           },
           "owner_id": {
             "anyOf": [
@@ -318,7 +318,7 @@
                 "type": "null"
               }
             ],
-            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null whenever the owner is no active member of the organization (for example an operator whose pool reaches it, or the owner of a record that served its sessions and who never was a member or left)"
+            "description": "org_id when the organization itself holds the record (the clients name the organization), the record's owner while the owner is an active member of the organization (the clients name the member from the member list), for a record of either kind; null whenever the owner is neither (for example an operator whose pool reaches it, or the owner of a record that served its sessions and who never was a member or left)"
           },
           "pool": {
             "type": "boolean",
@@ -327,6 +327,15 @@
           "address": {
             "$ref": "objects.json#/$defs/subscription_address",
             "description": "ADR-1892 section 6c: the record's address sealed for the members of the organization; absent from an older hub"
+          },
+          "offered_tiers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 14,
+            "items": {
+              "$ref": "#/$defs/tier"
+            },
+            "description": "the plans of the record's provider in the order of the tier list: the tiers an assignment of this subscription takes (any other is 400 request_invalid with the pointer of its tier); absent from an older hub, which counts claude_subscription records only and takes the first six"
           }
         },
         "required": [
@@ -804,9 +813,17 @@
         "max_20x",
         "team_standard",
         "team_premium",
-        "enterprise"
+        "enterprise",
+        "openai_plus",
+        "openai_pro_100",
+        "openai_pro_200",
+        "openai_pro_500",
+        "openai_business_standard",
+        "openai_business_premium",
+        "openai_enterprise",
+        "openai_edu"
       ],
-      "description": "a subscription plan (ADR-1164 section 3); the clients translate the key"
+      "description": "a subscription plan (ADR-1164 section 3), the first six of the provider of claude_subscription records, those with the prefix openai_ of the provider of openai_subscription records (since 2026-12-27; an older hub refuses and never sends them); the clients translate the key"
     },
     "per_million": {
       "anyOf": [

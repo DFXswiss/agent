@@ -973,9 +973,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "ai_value_setting_refused"): (
         "The hub refused an entry of the settings (`options` names it, `pointers` the hub's place): a tier of pro, "
-        "max_5x, max_20x, team_standard, team_premium or enterprise, a price of at most USD 1000000, a subscription "
-        "the organization counts (`agent-platform costs value --org <org_id>` lists them for an admin), at most 500 "
-        "`--tier` in one call. Nothing was changed; correct it and run the command again."
+        "max_5x, max_20x, team_standard, team_premium, enterprise, openai_plus, openai_pro_100, openai_pro_200, "
+        "openai_pro_500, openai_business_standard, openai_business_premium, openai_enterprise or openai_edu, a price "
+        "of at most USD 1000000, a subscription the organization counts (`agent-platform costs value --org <org_id>` "
+        "lists them for an admin) with a tier of its provider (`offered_tiers` there), at most 500 `--tier` in one "
+        "call. Nothing was changed; correct it and run the command again."
     ),
     ("hub_refused", "merge_requests_off"): (
         "Merge requests to the hub are switched off on this hub, or the hub does not have them yet; nothing was sent "

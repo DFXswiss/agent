@@ -20,15 +20,17 @@
   answers the settings after the write with the rows it added (`written`), printed as they come. A member who is no
   admin gets `not_admin` for the read and the write (the write also anyone else of a known organization, the hub's
   `403`); a reader who is no member, or an unknown organization, gets the hub's `not_found`; an entry the hub refuses
-  (`400 request_invalid` with its pointer: an unknown tier, a subscription the organization does not count, an amount
-  above the hub's bound) is `hub_refused`, `reason` `ai_value_setting_refused`, with the hub's `pointers` and the
-  command-line entries they name (`options`).
+  (`400 request_invalid` with its pointer: an unknown tier, a subscription the organization does not count, a tier that
+  is no plan of the subscription's provider (`offered_tiers` of `costs value`), an amount above the hub's bound) is
+  `hub_refused`, `reason` `ai_value_setting_refused`, with the hub's `pointers` and the command-line entries they name
+  (`options`).
 
 Every figure, share and order is the hub's; the tool computes nothing. It adds only what a reader needs beside it:
 `labels` (the names of the two values), `headline` (both values as USD text, display only - the amounts stay micro-USD
 integers), the member name of each person (`name` of a person, `responsible` of a task, `set_by_name` of a setting,
-`owner_name` of a subscription's `owner_id`; from the organization's verified member list, null when the list does not
-name them or cannot be read, or the hub names no owner) and the `title` of a subscription (its address, else its ID,
+`owner_name` of a subscription's `owner_id`, which is the organization's own name when the organization itself holds
+the subscription; from the organization's verified names, null when they do not name them or cannot be read, or the hub
+names no owner) and the `title` of a subscription (its address, else its ID,
 `subscriptions.OwnNames.title`). Each subscription names its `provider` as the hub sends it: `claude`, `openai` or, in
 the settings, null for a record that no longer exists. The assumption codes (`assumptions`) are printed as the hub
 sends them.
@@ -209,11 +211,12 @@ def value(account: Account, org: str, query: dict[str, str]) -> dict[str, Any]:
 
 
 def _subscription(row: dict[str, Any], names: costs._People, titles: OwnNames) -> dict[str, Any]:
-    """A subscription row with its `title` (its address) and the member name of its owner (`owner_name`)."""
+    """A subscription row with its `title` (its address) and the name of its owner (`owner_name`: a member
+    or the organization)."""
     record = row.get("subscription_id")
     title = titles.addressed(record, row)["title"] if isinstance(record, str) else None
     shown = {key: value for key, value in row.items() if key != "address"}  # sealed: opened for the title
-    return {**shown, "title": title, "owner_name": names.name(row.get("owner_id"))}
+    return {**shown, "title": title, "owner_name": names.owner(row.get("owner_id"))}
 
 
 def settings(account: Account, org: str, prices: list[str], tiers: list[str]) -> dict[str, Any]:
@@ -289,11 +292,13 @@ def register(tree: Tree) -> None:
         action="append",
         metavar="TIER=USD",
         help="monthly price of a tier in USD (at most 6 decimals) or none; tiers: pro, max_5x, max_20x, "
-        "team_standard, team_premium, enterprise; repeatable",
+        "team_standard, team_premium, enterprise, openai_plus, openai_pro_100, openai_pro_200, openai_pro_500, "
+        "openai_business_standard, openai_business_premium, openai_enterprise, openai_edu; repeatable",
     )
     sub.add_argument(
         "--tier",
         action="append",
         metavar="SUBSCRIPTION=TIER",
-        help="the tier of a subscription (its ID) or none; repeatable",
+        help="the tier of a subscription (its ID), a plan of its provider (offered_tiers of costs value), or none; "
+        "repeatable",
     )

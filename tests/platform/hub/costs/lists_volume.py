@@ -31,7 +31,7 @@ VOLUME_HOURS, VOLUME_SESSIONS, SESSION_HOURS, VOLUME_CHARGES = 92 * 24, 25, 3, 1
 of the volume data set (`scripts/hub_test_volume.py`)."""
 VOLUME_TASKS = VOLUME_HOURS // SESSION_HOURS * VOLUME_SESSIONS
 VOLUME_SUBSCRIPTIONS, VOLUME_SERVED = 50, 10
-"""The subscriptions of the AI value and those of them that count only because they served the organization."""
+"""The subscriptions of the AI value, half of them of each program, and those of them that served the organization."""
 
 
 @pytest.fixture
@@ -45,13 +45,16 @@ def _named(kind: int, number: str) -> str:
 
 
 def _subscribed(owner: psycopg.Connection[Any], values: dict[str, Any]) -> None:
-    """`VOLUME_SUBSCRIPTIONS` subscriptions, created two days apart, of two tiers with a price change each. The last
-    `VOLUME_SERVED` have no use mirror and served a session in every hour of the longest span; the others are released
-    for the organization."""
+    """`VOLUME_SUBSCRIPTIONS` subscriptions, created two days apart, of two tiers per program with a price change each.
+    Every second one is an `openai_subscription` record of the organization, the others are further
+    `claude_subscription` records of a member. The last `VOLUME_SERVED` served a session in every hour of the longest
+    span and have no use mirror; the member's others are released for the organization by theirs."""
     values = {**values, "subscriptions": VOLUME_SUBSCRIPTIONS, "released": VOLUME_SUBSCRIPTIONS - VOLUME_SERVED}
+    held = "CASE WHEN n %% 2 = 0 THEN %(org)s::uuid ELSE %(owner)s::uuid END"
     owner.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
-        f" is_primary) SELECT {_named(6, 'n')}, %(owner)s, 'claude_subscription', 1, 1, 'h', '\\x00'::bytea,"
+        "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig, updated_at,"
+        f" created_at, is_primary) SELECT {_named(6, 'n')}, {held}, CASE WHEN n %% 2 = 0 THEN 'org' ELSE 'user' END,"
+        " CASE WHEN n %% 2 = 0 THEN 'openai_subscription' ELSE 'claude_subscription' END, 1, 1, 'h', '\\x00'::bytea,"
         " decode(repeat('00', 64), 'hex'), t.at, t.at, false FROM generate_series(1, %(subscriptions)s::int) AS n,"
         " LATERAL (SELECT %(top)s - 2 * n * interval '1 day' AS at) AS t",
         values,
@@ -60,25 +63,26 @@ def _subscribed(owner: psycopg.Connection[Any], values: dict[str, Any]) -> None:
     owner.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
         f" SELECT {_named(6, 'n')}, %(owner)s, false, jsonb_build_array(%(org)s::text), %(top)s"
-        " FROM generate_series(1, %(released)s::int) AS n",
+        " FROM generate_series(1, %(released)s::int, 2) AS n",
         values,
     )
     owner.execute(
         "INSERT INTO hub.subscription_tier_assignment (org_id, credential_id, set_at, tier, set_by)"
-        f" SELECT %(org)s, {_named(6, 'n')}, %(top)s, CASE WHEN n %% 2 = 0 THEN 'pro' ELSE 'max_5x' END, %(owner)s"
-        " FROM generate_series(1, %(subscriptions)s::int) AS n",
+        f" SELECT %(org)s, {_named(6, 'n')}, %(top)s, (ARRAY['openai_plus', 'pro', 'openai_pro_200', 'max_5x'])"
+        "[1 + n %% 4], %(owner)s FROM generate_series(1, %(subscriptions)s::int) AS n",
         values,
     )
     owner.execute(
         "INSERT INTO hub.subscription_tier_price (org_id, tier, valid_from, monthly_price_micro_usd, set_by)"
         " SELECT %(org)s, tier, %(top)s - days * interval '1 day', 20000000 + 100000 * days, %(owner)s"
-        " FROM unnest(ARRAY['pro', 'max_5x']) AS tier, unnest(ARRAY[60, 10]) AS days",
+        " FROM unnest(ARRAY['pro', 'max_5x', 'openai_plus', 'openai_pro_200']) AS tier,"
+        " unnest(ARRAY[60, 10]) AS days",
         values,
     )
     owner.execute(
         "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
         " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
-        f" SELECT {_named(6, 'n')}, %(owner)s, %(owner)s, %(org)s, {_named(3, 'n')}, %(top)s - h * interval '1 hour',"
+        f" SELECT {_named(6, 'n')}, {held}, %(owner)s, %(org)s, {_named(3, 'n')}, %(top)s - h * interval '1 hour',"
         " 1, 10, 0, 0, 0 FROM generate_series(%(released)s::int + 1, %(subscriptions)s::int) AS n,"
         " generate_series(1, %(hours)s::int) AS h",
         values,

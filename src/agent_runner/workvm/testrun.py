@@ -723,7 +723,7 @@ class TestRuns:
         digest, given = "", None
         if kept:
             try:
-                digest = await _digest_of(exported)
+                digest = await _digest_of(exported, self.keep)
                 if record is None and runs:
                     given = await bulkio.run(resultfiles.merged, exported, runs)
             except (OSError, RunnerError, CryptoError):
@@ -1343,7 +1343,7 @@ class TestRuns:
         # without the workspace the run was requested on only one whose workspace still has to be sent ends
         # (`source.GONE`); the result of every other one is taken
         kept = await self.keep.take_workspace(run.identity.task_id, run.operation_id, exported)
-        if kept and not await _has_digest(exported, begun["digest"]):
+        if kept and not await _has_digest(exported, begun["digest"], self.keep):
             self.store.log(f"runner.testrun snapshot_mismatch operation_id={run.operation_id}")
             await bulkio.run(os.unlink, exported)
         self.store.log(f"runner.testrun taken_up run_id={run.run_id} operation_id={run.operation_id} placed=true")
@@ -2495,18 +2495,19 @@ def _gone(saved: Any) -> dict[str, Any]:
     return _ended(outcome, tail, log)
 
 
-async def _digest_of(exported: Path) -> str:
-    """The digest of an exported workspace (module docstring, step 2)."""
-    manifest = (await bulkio.run(sync.read_export, exported)).manifest
+async def _digest_of(exported: Path, keep: runkeep.Folder | None = None) -> str:
+    """The digest of an exported workspace (module docstring, step 2); one that `keep` gave is read as its files are."""
+    reading = bulkio.run(sync.read_export, exported) if keep is None else keep.again(sync.read_export, exported)
+    manifest = (await reading).manifest
     # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
     values = {path: sync.mirror_value(entry) for path, entry in manifest.items()}
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
-async def _has_digest(exported: Path, digest: object) -> bool:
+async def _has_digest(exported: Path, digest: object, keep: runkeep.Folder) -> bool:
     """The kept workspace can be read and is the one with `digest` (`_digest_of`)."""
     try:
-        return await _digest_of(exported) == digest
+        return await _digest_of(exported, keep) == digest
     except (OSError, RunnerError, CryptoError):
         return False
 

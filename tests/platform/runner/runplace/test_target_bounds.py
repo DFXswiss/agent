@@ -532,11 +532,12 @@ def test_a_restarted_target_never_starts_an_attempt_again_that_runs(tmp_path: Pa
     assert asyncio.run(body()) == [OWN]
 
 
-def test_a_result_of_this_daemon_is_never_taken_for_one_of_the_daemon_before(tmp_path: Path) -> None:
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_result_of_this_daemon_is_never_taken_for_one_of_the_daemon_before(tmp_path: Path, taken: bool) -> None:
     """A run ends and keeps its result while the results of the daemon before cannot be read: once they can, its own
-    task goes on offering it. Red before: a second one offered it as well, in place of the first in `tasks`."""
+    task goes on offering it. Red before: a second one offered it as well, in place of the first in `tasks`. `taken`:
+    its source took it while the list that still names it was on its way."""
     made, _logs = make(tmp_path, Hub([]))
-    made.pause = 0.0
     offered: list[str] = []
 
     async def body() -> None:
@@ -547,8 +548,10 @@ def test_a_result_of_this_daemon_is_never_taken_for_one_of_the_daemon_before(tmp
             nonlocal reads
             reads += 1
             if reads == 1:
-                made.kept.add(OWN)  # its run ends now
+                await made._keep({**ORDER, "placement_id": OWN}, b"", "", "passed")  # its run ends now
                 raise OSError("away")
+            if taken:
+                await made._drop(OWN)
             return [(placement, b"", "", "passed", False) for placement in (OWN, PLACEMENT)]
 
         async def offers(placement: str, sealed: bytes, sig: str, outcome: str) -> None:
@@ -558,9 +561,32 @@ def test_a_result_of_this_daemon_is_never_taken_for_one_of_the_daemon_before(tmp
         await made.resume()
         await asyncio.gather(*made.tasks.values())
         assert (made.tasks[OWN], made.before) == (own, {PLACEMENT})
+        assert made.kept == ({PLACEMENT} if taken else {OWN, PLACEMENT})
 
     asyncio.run(body())
     assert offered == [PLACEMENT]
+
+
+def test_a_result_is_offered_also_when_the_hubs_time_cannot_be_kept(tmp_path: Path) -> None:
+    """Red before: a store that did not answer at that moment ended the attempt's task before its first offer, and the
+    source never got the result of a run that had ended well."""
+    later = (NOW + timedelta(hours=1)).isoformat()
+    socket = Socket([stream.TAKEN])
+    made, logs = make(tmp_path, Hub([{}]), connect=streams(socket))
+    keeps, failures = made._until, [OSError("away")]
+
+    async def fails(placement: str, keep_until: datetime) -> None:
+        if failures:
+            raise failures.pop()
+        await keeps(placement, keep_until)
+
+    made._until = fails  # type: ignore[method-assign]
+    made.kept.add(PLACEMENT)
+    answer = {"state": "ended", "go": False, "keep_until": later}
+    asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer=answer))
+    assert len(socket.sent) == 1
+    assert logs == [f"runner.runplace time_unkept placement_id={PLACEMENT} error=OSError"]
+    assert made.kept == set()
 
 
 def test_an_attempt_whose_carry_ended_is_never_carried_again_while_the_hub_lists_it(tmp_path: Path) -> None:

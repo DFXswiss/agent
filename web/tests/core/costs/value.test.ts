@@ -12,6 +12,7 @@ import {
   METHOD_ASSUMPTIONS,
   parseStoredSettings,
   parseValue,
+  PLANS,
   priceOf,
   readStoredSettings,
   priceText,
@@ -22,6 +23,7 @@ import {
   valueSorts,
   valueTarget,
 } from '../../../src/core/costs/value';
+import { PROGRAMS } from '../../../src/core/credentials/subscriptions';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { ORG } from './fixtures';
 
@@ -136,6 +138,20 @@ describe('the shared fixtures of the contract', () => {
     expect(found.subscriptions!.map((row) => row.address)).toEqual([null]);
   });
 
+  it('reads the plans offered for each record, the first provider without the field, an unknown plan left out', () => {
+    const both = json('fixtures/api/org-costs-value.response/valid/both-programs.json');
+    const listed = both.subscriptions as { offered_tiers: string[] }[];
+    expect(parseValue(both).subscriptions!.map((row) => row.offeredTiers)).toEqual(
+      listed.map((row) => row.offered_tiers),
+    );
+    // together the plans of both providers are the tier list, in its order
+    expect(listed.flatMap((row) => row.offered_tiers)).toEqual([...TIERS]);
+    // a hub from before the second program names none: it takes the first provider's plans
+    expect(parseValue(admin()).subscriptions![0]!.offeredTiers).toEqual(TIERS.slice(0, 6));
+    const newer = { ...both, subscriptions: [{ ...listed[1], offered_tiers: ['openai_plus', 'openai_next'] }] };
+    expect(parseValue(newer).subscriptions![0]!.offeredTiers).toEqual(['openai_plus']);
+  });
+
   it('reads the marks of a cut list', () => {
     const found = parseValue(
       admin({ tasks_truncated: true, people_truncated: true, models_truncated: true, subscriptions_truncated: true }),
@@ -225,6 +241,9 @@ describe('the lists of the contract', () => {
   it('are the closed lists of the schema', () => {
     const defs = json('api/org-costs-value.response.json').$defs as Record<string, { enum: string[] }>;
     expect([...TIERS]).toEqual(defs.tier!.enum);
+    // every tier is a plan of exactly one agent program, the programs in the order of the pages
+    expect(Object.keys(PLANS)).toEqual(PROGRAMS);
+    expect(PROGRAMS.flatMap((program) => PLANS[program])).toEqual(TIERS);
     const properties = json('api/org-costs-value.response.json').properties as Record<
       string,
       { items: { enum: string[] } }
@@ -396,6 +415,16 @@ describe('the save of the settings', () => {
     expect(check(options.body), JSON.stringify(check.errors)).toBe(true);
     const basic = json('fixtures/api/org-costs-value-settings-put.response/valid/basic.json').written;
     expect(written).toEqual(basic);
+  });
+
+  it('sends every tier of both providers as the contract takes it', async () => {
+    const request = vi.fn(async (_method: string, _target: string, _options: { body: unknown }) => ({
+      written: { prices: TIERS.length, assignments: 0 },
+    }));
+    await saveValueSettings({ client: { request } } as never, ORG, {
+      prices: TIERS.map((tier) => ({ tier, monthlyPriceMicroUsd: 100_000_000 })),
+    });
+    expect(check(request.mock.calls[0]![2].body), JSON.stringify(check.errors)).toBe(true);
   });
 
   it('sends only what changes, and the answer without its rows written is unavailable', async () => {
