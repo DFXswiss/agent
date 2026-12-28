@@ -1234,6 +1234,8 @@ describe('what a save of name and note writes', () => {
     { own: 'running at the opening, refused since', before: ['sent'], since: ['refused'], moved: false },
     { own: 'waiting at the opening', before: ['queued'], since: [], moved: true },
     { own: 'unanswered at the opening', before: ['sent', 'unanswered'], since: [], moved: true },
+    // stored, as a record read after it says before the form opens: nothing is in doubt any more
+    { own: 'unanswered, proved before the opening', before: ['sent', 'unanswered', 'read'], since: [], moved: false },
     { own: 'sent and stored since', before: [], since: ['sent', 'stored'], moved: true },
     { own: 'sent and unanswered since', before: [], since: ['sent', 'unanswered'], moved: true },
     { own: 'sent and refused since', before: [], since: ['sent', 'refused'], moved: false },
@@ -1248,7 +1250,8 @@ describe('what a save of name and note writes', () => {
         OWN_SAVES.flatMap((save) =>
           (['unchanged', 'changed'] as const).flatMap((elsewhere) =>
             (['arrived', 'failed', 'still running'] as const).map((read) => {
-              const opens = save.own === 'stored before the opening' ? 'Own' : one.held;
+              const known = save.before.some((step) => step === 'stored' || step === 'read');
+              const opens = known ? 'Own' : one.held;
               const value = touched === 'changed' ? 'Typed' : opens;
               const written = touched === 'changed' || (touched === 'typed back' && save.moved);
               const locked = written && one.field === 'name' && value === '';
@@ -1340,6 +1343,7 @@ describe('what a save of name and note writes', () => {
       const does = async (step: string) => {
         if (step === 'queued') await send(beside);
         if (step === 'queued' || step === 'sent') return send(field);
+        if (step === 'read') return flush(() => show(item({ [field]: 'Own' })));
         const last = sends.at(-1)!;
         if (step === 'stored') last.resolve();
         else last.reject(step === 'refused' ? new HubError('forbidden', 403) : new HubError('unavailable', 0));
@@ -1353,7 +1357,7 @@ describe('what a save of name and note writes', () => {
       if (touched !== 'untouched') type(form, field, 'Typed');
       if (touched === 'typed back') type(form, field, row.opens);
       for (const step of since) await does(step);
-      const stored = [...before, ...since].some((step) => step === 'stored') ? 'Own' : held;
+      const stored = [...before, ...since].some((step) => step === 'stored' || step === 'read') ? 'Own' : held;
       const now = elsewhere === 'changed' ? 'Elsewhere' : stored;
       if (read === 'arrived') flush(() => show(item({ [field]: now === '' ? null : now })));
       if (read === 'failed') flush(() => show(item({ status: 'unchecked', code: 'unavailable', email: null })));
