@@ -389,11 +389,16 @@ function texts(value: Value, budget: Budget, depth: number): string[] {
   return [...rows(value, budget, depth + 1).flatMap((row) => joined(row.map(each), ',', budget)), ''];
 }
 
+/** A text or number a spread may give that is no array, as one element: what a call returns is read like every other
+ *  form (`[...Array.of(40)]`, `[...'w-32 p-2'.split(' ')]`). */
+const element = (value: string | number): ts.Expression =>
+  typeof value === 'number' ? ts.factory.createNumericLiteral(value) : ts.factory.createStringLiteral(value);
+
 /** The lists of elements an array literal may have where all of them are taken (made a text, `.join`): the elements in
  *  their order, and for an array spread into it each array it may be in a list of its own (`[...(c ? A : B)]`), and the
  *  list without the spread where it may be anything else (a text, an object, what the guard cannot read: `[...(c ? A :
- *  '')]`); each element and each hundred elements of a list copied are a step of the budget, and more lists than
- *  `ALTERNATIVES` are reported. */
+ *  '')]`), and with each text or number it may give as one element (`element`); each element and each hundred elements
+ *  of a list copied are a step of the budget, and more lists than `ALTERNATIVES` are reported. */
 function rows(array: ts.ArrayLiteralExpression, budget: Budget, depth: number): ts.Expression[][] {
   let all: ts.Expression[][] = [[]];
   for (const item of array.elements) {
@@ -409,6 +414,7 @@ function rows(array: ts.ArrayLiteralExpression, budget: Budget, depth: number): 
     );
     const inner = arrays.flatMap((one) => rows(one, budget, depth + 1));
     if (arrays.length < spread.length) inner.push([]);
+    for (const one of spread) if (typeof one !== 'object') inner.push([element(one)]);
     all = all.flatMap((row) =>
       inner.map((choice) => {
         spend(budget, row.length + choice.length);
@@ -427,7 +433,8 @@ const objects = (node: ts.Expression, budget: Budget, depth = 0): ts.ObjectLiter
   literals(node, budget, depth).filter(ts.isObjectLiteralExpression);
 
 /** The elements of an array literal: the one at a literal index before the first spread, else each, with the elements
- *  of an array spread into it each on its own; each element is a step of the budget. */
+ *  of an array spread into it each on its own and each text or number a spread may give as one (`element`); each
+ *  element is a step of the budget. */
 function items(array: ts.ArrayLiteralExpression, index: string | null, budget: Budget, depth: number): ts.Expression[] {
   const first = array.elements.findIndex(ts.isSpreadElement);
   const placed = index !== null && (first < 0 || Number(index) < first);
@@ -435,8 +442,13 @@ function items(array: ts.ArrayLiteralExpression, index: string | null, budget: B
     spend(budget);
     if (placed && String(at) !== index) return [];
     if (!ts.isSpreadElement(item)) return [item];
-    const inner = literals(item.expression, budget, depth + 1).filter(ts.isArrayLiteralExpression);
-    return inner.flatMap((spread) => items(spread, null, budget, depth + 1));
+    return values(item.expression, budget, false, depth + 1).flatMap((one) =>
+      typeof one !== 'object'
+        ? [element(one)]
+        : ts.isArrayLiteralExpression(one)
+          ? items(one, null, budget, depth + 1)
+          : [],
+    );
   });
 }
 
@@ -511,14 +523,16 @@ function attribute(element: ts.JsxOpeningLikeElement, name: string, budget: Budg
 
 /** The lengths in pixels the values of an expression may give (`values`, `pixels`), each with its text without the
  *  spaces around it: React writes a number with `px` and makes a text of anything else, so an object or array literal
- *  gives what `texts` reads of it (`width: ['120px']` is 120 px). */
-const lengths = (node: ts.Expression, budget: Budget): { readonly text: string; readonly px: number }[] =>
-  values(node, budget)
-    .flatMap((value) => (typeof value === 'object' ? texts(value, budget, 1) : [value]))
-    .flatMap((value) => {
-      const px = pixels(value);
-      return px === null ? [] : [{ text: String(value).trim(), px }];
-    });
+ *  gives what `texts` reads of it (`width: ['120px']` is 120 px); more different texts than `ALTERNATIVES` are reported. */
+function lengths(node: ts.Expression, budget: Budget): { readonly text: string; readonly px: number }[] {
+  const all = values(node, budget).flatMap((value) => (typeof value === 'object' ? texts(value, budget, 1) : [value]));
+  const each = new Set(all);
+  if (each.size > ALTERNATIVES) throw new Unjudged();
+  return [...each].flatMap((value) => {
+    const px = pixels(value);
+    return px === null ? [] : [{ text: String(value).trim(), px }];
+  });
+}
 
 /** The classes that let a flex item grow into the rest of its line. */
 const GROW = /^(?:flex-1|grow|flex-grow)$/;
@@ -544,12 +558,14 @@ function classWidths(text: string, budget: Budget): Width[] {
   return names.flatMap((marked) => {
     const pieces = marked.split(MARK);
     const cut = new Set<string>();
-    for (let from = 0; from < pieces.length; from += 1)
-      for (let to = from + 1; to <= pieces.length; to += 1) {
-        const name = pieces.slice(from, to).join('');
-        spend(budget, name.length);
+    for (let from = 0; from < pieces.length; from += 1) {
+      let name = '';
+      for (const piece of pieces.slice(from)) {
+        spend(budget, name.length + piece.length);
+        name += piece;
         cut.add(name);
       }
+    }
     return [...cut].flatMap((name) => {
       if (plain(name) === 'w-0' && growing.has(variant(name))) return [];
       const width = widthClass(name);
@@ -713,6 +729,9 @@ describe('every chart spans its card (ADR-3670)', () => {
         .join('\n');
     const spreadChoices = (count: number) =>
       `<div style={{ width: [${'...(c ? [] : []), '.repeat(count)}'120px'] }}><Chart id="t" /></div>`;
+    // an array as a style value whose one element is a property of `count` widths read at any key: `count` + 1 texts
+    const keyed = (count: number) =>
+      `const W = { ${[...Array(count).keys()].map((at) => `k${at}: '${at === 0 ? '120px' : `${at}%`}'`).join(', ')} };\n<div style={{ width: [W[k]] }}><Chart id="t" /></div>`;
     const choices = (count: number) =>
       `<div className={\`w-32 ${[...Array(count).keys()].map((at) => `\${c${at} ? 'p-1' : 'p-2'}`).join(' ')}\`}><Chart id="t" /></div>`;
     const offenders: readonly (readonly [string, string])[] = [
@@ -931,6 +950,11 @@ describe('every chart spans its card (ADR-3670)', () => {
       ],
       ["<div style={{ width: ['120', ...(c ? ['x'] : y), 'px'].join('') }}><Chart id=\"t\" /></div>", 'width: 120px'],
       ['<div style={{ width: `${[120, ...(c ? [] : {})]}px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      // what a call returns, spread into an array, gives its values as elements
+      ['<Chart id="t" height={[...Array.of(40)][0]} />', 'height of 40 px'],
+      ['<div style={{ width: `${[...Array.of(120)]}px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
+      ["<div style={{ width: [...Array.of('120px')].join('') }}><Chart id=\"t\" /></div>", 'width: 120px'],
+      ["<div className={[...'w-32 p-2'.split(' ')][0]}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
       // an array as a style value is a text to React, and each array a spread may be gives a list of its own
       ['<div style={{ width: [\'120px\'] as any }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
       [
@@ -1039,6 +1063,13 @@ describe('every chart spans its card (ADR-3670)', () => {
       [spreadChoices(7), 'with a width the guard cannot judge'],
       [`<div style={{ width: ${'['.repeat(7)}'120px'${']'.repeat(7)} }}><Chart id="t" /></div>`, 'width: 120px'],
       [`<div style={{ width: ${'['.repeat(8)}'120px'${']'.repeat(8)} }}><Chart id="t" /></div>`, 'cannot judge'],
+      // an array as a style value of 64 different texts and 65, and of seven choices of two (128 texts)
+      [keyed(63), 'a fixed width (width: 120px)'],
+      [keyed(64), 'with a width the guard cannot judge'],
+      [
+        `<div style={{ width: [${[...Array(7).keys()].map((at) => `c${at} ? '120px' : 'x'`).join(', ')}] }}><Chart id="t" /></div>`,
+        'with a width the guard cannot judge',
+      ],
       // the characters of a text are charged before it is copied: a class of a call marked, a class text split, and
       // each element of an array made a text, also a spread of an empty array
       [`<div className={cn('${'x'.repeat(135_000)}')}><Chart id="t" /></div>`, 'with a width the guard cannot judge'],
