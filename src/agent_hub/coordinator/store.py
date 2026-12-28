@@ -1162,12 +1162,20 @@ def _facts_of(
         or (light.platform_runs(repo) and not light_begun.has_begun(connection, repo_id, number, now, records=records))
     ):
         found = replace(found, light_absent=True)
-    if found.leads and ci == "success" and kept is not None:
-        from . import finish  # noqa: PLC0415 - the merge area reads the coordinator
+    return _held(connection, task_id, found, pull, kept), device
 
-        hold_read, hold = finish.hold_of(connection, task_id, repo_id, number, str(pull[23]), kept=kept)
-        found = replace(found, hold_read=hold_read, hold=hold)
-    return found, device
+
+def _held(
+    connection: Connection, task_id: UUID, found: machine.Facts, pull: Any, kept: dict[str, Any] | None
+) -> machine.Facts:
+    """The facts `found` with what keeps the hub from the merge of a head whose checks are green, while the hub leads
+    (ADR-3371)."""
+    if not found.leads or found.ci != "success" or kept is None:
+        return found
+    from . import finish  # noqa: PLC0415 - the merge area reads the coordinator
+
+    hold_read, hold = finish.hold_of(connection, task_id, pull[10], int(pull[2]), str(pull[23]), kept=kept)
+    return replace(found, hold_read=hold_read, hold=hold)
 
 
 def _hub_reruns(
