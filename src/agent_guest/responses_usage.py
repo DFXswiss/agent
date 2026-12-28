@@ -4,17 +4,23 @@
 
 ``ResponsesMeter`` reads the answer as it is streamed to the program, without changing a byte:
 
-* a server-sent event stream (``text/event-stream``): the ``usage`` of the event that ends the response
-  (``response.completed``, ``response.incomplete`` or ``response.failed``: ``{"response": {"usage": ...}}``);
+* a server-sent event stream: the ``usage`` of the event that ends the response (``response.completed``,
+  ``response.incomplete`` or ``response.failed``: ``{"response": {"usage": ...}}``);
 * a JSON answer: its top-level ``usage``;
 * an error answer: ``refusal`` ``model_not_in_plan`` when the provider's message says the access does not cover the
   model (the parts of the central relay's Responses wire, ``agent_runner.relay.program_families.REFUSAL_PARTS``).
 
+Which of the two forms an answer has is read from the answer itself, never from its ``Content-Type``: a JSON answer is
+an object and begins with ``{``, which no line of an event stream does. The provider's endpoint for a subscription
+login streams its events without naming a ``Content-Type``; read as JSON, every such answer had zero tokens.
+
 The Responses usage counts cached input inside ``input_tokens`` and reasoning inside ``output_tokens``
 (``input_tokens_details.cached_tokens``, ``output_tokens_details.reasoning_tokens``); the record keeps the first
 program's meaning: ``input_tokens`` without the cached part, which is ``cache_read_tokens``, and ``thinking_tokens``
-the reasoning part. A line above ``MAX_LINE_BYTES`` or a JSON answer above ``MAX_ANSWER_BYTES`` is not read: the record
-then carries zero tokens (``unread``), never a guess.
+the reasoning part. A JSON answer or one line of a stream above ``MAX_ANSWER_BYTES`` is not read (``unread``; the event
+that ends a stream carries the whole answer, so both have one bound). The lines after such a line are read on, as the
+first program's meter does (``gateway.UsageMeter``). An answer whose usage was not read has zero tokens, never a
+guess.
 
 Pure module, standard library only.
 """
@@ -24,7 +30,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-MAX_LINE_BYTES = 1024 * 1024
 MAX_ANSWER_BYTES = 4 * 1024 * 1024
 END_EVENTS = frozenset({"response.completed", "response.incomplete", "response.failed"})
 REFUSAL_PARTS = (
@@ -43,34 +48,44 @@ def _count(value: object) -> int:
 class ResponsesMeter:
     """Reads the usage of one answer (module docstring)."""
 
-    def __init__(self, *, streaming: bool, status: int) -> None:
-        self.streaming = streaming
+    def __init__(self, *, status: int) -> None:
         self.status = status
         self.size = 0
         self.unread = False
+        """A part of the answer was too long to read."""
         self.usage: dict[str, Any] | None = None
         self.refusal: str | None = None
+        self._json: bool | None = None
+        """The answer is a JSON object, not an event stream; None before its first byte that is no white space."""
         self._buffer = bytearray()
+        self._skipping = False
+        """The rest of the JSON answer, or of the line being read, is not kept."""
 
     def feed(self, chunk: bytes) -> None:
         self.size += len(chunk)
-        if self.unread:
+        if self._json is None:
+            chunk = chunk.lstrip()
+            if not chunk:
+                return
+            self._json = chunk.startswith(b"{")
+        if self._json:
+            self._keep(chunk)
             return
-        self._buffer += chunk
-        if not self.streaming:
-            if len(self._buffer) > MAX_ANSWER_BYTES:
-                self._drop()
-            return
-        while (end := self._buffer.find(b"\n")) >= 0:
-            line = bytes(self._buffer[:end]).rstrip(b"\r")
-            del self._buffer[: end + 1]
-            self._line(line)
-        if len(self._buffer) > MAX_LINE_BYTES:
-            self._drop()
+        *ended, rest = chunk.split(b"\n")
+        for part in ended:
+            self._keep(part)
+            self._line(bytes(self._buffer))
+            self._buffer.clear()
+            self._skipping = False
+        self._keep(rest)
 
-    def _drop(self) -> None:
-        self.unread = True
-        self._buffer.clear()
+    def _keep(self, part: bytes) -> None:
+        if self._skipping:
+            return
+        self._buffer += part
+        if len(self._buffer) > MAX_ANSWER_BYTES:
+            self._skipping = self.unread = True
+            self._buffer.clear()
 
     def _line(self, line: bytes) -> None:
         if not line.startswith(b"data:"):
@@ -87,18 +102,14 @@ class ResponsesMeter:
 
     def finish(self) -> None:
         """The end of the answer: a JSON answer (or the last line of a stream without a newline) is read now."""
-        if self.unread:
-            return
         rest = bytes(self._buffer)
         self._buffer.clear()
-        if self.streaming:
-            self._line(rest.rstrip(b"\r"))
+        if not self._json:
+            self._line(rest)
             return
         try:
-            answer = json.loads(rest)
+            answer = json.loads(rest)  # begins with `{`: an object, or it does not parse (nothing kept, broken off)
         except (ValueError, UnicodeDecodeError):
-            return
-        if not isinstance(answer, dict):
             return
         usage = answer.get("usage")
         if isinstance(usage, dict):
