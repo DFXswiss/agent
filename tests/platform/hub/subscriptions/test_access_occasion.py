@@ -185,6 +185,28 @@ def test_a_renewal_of_the_stored_login_by_its_device_is_the_same_account(
     assert (_marks_open(desk, key), _marks_open(desk, first_program)) == (1, 1)
 
 
+def test_both_routes_that_store_the_second_login_end_the_block_of_its_own_key(desk: Desk) -> None:
+    """A stored login of the second program ends the open block of its family's key, with the decision right after the
+    answer (`agent_hub.models.pending`): the owner's write and the device's one that answers `program.login` alike.
+    The block of the first program's key holds."""
+    writer, device = desk.scene.writer, desk.scene.device
+    key, first_program = limits.own_key(writer.id, "openai"), limits.own_key(writer.id)
+    program_device(desk, device)
+    request_id = _own_request(desk, writer, device, "program.login", body=LOGIN_BODY)
+    _block(desk, first_program)
+    _block(desk, key)
+    first = desk.record(writer, "openai_subscription", body=PROGRAM_LOGIN)
+    assert desk.put(writer, first, 0).status_code == 200
+    assert (_blocks_open(desk, key), _blocks_open(desk, first_program)) == (0, 1)
+    _block(desk, key)
+    newer = desk.record(
+        writer, "openai_subscription", author=device, version=2, record_id=first["header"]["id"], body=PROGRAM_LOGIN
+    )
+    assert _own_device_put(desk.client(device), writer, newer, 1, request_id).status_code == 200
+    assert (_blocks_open(desk, key), _blocks_open(desk, first_program)) == (0, 1)
+    assert _open(desk) == 0
+
+
 def test_a_new_name_or_note_of_the_own_second_login_is_no_new_login(desk: Desk, calls: list[Call]) -> None:
     """PR-3381: the owner's client says that a write left the login alone (`same_login`), since the hub cannot open the
     record. Such a write keeps the used-up marks and is no occasion, so no block ends either; the same write without
@@ -578,6 +600,11 @@ _MARK = (
     "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id, created_at)"
     " VALUES (gen_random_uuid(), %s, 'exhausted', 'retry_after', %s, %s, gen_random_uuid(), gen_random_uuid(), %s, %s)"
 )
+_BLOCK = (
+    "INSERT INTO hub.access_limit (id, access_key, kind, at, until, ended_at, org_id, session_id, device_id,"
+    " created_at) VALUES (gen_random_uuid(), %s, 'blocked', %s, NULL, NULL, gen_random_uuid(), gen_random_uuid(),"
+    " %s, %s)"
+)
 _UNENDED = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted' AND ended_at IS NULL"
 
 
@@ -592,6 +619,23 @@ def _mark(desk: Desk, key: str) -> None:
 def _marks_open(desk: Desk, key: str) -> int:
     """The `exhausted` marks of `key` that have not ended."""
     [(count,)] = desk.world.rows(_UNENDED, key)
+    return int(count)
+
+
+def _block(desk: Desk, key: str) -> None:
+    """A provider's refusal blocks `key`; no other block of it is open."""
+    assert _blocks_open(desk, key) == 0
+    now = desk.hub.clock()
+    with storing(desk.hub.pool) as connection:
+        connection.execute(_BLOCK, (key, now, desk.scene.device.id, now))
+    assert _blocks_open(desk, key) == 1
+
+
+def _blocks_open(desk: Desk, key: str) -> int:
+    """The blocks of `key` that have not ended."""
+    [(count,)] = desk.world.rows(
+        "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL", key
+    )
     return int(count)
 
 
