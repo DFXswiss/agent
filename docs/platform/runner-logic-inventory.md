@@ -80,8 +80,8 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
 | medium | 193 | 29 | 14 | 236 |
-| low | 92 | 24 | 94 | 210 |
-| total | 424 | 69 | 112 | 605 |
+| low | 93 | 24 | 93 | 210 |
+| total | 425 | 69 | 111 | 605 |
 
 605 items in 1062 modules; 543 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
@@ -114,7 +114,7 @@ On 2026-12-27 #3351 added the module line of `src/agent_runner/runplace/shutdown
 On 2026-12-27 #3422 added the module line of `src/agent_runner/github/rights.py` (#3069), which names no item, and counted the module table again, with module lines no count above included: 603 items, 1049 module lines, of which 536 name no item.
 On 2026-12-27 #3327 counted the module table again and added no item: the device reports that a record holds no login and nothing a login left, and the hub decides when it goes (ADR-1892 section 6e): 603 items, 1056 module lines, of which 542 name no item, with the two of #3390 and `src/agent_runner/subscription_kinds.py` (#3383) included.
 On 2026-12-28 #3726 added the module line of `src/agent_runner/github/person_act.py`, which names no item, and counted the module table again, with module lines no count above included: 603 items, 1059 module lines, of which 545 name no item.
-On 2026-12-28 the item CR-60 (low, stays; the account check of an automatic login, which #3379 added and the inventory had missed) was added, and the module lines of `program_records.py` and `program_account.py` name it now.
+On 2026-12-28 the item CR-60 (the account check of an automatic login, which #3379, 32aeedb0e, added and the inventory had missed) was added with the verdict "moves" to WP-25, and the module lines of `program_records.py` and `program_account.py` name it now.
 The figures were counted again with it, MQ-56 of #3714 and the module lines no count above included: 605 items, 1062 module lines, of which 543 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
@@ -3430,6 +3430,16 @@ covers that.
   - Where: `src/agent_runner/cfpages/files.py` `plan` (252), `_functions` (218), `_assets` (175), `content_type` (119)
   - Decides: refusal of a wrangler configuration, a `_worker.js`, an incomplete pack; at most 20 000 assets of 25 MiB; which paths are skipped; each asset's content type.
   - Package: WP-31
+- ID: CR-60
+  - Risk: low
+  - Verdict: moves
+  - Kind: policy-check
+  - Where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `_store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
+  - Decides: that a login the automation finished, for which no person named the address, replaces a stored login only of the same account; any other is refused (`token_invalid`) and nothing is stored.
+  - Why: a business rule applied to content is none of the necessities of ADR-820 section 3; the central executor applies it with the login (CR-14), because the hub must not read the content.
+    Added after #3379 (32aeedb0e), which brought the name; the inventory had missed it.
+  - Allow-list: `tests/platform/runner_decisions/WP-25.json`, entry `agent_runner.login.requests:own_choice`, `ceiling` 9 (a decision the inventory had missed, so a new item may add it)
+  - Package: WP-25
 - ID: CT-20
   - Risk: low
   - Verdict: moves
@@ -4184,13 +4194,6 @@ covers that.
   - Kind: policy-check, fallback, local-state
   - Where: `src/agent_runner/enroll/org.py` `open_invitation` (260), `check_log` (207), `anchor_log` (225), `entitled_keys` (408), `store_enrollment` (426); `src/agent_runner/enroll/platform.py` `enroll_platform` (190); `src/agent_runner/enroll/cli.py` `enroll` (57)
   - Decides: whether the invitation and log verify (with the unsigned anchoring as a first step when the log names platform devices, fully verified after), which package keys the device keeps, refusal of a non-empty store, `platform_root_mismatch`; and the kind `org` or `platform`, fixed by the operator's flag.
-  - Package: -
-- ID: CR-60
-  - Risk: low
-  - Verdict: stays
-  - Kind: policy-check
-  - Where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `_store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
-  - Decides: that a login the automation finished, for which no person named the address, replaces a stored login only of the same account; any other is refused (`token_invalid`) and nothing is stored.
   - Package: -
 - ID: CT-02
   - Risk: low

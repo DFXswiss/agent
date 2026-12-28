@@ -902,16 +902,17 @@
 - risk: low
 
 ### CR-60  An automatic login replaces only a login of the same account
-- where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `_store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
-- names: `agent_runner.login.requests:own_choice`
+- where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `_store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
+- names: `agent_runner.login.requests:own_choice` (listed in `tests/platform/runner_decisions/WP-25.json`, `ceiling` 9)
 - kind: policy-check
 - decides: that a login the automation finished, for which no person named the address, replaces a stored login only of the same account; any other is refused (`token_invalid`) and nothing is stored.
 - inputs: who finished the login, the address in the sealed request, the account and address in the stored login and in the new one.
 - hub knows today: none of these inputs at the time of the write; request, record and login are sealed for it.
-- two devices differ: no - the check reads only the request, the record and the login it is about.
-- verdict: stays
-- why: a last-line interlock on sealed content that refuses loudly; the hub cannot compare what it must not read; the choice of the address is CR-14, and when that login moves to the central executor, this check goes with it unchanged.
-- adr538: none
+- two devices differ: only when their releases do - the check reads nothing but the request, the record and the login it is about.
+- verdict: moves
+- why: a business rule applied to content, none of the four necessities of ADR-820 section 3 (`REVIEW.md` "A device decides nothing (E-76)"); the hub must not read that content, so by section 1 the central executor decides it, together with the login of CR-14.
+  Added after #3379 (32aeedb0e), which brought the name; the inventory had missed it.
+- adr538: P2
 - risk: low
 
 ## Notes
