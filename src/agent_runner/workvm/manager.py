@@ -458,7 +458,7 @@ STILL_ENDING = (
 SIZE_LIMIT = "This work VM size is above the limit of the device."
 """`limit_exceeded` of a size the device does not give: a requested size, or what a resource declaration needs."""
 TEST_SIZE_LIMIT = "This test VM size is above the limit of the device."
-"""`SIZE_LIMIT` for the test VM of a `test.run`, which is no work VM (ADR-2054, corrected on 2026-12-24)."""
+"""`SIZE_LIMIT` for the VM of a `test.run` or of a CI check, which is no work VM (`NO_WORK_SCOPES`, ADR-2054)."""
 IMPLICIT_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
 VOLUME_TOOLS = frozenset({"workvm_exec", "workvm_browse", "workvm_sync"})
 """The tools that write in the VM: the task volume is opened before each of them (`open_volume`)."""
@@ -534,6 +534,9 @@ OWNED_SCOPES = frozenset({RUN_SCOPE, BROWSER_SCOPE, LOGIN_SCOPE, CI_SCOPE})
 17): no per-task limit, not torn down by the idle pass or stopped by the credit stop of this
 manager (their owner ends them). CI VMs are admitted as kind `ci` (`agent_runner.admission.CI`), the others as
 `work`."""
+NO_WORK_SCOPES = frozenset({RUN_SCOPE, CI_SCOPE})
+"""The VM of one `test.run` and of one CI check: no work VMs (ADR-2054), so the device's default limit of work VMs does
+not hold them (`Settings.largest`)."""
 PLACED_SCOPE = "placed"
 """The work VM the hub placed on this device for a session of any device (ML-18, `agent_runner.workvm.placed_target`).
 Not an owned scope: it idles, stops, keeps its disk and gives way like the device's own work VMs, by its last call. Its
@@ -598,13 +601,14 @@ class Settings:
     """`Config.vm_class`: the class of the device (`vm.device_class`); every work, test, browser, login and CI VM and
     every pool entry gets the RAM and disk of its row of that class (`sizes`)."""
     run_max_cpus: int | None = None
-    """The cores of the largest test VM of a `test.run`: what the device physically has, or fewer where a person limited
-    this one device (`service.run_max_cpus`); None: `max_cpus`."""
+    """The cores of the largest VM of a `test.run` or of a CI check (`NO_WORK_SCOPES`): what the device physically has,
+    or fewer where a person limited this one device (`service.run_max_cpus`); None: `max_cpus`."""
 
     def largest(self, scope: str) -> int:
-        """The cores of the largest VM of `scope`: the test VM of a `test.run` has a bound of its own, every other VM
-        the device's `max_cpus` (ADR-2054 as corrected on 2026-12-24)."""
-        return self.run_max_cpus if scope == RUN_SCOPE and self.run_max_cpus is not None else self.max_cpus
+        """The cores of the largest VM of `scope`: the VM of a `test.run` and of a CI check, which are no work VMs, have
+        a bound of their own, every other VM the device's `max_cpus` (ADR-2054 as corrected on 2026-12-24 and
+        2026-12-28)."""
+        return self.run_max_cpus if scope in NO_WORK_SCOPES and self.run_max_cpus is not None else self.max_cpus
 
     @property
     def sizes(self) -> Mapping[int, tuple[int, int, int]]:
@@ -2164,7 +2168,8 @@ class WorkVms:
         _cores(cpus, self.deps.settings.vm_class)
         largest = self.deps.settings.largest(scope)
         if cpus > largest:
-            text = SIZE_LIMIT if scope != RUN_SCOPE else f"{TEST_SIZE_LIMIT} It gives one at most {largest} CPU cores."
+            test_vm = scope in NO_WORK_SCOPES
+            text = f"{TEST_SIZE_LIMIT} It gives one at most {largest} CPU cores." if test_vm else SIZE_LIMIT
             raise OperationFailed("limit_exceeded", message=text)
 
     async def check_start(self, session: LocalSession, *, cpus: int, wait: bool = True, scope: str = "task") -> None:
