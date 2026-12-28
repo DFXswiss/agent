@@ -156,7 +156,8 @@ export interface SharedUse {
 export interface SubscriptionRow {
   /** The record ID. */
   readonly key: string;
-  readonly provider: string;
+  /** The provider family, null for a subscription of another owner whose provider the hub does not name (an older one). */
+  readonly provider: string | null;
   /** What the row is to the user, never its provider: `record` an own subscription, `shared` a subscription of another
    *  owner the user's sessions may use (ADR-703). */
   readonly source: 'record' | 'shared';
@@ -189,8 +190,6 @@ export interface SubscriptionRow {
   readonly byKind?: true;
   /** Why what it needs is not known (`Listed.needCode`): the row has no verdict, everything else of it stands. */
   readonly needCode?: string;
-  /** An older hub listed it (`ownList`), whose figures may come late: the row stands without them; absent otherwise. */
-  readonly late?: true;
 }
 
 const time = (value: unknown): number | null => {
@@ -245,14 +244,12 @@ export interface Listed {
   /** Why the need is not known, `NEED_LOADING` until it is read (`ownNeeds`; an older hub alone); absent otherwise. */
   readonly needCode?: string;
   readonly byKind?: true;
-  readonly late?: true;
 }
 
-type Marks = 'byKind' | 'needCode' | 'late';
+type Marks = 'byKind' | 'needCode';
 
-/** The marks of a record an older hub lists (`SubscriptionRow.late`) or serves by its kind alone (`byKind`, `needCode`). */
+/** The marks of a record an older hub serves by its kind alone (`byKind`, `needCode`). */
 const served = (item: Pick<Listed, Marks>): Pick<SubscriptionRow, Marks> => ({
-  ...(item.late === true && { late: true as const }),
   ...(item.byKind === true && { byKind: true as const }),
   ...(item.needCode !== undefined && { needCode: item.needCode }),
 });
@@ -278,7 +275,6 @@ export function listedItems(body: unknown): Listed[] {
             need: need(item.need),
             ...(typeof item.need_code === 'string' && { needCode: item.need_code }),
             ...(item.by_kind === true && { byKind: true as const }),
-            ...(body.older === true && { late: true as const }),
           },
         ]
       : [],
@@ -326,11 +322,10 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
     return [
       {
         key: item.id,
-        ...(body.older === true && { late: true as const }),
-        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25). A hub before it names none: the
-        // row then counts as the first program's, although a hub of 2026-12-23 to 25 listed records of the second one
-        // here; the pages show the provider the hub's summary names for the entry, not this one
-        provider: typeof item.provider === 'string' ? item.provider : 'claude',
+        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25). A hub before it names none, and one
+        // of 2026-12-23 to 25 listed records of both programs here: then it is not known. With the figures the pages show
+        // the provider the hub's summary names for the entry
+        provider: typeof item.provider === 'string' ? item.provider : null,
         source: 'shared',
         primary: false,
         name: null,
