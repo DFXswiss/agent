@@ -6,6 +6,14 @@
   "resource": "core",
   "held": 180,
   "scarcest": "installation:31",
+  "free": {
+    "limit": 16750,
+    "remaining": 8210,
+    "percent": 49,
+    "usable": 2,
+    "live": 3,
+    "reset_at": "2026-12-27T10:12:00.000Z"
+  },
   "times": [
     1798362000,
     1798365600

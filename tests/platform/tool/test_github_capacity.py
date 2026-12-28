@@ -71,6 +71,14 @@ def test_capacity_with_an_identity_prints_its_breakdown(tool: Tool, hub: HubFake
 
 
 QUOTA = "/v1/platform/github-quota"
+FREE = {
+    "limit": 10_000,
+    "remaining": 3810,
+    "percent": 38.1,
+    "usable": 2,
+    "live": 3,
+    "reset_at": "2026-12-27T11:00:00.000Z",
+}
 
 
 def test_quota_prints_what_is_left_over_the_period(tool: Tool, hub: HubFake, account: User) -> None:
@@ -107,7 +115,7 @@ def test_quota_puts_the_pages_of_the_hub_together(tool: Tool, hub: HubFake, acco
             "account": None,
             "values": [1, 2],
         }
-        whole = {"to": "2026-12-27T11:00:00.000Z", "times": [60, 120], "held": 7, "scarcest": "key:b"}
+        whole = {"to": "2026-12-27T11:00:00.000Z", "times": [60, 120], "held": 7, "scarcest": "key:b", "free": FREE}
         return {**whole, "lines": [line], "next_after": after, **other}
 
     pages = {None: page("account:7", "account:7"), "account:7": page("installation:31", "installation:31")}
@@ -123,6 +131,7 @@ def test_quota_puts_the_pages_of_the_hub_together(tool: Tool, hub: HubFake, acco
     assert code == 0, shown
     assert [found["identity"] for found in shown["lines"]] == ["installation:31", "account:7", "key:b"]
     assert (shown["held"], shown["scarcest"], "next_after" in shown) == (7, "key:b", False)
+    assert shown["free"] == FREE  # the headline of the page, for a local agent as well
     assert [query.get("to") for query in seen] == [None, shown["to"], shown["to"]]
     # a page of another window, and one that names itself and so never ends
     for wrong in (page("key:b", None, times=[120, 180]), page("key:b", "account:7")):

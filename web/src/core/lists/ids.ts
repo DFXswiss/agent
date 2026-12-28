@@ -24,6 +24,8 @@ export const LIST_IDS = [
   'home.situation.organizations',
   // every open deploy request that waits for the user, below Home (ADR-849 section 7)
   'home.deploys',
+  // every GitHub identity of the platform with its free share, below Home (platform admins only)
+  'home.github-quota',
   'members',
   'members.invites',
   'devices',

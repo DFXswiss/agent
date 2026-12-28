@@ -60,9 +60,10 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
   and still none after the first start; once per head and open cycle. A start dispatches every light workflow, so each
   needs a dispatched run of its own in the time of the intent, all within `LEFT_WITHIN` of the first one. A start the
   hub repeats after an answer that may pass (`refused:again`) sends only the workflows that lack one, so the runs since
-  the claim of the first of those attempts count, but for a start marked `records` (`_since`). A run whose event the
-  mirror does not keep may be such a run or not: it proves no agreement and no difference (`event_not_kept`), and only
-  a light workflow without any run says that the start did not follow whole.
+  the claim of the first of those attempts count, but for a start marked `records` (`_since`), which leaves out every
+  workflow that had a run of the head before it (`_ran`). A run whose event the mirror does not keep may be such a run
+  or not, as may one without a kept begin: it proves no agreement and no difference (`event_not_kept`), and only a
+  light workflow without any run says that the start did not follow whole.
 - `ci_rerun`: a red light check; once per head. It asks for a second attempt of every light run that was red at its
   first one, each by the ID of the run, and judges each on its own: what a late attempt of one leaves open says nothing
   of another that surely has none. Which ones it could select is decided when it was sent (`_selected`).
@@ -1658,8 +1659,8 @@ def _undated(history: History, head: str, after: datetime) -> bool:
 def _since(intents: Sequence[Intent], intent: Intent) -> datetime:
     """Since when a run of a start can belong to `intent`: since the first earlier attempt of the head and cycle GitHub
     may have carried out in part, since the hub then starts only the workflows without a run since that one
-    (`live._restarted`). A start marked `records` always sends every workflow. As the hub itself does (`runs.begun`), a
-    run from before the claim of a write belongs to somebody else's start."""
+    (`live._restarted`). A start marked `records` sends every workflow without a run of the head (`live._ran`, `_ran`).
+    As the hub itself does (`runs.begun`), a run from before the claim of a write belongs to somebody else's start."""
     parts = [i for i in intents if i.sent < intent.sent and any(o.startswith("refused:again") for o in i.outcomes)]
     tried = [intent] if intent.detail.get("records") == "true" else [*parts, intent]
     return min(i.sent - (CLOCKS if i.claimed is None else CLAIM_CLOCKS) for i in tried)
@@ -1716,11 +1717,13 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
         free, results = list(started), dict[int, tuple[str, str]]()
         marked = any(intent.detail.get("records") == "true" for intent in intents)
         for intent, since, until in _spans(history, intents):
-            own, maybe, whole = _act(history, intent, free, unsure, since=since, until=until)
+            left, perhaps = _ran(runs, intent, since)
+            own, maybe, whole = _act(history, intent, free, unsure, since=since, until=until, left=left | perhaps)
             free = [run for run in free if run not in own.values()]
             # while the review records decide, the marked intent of the same start is the one that counts
             if own or not marked or intent.detail.get("records") == "true":
-                results[id(intent)] = _start(history, intent, own.keys(), maybe=bool(maybe), whole=whole)
+                files = own.keys() | left if own else own.keys()
+                results[id(intent)] = _start(history, intent, files, maybe=bool(maybe), whole=whole)
                 placed |= {run.id for run in maybe} if results[id(intent)][0] != AGREE else set()
         for intent in intents:
             lost = _lost(intent)
@@ -1761,10 +1764,22 @@ def _undated_starts(history: History, runs: Iterable[Run]) -> list[Case]:
     return cases
 
 
+def _ran(runs: Iterable[Run], intent: Intent, since: datetime) -> tuple[set[str], set[str]]:
+    """The light workflows with a run of the head from before `since`, which a start marked `records` leaves out
+    (`live._ran`), and those with one that may be from before; none for any other start, nor for the second one after a
+    time limit, which sends every workflow."""
+    if intent.detail.get("records") != "true" or _reason(intent) is not None:
+        return set(), set()
+    known = [run for run in runs if run.head == intent.head]
+    left = {run.file for run in known if run.made.by < since}
+    return left, {run.file for run in known if run.made.known is None} - left
+
+
 def _start(history: History, intent: Intent, files: Set[str], *, maybe: bool, whole: bool) -> tuple[str, str]:
     """The result of a start whose write did not fail: `files` are the light workflows dispatched in its time
-    (`_spans`); `maybe`: so may others whose event or time the mirror does not keep, `whole`: with them it may be every
-    one (`_act`). So nothing explains a start that may have been followed, and none that was not whole is one."""
+    (`_spans`) with those it left out (`_ran`); `maybe`: so may others whose event or time the mirror does not keep,
+    `whole`: with them it may be every one (`_act`). So nothing explains a start that may have been followed, and none
+    that was not whole is one."""
     if files >= set(history.light):
         return AGREE, _own(intent)
     result = (UNEXPLAINED, PARTLY_FOLLOWED) if files else _unfollowed(history, intent)
@@ -1789,10 +1804,12 @@ def _act(
     *,
     since: datetime,
     until: datetime | None,
+    left: Set[str],
 ) -> tuple[dict[str, Run], list[Run], bool]:
     """The start `intent` as one act, whose runs all began within one hour, also where a repeated start completed an
     earlier one: the first of `runs` (in their order) of every light workflow in its stay that began from `since` to
-    `until`, those `unsure` that may be of it, and whether they complete it within the same hour. One without a kept
+    `until`, those `unsure` that may be of it, and whether they complete it within the same hour, with the workflows it
+    may have `left` out: a start of those alone is none. One without a kept
     begin may have begun at any time from `since` until its end, so it is of an hour only where that begins before its
     end: one hour has to hold the begins of them all."""
     stay = _stay_of(history, intent.head, intent.sent)
@@ -1816,7 +1833,7 @@ def _act(
     for begin in sorted({since, *begins}):
         hour = [run for run in dated if begin <= run.made.by < begin + LEFT_WITHIN]
         files = {run.file for run in (*hour, *(r for r in maybe if r.made.known is None and r.made.by >= begin))}
-        if files >= set(history.light) and all(run in hour for run in own.values()):
+        if files and files | left >= set(history.light) and all(run in hour for run in own.values()):
             return own, maybe, True
     return own, maybe, False
 
@@ -2491,10 +2508,11 @@ def _differed(history: History, seen: datetime) -> tuple[set[tuple[str, str, dat
     head say nothing of another."""
     kept = [run for run in history.runs or () if run.written <= seen]
     late: dict[str, list[list[Run]]] = {}
+    asked = {head: _asked(history, intents) for head, intents in _by_head(history, "ci_rerun").items()}
     for tries in _tries(_alike(history.runs or ())).values():
         for n, run in enumerate(tries):
             if run.written > seen and run.made.until(seen) is not False:
-                late.setdefault(run.head, []).append(_as_it_went(run, tries[:n], seen))
+                late.setdefault(run.head, []).append(_as_it_went(run, tries[:n], seen, asked.get(run.head, ())))
     before = _by(replace(history, runs=None if history.runs is None else tuple(kept)), seen)
     differed = {(c.kind, c.head, c.at) for c in _cases(before) if c.result == UNEXPLAINED and c.at <= seen}
     many: set[str] = set()
@@ -2515,15 +2533,24 @@ def _differed(history: History, seen: datetime) -> tuple[set[tuple[str, str, dat
     return differed, many
 
 
-def _as_it_went(run: Run, before: Sequence[Run], seen: datetime) -> list[Run]:
+def _asked(history: History, intents: Sequence[Intent]) -> list[datetime]:
+    """When each re-run among the `intents` of a head was sent after which something ended its time: the pull request
+    left the head, or a later one was sent. Only then an attempt that still went may have come too late for it."""
+    sent = sorted(intent.sent for intent in intents)
+    return [at for at in sent if at != sent[-1] or _left(history, intents[0].head, at) is not None]
+
+
+def _as_it_went(run: Run, before: Sequence[Run], seen: datetime, asked: Iterable[datetime]) -> list[Run]:
     """The states a `run` whose newest one is younger than `seen` can have had then beside none at all, `before` its
     earlier attempts: it still went. A first attempt did since it was made. Where no row says when, as of every further
-    one, it began right before its end or as early as it can have: right after what is kept before it."""
+    one, it began right before its end or as early as it can have: right after what is kept before it; and a further one
+    in time for each re-run of `asked` as well (`_asked`)."""
     newest, made = min(run.ended, seen), run.made.known
     since = {made or newest}
     if run.attempt > 1 or made is None:
         after = before[-1].ended if before else made or newest - timedelta(days=30)  # long before it
         since = {newest, min(after + timedelta(microseconds=1), newest)}
+        since |= {at for at in asked if run.attempt > 1 and after < at < newest}
     goes = replace(run, status="in_progress", conclusion=None, there=None)
     return [replace(goes, ended=at) for at in sorted(since)]
 

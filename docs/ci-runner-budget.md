@@ -7,6 +7,9 @@ How the checks are chosen to stay within the budget says [Default CI budget](../
 `tests/platform/test_ci_budget.py` holds the same figures and fails when a table below differs from them, lacks an automatic job or names one that does not run.
 It also fails when the workflow files start another set of jobs than the figures name, so a change of a job or a figure changes the test and this file in the same pull request.
 
+The [workflow table](ci-workflows.md) names what starts each workflow on each branch.
+Its runtimes are means that count overlapping jobs once and only successful runs, so they are no budget evidence, and a runtime `—` there leaves every figure below unchanged.
+
 ## Limits
 
 | Limit | Seconds | What it means |

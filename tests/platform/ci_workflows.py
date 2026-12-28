@@ -4,43 +4,52 @@ The file is one table and nothing else, of five columns: the workflow (a short n
 several files that share the other cells), what starts it automatically for each of the branches main, staging and
 develop, and its mean active runtime. A branch cell names only automatic starts that do work, as labels joined by
 ` + `, or is `—`:
-- `push`: a push to that branch;
-- `PR`: a pull request into that branch (the target branch); `release PR`: only the release pull request into it
-  (staging -> main), as its job conditions require;
-- `PR after Review 1`: a pull request into develop once its Review 1 comment exists (the gate ci-after-review-1.yml
-  starts on the comment and dispatches the light workflows, which declare the input `head`, by itself; the platform
-  starts the gate for a head the same way, ADR-1145);
+- `push`: a push to that branch that a job condition lets run;
+- `PR`: a pull request into that branch (the target branch) that a job condition lets run; `release PR`: only the
+  release pull request into it (develop -> staging, staging -> main), as the conditions of its jobs require; a trigger
+  of the activity type `closed` alone starts no work on a pull request;
+- `PR after Review 1`: a pull request into develop once its Review 1 exists. The reviews of this repository are records,
+  and the hub of agent.dfx.swiss dispatches the light workflows (HUB_DISPATCHES) on the record itself; the gate
+  ci-after-review-1.yml starts on a Review 1 comment and dispatches the same files. A dispatched file counts only while
+  it declares the workflow_dispatch input `head`, without which neither dispatches it. The hub also dispatches them
+  without a review for a pull request no task leads (ADR-1921, amendment of 2026-12-27) and for the pull request of a
+  measuring run (ADR-2852), both into develop, so no other cell follows from it;
 - `merge queue`: the merge queue of that branch (merge_group), only while the live setting MERGE_QUEUE says it is on;
 - `schedule`, `comment`, `CI run`: schedule, issue_comment and workflow_run, which GitHub takes from the default
-  branch's file only, so they belong to the develop cell;
+  branch's file only, so they belong to the develop cell, and only when a job condition lets the event run;
 - `CI dispatch`: a dispatch by another workflow of this repository on that branch (DISPATCHES).
-A reusable workflow (workflow_call) runs as jobs of its callers' runs, so its cells add the cells of every caller whose
-calling job's branch condition holds for the branch.
-Every cell of a workflow that starts only by hand (workflow_dispatch), of a workflow disabled on GitHub, of one whose
-every job is bound to another repository and of a canceller (every job skipped on every trigger, or only calling a
-canceller) is `—`. The platform's light dispatch of ADR-1478 is behind a feature switch and is not counted.
+A reusable workflow (workflow_call) runs as jobs of its callers' runs, so its cells add the labels its callers give the
+calling jobs.
+Every cell of a workflow that starts only by hand (workflow_dispatch) and is dispatched by nothing, of a workflow
+disabled on GitHub (STATES), of one whose every job is bound to another repository and of a canceller (every job skipped
+on every trigger, or only calling a canceller) is `—`. The platform's light dispatch of ADR-1478 is behind a feature
+switch and is not counted.
 
-WORKFLOWS holds the canonical cells of every file and the digest of its full triggers and job conditions; SAMPLES
-holds the measured runs. check_table() fails when
+WORKFLOWS holds the canonical cells of every file, as the YAML gives them, and the digest of its full triggers, job
+conditions, calls and dispatches. The table shows the canonical cells while GitHub Actions is enabled for the repository
+(REPOSITORY_ACTIONS) and `—` in every branch cell while it is disabled, since then nothing starts (shown_cells); the
+runtime cell and the rows of the platform checks do not depend on it. check_table() fails when
 - a workflow file is linked by no row or by two, a link names no workflow file, or a row without a link is no
-  GitHub-managed workflow of DYNAMIC (a one-to-one match); also a file without a WORKFLOWS entry and an entry without
-  a file;
-- a branch cell differs from the canonical cell of a file of its row (a swapped or missing branch included);
-- the digest of a file's `on` and the `if` and `uses` of each of its jobs (digest_of) differs from WORKFLOWS: any change
-  of an event, activity type, branch, path, cron, input, job condition or call fails until its cells are reviewed and
-  its digest updated;
+  GitHub-managed workflow of DYNAMIC (a one-to-one match);
+- a file has no WORKFLOWS, STATES or PRIMARY entry, a file other than a canceller without a counted PRIMARY run has no
+  FALLBACK entry, a file with a counted PRIMARY run or a canceller has a FALLBACK entry, a canceller has a recorded
+  run, or an entry names no file;
+- a state is recorded without the time it was read, or a file whose state was not read shows an automatic start;
+- a recorded run is invalid (check_sample): more than 20 per sample, a repeated or invalid run ID, no event, invalid
+  seconds, a created_at outside its window or out of order (newest first);
+- an OBSOLETE entry names no file or a run not recorded for it, or lacks runs or a reason;
+- the number of counted runs of a file differs from SAMPLE_COUNTS;
+- a branch cell differs from the shown cell of a file of its row (a swapped or missing branch included);
+- the digest of a file (digest_of) differs from WORKFLOWS: any change of an event, activity type, branch, path, cron,
+  input, job condition, call or dispatched workflow fails until its cells are reviewed and its digest updated;
 - the canonical cells contradict the YAML by the rules of the labels above (check_entry);
-- the runtime cell is not mm:ss of the mean of the file's counted samples (rounded to the nearest second, half up), or
-  not `—` for a file without a counted sample;
+- DISPATCHES or HUB_DISPATCHES differs from what the workflow files dispatch and accept (check_dispatches);
+- the runtime cell is not `—` for a canceller or a file without a counted run, or not mm:ss of the mean of its counted
+  runs (rounded to the nearest second, half up);
 - anything but the table is in the file;
-- a check of .agent/ci.json has no row `[agent/<name>](../.agent/ci.json)` or no PLATFORM_CHECKS entry, a row or entry
-  names no check, the kind of an entry differs from the file, its cells differ from the controller's start rule
-  (platform_labels), or its runtime is not the mean of its PLATFORM_SAMPLES (`—` without a sample).
-
-The live settings below are no part of the repository and were read from the GitHub REST API (GET /repos/DFXswiss/agent
-and GET /repos/DFXswiss/agent/actions/workflows). The registrations of the six former canceller workflows
-(ci-cancel-<target>.yml) belong to the files of the same names again, the links of the canceller's chain, which run
-only when called (ADR-957, addendum "One canceller row"). No GitHub-managed workflow without a file ran.
+- a check of .agent/ci.json has no row `[agent/<name>](../.agent/ci.json)`, no PLATFORM_CHECKS or no PLATFORM_SAMPLES
+  entry, a row or entry names no check, the kind of an entry differs from the file, its cells differ from the
+  controller's start rule (platform_labels), a sample is invalid, or its runtime is not the mean of its samples.
 """
 
 from __future__ import annotations
@@ -49,276 +58,229 @@ import hashlib
 import json
 import math
 import re
+from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from typing import Any
+from typing import Any, NamedTuple
+
+Cells = dict[str, str]
+Run = tuple[int, str, int, str]
+"""A recorded run: run ID, event, active seconds, created_at."""
+PlatformRun = tuple[str, str, int, int, str, int]
+"""A recorded status: created_at, context, seconds, pull request number, base branch, status ID."""
+
+
+class Window(NamedTuple):
+    """The period of the `created_at` of a sample's runs, in UTC, both ends included."""
+
+    start: str
+    end: str
+
+
+class Obsolete(NamedTuple):
+    """Recorded runs whose jobs differ from the jobs the file runs, and in what."""
+
+    runs: tuple[int, ...]
+    reason: str
+
+
+class State(NamedTuple):
+    """The state of a workflow's registration on GitHub and when it was read (None: not read)."""
+
+    state: str
+    read_at: str | None
+
+
+class Setting(NamedTuple):
+    """The repository-wide Actions switch, when it was read and by which call."""
+
+    enabled: bool
+    read_at: str
+    call: str
+
 
 REPOSITORY = "DFXswiss/agent"
 DEFAULT_BRANCH = "develop"
 BRANCHES = ("main", "staging", "develop")
-DISABLED = frozenset({"agent-core-dev.yaml", "agent-core-prd.yaml"})
-# The branches whose merge queue is on (ADR-1458, ADR-1471): none. GET /repos/DFXswiss/agent/rules/branches/develop
-# named no merge_queue rule on 2026-12-17, and no run of the event merge_group is in the measured samples.
-MERGE_QUEUE: frozenset[str] = frozenset()
+RELEASE_HEADS = {"main": "staging", "staging": "develop"}
+"""The head branch of the release pull request into each release branch (ADR-758)."""
 NONE = "—"
+MAX_SAMPLE = 20
 
-# Measurements. Method: GitHub Actions REST API, cutoff 2026-12-17T22:14:17Z. Per workflow
-# GET /repos/DFXswiss/agent/actions/workflows/<file>/runs?status=success&per_page=100&created=2026-11-18..<cutoff>; of
-# these the most recent up to 20 runs with run_attempt = 1 (re-runs excluded) whose successful jobs have a positive
-# active time. Per run GET /actions/runs/<id>/jobs?per_page=100; the active time of a run is the length of the union of
-# the start-to-end intervals of its successful jobs, so queue time and gaps between jobs are not counted and parallel
-# jobs are not counted twice. Cancelled, failed and all-skipped runs do not count.
-# SAMPLES lists every such run as (run id, event, active seconds). A run counts only when its event is a trigger of the
-# file today (counted()): runs of a trigger the file no longer has (the pull_request and push runs of
-# platform-runner.yml and platform-web.yml) measured another workflow. The mean is the arithmetic mean of the counted
-# runs; a file without a counted run shows `—`. A workflow without a sample (disabled, never run successfully in the
-# period, a canceller or a reusable workflow that ran only inside its callers) has no entry.
-# Reproduce: repeat the queries with the same filters and cutoff; later runs change the sample, so a new measurement
-# replaces a whole entry here, and the table cell follows. Limits: the sample is small for workflows that run rarely
-# (n below 20), runner speed varies between runs, a run's work depends on its change, and a reusable workflow's own
-# runs are manual starts, not the runs inside its callers, so the mean is no limit and no estimate of one run.
-# A sample shows the work and the limits of its day. The two of platform-static.yml above 120 s (127 s and 129 s) were
-# measured before ADR-1998 (2026-12-22) and before its limit was 2 minutes on every event (the amendment of 2026-12-24),
-# so they are no evidence about that limit; since the amendment on runners of their own the limit of every light job is
-# 10 minutes, a safety net against a hung job, and tests/platform/test_ci_budget.py holds the budget by measurement.
-# Those of platform-release-gate.yml (mean 00:09) are older than its checkout and its heavy results check (ADR-2559):
-# to be measured again after its first runs with them.
-CUTOFF = "2026-12-17T22:14:17Z"
-SAMPLES: dict[str, tuple[tuple[int, str, int], ...]] = {
-    "auto-release-pr.yaml": (
-        (50168041850, "push", 4),
-        (50167990704, "push", 6),
-        (50167948433, "push", 6),
-        (50167869448, "push", 10),
-        (50166673723, "push", 6),
-        (50166610287, "push", 5),
-        (50166240299, "push", 4),
-        (50166200569, "push", 8),
-        (50166156290, "push", 5),
-        (50166056949, "push", 6),
-        (50165965296, "push", 4),
-        (50164525860, "push", 5),
-        (50164483268, "push", 8),
-        (50164445949, "push", 10),
-        (50162867618, "push", 4),
-        (50162632032, "push", 7),
-        (50162525434, "push", 12),
-        (50162209331, "push", 6),
-        (50162119935, "push", 5),
-        (50162046259, "push", 6),
-    ),
-    "ci-after-review-1.yml": (
-        (50167785138, "issue_comment", 5),
-        (50167674381, "issue_comment", 5),
-        (50167539674, "issue_comment", 9),
-        (50166935694, "issue_comment", 5),
-        (50166587867, "issue_comment", 7),
-        (50165840421, "issue_comment", 6),
-        (50165518721, "issue_comment", 8),
-        (50165431974, "issue_comment", 6),
-        (50164528382, "issue_comment", 6),
-        (50164246942, "issue_comment", 6),
-        (50164124754, "issue_comment", 6),
-        (50164089668, "issue_comment", 10),
-        (50164065725, "issue_comment", 7),
-        (50163030190, "issue_comment", 3),
-        (50162656210, "issue_comment", 4),
-        (50162104792, "issue_comment", 6),
-        (50161883897, "issue_comment", 8),
-        (50160889353, "issue_comment", 9),
-        (50160356389, "issue_comment", 8),
-        (50159819488, "issue_comment", 7),
-    ),
-    "platform-guest-linux.yml": (
-        (49448085324, "workflow_dispatch", 298),
-        (49437495285, "workflow_dispatch", 279),
-        (49412675717, "workflow_dispatch", 365),
-        (49386399196, "workflow_dispatch", 383),
-        (49344553322, "workflow_dispatch", 360),
-        (49330942397, "workflow_dispatch", 323),
-        (49325736681, "workflow_dispatch", 381),
-        (49292021302, "workflow_dispatch", 360),
-        (49278763644, "workflow_dispatch", 348),
-        (49263540802, "workflow_dispatch", 281),
-        (49263515444, "workflow_dispatch", 321),
-        (49248113468, "workflow_dispatch", 302),
-    ),
-    "platform-pr-check.yml": (
-        (50164548369, "workflow_dispatch", 365),
-        (50160507231, "push", 369),
-        (50159841303, "workflow_dispatch", 259),
-        (50159478967, "workflow_dispatch", 246),
-        (50159233306, "workflow_dispatch", 215),
-        (50153225080, "workflow_dispatch", 239),
-        (50150495202, "workflow_dispatch", 315),
-        (50150269380, "workflow_dispatch", 300),
-        (50150174835, "workflow_dispatch", 208),
-        (50149841909, "workflow_dispatch", 216),
-        (50149585140, "workflow_dispatch", 240),
-        (50149189820, "push", 379),
-        (50149174127, "workflow_dispatch", 158),
-        (50146834746, "workflow_dispatch", 229),
-        (50144434695, "workflow_dispatch", 235),
-        (50144305173, "workflow_dispatch", 264),
-        (50143927615, "workflow_dispatch", 327),
-        (50143633208, "workflow_dispatch", 188),
-        (50143197485, "workflow_dispatch", 241),
-        (50142602244, "workflow_dispatch", 359),
-    ),
-    "platform-release-gate.yml": (
-        (50164277637, "pull_request", 17),
-        (50163386105, "workflow_run", 84),
-        (50163276281, "workflow_run", 29),
-        (50162992622, "workflow_run", 26),
-        (50162913295, "workflow_run", 7),
-        (50162878393, "pull_request", 4),
-        (50162875541, "workflow_run", 5),
-        (50162876605, "workflow_run", 5),
-        (50137765943, "schedule", 20),
-        (50135464563, "workflow_run", 15),
-        (50134725174, "workflow_run", 31),
-        (50134306019, "workflow_run", 9),
-        (50134306799, "workflow_run", 127),
-        (50134295664, "workflow_run", 15),
-        (50134295346, "workflow_run", 7),
-        (50105619477, "workflow_run", 15),
-        (50105039006, "workflow_run", 110),
-        (50104778039, "workflow_run", 10),
-        (50104734160, "workflow_run", 5),
-        (50104689569, "pull_request", 7),
-    ),
-    "platform-release-source.yml": (
-        (50168054779, "pull_request", 16),
-        (50167880125, "pull_request", 21),
-        (50166683706, "pull_request", 16),
-        (50166248997, "pull_request", 20),
-        (50166068514, "pull_request", 15),
-        (50165972246, "pull_request", 19),
-        (50164533566, "pull_request", 17),
-        (50164277556, "pull_request", 17),
-        (50162878311, "pull_request", 17),
-        (50162803771, "pull_request", 18),
-        (50161875279, "pull_request", 16),
-        (50160520012, "pull_request", 17),
-        (50149201550, "pull_request", 16),
-        (50148797555, "pull_request", 16),
-        (50147601389, "pull_request", 22),
-        (50134232927, "pull_request", 25),
-        (50109618749, "pull_request", 16),
-        (50104688780, "pull_request", 16),
-        (50104592553, "pull_request", 16),
-        (50103106487, "pull_request", 18),
-    ),
-    "platform-runner.yml": (
-        (48389542297, "pull_request", 15),
-        (48386485131, "pull_request", 16),
-        (48384873333, "pull_request", 24),
-        (48384618706, "pull_request", 21),
-        (48384187336, "pull_request", 16),
-        (48383776654, "pull_request", 19),
-        (48383553962, "pull_request", 22),
-        (48383403451, "pull_request", 25),
-        (48383359268, "pull_request", 22),
-        (48382787242, "pull_request", 18),
-        (48382232593, "pull_request", 20),
-        (48381526309, "pull_request", 17),
-        (48381346947, "pull_request", 11),
-        (48380976778, "pull_request", 13),
-        (48380812757, "pull_request", 78),
-        (48380622943, "pull_request", 19),
-        (48380591403, "pull_request", 10),
-        (48377637694, "pull_request", 25),
-        (48376926133, "pull_request", 21),
-        (48371783794, "pull_request", 24),
-    ),
-    "platform-static.yml": (
-        (50165864488, "workflow_dispatch", 87),
-        (50165560094, "workflow_dispatch", 84),
-        (50164525904, "push", 94),
-        (50164345088, "push", 69),
-        (50162867427, "push", 88),
-        (50162767322, "push", 111),
-        (50161914320, "workflow_dispatch", 127),
-        (50160918347, "workflow_dispatch", 93),
-        (50160506180, "push", 105),
-        (50160400758, "workflow_dispatch", 110),
-        (50159238980, "workflow_dispatch", 79),
-        (50154401755, "workflow_dispatch", 69),
-        (50150501554, "workflow_dispatch", 93),
-        (50150275645, "workflow_dispatch", 74),
-        (50150180925, "workflow_dispatch", 84),
-        (50149847175, "workflow_dispatch", 100),
-        (50149606669, "workflow_dispatch", 70),
-        (50149591469, "workflow_dispatch", 99),
-        (50149189818, "push", 129),
-        (50147591854, "push", 69),
-    ),
-    "platform-web.yml": (
-        (50103357923, "workflow_dispatch", 407),
-        (49758852202, "workflow_dispatch", 399),
-        (49655498350, "workflow_dispatch", 464),
-        (48816075489, "workflow_dispatch", 296),
-        (48798180120, "workflow_dispatch", 320),
-        (48779662508, "workflow_dispatch", 279),
-        (48750642813, "workflow_dispatch", 402),
-        (48750623082, "workflow_dispatch", 377),
-        (48750603055, "workflow_dispatch", 332),
-        (48750582803, "workflow_dispatch", 408),
-        (48750561716, "workflow_dispatch", 331),
-        (48680884023, "workflow_dispatch", 393),
-        (48672695013, "workflow_dispatch", 293),
-        (48672677111, "workflow_dispatch", 257),
-        (48550449125, "pull_request", 330),
-        (48550437291, "push", 424),
-        (48549619660, "pull_request", 274),
-        (48547872836, "pull_request", 287),
-        (48547652658, "pull_request", 285),
-        (48542964247, "pull_request", 395),
-    ),
-    "test.yml": (
-        (50163255370, "workflow_dispatch", 294),
-        (50134461865, "workflow_dispatch", 266),
-        (50105138278, "workflow_dispatch", 332),
-        (50103220785, "workflow_dispatch", 303),
-        (50096293103, "workflow_dispatch", 318),
-        (50021884220, "workflow_dispatch", 287),
-        (49953421980, "workflow_dispatch", 286),
-        (49758843879, "workflow_dispatch", 475),
-        (49448081768, "workflow_dispatch", 270),
-        (49437491310, "workflow_dispatch", 230),
-        (49425625213, "workflow_dispatch", 324),
-        (49412671086, "workflow_dispatch", 329),
-        (49386375043, "workflow_dispatch", 329),
-        (49365199907, "workflow_dispatch", 626),
-        (49330933751, "workflow_dispatch", 675),
-        (49325730081, "workflow_dispatch", 335),
-        (49292015069, "workflow_dispatch", 281),
-        (49270384650, "workflow_dispatch", 319),
-        (49263555373, "workflow_dispatch", 311),
-        (49263535441, "workflow_dispatch", 309),
-    ),
-}
-# n per file: the number of its SAMPLES runs that count (counted(): the event is a trigger of the file today), which
-# may be below the number of recorded runs (platform-runner.yml: 0 of 20, platform-web.yml: 14 of 20).
-SAMPLE_COUNTS = {
-    "auto-release-pr.yaml": 20,
-    "ci-after-review-1.yml": 20,
-    "platform-guest-linux.yml": 12,
-    "platform-pr-check.yml": 20,
-    "platform-release-gate.yml": 3,
-    "platform-release-source.yml": 20,
-    "platform-runner.yml": 0,
-    "platform-static.yml": 20,
-    "platform-web.yml": 14,
-    "test.yml": 20,
+# Live settings. They are no part of the repository. The session rules of the platform allow reads at GitHub only by the
+# operations github.*, and none of them returns the state of a workflow, the Actions permissions or a branch rule.
+# What is provable on 2026-12-28 follows from the runs of the current heads (github.get_job_logs); every other setting
+# keeps its last recorded reading with its own date and was not read again on 2026-12-28 for that reason.
+
+# GitHub starts workflows by push, pull_request and workflow_dispatch: develop cf8c728d, staging b8f7a476 and main
+# 4f7fefbd each carry successful automatic runs of 2026-12-28.
+REPOSITORY_ACTIONS = Setting(
+    enabled=True,
+    read_at="2026-12-28T16:12:28Z",
+    call="github.get_job_logs of develop, staging and main: automatic runs on their current heads",
+)
+
+ACTIVE = "active"
+UNREAD = "not read"
+# ACTIVE at a time of 2026-12-28: a run of the file stands on a current head (github.get_job_logs of develop, staging,
+# main and pull request 3758). A state of 2026-12-17: GET /repos/DFXswiss/agent/actions/workflows, the last reading of
+# that list, which named the two agent-core files alone as disabled.
+# UNREAD: the file is newer than that list and no run of it was seen on 2026-12-28; it starts only by hand or as a link
+# of the canceller's chain, so no branch cell depends on its state.
+STATES: dict[str, State] = {
+    "agent-core-dev.yaml": State("disabled", "2026-12-17"),
+    "agent-core-prd.yaml": State("disabled", "2026-12-17"),
+    "auto-release-pr.yaml": State(ACTIVE, "2026-12-28T16:12:28Z"),
+    "ci-after-review-1.yml": State(ACTIVE, "2026-12-17"),
+    "ci-cancel-nothing.yml": State(ACTIVE, "2026-12-17"),
+    "ci-cancel-platform-pr-check.yml": State(UNREAD, None),
+    "ci-cancel-platform-runner.yml": State(UNREAD, None),
+    "ci-cancel-platform-static.yml": State(UNREAD, None),
+    "ci-cancel-platform-web-e2e.yml": State(UNREAD, None),
+    "ci-cancel-platform-web.yml": State(UNREAD, None),
+    "ci-cancel-test.yml": State(UNREAD, None),
+    "ci-cancel.yml": State(ACTIVE, "2026-12-28T16:19:13Z"),
+    "due-tests.yml": State(UNREAD, None),
+    "heavy-results.yml": State(UNREAD, None),
+    "platform-guest-linux.yml": State(ACTIVE, "2026-12-17"),
+    "platform-heavy-results-check.yml": State(UNREAD, None),
+    "platform-hub-volume.yml": State(UNREAD, None),
+    "platform-pr-check.yml": State(ACTIVE, "2026-12-28T16:12:28Z"),
+    "platform-release-gate.yml": State(ACTIVE, "2026-12-28T16:12:31Z"),
+    "platform-release-source.yml": State(ACTIVE, "2026-12-28T16:12:28Z"),
+    "platform-runner.yml": State(ACTIVE, "2026-12-17"),
+    "platform-static.yml": State(ACTIVE, "2026-12-28T16:12:28Z"),
+    "platform-web-e2e.yml": State(ACTIVE, "2026-12-17"),
+    "platform-web.yml": State(ACTIVE, "2026-12-17"),
+    "test.yml": State(ACTIVE, "2026-12-17"),
 }
 
-# GitHub-managed workflows without a file that run today: the workflow cell and the branch cells of their row.
+
+def disabled_of(states: dict[str, State]) -> frozenset[str]:
+    """The files whose registration was read as anything but active."""
+    return frozenset(file for file, (state, _) in states.items() if state not in (ACTIVE, UNREAD))
+
+
+DISABLED = disabled_of(STATES)
+# The branches whose merge queue is on (ADR-1458, ADR-1471): none. GET /repos/DFXswiss/agent/rules/branches/develop
+# named no merge_queue rule on 2026-12-17, its last reading; no merge queue is applied (the correction of ADR-1921).
+MERGE_QUEUE: frozenset[str] = frozenset()
+# GitHub-managed workflows without a file that run: the workflow cell (`name`) and the branch cells of their row. None
+# ran at the last reading of the workflow list (2026-12-17).
 DYNAMIC: dict[str, dict[str, str]] = {}
 
-# Dispatches of one workflow file by another (dispatcher, target, branch): the release automation starts
-# the release source check on the head branch of each release pull request it opens, develop for the one into staging
-# and staging for the one into main (ADR-943, addendum), and for the latter the release gate (ADR-1821, amendment of
-# 2026-12-28). The release gate starts no workflow (default CI budget, ADR-1065 section 11).
+# Measurements. The table holds no measured runtime until a measurement with the method below is recorded: every
+# runtime cell is `—`. No operation github.* returns the created_at of a run or the times of its jobs, so the method
+# cannot be carried out with them, and a time is never estimated or carried over.
+#
+# Method: the GitHub Actions REST API of DFXswiss/agent, nothing else.
+# 1. GET /repos/DFXswiss/agent/actions/workflows: the state of every registration (STATES).
+# 2. Per workflow file and per event of its `on` (workflow_call aside), all pages, merged:
+#    GET .../actions/workflows/<file>/runs?status=success&event=<event>&per_page=100&created=<start>..<end>.
+# 3. Of these only first attempts (run_attempt = 1) with a positive active time, the most recent up to 20 by created_at
+#    of GET .../actions/runs/<id>, never by a time in a job log or of a commit.
+# 4. Per run GET .../actions/runs/<id>/jobs?per_page=100, all pages: the active time is the length of the union of the
+#    start-to-end intervals of its successful jobs, so queue time and gaps between jobs are not counted and parallel
+#    jobs are not counted twice. Cancelled, failed and all-skipped runs do not count.
+# 5. The runtime is the arithmetic mean of the active times of the counted runs.
+# PRIMARY holds the runs of the last 30 days before the cutoff of the measurement, FALLBACK an older window and only for
+# a file without a counted PRIMARY run. A run counts (counted_runs) only when its event is a trigger of the file and
+# OBSOLETE does not name it as a run whose jobs differ from the jobs the file runs. Record such a run in OBSOLETE, with
+# the job list that proves it, and keep it in its sample. An empty sample says that no run is recorded.
+# A new measurement replaces a whole sample, the windows, SAMPLE_COUNTS and the table cell together.
+# Limits: the sample is small for workflows that run rarely, runner speed varies, a run's work depends on its change,
+# and a reusable workflow's own runs are manual starts, not the runs inside its callers. So a mean is no limit, no
+# estimate of one run and no budget evidence: docs/ci-runner-budget.md holds the longest measured run per job.
+#
+# The runs measured on 2026-12-17 (created 2026-11-18 to 2026-12-17T22:14:17Z) do not count and are not recorded: their
+# created_at was not recorded, so no window holds them, and each of their files runs other jobs or steps since:
+# - auto-release-pr.yaml, 20 runs 50162046259 to 50168041850: it dispatches the release source check and the release
+#   gate, and a second step posts the light result of a head of develop (ADR-943, ADR-957, ADR-1821);
+# - ci-after-review-1.yml, 20 runs 50159819488 to 50167785138: it looks for earlier dispatches, posts commit statuses
+#   and dispatches platform-static for every change (ADR-1921, ADR-2111);
+# - platform-guest-linux.yml, 12 runs 49248113468 to 49448085324: the job linux-root is new;
+# - platform-pr-check.yml, 20 runs 50142602244 to 50164548369: three jobs instead of one, and the static checks run in
+#   it (ADR-1998, ADR-2775);
+# - platform-release-gate.yml, 20 runs 50104689569 to 50164277637: 17 of them started by schedule or workflow_run, which
+#   start it no more, and the 3 of pull_request without its checkout and the two lists it judges (ADR-2559);
+# - platform-release-source.yml, 20 runs 50103106487 to 50168054779: it reads the pull request from GitHub first, and a
+#   dispatched run posts a commit status (ADR-943);
+# - platform-runner.yml, 20 runs 48371783794 to 48389542297: all started by pull_request, which starts it no more
+#   (ADR-863), and the job realhub is new;
+# - platform-static.yml, 20 runs 50147591854 to 50165864488: it only checks its head and ends, without checkout or setup
+#   (ADR-2775);
+# - platform-web.yml, 20 runs 48542964247 to 50103357923: 6 of them started by push or pull_request, which start it no
+#   more (ADR-889), and the jobs vitest and e2e-static are new (ADR-1998);
+# - test.yml, 20 runs 49263535441 to 50163255370: its jobs post commit statuses, and the job cancelled is new
+#   (ADR-2111).
+#
+# The windows are those of the last measurement and the older one before it, until a measurement sets its own.
+PRIMARY_FROM = "2026-11-18T00:00:00Z"
+PRIMARY_CUTOFF = "2026-12-17T22:14:17Z"
+FALLBACK_FROM = "2026-10-01T00:00:00Z"
+FALLBACK_CUTOFF = "2026-11-17T23:59:59Z"
+WINDOWS = {
+    "PRIMARY": Window(PRIMARY_FROM, PRIMARY_CUTOFF),
+    "FALLBACK": Window(FALLBACK_FROM, FALLBACK_CUTOFF),
+}
+PRIMARY: dict[str, tuple[Run, ...]] = {
+    "agent-core-dev.yaml": (),
+    "agent-core-prd.yaml": (),
+    "auto-release-pr.yaml": (),
+    "ci-after-review-1.yml": (),
+    "ci-cancel-nothing.yml": (),
+    "ci-cancel-platform-pr-check.yml": (),
+    "ci-cancel-platform-runner.yml": (),
+    "ci-cancel-platform-static.yml": (),
+    "ci-cancel-platform-web-e2e.yml": (),
+    "ci-cancel-platform-web.yml": (),
+    "ci-cancel-test.yml": (),
+    "ci-cancel.yml": (),
+    "due-tests.yml": (),
+    "heavy-results.yml": (),
+    "platform-guest-linux.yml": (),
+    "platform-heavy-results-check.yml": (),
+    "platform-hub-volume.yml": (),
+    "platform-pr-check.yml": (),
+    "platform-release-gate.yml": (),
+    "platform-release-source.yml": (),
+    "platform-runner.yml": (),
+    "platform-static.yml": (),
+    "platform-web-e2e.yml": (),
+    "platform-web.yml": (),
+    "test.yml": (),
+}
+# every file but the cancellers, which take no runner
+FALLBACK: dict[str, tuple[Run, ...]] = {
+    "agent-core-dev.yaml": (),
+    "agent-core-prd.yaml": (),
+    "auto-release-pr.yaml": (),
+    "ci-after-review-1.yml": (),
+    "due-tests.yml": (),
+    "heavy-results.yml": (),
+    "platform-guest-linux.yml": (),
+    "platform-heavy-results-check.yml": (),
+    "platform-hub-volume.yml": (),
+    "platform-pr-check.yml": (),
+    "platform-release-gate.yml": (),
+    "platform-release-source.yml": (),
+    "platform-runner.yml": (),
+    "platform-static.yml": (),
+    "platform-web-e2e.yml": (),
+    "platform-web.yml": (),
+    "test.yml": (),
+}
+OBSOLETE: dict[str, Obsolete] = {}
+# The number of counted runs behind the runtime cell of each file that has one.
+SAMPLE_COUNTS: dict[str, int] = {}
+
+# The light workflows the hub dispatches on the head branch once the Review 1 record of the head exists (its job
+# prflow.dispatch; `LIGHT` of src/agent_hub/coordinator/light.py, which a test keeps equal).
+HUB_DISPATCHES = ("platform-pr-check.yml", "platform-static.yml")
+# Dispatches of one workflow file by another (dispatcher, target, branch), those of the input `head` aside, which are
+# `PR after Review 1`: the release automation starts the release source check on the head branch of each release pull
+# request it opens, develop for the one into staging and staging for the one into main (ADR-943, addendum), and for the
+# latter the release gate (ADR-1821, amendment of 2026-12-28). The release gate starts no workflow (default CI budget,
+# ADR-1065 section 11).
 DISPATCHES = (
     ("auto-release-pr.yaml", "platform-release-source.yml", "develop"),
     ("auto-release-pr.yaml", "platform-release-source.yml", "staging"),
@@ -326,7 +288,7 @@ DISPATCHES = (
 )
 
 
-def _cells(main: str, staging: str, develop: str) -> dict[str, str]:
+def _cells(main: str, staging: str, develop: str) -> Cells:
     return {"main": main, "staging": staging, "develop": develop}
 
 
@@ -338,8 +300,8 @@ SUITE = OFF
 WORKFLOWS: dict[str, dict[str, str]] = {
     "agent-core-dev.yaml": {**OFF, "digest": "7224d6ff2d9e6ffb"},
     "agent-core-prd.yaml": {**OFF, "digest": "8f195b3f01cc9445"},
-    "auto-release-pr.yaml": {**_cells(NONE, "push", "push"), "digest": "e906e27bf403b756"},
-    "ci-after-review-1.yml": {**_cells(NONE, NONE, "PR after Review 1"), "digest": "97a687de895b088c"},
+    "auto-release-pr.yaml": {**_cells(NONE, "push", "push"), "digest": "216c84cc35bc6c93"},
+    "ci-after-review-1.yml": {**_cells(NONE, NONE, "PR after Review 1"), "digest": "73e046d6a4976351"},
     "ci-cancel-nothing.yml": {**OFF, "digest": "a26ebfd9dddd333e"},
     # the links of the canceller's chain (ADR-957, addendum "One canceller row"): called only, no runner
     "ci-cancel-platform-pr-check.yml": {**OFF, "digest": "f9ac74bbd42cdc6c"},
@@ -372,25 +334,33 @@ WORKFLOWS: dict[str, dict[str, str]] = {
 }
 
 # The checks of the platform CI (.agent/ci.json, run by the CI controller of agent.dfx.swiss) are no GitHub Actions
-# workflows: each has a row of its own, named by its commit status `agent/<name>` and linked to .agent/ci.json. While
-# the controller serves this repository, its start rule (docs/platform/runbooks/ci-controller.md sections 10 and 11)
-# starts a light check on a pull request into develop once its Review 1 comment exists and at once on the release pull
-# requests of the release rules develop>staging and staging>main; a heavy check starts only by hand, except on the
-# head of a release rule staging>main, where the controller starts it by itself (ADR-1929) and which this repository
-# never gets (ADR-2559). PLATFORM_CI says
-# whether the controller serves the repository: no. Its switch is an entry in the controller's configuration, no part
-# of the repository; on 2026-12-17 no commit status agent/* stood on the current head of any of the 100 most recently
-# updated pull requests (state all), nor on f1987cbe (a head with Review 1 whose light workflows ran), develop
-# eb86f415 or staging 5fe29e31.
+# workflows: each has a row of its own, named by its commit status `agent/<name>` and linked to .agent/ci.json, and
+# REPOSITORY_ACTIONS says nothing about it. While the controller serves this repository, its start rule
+# (docs/platform/runbooks/ci-controller.md sections 10 and 11) starts a light check on a pull request once its Review 1
+# exists, whatever its base, since the controller filters no base, and at once on the pull request of the one release
+# rule the repository would get, develop>staging. A heavy check starts only by hand: the rule staging>main, which starts
+# them by itself (ADR-1929), is one this repository never gets (ADR-2559).
+# PLATFORM_CI says whether the controller serves the repository: no. Its switch is an entry in the controller's
+# configuration, no part of the repository. Read with github.get_checks on 2026-12-28 from 16:12Z to 16:13Z: no commit
+# status agent/<check> of .agent/ci.json and no aggregate agent/ci stands on develop cf8c728d, staging b8f7a476, main
+# 4f7fefbd or the heads of the pull requests 3605, 3707, 3726, 3758, 3778, 3780, 3789, 3801, 3802, 3803 and 3810; the
+# light checks of 3726, 3780 and 3802 had ended. The status agent/light-checks on some is the hub's display (ADR-2915)
+# and no check of the file.
 PLATFORM_CI = False
-CI_JSON_LINK = "../.agent/ci.json"
-# Measurements of the platform checks. Method: GitHub REST API, cutoff 2026-12-17T23:39:47Z: the 100 most recently
-# updated pull requests (state all), the commit statuses of each one's current head, per pull request and check the
-# latest successful status agent/<check> with a positive "passed in" duration, of these the most recent up to 20 per
-# check. A sample is (created_at, context, seconds, pull request number, base branch, status id). There was none, so
-# every platform runtime is `—`.
+CI_JSON = ".agent/ci.json"
+CI_JSON_LINK = f"../{CI_JSON}"
+# Measurements of the platform checks. Method: the GitHub REST API, the 100 most recently updated pull requests (state
+# all), the commit statuses of each one's current head, per pull request and check the latest successful status
+# agent/<check> with a positive "passed in" duration, of these the most recent up to 20 per check. A status two pull
+# requests share is one run and counts once. The last measurement, with this cutoff, found none, and none is recorded
+# since, so every platform runtime is `—`.
 PLATFORM_CUTOFF = "2026-12-17T23:39:47Z"
-PLATFORM_SAMPLES: dict[str, tuple[tuple[str, str, int, int, str, int], ...]] = {}
+PLATFORM_SAMPLES: dict[str, tuple[PlatformRun, ...]] = {
+    "agent/legacy": (),
+    "agent/platform": (),
+    "agent/static": (),
+    "agent/web": (),
+}
 
 # The canonical branch cells and the kind of every check of .agent/ci.json.
 PLATFORM_CHECKS: dict[str, dict[str, str]] = {
@@ -413,12 +383,104 @@ LABELS = (
     "CI dispatch",
 )
 LINK_PREFIX = "../.github/workflows/"
+PULLS = ("pull_request", "pull_request_target")
+
+
+@dataclass(frozen=True)
+class Records:
+    """What check_table() compares the table and the files with: by default the records of this module."""
+
+    workflows: dict[str, dict[str, str]] = field(default_factory=lambda: WORKFLOWS)
+    states: dict[str, State] = field(default_factory=lambda: STATES)
+    primary: dict[str, tuple[Run, ...]] = field(default_factory=lambda: PRIMARY)
+    fallback: dict[str, tuple[Run, ...]] = field(default_factory=lambda: FALLBACK)
+    obsolete: dict[str, Obsolete] = field(default_factory=lambda: OBSOLETE)
+    windows: dict[str, Window] = field(default_factory=lambda: WINDOWS)
+    counts: dict[str, int] = field(default_factory=lambda: SAMPLE_COUNTS)
+    dynamic: dict[str, dict[str, str]] = field(default_factory=lambda: DYNAMIC)
+    actions_enabled: bool = REPOSITORY_ACTIONS.enabled
+    merge_queue: frozenset[str] = MERGE_QUEUE
+    dispatches: tuple[tuple[str, str, str], ...] = DISPATCHES
+    hub: tuple[str, ...] = HUB_DISPATCHES
+    ci: dict[str, Any] | None = None
+    platform: dict[str, dict[str, str]] = field(default_factory=lambda: PLATFORM_CHECKS)
+    platform_samples: dict[str, tuple[PlatformRun, ...]] = field(default_factory=lambda: PLATFORM_SAMPLES)
+    platform_ci: bool = PLATFORM_CI
+
+
+# --- runtimes and samples
 
 
 def format_mean(seconds: float) -> str:
     """mm:ss of `seconds`, rounded to the nearest second, half up."""
     whole = math.floor(seconds + 0.5)
     return f"{whole // 60:02d}:{whole % 60:02d}"
+
+
+def mean_cell(seconds: list[int]) -> str:
+    """The runtime cell of these active times: `—` without one, else their mean."""
+    return format_mean(sum(seconds) / len(seconds)) if seconds else NONE
+
+
+def _positive(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _is_time(value: object) -> bool:
+    """A time as GitHub writes `created_at`; times of this form compare as text."""
+    return isinstance(value, str) and bool(
+        re.fullmatch(
+            r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z", value
+        )
+    )
+
+
+def check_sample(file: str, sample: tuple[Run, ...], window: Window) -> list[str]:
+    """The errors of a sample: at most 20 runs, unique positive run IDs, an event, positive whole seconds, and a
+    created_at inside the window, newest first."""
+    at = f"sample of {file}:"
+    errors = [f"{at} {len(sample)} runs, at most {MAX_SAMPLE}"] if len(sample) > MAX_SAMPLE else []
+    ids: set[int] = set()
+    previous = None
+    for run_id, event, seconds, created in sample:
+        if not _positive(run_id) or run_id in ids:
+            errors.append(f"{at} invalid or repeated run {run_id}")
+        ids.add(run_id)
+        if not (isinstance(event, str) and event):
+            errors.append(f"{at} run {run_id} has no event")
+        if not _positive(seconds):
+            errors.append(f"{at} run {run_id} has invalid seconds")
+        if not _is_time(created) or not window.start <= created <= window.end:
+            errors.append(f"{at} run {run_id} created {created} is outside {window.start}..{window.end}")
+            continue
+        if previous is not None and created > previous:
+            errors.append(f"{at} run {run_id} is not newest first")
+        previous = created
+    return errors
+
+
+def counted_runs(
+    file: str, sample: tuple[Run, ...], doc: dict[Any, Any] | None, obsolete: dict[str, Obsolete]
+) -> tuple[Run, ...]:
+    """The recorded runs that match the file's current configuration: their event is a trigger of the file (not
+    workflow_call) and OBSOLETE does not name them. A GitHub-managed workflow without a file keeps every run."""
+    if doc is None:
+        return sample
+    events = set(events_of(doc)) - {"workflow_call"}
+    dropped = obsolete[file].runs if file in obsolete else ()
+    return tuple(run for run in sample if run[1] in events and run[0] not in dropped)
+
+
+def sample_of(file: str, doc: dict[Any, Any] | None, records: Records) -> tuple[Run, ...] | None:
+    """The runs a runtime cell shows: the counted PRIMARY runs, or the counted FALLBACK runs when no PRIMARY run counts;
+    None without a PRIMARY entry."""
+    if file not in records.primary:
+        return None
+    recent = counted_runs(file, records.primary[file], doc, records.obsolete)
+    return recent or counted_runs(file, records.fallback.get(file, ()), doc, records.obsolete)
+
+
+# --- the workflow files
 
 
 def triggers(doc: dict[Any, Any]) -> Any:
@@ -435,20 +497,57 @@ def events_of(doc: dict[Any, Any]) -> dict[str, Any]:
     return dict(on or {})
 
 
-def counted(file: str, doc: dict[Any, Any], samples: dict[str, tuple[tuple[int, str, int], ...]]) -> list[int]:
-    """The active seconds of the runs of `file` whose event is a trigger of the file today (not workflow_call)."""
-    events = set(events_of(doc)) - {"workflow_call"}
-    return [seconds for _, event, seconds in samples.get(file, ()) if event in events]
-
-
 def jobs_of(doc: dict[Any, Any]) -> dict[str, dict[str, Any]]:
     return {name: job or {} for name, job in (doc.get("jobs") or {}).items()}
 
 
+def _targets(script: str) -> list[str]:
+    """The workflow files a step script dispatches: by the CLI or the REST call naming the file, or by a list, which is
+    `LIGHT = {"<file>": ...}` of a script that runs the CLI and `const WORKFLOWS = [...]` of one that calls
+    createWorkflowDispatch. A comment line dispatches nothing."""
+    text = "\n".join(line for line in script.split("\n") if not line.lstrip().startswith(("#", "//")))
+    file = r"([\w.-]+\.ya?ml)"
+    targets = re.findall(rf"\bgh workflow run {file}", text)
+    targets += re.findall(rf"/actions/workflows/{file}/dispatches", text)
+    if re.search(r"""["']workflow["'], ["']run["']""", text):
+        for block in re.findall(r"\bLIGHT = \{(.*?)\n\s*\}", text, re.DOTALL):
+            targets += re.findall(rf"""^\s*["']{file}["']:""", block, re.MULTILINE)
+    if "createWorkflowDispatch" in text:
+        for block in re.findall(r"\bconst WORKFLOWS = \[([^\]]*)\]", text):
+            targets += re.findall(rf"""["']{file}["']""", block)
+    return targets
+
+
+def dispatches_of(doc: dict[Any, Any]) -> list[str]:
+    """The workflow files the steps of a workflow dispatch, each once."""
+    found: set[str] = set()
+    for job in jobs_of(doc).values():
+        for step in job.get("steps") or []:
+            for script in (step.get("run"), (step.get("with") or {}).get("script")):
+                found.update(_targets(script) if isinstance(script, str) else [])
+    return sorted(found)
+
+
+def takes_head(doc: dict[Any, Any]) -> bool:
+    """The file declares the workflow_dispatch input `head`: a light workflow that checks one head."""
+    dispatch = events_of(doc).get("workflow_dispatch") or {}
+    return "head" in (dispatch.get("inputs") or {})
+
+
+def dispatched_files(files: dict[str, Any], hub: tuple[str, ...] = HUB_DISPATCHES) -> set[str]:
+    """The files the hub or a workflow of the repository dispatches for a reviewed head."""
+    targets = {*hub, *(target for doc in files.values() for target in dispatches_of(doc))}
+    return {target for target in targets if target in files and takes_head(files[target])}
+
+
 def digest_of(doc: dict[Any, Any]) -> str:
-    """SHA-256 (first 16 hex digits) of the canonical JSON of `on` and the `if` and `uses` of every job."""
+    """SHA-256 (first 16 hex digits) of the canonical JSON of `on`, the `if` and `uses` of every job and, where the
+    workflow dispatches others, their files."""
     jobs = {name: {"if": job.get("if"), "uses": job.get("uses")} for name, job in jobs_of(doc).items()}
-    text = json.dumps({"on": triggers(doc), "jobs": jobs}, sort_keys=True, ensure_ascii=False, default=str)
+    content: dict[str, Any] = {"on": triggers(doc), "jobs": jobs}
+    if dispatches := dispatches_of(doc):
+        content["dispatches"] = dispatches
+    text = json.dumps(content, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -500,31 +599,193 @@ def matches(cfg: Any, branch: str) -> bool:
     return branch not in cfg.get("branches-ignore", [])
 
 
-def _branch_holds(condition: Any, branch: str) -> bool:
-    """A job condition that names refs/heads/<x> holds for `branch` only when it names that branch."""
-    named = re.findall(r"github\.ref == 'refs/heads/([^']+)'", str(condition or ""))
-    return not named or branch in named
+# --- job conditions
+
+Value = str | bool | list[Any] | None
+"""A value of a condition; None: not known from the event and the branch alone."""
+_TOKEN = re.compile(r"'(?:[^']|'')*'|&&|\|\||[=!<>]=|[!<>(),]|[\w.*-]+")
 
 
-def _branch_labels(on: dict[str, Any], conditions: str, branch: str, merge_queue: frozenset[str]) -> set[str]:
-    """The labels of the triggers that name a branch: push, pull_request and merge_group."""
-    labels: set[str] = set()
-    if "push" in on and matches(on["push"], branch):
-        labels.add("push")
-    if "pull_request" in on and matches(on["pull_request"], branch):
-        release = re.search(rf"github\.head_ref == '[^']+' && github\.base_ref == '{re.escape(branch)}'", conditions)
-        labels.add("release PR" if release else "PR")
-    if "merge_group" in on and branch in merge_queue and matches(on["merge_group"], branch):
+def _truth(value: Value) -> bool | None:
+    return None if value is None else bool(value)
+
+
+def _join(left: Value, right: Value, wins: bool) -> bool | None:
+    """`||` (True wins) or `&&` (False wins) of two values, one of which may be unknown."""
+    sides = (_truth(left), _truth(right))
+    if wins in sides:
+        return wins
+    return None if None in sides else not wins
+
+
+class _Condition:
+    """Reads a condition of GitHub Actions with the `known` contexts (lower case); what is not known stays None."""
+
+    def __init__(self, text: str, known: dict[str, str]) -> None:
+        if _TOKEN.sub("", text).strip():
+            raise ValueError(f"unreadable condition: {text}")
+        self.tokens: list[str] = _TOKEN.findall(text)
+        self.known = known
+
+    def read(self) -> bool | None:
+        value = _truth(self._any())
+        if self.tokens:
+            raise ValueError(f"unread rest of a condition: {self.tokens}")
+        return value
+
+    def _take(self) -> str:
+        if not self.tokens:
+            raise ValueError("a condition ends early")
+        return self.tokens.pop(0)
+
+    def _next(self, token: str) -> bool:
+        if self.tokens and self.tokens[0] == token:
+            self.tokens.pop(0)
+            return True
+        return False
+
+    def _any(self) -> Value:
+        value = self._all()
+        while self._next("||"):
+            value = _join(value, self._all(), True)
+        return value
+
+    def _all(self) -> Value:
+        value = self._compared()
+        while self._next("&&"):
+            value = _join(value, self._compared(), False)
+        return value
+
+    def _compared(self) -> Value:
+        left = self._one()
+        if not self.tokens or self.tokens[0] not in ("==", "!=", "<", ">", "<=", ">="):
+            return left
+        operator = self._take()
+        right = self._one()
+        if operator not in ("==", "!=") or not (isinstance(left, str) and isinstance(right, str)):
+            return None
+        return (left.casefold() == right.casefold()) is (operator == "==")
+
+    def _one(self) -> Value:
+        token = self._take()
+        if token == "!":
+            value = _truth(self._one())
+            return None if value is None else not value
+        if token == "(":
+            inner = self._any()
+            if not self._next(")"):
+                raise ValueError("a bracket of a condition is not closed")
+            return inner
+        if token.startswith("'"):
+            return token[1:-1].replace("''", "'")
+        name = token.casefold()
+        if not re.fullmatch(r"[\w.*-]+", name):
+            raise ValueError(f"unexpected {token} in a condition")
+        if self._next("("):
+            return self._call(name)
+        return name == "true" if name in ("true", "false") else self.known.get(name)
+
+    def _call(self, name: str) -> Value:
+        values: list[Value] = []
+        while not self._next(")"):
+            values.append(self._any())
+            self._next(",")
+        match name, values:
+            case "always", []:
+                return True
+            case "fromjson", [str(text)]:
+                loaded = json.loads(text)
+                return loaded if isinstance(loaded, list) else None
+            case "contains", [list(items), str(item)]:
+                return item.casefold() in [str(one).casefold() for one in items]
+            case "contains", [str(text), str(item)]:
+                return item.casefold() in text.casefold()
+            case "startswith", [str(text), str(start)]:
+                return text.casefold().startswith(start.casefold())
+        return None
+
+
+def _known(event: str, branch: str, head: str | None) -> dict[str, str]:
+    """The contexts an event gives for a branch: the pushed or dispatched branch, or the base of a pull request, whose
+    head is `head` (None: any)."""
+    ref = f"refs/heads/{branch}"
+    if event == "pull_request":
+        ref = "refs/pull/1/merge"
+    elif event == "merge_group":
+        ref = f"refs/heads/gh-readonly-queue/{branch}/pr-1"
+    known = {"github.repository": REPOSITORY, "github.event_name": event, "github.ref": ref}
+    base, source = (branch, head) if event in PULLS else ("", "")
+    known |= {"github.base_ref": base, "github.event.pull_request.base.ref": base}
+    if source is not None:
+        known |= {"github.head_ref": source, "github.event.pull_request.head.ref": source}
+    return known
+
+
+def condition_allows(condition: Any, event: str, branch: str, head: str | None = None) -> bool:
+    """Whether a job condition lets the job run on an event for a branch. What the event and the branch do not decide
+    counts as allowed, and so does a condition this reader cannot read: a start is shown rather than hidden."""
+    if condition is None or isinstance(condition, bool):
+        return condition is not False
+    text = re.sub(r"^\s*\$\{\{(.*)\}\}\s*$", r"\1", str(condition), flags=re.DOTALL)
+    try:
+        return _Condition(text, _known(event, branch, head)).read() is not False
+    except ValueError:
+        return True
+
+
+def release_only(condition: Any, event: str, branch: str) -> bool:
+    """Whether a job condition lets the release pull request into `branch` run and no other."""
+    head = RELEASE_HEADS.get(branch)
+    return (
+        head is not None
+        and condition_allows(condition, event, branch, head)
+        and not condition_allows(condition, event, branch, "another-branch")
+    )
+
+
+# --- the labels of a branch cell
+
+
+def _pull_label(cfg: Any, conditions: list[Any], event: str, branch: str) -> set[str]:
+    """`PR` or `release PR` of a pull request trigger, or nothing."""
+    types = (cfg if isinstance(cfg, dict) else {}).get("types")
+    if not matches(cfg, branch) or types in ("closed", ["closed"]):
+        return set()
+    allowed = [condition for condition in conditions if condition_allows(condition, event, branch)]
+    if not allowed:
+        return set()
+    return {"release PR" if all(release_only(condition, event, branch) for condition in allowed) else "PR"}
+
+
+def _branch_labels(on: dict[str, Any], conditions: list[Any], branch: str, merge_queue: frozenset[str]) -> set[str]:
+    """The labels of the triggers that name a branch: push, the pull request events and merge_group."""
+
+    def runs(event: str) -> bool:
+        return (
+            event in on
+            and matches(on[event], branch)
+            and any(condition_allows(condition, event, branch) for condition in conditions)
+        )
+
+    labels = {"push"} if runs("push") else set()
+    for event in PULLS:
+        if event in on:
+            labels |= _pull_label(on[event], conditions, event, branch)
+    if branch in merge_queue and runs("merge_group"):
         labels.add("merge queue")
     return labels
 
 
-def _default_branch_labels(on: dict[str, Any], conditions: str) -> set[str]:
+def _default_branch_labels(on: dict[str, Any], conditions: list[Any], dispatched: bool) -> set[str]:
     """The labels of the develop cell from the events GitHub takes from the default branch's file, and of the gate."""
-    inputs = (on.get("workflow_dispatch") or {}).get("inputs") or {}
-    gate = "First review with " in conditions or "head" in inputs
+    gate = any("First review with " in str(condition) for condition in conditions)
     events = {"schedule": "schedule", "workflow_run": "CI run"} | ({} if gate else {"issue_comment": "comment"})
-    return {label for event, label in events.items() if event in on} | ({"PR after Review 1"} if gate else set())
+    labels = {
+        label
+        for event, label in events.items()
+        if event in on and any(condition_allows(condition, event, DEFAULT_BRANCH) for condition in conditions)
+    }
+    return labels | ({"PR after Review 1"} if gate or dispatched else set())
 
 
 def expected_labels(
@@ -535,27 +796,44 @@ def expected_labels(
     disabled: frozenset[str] = DISABLED,
     merge_queue: frozenset[str] = MERGE_QUEUE,
     dispatches: tuple[tuple[str, str, str], ...] = DISPATCHES,
+    hub: tuple[str, ...] = HUB_DISPATCHES,
     seen: frozenset[str] = frozenset(),
+    calling: str | None = None,
 ) -> set[str]:
-    """The labels the YAML gives a branch cell, by the rules of the module docstring."""
+    """The labels the YAML gives a branch cell, by the rules of the module docstring; with `calling` only those of the
+    jobs that call that file."""
     doc = files[file]
-    if file in disabled or is_manual_only(doc) or is_canceller(doc, files) or other_repository(doc):
+    if file in disabled or is_canceller(doc, files) or other_repository(doc):
         return set()
     on = events_of(doc)
-    conditions = "\n".join(str(job.get("if")) for job in jobs_of(doc).values())
+    conditions = [job.get("if") for job in jobs_of(doc).values() if calling is None or called_file(job) == calling]
     labels = _branch_labels(on, conditions, branch, merge_queue)
-    if "workflow_dispatch" in on and (file, branch) in {(target, on_branch) for _, target, on_branch in dispatches}:
+    if (
+        "workflow_dispatch" in on
+        and (file, branch) in {(target, on_branch) for _, target, on_branch in dispatches}
+        and any(condition_allows(condition, "workflow_dispatch", branch) for condition in conditions)
+    ):
         labels.add("CI dispatch")
     if branch == DEFAULT_BRANCH:
-        labels |= _default_branch_labels(on, conditions)
+        labels |= _default_branch_labels(on, conditions, takes_head(doc) and file in dispatched_files(files, hub))
     if "workflow_call" not in on:
         return labels
-    settings: dict[str, Any] = {"disabled": disabled, "merge_queue": merge_queue, "dispatches": dispatches}
+    settings: dict[str, Any] = {
+        "disabled": disabled,
+        "merge_queue": merge_queue,
+        "dispatches": dispatches,
+        "hub": hub,
+        "seen": seen | {file},
+    }
     for caller, caller_doc in sorted(files.items()):
-        calls = [job for job in jobs_of(caller_doc).values() if called_file(job) == file]
-        if caller not in seen | {file} and any(_branch_holds(job.get("if"), branch) for job in calls):
-            labels |= expected_labels(caller, files, branch, **settings, seen=seen | {file, caller})
+        if caller not in seen | {file} and any(called_file(job) == file for job in jobs_of(caller_doc).values()):
+            labels |= expected_labels(caller, files, branch, **settings, calling=file)
     return labels
+
+
+def shown_cells(entry: dict[str, str], actions_enabled: bool) -> Cells:
+    """The branch cells the table shows: the canonical ones while Actions is enabled for the repository, else `—`."""
+    return {branch: entry[branch] if actions_enabled else NONE for branch in BRANCHES}
 
 
 def parse_cell(cell: str) -> tuple[set[str], str | None]:
@@ -576,7 +854,8 @@ def check_entry(file: str, files: dict[str, Any], entry: dict[str, str], **setti
     actual = digest_of(files[file])
     if entry.get("digest") != actual:
         errors.append(
-            f"{file}: triggers, job conditions or calls changed (digest {actual}); review its cells and digest"
+            f"{file}: triggers, job conditions, calls or dispatches changed (digest {actual}); "
+            "review its cells and digest"
         )
     for branch in BRANCHES:
         got, error = parse_cell(entry[branch])
@@ -588,6 +867,38 @@ def check_entry(file: str, files: dict[str, Any], entry: dict[str, str], **setti
         if want != have:
             errors.append(f'{file} {branch}: the YAML gives "{want or NONE}", the cell "{entry[branch]}"')
     return errors
+
+
+def check_dispatches(
+    files: dict[str, Any], dispatches: tuple[tuple[str, str, str], ...], hub: tuple[str, ...]
+) -> list[str]:
+    """The errors of DISPATCHES and HUB_DISPATCHES against what the workflow files dispatch and accept."""
+    errors = [
+        f"HUB_DISPATCHES names {file}, which declares no workflow_dispatch input head"
+        for file in hub
+        if file not in files or not takes_head(files[file])
+    ]
+    found = {
+        (file, target)
+        for file, doc in files.items()
+        for target in dispatches_of(doc)
+        if target not in files or not takes_head(files[target])
+    }
+    recorded = {(file, target) for file, target, _ in dispatches}
+    errors += [f"DISPATCHES lacks {file} -> {target}" for file, target in sorted(found - recorded)]
+    errors += [
+        f"DISPATCHES names {file} -> {target}, which {file} does not dispatch"
+        for file, target in sorted(recorded - found)
+    ]
+    for file, target, branch in dispatches:
+        if branch not in BRANCHES:
+            errors.append(f"DISPATCHES names the branch {branch} for {file} -> {target}")
+        if "workflow_dispatch" not in events_of(files.get(target, {})):
+            errors.append(f"DISPATCHES names {target}, which has no workflow_dispatch trigger")
+    return errors
+
+
+# --- the table
 
 
 def parse_table(md: str) -> tuple[list[tuple[int, list[str]]], list[str]]:
@@ -634,173 +945,240 @@ def files_of(cell: str, dynamic: dict[str, dict[str, str]]) -> tuple[list[str], 
     return keys, None
 
 
+# --- the checks of the platform CI
+
+
 def platform_labels(kind: str, branch: str, *, on: bool = PLATFORM_CI) -> set[str]:
     """The labels of a check of .agent/ci.json for a branch cell, by the controller's start rule (PLATFORM_CHECKS)."""
     if not on or kind != "light":
         return set()
-    return {"PR after Review 1"} if branch == DEFAULT_BRANCH else {"release PR"}
+    return {"PR after Review 1", "release PR"} if branch == "staging" else {"PR after Review 1"}
 
 
-def check_platform(ci: dict[str, Any], platform: dict[str, dict[str, str]], *, on: bool = PLATFORM_CI) -> list[str]:
+def platform_mean(sample: tuple[PlatformRun, ...]) -> str:
+    """The runtime cell of a platform check: each status counts once, also when two pull requests share its head."""
+    return mean_cell(list({run[5]: run[2] for run in sample}.values()))
+
+
+def check_platform(
+    ci: dict[str, Any] | None, platform: dict[str, dict[str, str]], *, on: bool = PLATFORM_CI
+) -> list[str]:
     """The errors of PLATFORM_CHECKS against .agent/ci.json: a missing or extra check, a changed kind, a wrong cell."""
+    if ci is None:
+        return [f"{CI_JSON} is needed to check PLATFORM_CHECKS"] if platform else []
     kinds = {f"agent/{check['name']}": check.get("kind", "heavy") for check in ci.get("checks", [])}
-    errors = [f"PLATFORM_CHECKS entry {key} has no check in .agent/ci.json" for key in platform if key not in kinds]
+    errors = [f"PLATFORM_CHECKS entry {key} has no check in {CI_JSON}" for key in platform if key not in kinds]
     for key, kind in kinds.items():
         entry = platform.get(key)
         if entry is None:
-            errors.append(f"PLATFORM_CHECKS has no entry for {key} of .agent/ci.json")
+            errors.append(f"PLATFORM_CHECKS has no entry for {key} of {CI_JSON}")
             continue
         if entry["kind"] != kind:
-            errors.append(f"{key}: kind {kind} in .agent/ci.json, {entry['kind']} in PLATFORM_CHECKS; review its cells")
+            errors.append(f"{key}: kind {kind} in {CI_JSON}, {entry['kind']} in PLATFORM_CHECKS; review its cells")
         for branch in BRANCHES:
-            want = " + ".join(sorted(platform_labels(kind, branch, on=on))) or NONE
-            if entry[branch] != want:
-                errors.append(f'{key} {branch}: the controller gives "{want}", the cell "{entry[branch]}"')
+            got, error = parse_cell(entry[branch])
+            want = platform_labels(kind, branch, on=on)
+            if error or got != want:
+                shown = " + ".join(sorted(want)) or NONE
+                errors.append(f'{key} {branch}: the controller gives "{shown}", the cell "{entry[branch]}"')
     return errors
 
 
 def check_platform_samples(
-    samples: dict[str, tuple[tuple[str, str, int, int, str, int], ...]], platform: dict[str, dict[str, str]]
+    samples: dict[str, tuple[PlatformRun, ...]], platform: dict[str, dict[str, str]], cutoff: str = PLATFORM_CUTOFF
 ) -> list[str]:
-    """The errors of PLATFORM_SAMPLES: an unknown check, more than 20 samples, an invalid or repeated sample."""
-    errors = []
-    for key, runs in samples.items():
-        if key not in platform:
-            errors.append(f"platform samples for {key}, which is no check of PLATFORM_CHECKS")
-        if not 0 < len(runs) <= 20 or any(
-            not (
-                isinstance(created, str)
-                and context == key
-                and isinstance(seconds, int)
-                and seconds > 0
-                and number > 0
-                and base in BRANCHES
-                and status > 0
-            )
-            for created, context, seconds, number, base, status in runs
-        ):
-            errors.append(f"invalid platform samples for {key}")
-        elif len({run[5] for run in runs}) != len(runs):
-            errors.append(f"a status repeats in the platform samples for {key}")
+    """The errors of PLATFORM_SAMPLES: a check without an entry, an entry without a check, an invalid sample."""
+    errors = [f"PLATFORM_SAMPLES has no entry for {key}" for key in platform if key not in samples]
+    errors += [f"PLATFORM_SAMPLES entry {key} is no check of PLATFORM_CHECKS" for key in samples if key not in platform]
+    for key, sample in samples.items():
+        if len(sample) > MAX_SAMPLE:
+            errors.append(f"sample of {key}: {len(sample)} statuses, at most {MAX_SAMPLE}")
+        seen: dict[int, PlatformRun] = {}
+        previous = None
+        for run in sample:
+            errors += [f"sample of {key}: status {run[5]} {error}" for error in _status_errors(key, run, seen, cutoff)]
+            seen.setdefault(run[5], run)
+            if _is_time(run[0]):
+                if previous is not None and run[0] > previous:
+                    errors.append(f"sample of {key}: status {run[5]} is not newest first")
+                previous = run[0]
     return errors
 
 
-def check_table(
-    md: str,
-    files: dict[str, Any],
-    *,
-    samples: dict[str, tuple[tuple[int, str, int], ...]] | None = None,
-    counts: dict[str, int] | None = None,
-    dynamic: dict[str, dict[str, str]] | None = None,
-    workflows: dict[str, dict[str, str]] | None = None,
-    ci: dict[str, Any] | None = None,
-    platform: dict[str, dict[str, str]] | None = None,
-    platform_samples: dict[str, tuple[tuple[str, str, int, int, str, int], ...]] | None = None,
-    platform_ci: bool = PLATFORM_CI,
-    **settings: Any,
-) -> list[str]:
-    """Every error of the table `md` against `files` ({file name: parsed YAML} of .github/workflows) and `ci` (the
-    parsed .agent/ci.json; without it the table holds no platform check)."""
-    samples = SAMPLES if samples is None else samples
-    counts = SAMPLE_COUNTS if counts is None else counts
-    dynamic = DYNAMIC if dynamic is None else dynamic
-    workflows = WORKFLOWS if workflows is None else workflows
-    platform = ({} if ci is None else PLATFORM_CHECKS) if platform is None else platform
-    platform_samples = PLATFORM_SAMPLES if platform_samples is None else platform_samples
-    # A platform check is a row without a workflow file, like a GitHub-managed workflow: its samples count every run.
-    entries = {**dynamic, **platform}
-    measured = {**samples, **{key: tuple((s[5], s[4], s[2]) for s in runs) for key, runs in platform_samples.items()}}
+def _status_errors(key: str, run: PlatformRun, seen: dict[int, PlatformRun], cutoff: str) -> list[str]:
+    """What is wrong with one recorded status; `seen` holds the first record of each status before it."""
+    created, context, seconds, number, base, status = run
+    errors = []
+    if context != key:
+        errors.append(f"has context {context}")
+    if not _positive(seconds):
+        errors.append("has invalid seconds")
+    if not _positive(number) or base not in BRANCHES or not _positive(status):
+        errors.append("has an invalid pull request, base or ID")
+    if not _is_time(created) or created > cutoff:
+        errors.append(f"created {created} is not before {cutoff}")
+    # two pull requests may share one head and so its status; the same record twice is an error
+    first = seen.get(status)
+    if first is not None and (first[:3] != run[:3] or first[3] == number):
+        errors.append("repeats")
+    return errors
+
+
+# --- the whole table
+
+
+def check_table(md: str, files: dict[str, Any], **records: Any) -> list[str]:
+    """Every error of the table `md` against `files` ({file name: parsed YAML} of .github/workflows) and the records
+    of this module, each of which `records` may replace (Records); `ci` is the parsed .agent/ci.json."""
+    using = Records(**records)
     rows, errors = parse_table(md)
     seen: set[str] = set()
     for number, row in rows:
-        at = f"line {number}"
-        errors.extend(_check_row(at, row, files, samples=measured, dynamic=entries, workflows=workflows, seen=seen))
-    errors.extend(f"missing row for {key}" for key in platform if key not in seen)
-    errors.extend(check_platform({"checks": []} if ci is None else ci, platform, on=platform_ci))
-    errors.extend(check_platform_samples(platform_samples, platform))
-    for file in files:
-        if file not in seen:
-            errors.append(f"missing row for {file}")
-        if file in workflows:
-            errors.extend(check_entry(file, files, workflows[file], **settings))
-    errors.extend(f"missing row for {file}" for file in dynamic if file not in seen)
-    errors.extend(f"WORKFLOWS entry {file} has no file" for file in workflows if file not in files)
-    for file, runs in samples.items():
-        errors.extend(_check_samples(file, runs, files, dynamic, counts))
-    errors.extend(f"sample count for {file}, which has no samples" for file in counts if file not in samples)
+        errors += [f"line {number}: {error}" for error in _check_row(row, files, using, seen)]
+    errors += [f"missing row for {key}" for key in (*files, *using.dynamic, *using.platform) if key not in seen]
+    errors += _check_entries(files, using)
+    errors += _check_states(files, using)
+    errors += check_dispatches(files, using.dispatches, using.hub)
+    errors += _check_sample_entries(files, using)
+    errors += _check_obsolete(files, using)
+    errors += _check_counts(files, using)
+    errors += check_platform(using.ci, using.platform, on=using.platform_ci)
+    errors += check_platform_samples(using.platform_samples, using.platform)
     return errors
 
 
-def _check_row(
-    at: str,
-    row: list[str],
-    files: dict[str, Any],
-    *,
-    samples: dict[str, tuple[tuple[int, str, int], ...]],
-    dynamic: dict[str, dict[str, str]],
-    workflows: dict[str, dict[str, str]],
-    seen: set[str],
-) -> list[str]:
+def _check_row(row: list[str], files: dict[str, Any], using: Records, seen: set[str]) -> list[str]:
     """The errors of one table row; adds the files it names to `seen`."""
     if len(row) != len(HEADER):
-        return [f"{at}: {len(row)} cells, expected {len(HEADER)}"]
-    workflow_cell, *branch_cells, mean_cell = row
-    linked, error = files_of(workflow_cell, dynamic)
+        return [f"{len(row)} cells, expected {len(HEADER)}"]
+    workflow_cell, *branch_cells, runtime = row
+    linked, error = files_of(workflow_cell, using.dynamic)
     if error:
-        return [f"{at}: {error}"]
+        return [error]
     errors = []
     for file in linked:
         if file in seen:
-            errors.append(f"{at}: {file} is in two rows")
+            errors.append(f"{file} is in two rows")
             continue
         seen.add(file)
-        if file not in dynamic and file not in files:
-            errors.append(f"{at}: {file} is no file under .github/workflows and no check of .agent/ci.json")
+        if file not in using.dynamic and file not in using.platform and file not in files:
+            errors.append(f"{file} is no file under .github/workflows and no check of {CI_JSON}")
             continue
-        entry = dynamic[file] if file in dynamic else workflows.get(file)
-        if entry is None:
-            errors.append(f"{at}: WORKFLOWS has no entry for {file}")
+        errors += [
+            f"{branch} of {file} must be: {want}"
+            for (branch, want), cell in zip(_cells_of(file, using).items(), branch_cells, strict=False)
+            if cell != want
+        ]
+        errors += _check_runtime(file, runtime, files, using)
+    return errors
+
+
+def _cells_of(file: str, using: Records) -> Cells:
+    """The branch cells the row of a file shows; none for a file without an entry, which fails on its own."""
+    if file in using.platform:
+        return shown_cells(using.platform[file], True)
+    entry = using.dynamic.get(file) or using.workflows.get(file)
+    return shown_cells(entry, using.actions_enabled) if entry else {}
+
+
+def _check_runtime(file: str, runtime: str, files: dict[str, Any], using: Records) -> list[str]:
+    if file in files and is_canceller(files[file], files):
+        return [] if runtime == NONE else [f"{file} has only skipped jobs and must show {NONE}, not {runtime}"]
+    if file in using.platform:
+        want = platform_mean(using.platform_samples.get(file, ()))
+    else:
+        sample = sample_of(file, files.get(file), using)
+        if sample is None:  # no PRIMARY entry, which fails on its own
+            return []
+        want = mean_cell([run[2] for run in sample])
+    return [] if runtime == want else [f"{file} must show {want} as measured, not {runtime}"]
+
+
+def _check_entries(files: dict[str, Any], using: Records) -> list[str]:
+    """The errors of WORKFLOWS against the files."""
+    errors = [f"WORKFLOWS entry {file} has no file" for file in using.workflows if file not in files]
+    settings: dict[str, Any] = {
+        "disabled": disabled_of(using.states),
+        "merge_queue": using.merge_queue,
+        "dispatches": using.dispatches,
+        "hub": using.hub,
+    }
+    for file in files:
+        if file in using.workflows:
+            errors += check_entry(file, files, using.workflows[file], **settings)
         else:
-            errors.extend(
-                f"{at}: {branch} of {file} must be: {entry[branch]}"
-                for branch, cell in zip(BRANCHES, branch_cells, strict=True)
-                if cell != entry[branch]
-            )
-        seconds = seconds_of(file, files, samples.get(file, ()))
-        want = format_mean(sum(seconds) / len(seconds)) if seconds else NONE
-        if mean_cell != want:
-            errors.append(f"{at}: {file} must show {want} as measured, not {mean_cell}")
+            errors.append(f"WORKFLOWS has no entry for {file}")
     return errors
 
 
-def _check_samples(
-    file: str,
-    runs: tuple[tuple[int, str, int], ...],
-    files: dict[str, Any],
-    dynamic: dict[str, dict[str, str]],
-    counts: dict[str, int],
-) -> list[str]:
-    """The errors of the samples of one workflow and of its recorded count."""
+def _check_states(files: dict[str, Any], using: Records) -> list[str]:
+    """The errors of STATES: a file without an entry, an entry without a file, a reading without its time, and an
+    automatic cell that rests on a state nobody read."""
+    errors = [f"STATES has no entry for {file}" for file in files if file not in using.states]
+    for file, (state, read_at) in using.states.items():
+        if file not in files:
+            errors.append(f"STATES entry {file} has no file")
+        if state == UNREAD:
+            cells = using.workflows.get(file, OFF)
+            if read_at is not None:
+                errors.append(f"STATES entry {file} was not read, but names {read_at}")
+            if any(cells[branch] != NONE for branch in BRANCHES):
+                errors.append(f"STATES entry {file} was not read, but its cells name an automatic start")
+        elif not state or not (_is_time(read_at) or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", read_at or "")):
+            errors.append(f"STATES entry {file} needs a state and the time it was read")
+    return errors
+
+
+def _check_sample_entries(files: dict[str, Any], using: Records) -> list[str]:
+    """The errors of PRIMARY and FALLBACK: a missing entry, one that must not be there, and invalid runs."""
     errors = []
-    if file not in files and file not in dynamic:
-        errors.append(f"samples for {file}, which is no workflow")
-    elif file in files and is_canceller(files[file], files):
-        errors.append(f"samples for {file}, whose jobs only skip")
-    if not runs or any(
-        not (isinstance(run_id, int) and run_id > 0 and isinstance(event, str) and event and seconds > 0)
-        for run_id, event, seconds in runs
-    ):
-        errors.append(f"invalid samples for {file}")
-    elif len({run_id for run_id, _, _ in runs}) != len(runs):
-        errors.append(f"a run repeats in the samples for {file}")
-    n = len(seconds_of(file, files, runs))
-    if counts.get(file) != n:
-        errors.append(f"sample count of {file} must be {n}, not {counts.get(file)}")
+    skipping = {file for file, doc in files.items() if is_canceller(doc, files)}
+    counted = {
+        file: bool(counted_runs(file, sample, files.get(file), using.obsolete))
+        for file, sample in using.primary.items()
+    }
+    for file in (*files, *using.dynamic):
+        if file not in using.primary:
+            errors.append(f"PRIMARY has no entry for {file}")
+        elif not counted[file] and file not in skipping and file not in using.fallback:
+            errors.append(f"FALLBACK has no entry for {file}, which has no counted PRIMARY run")
+    for name, samples in (("PRIMARY", using.primary), ("FALLBACK", using.fallback)):
+        for file, sample in samples.items():
+            if file not in files and file not in using.dynamic:
+                errors.append(f"{name} sample for {file}, which is no workflow")
+            elif file in skipping and (name == "FALLBACK" or sample):
+                errors.append(f"{name} sample for {file}, whose jobs only skip")
+            elif name == "FALLBACK" and counted.get(file):
+                errors.append(f"FALLBACK sample for {file}, which has a counted PRIMARY run")
+            errors += check_sample(file, sample, using.windows[name])
     return errors
 
 
-def seconds_of(file: str, files: dict[str, Any], runs: tuple[tuple[int, str, int], ...]) -> list[int]:
-    """The counted seconds of `runs`: by today's triggers for a file, every run for a GitHub-managed workflow."""
-    if file in files:
-        return counted(file, files[file], {file: runs})
-    return [seconds for _, _, seconds in runs]
+def _check_obsolete(files: dict[str, Any], using: Records) -> list[str]:
+    """The errors of OBSOLETE: an entry without a file, for a run not recorded for the file, or without its evidence."""
+    errors = []
+    for file, (runs, reason) in using.obsolete.items():
+        if file not in files:
+            errors.append(f"OBSOLETE entry {file} has no file")
+        else:
+            recorded = {run[0] for run in (*using.primary.get(file, ()), *using.fallback.get(file, ()))}
+            errors += [
+                f"OBSOLETE entry {file} names run {run}, which is not recorded for it"
+                for run in runs
+                if run not in recorded
+            ]
+        if not runs or not reason:
+            errors.append(f"OBSOLETE entry {file} needs runs and a reason")
+    return errors
+
+
+def _check_counts(files: dict[str, Any], using: Records) -> list[str]:
+    """The errors of SAMPLE_COUNTS, the number of counted runs behind each runtime cell."""
+    known = {file: len(sample_of(file, files.get(file), using) or ()) for file in (*files, *using.dynamic)}
+    errors = [f"sample count for {file}, which is no workflow" for file in using.counts if file not in known]
+    errors += [
+        f"sample count of {file} must be {n}, not {using.counts.get(file, 0)}"
+        for file, n in known.items()
+        if using.counts.get(file, 0) != n
+    ]
+    return errors

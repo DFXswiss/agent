@@ -43,17 +43,33 @@ export function statusJson(
   return { state, reasons: reasons.map((reason) => (typeof reason === 'string' ? { code: reason } : reason)) };
 }
 
-/** The hub's one load figure of a device (`load_use`): the share in use of the resource it has least of left. */
+/** The hub's one figure of a device (`load_use`) for `pct` in use of the resource it has least of left: what is free of
+ *  it (`free_pct`, FLEET-FREE-CAPACITY) beside the use. */
 export function loadJson(
   pct: number,
   binding: 'cpu' | 'memory' | 'disk' = 'memory',
   extra: Record<string, unknown> = {},
 ): Record<string, unknown> {
-  return { pct, binding, measured_at: '2026-12-01T10:00:00.000Z', fresh: true, ...extra };
+  return { pct, free_pct: 100 - pct, binding, measured_at: '2026-12-01T10:00:00.000Z', fresh: true, ...extra };
+}
+
+/** The hub's `free` (FLEET-FREE-CAPACITY): the newest computed point of the platform's series. */
+export function freeJson(pct: number | null, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { pct, ts: '2026-12-01T10:00:00.000Z', devices: 3, measured: 2, cores: 36, ...extra };
+}
+
+/** The hub's `free_shares` of a device row, from the shares of the use the row carries; the CPU of its load measurement
+ *  where the sample has none. */
+function freeSharesJson(row: Record<string, unknown>): Record<string, number | null> {
+  const latest = row.latest as MetricSample | null;
+  const load = row.load as { cpu_pct: number } | null;
+  const free = (used: number | null | undefined) => (used == null ? null : Math.round((1 - used) * 1e4) / 1e4);
+  const cpu = latest?.cpu_ratio == null && load !== null ? load.cpu_pct / 100 : (row.cpu_share as number | null);
+  return { cpu: free(cpu), memory: free(latest?.mem_share), disk: free(latest?.disk_share) };
 }
 
 export function deviceJson(extra: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
+  const row: Record<string, unknown> = {
     device_id: DEVICE,
     kind: 'platform',
     state: 'active',
@@ -72,11 +88,12 @@ export function deviceJson(extra: Record<string, unknown> = {}): Record<string, 
     stale: false,
     cpu_share: 1.5 / 24,
     group_counts: NO_GROUPS,
-    // the one state and the one load figure of the hub (06-web.md section 7.6)
+    // the one state and the one figure of the free capacity of the hub (06-web.md section 7.6)
     status: statusJson('online'),
     load_use: loadJson(75),
     ...extra,
   };
+  return { free_shares: freeSharesJson(row), ...row };
 }
 
 /** The hub's `summary` of a platform: the inventory of 8 VMs apart from the 3 active ones and their 4 sessions. */

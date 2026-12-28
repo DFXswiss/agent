@@ -303,6 +303,11 @@ def starts(told: Told) -> None:
     told.status(-3000, "light_missing")
     told.wander(0, 900)
     recorded, marked = 0, "false"
+    ran: set[str] = set()  # what had a run of the pull request before: only a start of the records leaves it out
+    if told.odds(0.3):
+        early, since = told.chance.choice(told.light), told.some(-900, -200)
+        ran.add(early)
+        told.tries.append(Try(9, early, since, since + told.some(30, 1500), "success"))
     while recorded < 1200:
         at = recorded + told.some(1, 600)
         if marked == "false" and told.odds(0.3):
@@ -312,12 +317,15 @@ def starts(told: Told) -> None:
                     right.clear()
         cycle = told.cycle(recorded)
         if told.here(at) and told.cycle(at) == told.cycle(recorded):
-            files = told.light[: 1 if told.odds(0.15) else 2]
+            files = [file for file in told.light if marked == "false" or file not in ran]
+            whole = told.odds(0.85)
+            files = files if whole else files[1:]
             began = [at + told.some(1, 20) for _ in files]
             for n, (file, since) in enumerate(zip(files, began, strict=True)):
                 told.tries.append(Try(n + 1, file, since, since + 300, "success", dispatched=True))
-            right = {YES} if len(files) == 2 else {NO}
-            if told.gone(at) <= max(began) + CLOCKS:  # the clocks do not say at which time of the head a run began
+            right = {YES} if whole else {NO} if files else {NO, WHY}  # what ended may explain that nothing followed
+            # the clocks do not say at which time of the head a run began
+            if told.gone(at) <= max(began, default=at) + CLOCKS:
                 right, told.loose = {YES, WHY, NO, OPEN}, True
             known = {"cycle": cycle, "records": marked}
             told.intent("ci_dispatch", recorded, right, "live", "done", at, known)
@@ -1201,6 +1209,17 @@ def overclaimed(history: History, whole: History) -> list[str]:
     return found
 
 
+def _since(chance: random.Random, run: Run, runs: Iterable[Run], seen: datetime) -> datetime:
+    """Since when `run` can have gone at `seen`: a first attempt since it was made, any other one, or one nobody knows
+    the begin of, since some time between what is known before it and its end, often near that."""
+    last = min(run.ended, seen)
+    if run.attempt == 1 and run.created_at is not None:
+        return min(run.created_at, seen)
+    ends = [one.ended for one in runs if one.id == run.id and one.attempt < run.attempt]
+    low = min(max([run.created_at or last - timedelta(hours=2), *ends]), last)
+    return max(low, last - timedelta(seconds=30)) if chance.random() < 0.3 else low + (last - low) * chance.random()
+
+
 def compared_twice(told: Told) -> list[str]:
     """The differences of a first comparison that a later one took away. At the first one the mirror had each run whose
     newest state came later in an earlier state, or not at all."""
@@ -1215,8 +1234,8 @@ def compared_twice(told: Told) -> list[str]:
         if not late:
             then.append(run)
         elif went and told.odds(0.5):
-            low = run.created_at or min(run.ended, seen) - timedelta(seconds=30)
-            then.append(replace(run, status="in_progress", conclusion=None, ended=min(low, seen)))
+            low = _since(told.chance, run, history.runs or (), seen)
+            then.append(replace(run, status="in_progress", conclusion=None, ended=low))
     if history.runs is not None:
         history = replace(history, runs=tuple(runs))
     first = parity._by(replace(history, runs=None if history.runs is None else tuple(then)), seen)

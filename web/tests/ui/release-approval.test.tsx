@@ -20,6 +20,7 @@ import { chooseApprovalKey } from '../../src/core/store/slices/approvalKey';
 import { setConfig } from '../../src/core/store/slices/config';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
+import { RIGHT_MS } from '../../src/ui/release/useReleaseFlow';
 import type { GrantPlace } from '../../src/ui/release/ReleaseReviews';
 import { ReleaseSections } from '../../src/ui/release/ReleaseSection';
 import { routes as pullRoutes } from '../../src/ui/screens/github-pull/routes';
@@ -1959,6 +1960,7 @@ describe("the person's own act (ADR-3726)", () => {
     refusal: null,
     conditions: ['checks_unread', 'draft', 'failed: platform / unit'],
     right,
+    node_id: 'PR_kwDOexample2274',
     ...change,
   });
   const ROLLOUT = own({ act: 'rollout', conditions: ['merged_on_github'] });
@@ -2035,6 +2037,18 @@ describe("the person's own act (ADR-3726)", () => {
     expect(screen.queryByTestId('release.approve.github')).toBeNull();
   });
 
+  it('offers the act in place of the checks GitHub requires', async () => {
+    const checks = {
+      lock: 'github_requires_checks',
+      exception: { reason: 'github_requires_checks', checks: ['unit'] },
+    };
+    const made = await ready({ ...checks, own: own() });
+    inApp(made.t, made.auth.credentials, null);
+    expect(await screen.findByTestId('release.approve.open')).toHaveTextContent('release anyway');
+    expect(screen.queryByTestId('release.exception.required.item')).toBeNull();
+    expect(screen.queryByTestId('release.locked')).toBeNull();
+  });
+
   it('opens to a person without a merge grant of the platform, also with nothing open', async () => {
     const made = await ready({ own: own({ conditions: [] }) }, { grant: false });
     await withExecutor(made.t);
@@ -2063,6 +2077,24 @@ describe("the person's own act (ADR-3726)", () => {
     made.hub.overview = () => releaseOverview({ own: own() });
     fireEvent.click(screen.getByTestId('release.sign.retry'));
     expect(await give()).toBeEnabled();
+  });
+
+  it('opens by itself once the hub has read the right of the person', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const made = await ready({ own: own({ refusal: 'right_unread' }) }, { grant: false });
+    onPage(made);
+    const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
+    await waitFor(() => expect(made.t.client.of(route)).toHaveLength(1));
+    made.hub.overview = () => {
+      throw new HubError('unavailable', 503);
+    };
+    await act(async () => vi.advanceTimersByTimeAsync(RIGHT_MS + 1));
+    expect(made.t.client.of(route)).toHaveLength(2);
+    made.hub.overview = () => releaseOverview({ own: own() });
+    await act(async () => vi.advanceTimersByTimeAsync(RIGHT_MS + 1));
+    expect(await give()).toBeEnabled();
+    expect(screen.getByTestId('release.own.draft')).toHaveTextContent('stays ready if GitHub then refuses');
+    vi.useRealTimers();
   });
 
   it('drops the right read after the page was left', async () => {

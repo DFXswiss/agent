@@ -59,7 +59,7 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
     await expect(page.getByTestId('platform-fleet.screen')).not.toContainText(
       /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/,
     );
-    // exactly one state per device, the hub's, with its load figure or a dash beside it
+    // exactly one state per device, the hub's, with its free capacity or a dash beside it
     await expect(shown.first().getByTestId('platform-fleet.device.status.label')).toHaveCount(1);
     await expect(shown.first().getByTestId('platform-fleet.device.status.label')).toHaveText(
       /^(Offline|Paused|Restricted|Online)$/,
