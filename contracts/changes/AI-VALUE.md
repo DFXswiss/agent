@@ -19,7 +19,7 @@ An older hub sends no `ai_value`, which every client reads as "the AI value over
 - The answer carries both views at once: `api` and `subscription` (value, price per million tokens), `factor`, and per task, person, model and bucket both values; the client's view switch only chooses which it shows.
 - The orders are the hub's (`<key>_desc|asc` with the keys `api`, `subscription`, `tokens`, for tasks also `number`, for people also `tasks`; default `api_desc`); fixtures `org-costs-value.request/valid/sorted.json`, `invalid/tasks-sort-computed.json`, `invalid/models-sort-by-number.json`.
 - Caps are named as in COST-MON: `limits` (`tasks`, `people`, `models`, `subscriptions`), `tasks_more`, `people_more`, `models_count`, and the optional `tasks_truncated`, `people_truncated`, `models_truncated`, `subscriptions_truncated` (`true` only); fixture `org-costs-value.response/valid/truncated.json`.
-- A subscription counts for the organization when the one rule of the shared subscriptions releases it for the organization (ADR-788 section 1: a further record whose use mirror names the organization while its owner is an active member of it, or one the operator's pool reaches it through), or when it served one of its sessions in the span (ADR-1164 section 3); `counted_by` `use` names the first.
+- A subscription counts for the organization when the one rule of the shared subscriptions releases it for the organization (ADR-788 section 1: a further record whose use mirror names the organization while its owner is an active member of it, or one the operator's pool reaches it through), or when it served one of its sessions in the span (ADR-1164 section 3); `counted_by` `use` names the first, and the ownership (below).
 - `subscriptions` (each counted subscription with its tier and cost) is optional: the hub sends it only to an `org:admin`, who assigns the tiers, and leaves it out for every other member (fixture `valid/member-without-subscriptions.json`).
 - Each entry of `subscriptions` names `owner_id` (the organization's ID when it holds the record itself, the record's owner while an active member of the organization, else null) and `pool` (the operator's pool reaches the organization through the record under the one rule); fixtures `invalid/subscription-without-owner.json`, `invalid/subscription-with-owner-name.json`.
 - `tiers`, `unassigned` and `assumptions` name the subscription assumptions and every remaining assumption as codes (closed list in the schema, among them `view_only_not_counted`), which the clients translate.
@@ -62,6 +62,10 @@ Mixed versions:
 - An agent tool from before the change prints and sends the tier names as they come; it holds no list of its own.
   It prints `owner_name` null for a record the organization holds.
 - A hub from before the change sends no `offered_tiers` and counts records of the first kind only, so a client then offers the first six tiers; it refuses a new tier with `400 request_invalid`.
+  The rows of its overview (`tiers`, `subscriptions`) never carry a new tier.
+  Once a newer hub has stored an assignment to a new tier, both settings answers of the older hub (`GET` and `PUT`) return it with that tier, because they read every stored assignment.
+  They leave out the prices of the new tiers, because they ask for the prices of the first six only; the stored prices stay and come back with the newer hub.
+  A web page from before the change leaves out such an assignment; a newer one and every agent tool take it as it comes.
 
 ## The view types (UI health report)
 
