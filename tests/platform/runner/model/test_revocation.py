@@ -83,12 +83,13 @@ async def running(found: FKit, n: int = 1, state_: str = "working", **overrides:
     shared subscription only for an order of the device state or a session bound to it (`operator.refresh_shared`) -
     afterwards the session's binding does that, and the state is again the one the test set."""
     before = found.kit.session_env.desired
+    assert before is not None, "the kit starts with a device state"
     if "model_access_pref" not in overrides:
         given = first_order(found)
         found.set_desired(state(listed(n, order_wire(given), **overrides)))
         overrides.setdefault("access", given)
     assert (await found.start(n, **overrides)).started, found.log()
-    found.set_desired(before)
+    found.set_desired(dict(before))
     await found.state(session_id(n), state_)
     return session_id(n)
 
