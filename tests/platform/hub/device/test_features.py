@@ -58,6 +58,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))
     assert {features.CI_CHECKS, features.RUN_PLACED, runner_ws.PLACED_CHECK, features.ADMIN_PRIVATE} <= set(FULL)
     assert {features.REVIEW_ENDED, features.RELEASE_REVIEW, features.PROGRAM_RECORDS} <= set(FULL)
+    assert features.PERSON_ACT in FULL  # ADR-3726
     assert features.PROGRAM_SESSIONS in FULL  # ADR-544
     assert features.PROGRAM_PERSONAL in FULL  # ADR-1882 as amended 2026-12-27
     assert features.REVIEW_ONCE in runner_ws.FEATURES  # ADR-1145 as amended 2026-12-15

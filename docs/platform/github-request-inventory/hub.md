@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-115 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-116 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -282,6 +282,7 @@ One row per distinct call site: one endpoint in one function.
 | H-113 | src/agent_hub/measuring/writer.py | `Repository.standing`, `Repository.write` | REST | Two branches, a commit, the open pull, the lists and their blobs, then the writes of section 6 | `measuring.publish` 30 s, a finished measuring run (#3152) | ≤ 12 per run and pass, at most six hours | DFX Agent App `measuring.results` | Commit and pull request of a run | Seconds |
 | H-114 | src/agent_hub/measuring/sources.py | `SourceReader.link` | REST | `GET /repos/{o}/{r}/tarball/{sha}`, redirect not followed | `measuring.source` 5 s, a VM that waits (#3205) | Once per repository and group of waiting VMs | DFX Agent App `measuring.source` | The download links the VM gets | Seconds: a link ends after minutes |
 | H-115 | src/agent_hub/automerge/hubfacts.py | `AppRead.merge_settings` | GraphQL | `repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }` | Facts build, only when H-52 names no merge setting (a token without contents write, #3336) | Once per repository and `standing.STANDS_S` 300 s | Reader, graphql bucket | Fact `merge_methods` | Hours |
+| H-116 | src/agent_hub/personacts/rights.py | `read` | REST | `GET /repos/{o}/{r}/collaborators?per_page=100&page=` | `personacts.rights` 120 s, only repositories in whose organization a member named a GitHub account ([ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) | Once per repository × pages ≤ `PAGES` 10, ≤ `REPOS_PER_PASS` 50 repositories per pass | Reader, core bucket, 304 free (note 1) | The role of each named account (`hub.github_right`) | ≤ `MAX_AGE` 15 min |
 
 Notes:
 
@@ -433,6 +434,7 @@ Notes:
 | `INTERVAL_SECONDS` | `centralbuilds/jobs.py` | 60 s | H-13 |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `release/jobs.py` | 30 s, 20 s | H-61 |
 | `PULLS_PER_PASS`, `MAX_AGE` | `release/facts.py` | 20, 180 s | H-61 |
+| `RIGHTS_SECONDS`, `REPOS_PER_PASS`, `PAGES`, `MAX_AGE` | `personacts/jobs.py`, `personacts/rights.py` | 120 s, 50, 10, 15 min | H-116 |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `merging/jobs.py` | 10 s, 30 s | H-62 to H-66 |
 | `RECHECK_SECONDS`, `LEASE_SECONDS`, `MAX_ATTEMPTS`, `BASES_PER_PASS` | `merging/executor.py` | 60 s, 120 s, 3, 20 | Looks at enqueued requests; attempts; bases per pass |
 | `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES` | `prflow/live.py` | 30 s, 100, 10 | H-71, H-73, H-75 to H-77, H-82 (note 11) |
@@ -553,6 +555,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-113 | ≤ 12 per finished measuring run: one per repository and night, and those started by hand |
 | H-114 | ≤ 1 per measuring VM and repository it needs |
 | H-115 | About 12 per hour and repository that hides its settings, no bound (note 24) |
+| H-116 | 30 per hour × repositories × pages, at most 1,500 repository reads per hour; unchanged pages answer `304` |
 
 Notes to the formulas:
 
@@ -763,6 +766,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-113 | `c-event` | `push` to the two branches and `pull_request` give the heads and the open pull request; no delivery carries a file | Once per run; a gap of E-93 until the hub's own rows answer it | - |
 | H-114 | `c-key` | No delivery carries a link, which ends after minutes | Once per VM; a gap of E-93 until the owner decides | - |
 | H-115 | `b` | The repository object of every payload | A field of the anchor reconciliation's repository query | S8 |
+| H-116 | `b` | `member`, `team`, `membership`, `organization` | The list every 120 seconds and no read at a membership event, as the deliveries name no role in a repository | - |
 
 Notes to the verdicts:
 
@@ -835,11 +839,11 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `a + b + c-event` | 1 |
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
-| `b` | 8 |
+| `b` | 9 |
 | `c-event` | 10 |
 | `c-key` | 29 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 13 |
 | `none` | 9 |
-| Total | 110 |
+| Total | 111 |

@@ -49,6 +49,7 @@
     "process.profile": "execution:support",
     "program.login": "credential",
     "github.release_review": "credential",
+    "github.person_act": "credential",
     "terminal.attach": "execution:session",
     "vnc.open": "execution:session"
   },
@@ -218,6 +219,9 @@
       "/v1/device/github-mirror/{owner}/{name}/pulls?session={session}&operation={operation}&direction={direction}&page={page}&per_page={per_page}{base}": "execution:session",
       "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews?session={session}&operation={operation}&after={after}": "execution:session",
       "/v1/device/github-mirror/{owner}/{name}/pulls/{number}?session={session}&operation={operation}": "execution:session"
+    },
+    "agent_runner.github.person_act": {
+      "/v1/device/requests/{}/person-act": "execution:support"
     },
     "agent_runner.github.release_review": {
       "/v1/device/requests/{}/release-review": "execution:support"
@@ -399,6 +403,7 @@
     "agent_runner.github.objects": "execution:support",
     "agent_runner.github.ops": "execution:support",
     "agent_runner.github.people": "execution:session",
+    "agent_runner.github.person_act": "credential",
     "agent_runner.github.precheck": "execution:session",
     "agent_runner.github.pull_list": "execution:session",
     "agent_runner.github.pull_update": "execution:session",
