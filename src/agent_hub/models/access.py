@@ -455,7 +455,9 @@ class Step:
     why: str | None = None
     """Why a `refused` own subscription is no access, as the decision log names it (`Reader.logged`): `blocked` (its
     provider refused its current version, `limits.BLOCKED`) or `token` (its current version needs a login,
-    `NEEDS_LOGIN`); None for every other state."""
+    `NEEDS_LOGIN`); and why a `used_up` own subscription is: `refuses_model` (`REFUSES_MODEL`) when only its refusal
+    of the session's model uses it up (`own_step`), so the session's wait names the reason `model` as a subscription of
+    the organization's does (`Reader.former`); None for every other state."""
     shut: datetime | None = None
     """A `refused` own subscription the session's device could not use besides - it cannot open the record, or its
     runner refused it - is tried again there at this time: with nothing else free the session waits for it (`walk`) and
@@ -1870,7 +1872,9 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
         # up besides for a time nobody knows
         return Step(REFUSED, until=retry, lasting=probe, probe=probe, why=why, shut=shut)
     if latest is not None:
-        return Step(USED_UP, until=retry, probe=probe)
+        # used up only because it refused the session's model: the wait names that reason, as a subscription of the
+        # organization that refuses the model does (`Reader.former`, `REASON_WHY`) - for both agent programs alike
+        return Step(USED_UP, until=retry, probe=probe, why=REFUSES_MODEL if release is None else None)
     # its selection figure, as the organization's subscriptions are ranked by it (`walk`, `_higher_pool`)
     fable = model is not None and quotas.model_family(model) == quotas.FABLE
     figures, read_at = _read_at(reading)
@@ -2132,6 +2136,9 @@ class Reader:
             step = self.seen.get(kind, Step(FREE))
             # the time of the next try of an access used up for an unknown time is no release (`Step.probe`)
             why, until = STEP_WHY.get(step.state, moves.UNUSABLE), None if step.probe else step.until
+            if step.state == USED_UP and step.why == REFUSES_MODEL:
+                # an own subscription that refuses the session's model: the same reason as the organization's
+                why = moves.MODEL
         else:
             found = next((item for item in self.candidates if item.key == key), None)
             kind, until = OPERATOR, None if found is None else found.until
@@ -2981,7 +2988,8 @@ def _written(
     - A session that ran on an access before (`former`): another access label is a switch (`moves.switched`); a
       subscription of the organization that does not cover the session's model is `model_unavailable` while the
       session has to wait for one that does, and `renewed` when another subscription of the organization takes it
-      (`moves.stayed`, HOT-26)."""
+      (`moves.stayed`, HOT-26); so is the owner's own subscription that refuses the session's model, of either agent
+      program (`Step.why`, amendment of 2026-12-28)."""
     if not facts.obeys:
         return []
     until = None if order.kind is None else order.wait_until

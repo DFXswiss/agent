@@ -1,8 +1,10 @@
-"""A test that meets the requirement of ADR-1191 section 7 in part: it fails when a single request of a route of its
-table, or a statement behind it, takes longer than 100 ms, measured as section 2 says, at a volume like production's
-(rule E-87). Missing for the whole requirement: a workflow that runs it in CI, on a dedicated runner (CONTRIBUTING);
-the other routes (it measures a subset of the inventory's route rows); a failure for the listed calls (`KNOWN_OVER`
-decides no verdict); cold cells with an empty page cache; and the tables its scene leaves empty ("The scene of a call").
+"""A test that measures every single request of a route of its table, and every statement behind it, as ADR-1191
+section 2 says, at a volume like production's (rule E-87), and reports each one over 100 ms. It never fails for a time
+over the bound (ADR-3753, `overrun.py`): a test checks what the software does, and the measurement of the response times
+alone judges the rule of 100 ms. What fails it: a wrong answer, a scene or a declared state that is not as built, a row
+of `KNOWN_OVER` that stands for no known violation, and a failure of the hub's measurement itself. Not measured here:
+the other routes (it measures a subset of the inventory's route rows); cold cells with an empty page cache; and the
+tables its scene leaves empty ("The scene of a call").
 
 **The scene** (`scene.py`): one template task built through the hub's own helpers and copied in SQL to `TASKS` tasks,
 with `PAD_AUDIT` further audit rows, at the counts of production that `scene.PRODUCTION` names with their sources. The
@@ -22,21 +24,19 @@ and replaced before the request): the plans and the catalog of that connection a
 pool's renewal. The cold page cache of the operating system is not produced here (the test cannot restart PostgreSQL
 or drop the caches of a runner); `uncertain` in the report says so.
 
-**The verdict.** A call that is not in `KNOWN_OVER` with one request or one statement over 100 ms in any cell fails the
-test: strict, no skip, no retry, no threshold above 100 ms, no percentile. A call of `KNOWN_OVER` - a known violation
-of this scene with its entry of the inventory (`docs/platform/hub-call-inventory.md`, ADR-1191 section 7) - never
-decides the verdict: it is measured every run with `LISTED_WARM` warm requests and reported at the end of the output
+**The report.** Every call with one request or one statement over 100 ms in any cell is reported: strict, no skip, no
+retry, no threshold above 100 ms, no percentile. A call that is not in `KNOWN_OVER` is named at the end of the output
+as over the bound and not listed (`overrun.report`); no call fails the test for a time (ADR-3753). A call of
+`KNOWN_OVER` - a known violation of this scene with its entry of the inventory (`docs/platform/hub-call-inventory.md`,
+ADR-1191 section 7) - is measured every run with `LISTED_WARM` warm requests and reported at the end of the output
 (section "known violations", one line each: over in this run, k of n, worst request and that request's statement
-profile; or held in this run, 0 of n) and as one JSON line (`volume-report-json:`, also written to the file named by
-`AGENT_HUB_VOLUME_REPORT` when set). Why: a listed call breaks the bound in rare single requests (each row's evidence
-names how rare); on the same head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of 370), so a
-verdict that depended on a listed call would depend on chance and prove nothing. What the test proves: no unlisted
-measured call breaks the bound at this volume on the machine that ran it, with the tables the scene leaves empty read
-on no rows ("The scene of a call"), and every listed call is measured and reported every run. A call is listed when
-the inventory names it a violation and a run of this test, on the path the call's row measures, showed it over; the
-inventory says for each what is not known (the code or the machine). Which calls are listed, and so which ones the
-strict verdict judges, is in `KNOWN_OVER` and the inventory, not here. A failure of the hub's measurement itself
-(`Timings.failures`) fails the test in every cell and in the baseline (`measured_whole`).
+profile; or held in this run, 0 of n). Every call's cells stand in one JSON line (`volume-report-json:`, also written
+to the file named by `AGENT_HUB_VOLUME_REPORT` when set). A listed call breaks the bound in rare single requests (each
+row's evidence names how rare); on the same head ae7052b one run saw V1 hold (0 of 370) and the next saw it over (6 of
+370). A call is listed when the inventory names it a violation and a run of this test, on the path the call's row
+measures, showed it over; the inventory says for each what is not known (the code or the machine). Which calls are
+listed is in `KNOWN_OVER` and the inventory, not here. A failure of the hub's measurement itself (`Timings.failures`)
+fails the test in every cell and in the baseline (`measured_whole`).
 
 **The scene of a call.** What each call writes, what it reads and at which scope (from the statement list of one
 request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the calls are measured ("all" = every call):
@@ -110,16 +110,15 @@ The hub's clock moves where the test moves it (each outbox push by 0.3 s), so `o
 the presence window (run 5 on 2633a82 measured V6 with the device offline). A follow-up to an offline device is no row
 of `CALLS`: it is a path of its own that needs a scene of its own (a recipient's notifications as production has them).
 
-**The verdict holds for the machine the run was on.** The strict rule judges every single request as it was measured,
-so a slow machine can make an unlisted call red that a quiet one keeps green: on head 8286b60, run 1 ran every
+**The figures hold for the machine the run was on.** Every single request is reported as it was measured, so a slow
+machine can show an unlisted call over the bound that a quiet one keeps under it: on head 8286b60, run 1 ran every
 statement slower (the 30 reads of context objects of V1's slowest request took 84.3 ms in all, against 7.4 ms in
-run 2) and failed four unlisted calls (V2, V3, M6, M7), and run 2 passed. A red run therefore names either the code or
-the machine. **The machine baseline** (`baseline`) lets a reader tell: in the same run, before the calls, it sends a
-fixed trivial statement (`BASELINE_TRIVIAL`) and a fixed small indexed read (`BASELINE_READ`) `BASELINE_N` times each
-through the hub's own pool and records their median and worst, with the CPU count, the memory and the PostgreSQL
-settings `BASELINE_SETTINGS`; the report prints it first and the JSON document carries it. It relaxes and skips
-nothing: the verdict is the same with any baseline. A run whose verdict means the code alone needs a dedicated
-machine (CONTRIBUTING).
+run 2) and showed four unlisted calls over (V2, V3, M6, M7), and run 2 none. An overrun in the report therefore names
+either the code or the machine. **The machine baseline** (`baseline`) lets a reader tell: in the same run, before the
+calls, it sends a fixed trivial statement (`BASELINE_TRIVIAL`) and a fixed small indexed read (`BASELINE_READ`)
+`BASELINE_N` times each through the hub's own pool and records their median and worst, with the CPU count, the memory
+and the PostgreSQL settings `BASELINE_SETTINGS`; the report prints it first and the JSON document carries it. It relaxes
+and skips nothing. Figures that mean the code alone need a dedicated machine (CONTRIBUTING).
 
 The list stays honest by rule, not by chance: every row names its inventory entry and the evidence of a run that
 showed it over (date, head, k of n) - evidence, not the newest run, since a field that had to name the last run would
@@ -172,7 +171,7 @@ from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import Desk
-from tests.platform.hub.volume import scene
+from tests.platform.hub.volume import overrun, scene
 
 LIMIT_SECONDS = 3 * 3600
 """The hard limit of the test (pytest-timeout): the build of the scene and every call, with room (the report names the
@@ -189,8 +188,8 @@ LISTED_WARM = 370
 V7 about 1 in 50 to 80), so 20 requests would often miss one and the call would read as holding. A call that still
 violates at rate p is seen in n requests with probability 1 - (1 - p)^n; 0.99 needs n >= ln(0.01) / ln(1 - p):
 for p = 1/20 n >= 4.605 / 0.0513 = 90, for p = 1/80 n >= 4.605 / 0.01258 = 367. So 370 for every listed call (the
-rarest measured rate). A listed call decides no verdict; the sample makes its report line say what it does
-(module docstring, "The verdict")."""
+rarest measured rate). No call fails the test for a time; the sample makes a listed call's report line say what it does
+(module docstring, "The report")."""
 COLD = 5
 REPORT_VARIABLE = "AGENT_HUB_VOLUME_REPORT"
 """Names a file for the run's JSON document (for a workflow to keep as an artifact); unset: printed only."""
@@ -693,7 +692,7 @@ reads of every later call (module docstring, "The order"); nothing is measured a
 
 @dataclass(frozen=True)
 class Known:
-    """A known violation of this scene (module docstring, "The verdict")."""
+    """A known violation of this scene (module docstring, "The report")."""
 
     entry: str
     """Its entry in the inventory (`docs/platform/hub-call-inventory.md`), the same as its row of `CALLS`."""
@@ -729,7 +728,8 @@ KNOWN_OVER: dict[str, Known] = {
 
 def known_rows_hold() -> None:
     """The rows of `KNOWN_OVER` as this process holds them pass the light check's row check (`row_problems`): a row
-    added or changed at run time (after the literal the light check reads) cannot decide what the verdict skips."""
+    added or changed at run time (after the literal the light check reads) cannot change what the report names as
+    known."""
     table = {call.name: call.entry for call in CALLS}
     listed = inventory.load()
     problems = [
@@ -847,7 +847,7 @@ def measured_in_order(bench: Bench, pool: ConnectionPool[Any], monkeypatch: Any)
 
 
 def machine() -> str:
-    """The machine the figures were taken on: they are judged against the bound as they are (module docstring)."""
+    """The machine the figures were taken on: they are reported against the bound as they are (module docstring)."""
     memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
     return f"{os.cpu_count()} CPUs, {memory:.1f} GiB"
 
@@ -856,7 +856,7 @@ def baseline(pool: ConnectionPool[Any], task: Any) -> dict[str, Any]:
     """The machine baseline of the run (module docstring, "The machine baseline"): `BASELINE_N` times the trivial
     statement and the small indexed read on one connection of the hub's pool, each timed from its send to its last row
     in this process, as median and worst in ms; the CPU count, the memory and the PostgreSQL settings. It informs the
-    reader of a red run; nothing reads it for the verdict."""
+    reader of an overrun in the report; nothing reads it for a verdict."""
     series: dict[str, dict[str, float]] = {}
     with pool.connection() as connection:
         settings: dict[str, str] = {}
@@ -1001,9 +1001,9 @@ def test_every_call_holds_100_ms_at_production_volume(
     if target:
         Path(target).write_text(document + "\n", encoding="utf-8")
     assert set(KNOWN_OVER) <= {call.name for call in CALLS}
-    known_rows_hold()  # again right before the verdict: the rows that decide what it skips, as the process holds them
-    unexpected = sorted(broken - set(KNOWN_OVER))
-    assert not unexpected, f"over the bound and not in KNOWN_OVER: {unexpected}\n" + "\n".join(report)
+    known_rows_hold()  # again at the end: the rows the report names as known violations, as the process holds them
+    # a call over the bound, listed or not, is reported and fails nothing (ADR-3753, `overrun.py`)
+    overrun.report("calls over 100 ms and not in KNOWN_OVER", sorted(broken - set(KNOWN_OVER)))
 
 
 def known_lines(call: Call, cells: dict[tuple[str, bool], Cell]) -> list[str]:
@@ -1040,7 +1040,7 @@ def head() -> str | None:
 def machine_report(
     scene_counts: dict[str, int], cells: dict[tuple[str, bool], Cell], measured_baseline: dict[str, Any]
 ) -> dict[str, Any]:
-    """The run as one JSON document (module docstring, "The verdict"): the machine, its baseline, the scene and every
+    """The run as one JSON document (module docstring, "The report"): the machine, its baseline, the scene and every
     call's cells."""
     return {
         "date": datetime.now(UTC).date().isoformat(),

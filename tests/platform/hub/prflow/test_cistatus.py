@@ -608,7 +608,7 @@ def test_a_carried_review_is_named_and_the_head_still_needs_its_own_run(clock: F
 def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.MonkeyPatch) -> None:
     """The baseline carry (ADR-1525) keeps Review 1 for a head the reader has no review of."""
     row = [ORG, uuid7(), 7, REPO, None, HEAD, "develop", "feature", [], False, False, None, None, None, False, 70, "x"]
-    row += [None, None, None, None, None, None, None, 0, None, None, False, False]
+    row += [None, None, None, None, None, None, None, 0, None, None, False, False, None]
     row += ["no_defect", True, None, None, None, None, None]
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     found = cistatus._eligible(row, CHAIN[REPO])
@@ -628,6 +628,55 @@ def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.Mo
     found = cistatus._eligible(row, CHAIN[REPO])
     assert found is not None
     assert found.start is None
+
+
+OWN_ROW: dict[str, Any] = {"check_details": {"ignores": [["hub/pull request flow", "ignore_own_task"]]}}
+"""The kept facts of #3760 and #3762 on 2026-12-28: the pull request ignores a row for its own task."""
+
+
+def test_the_entry_names_a_refused_row_and_its_reason_in_every_state(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: "the start is due" and later "passed", while nothing said why the head is not merged. The state stays
+    the one of the light checks, and the words go once the row is accepted."""
+    now, named = clock(), "; ignore_own_task: hub/pull request flow"
+    _reviewed(owner, repo)
+    _facts(owner, repo, **OWN_ROW)
+    assert _shown(hub_pool, now) == ("pending", f"the start is due{named}", PAGE_URL)
+    assert _pass(hub_pool, now, Posting()) == {}  # posted once
+    _started(owner, repo, now, "claimed", "done")
+    assert _shown(hub_pool, now)[:2] == ("pending", f"started, waits for the run{named}")
+    _run(owner, 901, "completed", now, conclusion="success")
+    assert _shown(hub_pool, now) == ("success", f"passed{named}", _run_url(901))
+    _facts(owner, repo)
+    assert _shown(hub_pool, now)[:2] == ("success", "passed")
+
+
+def test_a_refused_row_is_named_at_once_where_the_head_would_have_no_entry(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Before Review 1 while the task works, and where the page lists the runs by itself; facts of an earlier head and
+    an entry that did not read name nothing."""
+    task = _task(owner, repo)
+    _coordinated(owner, task, _kept_state(clock, step=machine.QUICK, wait_reason=machine.QUICK_RUNNING))
+    _facts(owner, repo, head=NEXT, **OWN_ROW)
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    _facts(owner, repo, check_details={"ignores": [["a.csv", "ignore_unread"]]})
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    _facts(owner, repo, **OWN_ROW)
+    said = "not started: no clean Review 1 yet; ignore_own_task: hub/pull request flow"
+    assert _shown(hub_pool, clock()) == ("pending", said, PAGE_URL)
+    owner.execute("DELETE FROM hub.core_head_light")
+    _run(owner, 901, "completed", clock(), conclusion="success", event="pull_request")
+    assert _shown(hub_pool, clock())[:2] == ("success", "passed; ignore_own_task: hub/pull request flow")
+
+
+def test_a_long_row_is_cut_and_the_reason_and_the_number_of_the_others_stay() -> None:
+    rows = [("r" * 300, "ignore_task_closed"), ("b", "ignore_unnamed"), ("c", "ignore_too_far")]
+    said = cistatus._with_refused(Entry("failure", "f" * 140, PAGE_URL), rows).description
+    assert len(said) == cistatus.DESCRIPTION_MAX
+    assert "; ignore_task_closed: r" in said
+    assert said.endswith("r… (+2 more)")
 
 
 def test_a_head_that_moves_during_the_run_leaves_the_run_to_its_own_entry(

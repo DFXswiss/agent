@@ -11,7 +11,8 @@ tasks of another organization's topic with the same ref (ADR-906 section 1, "A t
 seeded tables are vacuumed and analysed first, and the heap frozen as the served hub freezes it
 (`agent_hub.app.freeze_start_heap`). Each call runs three first requests, then `WARM` warm ones, one at a time over the
 hub's pool, so each of its connections runs each statement more often than psycopg's threshold of five executions before
-it prepares one: a statement whose generic plan is slow fails here.
+it prepares one: a statement whose generic plan is slow shows here. A time over the bound is reported at the end of the
+output and fails nothing (ADR-3753, `overrun.py`); a failure of the hub's measurement and a wrong answer still fail.
 
 Heavy (it builds hundreds of thousands of rows): it runs only where `-m volume` names it, by hand with the other volume
 tests (`make platform-volume`; `tests/platform/conftest.py`, `deselect_volume`). Its figures are in
@@ -34,6 +35,7 @@ from tests.platform.hub.boards.conftest import desk, discovered, fresh_state, pu
 from tests.platform.hub.boards.support import board_of, column, get, ok
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.volume import overrun
 from tests.platform.hub.workflows.support import Flow, assign, capture, fields, status, topic
 
 pytestmark = [pytest.mark.volume, pytest.mark.timeout(3600)]
@@ -208,5 +210,5 @@ def test_a_board_of_a_large_topic_and_its_workflow_hold_the_bound(desk: Desk) ->
         return flow.put()
 
     results["PUT workflow"] = _measure(desk, "PUT workflow", change)
-    failed = {label: result for label, result in results.items() if result[0]}
-    assert not failed, failed
+    # a time over the bound is reported, never a failure (ADR-3753, `overrun.py`)
+    overrun.report("requests or statements over 100 ms", (f"{k}: {v}" for k, v in results.items() if v[0]))

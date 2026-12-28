@@ -40,6 +40,12 @@ the entry names the state of that start in place of `ON_PLATFORM` unless a confl
 words name no moving value, so a wait costs no request while it stays the same.
 A head without the entry is neither merged early nor held: nothing reads the entry ("No check of the head").
 
+**A refused row** (`_with_refused`, ADR-3374). While the hub refuses a row of the test runs the pull request ignores, no
+check of GitHub is red and yet nothing merges the head, so the entry names the row and the reason behind its own words,
+from the first pass that knows them, also where the head would have no entry yet or its runs are on the page by
+themselves. The state stays the one of the light checks alone. An entry that did not read is the hub's own matter and is
+not named (`ignores.refused`).
+
 The runs are those of the hub's mirror of GitHub's `workflow_run` deliveries (`hub.gh_workflow_run`, ADR-2032 S4), so a
 run a person or a session starts by hand on the head shows in the same entry, and nothing polls GitHub. A run of an
 event in `LISTED` is on the page by itself: a head whose light checks all ran so gets no second entry; an entry written
@@ -104,7 +110,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import personwaits
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import ignores, review_columns
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light, machine
 from agent_hub.coordinator import store as coordinator
@@ -194,6 +200,10 @@ WORKING = frozenset(
 WORK_STEPS = frozenset({machine.QUICK, machine.FIXING, machine.CONFLICT})
 """The coordinator's steps whose job the author's session works on: no entry."""
 ASKS = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED})
+DESCRIPTION_MAX = 140
+"""The most characters GitHub takes of a description."""
+SAID_MAX = 80
+"""The most of an entry's own words beside a refused row (`_with_refused`), so the row and its reason have room."""
 RUNS = "runs"
 PENDING, SUCCESS, FAILURE, ERROR = "pending", "success", "failure", "error"
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
@@ -229,7 +239,9 @@ _HEADS = (
     "     WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha = p.head_sha"
     "     AND i.recorded_at >= s.recorded_at AND i.kind = 'ask' AND i.detail ->> 'reason' = 'ci_lost'"
     "     AND COALESCE(i.detail ->> 'cycle', '0') = s.cycle)"
-    "   ELSE false END, l.failure IS NOT NULL, " + review_columns.COLUMNS + ""
+    "   ELSE false END, l.failure IS NOT NULL,"
+    " CASE WHEN f.head_sha = p.head_sha THEN f.facts -> " + ignores.KEPT + " END, "
+    "" + review_columns.COLUMNS + ""
     " FROM page p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number" + _MIRRORED + ""
     " LEFT JOIN hub.gh_pull g ON g.repository_id = m.id AND g.number = p.number AND g.owner = m.owner"
@@ -248,7 +260,8 @@ _HEADS = (
 facts, its last entry, the newest start of its head (`core_pull_intent_pull`), whether that is of the open cycle
 (`store.read_pull`, `cycle`) and whether no further attempt follows it (`Start.last`: more starts the rate limit refused
 than `plan.LIMITED_TRIES`, counted as `store._lost_limited` does, or, after one that never reached the hub's call, the
-question `ci_lost`; both are read only for such a start), and the review columns. The page is picked first
+question `ci_lost`; both are read only for such a start), the rows it may not ignore, by the facts of exactly its head,
+and the review columns. The page is picked first
 (`MATERIALIZED`): joined to every open pull request, the review columns made the planner scan the whole tables of the
 reviews (ADR-1191)."""
 _LEADS = (
@@ -551,6 +564,8 @@ class Head:
     """Read only for a head without a clean Review 1 or with a conflict (`_led`)."""
     noted: bool = False
     """Its row says that a write failed or had no turn yet, so the pass finds it once its pull request ended."""
+    refused: tuple[tuple[str, str], ...] = ()
+    """The rows of the test runs the pull request may not ignore, with their reasons (`ignores.refused`)."""
 
     @property
     def due(self) -> bool:
@@ -649,10 +664,11 @@ def of_runs(head: Head, runs: Sequence[Run], *, over: bool = False) -> Entry | N
 
 def waiting(head: Head, now: datetime, page: str) -> Entry | None:
     """The entry of a head without a run: the true reason it has none; None for no entry at all, only while the head has
-    none yet (`_silent`). The words of a start that no other one follows (`_over`) are an `error`."""
+    none yet (`_silent`) and no refused row. The words of a start that no other one follows (`_over`) are an
+    `error`."""
     said = _start(head, now) if head.due else _awaited(head, now)
     if said is None:
-        if head.kept is None:
+        if head.kept is None and not head.refused:
             return None
         said = _silent(head)
     ended = said == _start(head, now) and _over(head, now)
@@ -662,7 +678,7 @@ def waiting(head: Head, now: datetime, page: str) -> Entry | None:
 def _silent(head: Head) -> str:
     """The true words of a head that should have no entry but has one, which GitHub cannot delete."""
     waits = head.lead is not None and head.lead.person
-    if waits and head.kept is not None and head.kept.description == ON_PLATFORM:
+    if waits and head.kept is not None and head.kept.description.startswith(ON_PLATFORM):
         return ON_PLATFORM  # stays while its task works: the entry never changes with each turn, but it never begins so
     if head.review1 == "defects":
         return "not started: Review 1 found a merge blocker"
@@ -730,9 +746,29 @@ def _start(head: Head, now: datetime) -> str:
     return ("Review 1 carried over from the reviewed head; " if head.carried else "") + said
 
 
+def _with_refused(entry: Entry, refused: Sequence[tuple[str, str]]) -> Entry:
+    """The entry that also names the refused rows (module docstring): its own words, then the first row with its reason
+    and how many more there are, within `DESCRIPTION_MAX`. A name too long is cut, the reason never; the notice to the
+    task names every row."""
+    if not refused:
+        return entry
+    row, reason = refused[0]
+    more = f" (+{len(refused) - 1} more)" if len(refused) > 1 else ""
+    said = f"{entry.description[:SAID_MAX]}; {reason}: "
+    room = DESCRIPTION_MAX - len(said) - len(more)
+    name = row if len(row) <= room else row[: room - 1] + "…"
+    return replace(entry, description=f"{said}{name}{more}")
+
+
 def desired(head: Head, runs: Sequence[Run], now: datetime, page: str) -> Entry | None:
-    """The entry the head should show; None for no entry, or to leave the last one as it is."""
-    if head.kept is None:
+    """The entry the head should show, with its refused rows (`_with_refused`); None for no entry, or to leave the last
+    one as it is."""
+    found = _desired(head, runs, now, page)
+    return None if found is None else _with_refused(found, head.refused)
+
+
+def _desired(head: Head, runs: Sequence[Run], now: datetime, page: str) -> Entry | None:
+    if head.kept is None and not head.refused:
         judged = _judged(head, runs)
         if len(judged) == len(head.workflows) and all(run.event in LISTED for run, _ in judged.values()):
             return None  # the page lists these runs by itself
@@ -802,7 +838,7 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
     workflows = light.workflows_of(repo) or dispatch.names_of(trusted)
     if chain.is_long_lived(head_ref) or not workflows or not _required(lifecycle, base, row[8] or ()):
         return None
-    columns = row[29:]
+    columns = row[30:]
     review1 = review_columns.words(columns)[0]
     # only a start of the open cycle: a reopened pull request gets one of its own
     begun = row[17] is not None and row[26] is True
@@ -823,6 +859,7 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
         held=row[11] == "held" and not review_columns.released(row[12], columns),
         start=Start(row[17], row[18], tuple(row[19] or ()), last=bool(row[27])) if begun else None,
         noted=row[28] is True,
+        refused=ignores.refused(row[29]),
     )
 
 

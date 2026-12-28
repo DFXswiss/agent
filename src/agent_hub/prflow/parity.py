@@ -809,10 +809,12 @@ def _periods(views: Iterable[View], says: Callable[[str], str | None]) -> list[P
 
 
 def _views(history: History, head: str) -> list[View]:
-    """How the planner saw `head`: each status it recorded, since when and until when (None: it still stands)."""
-    seen = sorted(
-        ((i.sent, i.detail.get("description", "")) for i in history.intents if i.kind == "status" and i.head == head),
+    """How the planner saw `head`: each status it recorded, since when and until when (None: it still stands). The
+    reasons of a refused row (`HEAVY_ROWS` with `:`) are left out: the plan is the one of `HEAVY_ROWS`."""
+    texts = (
+        (i.sent, i.detail.get("description", "")) for i in history.intents if i.kind == "status" and i.head == head
     )
+    seen = sorted((at, HEAVY_ROWS if text.startswith(f"{HEAVY_ROWS}:") else text) for at, text in texts)
     return [(at, seen[n + 1][0] if n + 1 < len(seen) else None, text) for n, (at, text) in enumerate(seen)]
 
 

@@ -235,7 +235,7 @@ class World:
         row += [False, 70, "invented-org"]
         newest = [start for start in self.starts if (start.number, start.head) == (number, sha)][-1:]
         row += [newest[0].at, newest[0].at, list(newest[0].outcomes)] if newest else [None, None, None]
-        row += [*self._entry(sha), bool(newest), False, self._noted(sha)]
+        row += [*self._entry(sha), bool(newest), False, self._noted(sha), None]
         return [*row, "no_defect", True, None, None, None, None, None]
 
     def _noted(self, sha: str) -> bool:
