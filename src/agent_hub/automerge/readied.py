@@ -20,8 +20,9 @@ the hub included, ends in the whole build as before:
   `hubfacts.REBUILD_S`, without a failed read. Never a build that judged an ignored row (`ignores.judged`): the task
   the row names may close, and no delivery says so.
 - **No person holds the draft**, the head is no fork's and no release's, the rows of its heavy runs are judged
-  (`carriable`) and nobody approves the head: whoever does may gain or lose the right to write without a delivery, so
-  the approval may begin or cease to count (`hubfacts.Used`). The facts of the others depend on more than the draft.
+  (`carriable`) and the build asked for nobody's right to write, that of an approver or, while the comments decide, of
+  the poster of a visual review: it may come or go without a delivery (`hubfacts.Used`). The facts of the others depend
+  on more than the draft.
 - **The merge commit has no word of its own**: GitHub may make another merge commit of the same head and base at the
   Ready. Neither the old nor the new one, also when they are the same, may have a check or a workflow run of its own:
   one that ended since the build moves nothing of the pull request, whose row knows only the checks of its head. The

@@ -603,7 +603,9 @@ class AppRead:
             answer = await ask()
         except GitHubAppError as error:
             if error.code == "not_found" and ground:
-                self.stands.keep(key, ground, (None, ""), asked=now, begun=begun)
+                # as old as the listing of its directory where that says so (`_missing`)
+                asked, known = min((now, begun), self.grounds.get(_key(kind, path, query), (now, begun)))
+                self.stands.keep(key, ground, (None, ""), asked=asked, begun=known)
             raise
         found = (answer, "") if kind == "list" else (answer.data, answer.link)
         if found[0] is not None:
@@ -1000,13 +1002,15 @@ class Used:
     """When the oldest used answer about a file of each branch was asked."""
     begun: set[int] = field(default_factory=set)
     """The numbers the used answers about the repository and its rules were asked under (`standing.Standing.begin`)."""
-    approvers: bool = False
-    """Someone approves the head, whether the approval counts or not: that follows from a permission no delivery
-    names."""
+    people: bool = False
+    """The build asked what someone may do in the repository, an approver or the poster of a visual review, whatever the
+    answer was: no delivery names a change of it."""
 
     def note(self, key: Key, asked: datetime, begun: int) -> None:
         path, ref = key[1], dict(key[2]).get("ref")
-        if standing.REPOSITORY_RE.fullmatch(path) is not None:
+        if "/collaborators/" in path:
+            self.people = True
+        elif standing.REPOSITORY_RE.fullmatch(path) is not None:
             self.begun.add(begun)
         elif ref is not None and standing.CONTENTS_RE.fullmatch(path) is not None:
             self.branches[ref] = min(asked, self.branches.get(ref, asked))
@@ -1479,9 +1483,6 @@ async def _approvals(read: Any, repo: str, number: int, head: str) -> dict[str, 
         kept = [review for review in found if review is not None]
         requested = reviews.changes_requested(kept)
         approvers = sorted(login for login in reviews.approvals_of(kept, head) if not login.endswith("[bot]"))
-        used = USED.get()
-        if used is not None and approvers:
-            used.approvers = True
         counted = 0
         for login in approvers[:MAX_APPROVALS]:
             try:
@@ -2866,14 +2867,14 @@ def _merge_of(pull: Mapping[str, Any]) -> str | None:
 
 
 def _drafted(context: Any, read: AppRead, job: _Job, built: Built, used: Used) -> readied.Drafted | None:
-    """What the build of a draft was built from, for its Ready (`readied`); None for one that is no draft, whose head
-    someone approves, whose base or default branch had no proven and settled tip when the build's answers about its
-    files were asked, or while the answers about the repository and the rules of the base do not both stand as the build
-    read them."""
+    """What the build of a draft was built from, for its Ready (`readied`); None for one that is no draft, that rests on
+    what a person may do in the repository (`Used.people`), whose base or default branch had no proven and settled tip
+    when the build's answers about its files were asked, or while the answers about the repository and the rules of the
+    base do not both stand as the build read them."""
     repo = job.pull.full_name
     path = f"/repos/{repo}/pulls/{job.pull.number}"
     pull, asked_at = _obj(read.known(path)), read.asked_at(path)
-    if built.facts.get("draft") is not True or not pull or asked_at is None or used.approvers:
+    if built.facts.get("draft") is not True or not pull or asked_at is None or used.people:
         return None
     default = _obj(_obj(pull.get("base")).get("repo")).get("default_branch")
     if not isinstance(default, str):
@@ -3015,6 +3016,25 @@ def _keep(connection: Connection, job: _Job, built: Built | None, failure: str |
     return done
 
 
+@contextlib.contextmanager
+def _noting(job: _Job) -> Iterator[tuple[dict[Ask, None], list[str], Used]]:
+    """The context of one build: what it may take from the deliveries and the proven tips of `job`, and what is noted of
+    it: its reads, their failures and the shared answers it used."""
+    asks: dict[Ask, None] = {}
+    faults: list[str] = []
+    used = Used()
+    noted, heard, using = ASKS.set(asks), FAULTS.set(faults), USED.set(used)
+    holding, known = HELD.set(job.held), TIPS.set(job.tips)
+    try:
+        yield asks, faults, used
+    finally:
+        TIPS.reset(known)
+        HELD.reset(holding)
+        USED.reset(using)
+        FAULTS.reset(heard)
+        ASKS.reset(noted)
+
+
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,
                      records: bool) -> None:  # fmt: skip
     """Build, keep and count the facts of one taken pull request (`build_due`)."""
@@ -3028,47 +3048,37 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     classes = switches is not None and switches.enabled(FINDING_CLASSES)  # ADR-2294; no switches (a test's): off
     built: Built | None = None
     failure: str | None = None
-    asks: dict[Ask, None] = {}
-    faults: list[str] = []
-    used = Used()
-    noted, holding, known, heard = ASKS.set(asks), HELD.set(job.held), TIPS.set(job.tips), FAULTS.set(faults)
-    using = USED.set(used)
-    try:
-        built = await build(
-            read,
-            pull.full_name,
-            pull.number,
-            protected=PROTECTED_PATHS,
-            now=job.at,
-            triage=pull.coordinated,
-            fell_back=job.fell_back,
-            **_named(classes=classes),
-        )
-        built = await ignores.with_ignores(
-            context, read, pull.full_name, pull.number, built, org_id=job.org_id, repo_id=pull.repo_id, now=job.at,
-            repairing=job.repairing,
-        )  # fmt: skip
-        if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
-            built = await basemerge.with_overlap(read, pull.full_name, built)
-        # ADR-1688: the inputs of the merge assessment, only while the executor is on
-        if merge_inputs.enabled(switches):
-            built = await merge_inputs.with_inputs(read, pull.full_name, built, gated=job.gated)
-        # the carry by the records (`visual_carry`): unchanged, and no read, without a visual record of the head
-        built = await visual_carry.with_carry(read, pull.full_name, pull.number, built, job.visual)
-    except GitHubAppError as error:
-        if is_holding(error):
-            raise
-        failure = error.code
-    except Unbuilt as error:
-        failure = error.code
-    except Moved:
-        failure = "moved"
-    finally:
-        USED.reset(using)
-        FAULTS.reset(heard)
-        TIPS.reset(known)
-        HELD.reset(holding)
-        ASKS.reset(noted)
+    with _noting(job) as (asks, faults, used):
+        try:
+            built = await build(
+                read,
+                pull.full_name,
+                pull.number,
+                protected=PROTECTED_PATHS,
+                now=job.at,
+                triage=pull.coordinated,
+                fell_back=job.fell_back,
+                **_named(classes=classes),
+            )
+            built = await ignores.with_ignores(
+                context, read, pull.full_name, pull.number, built, org_id=job.org_id, repo_id=pull.repo_id, now=job.at,
+                repairing=job.repairing,
+            )  # fmt: skip
+            if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
+                built = await basemerge.with_overlap(read, pull.full_name, built)
+            # ADR-1688: the inputs of the merge assessment, only while the executor is on
+            if merge_inputs.enabled(switches):
+                built = await merge_inputs.with_inputs(read, pull.full_name, built, gated=job.gated)
+            # the carry by the records (`visual_carry`): unchanged, and no read, without a visual record of the head
+            built = await visual_carry.with_carry(read, pull.full_name, pull.number, built, job.visual)
+        except GitHubAppError as error:
+            if is_holding(error):
+                raise
+            failure = error.code
+        except Unbuilt as error:
+            failure = error.code
+        except Moved:
+            failure = "moved"
     if built is not None and asks:
         # the build's own read of it, never a request: a failure here would lose the finished build
         learn(pull.full_name, pull.number, _obj(read.known(f"/repos/{pull.full_name}/pulls/{pull.number}")), asks)
