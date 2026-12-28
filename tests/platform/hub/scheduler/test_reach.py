@@ -25,12 +25,13 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials import eligibility
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import PROGRAM_RECORDS
+from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.models import limits
 from agent_hub.scheduler import health, load, reach, settings
 from agent_hub.scheduler.core import NO_SUBSCRIPTION, Capacity, NoPlacement, Placement, choose
 from agent_hub.sessions import child_retry, recovery
+from agent_hub.subscriptions import accounts
 from agent_hub.workgroups.read import device_window, org_devices
 from agent_runner.model import orders
 from tests.platform.hub.device.support import org_device_scene
@@ -186,9 +187,9 @@ def program_record(desk: Desk, owner: str, owner_kind: str, *, primary: bool = T
     return record
 
 
-def released(desk: Desk, org: str) -> str:
-    """A further subscription of the first program of the writer, released for `org`; its record ID."""
-    record = stored(desk, desk.scene.writer.id)
+def released(desk: Desk, org: str, kind: str = reach.OWN_SUBSCRIPTION) -> str:
+    """A further subscription of the writer of `kind` (the first program's), released for `org`; its record ID."""
+    record = stored(desk, desk.scene.writer.id, kind)
     desk.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
         record,
@@ -334,14 +335,15 @@ def test_a_refusal_any_device_would_make_takes_no_device_out(two: Desk, reason: 
     assert lacking(two, own) == {device}
 
 
-def stored(desk: Desk, owner: str) -> str:
-    """A further subscription record of `owner` as the hub keeps it (its contents do not matter here)."""
+def stored(desk: Desk, owner: str, kind: str = reach.OWN_SUBSCRIPTION) -> str:
+    """A further subscription record of `owner` of `kind` as the hub keeps it (its contents do not matter here)."""
     record = str(uuid7())
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, false)",
         record,
         owner,
+        kind,
         b"ct",
         bytes(64),
         desk.hub.clock(),
@@ -701,6 +703,48 @@ def test_an_own_subscription_that_serves_no_session_bars_nothing(two: Desk, walk
     assert lacking(two, found) == set()
     refuse(two, record, other_device, version=1)
     assert lacking(two, found) == {other_device}
+
+
+@WALKS
+def test_an_own_subscription_of_an_account_released_for_the_organization_bars_nothing(
+    two: Desk, walk: reach.Walk
+) -> None:
+    """The rule of a duplicate account (`accounts.own_duplicate`), the same for both agent programs: the own
+    subscription gives way to the released one of the same account, without a setting. A person's released record of
+    the second program counts only once a device opens it; until then the own one serves and bars."""
+    writer, device, other_device = two.scene.writer.id, two.scene.device.id, two.scene.other_device.id
+    record = released(two, two.org, walk.own_kind)
+    own_record(two, writer, walk.own_kind)
+    assert offered_to(two, walk) == own_of(walk, writer)  # no account is known yet
+    with two.hub.pool.connection() as connection:
+        for named in (UUID(record), None):
+            accounts.measured(connection, UUID(writer), named, "a" * 64, two.hub.clock(), kind=walk.own_kind)
+    if walk.program is not None:
+        assert offered_to(two, walk) == own_of(walk, writer)
+        features(two, PROGRAM_PERSONAL, other_device)
+    found = offered_to(two, walk)
+    assert ([item for item, _owner in found.released], found.own) == ([record], None)
+    assert lacking(two, found) == (set() if walk.program is None else {device})
+
+
+def test_an_own_login_of_an_account_the_organization_holds_bars_until_a_device_opens_the_further_record(
+    two: Desk,
+) -> None:
+    """A further record of the organization counts as the duplicate only once a device announced
+    `model.program_records`: before, the own login is all the session has, whatever else the device opens."""
+    writer, devices = two.scene.writer.id, [two.scene.device.id, two.scene.other_device.id]
+    holds_key(two, two.org, *devices)
+    record = program_record(two, two.org, "org", primary=False)
+    own_record(two, writer, SECOND.own_kind)
+    with two.hub.pool.connection() as connection:
+        for owner, named in ((two.org, UUID(record)), (writer, None)):
+            accounts.measured(connection, UUID(owner), named, "a" * 64, two.hub.clock(), kind=SECOND.own_kind)
+    assert offered_to(two, SECOND) == own_of(SECOND, writer)
+    features(two, PROGRAM_PERSONAL, *devices)
+    assert offered_to(two, SECOND) == own_of(SECOND, writer)
+    features(two, PROGRAM_RECORDS, devices[1])
+    found = offered_to(two, SECOND)
+    assert ([item for item, _owner in found.released], found.own) == ([record], None)
 
 
 @WALKS

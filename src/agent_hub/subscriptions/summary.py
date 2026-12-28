@@ -90,7 +90,7 @@ With `part` the answer is one page of one list instead (`PARTS`, `part_page`), m
 the headline of a variant (`OrgFigure`, None without a figure). The rows are the further subscriptions the one rule
 releases for the organization (`agent_hub.subscriptions.shared.released_in`: named by their use, or the operator's
 pool while the verified platform log grants it), built by `shared_rows`, and the subscriptions of a further program's
-family released by the same rule (`Release.orderable`, their family as provider).
+family released by the same rule while a device opens them (`Shared.opened`, their family as provider).
 A stored subscription no list shows yet is in no figure (`shared.listed`, ADR-1892 sections 6d and 6e).
 The headline is one per program (`provider`): a session draws only on its own program's subscriptions, so the mean over
 both would judge it by a quota it cannot use (`agent_hub.urgency.rule.VARIANTS`). No own
@@ -1616,13 +1616,15 @@ def org_rows(
     admin: bool = False,
 ) -> list[Row]:
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the further subscriptions of
-    either program the one rule releases for it and the decision can give a session (`Release.orderable`) - the order
-    of the rows of a viewer without own records (`subscription_rows`), so both sum alike -, each with the limits of
-    every key it is kept under (`limits.states_of`), only those a list shows (`shared.listed`). `devices`: only the
-    subscriptions whose owner's records one of these devices opens
+    either program the one rule releases for it and a device opens (`Shared.opened`) - the order of the rows of a
+    viewer without own records (`subscription_rows`), so both sum alike -, each with the limits of every key it is kept
+    under (`limits.states_of`), only those a list shows (`shared.listed`). `devices`: only the subscriptions whose
+    owner's records one of these devices opens
     (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
-    session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the subscriptions
-    the sessions on these devices may actually run on; None: all of them. For an admin's private organization while the
+    session's access applies, `agent_hub.models.access._shared`, in one statement for every device), one that needs a
+    device feature (`shared.Release.needs`) only through those that announced it, one the operator's pool alone
+    releases (`shared.Release.only_pooled`) only through a platform device - the subscriptions the
+    sessions on these devices may actually run on; None: all of them. For an admin's private organization while the
     switch `admin_private_accesses` is on (`admin`, ADR-1907) also those of the organizations its sessions are served
     for (`shared.admin_orgs_of`), as they are placed on them; never the other way."""
     served = [org, *(UUID(found) for found in admin_orgs_of(connection, [str(org)], on=admin))]
@@ -1630,17 +1632,21 @@ def org_rows(
     private = str(org) if len(served) > 1 else None
     releases = released_in(connection, [str(found) for found in served], platform, kinds=KINDS, private=private)
     # one that no device of its organization opens counts as none (`Shared.opened`)
-    usable = [item for item in shown(connection, [found for found in releases if found.orderable()]) if item.opened]
+    usable = [item for item in shown(connection, releases) if item.opened]
     if devices is not None:
         # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
         from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
 
-        opened = eligible_owners_of(connection, devices, {str(item.owner) for item in usable})
-        # a further record of a further program needs a device that keeps those records by ID as well (ADR-1882)
-        by_id = {item.id for item in releases if item.family() is not None and not item.primary}
-        holders = {str(item.owner) for item in usable if item.id in by_id}
-        keeping = eligible_owners_of(connection, records_devices(connection, devices), holders) if holders else set()
-        usable = [item for item in usable if UUID(str(item.owner)) in (keeping if item.id in by_id else opened)]
+        # a further record of a further program needs a device that announced it opens those (ADR-1882)
+        # and one the operator's pool alone releases, of either program, a platform device
+        needs = {item.id: (item.needs(), item.only_pooled()) for item in releases}
+        opened: dict[tuple[str | None, bool], set[UUID]] = {}
+        for need in {needs[item.id] for item in usable}:
+            feature, pooled = need
+            among = devices if need == (None, False) else records_devices(connection, devices, feature, platform=pooled)
+            holders = {str(item.owner) for item in usable if needs[item.id] == need}
+            opened[need] = eligible_owners_of(connection, among, holders)
+        usable = [item for item in usable if UUID(str(item.owner)) in opened[needs[item.id]]]
     usable = listed(connection, usable)
     keys = {str(item.id): [str(item.id)] for item in usable}
     for item in usable:

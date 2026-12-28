@@ -396,6 +396,15 @@ OLD_SSH_HELPER = (
     " Release it (request_operation type workvm.release) and call again once the device has built the current work"
     " image."
 )
+PLATFORM_DEVICE = (
+    "This VM runs on a device of the platform, or on one this device cannot prove to be its organization's own; such a"
+    " device may never read or use a credential (rule E-62). No vault item or SSH key was opened and nothing ran."
+)
+"""A placed VM whose target is no proven own device of the organization (`WorkVms.credentials_allowed`)."""
+RELEASE_IT = (
+    " Release it (request_operation type workvm.release) and call again: a new work VM of a session on a device of its"
+    " organization runs on such a device."
+)
 SSH_RELAY = "The SSH agent connection of the work VM did not start; no SSH key was forwarded, nothing ran. Try again."
 SSH_FULL = (
     f"At most {sshagent.MAX_PER_VM} jobs with SSH keys run at once in one work VM; no SSH key was forwarded and nothing"
@@ -7262,11 +7271,23 @@ class WorkVms:
         result["resources"] = body
         return result
 
+    def credentials_allowed(self, vm: WorkVm) -> bool:
+        """Whether a job in `vm` may get a vault item or the use of an SSH key (rule E-62, ADR-101): the device that
+        runs the VM reads what its calls carry. A VM of this device may, by the hub's answer for each item; one on
+        another device only when this device's own verified logs prove an own device of the organization
+        (`PlacedSource.own_target`), whatever the hub placed. Everything else counts as a platform device."""
+        if vm.remote_placement is None:
+            return True
+        return self.deps.placed is not None and self.deps.placed.own_target(vm)
+
     async def vault_items(
         self, context: Any, vm: WorkVm, session: LocalSession, entries: Sequence[Mapping[str, Any]], env_tool: str
     ) -> list[vault_vm.Placed]:
-        """The vault items of a job in `vm` (ADR-904 stage S1c): the VM's helper must place them (`OLD_HELPER`), then
-        each is asked from the hub for the session and opened (`vault_vm.place`); `CheckFailed` with the reason."""
+        """The vault items of a job in `vm` (ADR-904 stage S1c): the VM's device may read them (`credentials_allowed`)
+        and its helper must place them (`OLD_HELPER`), then each is asked from the hub for the session and opened
+        (`vault_vm.place`); `CheckFailed` with the reason."""
+        if not self.credentials_allowed(vm):
+            raise CheckFailed("rights_denied", message=PLATFORM_DEVICE + RELEASE_IT)
         await self._helper_at_least(vm, jobs.VAULT_HELPER, OLD_HELPER)
         return await vault_vm.place(context, session.id, entries, env_tool)
 
@@ -7285,7 +7306,11 @@ class WorkVms:
         (`ssh.open_keys`), and the relay is ready before the job starts; a refusal is the tool error of its code
         (`VAULT_ERRORS`) with the reason, a relay that does not answer `unavailable` (`SSH_RELAY`). Beyond
         `sshagent.MAX_PER_VM` running forwardings of the VM the call is `unavailable` (`SSH_FULL`) before the hub is
-        asked."""
+        asked. A VM whose device may not use a credential (`credentials_allowed`) gets none: that device could ask for
+        signatures while the relay is open."""
+        if not self.credentials_allowed(vm):
+            self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error=platform_device")
+            raise CallFailed("forbidden", PLATFORM_DEVICE + RELEASE_IT)
         if not self.ssh_agents.room(vm):
             self.deps.log(f"runner.workvm ssh_refused session_id={session.id} error=full")
             raise CallFailed("unavailable", SSH_FULL)

@@ -19,7 +19,7 @@ Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/s
   A device whose runner does not announce it neither gets nor hands over a work VM and works as before.
 - **Deploy order: the hub first, then the runners.**
   The hub of this release knows the two raise files `runner_raises/PR-3488.json`, the state `stopped` of a placement ([ML-18-STOPPED-PLACEMENTS.md](ML-18-STOPPED-PLACEMENTS.md)) and the token.
-  The switch goes on only after both run everywhere.
+  The switch waits for no runner: the hub also keeps out every device whose runner is below version 141 or unknown ([ML-18-END-DECIDED-AT-HUB.md](ML-18-END-DECIDED-AT-HUB.md)).
 - **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-3488.json`, kind `rule`, as for `run.placed` in [ADR-1776.md](ADR-1776.md)).
   A raise of the kind `vm` is for an order about a VM an older runner would carry out wrongly (ADR-1932).
   Here there is none: the hub gives a placement only to a device that announced the token, and takes a start for placing only from such a device.

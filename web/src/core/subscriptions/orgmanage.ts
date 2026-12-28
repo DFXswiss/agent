@@ -45,6 +45,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type RequestsContext, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
+import { programAccount } from './addresses';
 import { orgFirst, orgList, sealedRecords } from './onelist';
 import type { Reading } from './ownmanage';
 
@@ -58,8 +59,9 @@ export const revokeUrl = (provider: Program): string => (provider === 'openai' ?
 /** Whether a login of the provider names its account, which shows two of one account: the second provider's. */
 const namesAccount = (provider: Program): boolean => provider === 'openai';
 
-/** What tells two logins of one provider apart: the address in lower case and the account the login names. A login of
- *  the first provider names no account and its token no address, so its stored address alone tells. */
+/** What tells two logins of one provider apart: the address in lower case and the account the login names, for a pasted
+ *  token the one the token names (`programAccount`). A login of the first provider names no account and its token no
+ *  address, so its stored address alone tells. */
 export interface ProgramAccount {
   readonly email: string | null;
   readonly account: string | null;
@@ -69,7 +71,7 @@ export function accountOf(body: unknown, provider: Program): ProgramAccount {
   const found = isRecord(body) ? body : {};
   return {
     email: emailOf(provider, found)?.toLowerCase() ?? null,
-    account: namesAccount(provider) && typeof found.account_id === 'string' ? found.account_id : null,
+    account: namesAccount(provider) ? programAccount(found) : null,
   };
 }
 

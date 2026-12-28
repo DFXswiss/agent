@@ -28,9 +28,10 @@ the comparison: where it disagrees with the truth, one of the two is wrong.
 from __future__ import annotations
 
 import random
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from types import MappingProxyType
 from typing import Any
 from uuid import UUID
 
@@ -62,17 +63,31 @@ def _at(seconds: float) -> datetime:
 class Kept:
     """The rows of one task's coordinator, as the statements of the job find them."""
 
-    def __init__(self, rows: Sequence[tuple[int, str, str | None, str | None, str | None]]) -> None:
+    def __init__(
+        self,
+        rows: Sequence[tuple[int, str, str | None, str | None, str | None]],
+        holders: Mapping[int, Set[str]] = MappingProxyType({7: frozenset()}),
+        handed: int | None = None,
+    ) -> None:
+        """`holders`: the pull requests of the task with the heads each had, `handed`: the one it handed back before the
+        last of the `rows`."""
         self.rows, self.found = sorted(rows, key=lambda row: row[0]), list[Any]()
+        self.holders, self.handed = holders, handed
 
     def execute(self, statement: str, params: Sequence[Any]) -> Kept:
         if statement == parity_store.LINKS:
-            self.found = [(7, _at(-(10**6)), True, None)]
+            self.found = [(number, _at(-(10**6)), True, None) for number in self.holders]
         elif statement == parity_store.STOPS:
             self.found = [(_at(at),) for at, step, *_ in self.rows if step == "off"]
+        elif statement == parity_store.HOLDERS:
+            _, numbers, heads, *_ = params
+            self.found = [(number, sha) for number in numbers for sha in heads if sha in self.holders[number]]
         else:
             assert statement == parity_store.JOBS
-            told = [(n, _at(row[0]), "coordinator", *row[1:], None) for n, row in enumerate(self.rows, 1)]
+            kept: list[tuple[Any, ...]] = [(*row, None) for row in self.rows]
+            if self.handed is not None:
+                kept.insert(-1, (self.rows[-1][0] - 1, "handed_back", None, None, None, self.handed))
+            told = [(n, _at(row[0]), "coordinator", *row[1:]) for n, row in enumerate(kept, 1)]
             self.found = [row for row in reversed(told) if row[3] != "off" and -row[0] > params[0]]
         return self
 
@@ -235,18 +250,18 @@ class Told:
             )
             for one in self.tries
         )
-        jobs, drives = self.jobs, self.drives
+        jobs, drives = tuple(self.jobs), self.drives
         if self.told:
             read = parity_store._driven(
                 Kept(self.told), (UUID(int=1), 7), UUID(int=2), (A, B), _at(-(10**6)), led=self.led
             )
-            jobs, drives = read[0], (read[1],)
+            jobs, drives = read.jobs, (read,)
         return History(
             head=self.head,
             intents=tuple(self.planned),
             changes=tuple(sorted(self.changes, key=lambda change: change.at)),
             reviews=tuple(self.reviews),
-            jobs=tuple(jobs),
+            jobs=jobs,
             drives=drives or (Drive((Standing(parity.EVER, "observe" if self.driven else "handed_back"),)),),
             runs=None if self.platform else runs,
             light=() if self.platform else self.light,
@@ -602,11 +617,15 @@ def merges(told: Told) -> None:
 
 def _light_of(told: Told, n: int, file: str) -> str:
     """The runs of a light workflow of a head merged at 0, and what it was then: `green`, `not green`, or `unknown`
-    where the rows cannot tell it: the clocks lie apart, or a further attempt went whose begin nobody keeps."""
-    how = told.chance.choice(("green",) * 6 + ("red", "going", "never", "again", "regreen", "twins", "twins"))
+    where the rows cannot tell it: the clocks lie apart, a further attempt went whose begin nobody keeps, or the mirror
+    lacks when one of two runs was made."""
+    hows = ("red", "going", "never", "again", "regreen", "twins", "twins", "undated", "undated")
+    how = told.chance.choice(("green",) * 6 + hows)
     ended = told.some(1, 900) if how == "going" else -told.some(100, 6000)
     if how == "never":
         return "not green"
+    if how == "undated":
+        return _undated(told, n, file)
     if how == "twins":  # made in one second: the one with the higher ID decides, whatever attempt the other one is at
         older, newer = told.odds(0.5), told.odds(0.5)
         attempt = told.some(1, 3)
@@ -628,6 +647,21 @@ def _light_of(told: Told, n: int, file: str) -> str:
     if how == "going":
         return "unknown" if ended <= CLOCKS else "not green"
     return "not green" if red and how != "again" else "unknown" if how == "regreen" else "green"
+
+
+def _undated(told: Told, n: int, file: str) -> str:
+    """Two runs of a light workflow in either order, both ended long before the merge; of one the mirror lacks when it
+    was made. The one made last decides, and only an end before the other one was made tells which that is."""
+    began = [told.some(-6500, -400) for _ in range(2)]
+    ends = [told.some(since + 1, -130) for since in began]
+    good = [told.odds(0.5), told.odds(0.5)]
+    for run in range(2):
+        told.tries.append(
+            Try(n + 1 + 10 * run, file, began[run], ends[run], "success" if good[run] else "failure", dated=run == 0)
+        )
+    if good[0] == good[1] or ends[1] <= began[0]:
+        return "green" if good[0] else "not green"
+    return "unknown"
 
 
 def fixes(told: Told) -> None:
@@ -795,6 +829,9 @@ def acts(told: Told) -> None:
     known = {YES} if whole else {NO}
     if undated or (dark and whole):
         known = {OPEN} if whole else {NO, OPEN}
+    one, two = told.tries
+    if not one.dated and two.dated and two.began - one.ended >= HOUR:  # it had ended an hour before the other one began
+        known = {NO}
     told.intent("ci_dispatch", 0, known)
 
 

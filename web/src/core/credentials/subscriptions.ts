@@ -1245,7 +1245,9 @@ export class UseChanged extends RequestError {
  *  `seen` is the use the person started from, `wanted` the chosen one, `null` "only measure". An organization or the pool
  *  the person left alone stays as another device set it meanwhile. "Only measure" with a release the person has not seen
  *  is refused (`UseChanged`): neither withdrawing it unseen nor leaving it would be what was chosen. A choice both sides
- *  changed is the same one on both, as each is only on or off. Returns the use the record then holds. */
+ *  changed is the same one on both, as each is only on or off. Nothing allowed is sealed as the empty use (as the tool's
+ *  `subscriptions use --measure`): a record without any use would serve the organization it moves to. Returns the use the
+ *  record then holds. */
 export async function setSubscriptionUse(
   context: RequestsContext,
   id: string,
@@ -1268,8 +1270,7 @@ export async function setSubscriptionUse(
       orgs: [...new Set([...kept, ...unseen, ...added])].sort(),
     };
     if (!isUse(written)) refuse('invalid_argument');
-    delete body.use;
-    if (written.pool || written.orgs.length > 0) body.use = written;
+    body.use = written;
   });
   return written;
 }

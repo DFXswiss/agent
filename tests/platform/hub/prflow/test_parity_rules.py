@@ -2103,6 +2103,11 @@ def _lit(*runs: Run) -> tuple[Run, ...]:
     return (_run(1, ONE, -90, -80), *runs)
 
 
+def _dark(ident: int, ended: float, conclusion: str = "success", file: str = TWO, **more: Any) -> Run:
+    """A run of which the mirror keeps no creation."""
+    return replace(_run(ident, file, ended, ended, conclusion, **more), created_at=None)
+
+
 RED_MERGE = ("unexplained", "merged_not_green")
 COUNTED = ("not_judged", "merge_counted")
 CLOSE_BY, SENT_AGAIN = ("not_judged", "between_passes"), ("not_judged", "state_not_kept")
@@ -2126,7 +2131,21 @@ LIGHTS: dict[str, tuple[tuple[Run, ...], tuple[str, str] | None]] = {
         _lit(_run(2, TWO, -90, -30), _run(2, TWO, -90, 30, "failure", attempt=2)),
         SENT_AGAIN,
     ),
-    "nobody knows when the one that went began": (_lit(replace(_run(2, TWO, -90, 30), created_at=None)), SENT_AGAIN),
+    # whether it was there or not, it had not ended
+    "nobody knows when the one that went began": (_lit(replace(_run(2, TWO, -90, 30), created_at=None)), RED_MERGE),
+    # the end of a run is no creation (Review 2 of #3690): the green one may have been made before the red one
+    "nobody knows which of two was made last": (_lit(_dark(2, -20), _run(3, TWO, -40, -30, "failure")), SENT_AGAIN),
+    "nor where the red one ended later": (_lit(_dark(2, -20, "failure"), _run(3, TWO, -40, -30)), SENT_AGAIN),
+    "nor of two that say no begin": (_lit(_dark(2, -20), _dark(3, -30, "failure")), SENT_AGAIN),
+    "both of them were red": (_lit(_dark(2, -20, "failure"), _run(3, TWO, -40, -30, "failure")), RED_MERGE),
+    "the one without a begin ended before the red one was made": (
+        _lit(_dark(2, -41), _run(3, TWO, -40, -30, "failure")),
+        RED_MERGE,
+    ),
+    "the one without a begin ended before the green one was made": (
+        _lit(_dark(2, -41, "failure"), _run(3, TWO, -40, -30)),
+        None,
+    ),
     "nobody knows the first attempt of one": (_lit(_run(2, TWO, -90, 30, attempt=2)), SENT_AGAIN),
     # two runs made in one second: the one with the higher ID decides, each by its latest attempt
     "the older of two was re-run and red": (
@@ -2188,6 +2207,62 @@ def test_the_light_checks_of_a_merge_are_those_of_the_time_it_happened(
     runs = runs if first == "success" else (*runs, _run(3, TWO, 60, 70, "failure"))
     late = _history("merge_request", _merged(185, A), runs=runs, merged_at=_at(5), requests=(("merge_order", A),))
     assert _judged("merge_request", late) == [expected]
+
+
+REDS = _both(-250, -100, "failure")
+LIT_LATE: tuple[Run, ...] = (_run(1, ONE, -250, -60), _run(2, TWO, -250, -60))
+UNDATED: dict[str, tuple[str, tuple[Rows, ...], dict[str, Any], tuple[str, str]]] = {
+    # the red one may be the older one, so nothing says that the check was red
+    "a fix nobody planned": (
+        "fix_checks",
+        (_job("fix_checks")(5, A),),
+        {"runs": (*LIT_LATE, _dark(3, -100, "failure", ONE))},
+        SENT_AGAIN,
+    ),
+    "a fix nobody planned of a check that was red anyhow": (
+        "fix_checks",
+        (_job("fix_checks")(5, A),),
+        {"runs": (*REDS, _dark(3, -110, file=ONE))},
+        ("unexplained", "no_intent"),
+    ),
+    # it may have begun right after the intent, which ended the state
+    "a fix nobody gave": ("fix_checks", (_intent("fix_checks"),), {"runs": (*REDS, _dark(3, 30))}, SENT_AGAIN),
+    "a fix nobody gave before it was surely there": (
+        "fix_checks",
+        (_intent("fix_checks"),),
+        {"runs": (*REDS, _dark(3, -110))},
+        ("unexplained", "nothing_followed"),
+    ),
+    # it may have gone and been red already when the planner recorded the re-run
+    "a re-run of one of two": (
+        "ci_rerun",
+        (_intent("ci_rerun"),),
+        {"runs": (_run(1, ONE, -50, -5, "failure"), _dark(2, 5, "failure"), _run(1, ONE, -50, 10, attempt=2))},
+        SENT_AGAIN,
+    ),
+    "a wait for the fix of a red check": (
+        "review_1",
+        (_intent("review_1"), {"changes": (Change("head", _at(90), A, B),)}),
+        {
+            "runs": (_dark(1, 5, "failure", ONE), _dark(2, 5, "failure")),
+            "drives": (Drive((Standing(_at(-60), "fixing", "fix_running", None, A, "fix_checks"),)),),
+        },
+        ("not_judged", "reason_not_kept"),
+    ),
+    # it may have been started before the pull request was closed and reopened
+    "a start of the open cycle before": (
+        "ci_dispatch",
+        (_intent("ci_dispatch"), {"changes": ENDS["the pull request was reopened"]}),
+        {"runs": (_dark(1, 85, file=ONE, dispatched=True), _dark(2, 85, dispatched=True))},
+        ("not_judged", "event_not_kept"),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", UNDATED)
+def test_the_end_of_a_run_never_stands_for_the_time_it_was_made(name: str) -> None:
+    kind, rows, fields, expected = UNDATED[name]
+    assert _judged(kind, _history(kind, *rows, **fields)) == [expected]
 
 
 def test_a_merge_before_its_intent_is_not_what_followed_it() -> None:
@@ -2327,12 +2402,13 @@ def test_the_wait_for_a_job_of_the_head_before_explains_nothing_of_the_new_one(
     assert _judged("review_1", replace(history, head=A)) == [expected]
 
 
-def _torn(second: float, *unknown: int, dated: bool = True) -> tuple[Run, ...]:
-    """The runs of both light workflows, the second one `second` minutes after the intent; the mirror keeps no event of
-    the `unknown` ones, and of the second one its begin only if it is `dated`."""
+def _torn(second: float, *unknown: int, undated: int = 0) -> tuple[Run, ...]:
+    """The runs of both light workflows, the first one from the second to the seventh minute after the intent and the
+    second one `second` minutes after it; the mirror keeps no event of the `unknown` ones, and no begin of the one that
+    is `undated`."""
     runs = [_run(1, ONE, 2, 7, dispatched=True), _run(2, TWO, second, second + 5, dispatched=True)]
     runs = [replace(run, dispatched=None) if n in unknown else run for n, run in enumerate(runs, 1)]
-    return (runs[0], runs[1] if dated else replace(runs[1], created_at=None))
+    return tuple(replace(run, created_at=None) if n == undated else run for n, run in enumerate(runs, 1))
 
 
 HOURS: dict[str, tuple[tuple[Run, ...], tuple[str, str]]] = {
@@ -2342,7 +2418,12 @@ HOURS: dict[str, tuple[tuple[Run, ...], tuple[str, str]]] = {
     "the first without its event, too late": (_torn(90, 1), ("unexplained", "partly_followed")),
     "the second without its event, too late": (_torn(90, 2), ("unexplained", "partly_followed")),
     "both without their event, too late": (_torn(90, 1, 2), NOTHING),
-    "the second without its begin": (_torn(90, dated=False), ("not_judged", "event_not_kept")),
+    "the second without its begin": (_torn(90, undated=2), ("not_judged", "event_not_kept")),
+    # it began by its end at 7, so within one hour of the other one only while that began before 67
+    "the first without its begin": (_torn(66.9, undated=1), ("not_judged", "event_not_kept")),
+    "the first without its begin, too late": (_torn(67.1, undated=1), ("unexplained", "partly_followed")),
+    "the first without its begin, long too late": (_torn(100, undated=1), ("unexplained", "partly_followed")),
+    "the first without its begin, the other without its event, too late": (_torn(100, 2, undated=1), NOTHING),
 }
 
 
@@ -2358,11 +2439,57 @@ def test_a_row_that_tells_of_a_job_again_gives_none() -> None:
     told = ((-100, None), (20, "undelivered"), (25, "session_ended"))
     rows = Kept([(60 * at, "fixing", reason, "fix_review", A) for at, reason in told])
     since = AT - timedelta(days=1)
-    jobs, drive = parity_store._driven(rows, (UUID(int=1), 7), UUID(int=2), (A,), since, led=parity_waits.ALWAYS)
-    assert jobs == [("fix_review", A, _at(-100))]
+    drive = parity_store._driven(rows, (UUID(int=1), 7), UUID(int=2), (A,), since, led=parity_waits.ALWAYS)
+    assert drive.jobs == (("fix_review", A, _at(-100)),)
     flawed: Rows = {"reviews": (Review(1, A, _at(-5), "defects"),)}
-    history = _history("fix_review", _intent("fix_review"), flawed, LEFT, jobs=tuple(jobs), drives=(drive,))
+    history = _history("fix_review", _intent("fix_review"), flawed, LEFT, jobs=drive.jobs, drives=(drive,))
     assert _judged("fix_review", history) == [NO_INTENT, WAITED]  # the fix of 100 minutes before had none
+
+
+SHARED: dict[str, tuple[dict[int, set[str]], int | None, list[tuple[str, str]], list[tuple[str, str]]]] = {
+    "only this one had the head": ({7: {A}, 8: {B}}, None, [("agree", "matched")], [("unexplained", "no_intent")]),
+    "both had it, so it is the newest one's": ({7: {A}, 8: {A}}, None, [NOTHING], []),
+    "both had it, and it is the newest one": ({6: {A}, 7: {A}}, None, [("agree", "matched")], [NO_INTENT]),
+    # the task may have taken the newest one back (ADR-3398): no row says of which of the two the job is
+    "both had it, and the newest one was handed back": (
+        {7: {A}, 8: {A}},
+        8,
+        [("not_judged", "jobs_cut")],
+        [("not_judged", "jobs_cut")],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", SHARED)
+def test_one_job_answers_the_intent_of_one_pull_request_of_the_task(name: str) -> None:
+    """Review 2 of #3690: one Review 1 job without a number was an agreement of two pull requests with one head."""
+    holders, handed, planned, without = SHARED[name]
+
+    def drive(number: int) -> Drive:
+        rows = Kept([(-9000, "observe", None, None, None), (60, "review_1", None, "review_1", A)], holders, handed)
+        about, since = (UUID(int=1), number), AT - timedelta(days=2)
+        return parity_store._driven(rows, about, UUID(int=2), holders[number], since, led=parity_waits.ALWAYS)
+
+    own = drive(7)
+    # whichever of them is read, one alone has the job, or nobody knows of either
+    given = [len(drive(number).jobs) for number in holders]
+    unclear = [len(drive(number).unclear) for number in holders]
+    assert (sum(given), unclear) == ((1, [0, 0]) if handed is None else (0, [1, 1]))
+    history = _history("review_1", _intent("review_1"), jobs=own.jobs, drives=(own, DRIVEN))
+    assert _judged("review_1", history) == planned
+    alone = _history("review_1", jobs=own.jobs, drives=(own, DRIVEN))
+    assert _judged("review_1", alone) == without
+
+
+@pytest.mark.parametrize(
+    ("job", "expected"), [(-25, {NOTHING, ("not_judged", "jobs_cut")}), (1, {("not_judged", "jobs_cut")})]
+)
+def test_a_job_of_an_unclear_owner_counts_in_its_own_stay_alone(job: float, expected: set[tuple[str, str]]) -> None:
+    """The head was left and returned to before the intent: a job of the first stay answers it for no owner."""
+    away: Rows = {"changes": (Change("head", _at(-15), A, B), Change("head", _at(-5), B, A))}
+    drive = replace(DRIVEN, unclear=(("review_1", A, _at(job)),))
+    history = _history("review_1", _intent("review_1"), away, drives=(drive,))
+    assert set(_judged("review_1", history)) == expected
 
 
 def test_the_state_of_a_re_run_ends_with_the_next_light_run() -> None:
@@ -2559,6 +2686,37 @@ def test_what_came_after_the_first_comparison_takes_no_difference_away(name: str
     assert _judged(name, history) == [("agree", "matched")]
     assert _again(name, history, 5000) == [("agree", "matched")]
     assert _again(name, history, 4) == [("agree", "matched") if name == "draft_hold" else ("not_judged", "seen_later")]
+
+
+SEEN_LATER = ("not_judged", "seen_later")
+
+
+@pytest.mark.parametrize("origin", ["auto_merge", "merge_order"])
+@pytest.mark.parametrize("merged", [6, 1500])
+def test_the_difference_of_a_merge_stays_where_it_was_once_a_later_row_makes_the_merge_green(
+    merged: float, origin: str
+) -> None:
+    """Review 2 of #3690: intent 12:00, merge 12:05 seen 12:06, and a green run from before it delivered after the first
+    comparison. The merge then was judged at 12:00 with its intent, and its own case was gone, also on another day."""
+    history = _history(
+        "merge_request",
+        _intent("merge_request"),
+        _merged(merged, A),
+        merged_at=_at(merged - 1),
+        requests=((origin, A),),
+    )
+    seen = _at(merged + 1000)
+    first = replace(history, runs=())
+    late = replace(history, runs=tuple(replace(run, written=seen + SECOND) for run in history.runs or ()))
+    assert _judged("merge_request", first) == [COUNTED, RED_MERGE]
+    assert _judged("merge_request", late) == [PERSONS if origin == "merge_order" else ("agree", "matched")]
+    assert _again("merge_request", late, merged + 1000) == [SEEN_LATER, SEEN_LATER]
+    # each day by itself
+    for at in (0.0, merged):
+        day = parity.judge_again(late, _at(at), _at(at + 1), seen)
+        assert [(c.at, c.result, c.cause) for c in day if c.kind == "merge_request"] == [(_at(at), *SEEN_LATER)]
+    # the first comparison had the run already
+    assert _again("merge_request", late, merged + 2000) == _judged("merge_request", late)
 
 
 def test_a_difference_stays_one_when_it_is_compared_again() -> None:
