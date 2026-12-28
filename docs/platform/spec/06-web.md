@@ -5007,16 +5007,31 @@ Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
 In the full list it stays as well when a read changes its name, its state, its use or its place in the order, and when the person searches, filters or scrolls: only such a row is rendered beside the window (`kept`, §12.4), so the rows in the document stay bounded by the window and the open forms.
-"Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
-A name that was written stays written when the note could not be saved; the form then compares with that name.
+"Name and note" opens with what the record holds now, or with what was just written until the record is read again.
+Saving writes a field that differs from what its form opened with; a field the person did not touch is never written.
+A field typed back to what its form opened with is written only when an own save of it, sent in this browser, may have changed it since: one that runs or waits, one that ended since the form opened, or one nobody knew the end of when it opened.
+A save that was refused changed nothing and does not count.
+In every other case the field is left out, whatever a newer record says, so what somebody else stored meanwhile stays; the lock of "Save" for an empty name follows the same decision.
+Name and note are one write: both are stored, or neither is.
 A save whose form was closed goes on and changes no form opened after it; the same holds for a mailbox that is stored.
 The saves of one subscription's name and note, use and mailbox run one after the other, so an older one never writes over a later one; while its save runs or waits, a form is locked but for its way out, so nothing typed there is lost with it.
 That order and what failed belong to the subscription and its owner, not to the row on the screen (`ui/subscriptions/writes.ts`): both hold when a search, a filter or another page took the row away meanwhile, until the browser is locked.
-Only that is kept: once no row shows the subscription, none of its saves runs or waits and none has failed, nothing of it is left.
+Only that is kept: once no row shows the subscription, none of its saves runs or waits and none has failed, nothing of it is left but, while a list of its owner is shown, what its last write left.
 Once the keys change nothing at all is left: the save that runs is aborted and the ones that wait end with it, at once.
 An opened subscription is never kept beside the list it stands in.
-A save that is not done within 45 s, the time after which the client counts the hub's connection as gone, is aborted and has failed as "unavailable", so it never holds the later ones back; the hub may have stored it all the same, so the list is read again and the next save reads the record anew.
-A logout and a removal have the same time, and the list is read again after it as well.
+A save that is not done within 45 s, the time after which the client counts the hub's connection as gone, is aborted and has failed as "unavailable", so it never holds the later ones back; the hub may have stored it all the same, and the next save reads the record anew.
+A save that was given up changes nothing any more, however late its answer is checked: no name or note the form opens with, no open form and no message.
+A logout and a removal have the same time.
+After every write that was done, and after every one that ended without an answer that verifies (given up, or the connection was dropped), the lists that are shown and hold the subscriptions of its owner are read again, also when no row shows the subscription any more; a list that is gone is neither read nor kept.
+A record says something about a write only when its read was started after that write had ended (`core/subscriptions/order.ts`): the list read after a write can hang or fail, and the row then still shows the record of before; the refresh of the page every minute is such a later read as well.
+Until such a record is there, the forms start from what the last write left and the message of a write that failed stays, also when no row showed the subscription as it failed.
+A write that got no answer but whose name, note or logout such a record holds is no failure: nothing says that it failed, and after a logout the row says where to revoke the token; the name and the note are judged each by itself, and only the one that is not stored is named.
+A name or note whose save got no answer is written again when it is typed back in the same form, or in one opened before a record says what the hub holds.
+What a save has to write is decided once, when it is sent, from what its form opened with and the own saves since.
+At its turn it leaves nothing out and reads no row, because the row it was sent from may be gone or show an older record than another one.
+An organization's primary subscription of the second provider logs in without its ID, which keeps nothing of its record, only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
+A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
+A choice of the form "Use" whose save got no answer is written as the form shows it, so a release that was stored without an answer is withdrawn when the person takes it back; when several saves of the use got none, this holds for the choices of all of them.
 A save that still waits when the browser is locked or unlocked with other keys is not sent.
 After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.

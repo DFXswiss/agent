@@ -140,6 +140,15 @@ describe('the subscriptions of both providers in the texts', () => {
   });
 });
 
+describe('the German texts of the subscriptions', () => {
+  // "ss" as in Switzerland; older texts of other areas still have the other letter, so this reads its own area alone
+  it('have no \u00df', () => {
+    const texts = textsOf('de').filter(([key]) => /^subscription(s|-login)\./.test(key));
+    expect(texts.length).toBeGreaterThan(200);
+    expect(texts.filter(([, text]) => text.includes('\u00df')).map(([key]) => key)).toEqual([]);
+  });
+});
+
 describe('error catalog', () => {
   const catalogs = LOCALES.map((locale) => readJson(join(I18N_DIR, `errors.${locale}.json`)));
 
