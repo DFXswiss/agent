@@ -24,7 +24,8 @@
 //   subscription logins awaiting the owner's decision) - the client keeps no list of such rows.
 // - The migrated default (`currentAccess`): the creator's current access, from which the hub chooses program, family
 //   and kind at each task's creation; a composer left on it sends no combination. `automatic`: the hub says that it
-//   chooses the program too (`agent_program` `auto`), so a model of either program may go with such a task.
+//   chooses the program of a task without a combination (`agent_program_choice`), whatever default is stored, so a
+//   model of either program may go with such a task. A hub that does not say so refuses a model of the second one.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -83,7 +84,7 @@ export interface AgentRow extends AgentTriple {
 /** What `GET /v1/workgroups/{wg}` says about agents: the default (a full combination, null from a hub without one or
  *  for the migrated default), whether the default is the migrated one - the creator's current access,
  *  from which the hub chooses the program at each task's creation (`currentAccess`) -, whether the hub chooses among
- *  both programs (`automatic`; false from an older hub, whose migrated default runs the first one) - and the rows. */
+ *  both programs (`automatic`: its `agent_program_choice`; false from an older hub) - and the rows. */
 export interface AgentSetup {
   readonly default: Combination | null;
   readonly currentAccess: boolean;
@@ -138,9 +139,6 @@ export const offered = (row: AgentRow): boolean => row.held === null;
 const migrated = (value: unknown): boolean =>
   isRecord(value) && isText(value.agent_program) && value.provider_family === null && value.access_kind === null;
 
-/** The migrated default of a hub that chooses the program of each task. */
-const AUTO = 'auto';
-
 /** The parts of `GET /v1/workgroups/{wg}` about agents (malformed rows dropped, duplicates kept once). */
 export function parseAgentSetup(body: unknown): AgentSetup {
   if (!isRecord(body)) throw new HubError('unavailable', 200);
@@ -154,7 +152,7 @@ export function parseAgentSetup(body: unknown): AgentSetup {
   return {
     default: combinationOf(body.agent_default),
     currentAccess: migrated(body.agent_default),
-    automatic: migrated(body.agent_default) && (body.agent_default as Record<string, unknown>).agent_program === AUTO,
+    automatic: body.agent_program_choice === true,
     combinations,
   };
 }
