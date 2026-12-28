@@ -132,7 +132,7 @@ REASON_TEXTS: dict[str, str] = {
     "review_missing": "The approving GitHub review of this head is missing.",
     "github_refused": "GitHub refused the merge.",
     "workflows_permission_missing": (
-        "GitHub refuses the hub this merge, which changes a workflow file, without the workflows permission."
+        "The hub lacks the workflows permission for this merge, which changes or may change a workflow file."
     ),
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",

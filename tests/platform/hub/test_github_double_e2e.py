@@ -113,7 +113,9 @@ def _list(writer: psycopg.Connection[Any], org: str, clock: FixedClock) -> None:
 
 
 def _pinned(org: str, repo: str, head: str) -> Pinned:
-    # the double's pull request changes no workflow file: the smaller token of `merge` (ADR-1759 section 3)
+    # the double's pull request changes no workflow file; merged with a merge commit that is not known, so the writer
+    # asks for `merge.workflows` first, the double's installation refuses it with GitHub's `422`, and `merge` writes
+    # (ADR-1759 section 3)
     return Pinned(
         id=str(uuid7()),
         repo=repo,
@@ -165,6 +167,8 @@ def test_an_organization_reads_and_merges_its_synthetic_repositories_on_the_doub
             assert (refused.outcome, refused.code) == ("refused", "not_found")
         written = merger.merge(_pinned(ORG_A, "synthetic-org/alpha", head[0]), "merge")
         assert written.outcome == "merged"
+        # no token of `workflows` was ever given: the installation lacks it, and the merge went through with `merge`
+        assert all("workflows" not in (token.permissions or {}) for token in double.world.tokens.values())
         pull = double.world.repos["synthetic-org/alpha"].pulls[1]
         assert pull.merged_at is not None
         assert double.world.repos["synthetic-org/beta"].pulls[1].merged_at is None

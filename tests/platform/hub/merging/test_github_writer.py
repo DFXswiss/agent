@@ -33,7 +33,9 @@ REQUEST = Pinned(
     workflows=False,  # the kept facts rule out a change of a workflow file: the smaller token (ADR-1759)
 )
 WORKFLOW_HEAD = replace(REQUEST, workflows=True)
-"""A head that changes a file below `.github/workflows/`, or whose file list is unknown."""
+"""A head that changes a file below `.github/workflows/`."""
+UNKNOWN_HEAD = replace(REQUEST, workflows=None)
+"""A head whose kept facts do not tell (a cut or unread file list, facts of another head or none)."""
 
 
 class Tokens:
@@ -491,26 +493,47 @@ WORKFLOW_WORDS = (
 
 
 def test_a_head_that_changes_a_workflow_file_asks_for_merge_workflows_and_every_other_for_merge() -> None:
-    """ADR-1759 section 3: `workflows` write exactly for a head that may change a file below `.github/workflows/`,
-    the smaller token of `merge` for every other merge (least privilege); the shared provider maps each set to its
-    operation of `dfx_app.json`."""
+    """ADR-1759 section 3: `workflows` write for a head that changes a file below `.github/workflows/` and for one not
+    known, the smaller token of `merge` for a squash merge of every other head (least privilege); the shared provider
+    maps each set to its operation of `dfx_app.json`."""
     from agent_hub.dfx_app.tokens import HubTokens  # noqa: PLC0415
 
     assert dict(WORKFLOWS) == {"contents": "write", "metadata": "read", "pull_requests": "write", "workflows": "write"}
-    assert (scope_of(WORKFLOW_HEAD), scope_of(REQUEST)) == (WORKFLOWS, WRITE)
+    assert (scope_of(WORKFLOW_HEAD), scope_of(UNKNOWN_HEAD), scope_of(REQUEST)) == (WORKFLOWS, WORKFLOWS, WRITE)
     operations = HubTokens(lambda: None)
     assert (operations._operation(WORKFLOWS), operations._operation(WRITE)) == ("merge.workflows", "merge")
-    for request, scope in ((WORKFLOW_HEAD, WORKFLOWS), (REQUEST, WRITE)):
+    for request, scope in ((WORKFLOW_HEAD, WORKFLOWS), (UNKNOWN_HEAD, WORKFLOWS), (REQUEST, WRITE)):
         github, tokens = GitHub(), Tokens()
         github.on("PUT", MERGE, httpx.Response(200, json={"merged": True, "sha": MERGED}))
         assert writer(github, tokens).merge(request, "squash").outcome == "merged"
         assert tokens.asked == [("dfxswiss/agent", dict(scope))] * 2
-    # the default of a request whose facts nobody read is the wider token: an unknown file list changes workflows
-    assert Pinned("r", "dfxswiss/agent", 7, "develop", HEAD, "v", 0).workflows is True
+    # the default of a request whose facts nobody read is the third state: not known
+    assert Pinned("r", "dfxswiss/agent", 7, "develop", HEAD, "v", 0).workflows is None
 
 
-@pytest.mark.parametrize(("request_", "scope"), [(WORKFLOW_HEAD, WORKFLOWS), (REQUEST, WRITE)])
-def test_the_queue_mutations_take_the_token_of_the_merge(request_: Pinned, scope: Mapping[str, str]) -> None:
+@pytest.mark.parametrize("method", ["merge", "rebase"])
+def test_a_merge_commit_or_a_rebase_does_not_trust_a_file_list_without_workflows(method: str) -> None:
+    """They carry every commit of the head, and the file list shows only their sum: a workflow file changed and taken
+    back again may still be refused, so a fact false is not known for them - `merge.workflows` first, and with an
+    installation that lacks it `merge`, so GitHub's own answer decides (`github_writer.SQUASH`)."""
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(200, json={"merged": True, "sha": MERGED}))
+    assert writer(github, tokens).merge(REQUEST, method).outcome == "merged"
+    assert [found for _repo, found in tokens.asked] == [dict(WORKFLOWS)] * 2
+    lacking = WithoutWorkflows("not_granted")
+    assert writer(github, lacking).merge(REQUEST, method).outcome == "merged"
+    assert [found for _repo, found in lacking.asked] == [dict(WORKFLOWS), dict(WRITE), dict(WRITE)]
+    github.on("PUT", MERGE, httpx.Response(403, json={"message": WORKFLOW_WORDS}))
+    found = writer(github, WithoutWorkflows("not_granted")).merge(REQUEST, method)
+    assert (found.outcome, found.code) == ("refused", WORKFLOWS_REFUSED)
+
+
+@pytest.mark.parametrize(
+    ("request_", "scope"), [(WORKFLOW_HEAD, WORKFLOWS), (UNKNOWN_HEAD, WORKFLOWS), (REQUEST, WRITE)]
+)
+def test_the_enqueue_takes_the_token_of_the_merge_and_the_dequeue_the_smaller_one(
+    request_: Pinned, scope: Mapping[str, str]
+) -> None:
     github, tokens = GitHub(), Tokens()
     github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
     github.on(
@@ -530,7 +553,7 @@ def test_the_queue_mutations_take_the_token_of_the_merge(request_: Pinned, scope
     )
     tokens.asked.clear()
     assert writer(github, tokens).dequeue(request_) is True
-    assert [found for _repo, found in tokens.asked] == [dict(READ), dict(scope)]
+    assert [found for _repo, found in tokens.asked] == [dict(READ), dict(WRITE)]  # it changes no file
 
 
 @pytest.mark.parametrize("request_", [WORKFLOW_HEAD, REQUEST])
@@ -575,11 +598,12 @@ class WithoutWorkflows(Tokens):
         return found
 
 
-@pytest.mark.parametrize("code", ["permission_missing", "not_granted", "scope_refused"])
+@pytest.mark.parametrize("code", ["permission_missing", "not_granted"])
 def test_a_workflows_token_the_installation_does_not_grant_ends_the_merge_by_name(code: str) -> None:
-    """The shared provider (`permission_missing`), GitHub (`not_granted`) or the organization's own installation
-    (`scope_refused`) refuses `merge.workflows` while `merge` is given: the merge is refused by name before anything is
-    sent, never put back as `writer_unavailable` to ask again without end."""
+    """The shared provider (`permission_missing`) or GitHub's `422` to the exchange (`not_granted`, also of the
+    organization's own installation) refuses `merge.workflows` for good while `merge` is given: a head that changes a
+    workflow file is refused by name before anything is sent, never put back as `writer_unavailable` to ask again
+    without end."""
     github, tokens = GitHub(), WithoutWorkflows(code)
     found = writer(github, tokens).merge(WORKFLOW_HEAD, "squash")
     assert (found.outcome, found.code) == ("refused", WORKFLOWS_REFUSED)
@@ -590,12 +614,41 @@ def test_a_workflows_token_the_installation_does_not_grant_ends_the_merge_by_nam
     assert writer(github, WithoutWorkflows(code)).merge(REQUEST, "squash").outcome == "merged"
 
 
+@pytest.mark.parametrize("code", ["permission_missing", "not_granted"])
+def test_a_head_not_known_is_written_with_merge_and_github_decides(code: str) -> None:
+    """A head whose facts do not tell, on an installation without `workflows`: written with `merge`, so a merge that
+    changes no workflow file goes through as today, and GitHub's own refusal of one that does ends it by name; the
+    writer never gets a right GitHub would not give."""
+    github, tokens = GitHub(), WithoutWorkflows(code)
+    github.on("PUT", MERGE, httpx.Response(200, json={"merged": True, "sha": MERGED}))
+    assert writer(github, tokens).merge(UNKNOWN_HEAD, "squash").outcome == "merged"
+    assert [found for _repo, found in tokens.asked] == [dict(WORKFLOWS), dict(WRITE), dict(WRITE)]
+    assert [request.headers["Authorization"] for request in github.seen] == ["token t3"]  # the token of `merge`
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(403, json={"message": WORKFLOW_WORDS}))
+    found = writer(github, WithoutWorkflows(code)).merge(UNKNOWN_HEAD, "squash")
+    assert (found.outcome, found.code) == ("refused", WORKFLOWS_REFUSED)
+    assert len(github.seen) == 1
+
+
+@pytest.mark.parametrize("request_", [WORKFLOW_HEAD, UNKNOWN_HEAD])
+@pytest.mark.parametrize("code", ["scope_refused", "unreachable", "throttled"])
+def test_a_passing_refusal_of_the_workflows_token_is_retried_not_ended(request_: Pinned, code: str) -> None:
+    """A refusal that is not lasting - the organization's own installation answers a `5xx`, a `429`, a rate-limit `403`
+    and a malformed answer with `scope_refused` or `unreachable` (`test_github_access.py`) - raises as before while
+    `merge` is given, so the executor puts the request back and asks again; nothing is sent, nothing ends."""
+    github = GitHub()
+    with pytest.raises(WriterError, match=f"token_{code}"):
+        writer(github, WithoutWorkflows(code)).merge(request_, "squash")
+    assert github.seen == []
+
+
 @pytest.mark.parametrize("code", ["permission_missing", "scope_refused", "throttled", "unreachable"])
 def test_a_source_that_gives_no_write_token_at_all_raises_as_before(code: str) -> None:
     """Where `merge` is not given either, or the refusal is no refusal for good (`throttled`), the writer could not
     begin: `WriterError`, nothing written, the executor puts it back as before."""
     github = GitHub()
-    for request in (WORKFLOW_HEAD, REQUEST):
+    for request in (WORKFLOW_HEAD, UNKNOWN_HEAD, REQUEST):
         with pytest.raises(WriterError, match=f"token_{code}"):
             writer(github, Tokens(refuse=code)).merge(request, "squash")
     assert github.seen == []

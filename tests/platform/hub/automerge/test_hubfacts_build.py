@@ -361,7 +361,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "changes_unread": True,  # nobody requests changes: the reviews did not read
         "approvals": 0,
         "protected": True,
-        "changes_workflows": True,  # the file list did not read: it counts as a change of a workflow
+        "changes_workflows": None,  # the file list did not read: not known whether it changes a workflow file
         "head_at": "2026-12-15T20:00:00.000Z",
         "migration_files": True,
         "wording": False,
@@ -773,7 +773,7 @@ def test_a_head_without_merge_commit_and_a_cut_file_list(rules: Rules) -> None:
     built = build(read)
     assert built.checked == hubfacts.Checked(True, None)  # the head is its own: nothing to keep beside the reader's
     assert built.facts["protected"] is True  # fewer files than GitHub counts: the list may be cut
-    assert built.facts[hubfacts.WORKFLOWS] is True  # and so it counts as a change of a workflow file (ADR-1759)
+    assert built.facts[hubfacts.WORKFLOWS] is None  # and so it is not known whether it changes a workflow file
 
 
 @pytest.mark.parametrize(
@@ -799,8 +799,8 @@ def test_the_fact_whether_the_head_changes_a_workflow_file(
     assert build(read).facts[hubfacts.WORKFLOWS] is expected
 
 
-def test_an_unknown_file_list_changes_workflows() -> None:
-    assert hubfacts.changes_workflows(None) is True
+def test_an_unknown_file_list_is_not_known_to_change_workflows() -> None:
+    assert hubfacts.changes_workflows(None) is None
     assert hubfacts.changes_workflows([]) is False
     assert hubfacts.changes_workflows(["docs/a.md", ".github/workflows/a.yml"]) is True
 

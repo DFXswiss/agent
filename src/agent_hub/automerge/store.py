@@ -1316,11 +1316,10 @@ HEAD_REFUSALS = (
 """The ends of an executor's request that refuse exactly the head, as a device's refusal does - GitHub's refusal of a
 workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) - and the
 workgroup's own criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`,
-`checks_not_green`,
-`approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an approval, a green check);
-every other end of the hub's side (a new policy version, an assessment without fresh facts, `assessment_failed` with
-`facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and decided again, so
-`MAX_REFUSALS` bounds it."""
+`checks_not_green`, `approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an
+approval, a green check); every other end of the hub's side (a new policy version, an assessment without fresh facts,
+`assessment_failed` with `facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and
+decided again, so `MAX_REFUSALS` bounds it."""
 
 
 def _key_of(attempt: UUID) -> str:

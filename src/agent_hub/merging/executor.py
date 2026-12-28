@@ -49,9 +49,9 @@
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
   without a write. After `MAX_ATTEMPTS` the request ends `failed` (`attempts_exhausted`), and only after that read too.
   A refusal of GitHub is recorded `refused` only after the same read, since a late earlier write is refused again.
-  The write and a dequeue carry the kept fact whether exactly the pinned head changes a workflow file (`scoped`): the
-  writer asks for the permission `workflows` exactly then, and a merge that lacks it ends `refused` with
-  `policy.WORKFLOWS_REFUSED`, never put back without end (ADR-1759 section 3).
+  The write carries the kept fact whether exactly the pinned head changes a workflow file (`scoped`: yes, no or not
+  known): the writer asks for the permission `workflows` for yes and not known, and a merge that lacks it ends
+  `refused` with `policy.WORKFLOWS_REFUSED`, never put back without end (ADR-1759 section 3).
 - **In the merge queue** (ADR-1471): a base that requires GitHub's merge queue refuses the direct write; the writer
   enqueues the pinned head, and the request waits `queued` with the reason `enqueued` and `enqueued_at`, without an
   attempt (also an enqueue whose answer was lost: GitHub may hold it). It is looked at again at most every
@@ -216,11 +216,12 @@ the core repositories by `pull_record_pull_key` and `pull_record_outside_review`
 
 _WORKFLOWS_AT_HEAD = (
     "SELECT f.facts -> 'changes_workflows' FROM hub.core_repo r JOIN hub.core_pull_facts f ON f.repo_id = r.id"
-    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND f.number = %(number)s AND f.head_sha = %(head)s"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND f.number = %(number)s"
+    " AND f.head_sha = %(head)s"
 )
 """The kept fact whether exactly the pinned head changes a workflow file (`hubfacts.WORKFLOWS`) of a pull request of the
-core repositories: by the unique name of `hub.core_repo` and the primary key of `hub.core_pull_facts`, at most one
-row."""
+core repositories: by the unique name of a listed `hub.core_repo` (`core_repo_listed_name`, `unlisted_at IS NULL`, so
+an unlisted row of the same name never matches) and the primary key of `hub.core_pull_facts`, at most one row."""
 _WORKFLOWS_OUTSIDE = (
     "SELECT p.merge_facts -> 'changes_workflows' FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.repo = %(repo)s AND p.number = %(number)s AND p.merge_head = %(head)s"
@@ -246,16 +247,16 @@ def pinned(row: tuple[Any, ...]) -> Pinned:
 
 def scoped(pool: Pool, row: tuple[Any, ...]) -> Pinned:
     """The request as the writer writes it (`pinned`), with `Pinned.workflows` from the kept facts of exactly its pinned
-    head (`_WORKFLOWS_AT_HEAD`, `_WORKFLOWS_OUTSIDE`): False only where those facts say that the head changes no file
-    below `.github/workflows/`, so the writer asks for the smaller token of `merge` then and for `merge.workflows`
-    otherwise - also for facts of another head, none at all, or an older build without the fact (ADR-1759 section 3).
-    One statement by a unique key, read by the hub's job right before the write and before a dequeue, never in a
+    head (`_WORKFLOWS_AT_HEAD`, `_WORKFLOWS_OUTSIDE`) in three states: True or False as those facts say, None where
+    they do not tell - facts of another head, none at all, a cut or unread file list, or an older build without the
+    fact (ADR-1759 section 3). One statement by a unique key, read by the hub's job right before the write, never in a
     request (ADR-1191); no read of GitHub."""
     keys = {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER], "head": row[HEAD]}
     statement = _WORKFLOWS_OUTSIDE if row[ORIGIN] == requests.OUTSIDE else _WORKFLOWS_AT_HEAD
     with pool.connection() as connection:
         found = connection.execute(statement, keys).fetchone()
-    return replace(pinned(row), workflows=found is None or found[0] is not False)
+    told = found[0] if found is not None else None
+    return replace(pinned(row), workflows=told if isinstance(told, bool) else None)
 
 
 _UPDATE = "UPDATE hub.merge_request SET {sets} WHERE id = %s AND state = 'running' AND claim_id = %s RETURNING " + C
@@ -872,7 +873,7 @@ def _out_of_queue(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...
     not merged it (`_look`); `FAILED` is there a recorded merge blocker alone, named as such. A release whose facts are
     missing waits for them within `_facts_limit`, as one never enqueued does (`_release_held`), and is assessed and
     written again once they are kept."""
-    request = scoped(pool, row)  # the dequeue with the permissions of the enqueue (`scoped`, ADR-1759)
+    request = pinned(row)
     try:
         if not writer.dequeue(request):
             return _wait_in_queue(pool, clock, row)  # not known to be out: never settled while GitHub may merge it
