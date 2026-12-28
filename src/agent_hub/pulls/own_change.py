@@ -1,5 +1,5 @@
 """Whether one merge of the base branch leaves the own change of a pull request as it was (ADR-2930): the comparison
-behind the carry-over of a review to a head that only takes the base branch in or changes CSV files (ADR-3560).
+behind the carry-over of a review to a head that only takes the base branch in or changes CSV files (ADR-3588).
 
 The two heads compared are the first parent of the merge, called the reviewed head here, and the merge itself, called
 the new head. The own change of the first is its diff against the merge base of the two parents, called the old merge
@@ -27,14 +27,14 @@ imports only the standard library, so the script runs without an installed hub.
   the same change while the new head holds exactly the automatic merge of the reviewed file and the base branch's
   (`automatic`). A conflict has no such merge, so a resolution by hand is another change, and so is a line added to a
   clean one.
-- **A CSV file** (`is_list`, any path in every repository) is no change, whatever its rows say (ADR-3560): a commit that
+- **A CSV file** (`is_list`, any path in every repository) is no change, whatever its rows say (ADR-3588): a commit that
   adds, edits or removes one and a conflict in one keep the review. Only a plain data file is free (`data`): one that is
   a program, a link or a submodule at any of the commits is judged as every file.
 - **A rename** only one of the two changes names, and every one from or to a CSV file, is read as what Git holds, one
   file removed and one added (`plain`), so neither path is out of sight: a program moved over a Markdown file that was
   in conflict is a removed program.
 - **A Markdown file** (`is_markdown`) that is not the same by the rules above is no change while it was in conflict in
-  the merge, however the conflict was resolved (ADR-3560): both sides changed it since the old merge base and their
+  the merge, however the conflict was resolved (ADR-3588): both sides changed it since the old merge base and their
   changes have no merge without a decision (`conflicted`). It has to be a plain data file as well. One edited beside a
   merge that conflicts elsewhere, or not in conflict in this very merge, is another change.
 - Everything else, a resolved conflict in any other file included, is another change.

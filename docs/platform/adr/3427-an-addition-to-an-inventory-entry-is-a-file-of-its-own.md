@@ -47,7 +47,7 @@ Status: Accepted (2026-12-27), on the owner's order of that day that a finished 
 
 - Until the last branch from before this decision is merged, two of them can still conflict in an entry.
 - A long entry has several files beside it; a person who reads it opens them too.
-- [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) stayed as it was here; since [ADR-3560](3560-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) a conflict in a Markdown file voids no review, but such a conflict still costs a new head and its light checks.
+- [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) stayed as it was here; since [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) a conflict in a Markdown file voids no review, but such a conflict still costs a new head and its light checks.
 - Additions to ADRs and to the other inventories, the other five of the 10 merges, stay as they are.
 
 ## Alternatives considered

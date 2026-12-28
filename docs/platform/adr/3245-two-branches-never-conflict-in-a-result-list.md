@@ -72,7 +72,7 @@ Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) 
    There is one such pull request at a time, so it conflicts with nothing.
 8. **A removed entry voids no review.**
    When the pull request removed an entry and the base branch removed it too, that is no change of the pull request ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
-   Since [ADR-3560](3560-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) no change of a CSV file voids a review, so neither does a merge that brought the entry back.
+   Since [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) no change of a CSV file voids a review, so neither does a merge that brought the entry back.
 9. A branch from before this decision that renewed a row in the CSV file stays valid, and its rows count as before.
    It is the last kind of branch that can still conflict there.
 10. A value of a test VM that is newer than one of production now counts without a conflict that would have named it.

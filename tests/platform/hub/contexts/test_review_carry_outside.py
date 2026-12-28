@@ -207,7 +207,7 @@ def test_a_carried_review1_starts_the_light_checks_only_where_the_hub_acts(ops: 
 
 
 def test_a_head_that_only_adds_a_csv_file_keeps_both_reviews_and_its_light_checks_start(ops: Ops) -> None:
-    """ADR-3560: the row of a measurement is a commit of the branch's own and no change."""
+    """ADR-3588: the row of a measurement is a commit of the branch's own and no change."""
     _task, session = kept(ops)
     moved(ops, session)
     app = Outside()

@@ -1,4 +1,4 @@
-# ADR-3560: A CSV file is no change, and a conflict in a Markdown file keeps the reviews
+# ADR-3588: A CSV file is no change, and a conflict in a Markdown file keeps the reviews
 
 Status: Accepted (2026-12-27), on the owner's order of that day.
 It amends [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a commit that changes only CSV files voids no review, the rows of a CSV file are no longer judged, and a conflict in a Markdown file keeps the reviews.

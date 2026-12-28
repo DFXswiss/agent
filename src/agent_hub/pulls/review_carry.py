@@ -1,4 +1,4 @@
-"""A review stays valid at a head that only takes the base branch in (ADR-2930) or changes only CSV files (ADR-3560):
+"""A review stays valid at a head that only takes the base branch in (ADR-2930) or changes only CSV files (ADR-3588):
 the hub proves it and carries the review record over, in every repository the same way.
 
 A review record counts for the head it names. A merge into the base branch makes other open pull requests take it in,

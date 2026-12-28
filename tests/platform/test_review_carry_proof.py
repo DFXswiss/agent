@@ -1,4 +1,4 @@
-"""`scripts/review_carry_proof.py` (ADR-2930, ADR-3560): the hub's comparison of two heads, made in a clone. Each case
+"""`scripts/review_carry_proof.py` (ADR-2930, ADR-3588): the hub's comparison of two heads, made in a clone. Each case
 is a history of its own: a pull request that renewed a row of a list, added a Markdown entry and changed a line of code,
 and a develop that renewed another row and changed other lines of the code, so a merge of it conflicts in the list."""
 

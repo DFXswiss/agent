@@ -281,7 +281,7 @@ Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {re
 Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
 ```
 
-Changed by [ADR-3560](3560-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) (2026-12-27): step 7 names Markdown files beside CSV files, in all copies; the version stays 3, since only the meaning of the step widens.
+Changed by [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) (2026-12-27): step 7 names Markdown files beside CSV files, in all copies; the version stays 3, since only the meaning of the step widens.
 Changed by the amendment of 2026-12-27 below: steps 1, 3, 5 and 6 make the repair start at once and push the merge before the tests, in all copies; the version stays 3, since only the meaning of these steps changes.
 
 ### 10. Visible (point 8)

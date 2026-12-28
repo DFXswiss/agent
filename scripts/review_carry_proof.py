@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Whether a review of one head of a pull request stays valid at a later head that only takes the base branch in
-(ADR-2930) or changes only CSV files (ADR-3560), judged in a clone with the comparison the hub uses
+(ADR-2930) or changes only CSV files (ADR-3588), judged in a clone with the comparison the hub uses
 (`agent_hub.pulls.own_change`):
 
     git fetch origin <base branch> pull/<number>/head

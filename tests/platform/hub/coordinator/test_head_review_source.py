@@ -269,7 +269,7 @@ def _asks(ops: Ops, repo: str) -> dict[str, Any]:
 def test_nothing_asks_for_a_review_of_a_head_that_changed_nothing_that_counts(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, conflict: str | None
 ) -> None:
-    """ADR-2930 and ADR-3560: develop was taken in and conflicted in nothing but a CSV and a Markdown file, or (`rows`,
+    """ADR-2930 and ADR-3588: develop was taken in and conflicted in nothing but a CSV and a Markdown file, or (`rows`,
     DFXswiss/agent#3406) one commit added a CSV file. Every reader takes both reviews of the
     head before as reviews of the new one - the page and the glance, the coordinator, the start of the checks, the
     guard, Ready, the merge and what a device decides on - and the hub orders no review. A file resolved or edited by

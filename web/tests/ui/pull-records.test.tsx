@@ -175,7 +175,7 @@ describe('the records of the head', () => {
       'zwischen den beiden Heads liegen zu viele Commits',
       'einen neuen eigenen Commit, der mehr als CSV-Dateien ändert',
     ],
-  ] as const)('says in %s what kept or ended a review (ADR-3560)', async (locale, kept, many, commit) => {
+  ] as const)('says in %s what kept or ended a review (ADR-3588)', async (locale, kept, many, commit) => {
     for (const [reason, text] of [
       ['too_many', many],
       ['own_commit', commit],

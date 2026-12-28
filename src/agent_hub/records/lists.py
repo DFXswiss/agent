@@ -39,7 +39,7 @@ DECIDING_OUTSIDE: Final[LiteralString] = DECIDING.replace(
 `pull_record_outside_carried`)."""
 CARRY_PROOFS: Final = ("patch", "lists")
 """`hub.pull_record.carried_proof` and `hub.pull_record_comparison.proof`: every file has the same change (`patch`), or
-all but CSV files and the Markdown files that were in conflict in the merge (`lists`, ADR-3560)."""
+all but CSV files and the Markdown files that were in conflict in the merge (`lists`, ADR-3588)."""
 CARRY_REASONS: Final = (
     "own_commit",
     "other_branch",
