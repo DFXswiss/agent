@@ -164,7 +164,9 @@ The user decided (2026-12-03):
    decided (amended by ADR-1892 §6c, below).
 
    Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6c and §6e: four things are told apart.
-   - The ID says which record an entry means: `subscription_id` identifies every entry, also one of a primary subscription; the web has it behind the copy control.
+   - The ID says which record an entry means: `subscription_id` identifies the record, also a primary one, not always a single entry.
+     The entries of a session are told apart by the owner at the use as well: a record that is transferred during the session can have two entries with the same ID.
+     On the web, the list of "Who used how much" has the ID behind the copy control; the tab "Consumption" and the session detail show plain text without one.
      In the tool, an entry of another person's own (primary) record keeps its `owner_id`; one of another owner's further record has none.
    - The title is the e-mail address of the subscription, or its ID when no address opens for the reader; never its owner, also for another person's own record.
    - The address an entry carries: the hub returns each entry of another owner's record with `address`, and its title comes from it.
