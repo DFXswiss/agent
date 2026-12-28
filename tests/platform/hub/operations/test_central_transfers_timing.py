@@ -26,8 +26,9 @@ request, never a percentile; a failure names each request over the bound with it
 p99. The figures and the plans of the statements are printed (`pytest -s`) for the pull request.
 `AGENT_HUB_TRANSFER_VOLUME_OPERATIONS` sets `OPERATIONS`.
 
-Marked `timing` like the other volume tests of the hub: it runs without the coverage tracer and with the earlier
-tests' objects frozen (`tests/platform/conftest.py`, `pytest_runtest_call`).
+The measuring test is marked `timing` like the other volume tests of the hub: it runs without the coverage tracer and
+with the earlier tests' objects frozen (`tests/platform/conftest.py`, `pytest_runtest_call`). The test of every run
+(ADR-3753) holds the same statements to the same plans on the smaller estate `PLANNED` and judges no time.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ import re
 import statistics
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -96,6 +98,24 @@ SEEDED = (
 )
 """The tables `seed` (with `seed_sessions`) and `seed_routing` fill, quieted before the measurement
 (`tests/platform/hub/quiet.py`)."""
+
+
+@dataclass(frozen=True)
+class Volume:
+    """What `seed` and `seed_routing` write (module docstring)."""
+
+    operations: int
+    tasks: int
+    sessions: int
+    devices: int
+    membership_entries: int
+    channels: int
+
+
+MEASURED = Volume(OPERATIONS, TASKS, SESSIONS, DEVICES, MEMBERSHIP_ENTRIES, CHANNELS)
+PLANNED = Volume(60_000, 20, 200, 5, 5_000, 500)
+"""The estate of the test of every run: more than a page of operations ended inside every window, and of each table
+enough rows that the planner reads it by the index it takes at `MEASURED`."""
 V7 = (
     "(substr(md5(random()::text), 1, 12) || '7' || substr(md5(random()::text), 1, 3) || '8'"
     " || substr(md5(random()::text), 1, 15))::uuid"
@@ -128,8 +148,8 @@ class HubTime:
         await self.app(scope, receive, timed_send)
 
 
-def seed_sessions(ops: Ops, session: str) -> list[str]:
-    """`TASKS - 1` further tasks of the scene's workgroup and `SESSIONS - 1` further ended sessions on the scene's
+def seed_sessions(ops: Ops, session: str, volume: Volume) -> list[str]:
+    """`tasks - 1` further tasks of the scene's workgroup and `sessions - 1` further ended sessions on the scene's
     device, spread round-robin over the scene's task and the new ones (module docstring); every session, the scene's
     first."""
     task, wg = ops.scene.sessions[session]
@@ -144,10 +164,10 @@ def seed_sessions(ops: Ops, session: str) -> list[str]:
         wg,
         owner,
         org,
-        TASKS - 1,
+        volume.tasks - 1,
     )
     others = ops.desk.rows("SELECT id::text FROM hub.task WHERE wg_id = %s AND id <> %s ORDER BY id", wg, task)
-    tasks = [task, *[row[0] for row in others][: TASKS - 1]]
+    tasks = [task, *[row[0] for row in others][: volume.tasks - 1]]
     ops.desk.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
         f" SELECT {V7}, (%s::uuid[])[1 + j %% %s], %s, %s, %s, %s, 0, 'stopped', now()"
@@ -158,22 +178,22 @@ def seed_sessions(ops: Ops, session: str) -> list[str]:
         wg,
         owner,
         device,
-        SESSIONS - 1,
+        volume.sessions - 1,
     )
     stopped = ops.desk.rows(
         "SELECT id::text FROM hub.session WHERE device_id = %s AND state = 'stopped' AND id <> %s ORDER BY id",
         device,
         session,
     )
-    return [session, *[row[0] for row in stopped][: SESSIONS - 1]]
+    return [session, *[row[0] for row in stopped][: volume.sessions - 1]]
 
 
-def seed(ops: Ops, scene: Scene, session: str) -> None:
-    """`OPERATIONS` ended operations routed to the executor, spread round-robin over `SESSIONS` sessions of `TASKS`
+def seed(ops: Ops, scene: Scene, session: str, volume: Volume) -> None:
+    """`operations` ended operations routed to the executor, spread round-robin over `sessions` sessions of `tasks`
     tasks (the scene's own among them), with their routes and records, one per second back from the hub's own clock
     (the clock every list reads its window against), so only the newest of them fall inside the relay's 30 minutes
     (`transfer.KEEP`), as in production."""
-    sessions = seed_sessions(ops, session)
+    sessions = seed_sessions(ops, session, volume)
     ops.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
         " created_at, decided_at, finished_at, executor_id)"
@@ -183,7 +203,7 @@ def seed(ops: Ops, scene: Scene, session: str) -> None:
         " JOIN (SELECT k - 1 AS k, x.id FROM unnest(%s::uuid[]) WITH ORDINALITY AS x(id, k)) m ON m.k = n %% %s"
         " JOIN hub.session s ON s.id = m.id",
         scene.executor.id,
-        OPERATIONS,
+        volume.operations,
         ops.hub.clock(),
         sessions,
         len(sessions),
@@ -206,11 +226,11 @@ def seed(ops: Ops, scene: Scene, session: str) -> None:
     ops.desk.execute("ANALYZE hub.central_transfer")
 
 
-def seed_routing(ops: Ops, scene: Scene) -> list[Actor]:
-    """`DEVICES` certified platform devices, `EXECUTORS` online executors of the workgroup in all and
-    `MEMBERSHIP_ENTRIES` membership entries of `ORGS` other organizations (module docstring); the executors, the one
+def seed_routing(ops: Ops, scene: Scene, volume: Volume) -> list[Actor]:
+    """`devices` certified platform devices, `EXECUTORS` online executors of the workgroup in all and
+    `membership_entries` membership entries of `ORGS` other organizations (module docstring); the executors, the one
     the routing names (the smallest ID) first."""
-    for _ in range(DEVICES):
+    for _ in range(volume.devices):
         ops.hub.clock.advance(5)  # the enrollments of a fleet come over time, within the anonymous rate limit
         ops.fleet.platform_device()
     found = sorted([scene.executor] + [scene.central() for _ in range(EXECUTORS - 1)], key=lambda actor: actor.id)
@@ -218,11 +238,11 @@ def seed_routing(ops: Ops, scene: Scene) -> list[Actor]:
     # the enrollments above are requests of the hub and count as always; only the bulk inserts below run as marked
     # fixture setup (`tests/platform/hub/statement_budget.py`)
     with statement_budget.fixture_setup("seeded"):
-        _routing_bulk(ops, executors)
+        _routing_bulk(ops, executors, volume)
     return found
 
 
-def _routing_bulk(ops: Ops, executors: list[str]) -> None:
+def _routing_bulk(ops: Ops, executors: list[str], volume: Volume) -> None:
     """The membership entries and the archive channels of `seed_routing` at volume, then `ANALYZE`."""
     ops.desk.execute(
         "INSERT INTO hub.membership_entry (org_id, seq, entry_text, entry_hash, type, by_id, subject_id, received_at)"
@@ -234,7 +254,7 @@ def _routing_bulk(ops: Ops, executors: list[str]) -> None:
         ORGS,
         executors,
         len(executors),
-        MEMBERSHIP_ENTRIES,
+        volume.membership_entries,
     )
     for table in ("membership_entry", "device", "org_member", "wg_device"):
         ops.desk.execute(f"ANALYZE hub.{table}")
@@ -244,7 +264,7 @@ def _routing_bulk(ops: Ops, executors: list[str]) -> None:
         " now() - make_interval(secs => n) FROM generate_series(1, %s) AS n",
         executors,
         len(executors),
-        CHANNELS,
+        volume.channels,
     )
     ops.desk.execute("ANALYZE hub.central_channel")
 
@@ -293,31 +313,35 @@ def execution_ms(text: str) -> float:
     return float(line.split()[2])
 
 
-def assert_bounded_lists(ops: Ops, device: UUID) -> None:
+def assert_bounded_lists(ops: Ops, device: UUID) -> list[str]:
     """`transfers` of the session's device is bounded on its own, in the plan of a single run and in the generic plan
     a prepared statement takes after its first runs, also when every seeded value lies inside the window (a million
-    open pre-check answers and a million results the device took - the walk stops at the page)."""
+    open pre-check answers and a million results the device took - the walk stops at the page). The two plans, whose
+    time the measuring test judges."""
     every = (device, ops.hub.clock() - 1000 * KEEP, device_state.PAGE)
-    for text in (plan(ops, device_state.TRANSFERS, *every), generic_plan(ops, device_state.TRANSFERS, *every)):
+    texts = [plan(ops, device_state.TRANSFERS, *every), generic_plan(ops, device_state.TRANSFERS, *every)]
+    for text in texts:
         assert "Seq Scan on central_transfer" not in text, text
         assert "Anti Join" not in text, text
-        assert execution_ms(text) < BOUND_S * 1000, text
+    return texts
 
 
-def assert_routed_stops_at_the_page(ops: Ops, device: UUID) -> None:
+def assert_routed_stops_at_the_page(ops: Ops, device: UUID) -> list[str]:
     """`routed` of a device whose million routed operations ended is bounded on its own, in the plan of a single run
     and in the generic plan: each half on its own index, the ended one no further than the page (a sort of the same end
     reads a few rows beyond it). Called after `quiet`, which gives the tables their statistics as production has them:
-    the `ANALYZE` of the seed runs as the hub's writer, which owns no table, so PostgreSQL skips it."""
+    the `ANALYZE` of the seed runs as the hub's writer, which owns no table, so PostgreSQL skips it. The two plans,
+    whose time the measuring test judges."""
     now = ops.hub.clock()
     since, until = now - device_state.ROUTED_WINDOW, now + device_state.ROUTED_WINDOW
     page = device_state.PAGE
     routed = (device, page, device, since, until, page, page)
-    for text in (plan(ops, device_state.ROUTED, *routed), generic_plan(ops, device_state.ROUTED, *routed)):
+    texts = [plan(ops, device_state.ROUTED, *routed), generic_plan(ops, device_state.ROUTED, *routed)]
+    for text in texts:
         assert "operation_routed_open" in text, text
         [read] = re.findall(r"using operation_routed_finished .*actual time=\S+ rows=(\d+)", text)
         assert page <= int(read) < page + 100, text
-        assert execution_ms(text) < BOUND_S * 1000, text
+    return texts
 
 
 def register_each_kind(scene: Scene, hub_time: HubTime, session: str, operation: str) -> None:
@@ -335,29 +359,43 @@ def register_each_kind(scene: Scene, hub_time: HubTime, session: str, operation:
 Seeded = tuple[Scene, str, list[Actor]]
 
 
-@pytest.fixture
-def seeded(ops: Ops) -> Seeded:
-    """The scene, its session and the executors over the seeded estate, before the test's call. The bulk inserts of
+def _estate(ops: Ops, volume: Volume) -> Seeded:
+    """The scene, its session and the executors over the estate of `volume`, before the test's call. The bulk inserts of
     `seed` and `seed_routing` (its `_routing_bulk`) and the counts of the seed run as marked fixture setup
     (`tests/platform/hub/statement_budget.py`): the test's own SQL, reported with the test, not hub work; the
     enrollments of `seed_routing` are requests of the hub and count as always."""
     scene = Scene(ops)  # real platform devices, a real central certificate: nothing of the routing is replaced
     session = scene.session()
     with statement_budget.fixture_setup("seeded"):
-        seed(ops, scene, session)
-        assert ops.desk.rows("SELECT count(*) FROM hub.central_transfer") == [(OPERATIONS * TRANSFERS_PER_OPERATION,)]
-    executors = seed_routing(ops, scene)
+        seed(ops, scene, session, volume)
+        transfers_seeded = volume.operations * TRANSFERS_PER_OPERATION
+        assert ops.desk.rows("SELECT count(*) FROM hub.central_transfer") == [(transfers_seeded,)]
+    executors = seed_routing(ops, scene, volume)
     with statement_budget.fixture_setup("seeded"):
-        assert ops.desk.rows("SELECT count(*) >= %s FROM hub.membership_entry", MEMBERSHIP_ENTRIES) == [(True,)]
-        assert ops.desk.rows("SELECT count(*) >= %s FROM hub.device WHERE kind = 'platform'", DEVICES) == [(True,)]
+        entries = ops.desk.rows("SELECT count(*) >= %s FROM hub.membership_entry", volume.membership_entries)
+        devices = ops.desk.rows("SELECT count(*) >= %s FROM hub.device WHERE kind = 'platform'", volume.devices)
+        assert (entries, devices) == ([(True,)], [(True,)])
     return scene, session, executors
 
 
-@pytest.mark.timing
-def test_the_protocol_holds_the_bound_at_production_volume(
-    ops: Ops, seeded: Seeded, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scene, session, executors = seeded
+@pytest.fixture
+def seeded(ops: Ops) -> Seeded:
+    """The estate the bound is measured on."""
+    return _estate(ops, MEASURED)
+
+
+@pytest.fixture
+def planned(ops: Ops) -> Seeded:
+    """The estate the plans are read on in every run."""
+    return _estate(ops, PLANNED)
+
+
+def assert_read_by_their_indexes(ops: Ops, seeded: Seeded, database: HubDatabase) -> list[str]:
+    """Every statement of the routes, the section `central` and the channel on the seeded estate, by its plan: no
+    table is read whole and no list further than its page. The plans of the two lists, whose time the measuring test
+    judges."""
+    scene, _session, executors = seeded
+    quiet(database, *SEEDED)  # the statistics production has, and the seed's checkpoints before the first timed call
     some = ops.desk.rows("SELECT operation_id FROM hub.central_route LIMIT 1")[0][0]
     for text in (
         plan(ops, transfers.ROUTE_NEWEST, some),
@@ -374,13 +412,27 @@ def test_the_protocol_holds_the_bound_at_production_volume(
     ):
         assert "Seq Scan on central_transfer" not in text, text
         assert "Seq Scan on central_channel" not in text, text
-    assert_bounded_lists(ops, UUID(scene.device.id))
-    scene.executor = executors[0]  # the one the routing names
     # the statement of `store.candidates`, which lost its `LIMIT 1`: it returns at most the present executors
     text = plan(ops, store.candidates_sql(), UUID(ops.scene.wg), [actor.id for actor in executors])
     assert "Seq Scan on membership_entry" not in text, text
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
-    assert_routed_stops_at_the_page(ops, UUID(scene.device.id))
+    device = UUID(scene.device.id)
+    return [*assert_bounded_lists(ops, device), *assert_routed_stops_at_the_page(ops, device)]
+
+
+def test_the_statements_of_the_protocol_read_by_their_indexes_and_no_further_than_the_page(
+    ops: Ops, planned: Seeded, migrated_db: HubDatabase
+) -> None:
+    assert_read_by_their_indexes(ops, planned, migrated_db)
+
+
+@pytest.mark.timing
+def test_the_protocol_holds_the_bound_at_production_volume(
+    ops: Ops, seeded: Seeded, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene, session, executors = seeded
+    for text in assert_read_by_their_indexes(ops, seeded, migrated_db):
+        assert execution_ms(text) < BOUND_S * 1000, text
+    scene.executor = executors[0]  # the one the routing names
 
     hub_time = HubTime(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)

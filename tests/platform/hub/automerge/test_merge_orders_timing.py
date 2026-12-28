@@ -11,7 +11,8 @@ Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's 
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
 median are printed only as an aid for reports. `POST .../merge-orders` is measured on its two paths - a new order (the
 measured repository's open order ended through the owner's connection before each call, outside the timer) and the same
-open order again (unchanged) -, `POST .../end` on a fresh open order each call (inserted the same way)."""
+open order again (unchanged), then a new order once more, so the route's newest answer is a new order -,
+`POST .../end` on a fresh open order each call (inserted the same way)."""
 
 from __future__ import annotations
 
@@ -119,6 +120,9 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "GET /v1/workgroups/{wg}/merge-orders": ticked(lambda: ok(reader.get(path))),
         "POST /v1/workgroups/{wg}/merge-orders (new)": ticked(set_again()),
         "POST /v1/workgroups/{wg}/merge-orders (unchanged)": ticked(set_again()),
+        # a new order again, measured last of the route: its newest successful answer creates an order, so its row
+        # (`scripts/measure_response_time.py`) is never the unchanged path
+        "POST /v1/workgroups/{wg}/merge-orders (new, last)": ticked(set_again()),
         "POST /v1/workgroups/{wg}/merge-orders/{order}/end": ticked(
             lambda: ok(admin.post(f"{path}/{fresh[-1]}/end", json={}))
         ),
@@ -127,6 +131,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     }
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-orders (new)": end_timed,
+        "POST /v1/workgroups/{wg}/merge-orders (new, last)": end_timed,
         "POST /v1/workgroups/{wg}/merge-orders/{order}/end": open_one,
     }
     assert "auto_merge" in ok(device.get(TARGET, extensions=NOT_CONTRACT))["items"][0]  # a candidate: the orders read

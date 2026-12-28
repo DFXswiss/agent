@@ -22,9 +22,12 @@ fed here and enter the rows of that page:
         -g 'route:/community$' | python3 ../scripts/page_times.py
 
 A row gets the slowest value of the fed lines with the time of the newest one, when that is newer than its row (of the
-same time, the slower one stays). `-` is no value: the content did not show, or a request named no hub time, which the
-test itself fails. A line of a page or project without a row is left out and named on standard error, and so is every
-value over its bound. A value within its bound takes the row's `ignored_until` back, a slower one leaves it.
+same time, the slower one stays). `-` is no value: the content did not show, or no request named a hub time, which the
+test itself fails. A hub time with `+` behind it (`hub=61+`, `INCOMPLETE`) is the slowest of a visit in which another
+request named none: the true value is at least that. Over its bound it enters the row, since the overrun is known;
+within it, it is no value, because an incomplete visit is no proof that the page keeps the bound, so it renews no row.
+A line of a page or project without a row is left out and named on standard error, and so is every value over its
+bound. A value within its bound takes the row's `ignored_until` back, a slower one leaves it.
 
     python3 scripts/page_times.py --pages
     python3 scripts/page_times.py --ignore "<row>" 2027-01-10T00:00:00Z
@@ -73,6 +76,8 @@ LINE = re.compile(
     r"\bPAGE-TIME\s+(?P<at>\S+)\s+(?P<project>\S+)\s+(?P<page>\S+)\s+visit=(?P<visit>\S+)\s+hub=(?P<hub>\S+)\s*$"
 )
 """A line of a visit (`pageTimeLine` of `page-budget.ts`)."""
+INCOMPLETE = "+"
+"""What follows a hub time from a visit in which another request named none: a lower bound of the true value."""
 BASE_REF = "origin/develop"
 """What a change is compared with (`--touched`), as `scripts/inventory_additions.py` does."""
 TOUCHING = ("web/e2e/volume/page-budget.ts", "docs/platform/measurements/page-times.csv")
@@ -134,9 +139,22 @@ def order(row: Any) -> tuple[str, str, str]:
     return page, project, kind
 
 
-def fed(lines: Iterable[str]) -> tuple[dict[str, Any], int]:
-    """What the lines say of every row: the slowest value with the time of the newest line, and the count of lines
-    `PAGE-TIME` that were skipped because a field does not parse."""
+def value_of(text: str, name: str, bounds: Mapping[str, float]) -> str | None:
+    """The value of the row `name` in a field of a line, None for none: `-`, a field that does not parse, and a lower
+    bound (`INCOMPLETE`) within the row's bound, which proves nothing; one over it is a known overrun and counts."""
+    value: str | None = times.duration(text.removesuffix(INCOMPLETE))
+    if value is None or not text.endswith(INCOMPLETE):
+        return value
+    project, _, kind = name.split(" ")
+    bound = bounds.get("hub" if kind == "hub" else f"visit {project}")
+    # a project without a bound has no row: its line is left out and named all the same (`update`)
+    return value if bound is None or float(value) > bound else None
+
+
+def fed(lines: Iterable[str], bounds: Mapping[str, float]) -> tuple[dict[str, Any], int]:
+    """What the lines say of every row: the slowest value with the time of the newest line that gives one
+    (`value_of`, with the bounds of `budget`), and the count of lines `PAGE-TIME` that were skipped because a field
+    does not parse."""
     found: dict[str, Any] = {}
     skipped = 0
     for line in lines:
@@ -148,10 +166,10 @@ def fed(lines: Iterable[str]) -> tuple[dict[str, Any], int]:
             skipped += 1
             continue
         for kind in KINDS:
-            value = times.duration(match.group(kind))
-            if value is None:
-                continue  # `-`: the visit gives no value of this kind
             name = f"{match.group('project')} {match.group('page')} {kind}"
+            value = value_of(match.group(kind), name, bounds)
+            if value is None:
+                continue  # `-`, or a lower bound within the bound: the visit gives no value of this kind
             row = Row(name, "0.0" if value == times.NEVER else value, moment)
             held = found.get(name, row)
             last = row if times.newer(row, held) else held
@@ -180,7 +198,7 @@ def update(path: Path, lines: Iterable[str], text: str) -> tuple[list[str], list
     over its bound, and the count of skipped lines."""
     pages, bounds = budget(text)
     wanted = set(names(pages))
-    found, skipped = fed(lines)
+    found, skipped = fed(lines, bounds)
     with times.alone(path):
         held = read(path)
         rows = dict(held)

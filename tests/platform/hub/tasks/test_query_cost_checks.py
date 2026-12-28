@@ -1,8 +1,9 @@
-"""U-HUB-tasks (ADR-906 section 6; work package WM-10): the derived codes and the safety net over the large workgroup of
-`tests/platform/hub/tasks/test_query_cost.py` (its module docstring), moved unchanged into a file of their own so each
-file fits a part of the job `timing` (`scripts/affected_tests.py` `TIMING_SECONDS`). The seed, the fixture and the
-helpers are those of `test_query_cost.py`. Marked `timing` (`tests/platform/pytest.ini`): it compares wall-clock time
-with a bound."""
+"""U-HUB-tasks (ADR-906 section 6; work package WM-10): the derived codes over a seeded workgroup, and the safety net
+over the large workgroup of `tests/platform/hub/tasks/test_query_cost.py` (its module docstring), in a file of their own
+so each file fits a part of the job `timing` (`scripts/affected_tests.py` `TIMING_SECONDS`). The seed is
+`query_cost_scene.seed`; the fixture of the large workgroup and the helpers are those of `test_query_cost.py`. Only the
+test of the safety net is marked `timing` (`tests/platform/pytest.ini`): it needs a statement that takes longer than its
+bound."""
 
 from __future__ import annotations
 
@@ -11,23 +12,40 @@ import pytest
 from agent_hub.attention.derive import overview_of, situation_of
 from agent_hub.http import limits
 from agent_hub.tasks import query, query_fields
+from tests.platform.hub import statement_budget
 from tests.platform.hub.tasks import query_cost_scene as large
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.tasks.test_query_cost import (
+    SOURCE,
     _leaf,
     _most,
     _text,
     seeded,  # noqa: F401 - the fixture of test_query_cost.py
 )
 
-pytestmark = pytest.mark.timing
+TASKS = large.LINKS + 1
+"""The tasks of the workgroup `every_record`: the fewest the seed makes with its links, still 200 blocks of five for the
+situations it gives by block."""
 
 
-def test_the_derived_codes_are_what_the_attention_record_says(seeded: tuple[Desk, large.Large]) -> None:  # noqa: F811
+@pytest.fixture
+def every_record(desk: Desk) -> Desk:
+    """A workgroup of `TASKS` tasks with every situation, closed tasks and tasks without a record. The seed is the
+    test's own SQL, run as marked fixture setup (`tests/platform/hub/statement_budget.py`), no hub work."""
+    writer = desk.scene.writer
+    events = [desk.scene.wg_event(writer, "task.meta", task=SOURCE, scope_id=desk.wg, wg=desk.wg)]
+    created = writer.browser.post("/v1/tasks", json={"task_id": SOURCE, "wg_id": desk.wg, "events": events})
+    assert created.status_code == 200, created.text
+    with statement_budget.fixture_setup("every_record"):
+        large.seed(desk, SOURCE, TASKS)
+    return desk
+
+
+def test_the_derived_codes_are_what_the_attention_record_says(every_record: Desk) -> None:
     """`ATTENTION` of the tasks' query fields answers for every record of the seeded workgroup - every situation,
     closed tasks, tasks without a record - the overview and the situation that `overview_of` and `situation_of`
     derive from it."""
-    desk, _scene = seeded
+    desk = every_record
     alias, select = query_fields.ATTENTION
     rows = desk.rows(
         f"SELECT a.category, a.reason, {alias}.situation, {alias}.overview, count(*) FROM hub.task t"
@@ -47,6 +65,7 @@ def test_the_derived_codes_are_what_the_attention_record_says(seeded: tuple[Desk
     assert seen == {*query.registered()["situation"].codes, None}
 
 
+@pytest.mark.timing
 def test_a_statement_of_the_worst_trees_over_its_time_is_refused(
     seeded: tuple[Desk, large.Large],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
