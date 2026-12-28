@@ -477,7 +477,7 @@ def test_a_login_of_the_organization_a_device_stored_is_an_occasion_at_once(
     assert seen == [occasion]
     assert stored(2) == 200
     assert seen == [occasion] * 2
-    assert _store(studio, sealed(2, admin), 1).status_code != 200
+    assert stored(2) == 409  # the version is stored already
     assert seen == [occasion] * 2
     with studio.hub.pool.connection() as connection:
         assert connection.execute("SELECT count(*) FROM hub.access_pending WHERE decided_at IS NULL").fetchone() == (0,)
