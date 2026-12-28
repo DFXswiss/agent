@@ -1217,7 +1217,8 @@ _START_FACTS = (
     + health.DEVICE_ACCESS.format(session="s")
     + " ELSE false END,"
     " CASE WHEN s.state = 'failed' AND s.state_reason = ANY(%(access_causes)s) THEN ARRAY(SELECT DISTINCT c.kind"
-    " FROM hub.credential c WHERE c.owner_id = t.owner_id AND c.kind = ANY(%(model_kinds)s)) END,"
+    " FROM hub.credential c WHERE c.owner_id = t.owner_id AND c.kind = ANY(%(model_kinds)s)"
+    " AND c.is_primary) END,"
     " COALESCE(u.untold, false),"
     f" (SELECT true FROM hub.task f WHERE f.id = t.id {ROW_LOCK} SKIP LOCKED) IS NOT NULL,"
     " CASE WHEN s.state = 'failed' AND (s.state_reason = ANY(%(recovery_causes)s)"
@@ -1237,8 +1238,8 @@ transition's reason, and the task's closing after the session started through `a
 the session (`failover.HELD_SQL`'s first fact, through `audit_session_action` by the session), and the facts of HOT-51's
 own decision (`recovery._applies`) that it reads per session: whether the session is the newest main session of its
 task (`recovery._eligible`), whether its start got no model access because of its device (`health.DEVICE_ACCESS`, as
-`health.device_access` reads it) and which model credentials the owner holds (`recovery._model_credential`) - the
-last two only for a failure whose reason needs them (`CASE`). The stop is a scalar subquery with `LIMIT 1` and the
+`health.device_access` reads it) and which primary model credentials the owner holds (`recovery._model_credential`) -
+the last two only for a failure whose reason needs them (`CASE`). The stop is a scalar subquery with `LIMIT 1` and the
 credentials an array of the owner's kinds, never `EXISTS`: the planner may turn an `EXISTS` correlated by equality
 alone into a hashed subplan that reads every `session.control` row of the index, or every model credential, once per
 statement (their generic plans did). Then the two facts `_conflict` decides before it wakes a task: whether a reported

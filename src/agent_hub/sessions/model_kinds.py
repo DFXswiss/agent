@@ -10,6 +10,9 @@ serve the session (`serving`), so a login never starts a hopeless attempt of a t
 - `agent_hub.sessions.recovery` (ADR-371) and `agent_hub.contexts.watch`: whether the owner holds such a credential, so
   the failure is one of the platform.
 
+Both look for the owner's primary record of these kinds alone (`agent_hub.models.access.has_record`): a further one
+serves the organizations its use names, never its owner's sessions as an own access.
+
 The rule: a pinned task takes exactly the kind of its pin, as `agent_hub.agents.pinning.effective` holds it now; a task
 without an effective pin takes the first program's own kinds its owner's preference walks (`agent_hub.models.access
 .plan`). `combination_unavailable` with any other detail (`device_runtime`, `relay`, `feature_off`, ...) is not

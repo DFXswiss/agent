@@ -184,12 +184,14 @@ def _eligible(connection: Connection, session_id: UUID) -> bool:
 
 def _model_credential(connection: Connection, owner: UUID, session_id: UUID, cause: str | None) -> bool:
     """The owner holds a credential that gives the session its access (`model_kinds.of_session`: of the agent program
-    and kind its task runs on), so the platform could not use it."""
+    and kind its task runs on), so the platform could not use it. Only the primary record counts, as for the access
+    decision (`access.has_record`): a further one never serves its owner's sessions as an own access."""
     kinds = model_kinds.of_session(connection, session_id, cause)
     if not kinds:
         return False
     found = connection.execute(
-        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)", (owner, sorted(kinds))
+        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s) AND is_primary",
+        (owner, sorted(kinds)),
     ).fetchone()
     return found is not None
 

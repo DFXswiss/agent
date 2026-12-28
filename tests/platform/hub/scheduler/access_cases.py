@@ -13,6 +13,7 @@ import psycopg
 
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import AGENT_CODEX
+from agent_hub.subscription_kinds import SUBSCRIPTIONS
 from tests.platform.hub.conftest import admin_params
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
@@ -32,6 +33,11 @@ class Case:
     def reason(self) -> str:
         return WITHOUT_PIN if self.pin is None else PINNED
 
+    @property
+    def subscription(self) -> str:
+        """The subscription kind of the case's provider: a further record of it is no own access of its owner."""
+        return next(entry.kind for entry in SUBSCRIPTIONS if self.kind in (entry.kind, entry.api_key_kind))
+
 
 FIRST = Case("anthropic_api_key")
 FIRST_SUBSCRIPTION = Case("claude_subscription")
@@ -49,11 +55,12 @@ CASES = {
 }
 
 
-def stored(desk: Desk, owner: str, kind: str, at: datetime) -> None:
-    """A stored credential row of the owner (the record's content does not matter to the hub's continuation)."""
+def stored(desk: Desk, owner: str, kind: str, at: datetime, *, primary: bool = True) -> None:
+    """A stored credential row of the owner (the record's content does not matter to the hub's continuation), the
+    owner's own access or, not `primary`, a further subscription."""
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
-        " is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, true)"
+        " is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, %s)"
         " ON CONFLICT (owner_id, kind) WHERE is_primary DO UPDATE SET updated_at = EXCLUDED.updated_at",
         new_id(),
         owner,
@@ -62,6 +69,7 @@ def stored(desk: Desk, owner: str, kind: str, at: datetime) -> None:
         secrets.token_bytes(64),
         at,
         at,
+        primary,
     )
 
 

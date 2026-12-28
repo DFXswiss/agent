@@ -109,9 +109,10 @@ def lock_owner(connection: Connection, owner: UUID) -> None:
 
 
 def _credential_after(connection: Connection, owner: UUID, kinds: frozenset[str], session_id: UUID) -> bool:
-    """The owner stored a credential of `kinds` after the session was created."""
+    """The owner stored a primary credential of `kinds` after the session was created: a further record is no own access
+    of the owner's sessions (`access.has_record`)."""
     found = connection.execute(
-        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)"
+        "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s) AND is_primary"
         " AND updated_at > (SELECT s.created_at FROM hub.session s WHERE s.id = %s)",
         (owner, sorted(kinds), session_id),
     ).fetchone()
