@@ -1,0 +1,8 @@
+{
+  "source": "contracts/audit/session.urgency_held.json",
+  "why": "The figure that held a session has a variant of its own for one provider.",
+  "found": {
+    "value": 1,
+    "text": 1
+  }
+}

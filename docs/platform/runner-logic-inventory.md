@@ -1093,7 +1093,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose
-  - Where: `src/agent_runner/quota/further.py` `FurtherPoller.attend` (272), `FurtherPoller.harvest` (240), `FurtherPoller.can_sign_in` (228)
+  - Where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `login_refused`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
   - Decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker; a login whose token the usage endpoint refuses counts as failed.
   - Package: WP-24
 - ID: MQ-51
@@ -1608,14 +1608,14 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: local-state, schedule, policy-check, threshold
-  - Where: `src/agent_runner/login/automation.py` `Driver` (143), `Driver.register` (296), `Driver.hold` (221), `mail_lock` (70), `authorize` (334)
+  - Where: `src/agent_runner/login/automation.py` `Driver` (`register`, `hold`, `device_code`), `mail_lock`, `authorize`, `confirm` (the second program's device-code login)
   - Decides: at most 16 page steps; that logins sharing one mailbox take turns; that a consent box is ticked exactly when the owner consented (`consent_missing`, `account_missing` otherwise).
   - Package: WP-25
 - ID: CR-23
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, local-state
-  - Where: `src/agent_runner/login/unattended.py` `login` (87), `mailbox_of` (58), `_run` (105)
+  - Where: `src/agent_runner/login/unattended.py` `login`, `mailbox_of`, `_run` (`_first` and `_second`: the login of either program)
   - Decides: mailbox and address of the re-login, that it needs `LOGIN_AUTOMATION` on this device, that a check for humans is given up at once, and the outcome class (`renewed`, `human_check`, `login_failed`, `mailbox_missing`).
   - Package: WP-25
 - ID: CR-24
@@ -3355,8 +3355,8 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: fallback, threshold
-  - Where: `src/agent_runner/login/requests.py` `_probe` (533), `_model` (525), `credential_check` (562)
-  - Decides: the probe's model (the device's catalog default, else the fixed name in `CHECK_MODEL`) and that 2xx is valid and 401/403 is not valid.
+  - Where: `src/agent_runner/login/requests.py` `_probe`, `_first_program`, `_second_program`, `_model`, `credential_check`
+  - Decides: the probe's model (the device's catalog default, else the fixed name in `CHECK_MODEL`) and that 2xx is valid and 401/403 is not valid; for the second program's subscription the usage endpoint, whose `403` counts only with its own JSON error.
   - Package: WP-25
 - ID: CR-19
   - Risk: low
@@ -6388,6 +6388,8 @@ covers that.
   - Items: MQ-47
 - Module: `src/agent_runner/quota/outcome.py`
   - Items: none - the form of a measurement without a reading
+- Module: `src/agent_runner/quota/own_logins.py`
+  - Items: MQ-50
 - Module: `src/agent_runner/quota/parsers.py`
   - Items: none - parsing only
 - Module: `src/agent_runner/quota/program_account.py`
@@ -6395,7 +6397,7 @@ covers that.
 - Module: `src/agent_runner/quota/program_quota.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/program_renewal.py`
-  - Items: MQ-49, MQ-51
+  - Items: MQ-49, MQ-50, MQ-51
 - Module: `src/agent_runner/quota/reader.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/refusals.py`

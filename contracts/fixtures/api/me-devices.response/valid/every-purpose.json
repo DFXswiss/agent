@@ -21,6 +21,8 @@
         "subscription_parallel",
         "subscription_screen",
         "program_login",
+        "program_parallel",
+        "program_screen",
         "release_review",
         "person_act"
       ]

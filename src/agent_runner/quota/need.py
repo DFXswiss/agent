@@ -38,8 +38,8 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     section 4) - the owner's next login starts a fresh check;
   - `login_failed`: the platform's own login failed otherwise (no sandbox, an unknown page, no mail in time, the
     automation switched off);
-  - `manual`: the subscription's way of logging in needs its owner (the primary record, logged in through the
-    endpoints from before or the agent tool).
+  - `manual`: the subscription's way of logging in needs its owner (the first program's primary record, logged in
+    through the endpoints from before or the agent tool).
 
 A record without token and without `relogin` was logged out by its owner, or its login never completed. A logged-out
 one needs nothing, the owner decides: it still holds what its login left (`LEFT`, or the kind of a pasted token), which
@@ -179,8 +179,9 @@ def cause(found: Facts, now: float, *, refused: bool) -> str | None:
 
 
 def judge(found: Facts, now: float, *, refused: bool, mailbox: bool, failed: str | None) -> Need | None:
-    """The need of a further subscription (module docstring): `mailbox` - the record or its owner holds a mailbox
-    the platform signs in with; `failed` - the blocker of the platform's last own login of this record version."""
+    """The need of a further subscription, and of every record of the second program (module docstring):
+    `mailbox` - the record or its owner holds a mailbox the platform signs in with; `failed` - the blocker of the
+    platform's last own login of this record version."""
     reason = cause(found, now, refused=refused)
     if reason is None:
         return None
@@ -188,7 +189,7 @@ def judge(found: Facts, now: float, *, refused: bool, mailbox: bool, failed: str
 
 
 def judge_primary(found: Facts, now: float, *, refused: bool) -> Need | None:
-    """The need of a primary record: its owner logs it in (`manual`)."""
+    """The need of the first program's primary record: its owner logs it in (`manual`)."""
     reason = cause(found, now, refused=refused)
     return None if reason is None else Need(reason, "manual")
 

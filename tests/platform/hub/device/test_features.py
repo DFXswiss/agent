@@ -61,6 +61,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert features.PERSON_ACT in FULL  # ADR-3726
     assert features.PROGRAM_SESSIONS in FULL  # ADR-544
     assert features.PROGRAM_PERSONAL in FULL  # ADR-1882 as amended 2026-12-27
+    assert features.PROGRAM_OPTIONS in runner_ws.FEATURES  # ADR-1027 as amended 2026-12-27
     assert features.REVIEW_ONCE in runner_ws.FEATURES  # ADR-1145 as amended 2026-12-15
     assert features.PROGRAM_LOGIN == runner_ws.PROGRAM_LOGIN
 

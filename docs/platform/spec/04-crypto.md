@@ -510,9 +510,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
 `cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`, `orchestrator_mission`,
 `orchestrator_repositories`, `orchestrator_instructions`, `orchestrator_state`}; `openai_api_key {key}` and
-`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?, use? {pool, orgs}}` are the second agent program's API key and subscription login, handled
+`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?, use? {pool, orgs}, mailbox?}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
 the same readers, every device the owner's `CK` reaches).
+`mailbox` is the subscription's own mailbox in the form of `credentials/mailbox.json` (ADR-100 §1, ADR-1882 as amended on 2026-12-27).
 A person holds one primary `openai_subscription` record and further ones under the own `CK`, as of `claude_subscription` (ADR-1882 as amended on 2026-12-27).
 An organization holds at most one primary `openai_subscription` record and further ones, its subscriptions of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices every one that holds that key (ADR-1882 as amended on 2026-12-23 and 2026-12-24).
 Its `relogin` `logged_out` is the form of a record an admin logged out: no token, the name and the note kept.

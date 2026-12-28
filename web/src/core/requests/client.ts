@@ -13,9 +13,9 @@
 //   against the kind (`bodies.ts`), sealed with HPKE to the device and signed with the user identity. The prepared
 //   request is kept by the caller: a retry posts the identical envelope (the hub answers `replayed`).
 // - `submitRequest`: `POST /v1/device-requests {envelope}` (plus `slot` for a root request with a subject – the
-//   subscription a `claude.login` fills, KOR-73 – so roots of different slots run side by side). The browser connects
-//   no company account (ADR-681, the agent tool stores a GitHub App); it names an organization (`org_id`) only for a
-//   request about that organization's subscription (ADR-1892, `org` of `prepareRequest`).
+//   subscription a login of either program fills, KOR-73 – so roots of different slots run side by side). The browser
+//   connects no company account (ADR-681, the agent tool stores a GitHub App); it names an organization (`org_id`) only
+//   for a request about that organization's subscription (ADR-1892, `org` of `prepareRequest`).
 // - ADR-1892: a request with `org` (`claude.login`, `program.login`, `mailbox.check`, `vnc.open` of an organization's
 //   subscription, by an active admin) goes to a device that reads the organization's key in its verified log
 //   (`orgDeviceKeys`), its sealed body names the organization (`owner`) and the hub gets `org_id`; a follow-up takes
@@ -105,6 +105,10 @@ export type Capability =
   | 'subscription_screen'
   /** The second agent program's subscription login (`program.login`): the device announced `login.program`. */
   | 'program_login'
+  /** ... with the options of the first program's (own mailbox, registration, side by side): `login.program_options`. */
+  | 'program_parallel'
+  /** ... and its screen (`vnc`). */
+  | 'program_screen'
   /** The GitHub approval of a release (`github.release_review`, ADR-1821 section 7). */
   | 'release_review'
   /** An act of the person on GitHub through their own account (`github.person_act`, ADR-3726). */
@@ -302,8 +306,8 @@ export interface RequestView {
   readonly expiresAt: number;
   /** Ascending by `seq`. */
   readonly responses: readonly OpenedResponse[];
-  /** The relayed picture of a check for humans of a `claude.login` (`openPicture`); null or absent without a verified
-   * one. */
+  /** The relayed picture of a check for humans of a subscription login (`openPicture`); null or absent without a
+   * verified one. */
   readonly picture?: LoginPicture | null;
 }
 
@@ -359,10 +363,13 @@ export async function readRequest(context: RequestsContext, prepared: PreparedRe
   return { id: prepared.id, state: view.state, expiresAt, responses: responses.sort((a, b) => a.seq - b.seq), picture };
 }
 
+/** The kinds a device sends a picture for (`agent_hub.requests.store.PICTURE_KINDS`). */
+const PICTURE_KINDS: readonly RequestKind[] = ['claude.login', 'program.login'];
+
 /**
  * The relayed picture of a check for humans (`picture` of `GET /v1/device-requests/{id}`, ADR-100 amendment of
  * 2026-12-12: the hub stores no pictures and only relays the newest one): checked like a response whose `seq` is its
- * `frame` and that is not final, opened with the user's key, its plaintext `claude.login.picture` of the same frame.
+ * `frame` and that is not final, opened with the user's key, its plaintext the picture body of the same frame.
  * Absent (an older hub), null or failing any check: null - a picture is never shown unverified.
  */
 async function openPicture(
@@ -371,7 +378,8 @@ async function openPicture(
   item: unknown,
 ): Promise<LoginPicture | null> {
   const { userId, identity } = context.store.getState().me;
-  if (prepared.kind !== 'claude.login' || !isRecord(item) || userId === null || identity === null) return null;
+  if (!PICTURE_KINDS.includes(prepared.kind)) return null;
+  if (!isRecord(item) || userId === null || identity === null) return null;
   try {
     const frame = item.frame;
     const sig = b64uDecode(prepared.device.sig);

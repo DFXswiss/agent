@@ -2807,6 +2807,8 @@
    "MAX_CHAIN": "external",
    "MAX_COST": "external",
    "MAX_EDITS": "rate",
+   "MAX_LINES": "size",
+   "MAX_TOTAL_WORK": "rate",
    "MAX_WORK": "rate"
   },
   "src/agent_hub/pulls/review_carry.py": {
@@ -3605,6 +3607,9 @@
   "src/agent_runner/ci/placed.py": {
    "hashlib.sha256(key.encode('utf-8') + b'\\x00' + nonce.encode('utf-8')).hexdigest()[:32]": "integer"
   },
+  "src/agent_hub/prflow/parity_store.py": {
+   "type(error).__name__[:64]": "size"
+  },
   "src/agent_hub/tasks/kept.py": {
    "type(error).__name__[:64]": "size"
   },
@@ -3742,6 +3747,9 @@
    "/properties/subscriptions/anyOf/1/maxItems": "open",
    "/properties/unchecked/properties/count/maximum": "open",
    "/properties/unchecked/properties/subscriptions/maxItems": "open"
+  },
+  "contracts/audit/pr.parity.json": {
+   "/properties/led_seconds/maximum": "time"
   },
   "contracts/audit/subscription.transfer_item.json": {
    "/properties/version/maximum": "integer"
@@ -5187,7 +5195,9 @@
    "/$defs/smtp_port/maximum": "integer"
   },
   "contracts/credentials/openai_subscription.json": {
+   "/anyOf/0/properties/mailbox/properties/imap_port/maximum": "integer",
    "/anyOf/0/properties/use/properties/orgs/maxItems": "open",
+   "/anyOf/1/properties/mailbox/properties/imap_port/maximum": "integer",
    "/anyOf/1/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/credentials/orchestrator_instructions.json": {
@@ -5672,6 +5682,19 @@
    "/properties/image/properties/width/maximum": "size"
   },
   "contracts/requests/claude.login.response.json": {
+   "/oneOf/2/properties/frame/maximum": "answer"
+  },
+  "contracts/requests/program.login.picture.json": {
+   "/properties/frame/maximum": "answer",
+   "/properties/image/properties/height/maximum": "size",
+   "/properties/image/properties/width/maximum": "size"
+  },
+  "contracts/requests/program.login.request.json": {
+   "/oneOf/0/properties/account/properties/consents/maxItems": "answer",
+   "/oneOf/1/properties/click/properties/x/maximum": "integer",
+   "/oneOf/1/properties/click/properties/y/maximum": "integer"
+  },
+  "contracts/requests/program.login.response.json": {
    "/oneOf/2/properties/frame/maximum": "answer"
   },
   "contracts/requests/github.connect.response.json": {

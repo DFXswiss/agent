@@ -250,7 +250,7 @@ def _write_checks(
 
 def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:
     """The CI of a head and its counts: `derive.rollup` over its check runs and commit statuses, without the hub's own
-    entry of the light checks (`derive.counts_as_check`)."""
+    statuses (`derive.counts_as_check`)."""
     return derive.rollup(check.conclusion for check in checks if derive.counts_as_check(check.kind, check.name))
 
 
@@ -318,9 +318,13 @@ class Stored:
     count (`review_source.stale`: columns counted from comments before the activation, or from records before the way
     back): the reconciliation reads the pull request once more (`reader._differs`), which writes the columns from the
     counted source."""
-    light: str | None = None
-    """The state of the hub's own entry of the light checks on the head (`derive.LIGHT_STATUS`), None without one: the
-    stored `ci` leaves it out and GitHub's rollup counts it (`derive.with_light`)."""
+    own: tuple[str, ...] = ()
+    """The states of the hub's own statuses on the head (`derive.HUB_STATUSES`): the stored `ci` leaves them out and
+    GitHub's rollup counts them (`derive.with_own`)."""
+    miscounted: bool = False
+    """The open pull request's stored `ci` counts nothing but the hub's own statuses (a row written while `agent/hub`
+    still counted): it equals GitHub's rollup, so the reconciliation reads the pull request for this alone
+    (`reader._differs`), once - the read writes `none`, or the checks that do count."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -346,16 +350,21 @@ def _stored(records: bool) -> str:
     """The statement of `stored_pulls` for the counted source `records`: the reviews of a pull request's head are read
     once per pull request (`h`), by the index of `hub.core_review` on repository, number and time. As one `EXISTS` per
     question the planner read the reviews of every repository into a hash instead, up to four times: 63 ms instead of 6
-    for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191)."""
+    for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191). The checks
+    are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`)."""
     return (
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
         " review2_result, review2_head_sha, class, merge_ready, h.model_unread, p.review2_count > 0, p.review2_model,"
         " (p.state = 'open' AND h.unflagged), "
         + review_source.stale("h")
-        + ", (SELECT COALESCE(c.conclusion, 'pending') FROM hub.core_check c WHERE c.repo_id = p.repo_id"
-        " AND c.head_sha = p.head_sha AND c.kind = 'status' AND c.name = %s LIMIT 1)"
+        + ", s.own, CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 THEN (SELECT true"
+        " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND (c.kind = 'check_run'"
+        " OR (c.kind = 'status' AND c.name <> ALL(%s))) LIMIT 1) IS NULL ELSE false END"
         " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT"
+        " COALESCE(array_agg(COALESCE(c.conclusion, 'pending')), '{}') AS own FROM hub.core_check c"
+        " WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'status' AND c.name = ANY(%s)) s"
+        " CROSS JOIN LATERAL (SELECT"
         " coalesce(bool_or(v.run = 2 AND v.result <> 'invalid' AND NOT v.model_read), false) AS model_unread,"
         " coalesce(bool_or(v.run = 2 AND v.result = 'defects' AND v.blocks_merge IS NULL), false) AS unflagged, "
         + review_source.held_columns(records)
@@ -369,10 +378,12 @@ STORED = {records: _stored(records) for records in (False, True)}
 def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[int, Stored]:
     """The stored pull requests of `repo` (`Stored`); `records` is the switch `records_decide` for the repository, the
     source whose runs the review columns must rest on (`Stored.stale_source`)."""
-    rows = connection.execute(STORED[records], (derive.LIGHT_STATUS, repo.id)).fetchall()
+    own = sorted(derive.HUB_STATUSES)
+    rows = connection.execute(STORED[records], (own, own, repo.id)).fetchall()
     found: dict[int, Stored] = {}
     for number, *values in rows:
         values[14] = tuple(values[14])  # labels
+        values[-2] = tuple(values[-2])  # own
         found[number] = Stored(*values)
     return found
 

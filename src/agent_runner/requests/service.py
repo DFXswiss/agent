@@ -146,10 +146,13 @@ class ResponseFormat(ValueError):
     reason = "format"
 
 
-CHECKS: Mapping[str, Callable[[Mapping[str, object]], bool]] = {"claude.login": shape.login_response}
+CHECKS: Mapping[str, Callable[[Mapping[str, object]], bool]] = {
+    "claude.login": shape.login_response,
+    "program.login": shape.program_response,
+}
 """The kinds whose response bodies are checked against their contract before they are sealed, each by a check in
-code (`requests.shape`; the daemon reads no file of the tree): `claude.login`, whose contract holds the owner's rule of
-2026-12-12 that a stored response carries no picture (ADR-100 amendment)."""
+code (`requests.shape`; the daemon reads no file of the tree): `claude.login` and `program.login`, whose contracts hold
+the owner's rule of 2026-12-12 that a stored response carries no picture (ADR-100 amendment)."""
 
 
 def check_body(kind: str, body: Mapping[str, object]) -> None:

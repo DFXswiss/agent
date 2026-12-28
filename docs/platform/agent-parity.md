@@ -181,7 +181,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: credential-program-login
   - Screen: settings/credentials
-  - Command: `program login --device --request --wait`
+  - Command: `program login --device --mode --request --wait`
   - State: done
 - Action: credential-api-key
   - Screen: settings/credentials
@@ -281,7 +281,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: subscriptions-org
   - Screen: screens/subscriptions, the list `/subscriptions/orgs`: for every active admin the organizations' waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a);
     how many signature checks of the hub are still open (`unchecked`)
-  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
+  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions login --request --code`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
   - State: done
 - Action: subscriptions-org-manage
   - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`, all of them on `/subscriptions/manage/all?org=<id>`): an organization's subscriptions of both agent programs for its active admins, each logged in, named, logged out and removed like an own one (ADR-1882 as amended on 2026-12-25)
@@ -289,7 +289,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-org-add
   - Screen: settings/subscription-logins, "Add a subscription" of an organization, of either agent program (ADR-1882 as amended on 2026-12-25)
-  - Command: `subscriptions add --for-org --program --name --note` (then `program login --request --wait` for the second program)
+  - Command: `subscriptions add --for-org --program --name --note` (then `subscriptions login --request --wait`)
   - State: done
 - Action: subscriptions-transfer
   - Screen: settings/subscription-logins: "Move to an organization" of an own subscription of either agent program and "Move back to me" (ADR-1882 as amended on 2026-12-25)
@@ -319,8 +319,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `subscriptions history --preview --fable`
   - State: done
 - Action: subscriptions-add
-  - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`; "Add subscription" of screens/subscriptions leads there, ADR-642) (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100)
-  - Command: `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent`
+  - Screen: settings/subscription-logins on the page "Manage subscriptions" (`/subscriptions/manage`; "Add subscription" of screens/subscriptions leads there, ADR-642) (a new subscription logged in on a platform device, ADR-090; of either agent program, ADR-1882 as amended on 2026-12-27; with its own mailbox, use and registration, ADR-100)
+  - Command: `subscriptions add --program --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent`
   - State: done
 - Action: subscriptions-add-many
   - Screen: settings/subscription-logins on the page "Manage subscriptions" ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33)
@@ -2658,8 +2658,8 @@ persons.
 - Step: next:program_exists
   - Way without a person: `subscriptions transfer --org --program` (moves the own login to an organization) or `credentials delete --kind` (removes it), then the way back again; an organization holds several only where the platform switched them on (per environment, no setting of the account; ADR-1882)
   - Kind: built
-- Step: next:program_options
-  - Way without a person: `subscriptions add --for-org --program --name --note` without the options of the first program's login; the code is entered at the provider, an account outside the platform, and `subscriptions transfer --org --program` moves a login that exists already without a new sign-in (ADR-1882)
+- Step: next:login_code
+  - Way without a person: `subscriptions login --id --automatic` has the platform enter the code itself with the mailbox of the subscription; without one the code is entered at the provider, an account outside the platform, and `subscriptions transfer --org --program` moves a login that exists already without a new sign-in (ADR-1882)
   - Kind: outside
 - Step: next:kas_org_unconfirmed
   - Way without a person: `org list` names the organizations and `credentials set-kas --login --org` or `credentials move-kas --org` names the one the KAS login belongs to (the agent of an account of its own decides that itself; ADR-418)

@@ -2833,6 +2833,7 @@
       "tests/platform/runner/telegram/test_voice.py"
     ],
     "src/agent_guest/turn_rules.py": [
+      "tests/platform/guest/sessions/test_codex_session_kinds.py",
       "tests/platform/guest/test_turn_rules.py"
     ],
     "src/agent_hub/github_calls.py": [

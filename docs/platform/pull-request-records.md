@@ -343,6 +343,7 @@ It also stays valid when the merge conflicted in nothing but Markdown and CSV fi
   Outside the core repositories it needs `pull_records_all_repositories`, which gives such a pull request its row and its records, but not `pull_records_outside_hub`.
 - `hub.pull_record_comparison` keeps one row per head and run: the reviewed head, both merge bases, the proof or the reason of the lapse, and the tip of the base it read (`kept_base`) where GitHub's history names no change of the base ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
   A read GitHub fails on for a while is tried again; three refusals of another kind are the reason `unreadable`.
+  So is an answer that names another commit than the asked one, or two that contradict each other.
 - A proven comparison adds a record of the kind `carried_review` in the same transaction, with the run, passes, models, session and auto-merge class of the review and without findings, and writes the row of `hub.core_review` and the review columns as a review of the head does.
   Outside the core repositories there is neither; the record itself is what the answers and the hub's Ready and merge read.
   A review of the head itself goes before it.

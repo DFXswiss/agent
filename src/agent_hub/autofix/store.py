@@ -27,7 +27,8 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
   - while the hub leads the pull requests of the responsible task's workgroup (`agent_hub.coordinator.hubleads`), one
     whose conflict its coordinator orders for that task: no order here, since the coordinator orders the base merge at
     once (`_led`); one the coordinator drives but gives no conflict job (a head without a change, or a question to the
-    person that a conflict does not end) is ordered here as before;
+    person that a conflict does not end) is ordered here as before; a conflict the coordinator ordered on this very
+    head while the hub led gets no order here either once the setting is off, and every new one is ordered here;
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
   - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)
@@ -609,9 +610,10 @@ def decide(
 
 
 def _led(decision: Decision, task_id: UUID, pull: port.Pull) -> bool:
-    """The hub's coordinator drives the pull request for its responsible task `task_id` and orders the conflict at once:
-    the hub leads the pull requests of that task's workgroup (`agent_hub.coordinator.hubleads`) - read in the one
-    statement of `agent_hub.coordinator.store.leading`."""
+    """The hub's coordinator drives the pull request for its responsible task `task_id` and orders the conflict at once,
+    while the hub leads the pull requests of that task's workgroup (`agent_hub.coordinator.hubleads`), or it ordered
+    the conflict of this very head while the hub led, whatever the setting says since - read in the one statement of
+    `agent_hub.coordinator.store.leading`."""
     from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
 
     return coordinator.leading(decision.connection, task_id, pull.id)

@@ -292,7 +292,8 @@ def every_write_audited() -> Iterator[None]:
 @pytest.fixture
 def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStatements:
     """The collector of the running test (`statement_budget.Plugin`, registered by `tests/platform/conftest.py` for
-    every platform test: a hub statement over 100 ms in a test fails it), for a test of the timing machinery that
+    every platform test: a hub statement over 100 ms in a test is named, and fails it in a measuring run of the
+    response times), for a test of the timing machinery that
     makes a statement slow on purpose and takes exactly that record (`SlowStatements.take`); refused in every other
     test file (`statement_budget.TAKERS`)."""
     item: pytest.Item = request.node

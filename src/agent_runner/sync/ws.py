@@ -209,6 +209,7 @@ FEATURES = (
     "log.capacity",
     "child.program",
     "work.placed",
+    "login.program_options",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -308,6 +309,11 @@ its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2
 back to its parent's device only when it announced it;
 `log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
 (contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
+`login.program_options` - its `program.login`, where the device runs that login at all (`PROGRAM_LOGIN`), takes every
+option of the first program's (`mode`, `email`, `account`, `extended`, `vnc`, `mailbox`, the follow-ups `click` and
+`relay`; the owner's order of 2026-12-27, ADR-1027), its mailbox check reads the mailbox of such a record, and its
+`credential.check` takes the kind of that program's subscription, so the hub offers those logins, and the clients that
+check, only on a device that announced both (`agent_hub.device.features.PROGRAM_OPTIONS`);
 `child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
 agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
 of another program than the first one with its parent only on such a device;
