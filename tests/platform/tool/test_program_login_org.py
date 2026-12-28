@@ -141,7 +141,7 @@ def test_the_automatic_login_of_the_primary_record_goes_to_a_device_that_takes_o
 def test_a_check_for_humans_of_the_automatic_login_is_named_without_its_picture(
     sent: list[tuple[str, Any, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The device waits for the person (`extended`), so the call ends at the check and names the command that shows it."""
+    """The device waits for the person (`extended`), so the call ends at the check and names its command."""
     waited: list[frozenset[str]] = []
 
     def wait(_account: Any, _prepared: Any, _wait: Any, steps: frozenset[str]) -> dict[str, Any]:

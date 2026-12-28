@@ -1086,19 +1086,21 @@ def test_a_record_with_a_mailbox_is_logged_in_again_by_the_platform(store_dsn: s
         logins = Logins(unattended.HUMAN_CHECK, unattended.RENEWED)
         logins.gate.clear()
         found = renewer(env, endpoint)
-        found.login = logins
-        await found.tick(state, NOW)
+        elapsed = [0.0]
+        found.login, found.clock = logins, lambda: elapsed[0]
+        await found.tick(state, NOW)  # starts the login
         await found.tick(state, NOW + 1)
         assert await needs(env, owner) == [(record, {"cause": "renewal_failed", "blocker": None})]
         assert logins.asked == [record]  # one at a time
+        elapsed[0] = 500.0
         logins.gate.set()
         await asyncio.wait([task for _version, task in found.logins.values()])
-        await found.tick(state, NOW + 2)
+        await found.tick(state, NOW + 501)
         assert (await needs(env, owner))[-1] == (record, {"cause": "renewal_failed", "blocker": "human_check"})
         assert f"own_login_failed id={record} blocker=human_check" in env.log()
-        await found.tick(state, NOW + 1 + RETRY_S[unattended.HUMAN_CHECK])
+        again = NOW + 500 + RETRY_S[unattended.HUMAN_CHECK]  # its time counts from the end of the login
+        await found.tick(state, again - 1)
         assert logins.asked == [record]
-        again = NOW + 2 + RETRY_S[unattended.HUMAN_CHECK]
         await found.tick(state, again)
         assert logins.asked == [record, record]
         await asyncio.wait([task for _version, task in found.logins.values()])

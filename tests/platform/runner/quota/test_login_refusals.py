@@ -425,12 +425,17 @@ def test_a_renewal_that_waits_is_written_after_the_hub_named_another_device(
         await scene.tick(NOW)
         assert (await waiting_rows(scene), provider.asked) == (1, 1)
         reads, level = list(provider.reads), scene.api
+        before = scene.hub.served[scene.id].record  # its owner wrote it, so `opened` cannot verify it
+
+        def written() -> bool:
+            return scene.hub.served[scene.id].record != before
+
         scene.named, scene.central = False, central
         await scene.tick(NOW + 1)
-        assert (await waiting_rows(scene), scene.hub.opened(scene.id)["token"]) == (1, "access-0")
+        assert (await waiting_rows(scene), written()) == (1, False)
         scene.takes, scene.api = False, 6
         await scene.tick(NOW + RETRY_S)
-        assert (await waiting_rows(scene), scene.hub.opened(scene.id)["token"]) == (1, "access-0")
+        assert (await waiting_rows(scene), written()) == (1, False)
         scene.takes, scene.api = True, level
         await scene.tick(NOW + RETRY_S)
         assert (await waiting_rows(scene), scene.hub.opened(scene.id)["token"]) == (0, "access-1")

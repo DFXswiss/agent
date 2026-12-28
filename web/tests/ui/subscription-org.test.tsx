@@ -1425,7 +1425,7 @@ describe("the actions of the organization's subscriptions", () => {
     });
   });
 
-  it.each([SEAT, MINE])('waits for the person at a check for humans of an own login by its mailbox (%s)', async (id) => {
+  it.each([SEAT, MINE])('an own login by its mailbox waits for the person at a check for humans (%s)', async (id) => {
     const own = { imap_host: 'imap.example.com', imap_port: 993, imap_user: 'box', imap_password: 'not-real' };
     const extra = { mailbox: { ...own, email: 'box@example.com' } };
     const second = id === MINE;

@@ -316,7 +316,8 @@ async def _plan(flow: Flow, target: Mapping[str, object]) -> Plan | None:
     an ID the owner's primary record's -, else the owner's single one), None when the automation is switched off."""
     from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
 
-    stored = await requests._stored(flow, target.get("subscription_id"), str(flow.body["kind"]))
+    record_id, kind = target.get("subscription_id"), str(flow.body["kind"])
+    stored = await requests._stored(flow, record_id, kind, primary_too=True)
     box = target.get("mailbox")
     if isinstance(box, dict):
         known = requests.Stored(None, None) if stored is None else stored

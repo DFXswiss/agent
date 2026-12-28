@@ -235,10 +235,11 @@ def _target(body: Mapping[str, object]) -> dict[str, object]:
     return found
 
 
-async def _record(flow: Flow, record_id: str | None, kind: str | None) -> dict[str, Any] | None:
-    """The body of the record a login names, None when there is none; without an ID the owner's primary one."""
+async def _record(flow: Flow, record_id: str | None, kind: str | None, *, primary_too: bool) -> dict[str, Any] | None:
+    """The body of the record a login names, None when there is none; without an ID, with `primary_too`, the owner's
+    primary one."""
     if record_id is None:
-        if kind is None or kind == subscriptions.KIND:
+        if kind is None or not primary_too:
             return None
         primary = await fetch(flow.context, flow.user, kind)
         return None if primary is None else await open_record(flow.context, flow.user, kind, primary)
@@ -253,13 +254,15 @@ async def _record(flow: Flow, record_id: str | None, kind: str | None) -> dict[s
         return dict(body)
 
 
-async def _stored(flow: Flow, record_id: object, kind: str | None = subscriptions.KIND) -> Stored | None:
+async def _stored(
+    flow: Flow, record_id: object, kind: str | None = subscriptions.KIND, *, primary_too: bool = False
+) -> Stored | None:
     """The address and own mailbox of the subscription, None when there is no record, without `kind` of whichever kind
     the record is. A record that cannot be read names neither, but it may hold a login. The primary record of the first
     program keeps neither; the second program's primary one is a record as every other, with its ID or, as the login of
-    the owner's primary subscription names none, without it."""
+    the owner's primary subscription names none, without it (`primary_too`)."""
     try:
-        body = await _record(flow, record_id if isinstance(record_id, str) else None, kind)
+        body = await _record(flow, record_id if isinstance(record_id, str) else None, kind, primary_too=primary_too)
     except (CredentialUnavailable, RecordRefused, HubRefusal, HubTransportError):
         return Stored(None, None, login=True)
     if body is None:

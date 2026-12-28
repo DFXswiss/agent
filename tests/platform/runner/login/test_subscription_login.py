@@ -423,8 +423,8 @@ def automatic(
     login: Login,
     provider: Provider,
     held: dict[str, Any],
-    check: Callable[[Run, SubscriptionHub], Any],
     *,
+    check: Callable[[Run, SubscriptionHub], Any],
     named: bool = True,
     **options: Any,
 ) -> None:
@@ -470,7 +470,7 @@ def test_an_automatic_login_takes_the_mailbox_and_the_address_of_the_record(
         assert stored["token"] == provider.tokens()["token"]
 
     held = subscription_body(email=USER, mailbox=own)
-    automatic(store_dsn, tmp_path, login, provider, held, check, named=named)
+    automatic(store_dsn, tmp_path, login, provider, held, check=check, named=named)
 
 
 @TARGETS
@@ -485,7 +485,7 @@ def test_the_general_mailbox_never_logs_in_over_an_unknown_account(
         assert login.auth.state()["milestones"] == []  # nothing was started
         assert hub.served[RECORD].record["header"]["version"] == 1
 
-    automatic(store_dsn, tmp_path, login, provider, subscription_body(email=None), check, named=named)
+    automatic(store_dsn, tmp_path, login, provider, subscription_body(email=None), check=check, named=named)
 
 
 @TARGETS
@@ -499,7 +499,7 @@ def test_a_person_who_names_the_address_may_change_the_account(
         assert hub.opened(RECORD)["email"] == GENERAL
 
     held = subscription_body(email="former@example.test")
-    automatic(store_dsn, tmp_path, login, provider, held, check, named=named, email=GENERAL)
+    automatic(store_dsn, tmp_path, login, provider, held, check=check, named=named, email=GENERAL)
 
 
 @pytest.mark.parametrize("named", [True, False])
@@ -515,7 +515,7 @@ def test_an_automatic_login_of_another_account_id_is_not_stored(
         assert hub.served[RECORD].record["header"]["version"] == 1
 
     held = subscription_body(email=USER, account_id="another-account", mailbox=mailbox_body(login))
-    automatic(store_dsn, tmp_path, login, SECOND, held, check, named=named)
+    automatic(store_dsn, tmp_path, login, SECOND, held, check=check, named=named)
 
 
 @pytest.mark.parametrize("unreadable", [True, False])
