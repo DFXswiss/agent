@@ -236,7 +236,7 @@ def test_the_heads_of_one_process_are_made_once(desk: Desk, monkeypatch: pytest.
     assert jobs.heads_of(Context()) is first
 
 
-# -- the switch `central_builds` (ADR-538 section 4c point 12): off, no new build is ordered and a running one is finished
+# -- the switch `central_builds` (ADR-538 section 4c point 12): off, nothing new is ordered, a running build is finished
 
 
 def _passes(desk: Desk, monkeypatch: pytest.MonkeyPatch, app: App) -> tuple[Any, list[UUID]]:
