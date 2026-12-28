@@ -16,6 +16,9 @@ task, the same for both:
   for no release (refused, in need of a login) last.
 - A tie favours no program: it goes to the fewest placements, then to the smallest ID of the record, as for a new task.
 
+The owner's own subscriptions, the marked one and those used for the own sessions (ADR-1882), take no part: while an
+organization serves the hosted orchestrator, it never runs on one.
+
 `program` reads and writes nothing else: the decision about the session's access stays the walk's."""
 
 from __future__ import annotations

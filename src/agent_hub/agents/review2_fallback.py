@@ -13,7 +13,8 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
   for such a task like the first program's (`agent_hub.agents.combinations.LOG_PROVIDERS`). The value stays in
   `REASONS`, in the column's closed list (migration `20261223105019_review2_fallback`) and in the device state's
   contract, so the rows that name it are read as before and no older runner meets an unknown value;
-- `credential`: neither the task's organization nor the task owner holds a record of the program's family that works,
+- `credential`: neither the task's organization nor the task owner holds a record of the program's family that works -
+  of the owner's the marked one and every one of the own sessions a device of the organization takes (ADR-1882) -,
   nor is one released for the organization that works;
 - `quota`: every subscription of the family the access walk would take (the owner's own, and the organization's where
   the crossing rules allow them, `agent_hub.agents.review_child._access`) is used up by the access decision's own rule
@@ -58,9 +59,10 @@ newest row of a task is its reason. The device state names the fallbacks of its 
 decision of 2026-12-23, "den Hub auf Fable zurückfallen lassen, wenn das Modell fehlt"): while the preferred model is
 in effect and neither the task's organization nor the task owner holds a record of its program's family, nor did a
 person release one for the organization that a device of it opens (`_released_to`) - the reason `credential` of
-`agent_hub.agents.review_child._access`, read live and kept nowhere (`NO_ACCESS_OF_TASKS`) -, the hub's
-one Review 2 decision for that task's pull requests is the base's `review2_model` before any reviewer is asked for:
-every gate counts it (`models_of_pulls`, `for_pulls`, `models_of_tasks`), the device state names it for the task
+`agent_hub.agents.review_child._access`, read live and kept nowhere (`NO_ACCESS_OF_TASKS`); a further record the task
+owner uses for the own sessions counts while a device of the organization takes such records (`_unstartable`) -, the
+hub's one Review 2 decision for that task's pull requests is the base's `review2_model` before any reviewer is asked
+for: every gate counts it (`models_of_pulls`, `for_pulls`, `models_of_tasks`), the device state names it for the task
 (`review2_task_models`, `task_models`), so `github.get_pull_request` names it (`agent_runner.github.review2_decision.
 for_task`), and the coordinator's `review_2` job names it (`unstartable_pulls`). The moment the organization or the
 owner holds such a record, the preferred model applies again without a change of code.
@@ -273,7 +275,7 @@ SERVES_OWNER = (
     "EXISTS (SELECT 1 FROM hub.subscription_use su WHERE su.credential_id = {c}.id AND su.orgs ? {c}.owner_id::text)"
 )
 """`agent_hub.subscriptions.shared.SERVES_OWNER`, whose imports reach this package (a test keeps both equal): the use of
-an organization's record names the organization."""
+a record names its owner: an organization's that organization, a person's the own sessions."""
 NO_ACCESS = (
     " NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.org_id AND c.kind = %(org_kind)s"
     " AND c.owner_kind = 'org' AND c.is_primary AND " + SERVES_OWNER.format(c="c") + ")"
@@ -281,9 +283,9 @@ NO_ACCESS = (
     " AND c.kind = ANY(%(owner_kinds)s::text[]) AND c.is_primary)"
 )
 """A task `t` whose organization holds no primary record of the family's subscription that serves it and whose owner
-holds no own record of the family (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of
-`review_child._access`, read live, unless a further record of the organization or one a person released for it serves
-(`HOLDS_FURTHER`, `_unstartable`).
+holds no marked own record of the family (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of
+`review_child._access`, read live, unless a further record of the organization, one a person released for it or a
+further one of the owner's own sessions serves (`HOLDS_FURTHER`, `HOLDS_OWN`, `_unstartable`).
 Each is a probe of the unique index `credential_owner_primary`."""
 HOLDS_FURTHER = (
     "EXISTS (SELECT 1 FROM hub.credential h WHERE h.owner_id = t.org_id AND h.kind = {kind}"
@@ -291,45 +293,61 @@ HOLDS_FURTHER = (
 )
 """The organization of the task `t` holds a further record of the kind `{kind}` (ADR-1882): one probe of the index
 `credential_owner_kinds` that stops at its first further row. Whether it serves is `_unstartable`'s to say."""
+HOLDS_OWN = (
+    "EXISTS (SELECT 1 FROM hub.credential h WHERE h.owner_id = t.owner_id AND h.kind = {kind}"
+    " AND h.owner_kind = 'user' AND NOT h.is_primary AND " + SERVES_OWNER.format(c="h") + ")"
+)
+"""The owner of the task `t` uses a further record of the kind `{kind}` for the own sessions (ADR-1882,
+`shared.own_used`): the owner's records of the kind by the index `credential_owner_kinds`, each with one probe of the
+primary key of its use, until the first one. Whether it serves is `_unstartable`'s to say."""
 NO_ACCESS_OF_TASKS = (
     "SELECT t.id::text, t.org_id::text, "
     + HOLDS_FURTHER.format(kind="%(org_kind)s")
+    + ", "
+    + HOLDS_OWN.format(kind="%(org_kind)s")
     + " FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[]) AND"
     + NO_ACCESS
 )
-"""The tasks of a set without a primary or an own record (`NO_ACCESS`), each with its organization and whether that one
-holds a further record: each task by its primary key, then at most four index probes."""
+"""The tasks of a set without a primary or a marked own record (`NO_ACCESS`), each with its organization, whether that
+one holds a further record and whether the owner uses one for the own sessions: each task by its primary key, then at
+most the probes of `NO_ACCESS`, `HOLDS_FURTHER` and `HOLDS_OWN`."""
 NO_ACCESS_OF_PULLS = (
     "SELECT DISTINCT ct.repo_id, ct.number, t.org_id::text, "
     + HOLDS_FURTHER.format(kind="%(org_kind)s")
+    + ", "
+    + HOLDS_OWN.format(kind="%(org_kind)s")
     + " FROM hub.core_pull_task ct"
     " JOIN unnest(%(repos)s::uuid[], %(numbers)s::int[]) AS k(repo_id, number)"
     " ON ct.repo_id = k.repo_id AND ct.number = k.number"
     " JOIN hub.task t ON t.id = ct.task_id WHERE" + NO_ACCESS
 )
-"""The pull requests of a set one of whose tasks is without a primary or an own record (`NO_ACCESS`), with that task's
-organization and whether it holds a further record: the links of each over the index `core_pull_task_pull`, each linked
-task by its primary key, then at most four index probes per task."""
+"""The pull requests of a set one of whose tasks is without a primary or a marked own record (`NO_ACCESS`), with that
+task's organization and what `NO_ACCESS_OF_TASKS` says of both owners: the links of each over the index
+`core_pull_task_pull`, each linked task by its primary key, then the same probes per task."""
 
 
 def _unstartable(
-    connection: Connection, rows: Iterable[tuple[Any, str, bool]], program: str, *, jit_off: bool = False
+    connection: Connection, rows: Iterable[tuple[Any, str, bool, bool]], program: str, *, jit_off: bool = False
 ) -> list[Any]:
     """The items among `rows` that cannot start the preferred model of `program` - `(item, organization, whether that
-    one holds a further record)`, each without a primary and an own record (`NO_ACCESS`): a further record serves only
-    while a device of its organization opens it, by the rule of the reviewer's access walk (`shared.taking_further`,
-    `review_child._access`), and so does one a person released for the organization (`_released_to`), so what the hub
-    names before a reviewer is asked for is what the request then decides. The one exception is an organization's own
-    record the hub's verdict does not verify: it counts as held here, and the request, which asks the verdict
-    (`review_child._verified`), then falls back with `credential`. One statement for the organizations of all of them
-    that hold a further record, and one for the others (`_released_to`); none without a row. `jit_off` as in
+    one holds a further record, whether the task's owner uses one for the own sessions)`, each without a primary and a
+    marked own record (`NO_ACCESS`): a further record of the own sessions serves only while a device of the
+    organization takes such records (`shared.taking_own`), one of the organization only while a device of it opens it,
+    by the rule of the reviewer's access walk (`shared.taking_further`, `review_child._access`), and so does one a
+    person released for the organization (`_released_to`), so what the hub names before a reviewer is asked for is what
+    the request then decides. The exception is a record of either owner that works for nobody - one the hub's verdict
+    does not verify, or an own one that is blocked or needs a login: it counts as held here, and the request, which
+    reads that as well, then falls back. One statement for the organizations that hold a further record, one for those
+    of an owner with a further own one, and one for the others (`_released_to`); none without a row. `jit_off` as in
     `shared.released_in`."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     found = list(rows)
-    served = shared.taking_further(connection, {org for _item, org, further in found if further})
-    served |= _released_to(connection, {org for _item, org, _further in found} - served, program, jit_off=jit_off)
-    return [item for item, org, _further in found if org not in served]
+    taking = shared.taking_own(connection, {org for _item, org, _further, own in found if own})
+    left = [(item, org, further) for item, org, further, own in found if not (own and org in taking)]
+    served = shared.taking_further(connection, {org for _item, org, further in left if further})
+    served |= _released_to(connection, {org for _item, org, _further in left} - served, program, jit_off=jit_off)
+    return [item for item, org, _further in left if org not in served]
 
 
 def _released_to(connection: Connection, orgs: set[str], program: str, *, jit_off: bool) -> set[str]:
@@ -405,14 +423,16 @@ key (the tasks of the set by the index of `hub.task`, never a scan of the table)
 `review2_fallback_task` that stops at its first row, and per preferred model in effect the records of `NO_ACCESS` as
 two outer joins `{joins}` (`_access_joins`: the organization's primary record of the kind and the owner's first record
 of the family, each a lateral join of at most one row) and one column `{flags}`: null when one was found, else whether
-the organization holds a further record (`HOLDS_FURTHER`, read only then)."""
+the organization holds a further record and whether the owner uses one for the own sessions (`HOLDS_FURTHER`,
+`HOLDS_OWN`, read only then)."""
 
 
 def _access_joins(index: int) -> tuple[str, str]:
     """The column and the outer joins of `NO_ACCESS` for the `index`-th preferred model in effect, with its own
     parameters (`OF_TASKS_LIVE`)."""
     org, own = f"co{index}", f"cu{index}"
-    further = HOLDS_FURTHER.format(kind=f"%(org_kind_{index})s")
+    kind = f"%(org_kind_{index})s"
+    further = f"ARRAY[{HOLDS_FURTHER.format(kind=kind)}, {HOLDS_OWN.format(kind=kind)}]"
     joins = (
         f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.org_id"
         f" AND c.kind = %(org_kind_{index})s AND c.owner_kind = 'org' AND c.is_primary"
@@ -445,16 +465,16 @@ def of_tasks_and_models(
     statement = OF_TASKS_LIVE.format(flags="".join(flag for flag, _ in parts), joins="".join(join for _, join in parts))
     fallbacks: dict[str, dict[str, str]] = {}
     models: dict[str, dict[str, str]] = {}
-    without: list[list[tuple[str, str, bool]]] = [[] for _ in effect]
+    without: list[list[tuple[str, str, bool, bool]]] = [[] for _ in effect]
     for row in connection.execute(statement, params).fetchall():
         task = str(row[0])
         if row[1] is not None:
             fallbacks[task] = {
                 "reason": str(row[1]), "model": str(row[2]), "preferred": str(row[3]), "at": row[4].isoformat()
             }  # fmt: skip
-        for index, further in enumerate(row[6:]):
-            if further is not None:
-                without[index].append((task, str(row[5]), bool(further)))
+        for index, held in enumerate(row[6:]):
+            if held is not None:
+                without[index].append((task, str(row[5]), bool(held[0]), bool(held[1])))
     for (preferred, program, model), found in zip(effect, without, strict=True):
         for task in _unstartable(connection, found, program, jit_off=True):
             models.setdefault(task, {})[preferred] = model
@@ -473,7 +493,10 @@ def unstartable_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]])
     repos, numbers = [repo for repo, _ in wanted], [number for _, number in wanted]
     for _preferred, program, model in _in_effect():
         rows = connection.execute(NO_ACCESS_OF_PULLS, {"repos": repos, "numbers": numbers, **_kinds(program)})
-        without = [((UUID(str(row[0])), int(row[1])), str(row[2]), bool(row[3])) for row in rows.fetchall()]
+        without = [
+            ((UUID(str(repo)), int(number)), str(org), bool(further), bool(own))
+            for repo, number, org, further, own in rows.fetchall()
+        ]
         for key in _unstartable(connection, without, program):
             found.setdefault(key, model)
     return found

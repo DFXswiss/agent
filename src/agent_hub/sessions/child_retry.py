@@ -492,7 +492,7 @@ def startable(connection: Connection, task: TaskRow, plan: Plan, needs: str | No
     program: its entry of the device state names it."""
     asked = [item for item in (SUBAGENT_RETRY, plan.runtime, needs) if item is not None]
     chosen = plan.reviewer is not None and plan.reviewer.model is None
-    if chosen and all(announced(connection, plan.parent_device, item) for item in (SUBAGENT_BESIDE, *asked)):
+    if chosen and all(load.takes(connection, plan.parent_device, item) for item in (SUBAGENT_BESIDE, *asked)):
         return True
     return load.other_structural(connection, task.wg_id, plan.parent_device, asked)
 
