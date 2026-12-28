@@ -13,7 +13,7 @@ import type { HubError } from '../../src/core/net/signedFetch';
 import { noteResponse } from '../../src/core/store/slices/requests';
 import type { CredWorld } from '../core/credentials/world';
 
-export const PARALLEL = ['subscriptions', 'subscriptions.parallel'];
+export const PARALLEL = ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'];
 /** A device that runs the logins of both agent programs side by side. */
 export const BOTH = [...PARALLEL, 'login.program', 'login.program_options'];
 

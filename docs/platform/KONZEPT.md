@@ -949,7 +949,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Geändert 2026-12-07 („If I can use it, it must be shown to me“): ein mit einer
   Organisation geteiltes Abo nennt den Mitgliedern dieser Organisation seinen Besitzer, nach Organisation gruppiert;
   der Pool des Betreibers bleibt ohne Besitzer – [ADR-754](adr/754-the-owner-of-an-organizations-shared-subscription.md).
-  Die Clients benennen jedes geteilte Abo mit seiner E-Mail-Adresse, nie mit dem Mitgliedsnamen des Besitzers; der Hub nennt den Besitzer nur mit seiner ID, bei einem Abo einer Organisation mit deren ID ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6c).
+  The clients title every shared subscription with its e-mail address or the reason there is none, never with its owner's member name; the hub names the owner by ID only, for a subscription an organization owns by that organization's ID ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6c).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
   das Abo einer Session wählt ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
   Seit dem 2026-12-16 nur bei einer vollständigen Messung: der Hub wählt nach dem Produkt aus 5-Stunden-Fenster und Woche, und eine Messung ohne eines der beiden Fenster zählt als ungemessen (ADR-818, Ergänzung).
@@ -2803,6 +2803,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Wo:** die Regeln stehen in der Datenbank (`hub.context_archive_expired`, `hub.event_expired`, Migration `20261226200100_bounded_retention`), die Jobs in `agent_hub.storage.jobs`.
   - **Bleibt:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes andere Ereignis und jede Audit-Zeile.
   - **Zurück** nach diesen Fristen nur aus einem Backup.
+- **Ergänzt am 2026-12-27 – ein Abo-Datensatz, dessen Login nie abgeschlossen wurde, wird entfernt (ausdrückliche Ausnahme):**
+  - **Anlass:** Anweisung des Auftraggebers vom 2026-12-27: Ein Datensatz, dessen Login nie abgeschlossen wurde, darf nicht als Abo existieren ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6e).
+  - **Was:** Der Job `subscriptions.unfinished` löscht einen Datensatz von `hub.credential` nur, wenn sein messendes Gerät für genau die gespeicherte Version meldet, dass sie die erste ist und weder einen Login noch eine Spur davon enthält, und wenn diese Version nach der Zeit des Hubs 30 Minuten alt ist.
+  - **Warum:** Er enthält keinen Zugang, hat nie eine Session bedient und kann nichts anzeigen; neu entsteht keiner mehr, weil ein Datensatz erst mit seinem Login gespeichert wird.
+  - **Bleibt:** seine Zeile ohne den versiegelten Inhalt in `hub.row_history` und die Audit-Zeile `credential.delete` mit dem Hub als Urheber; jeder Datensatz, dessen Login einmal abgeschlossen war, auch ein abgelaufener oder abgewiesener.
+  - **Wo:** `agent_hub.subscriptions.unfinished`; erfasst unter [Offene Abweichungen](#d-offen).
 
 <a id="e-67"></a>
 
@@ -4524,7 +4530,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Mehr bekommt er nur mit einer ausdrücklichen Zahl, in der Anforderung (`cpus`) oder in der Ressourcen-Deklaration des Repositorys für den Befehl (`agent-resources`).
   Die Plattform wählt nie von sich aus mehr, rundet nie und weicht nie auf eine andere Zahl aus.
   Gebaut sind dafür die Grössen der Klassentabelle bis zu dem, was das Gerät physisch hat; der RAM wächst nach der Tabelle mit den Kernen.
-  Die Grenze eines Geräts (`decisions.workvm.max_size`, Standard 8) gilt für eine Test-VM nur, wenn ein Mensch sie für dieses eine Gerät gesetzt hat, nie als Standardwert.
+  Die Grenze eines Geräts (`decisions.workvm.max_size`, Standard 8) gilt für eine Test-VM und für die VM eines CI-Checks nur, wenn ein Mensch sie für dieses eine Gerät gesetzt hat, nie als Standardwert.
   Keine Anforderung, keine Deklaration (`agent-resources`) und keine Einstellung bekommt eine grössere Arbeits-VM; eine grössere Anforderung wird abgelehnt, nie abgerundet ([E-84](#e-84) Punkt 2: keine Rundung, kein Ausweichwert).
   Eine Anforderung von 1 Kern oder ohne Grösse bleibt, wie sie ist.
   Der Hub entscheidet ([E-76](#e-76)): Er nennt die Grenze im Gerätezustand, und seine Zulassung der Arbeits-VM-Starts lehnt einen grösseren Start der Art `work` ab, was immer das Gerät verlangt.
@@ -4661,6 +4667,28 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   What E-58 leaves in the client stays there: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds") and `REVIEW.md` ("A page shows only what the database holds").
   No complete list of the places that still compute or fetch at request time exists yet, only the partial ones [frontend-logic-inventory.md](frontend-logic-inventory.md) and [github-request-inventory.md](github-request-inventory.md); the complete list comes first, then one pull request per area.
+
+<a id="e-102"></a>
+
+### E-102 – The Agent platform is never stricter than GitHub
+
+- **Datum:** 2026-12-28
+- **Rule** (priority 1):
+  1. **Everything GitHub allows.**
+     Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss.
+  2. **The same bypass.**
+     Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
+  3. **Never stricter.**
+     The Agent platform is never stricter than GitHub for carrying out merges and comparable actions.
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-28: „nimm das als regel auf! alles was ich auf github.com direkt tun kann, muss auch über agnet.dfx.swiss technisch möglich sein.
+  wenn ich als admin eine prüfung umgehebn bzw überspringen kann, dann muss ich das auch auf der agent plattform tun können.
+  die agent plattform darf niemals strenger sein als die github plattofrm für das ausführen von merges und so.“
+- **Bezug:** Extends to every merge and every comparable action what [ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12 says of the release into `main`.
+  Changes [E-60](#e-60) as far as it binds the owner: the merge grant, and the forks, protected paths and releases it leaves to a merge outside the hub.
+  Changes [E-59](#e-59) as far as its order of reviews and checks holds a merge the owner orders.
+  Any other older text that refuses the owner on the platform what GitHub allows is superseded as far as it contradicts this rule.
+- **Umsetzung:** offen – the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules").
+  A pull request of its own brings the platform and the older texts in line; until then the platform refuses what it refuses today; examples stand under [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
 
@@ -5293,6 +5321,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     No complete list of such places exists yet.
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
+- Regel / Stelle: [E-102](#e-102) Stricter than GitHub
+  - Gebauter Stand heute: The hub's merge executor refuses a merge that GitHub would let an administrator carry out, for example with a check that did not pass, without a review or without a merge grant ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 1 and 4).
+    Only the release into `main` of DFXswiss/agent has an exception an administrator can give, and it ends at a check GitHub requires ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
+  - Schließt: One pull request that brings the platform and the older texts in line with the rule
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
     Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;
@@ -5375,6 +5407,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Nur diese Zeilen; der Writer darf auf dieser Tabelle löschen (Migration `20261221151506_github_capacity`), `agent_hub.storage.history.EXEMPT` führt sie in der Klasse `owner-exception`.
     Die Tests `test_the_request_keeps_the_report_and_the_job_folds_it_once` und `test_a_failed_pass_neither_folds_nor_deletes_its_reports` (`tests/platform/hub/monitoring/test_github_capacity.py`) und das Recht des Writers in `tests/platform/hub/test_schema.py` halten sie fest.
   - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: der Auftraggeber hat sie am 2026-12-22 ausdrücklich entschieden (Option 1, [E-66](#e-66), Ergänzung vom 2026-12-22); ändern kann sie nur ein neuer Entscheid des Auftraggebers
+- Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – Abo-Datensätze ohne abgeschlossenen Login ([ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6e)
+  - Gebauter Stand heute: Der Job `subscriptions.unfinished` entfernt sie 30 Minuten nach dem Speichern (`agent_hub.subscriptions.unfinished`); ohne Meldung des messenden Geräts über genau die gespeicherte Version löscht er nichts.
+    Die Tests in `tests/platform/hub/usage/test_subscription_unfinished.py` halten es fest.
+  - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: Anweisung des Auftraggebers vom 2026-12-27 ([E-66](#e-66), Ergänzung vom 2026-12-27)
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
     Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen.

@@ -19,8 +19,6 @@ class Program:
     request: str
     flag: tuple[str, ...]
     authorize: Json
-    written_first: bool
-    """The record is written before the login (the first program's, with its mailbox and use)."""
 
     def root(self, record_id: str, *, mode: str = "manual", side: bool = True, **fields: Any) -> Json:
         """The sealed root of a login, `side`: to a device that takes the options."""
@@ -43,15 +41,12 @@ class Program:
         return {**fields, "program": True} if self.kind == PROGRAM_KIND else fields
 
 
-FIRST = Program(
-    KIND, "claude.login", (), {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"}, written_first=True
-)
+FIRST = Program(KIND, "claude.login", (), {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"})
 SECOND = Program(
     PROGRAM_KIND,
     "program.login",
     ("--program",),
     {"step": "authorize", "url": "https://auth.example.com/codex/device", "user_code": "ABCD-1234"},
-    written_first=False,
 )
 BOTH = pytest.mark.parametrize("program", [FIRST, SECOND], ids=["first", "second"])
 

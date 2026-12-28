@@ -60,6 +60,8 @@ describe('validRequestBody', () => {
     }
     expect(validRequestBody('credential.check', { kind: 'github' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'manual' }, false)).toBe(true);
+    expect(validRequestBody('claude.login', { mode: 'manual', email: 'claude@example.com' }, false)).toBe(true);
+    expect(validRequestBody('claude.login', { mode: 'manual', email: 'claude' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'automatic' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'other' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { code: 'abc-123' }, true)).toBe(true);
@@ -280,7 +282,6 @@ describe.each([
     for (const body of [
       { ...automatic, mode: 'other' },
       { ...manual, extended: false },
-      { ...manual, email: 'a@example.com' },
       { ...manual, account },
       { ...automatic, email: 'no' },
       { ...automatic, subscription_id: 'x' },
@@ -292,7 +293,9 @@ describe.each([
       expect(valid(body, true)).toBe(true);
     for (const body of [manual, { relay: false }, { click: { x: 2, y: 0 } }, { relay: true, owner: 'x' }])
       expect(valid(body, true)).toBe(false);
-    // the one step the programs do not share: a code is pasted back for the first one only
+    // what the programs do not share: a manual login of the first one names the account's address, which its token does
+    // not, and a code is pasted back for it only
+    expect(valid({ ...manual, email: 'a@example.com' })).toBe(kind === 'claude.login');
     expect(valid({ code: 'abc' }, true)).toBe(kind === 'claude.login');
   });
 
@@ -349,9 +352,9 @@ describe('program.login (the owner decision of 2026-12-14)', () => {
       { ...byId, mailbox: {} },
       { mode: 'automatic', mailbox: {} },
       { ...byId, mode: 'automatic', mailbox: 'x' },
+      { ...byId, mode: 'automatic', mailbox: {} },
     ])
       expect(valid(body)).toBe(false);
-    expect(valid({ ...byId, mode: 'automatic', mailbox: {} })).toBe(true);
     const authorize = { step: 'authorize', url: 'https://auth.example/device', user_code: 'ABCD-1234' };
     expect(checkResponseBody('program.login', authorize)).toEqual(authorize);
     expect(checkResponseBody('program.login', { step: 'authorize', url: 'https://auth.example/d' })).not.toBeNull();

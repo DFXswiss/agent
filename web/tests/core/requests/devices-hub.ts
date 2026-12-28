@@ -9,11 +9,13 @@ type Row = Record<string, unknown>;
 
 /** What a device with these announced features can serve (`purposes.can`): no subscription purpose while it announced
  *  that its login program is missing (`login.cli_missing`); the second program's login with `login.program` only, its
- *  options with `login.program_options` as well. */
+ *  options with `login.program_options` as well; no login at all without `subscriptions.addresses` (a login is stored
+ *  only with its account's address). */
 export function capabilities(features: readonly unknown[]): string[] {
   const announced = new Set(features);
-  const logins = announced.has('subscriptions') && !announced.has('login.cli_missing');
-  const program = announced.has('login.program');
+  const addressed = announced.has('subscriptions.addresses');
+  const logins = addressed && announced.has('subscriptions') && !announced.has('login.cli_missing');
+  const program = addressed && announced.has('login.program');
   const served: [string, boolean][] = [
     [
       'github_sign_in',

@@ -25,7 +25,7 @@ from agent_runner.credentials import cache
 from agent_runner.workvm.service import ABSENT_ATTRIBUTE
 
 from ..credentials.kit import ALICE
-from .conftest import FAST, SECOND, USER, Login, Provider, Run, mailbox_body, run_request
+from .conftest import FAST, FIRST, SECOND, USER, Login, Provider, Run, mailbox_body, run_request
 
 AUTOMATIC = {"mode": "automatic"}
 LONG_EMAIL = "a" * 64 + "@" + "b" * 190
@@ -129,8 +129,8 @@ def test_an_unexpected_page_falls_back_to_the_relay(
         login.auth.set_scenario(Scenario())
         await provider.by_hand(run, login, bodies[-1])
         async with cache.opened(run.env.context, ALICE, provider.record) as body:
-            # the setup token names no account; the second program's login does
-            assert body["email"] == (USER if provider.device_code else None)
+            # the address the login was meant for: a setup token names none itself, the second program's login does
+            assert body["email"] == USER
 
     opts = dataclasses.replace(FAST, page_timeout=1.5, mail_wait=1.0, mail_poll=0.2)
     run_request(
@@ -163,7 +163,8 @@ def test_an_org_device_without_automation_uses_the_relay(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], provider: Provider
 ) -> None:
     login = doubles()
-    _fallback_without_browser(store_dsn, tmp_path, login, provider, "disabled", automation=False)
+    records = {"mailbox": mailbox_body(login)}  # it still names the account's address
+    _fallback_without_browser(store_dsn, tmp_path, login, provider, "disabled", automation=False, records=records)
 
 
 def test_a_missing_login_extra_falls_back_to_the_relay(
@@ -186,9 +187,11 @@ def test_a_missing_login_extra_falls_back_to_the_relay(
     )
 
 
-@pytest.mark.parametrize("records", [{}, {"mailbox": {"imap_host": "127.0.0.1"}}])
-def test_automation_without_a_usable_mailbox_credential_ends_credential_missing(
-    store_dsn: str, tmp_path: Path, provider: Provider, records: dict[str, Any]
+NO_MAILBOX = pytest.mark.parametrize("records", [{}, {"mailbox": {"imap_host": "127.0.0.1"}}])
+
+
+def _credential_missing(
+    store_dsn: str, tmp_path: Path, provider: Provider, records: dict[str, Any], *, automation: bool
 ) -> None:
     async def check(run: Run) -> None:
         await run.settle()
@@ -196,7 +199,22 @@ def test_automation_without_a_usable_mailbox_credential_ends_credential_missing(
         assert not run.tmp_dir.exists()
 
     root = provider.root(**AUTOMATIC)
-    run_request(store_dsn, tmp_path, provider.request, root, check, automation=True, records=records)
+    run_request(store_dsn, tmp_path, provider.request, root, check, automation=automation, records=records)
+
+
+@NO_MAILBOX
+def test_automation_without_a_usable_mailbox_credential_ends_credential_missing(
+    store_dsn: str, tmp_path: Path, provider: Provider, records: dict[str, Any]
+) -> None:
+    _credential_missing(store_dsn, tmp_path, provider, records, automation=True)
+
+
+@NO_MAILBOX
+def test_a_setup_token_needs_the_mailbox_also_with_the_automation_switched_off(
+    store_dsn: str, tmp_path: Path, records: dict[str, Any]
+) -> None:
+    """Without the mailbox nothing names the address (ADR-1892 section 6e); the second program's token does."""
+    _credential_missing(store_dsn, tmp_path, FIRST, records, automation=False)
 
 
 # --- KOR-73: extended clients, code from the mail, registration, the check for humans ----------------------------

@@ -81,7 +81,7 @@ transcribes it offline; the transcript becomes the prompt.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -118,7 +118,13 @@ from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import runner_version
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS, TELEGRAM, outdated_devices
+from agent_hub.device.features import (
+    PROGRAM_PERSONAL,
+    PROGRAM_RECORDS,
+    SUBSCRIPTION_ADDRESSES,
+    TELEGRAM,
+    outdated_devices,
+)
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
@@ -140,6 +146,9 @@ that serves it where one exists, else a runner device that serves it), stored on
 owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the
 request, `CREDENTIAL_KINDS`) - or, for an admin's request naming the organization (`ORG_SUBSCRIPTION_KINDS`, ADR-1882
 as amended on 2026-12-21), as the organization's record under its credential key."""
+SUBSCRIPTION_LOGINS = frozenset({"claude.login", PROGRAM_LOGIN})
+"""The logins whose device stores a subscription record (`_device_rule`), of either program: each writes one record,
+which the hub names (`bound_record`)."""
 RELEASE_REVIEW = "github.release_review"
 """The GitHub approval of a release of DFXswiss/agent through the approving person's own connected account (ADR-1821
 section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review` (`409
@@ -522,8 +531,6 @@ def _owner_of(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:
     return org == owner_id and rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org)
 
 
-SUBSCRIPTION_LOGINS = ("claude.login", PROGRAM_LOGIN)
-"""The logins of a subscription of either program: each writes one record, which the hub names (`bound_record`)."""
 _BINDINGS = "SELECT credential_id FROM hub.device_request WHERE id = %s AND kind = ANY(%s)"
 """The binding a `program.login` holds in its own row (the hub of #2325 and the previous hub code write it there), read
 without a lock by the request's primary key; no row for a request of another kind (`bind_record`)."""
@@ -534,7 +541,7 @@ _BIND = (
 
 
 def bind_record(
-    connection: Connection, request_id: UUID, record_id: str, kinds: tuple[str, ...] = (PROGRAM_LOGIN,)
+    connection: Connection, request_id: UUID, record_id: str, kinds: Collection[str] = (PROGRAM_LOGIN,)
 ) -> bool:
     """Bind a login request to the record its first stored write named, in the write's transaction (the
     migration `20261223200001_transfer_login_replay_order`): False when the request is bound to another record
@@ -675,7 +682,8 @@ def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UU
     """The rule of a kind bound to what its device runs, and the slot the request keeps: a `telegram.link` takes the
     user (`_telegram_slot`), a `program.login` needs `login.program` (`_program_login_device`); every other kind keeps
     `slot`. A `github.release_review` needs `github.release_review` announced, also by a central executor (ADR-1821
-    section 7)."""
+    section 7). A login of a subscription needs `subscriptions.addresses`: its record is stored only with the address of
+    its account (ADR-1892 section 6e), so on an older runner a finished login would be lost."""
     if kind == TELEGRAM_LINK:
         return _telegram_slot(connection, user_id, device_id)
     if kind == RELEASE_REVIEW:
@@ -684,6 +692,10 @@ def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UU
             raise HubError("peer_outdated", detail={"devices": outdated})
     if kind == PROGRAM_LOGIN:
         _program_login_device(connection, device_id)
+    if kind in SUBSCRIPTION_LOGINS:
+        outdated = outdated_devices(connection, [str(device_id)], SUBSCRIPTION_ADDRESSES)
+        if outdated:
+            raise HubError("peer_outdated", detail={"devices": outdated})
     return slot
 
 

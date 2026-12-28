@@ -15,7 +15,7 @@ from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.ids import uuid7
 
-from .kit import WALL, CredHub, ck, make_record, ms
+from .kit import WALL, CredHub, address_refusal, ck, make_record, ms
 
 Json = dict[str, Any]
 KIND = "claude_subscription"
@@ -155,6 +155,7 @@ class SubscriptionHub:
             refused = self.refused_program(record_id, owner, body.get("request_id"))
         else:
             refused = self.refused_request(record_id, owner, body.get("request_id"))
+        refused = refused or address_refusal(body, kind, owner, self.hub.world.orgs)
         if refused is not None:
             return refused
         if (header["id"], header["owner"], header["kind"]) != (record_id, owner, kind) or kind not in (

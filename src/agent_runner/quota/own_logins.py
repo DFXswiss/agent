@@ -4,9 +4,10 @@ alike for both agent programs: `further.FurtherPoller` (the first program's furt
 
 - `can_sign_in`: the platform holds a mailbox to sign the record in with (read once per version and `POLL_S`);
 - `start`: a login in the background, one per record at a time, and none before `RETRY_S` of the blocker of the last
-  one of the same record version ended;
+  one of the same record version ended, nor for a version whose own login worked: its new version is read first;
 - `own_login`: that login with its failure kept as soon as it ends, before the next round takes it;
 - `ended`: the outcome of a login that ended is taken once: renewed, or the blocker of the version it started for;
+- `login_refused`: the usage endpoint refused the login right after an own one worked: that is a failure of it;
 - `restore`: the failure of the last login as the store keeps it (`runner.login_refusal`, `refusals`), read once per
   record after a start of the daemon, so a restart brings no login forward;
 - `blocker`: the blocker of the last login of this record version;
@@ -53,6 +54,8 @@ class OwnLogins:
     failed: dict[str, tuple[int, str, float]]
     """Record ID -> (version, blocker of the platform's last own login, when it may be tried again); kept through a
     restart in `runner.login_refusal` (`refusals.Known.failed`)."""
+    relogged: dict[str, int]
+    """Record ID -> the version its last own login started for, while the endpoint has not taken the new token yet."""
     restored: dict[str, bool]
     """Record ID -> its kept failure was read since the start of the daemon."""
     login: Any
@@ -80,7 +83,7 @@ class OwnLogins:
 
     def start(self, item: subscriptions.Subscription, now: float) -> None:
         """Start the record's own login unless one runs or the last one of this version waits (module docstring)."""
-        if item.id in self.logins:
+        if item.id in self.logins or self.relogged.get(item.id) == item.version:
             return
         known = self.failed.get(item.id)
         if known is None or known[0] != item.version or now >= known[2]:
@@ -129,6 +132,7 @@ class OwnLogins:
         if found.outcome == unattended.RENEWED:
             await refusals.own_login_worked(self.context, item.id)
             self.failed.pop(item.id, None)
+            self.relogged[item.id] = version
         else:
             if not found.kept:
                 await refusals.own_login_failed(self.context, item.id, version, found.outcome, found.retry_at)
@@ -136,6 +140,16 @@ class OwnLogins:
             self.line(f"own_login_failed id={item.id} blocker={found.outcome}")
         del self.logins[item.id]
         return True
+
+    async def login_refused(self, item: subscriptions.Subscription, now: float) -> None:
+        """The endpoint refused the token of this version. Right after an own login that is the failure of that login:
+        the next one waits for its time (`RETRY_S`) instead of starting with every refusal."""
+        if self.relogged.pop(item.id, None) is None:
+            return
+        blocker, retry_at = unattended.LOGIN_FAILED, now + RETRY_S[unattended.LOGIN_FAILED]
+        self.failed[item.id] = (item.version, blocker, retry_at)
+        await refusals.own_login_failed(self.context, item.id, item.version, blocker, retry_at)
+        self.line(f"own_login_refused id={item.id}")
 
     def blocker(self, item: subscriptions.Subscription) -> str | None:
         """The blocker of the platform's last own login of this record version, None without one."""

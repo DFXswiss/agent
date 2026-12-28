@@ -705,7 +705,7 @@ def with_reach(
     one, the candidates stay as they are, as for every session: the session is placed as before and its decision there
     may find no access (`combination_unavailable` or `model_access_unavailable`) - the placement waits for no device
     that may never come, and the start failure names the reason."""
-    subscriptions = _reached(connection, found, wg_id, owner, task)
+    subscriptions = _reached(connection, found, wg_id, owner, task, now=now)
     return found if subscriptions is None else _marked(connection, found, subscriptions, now)
 
 
@@ -716,6 +716,7 @@ def _reached(
     owner: UUID | str | None,
     task: UUID | str | None,
     *,
+    now: datetime,
     session: UUID | str | None = None,
 ) -> reach.Subscriptions | None:
     """What a new session of `owner` may run on (`reach.subscriptions`), None when the reach is not judged: without an
@@ -726,7 +727,8 @@ def _reached(
     reads it, `agent_hub.models.access.facts_of`), the workgroup's organization is read with whether it is private, in
     the same one statement (`PRIVATE_ORG_OF`), and a session of a private organization is judged by device as its
     decision is, with the organizations its owner is an admin of (ADR-1907); while the switch is off the organization
-    alone is read (`ORG_OF`). The operator's pool counts by the verified platform state, as in the decision."""
+    alone is read (`ORG_OF`). The operator's pool counts by the verified platform state, as in the decision; the records
+    that may serve a hosted orchestrator of either program are verified by it as well (`reach._hosted`)."""
     if owner is None or len(found) < 2:
         return None
     walk = reach.walked(connection, task, owner, session)
@@ -739,9 +741,22 @@ def _reached(
     else:
         [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
     devices = [item.device_id for item in found if usable(item)]
-    # the operator's pool releases subscriptions of the first program alone
-    platform = None if known is None or walk.program is not None else platform_state(connection, known.root_key)
-    return reach.subscriptions(connection, org, owner, walk, devices, private=bool(private), platform=platform)
+    # the operator's pool releases subscriptions of the first program alone; the verdict of a hosted orchestrator's asks
+    # the state for both
+    pooled = walk.program is None or walk.hosted
+    platform = platform_state(connection, known.root_key) if known is not None and pooled else None
+    return reach.subscriptions(
+        connection,
+        org,
+        owner,
+        walk,
+        devices,
+        now=now,
+        private=bool(private),
+        task=task,
+        session=session,
+        platform=platform,
+    )
 
 
 ORG_OF = "SELECT org_id FROM hub.wg WHERE id = %s"
@@ -786,7 +801,7 @@ def choose_reaching(
     decision = choose(found, now=now, preferred=preferred, avoid=avoid)
     if not isinstance(decision, Placement):
         return decision
-    subscriptions = _reached(connection, found, wg_id, owner, task, session=session)
+    subscriptions = _reached(connection, found, wg_id, owner, task, now=now, session=session)
     if subscriptions is None or not reach.lacking(connection, [decision.device_id], subscriptions, now):
         return decision
     return choose(_marked(connection, found, subscriptions, now), now=now, preferred=preferred, avoid=avoid)

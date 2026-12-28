@@ -2,25 +2,25 @@
 // 2026-12-27: both log in alike): the device is chosen by itself (`loginDevices`), the login request names the
 // subscription (and, for a new one, its label and note); then the flow of the credentials section runs
 // (`LoginRequest`: the link and the code, done). The token is created on the device and never reaches this page. KOR-73
-// (ADR-100): with a device that runs logins side by side the subscription may hold its own mailbox, the login carries
-// it as its slot and may register a new account; a login that needs this is refused for an older device
-// (`no_device_available`), and a new one of the second provider gets its use once its login is done (`finishLogin`);
-// closing before that says that the use is not saved (`CloseLogin`).
+// (ADR-100): with a device that runs logins side by side the login carries the subscription as its slot, runs with the
+// stored record's own mailbox, may register a new account and brings a new subscription's own mailbox; a login that
+// needs this is refused for an older device (`no_device_available`). Nothing is stored until the login is complete, and
+// a new attempt names the same subscription. Its use is set by the caller after that (`useAfter`): closing before says
+// that it is not saved (`CloseLogin`).
 // Without a device that can run the login the flow says so and names a missing login program (`login_cli_missing`;
 // 2026-12-07). ADR-1892: with `org` the login of that organization's subscription by an active admin, on a device that
-// holds the organization's key (`orgLoginDevices`). Once such a login ended, `refuseSameAccount` compares its account
-// with the organization's others of its provider: a second login of one account is taken back and refused with the
-// title of the one that stays (ADR-1882, "One account, one record"), and the ones it was not compared with are named
-// (`NotComparedNote`). A person's duplicate is the hub's to name (`account_ref`). ADR-106: a finished login whose
-// screen was taken over stays shown until the person closes it (`loginTakenOver`).
+// holds the organization's key (`orgLoginDevices`). Once such a login ended and its record is listed (its first
+// measurement ended, seconds later), `refuseSameAccount` compares its account with the organization's others of its
+// provider: a second login of one account is taken back and refused with the title of the one that stays (ADR-1882,
+// "One account, one record"), and the ones it was not compared with are named (`NotComparedNote`). A person's duplicate
+// is the hub's to name (`account_ref`). ADR-106: a finished login whose screen was taken over stays shown until the
+// person closes it (`loginTakenOver`).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  finishLogin,
   type LoginInput,
   loginDevices,
   type NoDeviceCause,
   orgLoginDevices,
-  orgsAfterLogin,
   type Program,
   startSubscriptionLogin,
 } from '../../core/credentials/subscriptions';
@@ -32,6 +32,7 @@ import { useI18n } from '../i18n';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { LoginRequest } from '../settings/sections/credentials/LoginFlow';
 import { useAppEnv } from '../shell/context';
+import { RELOAD_MS } from './addedPace';
 import { CloseLogin } from './CloseLogin';
 import { NotComparedNote } from './NotComparedNote';
 import { failureCode, useRefusal } from './refusal';
@@ -41,9 +42,7 @@ type Phase =
   | { readonly kind: 'starting' }
   | { readonly kind: 'none'; readonly cause: NoDeviceCause }
   | { readonly kind: 'request'; readonly prepared: PreparedRequest }
-  | { readonly kind: 'error'; readonly code: string }
-  /** The login is stored, what is left failed (`finishLogin`): it is tried again alone. */
-  | { readonly kind: 'unfinished'; readonly code: string };
+  | { readonly kind: 'error'; readonly code: string };
 
 /** The comparison of an organization's login that is stored, with the organization's others of its provider. */
 type Check =
@@ -113,6 +112,7 @@ const REFUSAL: Readonly<Record<Program, (error: unknown) => unknown>> = {
 export function SubscriptionLogin({
   input,
   org,
+  useAfter = false,
   onDone,
   onClose,
   onLeft,
@@ -121,7 +121,10 @@ export function SubscriptionLogin({
   /** The organization that owns the subscription (ADR-1892): the login of an active admin goes to a device of the
    *  organization's key and names the organization; its check for humans is answered here like an own one. */
   readonly org?: string;
-  readonly onDone: () => void;
+  /** The caller sets a use the person chose once the login is done: closing before that says so. */
+  readonly useAfter?: boolean;
+  /** The login ended; `stays` false when it was taken back, so its record may be gone. */
+  readonly onDone: (stays: boolean) => void;
   readonly onClose: () => void;
   /** Reads the caller's list again and nothing more: for a caller whose page offers other actions beside a finished
    *  login that stays shown. It is called once when that login goes away, by "Close" or by another action, in place of
@@ -142,7 +145,12 @@ export function SubscriptionLogin({
     const devices =
       target === undefined
         ? loginDevices(app.tasks, first.current.program)
-        : orgLoginDevices(app.tasks, target, first.current.ownMailbox === true, first.current.program);
+        : orgLoginDevices(
+            app.tasks,
+            target,
+            first.current.ownMailbox === true || first.current.mailbox !== undefined,
+            first.current.program,
+          );
     devices
       .then(async (found) => {
         if (closed) return;
@@ -178,32 +186,33 @@ export function SubscriptionLogin({
     const taken = prepared !== null && loginTakenOver(app.store, prepared);
     if (taken) setKept(true);
     if (owner.current !== undefined) return setCheck({ kind: 'checking' });
-    finishLogin(app.tasks, first.current).then(
-      () => {
-        if (!taken) finished.current();
-      },
-      (error: unknown) => setPhase({ kind: 'unfinished', code: failureCode(error) }),
-    );
+    if (!taken) finished.current(true);
   }, [app, prepared]);
   useEffect(() => {
     const target = owner.current;
     if (check?.kind !== 'checking' || target === undefined) return;
     let closed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const { plain, program, subscriptionId } = first.current;
-    refuseSameAccount(app.tasks, target, plain === true ? null : subscriptionId, program).then(
-      ({ refused, notCompared }) => {
-        if (closed) return;
-        if (refused !== null) setCheck({ kind: 'refused', title: refused });
-        else if (notCompared.length > 0) setCheck({ kind: 'partly', items: notCompared });
-        else if (kept) setCheck(null);
-        else finished.current();
-      },
-      (error: unknown) => {
-        if (!closed) setCheck({ kind: 'unchecked', code: requestErrorCode(error) });
-      },
-    );
+    const compare = () =>
+      refuseSameAccount(app.tasks, target, plain === true ? null : subscriptionId, program).then(
+        ({ listed, refused, notCompared }) => {
+          if (closed) return;
+          // the record is listed once its first measurement ended: until then there is nothing to compare
+          if (!listed) timer = setTimeout(() => void compare(), RELOAD_MS);
+          else if (refused !== null) setCheck({ kind: 'refused', title: refused });
+          else if (notCompared.length > 0) setCheck({ kind: 'partly', items: notCompared });
+          else if (kept) setCheck(null);
+          else finished.current(true);
+        },
+        (error: unknown) => {
+          if (!closed) setCheck({ kind: 'unchecked', code: requestErrorCode(error) });
+        },
+      );
+    void compare();
     return () => {
       closed = true;
+      clearTimeout(timer);
     };
   }, [app, check, kept]);
   useEffect(() => {
@@ -211,11 +220,12 @@ export function SubscriptionLogin({
     return () => left.current?.();
   }, [kept]);
   const retry = () => setPhase({ kind: 'starting' });
-  // a login that ended changed the list, whatever became of its use or its check: the caller reads it again, by
-  // `onLeft` where it has one for a login that stays shown
-  const ended = kept ? onLeft === undefined : check !== null || phase.kind === 'unfinished';
+  // a login that ended changed the list, whatever became of its check: the caller reads it again, by `onLeft` where it
+  // has one for a login that stays shown
+  const ended = kept ? onLeft === undefined : check !== null;
   const running = phase.kind === 'starting' || phase.kind === 'request';
-  const pending = running && !kept && check === null && orgsAfterLogin(input).length > 0;
+  const pending = useAfter && running && !kept && check === null;
+  const close = ended ? () => onDone(check?.kind !== 'refused') : onClose;
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="sublogin.flow">
       {phase.kind === 'starting' && (
@@ -244,17 +254,7 @@ export function SubscriptionLogin({
       {check !== null && (
         <AccountCheck check={check} program={input.program} onCheck={() => setCheck({ kind: 'checking' })} />
       )}
-      {phase.kind === 'unfinished' && (
-        <>
-          <p role="alert" data-testid="sublogin.unfinished" data-code={phase.code}>
-            {t('subscription-login.use.unfinished', { reason: refusal(phase.code) })}
-          </p>
-          <button type="button" className={BUTTON} onClick={done} data-testid="sublogin.finish">
-            {t('subscription-login.retry')}
-          </button>
-        </>
-      )}
-      <CloseLogin pending={pending} onClose={ended ? onDone : onClose} testId="sublogin.close" />
+      <CloseLogin pending={pending} onClose={close} testId="sublogin.close" />
     </section>
   );
 }

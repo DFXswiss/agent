@@ -15,6 +15,8 @@
 | `PUT /v1/subscriptions/{id}/addresses` | `user`: the record's addresses for members (`addresses`, ADR-1892 §6c) |
 | `GET /v1/device/subscriptions?owner_id=&kind=` | `device_eligible`: the metadata of the owner's subscriptions |
 | `GET /v1/device/subscriptions/{id}` | `device_eligible`: the device holds the owner's `CK` |
+| `GET /v1/device/subscription-addresses?owner_id=` | `device_eligible`: the addresses the measuring device writes |
+| `PUT /v1/device/subscriptions/{id}/addresses` | `device_eligible`: the same, written by the measuring device |
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
 
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
@@ -88,6 +90,7 @@ from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
 from agent_hub.credentials import notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
+from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
 from agent_hub.credentials.routes import user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.db import snapshot
@@ -113,6 +116,7 @@ from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import SUBSCRIPTION_LOGINS, authorizes_write, bind_record, bound_record, login_record
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import (
+    accounts,
     addresses,
     checks,
     choice,
@@ -162,6 +166,11 @@ class PutBody(BaseModel):
     org_id: Uuid | None = None
     """A new record of the organization (ADR-1892): the caller is an active admin of it; the switch
     `org_subscriptions` on."""
+    address: OwnerAddressBody | None = None
+    """The account's address (ADR-1892 section 6e): always with a new record; with a stored one it names the account
+    anew, so it ends the addresses of every organization `addresses` leaves out."""
+    addresses: Addresses | None = None
+    """The same address for organizations: the owning one of a new record and every one `use` newly names."""
 
 
 class DevicePutBody(BaseModel):
@@ -172,6 +181,9 @@ class DevicePutBody(BaseModel):
     record: dict[str, Any]
     expected_version: Version
     request_id: Uuid | None = None
+    address: OwnerAddressBody | None = None
+    """The account's address, always with a login (ADR-1892 section 6e)."""
+    addresses: Addresses | None = None
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -352,7 +364,8 @@ async def get_subscriptions(
 
     def own(connection: Any, page_of: ordered.Wanted) -> dict[str, Any]:
         # every record of this list is one of the first program
-        held = store.owner_records(connection, user) if which.provider in (None, store.PROVIDER) else []
+        stored = store.owner_records(connection, user) if which.provider in (None, store.PROVIDER) else []
+        held = store.listed(connection, stored)
         rows: Sequence[Mapping[str, Any]]
         if asked.judges:
             judged = asked.chosen(held, lambda records: store.rows_for(connection, user, now, records))
@@ -781,7 +794,21 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             kind=kind,
             org_subscriptions=enabled,
             create=create or owner.kind == records.USER,
+            given=given(body.address, body.addresses),
         )
+        used = addresses.newly_used(connection, record_id, user, body.use.orgs) if body.use is not None else []
+        # a repeat of the stored bytes changes no address, but it may release the record to further organizations
+        if change.stored or used:
+            named = change.stored and body.address is not None  # a new record always names it
+            org = owner.kind == records.ORG
+            addresses.with_record(
+                connection,
+                addresses.Record(record_id, change.version, user, now),
+                given(None, body.addresses).addresses,
+                allowed=lambda: addresses.targets(connection, record_id, user),
+                replace=named,
+                required=(owner.id,) if org and named else used,
+            )
         if body.use is not None:
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
@@ -814,7 +841,7 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
         # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
-        addresses.clear_for_login(connection, record_id, now)
+        addresses.clear(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=identity.kind)
         _decide_again(connection, effects, identity.owner.id, record_id, now, kind=identity.kind)
         return change, account, identity
@@ -827,24 +854,20 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
     return {"kind": identity.kind}
 
 
-class AddressBody(BaseModel):
-    """One address of `PUT /v1/subscriptions/{id}/addresses`: sealed for the members of `org_id` under the current
-    epoch of its scope key (04-crypto.md section 4.4d), or `sealed` null when the opened version names no address."""
-
-    model_config = ConfigDict(extra="forbid")
-    org_id: Uuid
-    epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
-    sealed: Annotated[str, Field(min_length=496, max_length=496, pattern="^[A-Za-z0-9_-]+$")] | None
-
-
 class AddressesBody(BaseModel):
-    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c): the version of the signed header and the
-    signature (`sig`) of the record the writer opened, and its addresses."""
+    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 sections 6c and 6e): the version of the signed header
+    and the signature (`sig`) of the record the writer opened, its addresses sealed for organizations and, for a record
+    whose own one is due, `address`; at least one of the two."""
 
     model_config = ConfigDict(extra="forbid")
     version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
     sig: Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")]
-    addresses: list[AddressBody] = Field(min_length=1, max_length=addresses.MAX_WRITE)
+    address: OwnerAddressBody | None = None
+    addresses: Addresses
+
+    def own(self) -> tuple[int, str] | None:
+        """The owner's own address, None without one."""
+        return None if self.address is None else (self.address.epoch, self.address.sealed)
 
 
 @router.put("/v1/subscriptions/{id}/addresses", auth="browser", right="user")
@@ -859,7 +882,9 @@ async def put_subscription_addresses(
     user, record_id, now = user_id(principal), _path(id), context.clock()
     items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
     opened = addresses.Opened(body.version, b64u_decode(body.sig))
-    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, opened, items, now=now))
+    written = await _in_transaction(
+        context, lambda c: addresses.write(c, record_id, user, opened, items, now=now, own=body.own())
+    )
     return written.body()
 
 
@@ -901,6 +926,65 @@ async def get_device_subscription(context: Context, principal: ActiveDevice, id:
         return store.answer(identity)
 
     return await _in_transaction(context, work)
+
+
+@router.get(
+    "/v1/device/subscription-addresses",
+    auth="device",
+    right="device_eligible",
+    read_resource="device.subscription_addresses",
+)
+async def list_device_addresses(
+    context: Context, principal: ActiveDevice, *, owner_id: str | None = None
+) -> dict[str, Any]:
+    """Per subscription record of the owner the sealed addresses the hub holds and the organizations one is due in
+    (`addresses.measured_addresses`, ADR-1892 section 6c), for the device that measures the owner; any other device
+    `404 not_found`."""
+    device, owner, now = device_id(principal), _path(owner_id or ""), context.clock()
+    root = context.config.platform_root_key
+
+    def work(connection: Any) -> dict[str, Any]:
+        if not holds(connection, device, owner, root) or not renewal.measures_owner(
+            connection, owner=owner, device=device, now=now, root_key=root
+        ):
+            raise HubError("not_found")
+        platform = platform_state(connection, root)
+        return {"addresses": addresses.measured_addresses(connection, owner, device, platform)}
+
+    return await _in_transaction(context, work)
+
+
+@router.put("/v1/device/subscriptions/{id}/addresses", auth="device", right="device_eligible")
+async def put_device_subscription_addresses(
+    context: Context, principal: ActiveDevice, id: str, body: AddressesBody
+) -> dict[str, Any]:
+    """The addresses of a record sealed by the device that measures its owner (`addresses.write_measured`)."""
+    device, record_id, now, root = (
+        device_id(principal),
+        _path(id, write=True),
+        context.clock(),
+        context.config.platform_root_key,
+    )
+    items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
+    opened = addresses.Opened(body.version, b64u_decode(body.sig))
+
+    def work(connection: Any) -> addresses.Written:
+        return addresses.write_measured(
+            connection,
+            record_id,
+            device,
+            opened,
+            items,
+            now=now,
+            own=body.own(),
+            platform=platform_state(connection, root),
+            measures=lambda owner: (
+                holds(connection, device, owner, root)
+                and renewal.measures_owner(connection, owner=owner, device=device, now=now, root_key=root)
+            ),
+        )
+
+    return (await _in_transaction(context, work)).body()
 
 
 def _device_write_allowed(
@@ -991,16 +1075,36 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=kind,
             create=create,
+            given=given(body.address, body.addresses, needed=body.request_id is not None),
         )
         if body.request_id is not None and not bind_record(
             connection, UUID(body.request_id), str(record_id), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
-        if body.request_id is not None and change.stored:
-            # Limit 1 of ADR-1892 section 6c: a login may name a new account, and the device holds no member key, so
-            # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
-            # idempotent repeat of a login whose version is stored already (an address written since stays)
-            addresses.clear_for_login(connection, record_id, now)
+        if change.stored:
+            # ADR-1892 section 6e: a login, and a write that names an address (a new version of a pool secret), may name
+            # a new account, so it ends the stored addresses and brings its own; renewals and re-seals name none and
+            # keep them, and an idempotent repeat stores no version
+            account = body.request_id is not None or body.address is not None
+            addresses.with_record(
+                connection,
+                addresses.Record(record_id, change.version, device, now),
+                given(None, body.addresses).addresses,
+                allowed=lambda: addresses.reached(
+                    connection,
+                    owner_id,
+                    device,
+                    org=org,
+                    platform=platform_state(connection, root),
+                    pooled=addresses.pooled(connection, record_id),
+                ),
+                replace=account,
+                required=(owner_id,) if account and org else (),
+            )
+            if found is not None and not account:
+                accounts.login_renewed(
+                    connection, record_id, version=found.version, stored_at=found.updated_at, now=now
+                )
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
@@ -1090,8 +1194,9 @@ async def get_org_subscriptions(
         lists: dict[str, Any]
         read: onelist.Read | None = None
         if wanted is not None:
+            listed = store.listed(connection, held)
             lists = orgowned.limited(
-                held, kas, wanted, lambda kept: store.rows_for(connection, found, now, kept), asked
+                listed, kas, wanted, lambda kept: store.rows_for(connection, found, now, kept), asked
             )
             if wanted.part is not None:
                 if sealed:
@@ -1147,6 +1252,9 @@ class TransferItemBody(BaseModel):
     record: dict[str, Any] | None = None
     expected_version: Version | None = None
     failed: Annotated[str, Field(pattern="^[a-z0-9_]{1,64}$")] | None = None
+    address: OwnerAddressBody | None = None
+    """The account's address sealed for the new owner, always with a record (ADR-1892 section 6e)."""
+    addresses: Addresses | None = None
     use: UseBody | None = None
     """The mirror of the moved record's sealed use, only with `record` (`_moved_use`); None from an older client."""
 
@@ -1295,6 +1403,7 @@ async def put_subscription_transfer_item(
             now=now,
             root_key=context.config.platform_root_key,
             create_further=_creates_program(context),
+            given=given(body.address, body.addresses, needed=True),
         )
         owner = orgowned.moved_record(connection, record_id)
         if change.stored:

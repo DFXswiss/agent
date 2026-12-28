@@ -21,7 +21,7 @@ import asyncio
 import io
 import json
 import os
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -35,6 +35,7 @@ from agent_runner.crypto import request as request_format
 from agent_runner.crypto.encoding import body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.subaddress import open_address, open_owner_address
 from agent_runner.encoding import b64u_encode
 from agent_runner.github.client import GitHubOptions
 from agent_runner.host import Host
@@ -152,6 +153,44 @@ def github_body(
     return body
 
 
+ADDRESSED = ("claude_subscription", "openai_subscription")
+"""The kinds whose login is only stored with its address (ADR-1892 section 6e)."""
+
+
+def address_refusal(body: Json, kind: str, owner: str, orgs: Collection[str]) -> tuple[int, Json] | None:
+    """The hub's rule of `contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md`: a login (`request_id`) names its owner's
+    address and an organization's one also the organization's; any other kind takes neither field."""
+    if kind not in ADDRESSED:
+        return (400, {"error": "params_invalid"}) if {"address", "addresses"} & set(body) else None
+    if body.get("request_id") is None:
+        return None
+    named = {item["org_id"] for item in body.get("addresses", [])}
+    missing = "/address" if "address" not in body else "/addresses" if owner in orgs and owner not in named else None
+    if missing is None:
+        return None
+    return 400, {"error": "request_invalid", "detail": {"reason": "address_required", "pointers": [missing]}}
+
+
+def opened_addresses(body: Json) -> tuple[str, dict[str, str]]:
+    """The address a write carries, opened with the owner's key of the record's epoch, and the one each organization's
+    members open with their scope key."""
+    header, own = body["record"]["header"], body["address"]
+    owner, record_id, epoch = header["owner"], header["id"], header["epoch"]
+    assert own["epoch"] == epoch
+    email = open_owner_address(ck(owner, epoch), owner_id=owner, epoch=epoch, record_id=record_id, sealed=own["sealed"])
+    orgs = {
+        item["org_id"]: open_address(
+            v.scope_key("org", item["org_id"], item["epoch"]),
+            org_id=item["org_id"],
+            epoch=item["epoch"],
+            record_id=record_id,
+            sealed=item["sealed"],
+        )
+        for item in body["addresses"]
+    }
+    return email, orgs
+
+
 @dataclass
 class Stored:
     envelope: Json
@@ -173,6 +212,10 @@ class CredHub(PlatformHub):
     get_refusals: list[tuple[int, Json]]
     put_lost: list[str]
     """Per PUT, in order: `before` (connection lost before the hub stored), `after` (stored, answer lost), `""`."""
+    writes: list[Json]
+    """The body of every PUT of a credential that arrived, in order."""
+    addressed: list[Json]
+    """What `GET /v1/device/subscription-addresses` answers."""
     bot_ids: dict[str, int]
     """The hub's mirror `hub.telegram_bot_use`: the stored `bot_id` of each owner's `telegram_bot` record."""
     judge: Callable[[], tuple[int, dict[str, Any]]]
@@ -185,6 +228,7 @@ class CredHub(PlatformHub):
         self.stored_requests, self.listed, self.records, self.changed = {}, None, {}, []
         self.ck_epoch, self.put_refusals, self.get_refusals, self.put_lost = 1, [], [], []
         self.bot_ids, self.renewers = {}, set()
+        self.writes, self.addressed = [], []
         self.judge = lambda: (403, {"error": "forbidden"})
 
     def add_request(self, envelope: Json) -> str:
@@ -231,6 +275,8 @@ class CredHub(PlatformHub):
                 return 200, answer
             if method == "PUT":
                 return self.put(owner, kind, body)
+        if parts == ["v1", "device", "subscription-addresses"] and method == "GET":
+            return 200, {"addresses": list(self.addressed)}
         return super().route(method, target, body)
 
     def response(self, request_id: str, body: Any) -> tuple[int, dict[str, Any]]:
@@ -304,8 +350,12 @@ class CredHub(PlatformHub):
         lost = self.put_lost.pop(0) if self.put_lost else None
         if lost == "before":  # the connection broke before the hub read the request
             raise httpx.ReadError("connection lost")
+        self.writes.append(body)
         if self.put_refusals:
             return self.put_refusals.pop(0)
+        unnamed = address_refusal(body, kind, owner, self.world.orgs)
+        if unnamed is not None:
+            return unnamed
         record = body["record"]
         header = credential_format.verify_credential(record, self.device_public)
         if body.get("renewal") is True:  # the renewal write without a request (one renewing device)
@@ -425,6 +475,7 @@ def config(github_url: str = "http://127.0.0.1:9") -> SimpleNamespace:
         operator_github_token_file=None,
         operator_github_users=frozenset(),
         operator_github_org=None,
+        anthropic_usage_url="https://provider.example/api/oauth/usage",
     )
 
 

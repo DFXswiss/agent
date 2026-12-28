@@ -29,7 +29,7 @@ from agent_runner.sessions.records import time_text
 
 from ..held import no_frame_kept
 from .identity_kit import ORG_A
-from .kit import ALICE, BOB, WALL, Env, Stored, kit_env
+from .kit import ALICE, BOB, WALL, Env, Stored, kit_env, opened_addresses
 from .subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
@@ -52,6 +52,7 @@ def login(token: str, **extra: Any) -> dict[str, Any]:
         "account_id": f"account-{token}",
         "expires_at": time_text(WALL + 86_400),
         "kind": "oauth_login",
+        "email": f"{token}@example.com",
         **extra,
     }
 
@@ -477,6 +478,7 @@ def test_a_login_by_id_writes_exactly_that_record(store_dsn: str) -> None:
         hub.add(before, owner=ORG_A, kind=PROGRAM_KIND, version=2, record_id=second)
         request = org_request(env)
         fresh = login("fresh", account_id="account-two")
+        del fresh["email"]  # the token names no address: the record's stays, as the account is the same one
         assert await program_records.store_login(env.context, ORG_A, second, fresh, request) == 3
         assert hub.opened(second) == {
             **fresh,
@@ -486,8 +488,12 @@ def test_a_login_by_id_writes_exactly_that_record(store_dsn: str) -> None:
             "mailbox": MAILBOX,
         }
         assert hub.served[primary].record["header"]["version"] == 1
-        # another account: its address goes; a named field wins
+        assert opened_addresses(hub.puts[-1]) == ("a@example.com", {ORG_A: "a@example.com"})
+        # another account: the former address is not its own, and without one nothing is stored; a named field wins
         other = login("other", name="Renamed")
+        with pytest.raises(CredentialUnavailable, match="no_address"):
+            await program_records.store_login(env.context, ORG_A, second, {**other, "email": None}, request)
+        assert (len(hub.puts), hub.served[second].record["header"]["version"]) == (1, 3)
         assert await program_records.store_login(env.context, ORG_A, second, other, request) == 4
         assert hub.opened(second) == {**other, "note": "Kept", "mailbox": MAILBOX}
         # a record that does not exist yet
@@ -550,12 +556,12 @@ def test_the_platforms_own_login_never_replaces_another_account(store_dsn: str, 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         env.hub.renewers.add(owner)
         record = hub.add(login("one"), owner=owner, kind=PROGRAM_KIND, primary=primary)
-        other = login("other", email="team@example.test")
+        other = login("other", email="one@example.com")
         with pytest.raises(CredentialUnavailable) as caught:
             await program_records.store_login(env.context, owner, record, other, None, same_account=True)
         assert (caught.value.reason, caught.value.code) == ("refused", subscriptions.OTHER_ACCOUNT)
         assert hub.served[record].record["header"]["version"] == 1
-        same = login("fresh", account_id="account-one")
+        same = login("fresh", account_id="account-one", email="one@example.com")
         assert await program_records.store_login(env.context, owner, record, same, None, same_account=True) == 2
 
     run(store_dsn, body)
@@ -587,6 +593,11 @@ def test_the_first_login_of_an_organization_and_a_persons_login_are_as_before(st
         env.hub.stored_requests[own] = Stored({"header": {"id": own, "user": ALICE, "follows": ""}})
         assert await program_records.store_login(env.context, ALICE, None, login("own"), own) == 1
         assert await by_id(env, ALICE) == []
+        # each write carries its address: for its owner, and for the members of the organization that owns it
+        assert [opened_addresses(body) for body in env.hub.writes] == [
+            ("one@example.com", {ORG_A: "one@example.com"}),
+            ("own@example.com", {}),
+        ]
         async with cache.opened(env.context, ALICE, PROGRAM_KIND) as opened:
             assert opened["token"] == "own"
 
@@ -604,9 +615,10 @@ def test_a_persons_login_without_an_id_keeps_the_words_of_the_stored_record(stor
         request = uuid7()
         env.hub.stored_requests[request] = Stored({"header": {"id": request, "user": ALICE, "follows": ""}})
         same = login("same", account_id="account-one")
+        del same["email"]  # the token names no address: the record's stays, as the account is the same one
         assert await program_records.store_login(env.context, ALICE, None, same, request) == 2
         assert hub.opened(own) == {**same, **words, "email": "a@example.com"}
-        # another account: its address goes, the owner's words stay
+        # another account: its own address takes the place of the former one, the owner's words stay
         other = login("other")
         assert await program_records.store_login(env.context, ALICE, None, other, request) == 3
         assert hub.opened(own) == {**other, **words}

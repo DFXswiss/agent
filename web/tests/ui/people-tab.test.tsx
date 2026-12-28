@@ -63,6 +63,24 @@ describe('the tab People', () => {
     expect(link).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/people`);
   });
 
+  it('keeps the number of the newest read when an older answer arrives last', async () => {
+    const waiting: ((answer: unknown) => void)[] = [];
+    const t = await world(() => new Promise((resolve) => waiting.push(resolve)));
+    openTab(t);
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    // the task gets another person: the people are read again
+    const changed = taskRow(t, { assignee_id: t.me.id, updated_at: '2027-01-01T00:00:00.000Z' }) as TaskRow;
+    act(() => putTasks(t.store, [changed]));
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    waiting[1]!({ people: starters(10), next_before: 'b', total: 12 });
+    expect(await screen.findByTestId('task.people.show-all')).toHaveTextContent('Show all 12');
+    await act(async () => {
+      waiting[0]!({ people: starters(10), next_before: 'b', total: 42 });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(screen.getByTestId('task.people.show-all')).toHaveTextContent('Show all 12');
+  });
+
   it('says "more than" the number the hub counts to', async () => {
     const t = await world(() => ({ people: starters(10), next_before: 'b', total: 10_001 }));
     openTab(t);

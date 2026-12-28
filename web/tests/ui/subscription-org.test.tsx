@@ -506,8 +506,10 @@ describe('while the list of the organization is read again', () => {
 describe('the full list of the organization', () => {
   const many = async (w: ManageWorld) => {
     await fill(w);
-    for (let index = 0; index < 8; index += 1)
-      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, body({ name: `Seat ${index}`, email: null }));
+    for (let index = 0; index < 8; index += 1) {
+      const seat = body({ name: `Seat ${index}`, email: `seat-${index}@example.com` });
+      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, seat);
+    }
   };
 
   it('is reached by "Show all" and has search, order and the filters provider and state', async () => {
@@ -576,7 +578,8 @@ describe('adding a subscription to the organization', () => {
   };
 
   it('logs a new one of the first provider in on a device of the key', async () => {
-    const { t, d } = await page();
+    const w = await page();
+    const { t, d } = w;
     // a name is optional for both providers, a malformed one is refused
     await start({ name: 'x'.repeat(65) });
     expect(screen.getByTestId('orgadd.start')).toBeDisabled();
@@ -585,6 +588,9 @@ describe('adding a subscription to the organization', () => {
     await waitFor(() => expect(d.sent).toHaveLength(1));
     expect(await d.opened(0)).toMatchObject({ mode: 'manual', name: 'Docs', note: 'for the docs', owner: t.org });
     const reads = t.client.of(`GET /v1/orgs/${t.org}/subscriptions`).length;
+    // the device stores the record with the account's address, then ends the login
+    const { subscription_id: id } = (await d.opened(0)) as { subscription_id: string };
+    await w.put(id, body({ name: 'Docs', email: 'docs@example.com' }));
     await d.respond(0, { step: 'done', email: 'docs@example.com' }, true);
     await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
     // once for the check of its account, once for the list with the new one
@@ -704,7 +710,7 @@ describe('adding a subscription to the organization', () => {
     w.t.client.on(list, answer);
     fireEvent.click(screen.getByTestId('sublogin.check'));
     const refused = await screen.findByTestId('sublogin.refused');
-    expect(refused).toHaveTextContent('already has a subscription of this account: Second.');
+    expect(refused).toHaveTextContent('already has a subscription of this account: second@example.com (Second).');
     expect(refused).toHaveTextContent(end);
     expect(w.hub.rows.has(sent.subscription_id)).toBe(false);
     // closing it reads the list again
@@ -886,6 +892,7 @@ describe("the actions of the organization's subscriptions", () => {
       email: 'seat@example.com',
       use: null,
       reading: null,
+      failure: null,
       mailbox: null,
       ...(provider === 'openai' && { owned: { org: w.t.org, sameAs: null } }),
     };
@@ -1088,8 +1095,9 @@ describe("the actions of the organization's subscriptions", () => {
     const w = await page({}, undefined, async (world) => {
       await fill(world);
       const program = id === FURTHER || id === P2;
-      const login = program ? programBody : body;
-      await world.put(id, login({ name: 'Boxed', mailbox: MAILBOX }), { program, own: id === SEAT || id === FURTHER });
+      const content = { name: 'Boxed', mailbox: MAILBOX };
+      const given = program ? programBody({ ...content, email: 'further@example.com' }) : body(content);
+      await world.put(id, given, { program, own: id === SEAT || id === FURTHER });
     });
     const held = await holdRead(w, id);
     const found = await act(id, 'edit');
@@ -1296,7 +1304,7 @@ describe("the actions of the organization's subscriptions", () => {
         await fill(world);
         const { login, place } = BOTH[id === MINE || id === P1 ? 1 : 0]!;
         const at = { ...place, own: whose === 'own', primary: id === MINE || id === P1 };
-        await world.put(id, login({ name: 'Boxed', mailbox: MAILBOX }), at);
+        await world.put(id, login({ name: 'Boxed', email: 'boxed@example.com', mailbox: MAILBOX }), at);
       },
       locale,
     );
@@ -1835,6 +1843,7 @@ describe('moving a subscription', () => {
       email: 'seat@example.com',
       use: { pool: false, orgs: [] },
       reading: null,
+      failure: null,
       mailbox: null,
     } as const;
     mount(w.t, [{ path: '/s', element: <SubscriptionCard item={item} onChanged={() => (changed += 1)} /> }], '/s');

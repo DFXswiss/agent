@@ -1,12 +1,14 @@
 // U-WEB-credentials (KOR-73, ADR-100): subscriptions logged in side by side – the own mailbox of a subscription in its
-// sealed record (only the address leaves), the record written before its login, the login with `extended`, its slot
-// and the data of a new account, several logins at once, the human check (`verify`, click, relay), the reason of a
-// fallback, the check of the own mailbox, and the bodies and the `slot` of the request client. What both agent programs
-// share runs for each of them (`PROGRAMS`, the owner's order of 2026-12-27).
+// sealed record (only the address leaves), nothing written before the login is complete and the use set after it,
+// the login with `extended`, its slot, the data of a new account and its own mailbox, several logins at once, the human
+// check (`verify`, click, relay), the reason of a fallback, the check of the own mailbox, and the bodies and the `slot`
+// of the request client. What both agent programs share runs for each of them (`PROGRAMS`, the owner's order of
+// 2026-12-27).
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openRequest } from '../../../src/core/crypto/request';
+import { openAddress } from '../../../src/core/crypto/subaddress';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   loginProgress,
@@ -18,14 +20,13 @@ import {
 } from '../../../src/core/credentials/login';
 import {
   addSubscriptions,
-  createSubscription,
-  finishLogin,
+  batchLogin,
   isMailbox,
   isSubscriptionRecord,
   loadSubscriptions,
   MAX_BATCH,
-  newRecordBody,
   setSubscriptionMailbox,
+  setSubscriptionUse,
   RATE_RETRY_FALLBACK_S,
   START_ATTEMPTS,
   START_REQUESTS,
@@ -39,6 +40,8 @@ import {
 import { checkLoginPicture, checkResponseBody, isAccount, validRequestBody } from '../../../src/core/requests/bodies';
 import type { OpenedResponse, RequestView } from '../../../src/core/requests/client';
 import { prepareRequest, submitRequest } from '../../../src/core/requests/client';
+import { memberKey } from '../../ui/addresses-world';
+import type { AddressedWrite } from './address-rule';
 import { A, B, body, ORG, world } from './sub-hub';
 
 const MAILBOX = {
@@ -53,16 +56,21 @@ const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 /** What tells the programs apart in these tests: what a device announces, the kind of the record and the request's own
  *  fields. */
 const OF = {
-  claude: { plain: ['subscriptions'], options: 'subscriptions.parallel', kind: 'claude_subscription', base: {} },
+  claude: {
+    plain: ['subscriptions', 'subscriptions.addresses'],
+    options: 'subscriptions.parallel',
+    kind: 'claude_subscription',
+    base: {},
+  },
   openai: {
-    plain: ['login.program'],
+    plain: ['login.program', 'subscriptions.addresses'],
     options: 'login.program_options',
     kind: 'openai_subscription',
     base: { kind: 'openai_subscription' },
   },
 } as const;
 const stored = (program: 'claude' | 'openai', extra: Record<string, unknown>) =>
-  program === 'claude' ? body(extra) : { token: 'program-token-not-real', kind: 'oauth_login', ...extra };
+  program === 'claude' ? body(extra) : { token: 'program-token-not-real', email: 'team@example.com', ...extra };
 
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -107,6 +115,8 @@ const view = (state: string, responses: OpenedResponse[]): RequestView => ({
   expiresAt: 0,
   responses,
 });
+
+const NOBODY = { pool: false, orgs: [] };
 
 describe('the own mailbox', () => {
   it('belongs to the record form and only its address is listed', async () => {
@@ -167,48 +177,46 @@ describe('the own mailbox', () => {
   });
 });
 
-describe('the record before its login', () => {
-  it('holds label, note, address, mailbox and use; nothing more', () => {
-    expect(newRecordBody({ name: ' Team ', note: ' ', email: ' ' })).toEqual({
-      email: null,
-      kind: 'oauth_login',
-      name: 'Team',
-    });
-    expect(
-      newRecordBody({ name: 'Team', note: 'n', email: 'a@example.com', mailbox: MAILBOX, orgs: [ORG, ORG] }),
-    ).toEqual({
-      email: 'a@example.com',
-      kind: 'oauth_login',
-      name: 'Team',
-      note: 'n',
-      mailbox: MAILBOX,
-      use: { pool: false, orgs: [ORG] },
-    });
-    // without a name it is titled by its address
-    expect(newRecordBody({ name: ' ' })).toEqual({ email: null, kind: 'oauth_login' });
-    expect(() => newRecordBody({ name: 'x'.repeat(65) })).toThrow();
+describe.each(PROGRAMS)('the use of a new subscription, set once its login is done (%s)', (program) => {
+  const { kind } = OF[program];
+  /** The record as the device stores it with the login. */
+  const LOGIN = {
+    email: 'account@example.com',
+    ...(program === 'claude' && { kind: 'oauth_login' }),
+    token: 'token-of-a-test',
+    name: 'Team',
+    mailbox: MAILBOX,
+  };
+
+  it('names its organizations in one change that brings them the address of its account', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, LOGIN, { kind });
+    await setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: [t.org] });
+    expect(hub.puts).toHaveLength(1);
+    const use = { pool: false, orgs: [t.org] };
+    expect(await hub.opened(A)).toEqual({ ...LOGIN, use });
+    const sent = hub.puts[0]!.body as unknown as AddressedWrite;
+    expect(sent).toMatchObject({ expected_version: 1, use });
+    const { epoch, key } = memberKey(t.store, t.org);
+    expect(sent.addresses!.map((item) => [item.org_id, item.epoch])).toEqual([[t.org, epoch]]);
+    const members = { orgId: t.org, epoch, recordId: A };
+    // never the mailbox's address in place of the account's
+    expect(await openAddress(key, members, sent.addresses![0]!.sealed)).toBe(LOGIN.email);
   });
 
-  it('is written with version 0 expected and the mirror of its use', async () => {
+  it('creates no record: without the one of the login, or for a foreign organization, nothing is stored', async () => {
     const { t, hub } = await world();
-    await createSubscription(t.context, A, { name: 'Team', orgs: [ORG] });
-    expect(hub.puts.at(-1)!.body).toMatchObject({ expected_version: 0, use: { pool: false, orgs: [ORG] } });
-    await createSubscription(t.context, B, { name: 'Other' });
-    expect(hub.puts.at(-1)!.body.use).toEqual({ pool: false, orgs: [] });
-    expect(await hub.opened(B)).toEqual({ email: null, kind: 'oauth_login', name: 'Other' });
-    // a retry after the write went through leaves the record as it is
-    const writes = hub.puts.length;
-    await createSubscription(t.context, B, { name: 'Changed' });
-    expect(hub.puts).toHaveLength(writes);
-    expect(await hub.opened(B)).toMatchObject({ name: 'Other' });
-    t.store.update('me', (me) => ({ ...me, userId: null }));
-    await expect(createSubscription(t.context, A, { name: 'x' })).rejects.toMatchObject({ code: 'unauthorized' });
+    const use = (org: string) => setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: [org] });
+    await expect(use(t.org)).rejects.toMatchObject({ code: 'not_found' });
+    await hub.add(A, LOGIN, { kind });
+    // an organization whose key this browser does not hold
+    await expect(use(ORG)).rejects.toMatchObject({ code: 'address_key_missing' });
+    expect(hub.puts).toEqual([]);
   });
 });
 
 describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
-  const { plain, options, base, kind } = OF[program];
-  const second = program === 'openai';
+  const { plain, options, base } = OF[program];
   const of = { program };
   /** The device of this provider's logins in a batch. */
   const at = (device: string, screen = false) => ({ [program]: { device, screen } });
@@ -256,24 +264,22 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     const { t } = await world();
     accept(t);
     const automatic = { mode: 'automatic' as const, email: 'x@example.com', account: { name: 'Ada' } };
-    const own = { ...of, ...automatic, create: { name: 'Team', mailbox: MAILBOX }, ownMailbox: true };
+    const own = { ...of, ...automatic, name: 'Team', mailbox: MAILBOX };
     await startSubscriptionLogin(t.context, t.device.id, { ...own, subscriptionId: A, screen: true }, true);
     await startSubscriptionLogin(t.context, t.device.id, { ...own, subscriptionId: B, screen: false }, true);
-    await startSubscriptionLogin(
-      t.context,
-      t.device.id,
-      { ...of, subscriptionId: A, mode: 'manual', screen: true },
-      true,
-    );
+    const byHand = { ...of, subscriptionId: A, mode: 'manual' as const, screen: true };
+    await startSubscriptionLogin(t.context, t.device.id, byHand, true);
     const bodies = (await sent(t)).map((item) => item.body);
     expect(bodies.map((item) => [item.mode, item.vnc])).toEqual([
       ['automatic', true],
       ['automatic', undefined],
       ['manual', undefined],
     ]);
-    const entries = [{ record: { name: 'One', mailbox: MAILBOX } }, { record: { name: 'Two' } }];
-    const both = entries.map((entry) => ({ ...of, ...entry }));
-    await addSubscriptions(t.context, at(t.device.id, true), both, { wait: async () => undefined });
+    const entries = [
+      { ...of, name: 'One', automatic: true, mailbox: MAILBOX },
+      { ...of, name: 'Two' },
+    ];
+    await addSubscriptions(t.context, at(t.device.id, true), entries, { wait: async () => undefined });
     const batch = (await sent(t)).slice(3).map((item) => [item.body.mode, item.body.vnc]);
     expect(batch).toEqual([
       ['automatic', true],
@@ -281,7 +287,7 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     ]);
   });
 
-  it('sends the automatic login with extended, slot, the new account and what the record holds', async () => {
+  it('sends the automatic login with extended, slot and the new account, and writes no record', async () => {
     const { t, hub } = await world();
     accept(t);
     await startSubscriptionLogin(
@@ -291,8 +297,8 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
         ...of,
         subscriptionId: A,
         mode: 'manual',
+        name: ' Team ',
         email: ' sub3@example.com ',
-        create: { name: 'Team', mailbox: MAILBOX },
         account: { name: ' Ada ', birth_date: '1990-04-01', consents: ['terms', 'age', 'terms'] },
         ownMailbox: true,
       },
@@ -305,41 +311,45 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
       true,
     );
     await startSubscriptionLogin(t.context, t.device.id, { ...of, subscriptionId: B, mode: 'manual' }, true);
-    // the first program's record is written before its login; the second one's device stores it with the login
-    if (second) expect(hub.puts).toEqual([]);
-    else expect((await hub.opened(A)).mailbox).toEqual(MAILBOX);
-    const [automatic, manual, again] = await sent(t);
-    expect(automatic).toEqual({
+    // the device stores the record once the login is complete, with the address its account names
+    expect(hub.puts).toEqual([]);
+    const [first, second, third] = await sent(t);
+    expect(first).toEqual({
       plain: { slot: A },
       body: {
         ...base,
-        ...(second && { name: 'Team', mailbox: MAILBOX }),
         mode: 'automatic',
         subscription_id: A,
         extended: true,
+        name: 'Team',
         email: 'sub3@example.com',
         account: { name: 'Ada', birth_date: '1990-04-01', consents: ['terms', 'age'] },
       },
     });
     // a manual login carries neither the address nor an account
     const byHand = { ...base, mode: 'manual', subscription_id: B, extended: true };
-    expect(manual!.body).toEqual(byHand);
-    expect(again).toEqual({ plain: { slot: B }, body: byHand });
+    expect(second!.body).toEqual(byHand);
+    expect(third).toEqual({ plain: { slot: B }, body: byHand });
   });
 
-  it('has its use once the login is done', async () => {
+  it('brings the own mailbox of a new subscription, which makes the login automatic, sealed to the device', async () => {
     const { t, hub } = await world();
     accept(t);
-    const input = { ...of, subscriptionId: A, mode: 'manual' as const, create: { name: 'Team', orgs: [ORG] } };
-    await startSubscriptionLogin(t.context, t.device.id, input, true);
-    // the device stores the login
-    const before = second ? { name: 'Team' } : await hub.opened(A);
-    await hub.add(A, stored(program, before), { kind });
-    await finishLogin(t.context, input);
-    expect(await hub.opened(A)).toMatchObject({ name: 'Team', use: { pool: false, orgs: [ORG] } });
-    const writes = hub.puts.length;
-    await finishLogin(t.context, { ...of, subscriptionId: A, mode: 'manual' });
-    expect(hub.puts).toHaveLength(writes);
+    const input = { ...of, subscriptionId: A, mode: 'manual' as const, name: 'Team', mailbox: MAILBOX };
+    const { id, slot, envelope } = await startSubscriptionLogin(t.context, t.device.id, input, true);
+    expect((await sent(t))[0]).toEqual({
+      plain: { slot: A },
+      body: { ...base, mode: 'automatic', subscription_id: A, extended: true, name: 'Team', mailbox: MAILBOX },
+    });
+    // neither what is kept of the request nor what is posted shows it
+    expect(JSON.stringify([id, slot, envelope, t.client.calls])).not.toContain(MAILBOX.imap_password);
+    // a malformed one is refused before anything is sent
+    const malformed = { ...input, mailbox: { ...MAILBOX, email: 'no' } };
+    await expect(startSubscriptionLogin(t.context, t.device.id, malformed, true)).rejects.toMatchObject({
+      code: 'invalid_argument',
+    });
+    expect(await sent(t)).toHaveLength(1);
+    expect(hub.puts).toEqual([]);
   });
 
   it('refuses what needs the new path on an older device', async () => {
@@ -347,8 +357,8 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     accept(t);
     for (const input of [
       { subscriptionId: A, mode: 'manual' as const, ownMailbox: true },
-      { subscriptionId: A, mode: 'manual' as const, create: { name: 'x', mailbox: MAILBOX } },
       { subscriptionId: A, mode: 'automatic' as const, account: { name: 'x' } },
+      { subscriptionId: A, mode: 'automatic' as const, mailbox: MAILBOX },
     ])
       await expect(startSubscriptionLogin(t.context, t.device.id, { ...of, ...input })).rejects.toMatchObject({
         code: 'no_device_available',
@@ -372,9 +382,18 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
       t.context,
       at(t.device.id),
       [
-        { ...of, record: { name: 'One', mailbox: MAILBOX, orgs: [ORG] }, account: { name: 'Ada' } },
-        { ...of, record: { name: 'Two' } },
-        { ...of, record: { name: 'x'.repeat(65) } },
+        {
+          ...of,
+          name: 'One',
+          note: 'for reviews',
+          automatic: true,
+          email: 'one@example.com',
+          account: { name: 'Ada' },
+          mailbox: MAILBOX,
+          orgs: [t.org],
+        },
+        { ...of, name: 'Two' },
+        { ...of, name: 'x'.repeat(65) },
       ],
       {
         wait: async (ms) => void waits.push(ms),
@@ -388,41 +407,59 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     expect(waits).toEqual([START_SPACING_MS, START_SPACING_MS]);
     expect(START_SPACING_MS).toBe((START_REQUESTS * 60_000) / START_REQUESTS_PER_MINUTE);
     expect([START_REQUESTS, START_REQUESTS_PER_MINUTE, START_SPACING_MS]).toEqual([5, 150, 2000]);
-    // a start: at most four requests here (record read, own keys, record written, login posted) and the first read of
-    // its row (`watchRequest`) - START_REQUESTS; the third entry is refused after the read of its record, or before
-    // any request where no record is written first
-    const methods = asked.map((item) => item.split(' ')[0]);
-    const start = second ? ['POST'] : ['GET', 'GET', 'PUT', 'POST'];
-    expect(start.length).toBeLessThanOrEqual(START_REQUESTS - 1);
-    expect(methods).toEqual([...start, ...start, ...(second ? [] : ['GET'])]);
+    // a start is the login alone: no record is read or written before it is complete, and the third entry is refused
+    // before anything is sent; with the first read of its row (`watchRequest`) and the three requests of its use
+    // an entry is START_REQUESTS
+    expect(asked).toEqual(['POST /v1/device-requests', 'POST /v1/device-requests']);
     expect(MAX_BATCH).toBe(200);
     expect(started.map((item) => ('prepared' in item ? 'started' : item.error))).toEqual([
       'started',
       'started',
-      second ? 'params_invalid' : 'invalid_argument',
+      'params_invalid',
     ]);
     const bodies = (await sent(t)).map((item) => item.body);
-    expect(bodies.map((item) => item.mode).sort()).toEqual(['automatic', 'manual']);
-    expect(bodies.find((item) => item.mode === 'automatic')).toMatchObject({ account: { name: 'Ada' } });
-    expect(hub.rows.size).toBe(second ? 0 : 2);
+    const ids = started.map((item) => item.subscriptionId);
+    // the login brings the mailbox and names no organization: the use is set once it is done (`setSubscriptionUse`)
+    expect(bodies).toEqual([
+      {
+        ...base,
+        mode: 'automatic',
+        subscription_id: ids[0],
+        extended: true,
+        name: 'One',
+        note: 'for reviews',
+        email: 'one@example.com',
+        account: { name: 'Ada' },
+        mailbox: MAILBOX,
+      },
+      { ...base, mode: 'manual', subscription_id: ids[1], extended: true, name: 'Two' },
+    ]);
+    expect(hub.puts).toEqual([]);
+    // a new attempt of a row is the same login, with the same ID
+    expect(batchLogin(A, { ...of, name: 'Two', note: 'n', mailbox: MAILBOX, orgs: [t.org] })).toEqual({
+      ...of,
+      subscriptionId: A,
+      mode: 'manual',
+      name: 'Two',
+      note: 'n',
+      mailbox: MAILBOX,
+    });
+    // without a name it is titled by its address
+    expect(batchLogin(A, of)).toEqual({ ...of, subscriptionId: A, mode: 'manual' });
     // once the dialog is closed (`active` false) no further login starts
     let open = true;
-    const entries = [
-      { ...of, record: { name: 'A' } },
-      { ...of, record: { name: 'B' } },
-    ];
-    const posted = t.client.of('POST /v1/device-requests').length;
+    const entries = ['A', 'B'].map((name) => ({ ...of, name }));
     const stopped = await addSubscriptions(t.context, at(t.device.id), entries, {
       wait: async () => undefined,
       onStarted: () => void (open = false),
       active: () => open,
     });
     expect(stopped).toHaveLength(1);
-    expect(t.client.of('POST /v1/device-requests')).toHaveLength(posted + 1);
+    expect(await sent(t)).toHaveLength(3);
   });
 
   it('starts a login the hub refuses for the rate again after its Retry-After, three attempts in all', async () => {
-    const { t, hub } = await world();
+    const { t } = await world();
     accept(t);
     const request = t.client.request.bind(t.client);
     let refusals: HubError[] = [];
@@ -432,23 +469,19 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     }) as typeof t.client.request;
     const waits: number[] = [];
     const wait = async (ms: number) => void waits.push(ms);
-    // refused twice (once with Retry-After 3 s, once without): started at the third attempt, its record written once
+    // refused twice (once with Retry-After 3 s, once without): started at the third attempt
     refusals = [new HubError('rate_limited', 429, null, 3), new HubError('rate_limited', 429)];
-    const [first] = await addSubscriptions(t.context, at(t.device.id), [{ ...of, record: { name: 'One' } }], { wait });
+    const [first] = await addSubscriptions(t.context, at(t.device.id), [{ ...of, name: 'One' }], { wait });
     expect('prepared' in first!).toBe(true);
     expect(waits).toEqual([3000, RATE_RETRY_FALLBACK_S * 1000]);
-    expect(hub.rows.size).toBe(second ? 0 : 1);
+    expect(await sent(t)).toHaveLength(1);
     // refused START_ATTEMPTS times: the row fails with the code; another refusal fails it at once
     refusals = Array.from({ length: START_ATTEMPTS }, () => new HubError('rate_limited', 429, null, 1));
-    const [limited] = await addSubscriptions(t.context, at(t.device.id), [{ ...of, record: { name: 'Two' } }], {
-      wait,
-    });
+    const [limited] = await addSubscriptions(t.context, at(t.device.id), [{ ...of, name: 'Two' }], { wait });
     expect(limited).toMatchObject({ error: 'rate_limited' });
     refusals = [new HubError('forbidden', 403)];
     waits.length = 0;
-    const [refused] = await addSubscriptions(t.context, at(t.device.id), [{ ...of, record: { name: 'Three' } }], {
-      wait,
-    });
+    const [refused] = await addSubscriptions(t.context, at(t.device.id), [{ ...of, name: 'Three' }], { wait });
     expect(refused).toMatchObject({ error: 'forbidden' });
     expect(waits).toEqual([]);
   });
@@ -550,6 +583,23 @@ describe('bodies', () => {
     expect(login({ mode: 'automatic', extended: true, account: { name: 'Ada', consents: ['marketing'] } })).toBe(true);
     expect(login({ mode: 'manual', extended: false })).toBe(false);
     expect(login({ mode: 'manual', account: { name: 'Ada' } })).toBe(false);
+    // the own mailbox: only automatic, only with its subscription and exactly the fields of its contract, for both
+    const own = { mode: 'automatic', subscription_id: A, mailbox: MAILBOX };
+    const program = (content: object) =>
+      validRequestBody('program.login', { kind: 'openai_subscription', ...content }, false);
+    expect([login(own), program(own)]).toEqual([true, true]);
+    // the relay names the account's address for the first program only, whose login names none itself
+    const relay = { mode: 'manual', email: 'a@example.com' };
+    expect([login(relay), program(relay)]).toEqual([true, false]);
+    for (const bad of [
+      { ...own, mode: 'manual' },
+      { mode: 'automatic', mailbox: MAILBOX },
+      { ...own, mailbox: { ...MAILBOX, extra: 1 } },
+      { ...own, mailbox: { imap_host: MAILBOX.imap_host } },
+      { ...own, mailbox: 'x' },
+    ])
+      expect([login(bad), program(bad)]).toEqual([false, false]);
+    expect(login({ mailbox: MAILBOX }, true)).toBe(false);
     expect(isAccount({ name: 'Ada', birth_date: '1990-04-01', consents: ['terms', 'age', 'marketing'] })).toBe(true);
     for (const bad of [
       null,

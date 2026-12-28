@@ -38,7 +38,7 @@ before anything starts. `program_login`:
    not as expected, the account does not allow the one-time code (`device_code_off`: a setting of the account, which
    only its holder or the workspace's admin turns on) - the person gets the address and the code after all: `{step:
    "authorize", url, user_code, automation: "failed", reason?}`, and the login goes on with step 3. A login the
-   automation finished is stored only for the address it signed in with (`quota.program_account.token_address`), and
+   automation finished is stored only for the address it signed in with (`crypto.subaddress.token_address`), and
    without an address in the request only over a login of the same account (`program_account.other_account`), else
    `token_invalid`; its end is `{step: "done", email}`. Without `subscription_id` it signs in with the address and the
    own mailbox of the owner's primary record as well; where that record had a login of an address nobody knows and
@@ -53,12 +53,14 @@ before anything starts. `program_login`:
    `CK`, or the organization's credential key for a request naming the organization (`flow.user`) -
    (`credentials.program_records.store_login` with the request: as the record `subscription_id`, a further one or the
    primary one, without it as the primary one; lost transports sent again after `RESPOND_DELAYS` like `claude.login`),
-   then `{step: "done"}`.
+   then `{step: "done"}`. The account's mail address the access token names is stored in the same step, in the record
+   and sealed beside it (ADR-1892 section 6e, `credentials.addresses`); a login that names none is not stored.
 
 Failures end with `{step: "failed", code}`: `timeout` (no address in time, or no end of the program before the request
-expires), `login_cli_failed` (cannot start, ends early or with a failure), `token_invalid` (no usable tokens),
-`credential_missing` (no `CK` on this device), `upstream_error`, `upstream_unreachable`. The temporary directory is
-removed on every path. The address, the code and the tokens are never logged.
+expires), `login_cli_failed` (cannot start, ends early or with a failure), `token_invalid` (no usable tokens, or an
+account without a mail address), `credential_missing` (no `CK` on this device), `upstream_error`,
+`upstream_unreachable`. The temporary directory is removed on every path. The address, the code and the tokens are
+never logged.
 
 The token never reaches the session's VM: the runner provisions it to the guest gateway, which injects it
 (`model.provision`); the refresh token never leaves the record (`quota.program_renewal`).
@@ -80,12 +82,12 @@ from typing import Any
 from agent_runner import config as runner_config
 from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.crypto.subaddress import token_address
 from agent_runner.identity import ensure_private_dir
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan, mailbox_fields
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.login.relay import URL_POLL, LoginFailed, LoginOptions, login_env, options, resolve
 from agent_runner.model.provision import ACCOUNT_FIELD, CREDENTIAL_KINDS, OPENAI
-from agent_runner.quota.program_account import token_address
 from agent_runner.requests.service import RESPOND_DELAYS, Flow
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -105,7 +107,6 @@ an access token without `exp`."""
 AUTH_FILE = "auth.json"
 KEPT = ("name", "note", "mailbox")
 """The fields of a root body the record takes over (`program.login.request.json`)."""
-MAILBOX_FIELDS = frozenset({"imap_host", "imap_port", "imap_user", "imap_password", "email"})
 
 
 class Failed(Exception):
@@ -123,22 +124,12 @@ def wanted(body: Mapping[str, Any]) -> dict[str, object]:
     """The fields of a root body beside `kind` (module docstring); `Failed("upstream_error")` for any other form."""
     from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
 
-    fields: dict[str, object] = {name: value for name, value in body.items() if name not in ("kind", "mailbox")}
+    fields: dict[str, object] = {name: value for name, value in body.items() if name != "kind"}
     if body.get("kind") != KIND or ("subscription_id" in body and body["subscription_id"] is None):
         raise Failed("upstream_error")
-    found = requests._target({"mode": "manual", **fields})  # the options of `claude.login`, checked alike
-    if "mailbox" in body:
-        box = body["mailbox"]
-        if (
-            fields.get("mode") != "automatic"
-            or "subscription_id" not in body
-            or not isinstance(box, dict)
-            or set(box) != MAILBOX_FIELDS
-            or mailbox_fields(box) is None
-        ):
-            raise Failed("upstream_error")
-        found["mailbox"] = dict(box)
-    return found
+    if "email" in fields and fields.get("mode") != "automatic":
+        raise Failed("upstream_error")  # a person signs in at the provider, and the token names the address
+    return requests._target({"mode": "manual", **fields})  # the options of `claude.login`, checked alike
 
 
 def prompt(lines: list[str]) -> tuple[str, str] | None:
@@ -186,15 +177,15 @@ def login_body(stored: object, now: float) -> dict[str, Any] | None:
     expiry = claims(token).get("exp")
     if isinstance(expiry, bool) or not isinstance(expiry, (int, float)) or expiry <= now:
         expiry = now + PROGRAM_REFRESH_AGE
-    body = {
+    address = token_address(token)  # the record names its account from its first login on (ADR-1892 section 6c)
+    return {
         "token": token,
         "refresh_token": refresh,
         ACCOUNT_FIELD: account,
         "expires_at": time_text(float(expiry)),
         "kind": RECORD_KIND,
+        **({} if address is None else {"email": address}),
     }
-    address = token_address(token)
-    return body if address is None else {**body, "email": address}
 
 
 class ProgramLogin:

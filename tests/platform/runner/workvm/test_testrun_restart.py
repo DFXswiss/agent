@@ -983,6 +983,43 @@ def test_the_answer_says_on_which_state_its_own_run_ran(
     assert world.run(body) == anew
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_workspace_nobody_can_compare_with_the_requested_one_is_not_called_another_one(
+    world: World, changed: bool
+) -> None:
+    """The first attempt began no run, its record is lost and the kept workspace cannot be read, so the next one exports
+    the workspace anew. Whether the session changed it since is unknown. Red before: the answer said that the runs did
+    not all have the requested workspace, also when it was the same."""
+
+    async def body(vms: WorkVms) -> str:
+        _, runs = runner(world, vms.deps.db)
+        assert runs.keep is not None
+
+        async def workspace() -> str:
+            async with bulkio.scratch_dir(world.tmp, TASK) as scratch:
+                return (await runs._workspace(ctx(COMMAND), scratch / "export.tar"))[0]
+
+        first = await workspace()
+        runs.keep.path(TASK, OP, runkeep.SNAPSHOT).unlink()
+        runs.keep.path(TASK, OP, runkeep.WORKSPACE).write_bytes(b"broken")
+        if changed:
+            world.workspace["repos/o/r/later.py"] = b"changed since\n"
+        digest = await workspace()
+        assert (digest != first) == changed
+        record = await runs.keep.get(runkeep.SNAPSHOT, TASK, OP) or {}
+        assert (record["digest"], record["anew"], record["requested"]) == (digest, True, None)
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, kind, command,"
+                " cwd, cpus, timeout_seconds, digest, state, started_at) VALUES ('tr-aaaaaaaaaaaa', %s, %s, %s, %s, %s,"
+                " 'unit', 'pytest', '/workspace', 4, 60, %s, 'error', %s)",
+                (OP, SESSION, TASK, WG, WG, digest, START),
+            )
+        return await runs._doubt(again(), frozenset({"tr-aaaaaaaaaaaa"}))
+
+    assert world.run(body) == testrun.UNCHECKED
+
+
 # -- a disk that keeps nothing -----------------------------------------------------------------------------------------
 
 
@@ -1139,7 +1176,7 @@ def test_a_run_on_a_disk_that_keeps_nothing_runs_and_ends_with_a_restart(
 def test_a_run_on_another_state_says_so_also_without_a_lost_run() -> None:
     result = {"run_id": "tr-b", "tail": "new"}
     assert testrun._told(result, None) == result
-    told = testrun._told(result, None, anew=True)["tail"]
+    told = testrun._told(result, None, note=testrun.ANEW)["tail"]
     assert told == f"{testrun.ANEW}\n[platform] The output of the new run:\nnew"
 
 

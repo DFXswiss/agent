@@ -33,7 +33,10 @@ import {
   boardScope,
   canWriteBoard,
 } from '../../core/whiteboards/location';
-import { type BoardEntry, projectBoard } from '../../core/whiteboards/project';
+import { type BoardEntry, type BoardItem, neutralLabel, projectBoard } from '../../core/whiteboards/project';
+import { searchMatches } from '../../core/calm/query';
+import type { SortChoice } from '../calm/FullListPage';
+import { useWholeList } from '../calm/orders';
 import { Overview } from '../calm/Overview';
 import { LIVE_LIST_DEBOUNCE_MS } from '../hooks/useLiveList';
 import { useStore } from '../hooks/useStore';
@@ -55,9 +58,30 @@ export interface BoardProps {
   readonly card?: boolean;
   /** The board beside other content: its ten newest entries, with one link to its page. */
   readonly preview?: boolean;
+  /** The search and the order of a page whose shell offers them (`calm/FullListPage.tsx`); absent: every entry, the
+   *  newest first. */
+  readonly list?: BoardList;
 }
 
-export function Board({ location, card = false, preview = false }: BoardProps) {
+/** What a page chose to see of the board: `sorts` are the orders it offers, `sort` the chosen one (`OLDEST` or not). */
+export interface BoardList {
+  readonly query: string;
+  readonly sort: string | null;
+  readonly sorts: readonly SortChoice[];
+}
+
+/** The id of the order "oldest first". */
+export const OLDEST = 'oldest';
+const NO_SORTS: readonly SortChoice[] = [];
+
+/** What the search of a page looks through: what the note says and who wrote it, or the sentence of a neutral note. */
+function wordsOf(item: BoardItem, name: (principal: string) => string, t: ReturnType<typeof useI18n>['t']): string {
+  if (item.type === 'entry') return `${item.deleted ? t('whiteboard.deleted') : item.text} ${name(item.author)}`;
+  const label = neutralLabel(item);
+  return t(label.key, label.params);
+}
+
+export function Board({ location, card = false, preview = false, list }: BoardProps) {
   const { app } = useAppEnv();
   const { t, error, locale } = useI18n();
   const { state, userId } = useOrgView(location.org);
@@ -95,6 +119,33 @@ export function Board({ location, card = false, preview = false }: BoardProps) {
   const paging = useMemo(() => boardPaging(app.tasks, location, load), [app, location, load]);
   const writer = canWriteBoard(state, userId, location);
   const name = useCallback((principal: string) => personName(t, directory, principal), [directory, t]);
+  // the entries a person edits here stay in the document, whatever the search and the window say: nothing typed is lost
+  const [editing, setEditing] = useState<ReadonlySet<string>>(() => new Set());
+  const edited = useCallback((item: BoardItem) => item.type === 'entry' && editing.has(item.id), [editing]);
+  const onEditing = useCallback(
+    (id: string, on: boolean) =>
+      setEditing((known) => {
+        const next = new Set(known);
+        if (on) next.add(id);
+        else next.delete(id);
+        return next;
+      }),
+    [],
+  );
+  const query = list?.query.trim() ?? '';
+  const oldest = list?.sort === OLDEST;
+  // "oldest first" is an order of the whole board: its pages are read first, and no part of it is shown in that order
+  // (the notes stay newest first until then)
+  useWholeList(list?.sorts ?? NO_SORTS, paging);
+  const unread = oldest && (checked === null || more);
+  const reversed = oldest && !unread;
+  const shown = useMemo(() => {
+    const found =
+      query === ''
+        ? view.items
+        : view.items.filter((item) => edited(item) || searchMatches(wordsOf(item, name, t), query, locale));
+    return reversed ? [...found].reverse() : found;
+  }, [view.items, query, reversed, edited, name, t, locale]);
   const actions: EntryActions = useMemo(
     () => ({
       writer,
@@ -102,8 +153,9 @@ export function Board({ location, card = false, preview = false }: BoardProps) {
       onEdit: (entry: BoardEntry, text: string) => editEntry(app.tasks, location, entry, text),
       onDelete: (entry: BoardEntry) => deleteEntry(app.tasks, location, entry),
       onHistory: (entry: BoardEntry) => setHistory(entry),
+      onEditing,
     }),
-    [writer, name, app, location],
+    [writer, name, app, location, onEditing],
   );
   // the drawer stays open (with the entry as opened) while an event of the entry is being re-read by the reader
   const open = history === null ? null : (view.entries.get(history.id) ?? history);
@@ -143,6 +195,11 @@ export function Board({ location, card = false, preview = false }: BoardProps) {
             {t('whiteboard.empty')}
           </p>
         )}
+        {unread && load?.status !== 'error' && (
+          <p className="pb-4 text-sm text-gray-600" role="status" data-testid="whiteboard.whole">
+            {t('whiteboard.page.whole')}
+          </p>
+        )}
         <EntryContext.Provider value={actions}>
           {preview ? (
             <Overview
@@ -161,7 +218,13 @@ export function Board({ location, card = false, preview = false }: BoardProps) {
               </ul>
             </Overview>
           ) : (
-            <BoardEntries items={view.items} paging={paging} />
+            <BoardEntries
+              items={shown}
+              edited={edited}
+              paging={paging}
+              // an empty board says so above: no second sentence of the search
+              searched={query === '' || view.items.length === 0 ? null : view.items.length}
+            />
           )}
         </EntryContext.Provider>
       </div>

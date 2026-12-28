@@ -1,14 +1,16 @@
 // Loading the situation view by person (06-web.md section 4.0a, ADR-095 section 5; 03-api.md section 4.6):
 //
 // - `loadPeople`: the person rows of an org, `GET /v1/orgs/{org}/people/agents?limit=50`, then `after` = the previous
-//   page's `next_after`; `refresh` (after a reconnect, KOR-11) loads the first page again and starts the list over;
+//   page's `next_after`. After a reconnect (`refresh`, KOR-11) every page the list holds is read again and replaces it
+//   at once, so the reader keeps the place. Of two reads that start the list over, the later one counts; a further page
+//   and a failure that were asked for before the list was replaced belong to the old list and are dropped;
 // - the order the view shows: the signed-in user's own row first, the others of the loaded pages by their shown name
 //   (`orderPeople`, the names are known in the browser only).
 // A person's agents are read by `core/agents/ofPerson.ts`.
 // Failures are recorded in the list, never thrown; a list that is loading, or has no further page, is left alone.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { peopleFailed, peopleList, peopleLoading, peoplePage } from './state';
+import { nextRead, peopleFailed, peopleList, peopleLoading, peoplePage } from './state';
 import type { PersonRow } from '../store/slices/mainAgents';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
@@ -36,27 +38,62 @@ export function peopleTarget(org: string, after: string | null): string {
   return `/v1/orgs/${encodeURIComponent(org)}/people/agents?${params.toString()}`;
 }
 
-/** Loads the first page (`more` false) or the next page of the person rows; returns the number of rows it brought. */
-export async function loadPeople(context: TasksContext, org: string, more = false, refresh = false): Promise<number> {
+interface Page {
+  readonly rows: readonly PersonRow[];
+  readonly next: string | null;
+}
+
+/** One page of the person rows behind `after`; `unavailable` for a malformed answer. */
+async function readPage(context: TasksContext, org: string, after: string | null): Promise<Page> {
+  const body = await context.client.request('GET', peopleTarget(org, after));
+  const valid =
+    isRecord(body) &&
+    Array.isArray(body.people) &&
+    body.people.every(isPersonRow) &&
+    (body.next_after === null || typeof body.next_after === 'string');
+  if (!valid) throw new HubError('unavailable', 200);
+  return { rows: body.people as PersonRow[], next: body.next_after as string | null };
+}
+
+/**
+ * Loads the first page (`further` false) or the next page of the person rows, or with `refresh` every page the list holds
+ * again; returns the number of rows the read brought. After a failed first read there is no next page: the rows held are
+ * older than that read, so the first page is read instead.
+ */
+export async function loadPeople(
+  context: TasksContext,
+  org: string,
+  further = false,
+  refresh = false,
+): Promise<number> {
   const { store } = context;
-  const list = peopleList(store.getState().mainAgents, org);
+  const held = () => peopleList(store.getState().mainAgents, org);
+  const list = held();
+  const more = further && !list.stale;
   if (!refresh && (list.status === 'loading' || (more && list.nextAfter === null))) return 0;
   const generation = store.generation;
+  const read = more ? list.read : nextRead();
+  /** Whether a sign-out or another read replaced the list since this one was asked for. */
+  const replaced = () => store.generation !== generation || held().read !== list.read;
+  /** Whether this answer is older than the list held: a read that starts it over yields only to a later one. */
+  const outdated = () => store.generation !== generation || (more ? held().read !== read : held().read > read);
   if (!refresh) peopleLoading(store, org);
   try {
-    const body = await context.client.request('GET', peopleTarget(org, more ? list.nextAfter : null));
-    const valid =
-      isRecord(body) &&
-      Array.isArray(body.people) &&
-      body.people.every(isPersonRow) &&
-      (body.next_after === null || typeof body.next_after === 'string');
-    if (!valid) throw new HubError('unavailable', 200);
-    if (store.generation !== generation) return 0;
-    const rows = body.people as PersonRow[];
-    peoplePage(store, { org, rows, nextAfter: body.next_after as string | null, first: !more });
+    let { rows, next } = await readPage(context, org, more ? list.nextAfter : null);
+    for (
+      let pages = 1;
+      refresh && next !== null && !outdated() && pages * PAGE_SIZE < held().owners.length;
+      pages += 1
+    ) {
+      const page = await readPage(context, org, next);
+      rows = [...rows, ...page.rows];
+      next = page.next;
+    }
+    if (outdated()) return 0;
+    peoplePage(store, { org, rows, nextAfter: next, first: !more, read });
     return rows.length;
   } catch (error) {
-    if (store.generation === generation && !refresh) peopleFailed(store, org, sendErrorCode(error));
+    if (!refresh && !replaced()) peopleFailed(store, org, sendErrorCode(error), !more);
     return 0;
   }
 }

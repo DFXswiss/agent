@@ -35,7 +35,9 @@ export function AddOrgSubscription({
   onClose,
 }: {
   readonly org: string;
-  readonly onAdded: () => void;
+  /** The login ended: the ID of the new subscription, which the list names seconds later (`useAdded`); none when the
+   *  login was taken back. */
+  readonly onAdded: (ids: readonly string[]) => void;
   readonly onClose: () => void;
 }) {
   const { app } = useAppEnv();
@@ -62,7 +64,15 @@ export function AddOrgSubscription({
       setBusy(false);
     }
   };
-  if (started !== null) return <SubscriptionLogin org={org} input={started} onDone={onAdded} onClose={onClose} />;
+  if (started !== null)
+    return (
+      <SubscriptionLogin
+        org={org}
+        input={started}
+        onDone={(kept) => onAdded(kept ? [started.subscriptionId] : [])}
+        onClose={onClose}
+      />
+    );
   return (
     <form
       className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4"

@@ -2,16 +2,18 @@
 // ADR-011): the device (and, with a stored mailbox, the mode "automatic"), then the `claude.login` request. Relay: the
 // device answers with the authorization link (opened in a new tab), the user pastes the code shown there, which goes to
 // the device as a follow-up request; the device stores the subscription token itself (CK-encrypted) and answers with
-// the account's e-mail. Automatic: the device's progress is shown; if the automation fails (`login_automation_failed`)
-// the relay continues with the link it sends. The token never reaches this page. KOR-73 (ADR-100 section 4): a check
-// for humans in the device's login sandbox is shown as its picture (`HumanCheck`); the owner's click goes to the
-// device, "sign in myself" gives the automation up; the reason why the automation gave up is named with the link.
-// Where the device offers the sandbox's screen, the button that takes it over stands below (ADR-106 section 3a). Only
-// devices that can run the login are offered (`loginDevices`, never one whose login program is missing; 2026-12-07),
-// with the cause when none can. The second program's login (`program.login`, the owner's order of 2026-12-27: both log
-// in alike) runs through the same flow; it differs only in how a person confirms: at the address with the code shown
-// here (`Confirm`), so nothing is pasted back.
+// the account's e-mail. The first program's login of the relay names no account, so its address is asked for before the
+// start (ADR-1892 section 6e). Automatic: the device's progress is shown; if the automation fails
+// (`login_automation_failed`) the relay continues with the link it sends. The token never reaches this page. KOR-73
+// (ADR-100 section 4): a check for humans in the device's login sandbox is shown as its picture (`HumanCheck`); the
+// owner's click goes to the device, "sign in myself" gives the automation up; the reason why the automation gave up is
+// named with the link. Where the device offers the sandbox's screen, the button that takes it over stands below
+// (ADR-106 section 3a). Only devices that can run the login are offered (`loginDevices`, never one whose login program
+// is missing; 2026-12-07), with the cause when none can. The second program's login (`program.login`, the owner's order
+// of 2026-12-27: both log in alike) runs through the same flow; it differs only in how a person confirms: at the
+// address with the code shown here (`Confirm`), so nothing is pasted back, and its login names the account itself.
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { isEmail } from '../../../../core/credentials/records';
 import { loginDevices, type Program, startPrimaryProgramLogin } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
@@ -25,13 +27,13 @@ import {
 import type { AutomationReason } from '../../../../core/requests/bodies';
 import { AUTOMATION_FAILED } from '../../../../core/credentials/login';
 import { CODE_RE } from '../../../../core/requests/bodies';
-import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
+import type { PreparedRequest } from '../../../../core/requests/client';
 import type { TasksContext } from '../../../../core/tasks/pull';
 import { LoginTakeOver } from '../../../browser/TakeOver';
 import { Info, InfoRow } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { useReason } from '../github/reason';
+import { failureCode, useRefusal } from '../../../subscriptions/refusal';
 import { BUTTON, DevicePicker, PRIMARY } from './DevicePicker';
 import { HumanCheck } from './HumanCheck';
 import { useRequestView } from './useRequestView';
@@ -53,6 +55,8 @@ interface Flow {
   readonly start: string;
   readonly manual: string;
   readonly done: string;
+  /** Its login of the relay names no account: the person names the address first (ADR-1892 section 6e). */
+  readonly asksEmail: boolean;
   readonly send: typeof startLogin;
 }
 
@@ -64,6 +68,7 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     start: 'credentials.claude.start',
     manual: 'credentials.claude.mode.manual',
     done: 'credentials.claude.done',
+    asksEmail: true,
     send: startLogin,
   },
   openai: {
@@ -73,6 +78,7 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     start: 'credentials.program-login.start',
     manual: 'credentials.program-login.mode.manual',
     done: 'credentials.program-login.done',
+    asksEmail: false,
     send: startPrimaryProgramLogin,
   },
 };
@@ -203,7 +209,7 @@ export function LoginRequest({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [followUp, setFollowUp] = useState<PreparedRequest | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   // the frame the owner last clicked into (a new frame shows the outcome)
@@ -221,7 +227,7 @@ export function LoginRequest({
     try {
       setFollowUp(await sendCode(app.tasks, prepared, code));
     } catch (error) {
-      setSendError(requestErrorCode(error));
+      setSendError(failureCode(error));
     }
   };
   const click = async (frame: number, x: number, y: number) => {
@@ -230,7 +236,7 @@ export function LoginRequest({
       await sendClick(app.tasks, prepared, x, y);
       setClickedFrame(frame);
     } catch (error) {
-      setSendError(requestErrorCode(error));
+      setSendError(failureCode(error));
     }
   };
   const relay = async () => {
@@ -238,7 +244,7 @@ export function LoginRequest({
     try {
       await sendRelay(app.tasks, prepared);
     } catch (error) {
-      setSendError(requestErrorCode(error));
+      setSendError(failureCode(error));
     }
   };
   const readError = follow.readError ?? original.readError;
@@ -317,19 +323,22 @@ export function LoginFlow({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const id = testIdOf(program);
   const flow = FLOWS[program];
   // the picker reads the devices again when this changes
   const load = useCallback((context: TasksContext) => loginDevices(context, program), [program]);
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
   const [mode, setMode] = useState<LoginMode>(automatic ? 'automatic' : 'manual');
+  const [email, setEmail] = useState('');
+  const asked = flow.asksEmail && mode === 'manual';
+  const ready = !asked || isEmail(email.trim());
   const start = async (device: string) => {
     setPhase({ kind: 'starting' });
     try {
-      setPhase({ kind: 'request', prepared: await flow.send(app.tasks, device, mode) });
+      setPhase({ kind: 'request', prepared: await flow.send(app.tasks, device, mode, email.trim()) });
     } catch (error) {
-      setPhase({ kind: 'error', code: requestErrorCode(error) });
+      setPhase({ kind: 'error', code: failureCode(error) });
     }
   };
   const retry = () => setPhase({ kind: 'pick' });
@@ -337,7 +346,13 @@ export function LoginFlow({
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid={`${id}${flow.section}`}>
       <h4 className="font-semibold">{t(flow.title)}</h4>
       {phase.kind === 'pick' && (
-        <DevicePicker testId={id} startLabel={t(flow.start)} onPick={(device) => void start(device)} load={load}>
+        <DevicePicker
+          testId={id}
+          startLabel={t(flow.start)}
+          onPick={(device) => void start(device)}
+          load={load}
+          ready={ready}
+        >
           <fieldset className="flex flex-col gap-1" data-testid={`${id}.mode`}>
             <legend>{t('credentials.claude.mode.label')}</legend>
             <label className="flex min-h-11 items-center gap-2">
@@ -362,6 +377,21 @@ export function LoginFlow({
               {automatic ? t('credentials.claude.mode.automatic') : t('credentials.claude.mode.needs-mailbox')}
             </label>
           </fieldset>
+          {asked && (
+            <>
+              <label htmlFor="claude-email">{t('credentials.claude.email')}</label>
+              <input
+                id="claude-email"
+                type="email"
+                className="min-h-11 rounded border border-gray-400 px-4"
+                autoComplete="off"
+                maxLength={254}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                data-testid="claude.email"
+              />
+            </>
+          )}
         </DevicePicker>
       )}
       {phase.kind === 'starting' && <p data-testid={`${id}.starting`}>{t('credentials.starting')}</p>}

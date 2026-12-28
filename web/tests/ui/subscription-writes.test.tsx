@@ -50,7 +50,8 @@ const BOXED = [SEAT, SECOND, A, P2];
 const boxed = (w: ManageWorld, id: string) => {
   const program = id === SECOND || id === P2;
   const login = program ? programBody : body;
-  return w.put(id, login({ name: 'Boxed', mailbox: MAILBOX }), { program, own: id === SEAT || id === SECOND });
+  const content = { name: 'Boxed', email: 'boxed@example.com', mailbox: MAILBOX };
+  return w.put(id, login(content), { program, own: id === SEAT || id === SECOND });
 };
 /** The time a write gets (`WRITE_MS`). */
 const BOUND = 45_000;
@@ -282,6 +283,7 @@ describe('after the browser is unlocked with other keys', () => {
       email: 'seat@example.com',
       use: null,
       reading: null,
+      failure: null,
       mailbox: null,
       ...(!seat.own && { owned: { org: w.t.org, sameAs: null } }),
     };

@@ -180,6 +180,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1821",  # section 7: a central executor asks whether it may write the GitHub approval of a release
         "ADR-2852",  # a device starts a VM of a measuring run placed on it and reports its end
         "PULL-RECORDS",  # a device reads the review facts of a head from the hub (pull-request-records.md)
+        "PR-3327",  # ADR-1892 section 6e: a device stores the sealed addresses of the subscriptions it measures
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

@@ -3,15 +3,16 @@
 // in the same list (`CredentialList.tsx`), sealed and stored by the browser (`PUT /v1/me/credentials/openai_subscription`
 // with `expected_version`), opened by the devices that hold the user's `CK`. Two ways in: the login on a device
 // (`ProgramLogin.tsx`, the request `program.login`, like the first program's login: the device stores the record
-// itself), or a password field for a login's token and an optional expiry; the field is cleared after saving and the
-// token is never shown again. Its name, its note and a move to an organization are on "Manage subscriptions", as for
-// every subscription (PR-3381).
+// itself), or a password field for a login's token with an optional expiry; the field is cleared after saving and the
+// token is never shown again. Nothing is saved without the account's own address (ADR-1892 section 6e): only a token
+// that names it is taken, never an entered address, and the field says so. Its name, its note and a move to an
+// organization are on "Manage subscriptions", as for every subscription (PR-3381).
 import { type FormEvent, useState } from 'react';
+import { tokenAddress } from '../../../../core/credentials/address';
 import { programSubscriptionBody, putCredential } from '../../../../core/credentials/records';
-import { requestErrorCode } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { useReason } from '../github/reason';
+import { failureCode, useRefusal } from '../../../subscriptions/refusal';
 import { PRIMARY } from './DevicePicker';
 import { ProgramLogin } from './ProgramLogin';
 
@@ -39,11 +40,12 @@ export function ProgramSubscription({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [token, setToken] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [status, setStatus] = useState<Status>('idle');
   const body = programSubscriptionBody(token, expiresAt);
+  const unnamed = token.trim() !== '' && tokenAddress(token.trim()) === null;
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (body === null) return;
@@ -55,7 +57,7 @@ export function ProgramSubscription({
       setStatus('saved');
       onSaved();
     } catch (error) {
-      setStatus({ code: requestErrorCode(error) });
+      setStatus({ code: failureCode(error) });
     }
   };
   return (
@@ -74,8 +76,14 @@ export function ProgramSubscription({
           spellCheck={false}
           value={token}
           onChange={(event) => setToken(event.target.value)}
+          {...(unnamed && { 'aria-describedby': `${TEST_ID}.unnamed` })}
           data-testid={`${TEST_ID}.input`}
         />
+        {unnamed && (
+          <p id={`${TEST_ID}.unnamed`} className="text-sm text-gray-700" data-testid={`${TEST_ID}.unnamed`}>
+            {t('credentials.program-subscription.unnamed')}
+          </p>
+        )}
         <label htmlFor={`${TEST_ID}-expires`}>{t('credentials.program-subscription.expires-label')}</label>
         <input
           id={`${TEST_ID}-expires`}

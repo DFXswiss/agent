@@ -65,10 +65,10 @@ export function FilesPage({
   const to = bound(query.get('to'), Number.MAX_SAFE_INTEGER - 1);
   const [round, setRound] = useState(0);
   const again = () => setRound((value) => value + 1);
-  const { org_id: org, wg_id: wg } = row;
+  const { org_id: org, wg_id: wg, task_id: taskId } = row;
   const read = useCallback(
-    (before: string | null) => loadSessionFiles(reader(app), { org, wg, session, from, to }, before),
-    [app, reader, org, wg, session, from, to],
+    (before: string | null) => loadSessionFiles(reader(app), { org, wg, task: taskId, session, from, to }, before),
+    [app, reader, org, wg, taskId, session, from, to],
   );
   const list = usePagedList(read, fileKey, round);
   const rows = list.rows ?? NONE;

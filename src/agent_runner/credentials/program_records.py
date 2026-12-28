@@ -37,6 +37,7 @@ that record:
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
   Without a request it is the platform's own login on the device that renews the owner's records (`login.unattended`),
   written as that device writes a renewal.
+  Both writers behind it store no login without its account's address (`addresses`, ADR-1892 section 6e).
   An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
   request names neither the record nor its words, as an older client's.
 """

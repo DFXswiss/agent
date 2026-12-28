@@ -305,12 +305,12 @@ describe("an organization's subscriptions in an admin's browser", () => {
       plain: { slot: prepared.id, org_id: t.org },
       body: { kind: 'login', id: prepared.id, owner: t.org },
     });
-    // a record of the organization is never written from here, and a follow-up never names another organization
+    // an account is never registered for the organization, and a follow-up never names another organization
     await expect(
       startSubscriptionLogin(
         t.context,
         t.device.id,
-        { program: 'claude', subscriptionId: A, mode: 'manual', create: { name: 'x' } },
+        { program: 'claude', subscriptionId: A, mode: 'manual', account: { name: 'x' } },
         true,
         t.org,
       ),

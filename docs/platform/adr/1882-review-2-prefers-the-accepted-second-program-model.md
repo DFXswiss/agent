@@ -741,8 +741,8 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
    - The admin's web page says how many checks are open and offers to read again; `subscriptions org` names the subscriptions in `unchecked` while there are any.
      Both check the signature of a record themselves before they open it, whatever the hub says.
    - Not chosen: more kept checks (a changed key still leaves none), stored results (a new statement of trust in the database, see "Decisions of the orchestrator"), and a part of the checks in the request (the request would still make some).
-     The stored verdicts of the access decision ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md)) hold only released further records of the first program, and a changed key voids them as well.
-     The decision asks for the verdict of the organization's records of the second program itself, with these kept checks (ADR-1963 section 1b).
+     The stored verdicts of the access decision ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md)) hold the released further records of the first program and the released records of the second one, and a changed key voids them as well.
+     The outage check of an organization reads both there; the decision asks for the verdict of the second program's records itself, with these kept checks (ADR-1963 section 1b).
      A job that polls would only be later than the thread right after the answer, and the worker of the notifications would hold those up behind up to 401 checks.
 
 The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.
@@ -886,7 +886,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
    `subscriptions mailbox --from-kas` names the subscriptions that do not open here with it in `unverifiable_subscriptions`; the bare IDs of `unverifiable` stay for earlier readers.
 4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands in its line of the overview ([ADR-796](796-calm-pages.md) section 13).
    So do the rows of "Who used how much" per subscription and of the counted subscriptions of the AI value overview.
-   So do the rows of the organizations' waiting subscriptions (`/subscriptions/orgs`), also one listed only because its address could not be stored: the web takes the provider from the `kind` that `addresses` names for the record, and guesses none for a kind it does not know.
+   So do the rows of the organizations' waiting subscriptions (`/subscriptions/orgs`).
    So do the subscriptions that need their owner in the list "Needs a decision" of the home page, and the rows of the progress of "Add several subscriptions".
    `GET /v1/orgs/{org}/quotas` and the section "Model access of the organization" list no subscription of the operator any more: a token file of a platform device is none (ADR-538 §5a).
 5. **No default provider** (added on 2026-12-27).
@@ -908,6 +908,7 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
 
 - The central executor read the quota of one second-program record per owner, the one of `/v1/device/credentials`; the hub refused `quota.family` with a record ID.
   A further record of an organization was therefore never measured: its reading and its state stayed empty, and the list called it not measured.
+  Since [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6d no list knows that state any more.
 - When the measured record was removed while a further one existed, nothing measured the one that was left.
 - The first reading after a login waited for the next round of the task `quota`, for both programs.
 
@@ -974,11 +975,11 @@ A person's own login of the second provider was in the figures alone, with the s
 7. **The switches** stay as they are: while `multi_agent` is off a person's list and routes by ID name no record of the second provider, and its removal works.
 8. **A login keeps its owner's words on every path.**
    The device that stores a login over a stored record, an organization's or a person's, keeps its `name`, `note` and `use`, and for the same account its `email`, also when the request names none of them (`program_records.store_login`, `subscriptions.kept_fields`).
-   A token pasted in the web keeps the first three (`core/credentials/records.ts`); its address goes, because a pasted token names no account.
+   A token pasted in the web keeps the first three (`core/credentials/records.ts`); its own address replaces the stored one, and one that names none is not stored (ADR-1892 section 6e).
    The rule stands where the record is written, not in the request, so an older client that sends no words loses none.
 9. **A write says when the login is the stored one.**
-   A person's primary record is written by its kind, and there the hub takes every new version for a new login: it ends used-up marks and blocks and clears the stored addresses.
-   The hub cannot open the record to see that only the name or the note changed, so the owner's client says it with `same_login`, as it states the mirror of a sealed use.
+   A person's primary record is written by its kind, and there the hub takes every new version for a new login: it ends used-up marks and blocks and needs the address of its account (ADR-1892 section 6e).
+   The hub cannot open the record to see that only the name or the note changed, so the owner's client says it with `same_login`, which keeps the stored addresses and needs none, as it states the mirror of a sealed use.
    A false statement keeps limits and addresses of the writer's own subscription only, and a login by a device or a write without the field has the effects of before.
    Chosen over a digest of the account as `account_ref`, because a digest recognises an upload that names its account and never a record a device's login stored.
    A write with `same_login` that names no account leaves the account the last upload named, so the next upload of that account is still the same login (`accounts.login_kept`, #3378).
@@ -994,8 +995,9 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
 3. Every settled reading of the usage endpoint counts at once.
    After a `401` the login is renewed once before the refusal counts, as the first program's further subscriptions are.
    Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, counts then.
-   A renewal that failed for a passing reason (a network error, a timeout, `429`, `5xx`) reports nothing, so the record stays in service, and it is tried again soon; the monitoring counts the time.
-   A `403` of the usage endpoint refuses the reading and proves no dead login: for both programs it is shown as not readable, names no need, and takes no record out of service.
+   A renewal that failed for a passing reason (a network error, a timeout, `429`, `5xx`) reports no need, so the record stays in service, and it is tried again soon; the monitoring counts the time.
+   A `403` of the usage endpoint refuses the reading and proves no dead login: for both programs it is shown as not readable, the device names no need, and no record is taken out of service.
+   The hub names the refused reading as its own need `unreadable` ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6f), which excludes no record from the choice of an access.
    It keeps the need a `401` showed for the same version and withdraws the one of another version, also after a restart, and it starts no login of the platform itself.
    The renewed and the refused version are kept per record in `runner.login_refusal`: tracked by the record alone, a login that replaced a renewed one was called refused without a renewal of its own.
    A person's own login of the first program with a refresh token is renewed by the same rule, towards a hub that names `subscriptions.primary_renewal`.
@@ -1004,6 +1006,8 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
    Every renewal that existed before stays where it runs: the device the hub names renews the second program's logins, a person's and an organization's, and the first program's further subscriptions, an ordinary runner until a central executor measures ([ADR-538](538-a-runner-is-only-hardware.md) step P2).
    Until this change a `403` was reported as `token_refused` or `renewal_failed` for a login of the first program.
    Until this change the first program's further subscriptions reported a renewal that failed for a passing reason as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).
+   So `renewal_failed` proves a dead login for either program, and the hub places no session on such a record, like on one with `token_expired` or `token_refused` (`access.LOGIN_CAUSES`).
+   A runner from before this change can still report a passing failure of a first-program subscription this way; that record then serves no session until the next settled reading or its next version, at most 24 hours.
 4. Only a settled reading of the current version withdraws a need where the device reads the quota, as with the first program.
    So `since` stays through a restart and through a new login the endpoint refuses as well.
 5. The summary, the tile "Needs a decision", the agent tool and the web show the stored need of a person's record; it goes before what the hub concludes from a block or an unreadable reading.
@@ -1102,7 +1106,7 @@ The order supersedes every older sentence that gives a login, a mailbox, a regis
 3. **The record is written after the login.**
    The request itself carries name, note, address and mailbox, and the device writes them with the login's tokens; the client seals the use once the login is done.
    So no second-program record without a login or an address comes into being by adding one.
-   The first program keeps writing its record before the login, because its older runners read the mailbox only there.
+   The first program does the same since [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6e, with the same use after the login.
 4. **The own mailbox** is the field `mailbox` of an `openai_subscription` body, in the form and with the meaning of `claude_subscription`; a login and a renewal keep it.
 5. **The platform logs both in again by itself.**
    The device that measures the owner logs a record in again with its mailbox, else the owner's single one, when it needs a login, with the same waits after a failure (`quota.own_logins`, `login.unattended`).
@@ -1149,8 +1153,8 @@ The check of point 8 of the amendment of 2026-12-25 and its marks covered the se
    An older hub names none for the first program; then the list alone marks the second login.
    A `claude.login` can write one record only, as a `program.login` could already.
 
-What stays different: the agent tool and the web write a record of the first program with a mailbox or a use before its login, because its older runners read them only there.
-Such a record is at its second version when the login ends, so a refused login leaves it logged out with its owner's words instead of removing it.
+No client writes a record of either program before its login (ADR-1892 §6e), so a refused login of a new subscription removes its record.
+One that existed, also one an older client wrote first, is left logged out with its owner's words.
 
 ### No login of the platform changes a record's account
 

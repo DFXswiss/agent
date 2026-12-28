@@ -18,7 +18,8 @@ runs that program's login (`program_login.ProgramLogin`) and has it confirmed (`
   a login for which the program reports no address
   or another address than the one the login signed in with is not written (`token_invalid`, `full_login.read_login`,
   `ProgramLogin.finish`), and neither is one of another account than the record's former login
-  (`program_account.other_account`, compared with the record as it stands when the login is stored);
+  (`program_account.other_account`, compared with the record as it stands when the login is stored); the address is
+  sealed beside the record in the same request (`credentials.addresses`, ADR-1892 section 6e);
 - the address is the one the record or its token names (`program_account.address_of`). Where neither does and the
   record had a login, only the record's own mailbox may sign it in: the owner's single one could be another account's,
   so nothing starts (`mailbox_missing`) and a person logs it in;

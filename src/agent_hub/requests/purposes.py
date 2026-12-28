@@ -7,18 +7,21 @@ last live-channel connection (`agent_hub.device.features`):
 - `github_sign_in`: it runs a GitHub sign-in (`github.device_flow` or `github.operator`), or it is an older runner that
   announces no GitHub ways at all (no `github.ways`; KOR-65);
 - `github_oauth_app`: it runs the OAuth App's sign-in (`github.oauth_app`, KOR-65);
-- `subscription_login`: it runs the login of a subscription (`subscriptions`), unless it announced that its login
-  program is missing (`login.cli_missing`: every login there would end at once with `login_cli_failed`; it serves none
-  of the three subscription purposes then);
+- `subscription_login`: it runs the login of a subscription (`subscriptions`) and stores it with the sealed address of
+  its account (`subscriptions.addresses`, ADR-1892 section 6e; every purpose of a subscription login needs it, because
+  the hub refuses the write of an older runner, which sends none), unless it announced that its login program is
+  missing (`login.cli_missing`: every login there would end at once with `login_cli_failed`; it serves none of the
+  three subscription purposes then);
 - `subscription_parallel`: it runs those logins side by side (`subscriptions` and `subscriptions.parallel`, KOR-73);
 - `subscription_screen`: it shows such a login on a screen (`subscriptions`, `subscriptions.parallel` and `vnc`,
   ADR-106);
 - `program_login`: it runs the second agent program's subscription login (`login.program`: its runner handles
-  `program.login` and the program's login command is there, `agent_hub.device.features.PROGRAM_LOGIN`) - announced
-  by the runner itself, so an older runner without that login is never chosen for it;
-- `program_parallel`: that login takes every option of the first program's (`login.program` and
-  `login.program_options`, the owner's order of 2026-12-27) - the second program's twin of `subscription_parallel`: the
-  automatic login, the record's own mailbox and its check, the registration;
+  `program.login` and the program's login command is there, `agent_hub.device.features.PROGRAM_LOGIN`; and
+  `subscriptions.addresses`) - announced by the runner itself, so an older runner without that login is never chosen
+  for it;
+- `program_parallel`: that login takes every option of the first program's (the same and `login.program_options`, the
+  owner's order of 2026-12-27) - the second program's twin of `subscription_parallel`: the automatic login, the
+  record's own mailbox and its check, the registration;
 - `program_screen`: it shows such a login on a screen (and `vnc`) - the twin of `subscription_screen`;
 - `release_review`: it submits the GitHub approval of a release through the person's own account
   (`github.release_review`, ADR-1821 section 7) - every runner of the release announces it, but only a central executor
@@ -70,7 +73,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
-from agent_hub.device.features import PROGRAM_OPTIONS
+from agent_hub.device.features import PROGRAM_OPTIONS, SUBSCRIPTION_ADDRESSES
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -137,12 +140,12 @@ LOGIN_CLI_MISSING = "login.cli_missing"
 READS: dict[str, tuple[str, ...]] = {
     GITHUB_SIGN_IN: (WAYS, *sorted(SIGN_IN)),
     GITHUB_OAUTH_APP: (OAUTH_APP,),
-    SUBSCRIPTION_LOGIN: (SUBSCRIPTIONS, LOGIN_CLI_MISSING),
-    SUBSCRIPTION_PARALLEL: (SUBSCRIPTIONS, LOGIN_CLI_MISSING, PARALLEL),
-    SUBSCRIPTION_SCREEN: (SUBSCRIPTIONS, LOGIN_CLI_MISSING, PARALLEL, SCREEN),
-    PROGRAM_LOGIN: (PROGRAM_LOGIN_FEATURE,),
-    PROGRAM_PARALLEL: (PROGRAM_LOGIN_FEATURE, PROGRAM_OPTIONS),
-    PROGRAM_SCREEN: (PROGRAM_LOGIN_FEATURE, PROGRAM_OPTIONS, SCREEN),
+    SUBSCRIPTION_LOGIN: (SUBSCRIPTIONS, LOGIN_CLI_MISSING, SUBSCRIPTION_ADDRESSES),
+    SUBSCRIPTION_PARALLEL: (SUBSCRIPTIONS, LOGIN_CLI_MISSING, SUBSCRIPTION_ADDRESSES, PARALLEL),
+    SUBSCRIPTION_SCREEN: (SUBSCRIPTIONS, LOGIN_CLI_MISSING, SUBSCRIPTION_ADDRESSES, PARALLEL, SCREEN),
+    PROGRAM_LOGIN: (PROGRAM_LOGIN_FEATURE, SUBSCRIPTION_ADDRESSES),
+    PROGRAM_PARALLEL: (PROGRAM_LOGIN_FEATURE, SUBSCRIPTION_ADDRESSES, PROGRAM_OPTIONS),
+    PROGRAM_SCREEN: (PROGRAM_LOGIN_FEATURE, SUBSCRIPTION_ADDRESSES, PROGRAM_OPTIONS, SCREEN),
     RELEASE_REVIEW: (RELEASE_REVIEW_FEATURE,),
 }
 """The features `can` reads for each purpose: with these alone it names that purpose as with all of a device's."""
@@ -151,8 +154,10 @@ READS: dict[str, tuple[str, ...]] = {
 def can(features: list[str] | tuple[str, ...]) -> list[str]:
     """The purposes a device with these announced features can serve, in the order of `CAPABILITIES`."""
     announced = set(features)
-    logins = SUBSCRIPTIONS in announced and LOGIN_CLI_MISSING not in announced
-    program = PROGRAM_LOGIN_FEATURE in announced
+    # a login is stored only with the address of its account (ADR-1892 section 6e), which an older runner does not send
+    addressed = SUBSCRIPTION_ADDRESSES in announced
+    logins = SUBSCRIPTIONS in announced and LOGIN_CLI_MISSING not in announced and addressed
+    program = PROGRAM_LOGIN_FEATURE in announced and addressed
     served = {
         GITHUB_SIGN_IN: WAYS not in announced or bool(announced & SIGN_IN),
         GITHUB_OAUTH_APP: OAUTH_APP in announced,

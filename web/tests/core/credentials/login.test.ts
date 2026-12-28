@@ -61,10 +61,10 @@ describe('requests', () => {
   it('sends the login in both modes and the code as a follow-up of the original', async () => {
     const t = await credWorld();
     accept(t);
-    const original = await startLogin(t.context, t.device.id, 'manual');
+    const original = await startLogin(t.context, t.device.id, 'manual', 'claude@example.com');
     expect(await opened(t, 0)).toMatchObject({
       header: { kind: 'claude.login', follows: '', device: t.device.id },
-      body: { mode: 'manual' },
+      body: { mode: 'manual', email: 'claude@example.com' },
     });
     const followUp = await sendCode(t.context, original, '  abc-123#state  ');
     expect(followUp.follows).toBe(original.id);
@@ -72,7 +72,7 @@ describe('requests', () => {
       header: { kind: 'claude.login', follows: original.id },
       body: { code: 'abc-123#state' },
     });
-    await startLogin(t.context, t.device.id, 'automatic');
+    await startLogin(t.context, t.device.id, 'automatic', '');
     expect((await opened(t, 2)).body).toEqual({ mode: 'automatic' });
   });
 
@@ -81,7 +81,7 @@ describe('requests', () => {
     async (kind) => {
       const t = await credWorld();
       accept(t);
-      announce(t, ['login.program', 'login.program_options']);
+      announce(t, ['login.program', 'subscriptions.addresses', 'login.program_options']);
       await startCheck(t.context, t.device.id, kind);
       const sent = await opened(t, 0);
       expect(sent.header).toMatchObject({ kind: kind === 'mailbox' ? 'mailbox.check' : 'credential.check' });
@@ -202,9 +202,9 @@ describe('the second agent program’s login', () => {
     await expect(startPrimaryProgramLogin(t.context, t.device.id, 'automatic')).rejects.toMatchObject({
       code: 'no_device_available',
     });
-    announce(t, ['login.program', 'login.program_options']);
+    announce(t, ['login.program', 'subscriptions.addresses', 'login.program_options']);
     await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
-    announce(t, ['login.program', 'login.program_options', 'vnc']);
+    announce(t, ['login.program', 'subscriptions.addresses', 'login.program_options', 'vnc']);
     await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
     // `extended`: a check for humans waits for the person, with its screen where the device can offer it
     const automatic = { kind: 'openai_subscription', mode: 'automatic', extended: true };

@@ -281,6 +281,7 @@ def test_a_missing_program_fails_at_once(tmp_path: Path, stored: list[Any]) -> N
     [
         (CredentialUnavailable("key_missing"), "credential_missing"),
         (CredentialUnavailable("refused", "forbidden"), "upstream_error"),
+        (CredentialUnavailable("no_address"), "token_invalid"),  # an account without a mail address
         (HubRefusal(403, "forbidden"), "upstream_error"),
         (HubTransportError("hub_unreachable"), "upstream_unreachable"),
     ],
