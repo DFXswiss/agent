@@ -16,9 +16,12 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub import github_access
+from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.errors import HubError
 from agent_hub.personacts import jobs, outside, rights, store
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.contexts.support import Checkpoints, error
@@ -364,6 +367,7 @@ def test_naming_somebody_elses_account_reveals_nothing(checkpoints: Checkpoints,
         "read_at": None,
         "methods": None,
         "method": None,
+        "ruled": [],
     }
     fields = ("state", "draft", "base", "head", "head_sha", "node_id")
     assert [page[name] for name in fields] == [None] * len(fields)
@@ -386,7 +390,8 @@ def test_another_name_hides_what_was_read_for_the_account_before(checkpoints: Ch
     # GitHub names the other account for the person's token: it is read for that one
     assert acts.prove(acts.check(), 303) == (200, {})
     page = acts.page(repo=OTHER, number=PULL)[1]
-    assert (page["state"], page["outside"]["waiting"]) == (None, True)  # still nothing of the account before
+    # still nothing of the account before, and what is stored says that nothing waits until the job marked it (E-101)
+    assert (page["state"], page["outside"]["waiting"]) == (None, False)
     acts.refresh()
     assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is True
     assert acts.read(GitHub(people=[collaborator(303, push=True)])) == 1
@@ -441,8 +446,9 @@ def test_a_read_under_way_for_the_account_before_is_made_again(checkpoints: Chec
     github.meanwhile = proven
     assert acts.read(github) == 1
     shown = acts.page(repo=OTHER, number=PULL)[1]
-    assert (shown["state"], shown["outside"]["waiting"]) == (None, True)
+    assert (shown["state"], shown["outside"]["waiting"]) == (None, False)
     acts.refresh()
+    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is True
     assert acts.read(GitHub(people=[collaborator(303, push=True)])) == 1
     assert acts.page(repo=OTHER, number=PULL)[1]["right"]["role"] == "write"
 
@@ -454,8 +460,9 @@ def test_a_read_nobody_made_before_the_proof_is_made_after_it_once(checkpoints: 
     acts.refresh()
     assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is False
     assert acts.prove(acts.check()) == (200, {})
-    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is True
+    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is False
     acts.refresh()
+    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is True
     # nobody reads this time either (no GitHub connection): it ends, and no pass asks for it again
     for _ in range(2):
         acts.hub.clock.advance(outside.WAITS.total_seconds() + 1)
@@ -486,7 +493,7 @@ def test_the_account_github_named_opens_the_read(checkpoints: Checkpoints) -> No
 def test_the_account_github_named_takes_the_place_of_the_named_one(checkpoints: Checkpoints) -> None:
     acts = Outside(checkpoints, proven=False)
     assert acts.prove(acts.check(), 303) == (200, {})
-    assert acts.desk.rows("SELECT account_id, proven_account FROM hub.github_account") == [(303, 303)]
+    assert acts.desk.rows("SELECT account_id, proof_account FROM hub.github_account") == [(303, 303)]
     acts.name()
     assert acts.page(repo=OTHER, number=PULL)[1]["right"]["account_id"] == 303
 
@@ -499,19 +506,166 @@ def test_only_the_executor_of_the_persons_own_check_names_the_account(checkpoint
     assert acts.prove(check, device=runner)[0] == 404  # addressed to another device
     assert acts.prove(acts.check(device=runner), device=runner)[0] == 403  # addressed to it, and no central executor
     assert acts.prove(acts.check(kind="github.connect"))[0] == 403  # a request of another kind
-    for name, value in (("account_id", 0), ("account_id", "101"), ("account", 101)):
+    signature = acts.record["sig"]
+    bodies: list[dict[str, Any]] = [
+        {"account_id": 0, "record_sig": signature},
+        {"account_id": "101", "record_sig": signature},
+        {"account": 101, "record_sig": signature},
+        {"account_id": 101, "record_sig": signature[:-2]},
+        {"account_id": 101, "record_sig": None},
+        {"account_id": 101},  # an executor from before
+    ]
+    for body in bodies:
         path = f"/v1/device/requests/{check}/github-account"
-        assert checkpoints.client(acts.device).post(path, json={name: value}).status_code == 400
-    assert acts.desk.rows("SELECT proven_account FROM hub.github_account") == [(None,)]
+        assert checkpoints.client(acts.device).post(path, json=body).status_code == 400
+    assert acts.desk.rows("SELECT proof_account FROM hub.github_account") == [(None,)]
 
 
 def test_a_write_with_the_record_alone_proves_no_account(checkpoints: Checkpoints) -> None:
-    """The person writes the record themselves, so the number the executor finds in it is a claim too."""
+    """The person writes the record themselves, so the number the executor finds in it is a claim too. One from before
+    names it alone: it writes in a kept repository, where GitHub judges the write, and nowhere else."""
     acts = Outside(checkpoints, proven=False)
-    assert acts.may(acts.ordered("merge"))[1]["state"] == "write"  # in a kept repository GitHub judges the write
+    assert acts.may(acts.ordered("merge"), older=True)[1]["state"] == "write"
+    rerun = acts.ordered("rerun", store.RUN_UNREAD, repo=OTHER, run_id=99)
+    assert acts.may(rerun, older=True)[1]["reason"] == "account_unconfirmed"
     acts.name()
     assert acts.read() == 0
     assert acts.page(repo=OTHER, number=PULL)[1]["right"]["reason"] == "account_unconfirmed"
+
+
+def test_an_executor_from_before_writes_nothing_outside_also_for_a_proven_account(checkpoints: Checkpoints) -> None:
+    """It names no record, so nobody can say that the token it opened is the proven account's."""
+    acts = Outside(checkpoints)
+    acts.seen()
+    assert acts.may(acts.ordered_merge(), older=True)[1]["reason"] == "account_unconfirmed"
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+
+
+# --- the proof follows the connected record --------------------------------------------------------------------------
+
+
+def _hidden(acts: Outside, request: str, record: Any) -> None:
+    """Nothing read for the account is shown, nothing new is read, and nothing is ordered or written with it."""
+    page = acts.page(repo=OTHER, number=PULL)[1]
+    assert (page["state"], page["head_sha"], page["acts"], page["outside"]["outcome"]) == (None, None, [], None)
+    assert page["right"]["reason"] == "account_unconfirmed"
+    acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
+    assert acts.name()[0] == 200
+    github = GitHub()
+    assert (acts.read(github), github.asked) == (0, [])
+    assert reason(acts.merge()) == (409, "conflict", "account_unconfirmed")
+    assert acts.may(request, record=record)[1]["reason"] == "account_unconfirmed"
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+
+
+def test_a_removed_connection_ends_the_proof(checkpoints: Checkpoints) -> None:
+    """Red before: the proof stayed with the account's number, so what was read for it was shown on."""
+    acts = Outside(checkpoints)
+    acts.seen()
+    request = acts.ordered_merge()
+    acts.disconnect()
+    _hidden(acts, request, acts.record)
+
+
+@pytest.mark.parametrize("change", ["another record", "a new version"])
+def test_a_replaced_connection_ends_the_proof_until_github_names_the_new_one(
+    checkpoints: Checkpoints, change: str
+) -> None:
+    acts = Outside(checkpoints)
+    acts.seen()
+    request = acts.ordered_merge()
+    if change == "another record":
+        acts.disconnect()
+        before = acts.connect_again()
+    else:
+        before = acts.connect_again(version=2)
+    _hidden(acts, request, before)
+    assert acts.may(request)[1]["reason"] == "account_unconfirmed"  # nor with the present record, which nobody proved
+    # the executor of the same act has GitHub name it: the same account, so the act goes on
+    assert acts.prove(request) == (200, {})
+    assert acts.may(request)[1]["state"] == "write"
+
+
+def test_a_rotation_of_the_keys_ends_the_proof_too(checkpoints: Checkpoints) -> None:
+    """Every write of the record counts, whichever route makes it: here the bytes of the row alone change."""
+    acts = Outside(checkpoints)
+    acts.seen()
+    acts.desk.execute("UPDATE hub.credential SET sig = %s WHERE owner_id = %s", bytes(64), acts.writer.id)
+    assert acts.page(repo=OTHER, number=PULL)[1]["right"]["reason"] == "account_unconfirmed"
+
+
+def test_the_proof_of_another_kind_of_record_counts_for_nothing(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.seen()
+    acts.desk.execute("UPDATE hub.credential SET is_primary = false WHERE owner_id = %s", acts.writer.id)
+    assert acts.page(repo=OTHER, number=PULL)[1]["right"]["reason"] == "account_unconfirmed"
+
+
+@pytest.mark.parametrize("removed", [True, False], ids=["removed", "replaced"])
+def test_a_late_answer_about_an_earlier_record_proves_nothing(checkpoints: Checkpoints, removed: bool) -> None:
+    """GitHub answered for the token of a record the person removed or replaced meanwhile."""
+    acts = Outside(checkpoints, proven=False)
+    check = acts.check()
+    acts.disconnect()
+    before = acts.record if removed else acts.connect_again()
+    assert reason(acts.prove(check, record=before)) == (409, "conflict", rights.RECORD_CHANGED)
+    stored = "SELECT account_id, confirmed_at, proof_account, proof_sig FROM hub.github_account"
+    assert acts.desk.rows(stored) == [(ACCOUNT, None, None, None)]
+
+
+def test_a_late_answer_takes_no_newer_proofs_place(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    late = acts.check()
+    before = acts.connect_again(version=2)
+    assert acts.prove(acts.ordered("close"), 303) == (200, {})
+    assert reason(acts.prove(late, record=before)) == (409, "conflict", rights.RECORD_CHANGED)
+    assert acts.desk.rows("SELECT account_id, proof_account, proof_sig FROM hub.github_account") == [
+        (303, 303, b64u_decode(acts.record["sig"]))
+    ]
+
+
+def test_a_proof_and_a_removal_at_once_leave_no_proof(checkpoints: Checkpoints) -> None:
+    """Whichever commits first: a removal under way makes the answer wait and then refuses it, and a proof under way
+    makes the removal wait and ends with it."""
+    acts = Outside(checkpoints, proven=False)
+    remove = "DELETE FROM hub.credential WHERE owner_id = %s"
+    user, record, now = UUID(acts.writer.id), b64u_decode(acts.record["sig"]), acts.hub.clock()
+    with acts.hub.pool.connection() as proving, acts.hub.pool.connection() as removing:
+        with pytest.raises(psycopg.errors.LockNotAvailable), removing.transaction(), proving.transaction():
+            rights.prove(proving, user, ACCOUNT, record, now)
+            removing.execute("SET LOCAL lock_timeout = '50ms'")
+            removing.execute(remove, (user,))
+        assert rights.proven(proving, user, record) is None  # rolled back with the block
+        proving.rollback()
+        with removing.transaction():
+            removing.execute(remove, (user,))
+            with pytest.raises(psycopg.errors.LockNotAvailable), proving.transaction():
+                proving.execute("SET LOCAL lock_timeout = '50ms'")
+                rights.prove(proving, user, ACCOUNT, record, now)
+        with pytest.raises(HubError) as refused, proving.transaction():
+            rights.prove(proving, user, ACCOUNT, record, now)
+    assert refused.value.detail == {"reason": rights.RECORD_CHANGED}
+    assert acts.desk.rows("SELECT proof_account FROM hub.github_account") == [(None,)]
+
+
+# --- what waits is stored --------------------------------------------------------------------------------------------
+
+
+def test_the_page_says_that_a_read_is_awaited_once_it_is_stored(checkpoints: Checkpoints) -> None:
+    """Rule E-101. Red before: the page worked out in the request that the proof changed what waits, though no read
+    was due yet. Between the proof and the job the page shows what is stored; a client that names the pull request
+    again after the proof has it wait at once."""
+    acts = Outside(checkpoints)
+    acts.seen()
+    acts.hub.clock.advance(1)
+    assert acts.prove(acts.check(), 303) == (200, {})
+    stored = "SELECT waiting FROM hub.person_pull"
+    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is False
+    assert (acts.desk.rows(stored), acts.read()) == ([(False,)], 0)
+    assert acts.name()[1]["outside"]["waiting"] is True  # also within `AGAIN` of the read before
+    assert acts.desk.rows(stored) == [(True,)]
+    assert acts.read(GitHub(people=[collaborator(303, push=True)])) == 1
+    assert acts.name()[1]["outside"]["waiting"] is False  # read for this account: `AGAIN` holds again
 
 
 # --- the act ---------------------------------------------------------------------------------------------------------
@@ -589,14 +743,15 @@ def test_what_a_newer_read_shows_ends_an_ordered_act(
     assert reason(acts.merge()) == (409, "conflict", wanted)
 
 
-def test_the_executors_account_is_the_one_whose_right_counts(checkpoints: Checkpoints) -> None:
-    """The record now holds another account than the proven one the act was ordered for: nothing is written, and nothing
-    is known of the right of the other one there."""
+def test_a_record_that_names_another_account_than_github_did_writes_nothing(checkpoints: Checkpoints) -> None:
+    """The number in the record is the person's own claim: it writes nothing, and it changes nothing of what GitHub
+    said."""
     acts = Outside(checkpoints)
     acts.seen()
-    assert acts.may(acts.ordered_merge(), account=303)[1]["reason"] == "account_changed"
-    assert reason(acts.merge()) == (409, "conflict", "account_unconfirmed")
-    assert acts.page(repo=OTHER, number=PULL)[1]["state"] is None
+    request = acts.ordered_merge()
+    assert acts.may(request, account=303)[1]["reason"] == "account_changed"
+    assert acts.page(repo=OTHER, number=PULL)[1]["right"]["account_id"] == ACCOUNT
+    assert acts.may(request)[1]["state"] == "write"
 
 
 # --- the write is judged from a new read -----------------------------------------------------------------------------
@@ -661,28 +816,61 @@ def test_a_kept_repository_awaits_no_read(checkpoints: Checkpoints) -> None:
 # --- the merge method ------------------------------------------------------------------------------------------------
 
 
+SQUASH_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}}]
+"""A rule of the base: it excludes every other method, for everybody who may not pass it."""
+
+
 @pytest.mark.parametrize(
-    ("settings", "rules", "allowed", "chosen"),
+    ("settings", "rules", "allowed", "chosen", "ruled"),
     [
-        (SETTINGS, [], ["merge", "squash"], "merge"),
-        ({**SETTINGS, "allow_merge_commit": False}, [], ["squash"], "squash"),
-        (dict.fromkeys(SETTINGS, False) | {"allow_rebase_merge": True}, [], ["rebase"], "rebase"),
-        (
-            SETTINGS,
-            [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}}],
-            ["squash"],
-            "squash",
-        ),
-        (SETTINGS, [{"type": "merge_queue"}], None, None),
-        ({}, [], None, None),
+        (SETTINGS, [], ["merge", "squash"], "merge", []),
+        ({**SETTINGS, "allow_merge_commit": False}, [], ["squash"], "squash", []),
+        (dict.fromkeys(SETTINGS, False) | {"allow_rebase_merge": True}, [], ["rebase"], "rebase", []),
+        (SETTINGS, SQUASH_ONLY, ["merge", "squash"], "squash", ["merge"]),
+        (SETTINGS, [{"type": "merge_queue"}], ["merge", "squash"], "merge", ["merge", "squash"]),
+        ({}, [], None, None, []),
+        (dict.fromkeys(SETTINGS, False), [], None, None, []),
     ],
-    ids=["the hub's order", "squash alone", "rebase alone", "a rule of the base", "a merge queue", "not said"],
+    ids=[
+        "the hub's order",
+        "squash alone",
+        "rebase alone",
+        "a rule of the base",
+        "a merge queue",
+        "not said",
+        "none",
+    ],
 )
 def test_the_methods_github_allows_are_read_with_the_pull_request(
-    checkpoints: Checkpoints, settings: Any, rules: Any, allowed: Any, chosen: Any
+    checkpoints: Checkpoints, settings: Any, rules: Any, allowed: Any, chosen: Any, ruled: Any
 ) -> None:
     read = Outside(checkpoints).seen(GitHub(settings=settings, rules=rules))["outside"]
-    assert (read["methods"], read["method"]) == (allowed, chosen)
+    assert (read["methods"], read["method"], read["ruled"]) == (allowed, chosen, ruled)
+
+
+@pytest.mark.parametrize("rules", [SQUASH_ONLY, [{"type": "merge_queue"}]], ids=["a rule", "a merge queue"])
+def test_a_method_only_a_rule_excludes_is_a_condition_github_judges(checkpoints: Checkpoints, rules: Any) -> None:
+    """Rule E-102: who may pass the rule merges with such a method on github.com. Red before: `method_not_allowed`."""
+    acts = Outside(checkpoints)
+    acts.seen(GitHub(rules=rules))
+    status, body = acts.merge(method="merge")
+    assert (status, body["detail"]) == (
+        409,
+        {"reason": "conditions_changed", "open_conditions": [store.METHOD_RULED]},
+    )
+    request = acts.ordered_merge(store.METHOD_RULED, method="merge")
+    assert acts.may(request)[1]["act"]["method"] == "merge"
+    # the settings stay a refusal: GitHub takes such a method from nobody
+    assert reason(acts.merge(store.METHOD_RULED, method="rebase")) == (409, "conflict", store.METHOD_REFUSED)
+
+
+def test_a_rule_that_came_up_after_the_order_ends_it(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.seen()
+    request = acts.ordered_merge(method="merge")
+    acts.hub.clock.advance(outside.AGAIN.total_seconds() + 1)
+    acts.seen(GitHub(rules=SQUASH_ONLY))
+    assert acts.may(request)[1]["reason"] == "conditions_changed"
 
 
 def test_a_method_github_does_not_allow_is_refused_with_the_ones_it_does(checkpoints: Checkpoints) -> None:

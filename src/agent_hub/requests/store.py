@@ -1008,12 +1008,19 @@ def post_picture(
 
 
 def asked_write(
-    connection: Connection, device_id: UUID, request_id: UUID, now: datetime, *, kind: str, root_key: bytes = b""
+    connection: Connection,
+    device_id: UUID,
+    request_id: UUID,
+    now: datetime,
+    *,
+    kinds: Collection[str],
+    root_key: bytes = b"",
 ) -> RequestRow:
-    """The active request of `kind` the central executor asks about before it writes, locked, so no answer of the
-    request and no second question runs beside it (`agent_hub.release.review.ask`, `agent_hub.personacts.store.ask`)."""
+    """The active request of one of `kinds` the central executor asks about before it writes, locked, so no answer of
+    the request and no second question runs beside it (`agent_hub.release.review.ask`,
+    `agent_hub.personacts.store.ask`)."""
     row = _addressed(connection, device_id, request_id, root_key)
-    if row.kind != kind or not row.active(now):
+    if row.kind not in kinds or not row.active(now):
         raise HubError("forbidden")
     return row
 

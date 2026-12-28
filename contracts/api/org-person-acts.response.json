@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-person-acts.response.json",
   "title": "GET /v1/orgs/{org}/person-acts response",
-  "description": "What the caller may do on the pull request with their own GitHub account (ADR-3726), from the hub's own tables only: right is the account's right in the repository, acts names each act with refusal - why GitHub would refuse it too, or why the hub does not know the right - and conditions, what the platform or GitHub's rules hold and the caller passes over with it. merge of a release of DFXswiss/agent is refused release_approval_required: it goes with the release approval. release_wg is, for such a release, the workgroup its approval is given in when the caller may write in it - the one of the bound production target -, else null. node_id is GitHub's GraphQL ID of the pull request, null while the hub has not read it: a merge and ready sign it. newest are the newest 10 acts on the pull request. outside is null for a pull request of a repository the hub keeps; for one the caller named (POST /v1/orgs/{org}/person-pulls) in any other repository it says what came of the hub's last read of it: outcome read, unknown (GitHub shows the hub no such pull request, or the caller's account may not read the repository), unread (no answer) or null before the first read ended, and waiting while a newer read is asked for. methods are the merge methods GitHub allows there and method the one the hub proposes, both null while they are not known. While there are no facts, state, draft, base, head, head_sha and node_id are null and acts and newest are empty.",
+  "description": "What the caller may do on the pull request with their own GitHub account (ADR-3726), from the hub's own tables only: right is the account's right in the repository, acts names each act with refusal - why GitHub would refuse it too, or why the hub does not know the right - and conditions, what the platform or GitHub's rules hold and the caller passes over with it. merge of a release of DFXswiss/agent is refused release_approval_required: it goes with the release approval. release_wg is, for such a release, the workgroup its approval is given in when the caller may write in it - the one of the bound production target -, else null. node_id is GitHub's GraphQL ID of the pull request, null while the hub has not read it: a merge and ready sign it. newest are the newest 10 acts on the pull request. outside is null for a pull request of a repository the hub keeps; for one the caller named (POST /v1/orgs/{org}/person-pulls) in any other repository it says what came of the hub's last read of it: outcome read, unknown (GitHub shows the hub no such pull request, or the caller's account may not read the repository), unread (no answer) or null before the first read ended, and waiting while a newer read is asked for. methods are the merge methods the repository's settings allow there and method the one the hub proposes, both null while they are not known. ruled are those of methods a rule of the base excludes, or whose rules the hub could not read: a merge with one passes over the condition method_ruled, and GitHub judges it. While there are no facts, state, draft, base, head, head_sha and node_id are null and acts and newest are empty.",
   "type": "object",
   "properties": {
     "repo": {
@@ -221,6 +221,18 @@
                   "type": "null"
                 }
               ]
+            },
+            "ruled": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "merge",
+                  "squash",
+                  "rebase"
+                ]
+              }
             }
           },
           "required": [
@@ -229,7 +241,8 @@
             "asked_at",
             "read_at",
             "methods",
-            "method"
+            "method",
+            "ruled"
           ],
           "additionalProperties": false
         },

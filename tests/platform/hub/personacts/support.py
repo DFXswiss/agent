@@ -60,18 +60,34 @@ def mirrored(
     )
 
 
+def connect(sealer: Sealer, person: Actor, *, version: int = 1, record_id: str | None = None) -> Any:
+    """The person's browser stores their `github` record (`version` of `record_id`, else of a new one); the record."""
+    if (person.id, 1) not in sealer.keys:
+        sealer.ck(person, 1)
+    record = sealer.record(person, version=version, record_id=record_id)
+    sent = sealer.put(person, record, version - 1)
+    assert sent.status_code == 200, sent.text
+    return record
+
+
 def named(checkpoints: Checkpoints, user: str, account: int = ACCOUNT, *, confirmed: bool = False) -> None:
-    """The person's client named `account`; with `confirmed` GitHub named it to an executor for the person's token."""
+    """The person's client named `account`; with `confirmed` GitHub named it to an executor for the token of the record
+    the person has connected now (`connect`)."""
     now = checkpoints.outbox.hub.clock()
-    checkpoints.outbox.desk.execute(
-        "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proven_account)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id,"
-        " confirmed_at = EXCLUDED.confirmed_at, proven_account = EXCLUDED.proven_account",
+    desk = checkpoints.outbox.desk
+    present = "SELECT sig FROM hub.credential WHERE owner_id = %s AND kind = 'github' AND is_primary"
+    signature = desk.rows(present, user)[0][0] if confirmed else None
+    desk.execute(
+        "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proof_account, proof_sig)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id,"
+        " confirmed_at = EXCLUDED.confirmed_at, proof_account = EXCLUDED.proof_account,"
+        " proof_sig = EXCLUDED.proof_sig",
         user,
         account,
         now,
         now if confirmed else None,
         account if confirmed else None,
+        signature,
     )
 
 
@@ -126,8 +142,9 @@ def worked_out(hub: Any) -> None:
 
 
 class Acts:
-    """The scene's writer with a connected account of role `write` in `REPO`, its open pull request `NUMBER` with no
-    condition, and a central executor that carries out acts (`device`)."""
+    """The scene's writer with a connected account of role `write` in `REPO`, which GitHub named for their record
+    (`record`, the one the executor opens), its open pull request `NUMBER` with no condition, and a central executor
+    that carries out acts (`device`)."""
 
     def __init__(self, checkpoints: Checkpoints, *, role: str | None = "write") -> None:
         self.checkpoints = checkpoints
@@ -141,8 +158,9 @@ class Acts:
         self.set_pull(node_id="PR_node1")
         mirrored(checkpoints, NUMBER)
         conditions_of(checkpoints, ())
+        self.record = connect(self.sealer, self.writer)
         if role is not None:
-            named(checkpoints, self.writer.id)
+            named(checkpoints, self.writer.id, confirmed=True)
             right(checkpoints, role)
 
     @property
@@ -200,10 +218,20 @@ class Acts:
         assert (status, answer["act"]["state"]) == (200, "waiting"), answer
         return str(envelope["header"]["id"])
 
-    def may(self, request: str, account: int = ACCOUNT, device: Actor | None = None) -> tuple[int, Any]:
-        """The executor's question whether it may write, with the account of the record it opened."""
+    def may(
+        self,
+        request: str,
+        account: int = ACCOUNT,
+        device: Actor | None = None,
+        *,
+        record: Any = None,
+        older: bool = False,
+    ) -> tuple[int, Any]:
+        """The executor's question whether it may write, with the account the record names it opened (`record`, else the
+        writer's); an `older` executor names no record."""
         client = self.checkpoints.client(device or self.device)
-        return error(client.post(f"/v1/device/requests/{request}/person-act", json={"account_id": account}))
+        body = {"account_id": account} | ({} if older else {"record_sig": (record or self.record)["sig"]})
+        return error(client.post(f"/v1/device/requests/{request}/person-act", json=body))
 
     def check(self, *, kind: str = "credential.check", device: Actor | None = None) -> str:
         """The writer asks a device to check their GitHub connection; the ID of the request."""
@@ -212,10 +240,26 @@ class Acts:
         assert sent[0] == 200, sent
         return str(envelope["header"]["id"])
 
-    def prove(self, request: str, account: int = ACCOUNT, device: Actor | None = None) -> tuple[int, Any]:
-        """The executor hands the hub the account GitHub named for the token of the writer's record."""
+    def prove(
+        self, request: str, account: int = ACCOUNT, device: Actor | None = None, *, record: Any = None
+    ) -> tuple[int, Any]:
+        """The executor hands the hub the account GitHub named for the token of the writer's record, or of an earlier
+        `record`."""
         client = self.checkpoints.client(device or self.device)
-        return error(client.post(f"/v1/device/requests/{request}/github-account", json={"account_id": account}))
+        body = {"account_id": account, "record_sig": (record or self.record)["sig"]}
+        return error(client.post(f"/v1/device/requests/{request}/github-account", json=body))
+
+    def disconnect(self) -> None:
+        """The writer removes their GitHub connection."""
+        sent = self.writer.browser.delete("/v1/me/credentials/github")
+        assert sent.status_code == 200, sent.text
+
+    def connect_again(self, *, version: int = 1) -> Any:
+        """The writer stores another version of their record, or a new record after `disconnect`; the one before."""
+        before = self.record
+        kept = before["header"]["id"] if version > 1 else None
+        self.record = connect(self.sealer, self.writer, version=version, record_id=kept)
+        return before
 
     def answer(self, request: str, outcome: str | None, *, final: bool = True) -> tuple[int, Any]:
         client = self.checkpoints.client(self.device)

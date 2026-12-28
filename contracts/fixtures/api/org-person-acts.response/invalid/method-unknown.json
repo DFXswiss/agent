@@ -54,6 +54,7 @@
       "merge",
       "squash"
     ],
-    "method": "fast-forward"
+    "method": "fast-forward",
+    "ruled": []
   }
 }

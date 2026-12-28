@@ -18,6 +18,7 @@ duration of one use (`opened`) and is never written, logged or put into an answe
 - `refresh_owner(context, owner)`: re-reads every kind of an owner (hint `credentials {owner_id}` or
   `credentials_changed` of the desired state; the hub clears its change notice per kind it is read).
 - `opened(context, owner, kind)`: the decrypted body for one use; a missing record is fetched first ("on demand").
+- `opened_present(context, owner, kind)`: the record and its decrypted body for one use, always fetched first.
 - `put(context, owner, kind, body, request_id)`: a record authored by this device while answering a device request
   of the owner (`PUT /v1/device/credentials/{owner}/{kind}`): encrypted under the newest `CK` epoch the device holds,
   version = current + 1 (`409 version_conflict` re-reads and retries, at most `PUT_ATTEMPTS` times). The current
@@ -552,6 +553,23 @@ async def opened(context: Any, owner: str, kind: str) -> AsyncIterator[dict[str,
     """The decrypted body of the owner's credential for the duration of the block (fetched first when not cached)."""
     async with opened_header(context, owner, kind) as (_header, body):
         yield body
+
+
+@asynccontextmanager
+async def opened_present(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """`(record, body)` of the owner's credential as the hub holds it now, for the duration of the block: read anew from
+    the hub, never the cached copy, which may be of a record the owner removed or replaced since."""
+    try:
+        record = await fetch(context, owner, kind)
+    except RecordRefused:
+        raise CredentialUnavailable("invalid") from None
+    if record is None:
+        raise CredentialUnavailable("missing")
+    body = await _open(context, owner, kind, record)
+    try:
+        yield record, body
+    finally:
+        body.clear()
 
 
 @asynccontextmanager

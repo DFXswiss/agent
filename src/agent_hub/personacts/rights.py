@@ -1,12 +1,15 @@
 """The right GitHub gives a person's account in a repository (ADR-3726 points 2 and 5).
 
 - **Named** (`name`, `PUT /v1/me/github-account`): the person's client names the account of the person's own record,
-  which the hub cannot open. A name proves nothing: it decides what the page offers. The central executor, which opens
-  the record, names it before every write (`confirm`); another account than the named one takes its place, so the right
-  is always judged for the account that writes.
+  which the hub cannot open. A name proves nothing: it decides what the page offers.
 - **Proven** (`prove`, `POST /v1/device/requests/{id}/github-account`): the person writes their record themselves, so
   the number in it proves nothing either. The central executor asks GitHub whose token it opened (`GET /user`) and names
-  that account. Only while the person's account is that one it counts as `confirmed`; another name ends it.
+  that account and the signature of the record. Both must hold now (`LIVE`): the person's account is that one, and
+  their primary `github` record is the very one GitHub was asked with. So a disconnect, another record in its place and
+  every new version end the proof with their own commit, whichever route writes them, and an answer about an earlier
+  record is refused (`RECORD_CHANGED`) and takes nobody's place. Before a write the executor names the record again
+  (`proven`). An executor from before names none: the number it finds in the record takes the place of the named one
+  (`confirm`), proves nothing and lets nothing be written outside the kept repositories (`store.ask`).
 - **Read in the background** (`run_pass`, the job `personacts.rights`): the collaborators of each coordinated repository
   of the App's organization in which a member named an account, and the role GitHub gives each named one; an account
   GitHub does not list has none (`none`). A failed read leaves the rights to age out. A pass takes the repositories
@@ -26,6 +29,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
 from agent_hub.pulls.github_app import GitHubAppError
 
 Connection = psycopg.Connection[Any]
@@ -43,28 +47,41 @@ UNPROVEN = frozenset({UNNAMED, UNCONFIRMED})
 """Why no right is known or enough."""
 AUTHOR, CONFIRMED = ":author", ":confirmed"
 """The marks of a kind of person beside the role (`Right.kind`)."""
+RECORD_CHANGED = "credential_changed"
+"""The refusal of a proof made with another record than the person's present one."""
+_RECORD = "c.kind = 'github' AND c.owner_kind = 'user' AND c.is_primary"
+LIVE = (
+    "(a.proof_account = a.account_id AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = a.user_id"
+    f" AND {_RECORD} AND c.sig = a.proof_sig))"
+)
+"""The account `a` is proven (module docstring), never null while `a` is a row: a proof has both columns or none."""
 _NAME = (
     "INSERT INTO hub.github_account (user_id, account_id, named_at) VALUES (%(user)s, %(account)s, %(now)s)"
     " ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at = EXCLUDED.named_at,"
-    " confirmed_at = NULL, proven_account = NULL WHERE hub.github_account.account_id <> EXCLUDED.account_id"
-    " RETURNING account_id"
+    " confirmed_at = NULL, proof_account = NULL, proof_sig = NULL"
+    " WHERE hub.github_account.account_id <> EXCLUDED.account_id RETURNING account_id"
 )
 _CONFIRM = (
     "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%(user)s, %(account)s,"
     " %(now)s, %(now)s) ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at ="
     " CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN hub.github_account.named_at"
-    " ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at, proven_account ="
-    " CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN hub.github_account.proven_account END"
+    " ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at"
 )
+"""The proof stays as it is: it holds for its own account alone (`LIVE`)."""
+_PRESENT = f"SELECT 1 FROM hub.credential c WHERE c.owner_id = %(user)s AND {_RECORD} AND c.sig = %(record)s FOR SHARE"
+"""The person's present record; no write of it commits before the proof did."""
 _PROVE = (
-    "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proven_account) VALUES (%(user)s,"
-    " %(account)s, %(now)s, %(now)s, %(account)s) ON CONFLICT (user_id) DO UPDATE SET account_id ="
-    " EXCLUDED.account_id, named_at = CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN"
+    "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proof_account, proof_sig) VALUES"
+    " (%(user)s, %(account)s, %(now)s, %(now)s, %(account)s, %(record)s) ON CONFLICT (user_id) DO UPDATE SET"
+    " account_id = EXCLUDED.account_id, named_at = CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN"
     " hub.github_account.named_at ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at,"
-    " proven_account = EXCLUDED.proven_account"
+    " proof_account = EXCLUDED.proof_account, proof_sig = EXCLUDED.proof_sig"
+)
+_PROVEN = (
+    f"SELECT a.account_id FROM hub.github_account a WHERE a.user_id = %(user)s AND a.proof_sig = %(record)s AND {LIVE}"
 )
 _OF = (
-    "SELECT a.account_id, a.proven_account IS NOT DISTINCT FROM a.account_id, g.role, g.read_at"
+    f"SELECT a.account_id, {LIVE}, g.role, g.read_at"
     " FROM hub.github_account a LEFT JOIN hub.github_right g ON g.account_id = a.account_id"
     " AND g.repo_id = (SELECT r.id FROM hub.core_repo r"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated)"
@@ -123,13 +140,24 @@ def name(connection: Connection, user: UUID, account: int, now: datetime) -> boo
 
 
 def confirm(connection: Connection, user: UUID, account: int, now: datetime) -> None:
-    """The central executor opened the person's record and found `account` in it."""
+    """A central executor from before the proof of a record found `account` in the person's record."""
     connection.execute(_CONFIRM, {"user": user, "account": account, "now": now})
 
 
-def prove(connection: Connection, user: UUID, account: int, now: datetime) -> None:
-    """GitHub named `account` for the token of the person's own record, which the central executor opened."""
-    connection.execute(_PROVE, {"user": user, "account": account, "now": now})
+def prove(connection: Connection, user: UUID, account: int, record: bytes, now: datetime) -> None:
+    """GitHub named `account` for the token of the person's own record with the signature `record`, which the central
+    executor opened; `409 conflict` when that is not the person's present record. The caller holds no lock of
+    `hub.audit` yet: the writers of a record take that one after the record too."""
+    params = {"user": user, "account": account, "record": record, "now": now}
+    if connection.execute(_PRESENT, params).fetchone() is None:
+        raise HubError("conflict", detail={"reason": RECORD_CHANGED})
+    connection.execute(_PROVE, params)
+
+
+def proven(connection: Connection, user: UUID, record: bytes) -> int | None:
+    """The person's account while it is proven with exactly the record `record` (its signature), else None."""
+    row = connection.execute(_PROVEN, {"user": user, "record": record}).fetchone()
+    return None if row is None else int(row[0])
 
 
 def of(connection: Connection, user: UUID, org: UUID, repo: str, now: datetime) -> Right:

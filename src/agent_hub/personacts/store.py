@@ -21,14 +21,20 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   request stays open for the result (`requests.store.UNWRITTEN`).
 - **In every repository** (ADR-3819). For a pull request of a repository the hub does not keep, the facts and the right
   are those the hub read for this person (`outside`), never older than `outside.FRESH` at the write; nothing is written
-  on one into `main`, `master` or `staging`, and no merge with a method GitHub does not allow there. A re-run there
-  passes over `run_unread`: the hub knows neither the run nor the right, and GitHub judges both at the write.
-- **Written once** (`ask`, `POST /v1/device/requests/{id}/person-act`): the executor names the account it opened, which
-  confirms or replaces the named one (`rights.confirm`). Another account than the act was ordered for writes nothing
-  (`ACCOUNT_CHANGED`): the person confirmed the act for the account the page named. The hub judges everything again,
-  the person's membership included, and answers the stored act, which the executor compares with the sealed one. A
-  check that moved since the order holds nothing (`uncovered`). `written_at` is set in the same transaction, and a
-  request that has one gets no second permission: an answer that was lost is never followed by a blind second write.
+  on one into `main`, `master` or `staging`, and no merge with a method the repository's settings switch off
+  (`METHOD_REFUSED`), which GitHub takes from nobody. A method only a rule of the base excludes is a condition
+  (`METHOD_RULED`): who may pass the rule GitHub alone knows. A re-run there passes over `run_unread`: the hub knows
+  neither the run nor the right, and GitHub judges both at the write.
+- **Written once** (`ask`, `POST /v1/device/requests/{id}/person-act`): the executor names the record it opened, by its
+  signature, and the account that record names. Only while GitHub named an account for exactly this record
+  (`rights.proven`) anything is written; else the executor has GitHub name it first and asks again (`UNCONFIRMED`).
+  Another account than that one, or than the act was ordered for, writes nothing (`ACCOUNT_CHANGED`): the person
+  confirmed the act for the account the page named. An executor from before names no record (`_older`): it writes
+  nothing outside the kept repositories, and in a kept one what it could before, by the number the record names.
+  The hub judges everything again, the person's membership included, and answers the stored act, which the executor
+  compares with the sealed one. A check that moved since the order holds nothing (`uncovered`). `written_at` is set in
+  the same transaction, and a request that has one gets no second permission: an answer that was lost is never
+  followed by a blind second write.
 - **Settled** (`record`): the executor's outcome, a plain code beside its sealed answer. What came of the act on GitHub
   the hub's own reader keeps, which is asked to read the pull request anew.
 
@@ -102,7 +108,9 @@ SHOWN_FACTS = ("state", "draft", "base", "head", "head_sha", "node_id")
 RUN_UNREAD = "run_unread"
 """The condition of a re-run in a repository the hub does not keep."""
 METHOD_REFUSED = "method_not_allowed"
-"""The refusal of a merge with a method the repository or the base does not allow."""
+"""The refusal of a merge with a method the repository's settings switch off."""
+METHOD_RULED = "method_ruled"
+"""The condition of a merge with a method the repository allows and a rule of the base excludes."""
 READ_AWAITED = "read_awaited"
 """The executor asks again: the hub reads the pull request anew before it judges the write (`outside.awaits`)."""
 RIGHTS_LOST = "rights_lost"
@@ -270,7 +278,9 @@ class Pull:
     kept: bool = True
     """False for a pull request of a repository the hub does not keep (`outside`)."""
     methods: list[str] | None = None
-    """The merge methods GitHub allows there, None while they are not known and for a kept pull request."""
+    """The merge methods the repository allows, None while they are not known and for a kept pull request."""
+    ruled: list[str] | None = None
+    """Those of them a rule of the base excludes."""
 
     def holds(self) -> str | None:
         """The rule of GitHub that holds the merge, as far as the hub keeps GitHub's word."""
@@ -317,6 +327,7 @@ def _outside(named: outside.Named) -> Pull:
         review2=None,
         kept=False,
         methods=found.methods,
+        ruled=found.ruled,
     )
 
 
@@ -425,7 +436,8 @@ def judge(connection: Connection, scope: Scope, asked: Asked, right: rights.Righ
             (METHOD_REFUSED, asked.act == MERGE and found.methods is not None and asked.method not in found.methods),
         )
         refusal = next((reason for reason, applies in moved if applies), None)
-    return Judged(refusal, judged.conditions, judged.needs), found
+    ruled = found is not None and asked.act == MERGE and asked.method in (found.ruled or ())
+    return Judged(refusal, (*judged.conditions, *((METHOD_RULED,) if ruled else ())), judged.needs), found
 
 
 def uncovered(present: Sequence[str], given: Sequence[str], *, ordered: bool = False) -> bool:
@@ -729,9 +741,33 @@ def _ended(reason: str) -> dict[str, Any]:
     return {"state": "ended", "reason": reason, "act": None, "node_id": None}
 
 
-def ask(connection: Connection, request: UUID, account: int, switches: runs.Switches, now: datetime) -> dict[str, Any]:
+def _older(connection: Connection, scope: Scope, asked: Asked, account: int) -> str | None:
+    """Why an executor that names no record writes nothing (module docstring), None in a kept repository, where GitHub
+    judges the write and the hub shows nothing for it."""
+    if not outside.keeps(connection, scope.org, asked.repo):
+        return rights.UNCONFIRMED
+    rights.confirm(connection, scope.person, account, scope.now)
+    return None
+
+
+def _unproven(connection: Connection, scope: Scope, account: int, record: bytes) -> str | None:
+    """Why the record an executor opened writes nothing, None when GitHub named exactly its account for it."""
+    proven = rights.proven(connection, scope.person, record)
+    if proven is None:
+        return rights.UNCONFIRMED
+    return None if proven == account else ACCOUNT_CHANGED
+
+
+def ask(
+    connection: Connection,
+    request: UUID,
+    account: int,
+    record: bytes | None,
+    switches: runs.Switches,
+    now: datetime,
+) -> dict[str, Any]:
     """`POST /v1/device/requests/{id}/person-act` (module docstring): the act to write now, exactly once, or why none
-    is written any more."""
+    is written any more. `record` is the signature of the record the executor opened, None from one of before."""
     row = connection.execute(_ASKED, (request,)).fetchone()
     if row is None:
         return _ended("replaced")
@@ -740,7 +776,9 @@ def ask(connection: Connection, request: UUID, account: int, switches: runs.Swit
         return _ended("written")
     asked = Asked(**{name: act[name] for name in Asked.__dataclass_fields__})
     scope = Scope(act["person_id"], act["org_id"], now, switches)
-    rights.confirm(connection, scope.person, account, now)
+    held = _older(connection, scope, asked, account) if record is None else _unproven(connection, scope, account, record)
+    if held is not None:
+        return _ended(held)
     if asked.act in PULL_ACTS:
         target_of = (scope.person, scope.org, asked.repo, cast(int, asked.number))
         if outside.awaits(connection, *target_of, now=now):

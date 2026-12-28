@@ -14,16 +14,20 @@ neither the hub nor the body alone and writes only when every check holds, in th
 2. the body has the form of its act (`_formed`), a re-run of the failed jobs alone with `failed_only`; the merge
    of a release of DFXswiss/agent carries the approval of the release text, which verifies as in
    `release_review` and names exactly this pull request and head, and no other act carries one (`_governed`);
-3. the person's own GitHub account is connected on their record and named there, never a GitHub App's record or the
-   operator's account (`credentials.acting.opened_for_approval`);
-4. the hub lets it write (`POST /v1/device/requests/{id}/person-act`, `agent_hub.personacts.store.ask`) and names
-   exactly the act of the body: the hub judged another act than this one otherwise, since the body is sealed. While it
-   reads the pull request of a repository it does not keep anew (`read_awaited`), it is asked again (`READ_WAIT_S`). A
-   draft it names to mark ready must be the `node_id` the person signed, which only a merge and Ready carry.
+3. the person's own GitHub account is connected on their record, read anew from the hub, and named there, never a
+   GitHub App's record or the operator's account (`credentials.acting.opened_for_approval`);
+4. the hub lets it write with exactly that record (`POST /v1/device/requests/{id}/person-act` with the record's
+   signature and the account it names, `agent_hub.personacts.store.ask`). While GitHub named no account for the record
+   (`account_unconfirmed`), the same client asks GitHub first whose token it holds (`_confirm`, one `GET /user`):
+   another account than the record names writes nothing;
+5. the hub names exactly the act of the body: it judged another act than this one otherwise, since the body is sealed.
+   While it reads the pull request of a repository it does not keep anew (`read_awaited`), it is asked again
+   (`READ_WAIT_S`). A draft it names to mark ready must be the `node_id` the person signed, which only a merge and
+   Ready carry.
 
 Then it writes the act (`_write`): the merge with the pinned `sha`, a draft marked ready first, which must be the pull
 request of the act by GitHub's own answer before anything is merged. GitHub judges the account's right at that write,
-so nobody gains one. There is no read before it and none after it (rule E-93). GitHub pins the head of a merge and an
+so nobody gains one. No read of a pull request goes before it and none after it (rule E-93). GitHub pins the head of a merge and an
 approval only: Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when
 GitHub refuses its merge. No merge pins the branch it goes into: the hub compares it before it lets the merge be
 written, and a draft once more with GitHub's answer to Ready.
@@ -47,7 +51,7 @@ from typing import Any
 from agent_runner.central import role
 from agent_runner.credentials import acting
 from agent_runner.credentials.cache import CredentialUnavailable
-from agent_runner.github import ops, ready_shapes, release_review, release_text
+from agent_runner.github import account_check, ops, ready_shapes, release_review, release_text
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.requests.service import Flow
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -110,6 +114,10 @@ WRITE_S = 60.0
 """The longest the write takes, the opening of the person's record and the Ready before a merge included."""
 AWAITED = "read_awaited"
 """The hub reads the pull request anew before it judges the write; it gave no permission yet."""
+UNCONFIRMED = "account_unconfirmed"
+"""GitHub named no account for the opened record yet; the hub gave no permission yet."""
+CHANGED = 409
+"""The hub's answer to the account of a record that is not the person's present one any more."""
 AGAIN_S = 2.0
 READ_WAIT_S = 30.0
 """How often and how long the hub is asked again; after that the act is `act_stale`."""
@@ -171,15 +179,31 @@ def _governed(flow: Flow, act: dict[str, Any]) -> None:
         raise Ended(INVALID)
 
 
-async def _ask(flow: Flow, account: int, act: dict[str, Any]) -> str | None:
+async def _confirm(flow: Flow, github: GitHubClient, record: str) -> None:
+    """Have GitHub name the account of the opened record and tell the hub (check 4); nothing is written with a token of
+    another account than the one the record names, nor with a record the person removed or replaced meanwhile."""
+    account = await account_check.named(github)
+    if account != github.account:
+        raise Ended(NOT_CONNECTED)
+    try:
+        await account_check.hand_in(flow, account, record)
+    except HubRefusal as refused:
+        raise Ended(STALE if refused.status == CHANGED else INVALID) from None
+
+
+async def _ask(flow: Flow, github: GitHubClient, record: str, act: dict[str, Any]) -> str | None:
     """The hub's one permission (check 4): the node ID of a draft to mark ready first, None without one."""
     path = f"/v1/device/requests/{flow.id}/person-act"
-    answer = await flow.service.sync.client.request("POST", path, {"account_id": account})
+    sent = {"account_id": github.account, "record_sig": record}
+    answer = await flow.service.sync.client.request("POST", path, sent)
+    if answer.get("reason") == UNCONFIRMED:
+        await _confirm(flow, github, record)
+        answer = await flow.service.sync.client.request("POST", path, sent)
     waited = 0.0
     while answer.get("reason") == AWAITED and waited < READ_WAIT_S:
         await asyncio.sleep(AGAIN_S)
         waited += AGAIN_S
-        answer = await flow.service.sync.client.request("POST", path, {"account_id": account})
+        answer = await flow.service.sync.client.request("POST", path, sent)
     if answer.get("state") != "write":
         reason = str(answer.get("reason"))
         flow.service.line(f"person_act request_id={flow.id} ended={reason}")
@@ -248,12 +272,12 @@ async def _acted(flow: Flow) -> str | None:
     try:
         async with (
             asyncio.timeout(WRITE_S),
-            acting.opened_for_approval(flow.context, flow.user) as body,
+            acting.opened_for_approval(flow.context, flow.user) as (record, body),
             ops.client_of(flow.context, body, flow.user) as github,
         ):
             if github.account is None:
                 raise Ended(NOT_CONNECTED)
-            node = await _ask(flow, github.account, act)
+            node = await _ask(flow, github, record, act)
             await _write(github, act, node)
             return github.login
     except (CredentialUnavailable, ops.NotConnected):

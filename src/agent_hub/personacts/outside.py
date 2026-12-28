@@ -5,18 +5,20 @@ GitHub connection reaches, a person names the pull request, and the hub reads it
 
 - **Named** (`name`, `POST /v1/orgs/{org}/person-pulls`): the person's own row of `hub.person_pull` waits for a read.
   Naming it again asks for a new read, at most one in `AGAIN`. No request reads GitHub (E-93, ADR-1191).
-- **Only for a proven account** (`rights.prove`). The number of anybody's account is public, and naming one proves
+- **Only for a proven account** (`rights.LIVE`). The number of anybody's account is public, and naming one proves
   nothing, so nothing is read, and nothing that was read is shown, unless GitHub itself named the person's present
-  account for the person's own token. Until then every pull request looks the same: asked for, and not read.
+  account for the token of the record they have connected now. Until then every pull request looks the same: asked for,
+  and not read.
 - **Read again for another account** (`_ANEW`): what a person named within `rights.MAX_AGE` before GitHub named their
-  account, and was not read for that account, waits for a new read. The page says so from the two stored rows, and the
-  job marks the rows (`refresh`): the request that proves the account writes none of them.
+  account, and was not read for that account, waits for a new read. The job marks the rows (`refresh`), and the page
+  says so once it did: the request that proves the account writes none of them. A client that names the pull request
+  again after the proof has it wait at once.
 - **Read** (`run_pass`, the job `personacts.pulls`): the pull request - state, draft, base, head, node ID, conflict and
-  GitHub's own word on the merge (`mergeable_state`) -, the merge methods its repository and its base allow, and the
-  role GitHub gives the person's account, with the hub's read access. `outcome` is `read`, `unread` (GitHub did not
-  answer) or `unknown`: GitHub shows the hub no such pull request, the connection does not reach the repository, or it
-  is private and the account may not read it. These three are told apart nowhere, so nobody learns from it that a
-  private repository exists.
+  GitHub's own word on the merge (`mergeable_state`) -, the merge methods its repository allows and those of them a rule
+  of its base excludes (`methods_of`), and the role GitHub gives the person's account, with the hub's read access.
+  `outcome` is `read`, `unread` (GitHub did not answer) or `unknown`: GitHub shows the hub no such pull request, the
+  connection does not reach the repository, or it is private and the account may not read it. These three are told
+  apart nowhere, so nobody learns from it that a private repository exists.
 - **Shown as stored** (rule E-101): the job judges the acts of what it read and stores them with the row, and
   `refresh` stores what changes without a read: a read nobody made within `WAITS`, an account GitHub named since, a
   right older than `rights.MAX_AGE` and the organization's freeze. The page selects them.
@@ -47,6 +49,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import conditions
 from agent_hub.automerge.hubfacts import computed, merge_methods
+from agent_hub.automerge.rules.methods import METHODS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -92,14 +95,17 @@ _WAITING = (
     "SELECT count(*) FROM (SELECT 1 FROM hub.person_pull WHERE person_id = %(person)s AND waiting"
     " AND asked_at > %(waits)s LIMIT %(limit)s) w"
 )
+_PROVEN = f"(SELECT a.account_id FROM hub.github_account a WHERE a.user_id = p.person_id AND {rights.LIVE})"
 _NAME = (
-    "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at) VALUES (%(person)s, %(org)s, %(repo)s,"
-    " %(number)s, %(now)s) ON CONFLICT (person_id, org_id, repo, number) DO UPDATE SET asked_at = EXCLUDED.asked_at,"
-    " waiting = true WHERE hub.person_pull.asked_at < %(again)s"
+    "INSERT INTO hub.person_pull AS p (person_id, org_id, repo, number, asked_at) VALUES (%(person)s, %(org)s,"
+    " %(repo)s, %(number)s, %(now)s) ON CONFLICT (person_id, org_id, repo, number) DO UPDATE SET"
+    " asked_at = EXCLUDED.asked_at, waiting = true WHERE p.asked_at < %(again)s"
+    f" OR (NOT p.waiting AND p.account_id IS DISTINCT FROM {_PROVEN})"
 )
-"""Name a pull request; a row asked for within `AGAIN` keeps its time, so a page that asks twice causes one read."""
+"""Name a pull request; a row asked for within `AGAIN` keeps its time, so a page that asks twice causes one read, unless
+nothing was read for the person's present account and nothing waits."""
 _ANEW = (
-    "a.user_id = p.person_id AND a.proven_account = a.account_id AND p.account_id IS DISTINCT FROM a.account_id"
+    f"a.user_id = p.person_id AND {rights.LIVE} AND p.account_id IS DISTINCT FROM a.account_id"
     " AND p.asked_at < a.confirmed_at AND p.asked_at > a.confirmed_at - %(age)s"
 )
 """The pull request `p` was named before GitHub named the account `a` of its person, and not read for that one."""
@@ -114,20 +120,16 @@ _MOVED = (
     "UPDATE hub.person_pull SET asked_at = %(now)s, waiting = true WHERE person_id = %(person)s AND org_id = %(org)s"
     " AND repo = %(repo)s AND number = %(number)s"
 )
-_FACTS = "state, draft, base, head, head_sha, node_id, conflict, word, author_id, methods, method"
+_FACTS = "state, draft, base, head, head_sha, node_id, conflict, word, author_id, methods, method, ruled"
 _COLUMNS = f"asked_at, read_at, outcome, account_id, role, waiting, stale, frozen, acts, {_FACTS}"
 _FROZEN = "COALESCE((SELECT z.frozen FROM hub.merge_freeze z WHERE z.org_id = p.org_id), false)"
-_PROVEN = (
-    "(SELECT a.account_id FROM hub.github_account a WHERE a.user_id = p.person_id AND a.proven_account = a.account_id)"
-)
-_SHOWN = _COLUMNS.replace("waiting", f"waiting OR EXISTS (SELECT 1 FROM hub.github_account a WHERE {_ANEW})")
 _OF = (
-    f"SELECT {_SHOWN}, {_FROZEN}, {_PROVEN} FROM hub.person_pull p WHERE person_id = %(person)s AND org_id = %(org)s"
-    f" AND repo = %(repo)s AND number = %(number)s AND NOT EXISTS ({_KEPT_REPO})"
+    f"SELECT {_COLUMNS}, {_FROZEN}, {_PROVEN} FROM hub.person_pull p WHERE person_id = %(person)s"
+    f" AND org_id = %(org)s AND repo = %(repo)s AND number = %(number)s AND NOT EXISTS ({_KEPT_REPO})"
 )
 _DUE = (
     "SELECT p.asked_at, p.person_id, p.org_id, p.repo, p.number, a.account_id FROM hub.person_pull p"
-    " JOIN hub.github_account a ON a.user_id = p.person_id AND a.proven_account = a.account_id"
+    f" JOIN hub.github_account a ON a.user_id = p.person_id AND {rights.LIVE}"
     " WHERE p.waiting AND (p.asked_at, p.person_id, p.org_id, p.repo, p.number)"
     " > (%(asked_at)s, %(person)s, %(org)s, %(repo)s, %(number)s)"
     " ORDER BY p.asked_at, p.person_id, p.org_id, p.repo, p.number LIMIT %(limit)s"
@@ -138,8 +140,8 @@ _KEEP = (
     "UPDATE hub.person_pull SET read_at = %(read_at)s, waiting = asked_at > %(read_at)s, stale = false,"
     " outcome = %(outcome)s, account_id = %(account)s, role = %(role)s, state = %(state)s, draft = %(draft)s,"
     " base = %(base)s, head = %(head)s, head_sha = %(head_sha)s, node_id = %(node_id)s, conflict = %(conflict)s,"
-    " word = %(word)s, author_id = %(author_id)s, methods = %(methods)s, method = %(method)s, frozen = %(frozen)s,"
-    " acts = %(acts)s"
+    " word = %(word)s, author_id = %(author_id)s, methods = %(methods)s, method = %(method)s, ruled = %(ruled)s,"
+    " frozen = %(frozen)s, acts = %(acts)s"
     " WHERE person_id = %(person)s AND org_id = %(org)s AND repo = %(repo)s AND number = %(number)s"
 )
 _ENDED = (
@@ -185,6 +187,8 @@ class Named:
     author_id: int | None
     methods: list[str] | None
     method: str | None
+    ruled: list[str] | None
+    """Those of `methods` a rule of the base excludes."""
     frozen: bool
     proven: int | None
     """The person's account while it is proven, else None."""
@@ -203,6 +207,7 @@ class Named:
             "read_at": None if self.read_at is None else format_time(self.read_at),
             "methods": self.methods,
             "method": self.method,
+            "ruled": self.ruled or [],
         }
 
 
@@ -217,7 +222,7 @@ def _theirs(named: Named) -> Named:
 
 def of(connection: Connection, person: UUID, org: UUID, repo: str, number: int) -> Named | None:
     """The person's own row of the pull request, None for one they did not name and for a repository the hub keeps."""
-    params = {"person": person, "org": org, "repo": repo, "number": number, "age": rights.MAX_AGE}
+    params = {"person": person, "org": org, "repo": repo, "number": number}
     row = connection.execute(_OF, params).fetchone()
     return None if row is None else _theirs(Named(*row))
 
@@ -279,6 +284,44 @@ def awaits(connection: Connection, person: UUID, org: UUID, repo: str, number: i
 def chosen(methods: list[str]) -> str | None:
     """The method proposed for a merge: the hub's own order (`automerge.conditions.METHODS`), else what is allowed."""
     return next((item for item in (*conditions.METHODS, *methods) if item in methods), None)
+
+
+class _Answers:
+    """GitHub's answers for the merge methods, each asked for once; without `rules` no rule of a branch counts, so what
+    `merge_methods` finds then is what the repository's own settings allow."""
+
+    def __init__(self, github: Any) -> None:
+        self.github, self.rules = github, True
+        self.answers, self.settings = dict[str, Any](), dict[str, Any]()
+
+    async def get(self, path: str, params: Any = None) -> Any:
+        if "/rules/branches/" in path:
+            return await self.github.get(path, params) if self.rules else []
+        if path not in self.answers:
+            self.answers[path] = await self.github.get(path, params)
+        return self.answers[path]
+
+    async def merge_settings(self, repo: str) -> Any:
+        if repo not in self.settings:
+            if not hasattr(self.github, "merge_settings"):
+                raise ValueError("no such answer")
+            self.settings[repo] = await self.github.merge_settings(repo)
+        return self.settings[repo]
+
+
+async def methods_of(github: Any, repo: str, base: str) -> dict[str, Any]:
+    """What GitHub says of the merge methods, as `_KEEP` takes it: `methods`, those the repository's settings allow,
+    `ruled`, those of them the rules of `base` exclude or a merge queue takes the place of, and `method`, the one
+    proposed. GitHub refuses the others to everybody and these to whoever may not pass the rule, so only the first ones
+    refuse an act (`store.judge`). Rules that did not read exclude them all; while GitHub names no setting, every method
+    counts as allowed where a rule names some, and nothing is known (null) where none does."""
+    answers = _Answers(github)
+    free = await merge_methods(answers, repo, base)
+    answers.rules = False
+    methods = await merge_methods(answers, repo, base) or (list(METHODS) if free else [])
+    if not methods:
+        return {"methods": None, "method": None, "ruled": None}
+    return {"methods": methods, "method": chosen(free or methods), "ruled": [i for i in methods if i not in free]}
 
 
 def _part(value: object, key: str) -> Any:
@@ -347,9 +390,8 @@ async def read(github: Any, repo: str, number: int, account: int) -> dict[str, A
         LOG.warning("personacts.pulls: the collaborators did not read code=%s", error.code)
     if private and role in (None, "none"):
         return gone
-    methods = await merge_methods(github, repo, quote(facts["base"], safe="/")) if facts["state"] == "open" else []
-    allowed = {"methods": methods or None, "method": chosen(methods)}
-    return {**facts, **allowed, "outcome": READ, "account": account, "role": role}
+    allowed = await methods_of(github, repo, quote(facts["base"], safe="/")) if facts["state"] == "open" else {}
+    return {**NOTHING, **facts, **allowed, "outcome": READ, "account": account, "role": role}
 
 
 def after(key: Sequence[Any]) -> dict[str, Any]:

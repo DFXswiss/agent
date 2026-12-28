@@ -7004,6 +7004,7 @@
   },
   "contracts/api/org-person-acts.response.json": {
    "/properties/outside/anyOf/0/properties/methods/anyOf/0/maxItems": "answer",
+   "/properties/outside/anyOf/0/properties/ruled/maxItems": "answer",
    "/properties/acts/items/properties/conditions/maxItems": "answer",
    "/properties/acts/maxItems": "page",
    "/properties/newest/maxItems": "page",

@@ -135,8 +135,9 @@ personal record opens there.
 
 Acts of a person on GitHub (`github.person_act`, ADR-3726): `opened_for_approval(context, person)` opens that person's
 own `github` body for the one act that person's own identity signed, and for the question whose account it is
-(`github.account_check`, ADR-3819); the release to a workgroup, which lets the agents of a task act with the connection,
-plays no part. Only an account of the person's own opens: never the App form (`app_form`), never the operator's account
+(`github.account_check`, ADR-3819), with the signature of the record, which names to the hub the very record GitHub was
+asked with. It reads the record anew from the hub, so one the person removed or replaced opens no more. The release to a
+workgroup, which lets the agents of a task act with the connection, plays no part. Only an account of the person's own opens: never the App form (`app_form`), never the operator's account
 or a copy of its token (`shared`).
 """
 
@@ -593,14 +594,15 @@ async def opened_for_start(context: Any, owner_id: str, org_id: str, wg_id: str)
 
 
 @asynccontextmanager
-async def opened_for_approval(context: Any, person: str) -> AsyncIterator[dict[str, Any]]:
-    """The `github` body of the person who acts on GitHub themselves (module docstring)."""
-    async with cache.opened(context, person, "github") as body:
+async def opened_for_approval(context: Any, person: str) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+    """The signature and the body of the `github` record of the person who acts on GitHub themselves (module
+    docstring)."""
+    async with cache.opened_present(context, person, "github") as (record, body):
         if app.is_app(body):
             raise cache.CredentialUnavailable("app_form")
         if _exempt(body) or operator.foreign_copy(context, person, body.get("token")):
             raise cache.CredentialUnavailable("shared")
-        yield body
+        yield str(record["sig"]), body
 
 
 async def _app_records(context: Any, person: str) -> list[Identity]:
