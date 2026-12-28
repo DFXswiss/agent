@@ -789,11 +789,13 @@ def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
 
 
 def _put_item(account: Account, url: str, item: dict[str, Any]) -> dict[str, Any]:
-    """Store a moved record; a hub from before 2026-12-27 refuses the field `use`, which is then left out."""
+    """Store a moved record; a hub from before 2026-12-27 refuses the field `use`, which is then left out. Its answer to
+    a field it does not know is the pointer of the object that holds it, here the whole body (`""`). `/use` is the
+    refusal of a hub that knows the field and not this use, and stands as every other one."""
     try:
         return account.call("PUT", url, item)
     except PlatformError as error:
-        unknown = error.fields.get("hub_error") == "request_invalid" and error.detail.get("pointers") == ["/use"]
+        unknown = error.fields.get("hub_error") == "request_invalid" and error.detail.get("pointers") == [""]
         if "use" not in item or not unknown:
             raise
         return account.call("PUT", url, {name: value for name, value in item.items() if name != "use"})
