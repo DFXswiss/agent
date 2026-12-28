@@ -59,9 +59,11 @@ SEEDED = (*SEEDED_PULLS, "hub.core_pull_facts", "hub.pr_involvement", "hub.pr_li
 
 
 MERGING = """
-INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, head_key, facts_key, attempt, handed, updated_at)
+INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, head_key, facts_key, attempt, handed, refusals, restarted,
+  classed, updated_at)
 SELECT DISTINCT l.wg_id, l.epoch, l.tag, 'merging', repeat('A', 43), repeat('A', 43),
-  md5(l.wg_id::text || l.epoch::text || l.tag)::uuid, md5(l.wg_id::text || l.epoch::text || l.tag)::uuid, now()
+  md5(l.wg_id::text || l.epoch::text || l.tag)::uuid, md5(l.wg_id::text || l.epoch::text || l.tag)::uuid, 0, false,
+  false, now()
 FROM hub.core_pull_task ct JOIN hub.pr_involvement i ON i.id = ct.id
 JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag
 WHERE ct.org_id = %(org)s AND ct.number %% 4 = 0
