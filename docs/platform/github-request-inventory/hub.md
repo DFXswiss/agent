@@ -78,7 +78,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   - Job `pulls.ready` (every 5 s and at once by an event, #2939) → `ready.run` → `hubfacts.build_told`, with a client of its own under the same rate guard.
     While less than half of one of the installation's two REST budgets or of its GraphQL quota is left (`ready.RESERVE`), it builds only the pulls with a live merge request, or with the clean reviews their base needs, no failed check and no conflict, also while their checks still run (`hubfacts._AWAITED`, #3336).
     It sends the rows of a build of the facts, no new exit and no new request row.
-    After a Ready that changed nothing else it sends H-14 alone in place of a build (note 7, #3487).
+    After a Ready that changed nothing else it sends H-14 and the checks of the merge commit, usually 4 requests, in place of a build (note 7, #3487).
   - The same pass → `hubfacts.build_due` → `build` and the rule modules, `mergepolicy.inputs.with_inputs`, `coordinator.basemerge.with_overlap`.
   - The same pass → `coordinator.carry.judge_due` and `coordinator.scope.judge_due`.
   - Job `glance.stages` → `check_stages` → `run_pass` → `_check` → `stages.decide` → `AppSource.ask`.
@@ -334,8 +334,9 @@ Notes:
    Where that file has the check, the job is a copy of a partial re-run; there, and with several runs of the workflow at one head, the build lists the job's attempts (`GET …/commits/{sha}/check-runs?check_name=&filter=all&status=completed`) and reads the annotations of its original and of the other runs, at most `READS` 10 each.
    Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.
    A due pull whose inputs did not change is not built at all and sends no request (`agent_hub.automerge.unchanged`, measured in `test_hubfacts_unchanged.py`), except once in `WHOLE_S` 3600 s.
-   Amended on 2026-12-27 (#3487): a Ready that changed nothing but the draft keeps the facts with one read of the pull (H-14) in place of a build (`agent_hub.automerge.readied`, measured in `test_readied.py`).
-   Only a merge state `unstable` adds the checks of the head; the checks and workflow runs of the old and the new merge commit, also of an unchanged one, are asked where the hub's own rows do not prove them.
+   Amended on 2026-12-27 (#3487): a Ready that changed nothing but the draft keeps the facts without a build (`agent_hub.automerge.readied`, measured in `test_readied.py`): usually with 4 requests, one read of the pull (H-14) and the check runs, statuses and workflow runs of its merge commit.
+   When GitHub made another merge commit at the Ready, those three are asked of both, so 7 requests; the hub's own rows prove them only once the ledger looked about 65 seconds beyond the Ready.
+   Only a merge state `unstable` adds the checks of the head.
    While GitHub names no merge state for a pull that is no draft, every build and every such Ready reads it again after each of `MERGEABLE_WAITS`; before, only `pulls.ready` did.
    Still without one, the pull is built again up to 4 times (`told.AGAIN_S`).
    A delivered GitHub review, and while the comments decide an edited or deleted comment, makes the pull due at once (`handoff.OUTDATED`): one build more when the reader's read then changes the row too.

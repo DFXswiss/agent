@@ -29,13 +29,15 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
 
 1. **A Ready alone keeps the facts of its head** (`agent_hub.automerge.readied`).
    The delivery notes the times of the row before and after it when it changed nothing but the draft.
-   The next build then asks GitHub for the pull request once, takes the new draft and the merge state into the kept facts, and builds nothing else.
+   The next build then asks GitHub for the pull request once and for the checks of its merge commit, takes the new draft and the merge state into the kept facts, and builds nothing else.
 2. **Any doubt ends in the whole build.**
    The facts are kept only while all of this holds:
    - they knew the state right before the Ready, and no delivery that changes a fact was handed to the pull reader between the build and the Ready or since the Ready.
      Every such delivery moves `hub.core_pull.changed_at` in the transaction that hands it over;
    - GitHub's own answer says the same as at the build of the draft, beside the draft and the merge state;
-   - the inputs from the hub's own tables, the proven tips of the base and of the default branch, and the standing answers about the repository and the rules of the base are the same;
+   - the inputs from the hub's own tables, the setting for ignored test runs among them, the proven tips of the base and of the default branch, and the standing answers about the repository and the rules of the base are the same;
+   - both tips were first seen at least 10 seconds before the build, because GitHub may answer files from an older copy until then;
+   - no approval was counted, because its author may lose the right to write and no delivery says so;
    - the build is at most `REBUILD_S` old, no read of it failed, and it judged no ignored row, because the task such a row names may close;
    - nobody holds the draft, the rows of its heavy runs are judged, and the head is neither a fork's nor a release's;
    - neither the old nor the new merge commit of GitHub, also when they are the same, has a check or a run of its own.
@@ -71,8 +73,10 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
 - No condition of a merge changes.
 - A green check needs no new trigger: its delivery already begins `pulls.ready`, and the decision and the step now follow that build.
 - `agent/light-checks` stays outside of this: it is the hub's own status, made from the checks whose deliveries begin the build.
-- A Ready costs one read in place of a build, and up to three more while GitHub computes.
-  Two cases add reads: a merge state `unstable` asks the checks of the head, and the checks of GitHub's old and new merge commit are asked where the hub's own rows do not prove them.
+- A Ready costs usually four reads in place of a build: the pull request, and the check runs, statuses and workflow runs of its merge commit.
+  The hub's own rows prove those three only about 65 seconds after the Ready.
+  Another merge commit adds the same three, a merge state `unstable` the checks of the head, and a merge state GitHub still computes up to three reads.
+- A draft with a counted approval, or one built right after a push to its base or the default branch, is built whole after its Ready.
 - The reader's builds may wait up to 3 seconds for the merge state of one pull request.
 - The memory of the drafts lives in the process: after a restart the next Ready is followed by a whole build, as before.
 - A review or a check whose delivery has not arrived is seen when it arrives, as for any fresh facts.

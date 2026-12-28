@@ -14,14 +14,18 @@ the hub included, ends in the whole build as before:
   (`digest`), so a change whose delivery is still on its way shows as well.
 - **The build of the draft is the one remembered** (`Drafted`): the same kept build, the same inputs of the hub's own
   tables and switches, the same proven tips of the base and of the default branch, whose files hold the trusted rules,
-  and the same standing answers about the repository and the rules of the base (`standing.stood`), not older than
-  `hubfacts.REBUILD_S`, without a failed read. Never a build that judged an ignored row (`ignores.judged`): the task the
-  row names may close, and no delivery says so.
-- **No person holds the draft**, the head is no fork's and no release's, and the rows of its heavy runs are judged
-  (`carriable`): the facts of the others depend on more than the draft.
+  both settled when the build began (`standing.settled`), and the same standing answers about the repository and the
+  rules of the base, both of them (`standing.stood`, `whole`), not older than `hubfacts.REBUILD_S`, without a failed
+  read. Never a build that judged an ignored row (`ignores.judged`): the task the row names may close, and no delivery
+  says so.
+- **No person holds the draft**, the head is no fork's and no release's, the rows of its heavy runs are judged and no
+  approval was counted, whose author may lose the right to write without a delivery (`carriable`): the facts of the
+  others depend on more than the draft.
 - **The merge commit has no word of its own**: GitHub may make another merge commit of the same head and base at the
   Ready. Neither the old nor the new one, also when they are the same, may have a check or a workflow run of its own:
-  one that ended since the build moves nothing of the pull request, whose row knows only the checks of its head.
+  one that ended since the build moves nothing of the pull request, whose row knows only the checks of its head. The
+  mirror answers this only once the ledger looked `mirrored.PROVEN_S` beyond the Ready, so right after it GitHub is asked
+  for the check runs, the statuses and the workflow runs of each of the two.
 
 The facts keep the time of their build (`built_at`): nothing but the pull request and its merge state was read again.
 A pull request that goes back to draft is always built: who holds it is another fact.
@@ -150,12 +154,12 @@ def kept(connection: Any, key: Key, times: Times, drafted: Drafted, aged: dateti
 
 def carriable(facts: Mapping[str, Any], unread: tuple[str, ...], apart: tuple[str, ...]) -> bool:
     """Whether the draft alone changes these facts at a Ready: nobody holds it, every fact was read (`unread`: the facts
-    that name one that was not), the rows of its heavy runs are judged and it is neither a fork's nor a release's
-    (`apart`: the facts only these have)."""
+    that name one that was not), the rows of its heavy runs are judged, no approval counts and it is neither a fork's
+    nor a release's (`apart`: the facts only these have)."""
     hold = facts.get("ready_hold")
     if facts.get("draft_hold") != "none" or not isinstance(hold, Mapping) or draft_hold.hold_for(hold) != "none":
         return False
-    if checks.rows_state(facts) == "pending":
+    if checks.rows_state(facts) == "pending" or facts.get("approvals") != 0:
         return False
     return facts.get("fork") is False and not any(name in facts for name in (*unread, *apart))
 

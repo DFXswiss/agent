@@ -2577,6 +2577,8 @@ class _Job:
     """The proven tips of the repository's branches (`standing.tips`)."""
     gated: tuple[str, ...] = ()
     """The bases whose releases wait for their release gate by the organization's setting (`mergerules.gated`)."""
+    repairing: tuple[str, ...] = ()
+    """The bases whose rule asks for the repair of an ignored test run (`mergerules.repairing`, `ignores`)."""
 
 
 _IN_LANE: set[tuple[UUID, int]] = set()
@@ -2638,7 +2640,8 @@ def _job_of(connection: Connection, context: Any, org_of: Mapping[UUID, UUID], p
     held = heldchecks.head_of(connection, pull.repo_id, pull.number, now, enabled=mirrored)
     tips = standing.tips(connection, pull.repo_id, now)
     gated = mergerules.gated(connection, org_id, pull.full_name) if merge_inputs.enabled(switches) else ()
-    return _Job(pull, org_id, fell_back, tuple(visual), now, held, tips, gated)
+    repairing = mergerules.repairing(connection, org_id, pull.full_name)
+    return _Job(pull, org_id, fell_back, tuple(visual), now, held, tips, gated, repairing)
 
 
 PROJECTED_S = 2.0
@@ -2698,7 +2701,8 @@ def _inputs(context: Any, job: _Job) -> str:
     switches = context.config.features
     on = switches is not None and (switches.enabled(FINDING_CLASSES), merge_inputs.enabled(switches))
     pull = job.pull
-    return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, review_columns.records(), job.gated))
+    rules = (review_columns.records(), job.gated, job.repairing)
+    return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, *rules))
 
 
 def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dict[str, str] | None:
@@ -2731,8 +2735,7 @@ def _seen(
     if changed is None or changed < held.as_of or built.head_sha != held.sha or pull.get("draft") is not held.draft:
         return None
     final = held.draft or pull.get("mergeable_state") in unchanged.FINAL
-    settled = standing.STANDING.settled(held.repo, base, tip, asked_at)
-    if not isinstance(mergeable, bool) or not final or not settled or built.facts.get("head_at") == _ms(job.at):
+    if not isinstance(mergeable, bool) or not final or built.facts.get("head_at") == _ms(job.at):
         return None
     merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None
     tips = {base: tip}
@@ -2741,8 +2744,10 @@ def _seen(
         if found is None:
             return None
         tips.update(found)
+    # every branch it read, the default branch with the trusted rules as well as the base
+    settled = all(standing.STANDING.settled(held.repo, name, one, asked_at) for name, one in tips.items())
     merged, stood = unchanged.merged_of(held, merge), standing.STANDING.stood(held.repo, base, job.at)
-    if (merge is not None and merged is None) or not stood:
+    if (merge is not None and merged is None) or not stood or not settled:
         return None
     return unchanged.Seen(
         _inputs(context, job), held.digest, held.sha, merge, merged, mergeable, tuple(sorted(tips.items())), base,
@@ -2774,16 +2779,24 @@ def _merge_of(pull: Mapping[str, Any]) -> str | None:
 
 def _drafted(context: Any, read: AppRead, job: _Job, built: Built) -> readied.Drafted | None:
     """What the build of a draft was built from, for its Ready (`readied`); None for one that is no draft, whose base or
-    default branch has no proven tip, or while no answer about the repository stands."""
+    default branch had no proven and settled tip when the build began, or while the answers about the repository and the
+    rules of the base do not both stand."""
     repo = job.pull.full_name
-    pull = _obj(read.known(f"/repos/{repo}/pulls/{job.pull.number}"))
+    path = f"/repos/{repo}/pulls/{job.pull.number}"
+    pull, asked_at = _obj(read.known(path)), read.asked_at(path)
+    if built.facts.get("draft") is not True or not pull or asked_at is None:
+        return None
     default = _obj(_obj(pull.get("base")).get("repo")).get("default_branch")
     if not isinstance(default, str):
         default = _obj(read.known(f"/repos/{repo}")).get("default_branch")
     tips = {name: job.tips.get(name) for name in (built.base_ref, str(default))}
-    proven = tuple((name, tip) for name, tip in tips.items() if tip is not None)
+    proven = tuple(
+        (name, tip)
+        for name, tip in tips.items()
+        if tip is not None and standing.STANDING.settled(repo, name, tip, asked_at)
+    )
     stood = standing.STANDING.stood(repo, built.base_ref, job.at)
-    if built.facts.get("draft") is not True or not pull or len(proven) != len(tips) or not stood:
+    if len(proven) != len(tips) or not standing.whole(stood, repo, built.base_ref):
         return None
     return readied.Drafted(
         _inputs(context, job), readied.digest(pull), built.base_ref, proven, stood, _merge_of(pull), built_at=job.at
@@ -2864,8 +2877,8 @@ async def _ready_answer(read: AppRead, job: _Job, drafted: readied.Drafted) -> t
 
 
 async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
-    """Keep the facts of a draft after its Ready, with one read of the pull request in place of a build (`readied`);
-    False when it must be built."""
+    """Keep the facts of a draft after its Ready, with one read of the pull request and of its merge commits' checks in
+    place of a build (`readied`); False when it must be built."""
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
     from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
