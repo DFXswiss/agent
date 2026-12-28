@@ -108,8 +108,8 @@ export async function loadWorkgroupDevices(
   wg: string,
   outdated?: number,
 ): Promise<WorkgroupDevices> {
-  const query = outdated === undefined ? '' : `?outdated=${outdated}`;
-  const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}${query}`);
+  const path = `/v1/workgroups/${encodeURIComponent(wg)}`;
+  const body = await context.client.request('GET', outdated === undefined ? path : `${path}?outdated=${outdated}`);
   if (!isRecord(body) || !Array.isArray(body.devices)) throw new HubError('unavailable', 200);
   const devices = body.devices.map(deviceOf).filter((device) => device !== null);
   return {

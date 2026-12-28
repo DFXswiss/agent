@@ -81,8 +81,8 @@ function listed(value: unknown): ListedProfile | null {
 /** `GET /v1/workgroups/{wg}/agent-profiles` (entries that do not fit the contract are left out); `limit`: only the
  *  first ones by name, with the number of them all. */
 export async function listProfiles(context: RequestsContext, wg: string, limit?: number): Promise<ProfileList> {
-  const query = limit === undefined ? '' : `?limit=${limit}`;
-  const answer = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/agent-profiles${query}`);
+  const path = `/v1/workgroups/${encodeURIComponent(wg)}/agent-profiles`;
+  const answer = await context.client.request('GET', limit === undefined ? path : `${path}?limit=${limit}`);
   const profiles = isRecord(answer) && Array.isArray(answer.profiles) ? answer.profiles : [];
   const classes = isRecord(answer) && isRecord(answer.classes) ? answer.classes : {};
   return {
