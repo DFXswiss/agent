@@ -157,8 +157,9 @@ confirmed), and a forged end of the probation lets the sessions placed at once a
 and 24 hours - the first of them confirms the block.
 
 **A token file** (`operator:<label>`, `OPERATOR`) is no access any more (ADR-538, amended 2026-12-27): the hub orders no
-session on one, an observation of a session that still ran on one makes no limit (`none`), and the limits kept under
-such a key before stay as they are, read by nothing.
+session on one, an observation of a session that still ran on one makes no limit (`none`, also within `GRACE`), a
+runner's refusal of an order that still names one makes none either (`refuse`; the hub decides again for the session),
+and the limits kept under such a key before stay as they are, read by nothing.
 
 **The runner's own check** (ADR-818 section 5): a runner that refuses an access order provisions nothing and reports
 `access_refused`. `refuse` keeps that as a limit of kind `runner_refused` on the access the order named, with the
@@ -637,12 +638,10 @@ def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, dateti
 def _judge(seen: Observed, connection: Connection) -> tuple[str, datetime | None]:
     """The effect of an observation (module docstring) and, for an effect that is a limit's kind, its end."""
     key = seen.key
-    if key is None:
-        return NONE, None
+    if key is None or key.startswith(OPERATOR):
+        return NONE, None  # no access, or a token file, which is none any more (module docstring): never `grace`
     if seen.at - seen.provisioned < GRACE and (seen.before or seen.status not in REFUSALS):
         return GRACED, None
-    if key.startswith(OPERATOR):
-        return NONE, None  # a token file: no access any more (module docstring)
     if key.startswith(DFX_KEY):
         return (EXHAUSTED, seen.at + DFX_KEY_TIME) if seen.status == "402" else (NONE, None)
     return _subscription(connection, seen, key)
@@ -1092,12 +1091,12 @@ def refuse(connection: Connection, refused: Refused, now: datetime) -> bool:
     """Keep that the runner of a device refused the order `seq` of a session (module docstring: the runner's own
     check): the access the order names is no access on that device until `now + RUNNER_REFUSED_TIME`, for a record
     only while its version is the refused one. False for an order the hub never made; an order without an access
-    (it named none) makes no limit."""
+    (it named none) and one that names a token file, which is no access any more, make no limit."""
     row = connection.execute(_REFUSED_ORDER, (refused.session, refused.seq)).fetchone()
     if row is None:
         return False
     key = row[0]
-    if key is not None:
+    if key is not None and not key.startswith(OPERATOR):
         values = {
             "id": uuid7(int(now.timestamp() * 1000)),
             "key": key,

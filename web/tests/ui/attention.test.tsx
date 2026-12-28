@@ -49,16 +49,9 @@ import { NotificationText } from '../../src/ui/screens/notifications/text';
 import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
-import { type CredWorld, storedRecord } from '../core/credentials/world';
 import { idOf, T0 } from '../core/log/world';
 import { MODELS } from '../core/tasks/models-fixtures';
-import {
-  asked,
-  assertListItems,
-  account as hubRow,
-  SUMMARY as HUB_SUMMARY,
-  variant,
-} from '../core/subscriptions/answer';
+import { asked, account as hubRow, SUMMARY as HUB_SUMMARY, variant } from '../core/subscriptions/answer';
 import { at, record } from '../core/attention/rows';
 import { sealedRow } from '../core/pulls/rows';
 import { WEB_DIR } from '../helpers';
@@ -531,48 +524,9 @@ describe('situation view', () => {
   });
 
   it('counts a subscription that needs its owner in the tile "Needs a decision" and lists no other than tasks', async () => {
-    const SUB = '0190f000-0000-7000-8000-0000000006a1';
-    const at = '2026-11-21T00:00:00.000Z';
-    const need = { cause: 'token_expired', blocker: 'human_check', since: at };
-    // a readable reading without windows: with an unreadable one and no stored need the hub would name the need
-    // `unreadable` itself (`need_of`), so the record would ask in both cases
-    const listed = (needs: boolean) => {
-      const list = {
-        subscriptions: [
-          {
-            id: SUB,
-            owner_id: 'x',
-            primary: false,
-            version: 1,
-            epoch: 1,
-            created_at: at,
-            updated_at: at,
-            reading: { fetched_at: at, device_id: null, unreadable: false, windows: [] },
-            need: needs ? need : null,
-          },
-        ],
-      };
-      // this test serves no summary of the subscriptions: what the hub allows of the list alone
-      assertListItems(list);
-      return list;
-    };
-    /** The record of the subscription, sealed by the user (it verifies: one that does not is "not verifiable" and asks
-     *  nobody, ADR-082 section 9.14). */
-    const serveRecord = async (w: TaskWorld) => {
-      w.client.on('GET /v1/wraps', () => ({ wraps: [{ ...w.credWrap, created_at: at }] }));
-      // the record needs only the user and its `CK` of the task world (no device, no credential store)
-      const world = w as unknown as CredWorld;
-      const sealed = await storedRecord(
-        world,
-        'claude_subscription',
-        { kind: 'setup_token', email: null },
-        { id: SUB },
-      );
-      w.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
-    };
     const tile = () => screen.getByTestId('overview.count.decision');
     /** The hub counts the subscriptions that ask their owner (`subscription_requests`, owner rule 2026-12-10): the tile
-     *  shows that number, never a count of the rows this browser opened. */
+     *  shows that number; the home page reads no list of subscriptions. */
     const requests = (w: TaskWorld, count: number) => {
       const across = w.client.routes.get('GET /v1/me/attention/summary')!;
       w.client.on('GET /v1/me/attention/summary', async (body, target) => ({
@@ -584,9 +538,7 @@ describe('situation view', () => {
     // only the subscription asks: the tile counts it (0 tasks of the summary + the hub's 1), the sum of the open tasks
     // does not (it is no task), and the list, of tasks only, says that none waits
     const t = await world();
-    t.client.on('GET /v1/me/subscriptions', () => listed(true));
     requests(t, 1);
-    await serveRecord(t);
     const router = mount(t, `/o/${t.org}?show=decision`);
     const group = screen.getByTestId('attention.group.situation:decision');
     expect(await within(group).findByTestId('attention.empty')).toHaveTextContent('No task waits for a decision.');
@@ -624,31 +576,25 @@ describe('situation view', () => {
     expect(await screen.findByTestId('home.situation.subscriptions')).toBeInTheDocument();
     // a subscription that needs nothing asks nobody: no way leads there
     const none = await world();
-    none.client.on('GET /v1/me/subscriptions', () => listed(false));
     requests(none, 0);
-    await serveRecord(none);
     cleanupAll();
     mount(none, `/o/${none.org}?show=decision`);
     const third = screen.getByTestId('attention.group.situation:decision');
     expect(await within(third).findByTestId('attention.empty')).toHaveTextContent('No task waits for a decision.');
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '0'));
     expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
-    // the tile shows the hub's number, also where it differs from the rows this browser opened (a record it cannot
-    // open): the database decides
-    const differs = await world();
-    differs.client.on('GET /v1/me/subscriptions', () => listed(false));
-    requests(differs, 3);
-    await serveRecord(differs);
+    // the tile shows the hub's number, whatever it is: the database decides
+    const several = await world();
+    requests(several, 3);
     cleanupAll();
-    mount(differs, `/o/${differs.org}?show=decision`);
+    mount(several, `/o/${several.org}?show=decision`);
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '3'));
   });
 
   it('leads from "Needs a decision" to the subscriptions that need the user and lists its tasks only', async () => {
-    const at = (day: number) => `2026-11-${String(day).padStart(2, '0')}T00:00:00.000Z`;
     const sub = (index: number) => `0190f000-0000-7000-8000-0000000006b${index}`;
-    /** A world whose user has `subs` subscriptions that need a check, the first one waiting longest, and `tasks` tasks
-     *  that need a decision, as the hub counts them for the organization. */
+    /** A world whose user has `subs` subscriptions that need a check and `tasks` tasks that need a decision, as the hub
+     *  counts them. */
     const scene = async (subs: number, tasks: number) => {
       const w = await world((t) => ({
         needs_decision: Array.from({ length: tasks }, (_, index) =>
@@ -661,35 +607,10 @@ describe('situation view', () => {
         ...((await across(body, target)) as object),
         subscription_requests: subs,
       }));
-      w.client.on('GET /v1/wraps', () => ({ wraps: [{ ...w.credWrap, created_at: at(1) }] }));
+      // the figures of the hub name every one of them as asking (`owner_requests`); the page reads no list of them
       const ids = Array.from({ length: subs }, (_, index) => sub(index));
-      w.client.on('GET /v1/me/subscriptions', () => ({
-        // listed newest first: the page orders them, the longest waiting first
-        subscriptions: [...ids].reverse().map((id) => ({
-          id,
-          owner_id: 'x',
-          primary: false,
-          version: 1,
-          epoch: 1,
-          created_at: at(1),
-          updated_at: at(1),
-          reading: { fetched_at: at(1), device_id: null, unreadable: true, windows: [] },
-          need: { cause: 'token_expired', blocker: 'human_check', since: at(ids.indexOf(id) + 1) },
-        })),
-      }));
-      // the figures of the hub name every one of them as asking (`owner_requests`), in the order of the list
-      const listed = [...ids].reverse();
-      const rows = listed.map((id) => hubRow(id, { measured_at: at(1), unreadable: true }));
-      w.client.on(HUB_SUMMARY, () => asked(T0, listed, variant(T0, rows)));
-      for (const id of ids) {
-        const sealed = await storedRecord(
-          w as unknown as CredWorld,
-          'claude_subscription',
-          { kind: 'setup_token', email: null },
-          { id },
-        );
-        w.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
-      }
+      const rows = ids.map((id) => hubRow(id, { measured_at: '2026-11-01T00:00:00.000Z', unreadable: true }));
+      w.client.on(HUB_SUMMARY, () => asked(T0, ids, variant(T0, rows)));
       cleanupAll();
       mount(w, `/o/${w.org}?show=decision`);
       const group = screen.getByTestId('attention.group.situation:decision');

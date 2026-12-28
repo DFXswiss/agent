@@ -283,9 +283,9 @@ BOUNDS: dict[str, str] = {
         " kind (closed list), each line the numbers of those hours"
     ),
     "/v1/me/subscriptions/summary": (
-        "structural: per own subscription (at most 200 per provider), per subscription of another owner the caller's"
-        " sessions may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its"
-        " figure, the totals per category and provider,"
+        "structural: per own subscription (at most 200 per provider) and per subscription of another owner the caller's"
+        " sessions may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) its figure,"
+        " the totals per category and provider,"
         " the preview's points and at most 400 steps of the course, figures only (SUB-SUMMARY)"
     ),
     # agent_hub.credentials.records.MAX_MAILBOXES; paged by `before` and `limit` (contracts/changes/LISTS-ACCOUNT.md)

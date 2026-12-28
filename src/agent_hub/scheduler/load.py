@@ -133,6 +133,7 @@ from agent_hub.features import (
 )
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
+from agent_hub.orgs.logs import platform_state
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, sessionvms, settings
 from agent_hub.scheduler.canary import with_canary
@@ -723,7 +724,7 @@ def _reached(
     reads it, `agent_hub.models.access.facts_of`), the workgroup's organization is read with whether it is private, in
     the same one statement (`PRIVATE_ORG_OF`), and a session of a private organization is judged by device as its
     decision is, with the organizations its owner is an admin of (ADR-1907); while the switch is off the organization
-    alone is read (`ORG_OF`)."""
+    alone is read (`ORG_OF`). The operator's pool counts by the verified platform state, as in the decision."""
     if owner is None or len(found) < 2:
         return None
     walk = reach.walked(connection, task, owner, session)
@@ -736,7 +737,9 @@ def _reached(
     else:
         [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
     devices = [item.device_id for item in found if usable(item)]
-    return reach.subscriptions(connection, org, owner, walk, devices, private=bool(private))
+    # the operator's pool releases subscriptions of the first program alone
+    platform = None if known is None or walk.program is not None else platform_state(connection, known.root_key)
+    return reach.subscriptions(connection, org, owner, walk, devices, private=bool(private), platform=platform)
 
 
 ORG_OF = "SELECT org_id FROM hub.wg WHERE id = %s"

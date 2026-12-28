@@ -90,7 +90,8 @@ A session's gateway holds the credential it was provisioned with at the start (`
   before its gateway keeps what it holds (`_without_access`): its order names no entry a check could refuse. A pool
   that has read no list yet, an entry that is still released but cannot be opened right now and an
   entry listed without `orgs` (a hub before ADR-788) keep what they hold; an entry a list with an unreadable row does
-  not name (`Pool.unsettled`) is neither ended nor revoked. When the organization may no longer use the operator's
+  not name (`Pool.unsettled`) is neither ended nor revoked. A token file is released for nobody, whatever the list
+  says and also without one (`_holds_token_file`, ADR-538). When the organization may no longer use the operator's
   subscriptions at all, the access is withdrawn.
 - **Refused access** (HOT-26): every provisioning of a running session (renewal, reprovisioning) is noted for
   `model.revocation`, so a session whose access the provider refused (`401`) is continued once it holds a valid one.
@@ -266,6 +267,9 @@ async def _subscription_target(
     # before its delivery (`_ordered_entry`, `access.on_entry`): a binding proves no completed change
     held = await holding(env, session)
     installed = held.entry
+    if await _holds_token_file(env, session, held):
+        _line(env, f"shared_release_ended session_id={session.id} file=token_file")
+        return ENDED
     evidence = await _pool_evidence(env, session, held)
     # a restarted daemon has no pool yet: an entry the session holds or may hold makes it (`operator.ensure`)
     pool = operator.ensure(env.context, held=evidence)
@@ -310,6 +314,17 @@ async def _pool_evidence(env: SessionEnv, session: LocalSession, held: Holding) 
     if await operator.stored_binding(env.context, session.id) is not None:
         return True
     return await operator.used_pool(env.context, session.id)
+
+
+async def _holds_token_file(env: SessionEnv, session: LocalSession, held: Holding) -> bool:
+    """The entry the gateway of `session` holds - for an unknown holder the one the store binds it to
+    (`operator.stored_binding`) - is a token file. One is released for nobody (`operator.Pool.ended`, ADR-538), whatever
+    the hub lists, so its end is known without a pool: a restarted daemon whose desired state carries no list of shared
+    subscriptions makes none, and the session would keep the token."""
+    name = held.entry
+    if env.context is not None and name == access.UNKNOWN_HOLDER:
+        name = await operator.stored_binding(env.context, session.id)
+    return name not in (None, access.UNKNOWN_HOLDER) and not str(name).startswith(orders.SHARED_PREFIX)
 
 
 async def _unknown_bound(env: SessionEnv, session: LocalSession, name: str) -> str:
@@ -514,11 +529,14 @@ async def _waiting(env: SessionEnv, session: LocalSession, order: orders.Order) 
     names no access, and only an order that names one or a verified end of a release takes the access away (owner
     decision on #2371). A restarted daemon without a pool makes one when the session holds or may hold an entry of the
     pool (`_pool_evidence`); where none can be made (no list of shared subscriptions, no device identity) the gateway
-    keeps what it holds."""
+    keeps what it holds. A token file needs no pool for its end (`_holds_token_file`)."""
     if env.context is None:
         return KEEP
     held = await holding(env, session)
     installed = held.entry
+    if await _holds_token_file(env, session, held):
+        _line(env, f"shared_release_ended session_id={session.id} file=token_file seq={order.seq}")
+        return ENDED
     if operator.ensure(env.context, held=await _pool_evidence(env, session, held)) is None:
         return KEEP
     unknown = installed == access.UNKNOWN_HOLDER
@@ -815,9 +833,10 @@ def _not_served(env: SessionEnv, session: LocalSession, pool: operator.Pool, nam
         # and no access was revoked, so the gateway keeps what it holds (Review 2 of #2371 at 2fa4fcf3, finding 2)
         pool.note(f"kept:{session.id}", name, f"shared_list_absent session_id={session.id} file={_entry_text(name)}")
         return KEEP
-    # the hub's list still names the further subscription for the session, and this device could not open its record
-    # now (`operator.refresh_shared` opens the record a live session is bound to or holds, with or without an order).
-    # Nothing is known against it: the session keeps what it holds (ADR-818 section 7)
+    # the hub's list still names the further subscription - for the session, or in a row without `orgs`
+    # (`operator.Pool.unknown`) -, and this device could not open its record now (`operator.refresh_shared` tries for
+    # every session bound to it or holding it, with or without an order). Nothing is known against it: the session keeps
+    # what it holds (ADR-818 section 7)
     pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={_entry_text(name)}")
     return KEEP
 
