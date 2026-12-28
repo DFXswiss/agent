@@ -64,9 +64,9 @@ ROWS_MIN = 25
 """The rows a step reads for a page that needs fewer: a filter may throw them away."""
 PLACE = 300
 """The rows whose entries fill about one block of the primary key: rows of the same `seq // PLACE` share it."""
-PLACES = 100
+PLACES = 50
 """The places (`PLACE`) one step reads rows of at most. The blocks of the primary key are read one after the other, only
-those of the table together: 200 rows far apart took 40 to 60 ms on a cold cache."""
+those of the table together: 200 rows far apart took 40 to 60 ms on a cold cache, 60 still up to 35 ms."""
 RANGE_MIN = 20
 """The entries of a range one step reads at least, however many ranges its run has."""
 RANGES = 100
