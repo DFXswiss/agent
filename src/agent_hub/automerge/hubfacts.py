@@ -1493,8 +1493,9 @@ class Aggregate:
 
 async def _aggregate(read: Any, repo: str, head: str, base_ref: str, combined: list[dict[str, Any]]) -> Aggregate:
     """The aggregate of the head (`Aggregate`): the statuses of the head with their creator and description, newest
-    first (`GET …/commits/{sha}/statuses`; the hub's rows of a draft's head keep no description, so the query keeps them
-    from answering it, `heldchecks.Head.answer`), the controller's account (`light.controller`) and the digest of the
+    first (`GET …/commits/{sha}/statuses`; the hub's rows of a head keep no description, so the query keeps them from
+    answering it, `heldchecks.Head.answer`, and a later due time renews the build while the mirror proves the head's
+    statuses unchanged, `_stamped`), the controller's account (`light.controller`) and the digest of the
     base's `.agent/ci.json` (`gate.version_of`, as the controller stamps it). Of the controller's newest status of the
     context its state counts where its description carries that digest (`gate.version_in`); a status of any other
     account never counts, whatever its state (`combined` says whether one stands there). An unknown account, or a
@@ -3122,7 +3123,28 @@ def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dic
     if _CONTENTS_RE.fullmatch(path) is not None:
         ref = dict(query).get("ref", "")
         return {ref: job.tips[ref]} if ref in job.tips else None
+    if _stamped(held, path, query):
+        return {}
     return None if held.answer(path, query, merge) is None else {}
+
+
+def _stamped(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> bool:
+    """Whether a read is the aggregate's list of the head's statuses (`_aggregate`) and the mirror proves every status
+    of the head with its creator (`heldchecks.Head.flows`): then GitHub's answer the build read stays the same while the
+    mirror's digest of those statuses does (`mirrored.checks_digest`, part of `Seen.digest`). GitHub never changes a
+    status: a new state, description or creator is a new status with a new ID, which changes that digest, so a new or
+    foreign status or a new stamp builds again. The build itself read the list at GitHub, with the descriptions the
+    mirror does not keep: the mirror never stands for a creator or a description, it only shows that nothing was added.
+    The base's definition is a file of the base, the same while its proven tip is (`_CONTENTS_RE`)."""
+    head = held.head
+    return (
+        path == f"/repos/{held.repo}/commits/{held.sha}/statuses"
+        and query == (("per_page", str(PAGE)),)
+        and head is not None
+        and head.flows
+        and head.sha == held.sha
+        and all(item.creator_login is not None for item in head.checks.statuses)
+    )
 
 
 def _seen(

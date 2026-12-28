@@ -575,6 +575,15 @@ def test_what_the_hub_judged_itself_is_an_open_check_with_its_reason_beside_the_
         name: (tree.OPEN, reason) for name, reason in held
     }
     assert checks["lint"]["state"] == tree.MET
+    # each leads where it can be repaired: the notice to the pull request's text, the aggregate to the checks
+    links = {reason: checks[name]["link"] for name, reason in held}
+    assert links == {
+        check_details.NOTICE_MISSING: {"kind": "pull"},
+        check_details.AGGREGATE_FOREIGN: {"kind": "checks"},
+        check_details.AGGREGATE_EARLIER: {"kind": "checks"},
+        check_details.AGGREGATE_UNREAD: {"kind": "checks"},
+    }
+    assert set(tree.HELD_LINKS) == check_details.HUB_REASONS
 
 
 def test_a_matrix_job_that_never_started_is_named_without_the_placeholder_of_its_value() -> None:

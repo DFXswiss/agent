@@ -12,17 +12,25 @@ notice. GitHub is an in-memory read and the other rule modules stand-ins of thei
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, replace
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import uuid4
 
 import pytest
 
-from agent_hub.automerge import check_details, hubfacts, ignores
+from agent_hub.automerge import check_details, heldchecks, hubfacts, ignores, mirrored, standing, unchanged
 from agent_hub.automerge.rules import checks, database_notice, gate
 from agent_hub.coordinator import light as platform_light
+from agent_hub.dfx_app import identity
+from agent_hub.ghmirror import ci
 from agent_hub.mergepolicy.tree import FOUND
 from agent_hub.pulls.github_app import GitHubAppError
+from agent_runner.ci import definition as device_definition
+from agent_runner.ci.area import Area
 from tests.platform.hub.automerge.rules.fake_github import FakeGitHub, contents
 from tests.platform.hub.automerge.rules.test_rules_read_parity import GUARD_CONFIG, Read
 from tests.platform.hub.automerge.test_hubfacts_build import (
@@ -45,6 +53,8 @@ NOTICING = ("develop",)
 it."""
 LOGIN = "dfx-agent[bot]"
 """The CI controller's account (`light.controller`)."""
+CONTROLLER = platform_light.controller
+"""The hub's own `light.controller`, before the fixture `controller` stands in for it."""
 DIGEST = gate.version_of(None)
 """The digest of the base's definition of the checks: the world has no `.agent/ci.json` on the base."""
 LIFECYCLE = {
@@ -266,6 +276,167 @@ def test_the_aggregate_under_the_bases_current_definition_counts(rules: JudgedRu
     digest = gate.version_of(definition.encode("utf-8"))
     read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = [posted("success", digest=digest)]
     assert build(read)["checks"] == "success"
+
+
+DEFINITIONS = (
+    '{"checks": [{"name": "Prüfung", "command": "echo ✓ 検査"}]}\n',
+    '\ufeff{"checks": []}\r\n',
+    "",
+)
+"""Texts of the base's `.agent/ci.json` whose bytes differ from their characters: non-ASCII text, a byte order mark and
+line ends of two characters, and an empty file."""
+
+
+@pytest.mark.parametrize("text", DEFINITIONS, ids=["non-ASCII", "byte order mark", "empty"])
+def test_the_hub_counts_the_account_and_the_stamp_the_controller_writes(
+    rules: JudgedRules, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """Item 4 of Review 1 of #3884: the hub's `light.controller` and its digest of the base's text as `_aggregate`
+    takes it (`gate.version_of`) name the account and the digest the CI controller writes: `<slug>[bot]` of the slug of
+    its App (`Area.app`), and `definition.version_of` of the raw bytes of the file in front of its description
+    (`definition.stamped`). If one of them differed, no aggregate would count and the hub would stop merging the
+    repository without a word."""
+    raw = text.encode("utf-8")
+    area = SimpleNamespace(app_login=None)
+    assert asyncio.run(Area.app(cast(Area, area), {"slug": identity.load().slug})) == {}
+    monkeypatch.setattr(platform_light, "controller", CONTROLLER)
+    assert area.app_login == platform_light.controller()
+    assert gate.version_of(raw) == device_definition.version_of(raw)
+    assert gate.version_of(None) == device_definition.version_of(None)
+    read = finished()
+    read.files[gate.PATH] = base64.b64decode(contents(raw)["content"]).decode("utf-8")  # as `AppRead.file` gives it
+    stamp = device_definition.stamped(device_definition.version_of(raw), "Prüfungen bestanden ✓")
+    assert gate.version_in(stamp) == device_definition.version_in(stamp)
+    item = {"id": 77, "context": platform_light.STATUS, "state": "success", "creator": {"login": area.app_login}}
+    read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = [{**item, "description": stamp}]
+    assert build(read)["checks"] == "success"
+
+
+# -- a build that read the aggregate is renewed --------------------------------------------------------------------
+
+
+TIP, MOVED = "c" * 40, "d" * 40
+"""The base's proven tip (`standing.tips`), and its tip after a push that changed the definition of the checks."""
+
+
+@dataclass
+class Noted:
+    """The world's read, noting each read of `_aggregate` as `AppRead` notes it (`hubfacts.Ask`)."""
+
+    read: Answers
+    asks: list[hubfacts.Ask] = field(default_factory=list)
+
+    async def file(self, repo: str, path: str, ref: str) -> Any:
+        self.asks.append(hubfacts.Ask("one", f"/repos/{repo}/contents/{path}", hubfacts._asked({"ref": ref})))
+        return await self.read.file(repo, path, ref)
+
+    async def items(self, path: str, *, key: str | None = None, params: Any = None, max_pages: int = 10) -> Any:
+        self.asks.append(hubfacts.Ask("list", path, hubfacts._asked(params), key, max_pages))
+        return await self.read.items(path, key=key, params=params, max_pages=max_pages)
+
+
+def mirror_status(ident: int, login: str | None = LOGIN, context: str = platform_light.STATUS) -> ci.Status:
+    """A status of the head as the mirror keeps it: no description."""
+    return ci.Status(ident, context, "success", login)
+
+
+def mirrored_with(*statuses: ci.Status, flows: bool = True) -> mirrored.Mirrored:
+    """The pull request as the mirror proves it, the head's statuses `statuses` newest first; the digest of its rows
+    stands for `mirrored.load`'s, of which the digest of the head's checks is a part."""
+    held = ci.HeadChecks("success", statuses=statuses)
+    head = heldchecks.Head(JUDGED, NUMBER, HEAD, held, whole=True, flows=flows)
+    empty = mirrored.Listed(0, 0)
+    return mirrored.Mirrored(
+        None, uuid4(), 1, JUDGED, NUMBER, 1, HEAD, False, 1, mirrored.checks_digest(held), NOW,
+        comments=empty, reviews=empty, timeline=True, head=head,
+    )  # fmt: skip
+
+
+def covered(held: mirrored.Mirrored, tips: dict[str, str]) -> list[dict[str, str] | None]:
+    """What each read of the aggregate of a finished head stands on (`hubfacts._covers`), None for one nothing answers
+    for: then the build is not remembered and the next due time builds it whole."""
+    noted = Noted(finished())
+    assert asyncio.run(hubfacts._aggregate(noted, JUDGED, HEAD, "develop", [])).state == "success"
+    job = cast(hubfacts._Job, SimpleNamespace(held=held, tips=tips))
+    return [hubfacts._covers(cast(hubfacts.AppRead, None), ask, job, "develop", None) for ask in noted.asks]
+
+
+LATER = NOW + timedelta(seconds=60)
+"""The next due time."""
+
+
+def seen_of(held: mirrored.Mirrored) -> unchanged.Seen:
+    """What the build of `held` was built from, as `hubfacts._seen` remembers it."""
+    stood = standing.STANDING.stood(JUDGED, "develop", LATER)
+    tips = (("develop", TIP),)
+    return unchanged.Seen(
+        "inputs", held.digest, HEAD, None, None, True, tips, "develop", stood,
+        built_at=NOW, whole_at=NOW, finished=True,
+    )  # fmt: skip
+
+
+def test_a_second_due_time_with_unchanged_checks_renews_the_build() -> None:
+    """Item 1 of Review 1 of #3884: the aggregate's list of the head's statuses, which the mirror does not answer (it
+    keeps no description), stands on the mirror's digest of those statuses, and its definition on the base's tip; so
+    the build is remembered, and the next due time with the same statuses renews it instead of a whole build."""
+    held = mirrored_with(mirror_status(77))
+    assert covered(held, {"develop": TIP}) == [{"develop": TIP}, {}]
+    later = mirrored_with(mirror_status(77))
+    assert seen_of(held).same("inputs", later, {"develop": TIP}, LATER)
+
+
+@pytest.mark.parametrize(
+    "statuses",
+    [
+        (mirror_status(78), mirror_status(77)),
+        (mirror_status(78, "someone-else"), mirror_status(77)),
+        (mirror_status(78, context="agent/format"), mirror_status(77)),
+    ],
+    ids=["a new status of the controller", "a foreign status", "a status of another context"],
+)
+def test_a_new_or_foreign_status_builds_again(statuses: tuple[ci.Status, ...]) -> None:
+    """GitHub never changes a status: a new state, stamp or creator is a new status with a new ID, which changes the
+    mirror's digest, so the remembered build is not renewed."""
+    seen = seen_of(mirrored_with(mirror_status(77)))
+    assert not seen.same("inputs", mirrored_with(*statuses), {"develop": TIP}, LATER)
+
+
+def test_a_changed_definition_of_the_base_builds_again() -> None:
+    """The definition is a file of the base: its read stands on the base's proven tip, and a push that changes it moves
+    the tip, so the remembered build is not renewed."""
+    held = mirrored_with(mirror_status(77))
+    assert covered(held, {"develop": MOVED})[0] == {"develop": MOVED}
+    assert not seen_of(held).same("inputs", held, {"develop": MOVED}, LATER)
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        mirrored_with(mirror_status(77, None)),
+        mirrored_with(mirror_status(77), mirror_status(70, None)),
+        mirrored_with(mirror_status(77), flows=False),
+        replace(mirrored_with(mirror_status(77)), head=None),
+    ],
+    ids=["an unknown creator", "an older status of an unknown creator", "statuses not proven", "no checks of the head"],
+)
+def test_a_mirror_that_cannot_prove_the_statuses_never_stands_for_them(held: mirrored.Mirrored) -> None:
+    """Where the mirror lacks a creator or does not prove the head's statuses, the aggregate's read stands on nothing:
+    the build is not remembered and the next due time reads GitHub again. The mirror never lets a head pass: what
+    counts was always read at GitHub."""
+    assert covered(held, {"develop": TIP}) == [{"develop": TIP}, None]
+
+
+@pytest.mark.parametrize(
+    ("path", "query"),
+    [
+        (f"/repos/{JUDGED}/commits/{MERGE}/statuses", (("per_page", "100"),)),
+        (f"/repos/{JUDGED}/commits/{HEAD}/statuses", (("page", "2"), ("per_page", "100"))),
+        (f"/repos/{JUDGED}/commits/{HEAD}/statuses", ()),
+    ],
+    ids=["another commit", "another query", "no query"],
+)
+def test_only_the_aggregate_s_read_of_the_head_is_covered_so(path: str, query: tuple[tuple[str, str], ...]) -> None:
+    assert not hubfacts._stamped(mirrored_with(mirror_status(77)), path, query)
 
 
 @pytest.mark.parametrize("unread", ["account", "statuses", "definition"])

@@ -581,7 +581,8 @@ def test_the_migration_asks_for_the_repair_where_the_code_did(checkpoints: Check
 def test_the_migration_has_the_hub_judge_the_notice_where_the_code_did(checkpoints: Checkpoints) -> None:
     """ADR-3826, amendment of 2026-12-28: `develop` of the one repository whose workflow the judgement implements, for
     the organization that coordinates it, so the judgement holds from the first start; a rule that exists keeps its
-    other values (its row before stays in the history), and no other repository or base gets it."""
+    other values (its row before stays in the history), and no other repository or base gets it. Where it changes the
+    flag the rule names no admin (`set_by` NULL, item 3 of Review 1 of #3884); a rule with the flag set stays as it is."""
     seed, desk, api = seed_of(checkpoints), checkpoints.outbox.desk, "dfxswiss/backend"
     for repo in (AGENT, api):
         seed.repo(repo)
@@ -592,12 +593,22 @@ def test_the_migration_has_the_hub_judge_the_notice_where_the_code_did(checkpoin
     desk.execute(statement)
     found = desk.rows("SELECT repo, base, merge_after, pulls FROM hub.core_merge_rule WHERE database_notice")
     assert found == [(api, "develop", "both", "all")]
-    desk.execute("UPDATE hub.core_merge_rule SET merge_after = 'review1', database_notice = false WHERE repo = %s", api)
+    rule = "SELECT merge_after, database_notice, set_by::text, set_at FROM hub.core_merge_rule WHERE repo = %s"
+    admin = str(checkpoints.scene.admin.id)
+    desk.execute(
+        "UPDATE hub.core_merge_rule SET merge_after = 'review1', database_notice = false, set_by = %s,"
+        " set_at = now() - interval '1 day' WHERE repo = %s",
+        admin, api,
+    )  # fmt: skip
+    [(_after, _notice, _by, before)] = desk.rows(rule, api)
     desk.execute(statement)
-    assert desk.rows("SELECT merge_after, database_notice FROM hub.core_merge_rule WHERE repo = %s", api) == [
-        ("review1", True)
-    ]
-    assert desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_merge_rule'") == [(2,)]
+    [(after, notice, by, at)] = desk.rows(rule, api)
+    assert (after, notice, by) == ("review1", True, None)
+    assert at > before
+    desk.execute("UPDATE hub.core_merge_rule SET set_by = %s WHERE repo = %s", admin, api)
+    desk.execute(statement)
+    assert desk.rows(rule, api) == [("review1", True, admin, at)]
+    assert desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_merge_rule'") == [(3,)]
 
 
 def test_the_migration_names_the_release_gate_of_packages(checkpoints: Checkpoints) -> None:

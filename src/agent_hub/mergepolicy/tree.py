@@ -743,7 +743,11 @@ class Tree:
         ]
 
     def ignores(self) -> list[Node]:
-        """The rows of the list of test runs the pull request ignores and may not (`agent_hub.automerge.ignores`)."""
+        """What holds the head among the checks by the facts' list of refused rows (`agent_hub.automerge.ignores`):
+        the rows of the list of test runs the pull request ignores and may not, linked to its files, and what the build
+        holds the head for itself (`check_details.HELD`), linked by its stored reason (`HELD_LINKS`): a missing notice of
+        a database change to the pull request's text, an aggregate of the light checks that does not count to its
+        checks. A fixed lookup of the stored word: nothing is counted, ordered or judged in the request (E-101)."""
         details = self.source.details
         return [
             Node(
@@ -753,7 +757,7 @@ class Tree:
                 key=_slug("ignored", "", name),
                 name=name,
                 read_at=self.source.facts_at,
-                link=FILES,
+                link=HELD_LINKS.get(reason, FILES),
             )
             for name, reason in (() if details is None else details.ignores)
         ]
@@ -1021,6 +1025,15 @@ PULL: Mapping[str, str | int] = {"kind": "pull"}
 FILES: Mapping[str, str | int] = {"kind": "files"}
 CHECKS_TAB: Mapping[str, str | int] = {"kind": "checks"}
 SETTINGS: Mapping[str, str | int] = {"kind": "settings"}
+HELD_LINKS: Mapping[str, Mapping[str, str | int]] = {
+    "notice_missing": PULL,
+    "aggregate_foreign": CHECKS_TAB,
+    "aggregate_earlier": CHECKS_TAB,
+    "aggregate_unread": CHECKS_TAB,
+}
+"""Where a reason the build holds the head for itself leads (`Tree.ignores`): the notice of a database change is a line
+of the pull request's text, the aggregate a status among its checks; every other entry is a row of the list of test
+runs, a file of the pull request."""
 
 
 def _none_asked(node: Node) -> Node:
