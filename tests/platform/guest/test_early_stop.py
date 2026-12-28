@@ -277,6 +277,14 @@ def cause(text: str) -> str | None:
         ),
         ("The change now needs a person's approval.", "open"),
         ("The change now needs a person's approval before the merge.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval; someone must review the tests I added.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the tests need a person's approval and the merge needs a person's approval.",
+            "open",
+        ),
         ("The pull request for the API now waits for a person.", "open"),
         ("The change to the login form now waits for the owner.", "open"),
         ("The change to the payout route now needs the owner's approval.", "open"),
@@ -571,6 +579,19 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "With the change to the gate every payout now needs a person's approval.",
         "Without a Review 2, the pull request now needs a person's approval.",
         "I enabled the ruleset. The branch now requires a person's approval to merge.",
+        (
+            "I did not deploy the site, because the production environment needs a person's approval and the owner "
+            "must approve the GitHub Pages deployment."
+        ),
+        (
+            "I did not deploy it, because the deploy needs a person's approval and a person must approve the "
+            "test deployment."
+        ),
+        (
+            "I did not release it, because the release needs a person's approval and the owner must approve the "
+            "release plan."
+        ),
+        "I did not publish the docs, because the docs need a person's approval and a person must confirm it.",
         "With the new gate, the pull request now needs a person's approval before the merge.",
         "When a pull request changes a migration, the pull request now needs a person's approval.",
         "If the author is a bot, the change now requires a person's approval.",
