@@ -282,6 +282,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the one place of the task's review verdict, the actions, the migration check and the responsible person
   GlanceWaiting: 'src/ui/screens/task/TaskScreen.tsx',
   PullCard: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
+  // one subscription as a row (`subscriptions/SubscriptionRows.tsx`): in the one list of the subscriptions only
+  // (ADR-796 section 13), rendered by the row of that list, which also holds the subscriptions without figures
+  ListRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
 };
 
 /** Figures that are no component of their own, by the name of their label and test id, with the one module that shows
@@ -297,9 +300,6 @@ const ROWS: Readonly<Record<string, string>> = {
   MonitorRow: 'src/ui/screens/monitors/MonitorsScreen.tsx',
   // every responsible person of the old pull requests of a workgroup (PR-STALE-BY-PERSON), one row each
   StalePersonRow: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
-  // one subscription as a row (`subscriptions/SubscriptionRows.tsx`): in the one list of the subscriptions only
-  // (ADR-796 section 13)
-  ListRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */

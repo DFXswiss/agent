@@ -36,7 +36,13 @@ async function world(gate: Promise<void> | null = null) {
       TEXTS.map((text, n) => {
         const author = n === 2 ? t.bob.id : t.ada.id;
         const at = { org: t.org, scope: 'wg', scope_id: t.wg, wg: t.wg, task: TASK };
-        return entry(t, t.wg, 20 + n, { ...at, kind: 'whiteboard.entry', ref: `ref-${n}`, author }, { level: 'task', text });
+        return entry(
+          t,
+          t.wg,
+          20 + n,
+          { ...at, kind: 'whiteboard.entry', ref: `ref-${n}`, author },
+          { level: 'task', text },
+        );
       }),
     ),
   );

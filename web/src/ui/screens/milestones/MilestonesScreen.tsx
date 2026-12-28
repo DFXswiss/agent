@@ -299,11 +299,13 @@ export function MilestonesScreen() {
   const read = useMilestoneList(org, { state: 'open', limit: OVERVIEW_READ, ...(wg !== '' && { wg }) });
   const rows = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase(locale);
-    return (read.value?.items ?? [])
-      .map((listed): Row => ({ org, listed, directory: page.directory }))
-      // the tile and the search narrow the rows the page holds; the order by target is the hub's
-      .filter((row) => tile === null || tile === 'open' || row.listed.milestone.state === tile)
-      .filter((row) => needle === '' || name(row.listed.profile).toLocaleLowerCase(locale).includes(needle));
+    return (
+      (read.value?.items ?? [])
+        .map((listed): Row => ({ org, listed, directory: page.directory }))
+        // the tile and the search narrow the rows the page holds; the order by target is the hub's
+        .filter((row) => tile === null || tile === 'open' || row.listed.milestone.state === tile)
+        .filter((row) => needle === '' || name(row.listed.profile).toLocaleLowerCase(locale).includes(needle))
+    );
   }, [read.value, org, page.directory, query, tile, name, locale]);
   // the full list opens with the filters of this page, the state of a tile among them; the ended ones are the same list
   // by its state

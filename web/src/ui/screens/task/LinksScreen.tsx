@@ -83,13 +83,10 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
       live = false;
     };
   }, [app, searching, links, attempt]);
-  const held = useCallback(
-    ({ link }: LinkItem): boolean => {
-      const answer = answers.get(otherTask(link));
-      return answer !== 'known' && answer !== 'refused';
-    },
-    [answers],
-  );
+  const unread = (link: TaskLink): boolean => {
+    const answer = answers.get(otherTask(link));
+    return answer !== 'known' && answer !== 'refused';
+  };
   const failed = searching
     ? links.map((link) => answers.get(otherTask(link))).find((answer) => typeof answer === 'object')
     : undefined;
@@ -130,13 +127,14 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
       Row={LinkRow}
       same={sameLink}
       rowAttributes={linkAttributes}
-      // the search covers what the row says: how the tasks are linked and the other task's number and title
+      // the search covers what the row says: how the tasks are linked and the other task's number and title; a link
+      // whose task is not read yet matches every search (`held` would put all of them into the document at once)
       text={(item) => {
         const other = named.get(otherTask(item.link));
         const side = t(`ticketing.link.${linkSide(item.link)}`);
-        return `${side} ${other === undefined ? t('ticketing.links.unknown') : name(other)}`;
+        const says = `${side} ${other === undefined ? t('ticketing.links.unknown') : name(other)}`;
+        return unread(item.link) ? `${says} ${query}` : says;
       }}
-      held={held}
       ready={list.rows !== null}
       hasMore={list.more}
       loading={list.paging.loading}

@@ -841,7 +841,6 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason: 'the two times of the merge, the two choices of whose pull requests and the two for ignored test runs',
   },
-  'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
   'src/ui/screens/open-pulls/LinkedPulls.tsx': { count: 1, reason: 'the three orders (LINK_SORTS)' },
