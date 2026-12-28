@@ -23,8 +23,9 @@ stack (`Timer`, `Bench`), every one of `CALLS` calls below 100 ms (section 1), a
 percentile and the median are printed only as an aid for reports.
 
 The timed test runs only in a measuring run of the response times (ADR-3753). The plan is judged in every test run by
-`test_the_view_of_the_intents_reads_by_its_indexes_in_their_order`, on `SMALL_TOTAL` intents and without a clock, by
-the same assertions (`assert_plan`)."""
+`test_the_view_of_the_intents_reads_by_its_indexes_in_their_order` of `test_pr_intents.py`, on fewer intents and
+without a clock, by the same assertions (`assert_plan`). It stands there because `scripts/measure_response_time.py`
+takes every test of this file for a measurement of the route at this volume."""
 
 from __future__ import annotations
 
@@ -50,8 +51,6 @@ TOTAL = 50_000
 """Every seeded intent (module docstring)."""
 MINE = 30_000
 """The measured organization's intents, the oldest: the core organization holds nearly every intent in reality."""
-SMALL_TOTAL, SMALL_MINE = 4_000, 2_400
-"""The same shares for the test of the plan; the measured organization holds more intents than the view shows."""
 OTHERS = 8
 """The other organizations, which hold the newer `TOTAL - MINE` intents."""
 FIRST, WARM = 5, 15
@@ -94,7 +93,7 @@ Connect = Callable[[], "psycopg.Connection[Any]"]
 """A new connection of the hub's role and database, in autocommit."""
 
 
-def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any], total: int, mine: int) -> None:
+def seed_intents(checkpoints: Checkpoints, owner: psycopg.Connection[Any], total: int, mine: int) -> None:
     """`total` intents, the oldest `mine` of them of the measured organization, without statistics."""
     now = checkpoints.outbox.hub.clock()
     for table in SEEDED:  # no statistics of the seed until the test measured that state
@@ -110,7 +109,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org = str(scene_.org)
-    seed(checkpoints, owner, TOTAL, MINE)
+    seed_intents(checkpoints, owner, TOTAL, MINE)
     admin, reader = scene_.admin.browser, scene_.reader.browser
     path = f"/v1/orgs/{org}/pr-intents"
 
@@ -198,27 +197,6 @@ def assert_plan(connect: Connect, org: str, state: str, *, ordered: bool) -> Non
     assert "using core_pull_intent_run_" in lower, (state, found)
     if ordered:  # the newest rows in the index's order: no read of the organization's older intents
         assert "index scan using core_pull_intent_org_recorded on core_pull_intent" in lower, (state, found)
-
-
-def test_the_view_of_the_intents_reads_by_its_indexes_in_their_order(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
-) -> None:
-    """The view reads an organization's newest intents by `core_pull_intent_org_recorded` and their runs by an index of
-    the runs, never a table whole, without statistics and with them, there in the order of the index, past none of the
-    other organizations' newer intents; it reads one row more than it shows and says that it cut the list."""
-    seed(checkpoints, owner, SMALL_TOTAL, SMALL_MINE)
-    org, pool = str(checkpoints.scene.org), checkpoints.outbox.hub.pool
-
-    def connect() -> psycopg.Connection[Any]:
-        return psycopg.connect(pool.conninfo, **{**(pool.kwargs or {}), "autocommit": True})
-
-    assert_plan(connect, org, "no statistics", ordered=False)
-    owner.execute("ANALYZE " + ", ".join(SEEDED))
-    assert_plan(connect, org, "analyzed", ordered=True)
-    with connect() as connection:
-        assert len(view.read(connection, UUID(org))) == view.SHOWN + 1
-    body = ok(checkpoints.scene.reader.browser.get(f"/v1/orgs/{org}/pr-intents"))
-    assert (len(body["intents"]), body["cut"]) == (view.SHOWN, True)
 
 
 @pytest.mark.timing
