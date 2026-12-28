@@ -80,19 +80,26 @@ def fixture(lang: str, widget: str = "") -> str:
     return (FIXTURES / f"check-email-{lang}.html").read_text().replace("<!--WIDGET-->", widget)
 
 
-def classify(markup: str, prepare: str | None = None) -> Page:
-    """`CLASSIFY` of `markup` in a fresh headless Chromium (every request aborted); `prepare` runs first."""
+def classify(markup: str, prepare: str | None = None, url: str | None = None) -> Page:
+    """`CLASSIFY` of `markup` in a fresh headless Chromium (every request aborted); `prepare` runs first. With `url` the
+    page has that address (the one request answered, with `markup`)."""
 
     async def main() -> Page:
         async def abort(route: Route) -> None:
-            await route.abort()
+            if route.request.url == url:
+                await route.fulfill(body=markup, content_type="text/html; charset=utf-8")
+            else:
+                await route.abort()
 
         async with async_playwright() as driver:
             browser = await driver.chromium.launch()
             try:
                 tab = await browser.new_page(viewport={"width": 1280, "height": 800})
                 await tab.route("**/*", abort)
-                await tab.set_content(markup)
+                if url is None:
+                    await tab.set_content(markup)
+                else:
+                    await tab.goto(url)
                 if prepare is not None:
                     await tab.evaluate(prepare)
                 return pages.parse(json.dumps(await tab.evaluate(pages.CLASSIFY)))
@@ -211,3 +218,80 @@ def test_the_view_is_the_area_of_the_picture_without_the_scrollbar() -> None:
     )
     found = classify(EMAIL_PAGE.replace("<!--WIDGET-->", OPEN_WIDGET), wider)
     assert (found.kind, found.width, found.height) == ("challenge", 1280, 800)
+
+
+# --- the pages of the second provider's device-code login ------------------------------------------------------------
+
+DEVICE = "https://auth.example.test/codex/device"
+CONSENT = "https://auth.example.test/sign-in/codex/consent"
+
+
+def of(body: str, url: str = DEVICE, lang: str = "en") -> Page:
+    return classify(f'<!doctype html><html lang="{lang}"><title>Sign in</title><body>{body}</body></html>', None, url)
+
+
+@pytest.mark.parametrize(
+    ("body", "marks"),
+    [
+        ('<input name="user_code"><button>Continue</button>', {"device-code", "submit"}),
+        ('<input name="user_code"><input type="submit" value="Go">', {"device-code", "submit"}),
+        (
+            '<input maxlength="1">' * 4 + "<button>Weiter</button>",
+            {"device-code-0", "device-code-1", "device-code-2", "device-code-3", "submit"},
+        ),
+    ],
+)
+def test_the_page_for_the_one_time_code_is_found_by_its_address(body: str, marks: set[str]) -> None:
+    found = of(body)
+    assert (found.kind, found.marks) == ("device_code", frozenset(marks))
+    assert of(body, "https://auth.example.test/elsewhere").kind != "device_code"
+
+
+@pytest.mark.parametrize("url", [DEVICE, CONSENT])
+@pytest.mark.parametrize("button", ["Continue", "Weiter", "Authorize", "Allow access"])
+def test_the_consent_after_the_code_is_the_allow_page(url: str, button: str) -> None:
+    found = of(f"<p>Sign in to the program</p><button>{button}</button>", url)
+    assert (found.kind, found.marks) == ("authorize", frozenset({"authorize"}))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Enable device code authorization in your security settings.",
+        "Device code authorization is disabled for this workspace.",
+        "Device code login is not enabled for your account.",
+    ],
+)
+def test_an_account_that_allows_no_one_time_code_is_told_apart(text: str) -> None:
+    assert of(f"<p>{text}</p><button>Continue</button>").kind == "device_off"
+
+
+def test_the_sign_in_before_the_code_is_every_providers() -> None:
+    """At the address of the device page the provider first asks for the account: the same `email` page, and the same
+    `challenge`."""
+    form = '<input type="email" name="email"><button>Continue</button>'
+    assert (of(form).kind, of(form).marks) == ("email", frozenset({"email", "continue"}))
+    assert of(form + OPEN_WIDGET).kind == "challenge"
+
+
+@pytest.mark.parametrize("button", ["Log in with a one-time code", "Email code", "Einmalcode senden"])
+def test_a_password_page_offers_the_code_by_mail(button: str) -> None:
+    body = f'<input type="password" name="password"><button>Continue</button><button>{button}</button>'
+    found = of(body, "https://auth.example.test/log-in/password")
+    assert (found.kind, found.marks) == ("password", frozenset({"use-code"}))
+    without = of('<input type="password" name="password"><button>Continue</button>', "https://auth.example.test/log-in")
+    assert without.kind == "unknown"  # nothing types a password
+
+
+@pytest.mark.parametrize(
+    ("text", "box", "implied"),
+    [
+        ("By clicking Continue you agree to our Terms.", "", True),
+        ("", "", False),
+        ("By continuing, you agree.", '<label><input type="checkbox"> I accept the Terms</label>', False),
+    ],
+)
+def test_a_registration_whose_button_accepts_the_terms_says_so(text: str, box: str, implied: bool) -> None:
+    body = f'<input name="name" autocomplete="name">{box}<p>{text}</p><button>Continue</button>'
+    found = of(body, "https://auth.example.test/about-you")
+    assert (found.kind, found.implied) == ("register", implied)

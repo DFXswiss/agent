@@ -1,4 +1,4 @@
-"""Mailbox automation of the Claude subscription login (05-runner.md section 11.3, ADR-011, ADR-100).
+"""Mailbox automation of the subscription logins of both agent programs (05-runner.md section 11.3, ADR-011, ADR-100).
 
 Instead of relaying the authorize URL to the user, the runner drives the provider's pages itself in the login's own
 browser sandbox (`agent_runner.login.sandbox`: a login VM, or a browser process) and reads the sign-in mail from the
@@ -17,7 +17,20 @@ double's markers) and handled once, then the automation waits for a different pa
 - `register` - a new account: the name and date of birth of `plan.account` are filled, only the boxes whose consent
   the owner gave are ticked (`account_missing`, `consent_missing` otherwise) - progress `registered`;
 - `authorize` - the allow button; `code` - progress `authorized`, the code is read;
+- `password` - the button that has a code sent by mail instead is pressed: the platform holds no password;
 - `error`, or no known page in time - `unknown_page`.
+
+A **device-code login** (`confirm`, the second agent program; ADR-1882 amendment of 2026-12-27 "one login") opens the
+address its program shows and has two steps of its own; everything else is the same code:
+
+- `device_code` - the program's one-time code is typed (`DeviceCode.code`); the consent page after it is `authorize`;
+- the login is through when the program ends by itself (`DeviceCode.ended`), whatever page is shown then - progress
+  `authorized`;
+- `device_off` - the account does not allow device-code logins: `device_code_off`. Its holder, or the administrator of
+  its workspace, allows them once in the provider's settings; the platform never changes a security setting of an
+  account.
+
+Its sign-in mail comes from `program_mail_from` and carries a code only: no link of a mail is ever opened for it.
 
 Every failure raises `AutomationFailed` with the reason the response names (`REASONS`); the caller falls back to the
 relay. The magic link, the codes, the account data and the mailbox password are never logged.
@@ -58,9 +71,11 @@ REASONS = frozenset(
         "unknown_page",
         "mail_timeout",
         "browser_failed",
+        "device_code_off",
     }
 )
-"""The `reason` values of the fall-back response (`contracts/requests/claude.login.response.json`)."""
+"""The `reason` values of the fall-back response (`contracts/requests/claude.login.response.json`,
+`program.login.response.json`, which alone has `device_code_off`)."""
 MAX_STEPS = 16
 _MAIL_LOCKS: dict[tuple[int, str, int, str], asyncio.Lock] = {}
 """One lock per mailbox: logins that share a mailbox (aliases) take turns from the address entered to `mail_turn_hold`
@@ -98,6 +113,18 @@ class Plan:
     mailbox: Mailbox
     email: str
     account: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class DeviceCode:
+    """What a device-code login adds: the code its program shows and whether the program has ended."""
+
+    code: str
+    ended: Callable[[], bool]
+
+
+class Ended(Exception):
+    """The program of a device-code login ended: nothing is left to do in the browser."""
 
 
 def mailbox_fields(body: Mapping[str, Any]) -> tuple[Mailbox, str] | None:
@@ -152,7 +179,9 @@ class Driver:
         human: Human,
         end: float,
         clock: Callable[[], float],
+        device: DeviceCode | None = None,
     ) -> None:
+        self.device = device
         self.sandbox = sandbox
         self.plan = plan
         self.url = url
@@ -174,6 +203,8 @@ class Driver:
         """The first page that is neither transient nor `leave`, within `page_timeout` (else `unknown_page`)."""
         deadline = min(self.loop.time() + self.opts.page_timeout, self.end)
         while True:
+            if self.device is not None and self.device.ended():
+                raise Ended
             page = await classify(self.sandbox)
             if page.kind not in TRANSIENT and page.kind != leave:
                 return page
@@ -184,6 +215,9 @@ class Driver:
     async def run(self) -> str:
         try:
             return await self._run()
+        except Ended:
+            await self.progress("authorized")
+            return ""
         finally:
             self.release()
 
@@ -211,7 +245,11 @@ class Driver:
                 "check_email": self.check_email,
                 "register": self.register,
                 "authorize": self.authorize,
+                "password": self.password,
+                "device_code": self.device_code,
             }.get(page.kind)
+            if page.kind == "device_off":
+                raise AutomationFailed("device_code_off")
             if handler is None:
                 raise AutomationFailed("unknown_page")
             await handler(page)
@@ -249,6 +287,17 @@ class Driver:
         mailbox, opts = self.plan.mailbox, self.opts
         since = self.since if self.since is not None else self.clock()
         try:
+            if self.device is not None:
+                code = None
+                if with_code:
+                    code = await asyncio.to_thread(
+                        mailcode.newest_code_of,
+                        mailbox,
+                        since,
+                        senders=opts.program_mail_from,
+                        imap_factory=opts.imap_factory,
+                    )
+                return None if code is None else ("code", code)
             link = await asyncio.to_thread(
                 mailcode.newest_link,
                 mailbox,
@@ -271,6 +320,8 @@ class Driver:
 
     async def check_email(self, page: Page) -> None:
         with_code = "mail-code" in page.marks
+        if self.device is not None and not with_code:  # only a code is read from its mail, never a link
+            raise AutomationFailed("unknown_page")
         if self.since is None:
             self.since = self.clock()
         while True:
@@ -303,6 +354,8 @@ class Driver:
         if needs_birth and not isinstance(birth, str):
             raise AutomationFailed("account_missing")
         consents = set(account.get("consents") or ())
+        if page.implied and "terms" not in consents:  # the button itself accepts the terms
+            raise AutomationFailed("consent_missing")
         if any(box.required and box.kind not in consents for box in page.boxes):
             raise AutomationFailed("consent_missing")
         # a box is ticked exactly when its consent was given: a pre-ticked one without consent is unticked
@@ -324,6 +377,28 @@ class Driver:
     async def authorize(self, page: Page) -> None:
         await self.sandbox.click(target("authorize"))
 
+    async def password(self, page: Page) -> None:
+        await self.hold()
+        self.read = False
+        self.since = self.clock()
+        await self.sandbox.click(target("use-code"))
+
+    async def device_code(self, page: Page) -> None:
+        if self.device is None:
+            raise AutomationFailed("unknown_page")
+        code = self.device.code
+        if "device-code" in page.marks:
+            await self.sandbox.type(target("device-code"), code)
+        else:  # one input per character, without the dash between the halves
+            letters = code.replace("-", "")
+            cells = [mark for mark in page.marks if mark.startswith("device-code-")]
+            if len(cells) != len(letters):
+                raise AutomationFailed("unknown_page")
+            for index, letter in enumerate(letters):
+                await self.sandbox.type(target(f"device-code-{index}"), letter)
+        if "submit" in page.marks:
+            await self.sandbox.click(target("submit"))
+
     async def code(self, page: Page) -> str:
         await self.progress("authorized")
         if page.code is None or not CODE_RE.fullmatch(page.code):
@@ -344,8 +419,62 @@ async def authorize(
 ) -> str:
     """Drive the pages in `sandbox` (module docstring); the authorization code. `budget` bounds the whole run in
     seconds, `clock` is the wall clock the mail's date is compared with."""
+    return await _drive(
+        url,
+        plan,
+        device=None,
+        sandbox=sandbox,
+        opts=opts,
+        progress=progress,
+        human=human,
+        budget=budget,
+        clock=clock,
+    )
+
+
+async def confirm(
+    url: str,
+    plan: Plan,
+    *,
+    device: DeviceCode,
+    sandbox: Sandbox,
+    opts: LoginOptions,
+    progress: Progress,
+    human: Human,
+    budget: float,
+    clock: Callable[[], float],
+) -> str:
+    """Drive the pages of a device-code login until its program ends (module docstring), as `authorize`; no code comes
+    back."""
+    return await _drive(
+        url,
+        plan,
+        device=device,
+        sandbox=sandbox,
+        opts=opts,
+        progress=progress,
+        human=human,
+        budget=budget,
+        clock=clock,
+    )
+
+
+async def _drive(
+    url: str,
+    plan: Plan,
+    *,
+    device: DeviceCode | None,
+    sandbox: Sandbox,
+    opts: LoginOptions,
+    progress: Progress,
+    human: Human,
+    budget: float,
+    clock: Callable[[], float],
+) -> str:
     end = asyncio.get_running_loop().time() + min(budget, opts.mail_wait)
-    driver = Driver(sandbox, plan, url=url, opts=opts, progress=progress, human=human, end=end, clock=clock)
+    driver = Driver(
+        sandbox, plan, url=url, opts=opts, progress=progress, human=human, end=end, clock=clock, device=device
+    )
     try:
         return await driver.run()
     except SandboxError as error:

@@ -22,9 +22,11 @@ anything. This net keeps it so:
   fetches, opens or calls anything, and none of them is discovered by a runner device's request service; `model.login`
   is only that handler's - the login area handles the second program's login as its own kind `program.login`;
 - the runner's closed lists hold the family `openai` exactly where the first program's kinds are (the kinds it
-  provisions) and never the family `google`: the kinds `credential.check` checks (`login.requests.CHECK_KINDS`, none of
-  either family), the kinds it provisions, the device requests it handles and the features it announces;
-- `credential.check` of such a kind fails at once, before any credential is read or any provider called.
+  provisions; of the kinds `credential.check` checks, `login.requests.CHECK_KINDS`, its subscription, as ADR-1027's
+  amendment of 2026-12-14 names that path for both programs and ADR-1882's of 2026-12-27 builds it) and never the
+  family `google`: the kinds it checks and provisions, the device requests it handles and the features it announces;
+- `credential.check` of any other of these kinds (`UNCHECKED`) fails at once, before any credential is read or any
+  provider called.
 """
 
 from __future__ import annotations
@@ -48,11 +50,13 @@ from agent_runner.model import provision
 from agent_runner.sync import ws
 
 ROOT = Path(__file__).resolve().parents[3]
-KINDS = ("openai_api_key", "openai_subscription", "google_api_key", "google_subscription")
 CENTRAL_KINDS = ("google_api_key", "google_subscription")
 """The kinds that stay the central executor's (the relay-only family)."""
 DIRECT_KINDS = ("openai_api_key", "openai_subscription")
 """The second program's kinds, handled like the first program's (owner decision of 2026-12-14)."""
+UNCHECKED = ("openai_api_key", *CENTRAL_KINDS)
+"""The kinds no `credential.check` takes: the central executor's, and the second program's API key, whose check is not
+built."""
 CK_KINDS = DIRECT_KINDS
 """The second agent program's kinds: records under the owner's `CK` like the first program's (owner decision of
 2026-12-14)."""
@@ -103,8 +107,8 @@ def test_the_scan_finds_a_mention() -> None:
 
 
 def test_the_closed_lists_of_the_runner_hold_only_the_direct_family() -> None:
-    for kind in KINDS:
-        assert kind not in login_requests.CHECK_KINDS
+    assert set(login_requests.CHECK_KINDS) == {"anthropic_api_key", "claude_subscription", "openai_subscription"}
+    assert not set(UNCHECKED) & set(login_requests.CHECK_KINDS)
     for kind in CENTRAL_KINDS:
         assert kind not in runner_credential.KINDS
         assert all(kind not in kinds.values() for kinds in provision.CREDENTIAL_KINDS.values())
@@ -170,7 +174,7 @@ class _Flow:
         self.answers.append((body, final))
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", UNCHECKED)
 def test_a_check_of_such_a_kind_is_refused_before_any_credential(kind: str, monkeypatch: Any) -> None:
     """Even a `credential.check` that names such a kind (the hub never routes one to a runner; only a forged body
     inside the sealed envelope could) fails at once: the runner opens no record and calls no provider."""

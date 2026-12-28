@@ -334,6 +334,26 @@ def test_a_prompt_the_guest_submits_itself_takes_exactly_its_own_unused_registra
     assert len(bodies(context, "session.state")) == 2
 
 
+def test_what_a_caller_stages_names_the_sender_of_the_row_and_comes_before_the_acceptance(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """`decide` with `stage`: typed text takes the oldest registration of the same text and stages its sender; when
+    the staging fails nothing is accepted, and a refused text stages nothing."""
+    prompts.register(session_id(), PROMPT_ID, "same", SPEAKER)
+    staged: list[str | None] = []
+
+    def full(_sender: str | None) -> None:
+        raise OSError("full")
+
+    with pytest.raises(OSError, match="full"):
+        prompts.decide(session_id(), "same", stage=full)
+    assert bodies(context, "session.state") == []
+    assert prompts.decide(session_id(), "same", stage=staged.append) == (True, SPEAKER)
+    assert prompts.decide(session_id(), "same", stage=staged.append) == (True, None)
+    assert prompts.decide(session_id(), "same", delivering=True, stage=staged.append) == (False, None)
+    assert staged == [SPEAKER, None]
+
+
 def test_the_purge_forgets_the_count_and_the_turns_the_rows_hold(
     context: ControlContext, prompts: PromptRegistry
 ) -> None:

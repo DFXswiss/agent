@@ -4,8 +4,10 @@
 // token, key or password reaches the DOM.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { b64uDecode } from '../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { bodyJson } from '../../src/core/encoding/json';
-import { sealResponse } from '../../src/core/crypto/request';
+import { openRequest, sealResponse } from '../../src/core/crypto/request';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { PROFILE_CLAIM } from '../../src/core/credentials/address';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -48,6 +50,7 @@ interface Sent {
   id: string;
   kind: string;
   follows: string;
+  envelope: never;
   bodies: { body: unknown; final: boolean }[];
   state: string;
   /** Grows with every change: the `device_response` hint the watcher reacts to. */
@@ -60,11 +63,13 @@ function device(t: CredWorld) {
   let refuse: HubError | null = null;
   t.client.on('POST /v1/device-requests', (body) => {
     if (refuse !== null) throw refuse;
-    const header = (body as { envelope: { header: { id: string; kind: string; follows: string } } }).envelope.header;
+    const envelope = (body as { envelope: { header: { id: string; kind: string; follows: string } } }).envelope;
+    const header = envelope.header;
     const request: Sent = {
       id: header.id,
       kind: header.kind,
       follows: header.follows,
+      envelope: envelope as never,
       bodies: [],
       state: 'delivered',
       tick: 0,
@@ -118,10 +123,17 @@ function device(t: CredWorld) {
     request.tick += 1;
     await act(async () => noteResponse(t.store, request.id, request.tick));
   };
+  /** The body of a sent request as the device reads it. */
+  const opened = async (index: number) => {
+    const signer = b64uDecode(t.me.identity.public().sig);
+    const plain = await openRequest(t.device.identity.kem, sent[index]!.envelope, signer);
+    return JSON.parse(fromUtf8(plain)) as Record<string, unknown>;
+  };
   return {
     sent,
     respond,
     setState,
+    opened,
     refuse: (error: HubError | null) => {
       refuse = error;
     },
@@ -921,6 +933,34 @@ describe('the second agent program’s login on a device', () => {
     fireEvent.click(screen.getByTestId('openai-login.close'));
     expect(screen.queryByTestId('openai-login')).toBeNull();
     expect(screen.getByTestId('openai-login.connect')).toHaveTextContent(/^Connect again$/);
+  });
+
+  it('runs by itself with the stored mailbox, as the first program’s login does', async () => {
+    const t = await programWorld();
+    const d = device(t);
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('openai-login.connect'));
+    await screen.findByTestId('openai-login.start');
+    // without a stored mailbox the automatic mode is shown and cannot be chosen
+    expect(screen.getByTestId('openai-login.mode.manual')).toBeChecked();
+    expect(screen.getByTestId('openai-login.mode.automatic')).toBeDisabled();
+    cleanup();
+    await seed(t, 'mailbox', MAILBOX);
+    const features = ['subscriptions', 'subscriptions.addresses', 'login.program', 'login.program_options'];
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
+    credentialsPage(t);
+    // the list of the first visit is shown until the new one, which names the mailbox, is read
+    await screen.findByTestId('credentials.item.mailbox');
+    fireEvent.click(await screen.findByTestId('openai-login.connect'));
+    fireEvent.click(await screen.findByTestId('openai-login.start'));
+    await screen.findByTestId('openai-login.waiting');
+    expect(await d.opened(0)).toEqual({ kind: 'openai_subscription', mode: 'automatic', extended: true });
+    await d.respond(0, { step: 'progress', stage: 'mail_code_received' });
+    expect(await screen.findByTestId('openai-login.progress')).toHaveAttribute('data-stage', 'mail_code_received');
+    const url = 'https://auth.example.com/codex/device';
+    await d.respond(0, { step: 'authorize', url, automation: 'failed', reason: 'device_code_off' });
+    expect(await screen.findByTestId('openai-login.automation-reason')).toHaveTextContent('security settings');
+    expect(screen.getByTestId('openai-login.open')).toHaveAttribute('href', url);
   });
 
   it('shows an address without a code, the failures of the device, of the start and of the hub, and tries again', async () => {

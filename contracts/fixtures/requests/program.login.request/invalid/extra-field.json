@@ -1,4 +1,4 @@
 {
   "kind": "openai_subscription",
-  "mode": "manual"
+  "extra": true
 }

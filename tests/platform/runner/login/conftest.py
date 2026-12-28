@@ -24,12 +24,15 @@ import pytest
 
 from agent_cli.account_login import Mailbox, newest_magic_link
 from agent_doubles.common.client import DoubleClient
+from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_doubles.mail.double import MailDouble
 from agent_doubles.mail.testca import DoubleCA
+from agent_runner import config as runner_config
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.automation import magic_pattern
+from agent_runner.login.mailcode import newest_code
 from agent_runner.login.relay import LoginOptions
 from agent_runner.quota.reader import QuotaOptions
 from agent_runner.requests.service import RequestService, service_for
@@ -104,6 +107,8 @@ class Login:
 
 MAIL_FROM = "Claude <no-reply@mail.anthropic.com>"
 """The double sends from an address at the production sender domain `mail.anthropic.com` (`LoginOptions.mail_from`)."""
+PROGRAM_MAIL_FROM = "Codex <no-reply@tm.openai.com>"
+"""The same for the second provider (`LoginOptions.program_mail_from`)."""
 Json = dict[str, Any]
 
 
@@ -131,7 +136,11 @@ def doubles(login_ca: DoubleCA, monkeypatch: pytest.MonkeyPatch) -> Iterator[Cal
         mail.add_account(USER, PASSWORD)
         assert mail.smtp is not None
         auth = AuthPageDouble(
-            ca=login_ca, smtp=(mail.smtp.host, mail.smtp.port), scenario=scenario, mail_from=MAIL_FROM
+            ca=login_ca,
+            smtp=(mail.smtp.host, mail.smtp.port),
+            scenario=scenario,
+            mail_from=MAIL_FROM,
+            program_mail_from=PROGRAM_MAIL_FROM,
         ).start()
         started.append(auth)
         return Login(mail, auth, DoubleClient(auth.url, timeout=10), login_ca)
@@ -164,6 +173,22 @@ def full_argv(login: Login, *extra: str) -> tuple[str, ...]:
         "auth",
         "login",
         "--claudeai",
+        "--auth-url",
+        login.auth.page_url,
+        "--ca-file",
+        str(login.ca.ca_file),
+        *extra,
+    )
+
+
+def device_argv(login: Login, *extra: str) -> tuple[str, ...]:
+    """The login-CLI double as the second program's device-code login (`login --device-auth`)."""
+    return (
+        sys.executable,
+        "-m",
+        "agent_doubles.login_cli",
+        "login",
+        "--device-auth",
         "--auth-url",
         login.auth.page_url,
         "--ca-file",
@@ -209,6 +234,118 @@ def code_for(login: Login, url: str) -> str:
     return page.forms.code
 
 
+def confirm_by_hand(login: Login, url: str, user_code: str) -> None:
+    """What a person does with the address and the one-time code of a device-code login, in their own browser
+    (HTTP-level walk: e-mail, the code of the mail, the one-time code, the consent)."""
+    assert login.mail.imaps is not None
+    browser, base = Browser(login.ca), login.auth.page_url
+    since = login.auth.clock()
+    page = browser.open(url)
+    assert page.kind == "email", page.text
+    page = browser.open(base + "/login", {"email": USER, **page.forms.fields})
+    assert page.kind == "check-email", page.text
+    box = Mailbox("127.0.0.1", USER, PASSWORD, login.mail.imaps.port)
+    mailed = newest_code(box, since, mail_from="tm.openai.com")
+    assert mailed is not None
+    page = browser.open(base + "/login/code", {"code": mailed})
+    assert page.kind == "device-code", page.text
+    page = browser.open(url, {"code": user_code})
+    assert page.kind == "authorize", page.text
+    page = browser.open(base + codes.CONSENT_PATH, page.forms.fields)
+    assert page.kind == "signed-in", page.text
+
+
+@dataclass(frozen=True)
+class Provider:
+    """One provider's subscription login. Every suite of a login takes both (`provider`): the same test, the same steps
+    and the same answers; only what a provider's own pages and program give differs, and it stands here (one login for
+    both providers, ADR-1882 amendment of 2026-12-27)."""
+
+    name: str
+    request: str
+    """The kind of the device request."""
+    record: str
+    fields: tuple[tuple[str, str], ...]
+    """What the root body names besides the options."""
+    domain: str
+    """The domain of the sign-in mail's sender."""
+    mailed: str
+    """The progress stage of the read sign-in mail."""
+    milestones: tuple[str, ...]
+    """What a login through the inbox does at the provider."""
+
+    @property
+    def device_code(self) -> bool:
+        return self.request == "program.login"
+
+    def root(self, **options: Any) -> Json:
+        return {**dict(self.fields), **options}
+
+    def primary(self, login: Login, *extra: str) -> Json:
+        """The program's login of a primary record, as an argument of `run_request`."""
+        return {"argv": device_argv(login, *extra) if self.device_code else cli_argv(login, *extra)}
+
+    def further(self, login: Login, *extra: str) -> Json:
+        """The program's login of the record a request names."""
+        if self.device_code:
+            return {"argv": device_argv(login, *extra)}
+        return {"config": {"subscription_login_argv": full_argv(login, *extra)}}
+
+    def asked(self, answer: Json, **rest: Any) -> Json:
+        """The answer that asks a person: the address and, where the program shows one, its one-time code."""
+        code = {"user_code": codes.device_code(codes.DEFAULT_SEED, 1)} if self.device_code else {}
+        return {"step": "authorize", "url": answer["url"], **code, **rest}
+
+    async def by_hand(self, run: Run, login: Login, answer: Json) -> None:
+        """The person finishes the login `answer` asked for; it ends `done`."""
+        if self.device_code:
+            await asyncio.to_thread(confirm_by_hand, login, answer["url"], answer["user_code"])
+            await run.settle()
+            assert run.bodies()[-1] == {"step": "done"}
+            return
+        follow = await run.follow({"code": await asyncio.to_thread(code_for, login, answer["url"])})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "done"}]
+
+    def tokens(self) -> Json:
+        """The tokens of the first login of a double, as its record keeps them."""
+        seed = codes.DEFAULT_SEED
+        if self.device_code:
+            return {
+                "token": codes.device_token(seed, 1, USER),
+                "refresh_token": codes.derive(seed, "device-refresh", 1),
+                "account_id": codes.account_uuid(seed, USER),
+                "expires_at": "2100-01-01T00:00:00.000Z",
+            }
+        return {"token": codes.access_token(seed, 1)}
+
+
+FIRST = Provider(
+    "first",
+    "claude.login",
+    "claude_subscription",
+    (),
+    "mail.anthropic.com",
+    "magic_link_received",
+    ("mail_sent", "signed_in", "authorized", "code_page", "token"),
+)
+SECOND = Provider(
+    "second",
+    "program.login",
+    "openai_subscription",
+    (("kind", "openai_subscription"),),
+    "tm.openai.com",
+    "mail_code_received",
+    ("mail_sent", "signed_in", "code_entered", "device_code", "authorized", "token"),
+)
+
+
+@pytest.fixture(params=[FIRST, SECOND], ids=lambda found: found.name)
+def provider(request: pytest.FixtureRequest) -> Provider:
+    found: Provider = request.param
+    return found
+
+
 FAST = LoginOptions(
     url_wait=20.0,
     prompt_wait=20.0,
@@ -228,6 +365,7 @@ class Run:
     service: RequestService
     root: str
     tmp_dir: Path
+    kind: str = "claude.login"
     seen: list[Json] = field(default_factory=list)
 
     def bodies(self, request_id: str | None = None) -> list[Json]:
@@ -245,7 +383,7 @@ class Run:
         return self.bodies(request_id)
 
     async def follow(self, body: Json, *, user: str = "alice") -> str:
-        follow_id = self.env.hub.add_request(seal_request("claude.login", body, user=user, follows=self.root))
+        follow_id = self.env.hub.add_request(seal_request(self.kind, body, user=user, follows=self.root))
         await self.service.process(follow_id)
         return follow_id
 
@@ -288,7 +426,8 @@ def run_request(
     before: Callable[[Env], None] | None = None,
 ) -> None:
     """Run one root request of `kind` with `body` through the service; `check(run)` drives follow-ups and asserts;
-    `before(env)` prepares the hub before the root is processed."""
+    `before(env)` prepares the hub before the root is processed. `argv` stands for the login command of a primary
+    record, and for the second program's fixed one (`config.PROGRAM_LOGIN_ARGV`)."""
 
     async def main() -> None:
         async with kit_env(dsn) as env:
@@ -318,7 +457,7 @@ def run_request(
             assert service is not None
             root = env.hub.add_request(seal_request(kind, body))
             await service.process(root)
-            run = Run(env=env, service=service, root=root, tmp_dir=cfg.tmp_dir)
+            run = Run(env=env, service=service, root=root, tmp_dir=cfg.tmp_dir, kind=kind)
             try:
                 await check(run)
             finally:
@@ -326,7 +465,9 @@ def run_request(
             assert run.leftovers() == []
             contract_violations(env)
 
-    asyncio.run(main())
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(runner_config, "PROGRAM_LOGIN_ARGV", argv)
+        asyncio.run(main())
 
 
 def contract_violations(env: Env) -> None:
@@ -337,9 +478,10 @@ def contract_violations(env: Env) -> None:
         kind = stored.envelope["header"]["kind"]
         for body in env.hub.bodies(request_id):
             problems += SCHEMAS.errors(f"requests/{kind}.response.json", body)
-    record = env.hub.records.get((ALICE, "claude_subscription"))
     device = env.context.identity.device.device_id
-    if record is not None and credential_format.check_header(record["header"])["author"] == device:
-        plain = credential_format.open_credential(ck(), record, env.hub.device_public)
-        problems += SCHEMAS.errors("credentials/claude_subscription.json", parse_json(plain))
+    for kind in (FIRST.record, SECOND.record):
+        record = env.hub.records.get((ALICE, kind))
+        if record is not None and credential_format.check_header(record["header"])["author"] == device:
+            plain = credential_format.open_credential(ck(), record, env.hub.device_public)
+            problems += SCHEMAS.errors(f"credentials/{kind}.json", parse_json(plain))
     assert problems == []
