@@ -763,7 +763,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `actor_id` is the member who asked, null for a start the hub ordered itself ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     It starts them as the comment `/agent-ci run <head sha> [<check> ...]` does (ADR-889 section 2 point 5); the hub stores it `open` and answers at once (`hub.ci_start`).
     Refusals: `403 forbidden` without write rights; a session `403 mode_needs_instruction`; `404 not_found` for a pull request of a repository the organization does not keep and coordinate, or one no task of the workgroup is linked to.
-    Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head) or `duplicate` (a start of the head is open), each audited `pr.ci_start` with result `denied`.
+    Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head) or `duplicate` (a member's start of the head is open), each audited `pr.ci_start` with result `denied`.
     `state` is `open`, `taken` or `refused` (with the controller's one `reason` `unknown_check`).
     While the row stays open, a read derives from the kept pull request `not_open` (the pull request closed), `not_the_head` (its head was pushed over) or `expired` (older than one hour).
     Audit `pr.ci_start {event, state, reason, checks}`; read audit `read.workgroup.ci_starts`; while the switch is off the routes do not exist (`404`)
@@ -4864,10 +4864,12 @@ The task row always carries it (`task_row.handling`).
     Since the ADR-1012 amendment of 2026-12-23 these `defaults` are `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`.
     The release that brings that amendment ships with the former `defaults` `claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5-5`, `session`; the 5.6 values follow with a later change, once every runner device is updated (ADR-1012, rollout amendment of 2026-12-23).
     Since the rollout was carried out on 2026-12-24 (#2367) these `defaults` are `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`.
+    Since the ADR-1012 amendment of 2026-12-27 `settings` and `defaults` also carry `default_modes`, the working modes the clients preselect for a new task: `[]` (DFX's default) or `["coordinator"]`.
     Feature route
 - Method and path: `PUT /v1/orgs/{org}/task-handling`
   - Auth, right: browser, `org:admin`
   - Answer: body with all four values → the answer of `GET`; a model the catalog allows for no access kind `400 params_invalid` at the field (the rule of ADR-641 §1); an unknown handling `400 request_invalid`; an unchanged setting writes nothing; audit `org.task_handling` with the changed values.
+    Optional `default_modes` (at most `coordinator`, else `400 request_invalid`); without it the stored one stays.
     Feature route
 
 The first prompt (or `start_agent`) of a `todo` task makes it `session` in the same transaction (audit
@@ -5614,9 +5616,10 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
 - Endpoint: `POST /v1/deploy-targets/{id}/retire`
   - Auth, right: browser, `wg:write`
   - Request → Response: `{}` → `{}`; sets `retired_at`, changes nothing else and deletes nothing; a retired target accepts no entry and no change (`404 not_found`), its entries stay readable for members
-- Endpoint: `GET /v1/deploy-targets/{id}/entries?after&limit`
+- Endpoint: `GET /v1/deploy-targets/{id}/entries?after&before&limit`
   - Auth, right: `anon_or_browser`: the device (an unsigned request with the device headers below) or a member who reads the workgroup (read resource `deploy_target.entries`)
   - Request → Response: → `{entries:[{entry, received, seq}], more, next}`, the entries with `seq > after` in ascending order, `after` from 0 (default 0), `limit` 1 to 50 (default 20); `next` the highest `seq` returned or `after`
+  - With `before` instead of `after`: the entries with `seq < before`, the newest first, `next` the lowest `seq` returned or `before`; a value above every `seq` starts at the newest entry, and both parameters together are `400 request_invalid`
 - Endpoint: `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status`
   - Auth, right: `anon`, the device alone (no session of the hub; a signed request is `401 signature_missing`)
   - Request → Response: one entry of the kind `proposal` or `status` → `201 {seq}`, the repeat of a stored entry (same `id`, same canonical bytes) `200 {seq}`, the same `id` with other bytes `409 event_conflict`
@@ -6648,8 +6651,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Audited `pr.auto_fix {pull_id, event, order_id, reason, code}` (actor the device); counted as `agent_auto_fix_total{event}`; while the switch is off the route does not exist (`404`).
 - Endpoint: `GET /v1/device/ci-starts` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
   - Right: device:wg
-  - Request → Response: → `{starts:[{id,repo,number,head_sha,checks,created_at}], cut}`: the open starts of checks of the workgroups the device is assigned to whose head is still the head of the open pull request.
-    They come oldest first, at most 20 (one line of the runner's socket), none older than one hour, for its CI controller (`agent_runner.ci.starts`); read-logged `read.device.ci_starts`; while the switch is off the route does not exist (`404`).
+  - Request → Response: → `{starts:[{id,repo,number,head_sha,checks,created_at}], automatic:[{id,repo,number,head_sha,created_at}], cut}`: the open starts of checks of the workgroups the device is assigned to whose head is still the head of the open pull request.
+    `starts` are those a member asked for, `automatic` those the hub ordered itself, each for every light check of the base's definition and no heavy one ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
+    Each list comes oldest first, at most 20 in both together (one line of the runner's socket): the members' first, the hub's own in the places that are left; none older than one hour, for its CI controller (`agent_runner.ci.starts`); read-logged `read.device.ci_starts`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/ci-starts/{start}` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
   - Right: device:wg
   - Request → Response: `{outcome, reason}` (`taken` with reason null, or `refused` with `unknown_check`; another body `400`) → `{state}`: the one end of an open start of the device's workgroups whose head is still the head of the open pull request.
@@ -8850,7 +8854,8 @@ Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
 `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
-`runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`, `stalled` (written by the hub's watchdog, §4.6.6), `device_short` (the device released the session so that its task moves to a device with room, `stopping` and `stopped`, never `failed`; ADR-631, §4.6.3;
+`runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`, `stalled` (written by the hub's watchdog, §4.6.6, and by its coordinator for a resting session that never took its job, ADR-3370),
+`device_short` (the device released the session so that its task moves to a device with room, `stopping` and `stopped`, never `failed`; ADR-631, §4.6.3;
 also the operation code with which a cut turn's waiting `workvm.request` ends), `skills_unavailable` (the organization's skill source could not be resolved, read or validated, or the guest lacks the change `ADR-433-skills`; ADR-433 §5 - no automatic next attempt, the admins are notified with `skills.failed`).
 Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,

@@ -42,15 +42,19 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
      The hub lists such a device no job until its runner is updated, and then the session takes the job in place.
    - It could not yet take the job for 15 minutes without a break (`DELIVERY_BOUND`, kept on the job as `able_since`).
      These minutes start again after each of the cases above and after an outage of the device of 15 minutes or longer, however old the order is.
+     They also start again when the newest contact of the device a pass of the hub saw (`able_seen`) is more than 15 minutes old, because no pass ran or none saw the outage.
+     The hub then cannot tell whether the session could take the job, and only breaks it saw count against a connection.
+     A resume keeps the minutes (`resuming`), so one that fails again and again does not restart them.
    - Its device is offline or connected less than 15 minutes ago.
      A runner that restarts, also for its update, fetches the job by itself soon after it connected.
-     A connection that keeps breaking holds the session at most two hours and 15 minutes after `able_since`.
+     A connection that keeps breaking while the passes watch it holds the session at most two hours and 15 minutes after `able_since`.
    - No device can take a new session.
      The placement is decided before anything ends, and the next pass decides anew.
 4. **Never two sessions.**
    The hub holds the task's prompt lock, the audit lock and the task's row, and locks every live session of the task.
    A lock that is held elsewhere is tried again by the next pass.
    A late report of the old session about the job is refused with `404`, because it is not the task's newest one any more.
+   The report reads the newest session again under the audit lock, so one that waited while the session was replaced is refused too.
 5. **No work is lost.**
    The new session continues from the old one's last checkpoint and takes over the prompts the old one did not deliver.
    The old session's device gets the hint `reconcile` and uploads its last checkpoint.
@@ -68,7 +72,8 @@ There is no feature switch of its own: the rule holds for every task in the mode
 - Without any free device a job stays ordered, and its device is told every two hours.
   The first pass after a device is free starts the session.
 - A session whose start always fails costs one start every two hours.
-- The state of a job has two counters and a time more (`told`, `starts`, `able_since` in the JSON of `hub.task_mode.driver_state`), written only when they are set.
+- The state of a job has two counters and two times more (`told`, `starts`, `able_since`, `able_seen` in the JSON of `hub.task_mode.driver_state`), written only when they are set.
+- While the device stays online, `able_seen` moves at most every five minutes, so a session no device can replace costs one write in that time.
 - No table, column, route or audit field changes.
 
 ## Alternatives considered

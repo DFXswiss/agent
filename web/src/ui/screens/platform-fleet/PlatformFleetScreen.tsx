@@ -165,10 +165,11 @@ const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const FLEET = '/platform/fleet';
 
-/** Verifies the log of one of the admin's orgs, reads its names once and labels its devices without a label once
- *  (`device-names.ts`, ADR-3033; a static import of this lazy screen, since the release build admits no unchecked
- *  `import()`; a failure is tried at the next open) (renders nothing). */
-function NameSource({ org }: { readonly org: string }) {
+/** Verifies the log of one of the admin's orgs and reads its names once; with `label` (the full list alone) it also
+ *  labels its devices without a label once (`device-names.ts`, ADR-3033; a static import of this lazy screen, since the
+ *  release build admits no unchecked `import()`; a failure is tried at the next open): that job reads the org's whole
+ *  device list, which no other page of the overview asks for (ADR-796) (renders nothing). */
+function NameSource({ org, label }: { readonly org: string; readonly label: boolean }) {
   const { app } = useAppEnv();
   const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
   useEffect(() => {
@@ -177,8 +178,8 @@ function NameSource({ org }: { readonly org: string }) {
       return;
     }
     pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
-    void labelUnnamedDevicesOnce(app.tasks, org);
-  }, [app, org, verified]);
+    if (label) void labelUnnamedDevicesOnce(app.tasks, org);
+  }, [app, org, verified, label]);
   return null;
 }
 
@@ -225,14 +226,15 @@ function Gate({ admin }: { readonly admin: false | null }) {
 }
 
 /** What stands above the content of every page: the names being read, the "live" mark, a failed read (the sentence;
- *  its code is a detail on request) and, until the first read, "Loading". */
-function Status({ page }: { readonly page: FleetPage }) {
+ *  its code is a detail on request) and, until the first read, "Loading". `label`: the page also labels the devices
+ *  without a label (`NameSource`). */
+function Status({ page, label = false }: { readonly page: FleetPage; readonly label?: boolean }) {
   const { t } = useI18n();
   const { fleet, code } = page;
   return (
     <>
       {page.orgs.map((org) => (
-        <NameSource key={org} org={org} />
+        <NameSource key={org} org={org} label={label} />
       ))}
       <LiveLine fleet={fleet} />
       {code !== null && (
@@ -1334,7 +1336,7 @@ export function PlatformFleetAllScreen() {
       ready={fleet !== null}
       intro={
         <>
-          <Status page={page} />
+          <Status page={page} label />
           {fleet !== null && <Truncated fleet={fleet} />}
         </>
       }

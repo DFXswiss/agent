@@ -171,24 +171,25 @@ type VisitRead = 'reading' | 'read' | { readonly code: string };
 
 /**
  * The read of this visit (06-web.md section 12.2a, CONTRIBUTING.md "The frontend shows what the database holds"): a
- * client that already runs reads `GET /v1/community` and the newest page again (`readLatest`), side by side, a new one
- * starts (which reads both); what the store holds shows meanwhile. The visit is read once
+ * client that already runs reads `GET /v1/community` and the newest page again, side by side, a new one starts and
+ * reads both (`Community.visit`); what the store holds shows meanwhile. The visit is read once
  * that is back and the client is ready (a failed start shows the start error); a failed read is shown with "Try
- * again". An answer of an earlier attempt or of a left screen changes nothing.
+ * again". An answer of an earlier attempt or of a left screen changes nothing. While the screen is open the client
+ * follows the messages (`Community.watch`).
  */
 function useVisitRead(engine: Community, unlocked: boolean): { readonly read: VisitRead; readonly retry: () => void } {
   const { app } = useAppEnv();
   const [read, setRead] = useState<VisitRead>('reading');
   const [attempt, setAttempt] = useState(0);
+  // before the read of the visit, whose start reads the messages only for an open screen
+  useEffect(() => (unlocked ? engine.watch() : undefined), [engine, unlocked]);
   useEffect(() => {
     if (!unlocked) return;
     let live = true;
     const done = (next: VisitRead) => {
       if (live) setRead(next);
     };
-    const running = app.store.getState().community.phase === 'ready';
-    const reading = running ? Promise.all([engine.refresh(), engine.readLatest()]) : engine.start();
-    reading.then(
+    engine.visit().then(
       () => done(app.store.getState().community.phase === 'ready' ? 'read' : 'reading'),
       (caught: unknown) => done({ code: codeOf(caught) }),
     );

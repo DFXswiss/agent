@@ -116,6 +116,7 @@ The steps, in the order of today's process:
     From there the existing auto-merge of the hub takes over where it applies (ADR-695, ADR-1276); a person merges everything else.
 - Step: `asked`
   - The hub: the job `ask` once; the machine then waits for a new head (which starts the rounds from zero) or for the person to switch the mode off and on.
+    Amended by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, the job comes again when nobody works on it.
 - Step: `closed`
   - The hub: the pull request is merged or closed; reopened, the machine starts over.
 
@@ -371,6 +372,7 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
 The owner's order of 2026-12-21 in the task "Coordinator mode end to end", the later decision the owner decisions of 2026-12-16 left open: "Turn the mode on for every task by default".
 It amends [E-32](../KONZEPT.md#e-32) for this one mode ("auch nicht über eine Voreinstellung", recorded there as the addendum of 2026-12-21): `coordinator` may be preselected.
 No mode is on by itself still (ADR-098 section 2): the default is a choice the creating person sees and makes, never one the hub makes.
+Amended 2026-12-27 by the addendum "The default is a setting" below: a setting of the organization, empty by default, takes the place of the switch `coordinator_default`, which is gone.
 
 - Behind the feature switch `coordinator_default` (`src/agent_hub/features.json`, contracts/changes/COORDINATOR-DEFAULT.md); the hub only publishes it in `GET /v1/config`.
 - While it is on, the field "Working modes" of a new task in the web client starts with `coordinator` ticked whenever the hub's catalogue offers it (`web/src/ui/composer/Composer.tsx`, `defaultModes`).
@@ -589,6 +591,7 @@ On that day DFXswiss/agent#2798, DFXswiss/app#2427 and DFXswiss/wallet-api#285 w
   On that day a development subagent for the follow-up of a merged pull request kept DFXswiss/agent#2666 and #2757 on `review_running`, although no review of them ran.
 - Work the hub can tie to no pull request holds no first job of a head ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)); it only keeps a job a session has from counting as ended.
   A push that runs is such work until it ended, because its parameters do not say which pull request it writes.
+  Amended by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): the repeat of a delivered job waits for the task's other work too, until 15 minutes after its end and at most `CHECKS_WAIT` after the delivery.
 - Only a review counts as a running review (`Work.busy_since`): a helper that writes the head holds its Review 1 (`Work.writing`, at most `AUTHOR_WAIT`), but no Review 2.
 - A review run that ended without a result is judged by the state changes on its own pull request (`Work.quiet_since`): those of its subagents, and those of the main session while it works on that pull request.
 - While the record decides, every review job names the profile `review`, also a Review 2 outside the central policy, so the hub knows each review.
@@ -683,6 +686,35 @@ This addendum follows an order of the orchestrator in the task of DFXswiss/agent
 - Every other mode stays as it was.
 - No switch: the rule holds with the deployment of the hub.
 - Rejected: a refusal that asks a person, because sessions ask nothing ([ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md)).
+
+## Addendum 2026-12-27: The default is a setting
+
+The owner's order of 2026-12-27: `coordinator` is no default of a new task until the mode is proven, and such a choice is a setting, not code.
+It takes back the order of 2026-12-21 in the addendum "The chosen default" and amends its first four points and its last two; what that addendum says about sending, refusing and existing tasks stays.
+
+- **The setting.**
+  `default_modes` of the organization's setting of task handling ([ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) section 4) names the working modes the clients preselect for a new task.
+  It is empty by default (`agent_hub.handling.settings.DEFAULT_MODES`) and takes only `coordinator`, the one mode [E-32](../KONZEPT.md#e-32) lets anybody preselect.
+  Hub migration `20261227204500_org_default_modes` adds the column with that rule, so every organization starts without a preselected mode.
+- **Who changes it, and where.**
+  An admin of the organization, on the page "Task handling" or with `org task-handling --set default_modes=coordinator` (`none` empties it), through `PUT /v1/orgs/{org}/task-handling`; every member reads it.
+  It applies to the next new task, without a deployment, and is audited `org.task_handling`.
+- **Who reads it.**
+  The composer of the web client reads it with the preselected handling, in one request (`useHandling`), and ticks `coordinator` where the setting names it and the catalogue offers it.
+  `task create` of the agent tool reads it for the organization of the workgroup and names the mode, unless `--no-coordinator` is given, which wins and asks the hub nothing (`handling.default_modes`).
+  The hub itself chooses no mode by it (ADR-098 section 2).
+- **A failed read never fails the creation.**
+  The task is created with the modes given.
+  The tool names it as `warning` `default_modes_unread` with the read's error code and one line on stderr; the composer says it below the choice of the handling.
+- **The switch `coordinator_default` is gone.**
+  Nothing but the two clients read it, and both read the setting now.
+  A client of before finds no such switch and preselects nothing, which is the setting's default.
+- No new switch: the setting belongs to task handling and is there while `task_handling` is on; off, no mode is preselected.
+- Unchanged: the modes of existing tasks, and `hub_leads_pulls` of the addendum "The hub leads every pull request", by which the hub switches the mode on for the task of an open pull request.
+- Rejected:
+  - a setting of the hub for all organizations: the hub has no such setting a person changes on a page, and the defaults of a new task are the organization's already;
+  - a setting of the workgroup: these are sealed events the hub cannot read or check, and a second place would decide what "Task handling" decides for the same form;
+  - a table and a route of its own: one more request before each new task for one value.
 
 ## Later
 

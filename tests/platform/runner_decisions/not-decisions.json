@@ -636,6 +636,9 @@
     "agent_runner.workvm.resultfiles": {
       "COLLECT_SECONDS": "transport"
     },
+    "agent_runner.workvm.runkeep": {
+      "AGAIN_SECONDS": "transport"
+    },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
       "CHECKPOINT_SECONDS": "bound",
