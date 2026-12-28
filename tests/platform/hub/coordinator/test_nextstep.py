@@ -851,7 +851,8 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str, datetime]]:
     unread = replace(led, review1=cases.clean(1), review2_unread=True)
     reviewed = replace(led, review1=cases.clean(1, at + 9 * minute), records=True, reviewed_unread=True)
     first = cases.delivered(cases.step(replace(led, records=True), State()))
-    rerun = cases.facts(**cases.RED, hub_reruns=True, hub_reran=at + 10 * minute)
+    second_review = cases.delivered(cases.step(replace(led, review1=cases.clean(1)), State()))
+    rerun =cases.facts(**cases.RED, hub_reruns=True, hub_reran=at + 10 * minute)
     asleep = machine.Order(id=OP, kind="rerun", head=cases.HEAD, at=at, runs=((41, 1),), delivered_at=at, leads=True)
     reran = State(step="rerun", repo=cases.REPO, number=7, head=cases.HEAD, since=at, order=asleep, reran=((41, 1),))
     return {
@@ -890,7 +891,7 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str, datetime]]:
             replace(unread, ci="success"),
             reran,
             0 * minute,
-            "rerun_pending",
+            "review2_unread",
             at + machine.FIX_WAIT,
         ),
         "re-run of the hub": (rerun, State(), 0 * minute, "rerun_pending", at + 10 * minute + machine.RERUN_WAIT),
@@ -900,6 +901,27 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str, datetime]]:
             0 * minute,
             "read_failed",
             at + machine.CHECKS_WAIT,
+        ),
+        "checks auto-merge does not wait for": (
+            replace(led, review1=cases.clean(1), review2=cases.clean(2), ci="pending", wait=("not_tied", None, ())),
+            State(),
+            0 * minute,
+            "not_tied",
+            at + machine.CHECKS_WAIT,
+        ),
+        "unread review beside its running job": (
+            replace(unread, helpers_read=True, helper_busy_since=at),
+            second_review,
+            10 * minute,
+            "review2_unread",
+            at + machine.REVIEW_WAIT,
+        ),
+        "unread review beside its ended job": (
+            replace(unread, helpers_read=True, helper_quiet_since=at + 9 * minute),
+            second_review,
+            10 * minute,
+            "review2_unread",
+            at + 10 * minute + machine.FIX_WAIT,
         ),
     }
 
@@ -923,6 +945,54 @@ def test_the_end_of_a_wait_is_when_the_machine_acts(name: str) -> None:
     for late, acts in ((timedelta(0), False), (timedelta(seconds=1), True)):
         after = cases.step(found, kept, end - cases.NOW + late)
         assert ((None if after.order is None else after.order.id) != given) is acts
+
+
+@pytest.mark.parametrize("conflict", [False, True], ids=["fix_review", "conflict"])
+def test_a_delivered_job_is_the_wait_also_while_the_hub_reads_an_earlier_review(conflict: bool) -> None:
+    """The machine itself: beside a young Review 1 the facts of an earlier clean head are not read yet, but it waits for
+    the job of its step. Red before: the end was that of those facts, ten minutes after the review (Review 1 of
+    #3799)."""
+    result = machine.NO_DEFECT if conflict else machine.DEFECTS
+    found = cases.facts(
+        leads=True,
+        records=True,
+        reviewed_unread=True,
+        helpers_read=True,
+        review1=machine.Review(result, None, cases.NOW, record_id=str(OP)),
+        mergeable="conflict" if conflict else "clean",
+    )
+    given = cases.delivered(cases.step(found, State()))
+    assert given.order is not None
+    assert given.order.kind == ("conflict" if conflict else "fix_review")
+    minute = timedelta(minutes=1)
+    kept = cases.step(found, given, minute)
+    assert (kept.wait_reason, kept.wait_until) == (machine.FIX_RUNNING, None)
+    now, pull = cases.NOW + minute, Pull(found.head, hub=True)
+    works = derive(pull, kept.json(now), Live(nextstep.OPERATION, OP, now), now)
+    assert (works.kind, works.step, works.until) == ("running", given.order.kind, cases.NOW + machine.CHECKS_WAIT)
+    rests = derive(pull, kept.json(now), None, now)
+    assert rests.until == cases.NOW + DELIVERY_BOUND
+    ends = [cases.step(found, kept, DELIVERY_BOUND + late).order for late in (0 * minute, minute)]
+    assert [order is not None and order.id == given.order.id for order in ends] == [True, False]
+
+
+def test_a_fix_job_without_the_hub_s_lead_waits_for_a_check_run_from_the_start() -> None:
+    """The machine itself asks after `machine.FIX_WAIT`, but after a check run that goes on or just ended. Red before:
+    the field named `machine.FIX_WAIT` until that time had passed (Review 1 of #3799)."""
+    red = cases.facts(review1=cases.clean(1), ci="failure")
+    fixing = cases.delivered(cases.step(red, State()))
+    ended, minute = cases.NOW + machine.FIX_WAIT - timedelta(minutes=5), timedelta(minutes=1)
+    for found, end in (
+        (replace(red, checking=True), cases.NOW + machine.CHECKS_WAIT),
+        (replace(red, checked_at=ended), ended + DELIVERY_BOUND),
+        (red, cases.NOW + machine.FIX_WAIT),
+    ):
+        seen = machine.FIX_WAIT - minute
+        kept = cases.step(found, fixing, seen)
+        now = cases.NOW + seen
+        assert derive(Pull(found.head, hub=False), kept.json(now), None, now).until == end
+        steps = [cases.step(found, kept, end - cases.NOW + late).step for late in (0 * minute, minute)]
+        assert steps == ["fixing", machine.ASKED]
 
 
 def test_a_review_ordered_beside_an_unread_one_is_the_wait() -> None:

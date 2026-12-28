@@ -545,7 +545,8 @@ def _event(kept: Kept, reason: str | None) -> Next:
         **dict.fromkeys(READING, (HUB, None, None)),
     }
     if reason not in waits:
-        return Next(IDLE, reason, since=kept.since)  # a reason that lasts, or one this module does not know
+        # a reason that lasts, or one this module does not know; in `checks` the machine asks after its own time
+        return Next(IDLE, reason, since=kept.since, until=kept.until)
     by, since, bound = waits[reason]
     return Next(WAITING, reason, by, None, since, kept.until or _after(since, bound))
 
