@@ -101,8 +101,8 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   new work (`agent_hub.platform.fleet_state.usable`).
 
 Every device also carries `free_shares` (`free_shares`): the free part of its CPU, memory and disk of its newest sample,
-1 less the shares of the use the row carries. Every device also carries `disk_free_bytes` (`disk_free`): the free space of the volume its VMs write to, from its
-newest sample, null exactly when the sample's `disk_share` is null. The hub serves it, the physical RAM of the sample
+1 less the shares of the use the row carries. Every device also carries `disk_free_bytes` (`disk_free`): the free space
+of the volume its VMs write to, from its newest sample, null exactly when the sample's `disk_share` is null. The hub serves it, the physical RAM of the sample
 and the disk sums whatever the switch `fleet_device_hardware` says (its values: `agent_hub/features.json`), from the
 rows the read already has; nothing reads the switch any more, the fleet page of the web included (06-web.md section
 7.6).
