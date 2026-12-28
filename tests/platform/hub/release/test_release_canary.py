@@ -50,6 +50,8 @@ from tests.platform.hub.scheduler.test_reach import (
 from tests.platform.hub.scheduler.test_reach_pool import granting, pooled
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
+pytestmark = pytest.mark.usefixtures("unsigned_records")
+"""The records of these tests are inserted by SQL, without a signature."""
 RUNNING = cli.EXIT_RUNNING
 Shell = Callable[..., tuple[int, str]]
 

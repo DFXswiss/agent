@@ -5,7 +5,8 @@ workgroup's default says which program that is, the hub compares the subscriptio
 task, the same for both:
 
 - Of each program the subscriptions of the first organization by ID take part whose records some device of the workgroup
-  can run a session on, as the walk serves them (`agent_hub.models.access.pool_org`), and only those the hub verified
+  that acts in that organization can run a session on, as the walk serves them (`agent_hub.models.access.pool_org`,
+  `acting_orgs`), and only those the hub verified
   (`agent_hub.subscriptions.verdict`): the walk places no session on another one, of either program. While no
   device can run one of either program, the first organization that holds any counts, so the task waits for a device
   with the program it has a subscription for.
@@ -45,14 +46,16 @@ from agent_hub.usage import binding
 Connection = psycopg.Connection[Any]
 FIRST, SECOND = combinations.CLAUDE_CODE, combinations.CODEX
 NOBODY = UUID(int=0)
-"""The session the placements are counted for: none yet, so no session is left out."""
+"""The session the placements are counted for: none yet, so no session is left out. Also the organization left out of
+`access.acting_orgs`: none."""
 UNUSABLE, REFUSED = "unusable", "refused"
 """Why a subscription is no candidate: every device that opens it refused it; its provider did or it needs a login."""
 OWNER_ORGS = (
     "SELECT m.org_id FROM hub.org_member m JOIN hub.org o ON o.id = m.org_id AND NOT o.private"
     " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL ORDER BY m.org_id"
 )
-"""The organizations whose subscriptions may serve the user's hosted orchestrator."""
+"""The organizations whose subscriptions may serve the user's hosted orchestrator, each on the devices that act in it
+(`access.acting_orgs`)."""
 DEVICES = (
     "SELECT d.id, %(second)s::text[] <@ d.features, %(further)s = ANY(d.features),"
     " p.disconnected_at IS NULL AND COALESCE(p.last_heartbeat_at > %(after)s, false)"
@@ -126,9 +129,11 @@ def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: 
     while no organization of theirs has one of either program."""
     orgs = [UUID(str(row[0])) for row in connection.execute(OWNER_ORGS, (user,)).fetchall()]
     devices, platform = _devices(connection, wg, now), platform_state(connection, root_key)
+    acting = access.acting_orgs(connection, NOBODY, user, [device.id for device in devices])
+    on = [(org, [device for device in devices if org in acting.get(str(device.id), ())]) for org in orgs]
     pools = {
-        FIRST: _pool(connection, devices, (_first(connection, org, platform) for org in orgs)),
-        SECOND: _pool(connection, devices, (_second(connection, org, platform) for org in orgs)),
+        FIRST: _pool(connection, ((there, _first(connection, org, platform)) for org, there in on)),
+        SECOND: _pool(connection, ((there, _second(connection, org, platform)) for org, there in on)),
     }
     usable = any(pool.usable for pool in pools.values())
     pools = {name: pool for name, pool in pools.items() if pool and (pool.usable or not usable)}
@@ -166,11 +171,11 @@ def _devices(connection: Connection, wg: UUID, now: datetime) -> list[Device]:
     return [device for online, device in found if online] or [device for _online, device in found]
 
 
-def _pool(connection: Connection, devices: Sequence[Device], pools: Iterable[Pool]) -> Pool:
-    """The first of `pools` a device can run a session on, with only what it can run; without one the first that
-    holds any."""
+def _pool(connection: Connection, pools: Iterable[tuple[Sequence[Device], Pool]]) -> Pool:
+    """The first of `pools`, each with the devices that act in its organization, one of those can run a session on, with
+    only what it can run; without one the first that holds any."""
     held = Pool()
-    for pool in pools:
+    for devices, pool in pools:
         if not pool:
             continue
         opened = owners_by_device(connection, [device.id for device in devices], {item.owner for item in pool.items})

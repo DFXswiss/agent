@@ -158,6 +158,8 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 - Staying on the running subscription, probation, deferral, the `429` marks, starts in flight, waits, the hold of the owner's own refused record and the decision log with its reasons are the same for both.
 - The second program supplies only its records and limit keys (`access._program_reads`, `limits.own_key` and `limits.own_api_key` with the family).
 - Every record is served only while the hub's verdict verifies it (`agent_hub.subscriptions.verdict`), for both programs; for the organization's records of the second program the decision asks for it itself ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) section 1b).
+  The placement counts a record only then as well, judged for each candidate device as the decision there judges it (`agent_hub.scheduler.reach`).
+- The placement asks the catalog for a required model by the rule of the decision (`access.Reader.serves`): an access kind that does not allow the model opens nothing for the session, and an own access of it still counts as the owner's own.
 - A pinned session walks only the steps of its pinned kind, for both programs.
 - The hosted orchestrator runs on either program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 13), on that program's subscriptions of an organization its owner is an active member of (`access.pool_org`, `access.pooled`).
   The placement judges each candidate device by the same rule (`access.orchestrator_orgs`, `agent_hub.scheduler.reach`): the first organization by ID that serves it there counts alone, and the owner's own accesses count only on a device where none serves.

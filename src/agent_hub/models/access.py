@@ -1919,10 +1919,19 @@ def orchestrator_orgs(
     `org` there, by ID: the one rule of the decision (`pool_org`, for its one device) and of the placement
     (`agent_hub.scheduler.reach`, for every candidate). Empty unless `org` is the private organization of `owner`; a
     device that acts in no such organization is left out."""
-    names = {"owner": owner, "org": org, "devices": [str(device) for device in devices]}
-    private = connection.execute(ORCHESTRATOR_ORG, names).fetchone()
+    private = connection.execute(ORCHESTRATOR_ORG, {"owner": owner, "org": org}).fetchone()
     if private is None or not private[0]:
         return {}
+    return acting_orgs(connection, org, owner, devices)
+
+
+def acting_orgs(
+    connection: Connection, org: UUID | str, owner: UUID | str, devices: Iterable[UUID | str]
+) -> dict[str, list[UUID]]:
+    """By device of `devices`, the organizations other than `org` the owner is an active user member of in which it
+    acts, by ID (`OWNER_ORGS`); a device that acts in none is left out. The choice of a new hosted orchestrator's
+    program asks it as well (`agent_hub.agents.hosted_choice`)."""
+    names = {"owner": owner, "org": org, "devices": [str(device) for device in devices]}
     found: dict[str, list[UUID]] = {}
     for device, serving in connection.execute(OWNER_ORGS, names).fetchall():
         found.setdefault(str(device), []).append(UUID(str(serving)))

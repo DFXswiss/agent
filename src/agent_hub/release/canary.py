@@ -275,7 +275,7 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
     else:
         walk = reach.walked(connection, None, user)
     if walk.reaches():
-        platform = platform_state(connection, config.platform_root_key) if walk.program is None else None
+        platform = platform_state(connection, config.platform_root_key)
         if reach.subscriptions(connection, org, user, walk, now=now, private=admin_on, platform=platform).owners():
             return True
     elif walk.kind == combinations.API_KEY:

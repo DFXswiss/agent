@@ -727,8 +727,8 @@ def _reached(
     reads it, `agent_hub.models.access.facts_of`), the workgroup's organization is read with whether it is private, in
     the same one statement (`PRIVATE_ORG_OF`), and a session of a private organization is judged by device as its
     decision is, with the organizations its owner is an admin of (ADR-1907); while the switch is off the organization
-    alone is read (`ORG_OF`). The operator's pool counts by the verified platform state, as in the decision; the records
-    that may serve a hosted orchestrator of either program are verified by it as well (`reach._hosted`)."""
+    alone is read (`ORG_OF`). The operator's pool counts by the verified platform state, as in the decision, and the
+    released records of either program are judged by it on a platform device (`reach._judged`)."""
     if owner is None or len(found) < 2:
         return None
     walk = reach.walked(connection, task, owner, session)
@@ -741,10 +741,7 @@ def _reached(
     else:
         [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
     devices = [item.device_id for item in found if usable(item)]
-    # the operator's pool releases subscriptions of the first program alone; the verdict of a hosted orchestrator's asks
-    # the state for both
-    pooled = walk.program is None or walk.hosted
-    platform = platform_state(connection, known.root_key) if known is not None and pooled else None
+    platform = platform_state(connection, known.root_key) if known is not None else None
     return reach.subscriptions(
         connection,
         org,
