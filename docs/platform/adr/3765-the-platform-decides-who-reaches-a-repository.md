@@ -268,12 +268,16 @@ They hold until the owner decides otherwise.
 5. An admin of the organization **confirms** the proposal of each workgroup, in person.
    Before that, admins see every difference of rules, choose where section 8 asks them to, and can take single repositories out.
    The proposal has a version: the settings event it comes from, the repository IDs its names resolved to, and the exclusions.
-   The confirmation holds for exactly that version; after a change of any of them the proposal must be confirmed again.
+   The confirmation records the version the admin saw, and it stays usable when the proposal changes later; a newer confirmation takes its place.
    Reason: every assignment is made by an admin (the owner's decision 4), and a publication by a member of the workgroup alone must not open a repository.
-6. The package RA-05 is released only when the proposal of every workgroup that is not archived is confirmed in its newest version, no list is unknown or disputed, no rule is undecided (section 8), and every active device (one that served a session in the last 7 days) runs the runner that asks the hub.
-7. RA-05 applies the confirmed entries in its migration on deployment, and nothing else.
-   Should a proposal have no valid confirmation even then, none of its entries is applied, and the admins are told.
-   From then on empty means nothing, and the devices no longer read the sealed list.
+6. The package RA-05 is released only when every workgroup that is not archived has a confirmation, no list is unknown or disputed, no rule is undecided (section 8), and every active device (one that served a session in the last 7 days) runs the runner that asks the hub.
+7. RA-05 applies, in its migration on deployment, the **newest confirmation** of each workgroup:
+   - It leaves out what an admin excluded since, and what the newest published list no longer names; an empty list still names everything.
+   - What is new since the confirmation is never assigned, only reported to the admins; its use waits for their release (section 5).
+   - So a save of the settings or a new use of a repository between confirmation and cutover takes no other confirmed repository from the workgroup, and nobody's work on those is interrupted.
+   - Only a workgroup that was never confirmed gets nothing, and the release condition of point 6 excludes that case.
+   - The final check and the activation are one transaction, which locks the settings, the proposal, the confirmation and the exclusions of the workgroup, so no change falls between them.
+   - From then on empty means nothing, and the devices no longer read the sealed list.
 8. The protection comes package by package, and the [threat model](../repository-access/threat-model.md) names the package that closes each detour:
    - from RA-05 the hub decides git transport, the GitHub operations of tasks and the minting of their tokens;
    - RA-06 adds the hub's own readers and executors, merges and check starts included;
@@ -379,8 +383,11 @@ So a new workgroup is worth it where the people differ, not where only the repos
 - Members see fewer pull requests and smaller numbers where a repository is not theirs.
 - The hub holds the assignments and the rules of each repository in the clear, as the source it decides by; a hub that cannot read them cannot enforce them.
   - **Sealed today:** the settings event of a workgroup, with its repository list and its rules.
-  - **In the clear already today:** a published copy of the merge criteria, separate duties and protected branches per workgroup (`hub.wg_merge_constraints`), and the workgroup and repository of each linked pull request that was named to the hub (`hub.pr_link_pull`).
-  - **New in the clear:** the complete assignments, also of repositories without a linked pull request, and the rules that have no published copy today, such as the draft default, unsigned commits and fixed tasks.
+  - **In the clear already today, among others:**
+    - a published copy of the merge criteria, separate duties and protected branches per workgroup (`hub.wg_merge_constraints`);
+    - workgroup and repository together, wherever work left a row: linked pull requests (`hub.pr_link_pull`), pull request records outside the core repositories (`hub.pull_record_pull`), merge requests (`hub.merge_request`), merge grants (`hub.merge_grant`) and starts of checks (`hub.ci_start`).
+      These rows say what a workgroup did or may merge, and none of them is an assignment.
+  - **New in the clear:** the complete assignments, also of repositories without any such row, and the rules that have no published copy today, such as the draft default, unsigned commits and fixed tasks.
 - Until RA-12 the bound holds for every device that runs the platform's runner, and not for a manipulated one, which could mint a token with the App's key.
   That is a known gap of high effect; it needs control over a device of the organization.
 - From RA-05 on a runner that does not ask the hub is refused, and no current one reads the sealed list, so an old, narrower list never refuses an assigned repository.

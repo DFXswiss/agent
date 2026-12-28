@@ -67,5 +67,6 @@ This lifts the owner's decision of 2026-11-23 for repositories.
 
 The cutover restores today's state: a workgroup with an empty list is assigned every repository the organization's installations reach at that moment and those it verifiably used in the days before, and one with a list exactly that list.
 An admin of the organization confirms that list per workgroup before, and only confirmed entries become assignments.
+The newest confirmation is applied, without what was excluded or taken off the list since; what is new since then is reported to the admins and not assigned.
 A list the hub does not know counts as unknown, never as empty; the cutover waits for it.
 Until the package RA-05 of the [specification](../repository-access/specification.md) is deployed, the built state is the one of the sections above.

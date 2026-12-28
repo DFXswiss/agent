@@ -4742,7 +4742,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Where no value is the stricter one, or the strictest would stop the merges of a workgroup, an admin settles it before the cutover.
   - At the cutover a workgroup with an empty list gets what the installations reach and what it verifiably used, and one with a list gets that list.
     The hub cannot read the sealed list, so a person who holds the workgroup's key publishes it; a list nobody published counts as unknown, never as empty, and holds the cutover back.
-    An admin of the organization confirms the resulting list in exactly one version (its settings event, the resolved repository IDs and the exclusions), and only confirmed entries become assignments.
+    An admin of the organization confirms the resulting list, and only confirmed entries become assignments.
+    The cutover applies the newest confirmation of each workgroup, without what an admin excluded since and what the newest published list no longer names.
+    What is new since the confirmation is reported to the admins and not assigned, so a later change of the settings takes no other confirmed repository away.
 - **What stays with the workgroup:** its members and keys, tasks and their contents, the session VM, the releases of sensitive access (production data, logs, mailboxes, vault, host bridge, support), whiteboard, milestones, reports and costs.
   They belong to the people, not to a repository.
   Many small workgroups cost more: each has its own session VM, and a Mac is booked per workgroup ([E-86](#e-86)).
@@ -5132,8 +5134,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` 9daef3ca): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
     Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
     Geschützte Branches, Merge-Kriterien und die übrigen Regeln eines Repositorys liegen je Workgroup, und ein Deploy-Ziel gehört einer Workgroup.
-    Im Klartext hat der Hub heute schon eine veröffentlichte Kopie der Merge-Kriterien, der Funktionstrennung und der geschützten Branches je Workgroup (`hub.wg_merge_constraints`) und das Repository verknüpfter Pull Requests (`hub.pr_link_pull`).
-    Beides ist keine Zuweisung.
+    Im Klartext hat der Hub heute schon eine veröffentlichte Kopie der Merge-Kriterien, der Funktionstrennung und der geschützten Branches je Workgroup (`hub.wg_merge_constraints`).
+    Workgroup und Repository stehen zudem im Klartext unter anderem in `hub.pr_link_pull`, `hub.pull_record_pull`, `hub.merge_request`, `hub.merge_grant` und `hub.ci_start`.
+    Nichts davon ist eine Zuweisung.
     Geräte öffnen den Schlüssel der GitHub App und stellen Tokens selbst aus, und die Tokens der Lese-App des Hubs und des CI-Controllers sind nicht auf ein Repository begrenzt.
     Die vollständige Liste steht in [repository-access/inventory.md](repository-access/inventory.md)
   - Schließt: die Pakete RA-01 bis RA-12 von [repository-access/specification.md](repository-access/specification.md).
