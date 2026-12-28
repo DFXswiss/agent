@@ -5226,7 +5226,7 @@ is never answered: the login gives up at once (`human_check`) and the owner is a
 `claude.login` (`extended`) starts a new check and shows it - also when the provider's check has run out meanwhile.
 Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mail in time, the program, the write) is
 `login_failed`; without a mailbox nothing starts (`mailbox_missing`).
-A record of the second program, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both.
+A record of the second program, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
 Logged:

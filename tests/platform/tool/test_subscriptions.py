@@ -992,8 +992,8 @@ def test_the_re_seal_after_a_rotation_takes_a_further_login_of_either_provider(
         real(found, record_id, *args, **options)  # opens as its own kind
         raise subscriptions.Unverifiable("author_not_writer")
 
-    def change(_account: Account, record_id: str, edit: Any, _resigner: Any, *, program_edit: Any) -> Json:
-        assert edit is program_edit
+    def change(_account: Account, record_id: str, edit: Any, _resigner: Any, *, program_edit: Any = None) -> Json:
+        assert program_edit is None  # one edit for either provider
         edit({})
         changed.append(record_id)
         return {}

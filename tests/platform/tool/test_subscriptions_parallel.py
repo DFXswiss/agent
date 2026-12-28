@@ -304,7 +304,7 @@ def test_add_many_starts_every_login_then_follows_them(
         ("Link", "authorize"),
         ("Slow", "progress"),
     ]
-    assert [row["provider"] for row in rows] == ["claude"] * 4
+    assert [row["provider"] for row in rows] == ["claude" if program.written_first else "openai"] * 4
     assert "next" not in rows[0]
     assert "check --request" in rows[1]["next"]
     assert program.follow(rows[2]["request_id"]) in rows[2]["next"]

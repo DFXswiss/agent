@@ -60,8 +60,8 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     # loki.pending (ADR-1191); ci.measuring (ADR-2852); start.confirmed and subagent.beside (ADR-2928);
     # log.capacity (contracts/changes/VM-SLOTS.md); work.placed (ML-18); model.program_personal (ADR-1882);
     # login.program_options (ADR-1027)
-    assert len(announced) == 64
-    assert len(set(announced)) == len(announced) < features.MAX_FEATURES
+    # they take the whole bound: the next token raises it
+    assert len(set(announced)) == len(announced) == 64 <= features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced
     assert features.REVIEW_ONCE in runner_ws.FEATURES  # ADR-1145 as amended 2026-12-15
@@ -85,7 +85,7 @@ FULL = (
     "central.builds",
     "central.builds.socket",
 )
-"""The largest valid announcement of a runner of this release, 63 tokens: the same input as
+"""The largest valid announcement of a runner of this release, 64 tokens: the same input as
 `test_every_token_of_a_fully_configured_runner_fits`, `ci.placed_check` (ML-20), `model.admin_private` (ADR-1907),
 `review.ended`, `wait.self_pull` (ADR-1191), `github.release_review` (ADR-1821 section 7), `model.program_records`
 and `model.program_personal` (ADR-1882), `mac.refusal` (ADR-1106), `loki.pending` (ADR-1191), `ci.measuring`

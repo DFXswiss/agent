@@ -20,7 +20,6 @@ import pytest
 
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import CHALLENGE_BOX, Scenario
-from agent_runner import config as runner_config
 from agent_runner.quota import after_login
 
 from ..credentials.kit import ALICE, Env
@@ -98,7 +97,6 @@ def test_a_login_over_a_stored_login_keeps_its_owners_words(
     store_dsn: str,
     tmp_path: Path,
     doubles: Callable[..., Login],
-    monkeypatch: pytest.MonkeyPatch,
     provider: str,
 ) -> None:
     """PR-3381: a person logs an own, named and annotated subscription in again on the device, with a request that names
@@ -108,13 +106,13 @@ def test_a_login_over_a_stored_login_keeps_its_owners_words(
     words = {"name": "Team 2", "note": "for the reviews"}
     second = provider == "second"
     hubs: list[SubscriptionHub] = []
+    argv: tuple[str, ...] = ("claude", "setup-token")  # the login command of a primary record
     if second:
         kind, request = PROGRAM_KIND, "program.login"
         body = {"kind": PROGRAM_KIND}
         old = {"token": "old", "account_id": ACCOUNT, "kind": "oauth_login", "email": USER, **words}
         token, config = TOKEN, {}
         argv = (str(program(tmp_path, tokens=tokens())), "login", "--device-auth")
-        monkeypatch.setattr(runner_config, "PROGRAM_LOGIN_ARGV", argv)
     else:
         login = doubles()
         kind, request = "claude_subscription", "claude.login"
@@ -139,7 +137,7 @@ def test_a_login_over_a_stored_login_keeps_its_owners_words(
         assert {name: stored[name] for name in ("name", "note", "email")} == {**words, "email": USER}
         assert SCHEMAS.errors(f"credentials/{kind}.json", stored) == []
 
-    run_request(store_dsn, tmp_path, request, body, check, config=config, before=before)
+    run_request(store_dsn, tmp_path, request, body, check, argv=argv, config=config, before=before)
 
 
 WRONG_CODE = Path(__file__).parent / "fixtures" / "auth-login-2.1.355-wrong-code.json"

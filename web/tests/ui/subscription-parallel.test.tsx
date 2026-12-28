@@ -426,7 +426,7 @@ describe('adding several subscriptions', () => {
   });
 
   it('chooses the provider of each subscription, a new row the one above it', async () => {
-    const { d } = await formOf('claude', 'subbatch');
+    const { hub, d } = await formOf('claude', 'subbatch');
     fireEvent.click(screen.getByTestId('subbatch.entry.1.program.openai'));
     fireEvent.click(screen.getByTestId('subbatch.add-row'));
     expect(screen.getByTestId('subbatch.entry.0.program.claude')).toBeChecked();
@@ -437,10 +437,12 @@ describe('adding several subscriptions', () => {
     fireEvent.click(screen.getByTestId('subbatch.start'));
     await waitFor(() => expect(d.sent).toHaveLength(2), { timeout: 4000 });
     const kinds = (await Promise.all([d.opened(0), d.opened(1)])).map((item) => [item.name, item.kind]);
+    // the first program's record was written before its login and holds the name
     expect(kinds).toEqual([
-      ['One', undefined],
+      [undefined, undefined],
       ['Two', 'openai_subscription'],
     ]);
+    expect(await hub.opened(d.sent[0]!.posted.slot!)).toMatchObject({ name: 'One' });
     const named = await screen.findAllByTestId('subbatch.provider');
     expect(named.map((found) => found.dataset.provider)).toEqual(PROGRAMS);
   }, 20_000);
