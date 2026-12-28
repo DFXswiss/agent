@@ -89,7 +89,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8); ADR-1907: the switch
     # `admin_private_accesses` (on in the tests' feature file)
     "subscriptions": {
-        "api": 10,
+        "api": 11,
         "shared": [],
         "duplicates": [],
         "admin_private": True,

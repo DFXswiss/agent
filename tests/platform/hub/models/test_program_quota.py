@@ -21,7 +21,7 @@ from agent_hub.models import access, limits, pending
 from agent_hub.models.access import Order
 from agent_hub.outbox.bodies import QuotaBody
 from agent_hub.scheduler import settings
-from agent_hub.subscriptions import store
+from agent_hub.subscriptions import accounts, store
 from agent_hub.usage import binding
 from tests.platform.hub.conftest import SWITCHED_OFF
 from tests.platform.hub.models.support import Keys
@@ -31,6 +31,7 @@ from tests.platform.hub.orgs.support import Actor
 
 FETCHED = "2026-12-16T12:00:00.000Z"
 OWNER = "0193000a-0000-7000-8000-00000000000a"
+SECOND = "openai_subscription"
 RECORD = "01930060-0000-7000-8000-000000000060"
 
 
@@ -107,7 +108,6 @@ def _first_windows(keys: Keys) -> list[tuple[Any, ...]]:
 @pytest.mark.parametrize(
     "changes",
     [
-        {"account_ref": "a" * 64},
         {"limited": {"at": FETCHED, "until": None, "readable": True}},
         {"need": {"cause": "token_expired", "blocker": "manual"}},
         {"family": "claude"},
@@ -121,8 +121,10 @@ def test_a_reading_of_a_family_names_nothing_of_the_first_programs_records(chang
     assert QuotaBody.model_validate(body).family == FAMILY
     unavailable = {"owner_id": OWNER, "family": FAMILY, "unavailable": True, "fetched_at": FETCHED}
     assert QuotaBody.model_validate(unavailable).windows == []
-    named = QuotaBody.model_validate({**body, "subscription_id": RECORD})  # the record it belongs to
-    assert (named.family, str(named.subscription_id)) == (FAMILY, RECORD)
+    named = QuotaBody.model_validate({**body, "subscription_id": RECORD, "account_ref": "a" * 64})  # whose it is
+    assert (named.family, str(named.subscription_id), named.account_ref) == (FAMILY, RECORD, "a" * 64)
+    with pytest.raises(ValidationError, match="names no account"):
+        QuotaBody.model_validate({**unavailable, "account_ref": "a" * 64})
 
 
 def test_a_reading_is_kept_with_the_record_and_never_in_the_first_programs_windows(keys: Keys) -> None:
@@ -152,8 +154,17 @@ def test_a_reading_is_kept_with_the_record_and_never_in_the_first_programs_windo
         assert store.family_reading(connection, writer, "google") is None
 
 
-def _of_record(keys: Keys, record: str, used: float | None, *, owner: str | None = None, seconds: float = 0) -> Any:
-    """Push the reading of the organization's record `record` (None: refused) from the device that polls it."""
+def _of_record(
+    keys: Keys,
+    record: str,
+    used: float | None,
+    *,
+    owner: str | None = None,
+    seconds: float = 0,
+    account: str | None = None,
+) -> Any:
+    """Push the reading of the organization's record `record` (None: refused) from the device that polls it; `account`:
+    the account behind it, when the device names one."""
     now = _now(keys)
     body: dict[str, Any] = {
         "owner_id": owner or keys.org,
@@ -165,6 +176,8 @@ def _of_record(keys: Keys, record: str, used: float | None, *, owner: str | None
         body["unavailable"] = True
     else:
         body["windows"] = [_window("five_hour", used, format_time(now + timedelta(hours=2)))]
+    if account is not None:
+        body["account_ref"] = account
     keys.bill.meter.desk.online(keys.device)
     announce(keys, keys.device)
     return keys.bill.meter.status("quota", body, keys.device)
@@ -197,6 +210,32 @@ def test_each_record_of_an_organization_keeps_its_own_reading(keys: Keys, org_re
     assert _kept(keys, "subscription_quota") == {first: 20, further: 60}
     assert _of_record(keys, further, None, seconds=1) == ("ok", None)
     assert keys.rows("SELECT credential_id::text FROM hub.subscription_quota WHERE unreadable") == [(further,)]
+
+
+def test_a_reading_names_the_account_of_its_own_program_alone(keys: Keys, org_records: tuple[str, str, str]) -> None:
+    """HOT-39 for both programs (owner order of 2026-12-27): the account behind a reading of the second program is kept
+    with the record it measured, so an own login of the organization's account is a duplicate - of this program, never
+    of the first one."""
+    _session_id, _first, further = org_records
+    writer = keys.bill.scene.writer.id
+    _record(keys, "subscription")
+    [(own,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, SECOND)
+    account = "a" * 64
+    named = "SELECT account_ref, source FROM hub.subscription_account WHERE credential_id = %s"
+
+    def duplicates(*kind: str) -> list[str]:
+        with keys.hub.pool.connection() as connection:
+            return [str(owner) for owner in accounts.duplicate_owners(connection, None, *kind)]
+
+    assert _of_record(keys, further, 60, account=account) == ("ok", None)
+    assert keys.rows(named, further) == [(account, "measured")]
+    assert duplicates(SECOND) == []
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer), None, account, keys.hub.clock(), kind=SECOND)
+    assert keys.rows(named, own) == [(account, "measured")]
+    assert (duplicates(SECOND), duplicates()) == ([writer], [])
+    assert _of_record(keys, further, 61, seconds=1, account="b" * 64) == ("ok", None)  # another login since
+    assert duplicates(SECOND) == []
 
 
 def test_the_record_that_is_left_is_measured_on(keys: Keys, org_records: tuple[str, str, str]) -> None:

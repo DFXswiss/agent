@@ -236,8 +236,9 @@ def test_a_consistent_conflict_orders_the_responsible_tasks_session(
 def test_a_pull_request_the_coordinator_leads_gets_no_order_here(
     checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """While the hub leads (switch `hub_leads_pulls`) the coordinator orders the base merge itself: auto-fix makes no
-    second order and ends one no device got; a pull request the coordinator does not drive is ordered as before."""
+    """While the hub leads (the workgroup's setting `hub.wg_hub_leads`) the coordinator orders the base merge itself:
+    auto-fix makes no second order and ends one no device got; a pull request the coordinator does not drive is ordered
+    as before."""
     led: list[UUID] = []
     monkeypatch.setattr(coordinator, "leading", lambda _connection, _task, pull_id: pull_id in led)
     pull, _task, _session = linked(checkpoints, pulls)

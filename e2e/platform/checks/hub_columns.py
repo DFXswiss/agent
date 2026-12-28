@@ -1105,6 +1105,7 @@ vm_image_build: operations | id:uuid kind:code source_commit:code task_id:uuid c
 vm_image_executor: operations | executor_id:uuid verified_at:time
 wg_agent_default: tasks | wg_id:uuid org_id:uuid agent_program:code provider_family:code access_kind:code model_id:word
   set_by:uuid set_at:time
+wg_hub_leads: modes | wg_id:uuid org_id:uuid enabled:flag set_by:uuid set_at:time
 wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_id:uuid passed_verdicts:number
   verdict_profile:code checks_green:flag github_approvals:number separate_duties:flag protected_branches:clear
   published_kind:code published_by:uuid published_at:time disputed_at:time

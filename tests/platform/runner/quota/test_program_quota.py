@@ -298,6 +298,8 @@ def test_without_a_hub_that_takes_the_family_nothing_is_read(store_dsn: str) -> 
         assert program_quota.accepted({"subscriptions": {"api": 8}})
         assert not program_quota.by_id({"subscriptions": {"api": 9}})
         assert program_quota.by_id({"subscriptions": {"api": 10}})
+        assert not program_quota.by_account({"subscriptions": {"api": 10}})
+        assert program_quota.by_account({"subscriptions": {"api": 11}})
 
     run(store_dsn, body)
 

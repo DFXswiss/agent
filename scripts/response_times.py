@@ -90,6 +90,7 @@ import argparse
 import contextlib
 import csv
 import fcntl
+import hashlib
 import importlib.util
 import io
 import math
@@ -659,12 +660,23 @@ Reads = Callable[[dict[str, Any], Mapping[str, str]], Any]
 """`with_entries` of the list: ValueError for an entry it cannot read."""
 
 
-def entry_at(git: Callable[..., str], root: Path, commit: str, name: str, reads: Reads) -> str | None:
-    """The text of the entry `name` of the repository `root` at `commit`, None for a removed one that `reads` cannot
-    read: it is no entry any more, while one that is still there is an error for whoever reads it. Nobody changes an
-    entry, so one that is still here is read here: the light check has the history without the contents of its files."""
+def unchanged(path: Path, blob: str) -> bool:
+    """Whether the file at `path` is there with the content git names `blob`."""
     try:
-        return (root / name).read_text(encoding="utf-8")
+        data = path.read_bytes()
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+        return False
+    return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest() == blob
+
+
+def entry_at(git: Callable[..., str], root: Path | None, commit: str, name: str, reads: Reads) -> str | None:
+    """The text of the entry `name` at `commit`, None for a removed one that `reads` cannot read: it is no entry any
+    more, while one that is still there is an error for whoever reads it. One that is still in the repository `root` is
+    read there: the light check has the history without the contents of its files. Without a `root` it is read from the
+    commit alone."""
+    try:
+        if root is not None:
+            return (root / name).read_text(encoding="utf-8")
     except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
         pass  # also when a file took the place of the folder, or a folder the one of the entry
     try:
@@ -676,9 +688,15 @@ def entry_at(git: Callable[..., str], root: Path, commit: str, name: str, reads:
 
 
 def entries_at(git: Callable[..., str], root: Path, file: Path, commit: str, reads: Reads) -> dict[str, str]:
-    """The entries the list `file` of the repository `root` had at `commit` (`entry_at`)."""
-    listed = git("ls-tree", "--name-only", commit, "--", f"{entries.folder(file).as_posix()}/").splitlines()
-    texts = {name: entry_at(git, root, commit, name, reads) for name in listed if name.endswith(".csv")}
+    """The entries the list `file` of the repository `root` had at `commit` (`entry_at`), also one the branch changed in
+    place, which nobody may do: that one is read from the commit."""
+    listed = git("ls-tree", commit, "--", f"{entries.folder(file).as_posix()}/").splitlines()
+    blobs = {name: about.split()[2] for about, _tab, name in (line.partition("\t") for line in listed)}
+    texts = {
+        name: entry_at(git, root if unchanged(root / name, blob) else None, commit, name, reads)
+        for name, blob in blobs.items()
+        if name.endswith(".csv")
+    }
     return {Path(name).name: text for name, text in texts.items() if text is not None}
 
 

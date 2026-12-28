@@ -114,7 +114,8 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly rowAttributes?: (item: T) => RowAttributes;
   /** The text the search matches; without it the page has no search. */
   readonly text?: (item: T) => string;
-  /** Whether an item passes the search whatever its text (a stable function): a row a person works in stays. */
+  /** Whether an item stays whatever the search, the filters and the window say (a stable function): a row a person
+   *  works in, which is rendered wherever the window stands (`kept` of `WindowedList`). */
   readonly held?: (item: T) => boolean;
   /** The orders to choose from; without them the page has no order control. */
   readonly sorts?: readonly SortDef<T>[];
@@ -132,8 +133,6 @@ export interface FullListPageProps<T> extends ShellProps {
   /** Rows added by a move of the window (default 25) and the most rows rendered (default 200). */
   readonly page?: number;
   readonly maxRows?: number;
-  /** Every row is rendered (`WindowedList`), while a person works in one of them. */
-  readonly every?: boolean;
   /** Server paging of the windowed list. While `hasMore` is true the loaded items are not the whole list, so the page
    *  states no number of results, and where none of them is shown it says so of the loaded ones only (never `empty`)
    *  and reads on. */
@@ -317,8 +316,9 @@ function Listed<T>(
   const shown = useMemo(() => {
     const found = items.filter(
       (item) =>
-        (text === undefined || held?.(item) === true || searchMatches(text(item), query, locale)) &&
-        (matches === undefined || matches(item, values)),
+        held?.(item) === true ||
+        ((text === undefined || searchMatches(text(item), query, locale)) &&
+          (matches === undefined || matches(item, values))),
     );
     return sort === undefined ? found : [...found].sort(sort.compare);
   }, [items, text, held, query, locale, matches, values, sort]);
@@ -354,7 +354,7 @@ function Listed<T>(
           newest="start"
           page={props.page ?? 25}
           maxRows={props.maxRows ?? 200}
-          {...(props.every !== undefined && { every: props.every })}
+          {...(held !== undefined && { kept: held })}
           testId={`${testId}.rows`}
           className={
             props.tableHead === undefined

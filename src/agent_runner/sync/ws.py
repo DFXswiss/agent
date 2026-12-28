@@ -194,6 +194,7 @@ FEATURES = (
     "subagent.retry",
     "model.admin_private",
     "model.program_records",
+    "model.program_personal",
     "ready.hub",
     "review.ended",
     "github.release_review",
@@ -268,6 +269,10 @@ such a session on such a subscription only on this device and an older runner ne
 exactly the ordered one, renews each on its own, logs one in by its ID (`program.login` with `subscription_id`, `name`,
 `note`) and reports what each needs (`credentials.program_records`, `quota.program_renewal`, ADR-1882 as amended on
 2026-12-24), so the hub orders a further record of an organization only to such a device and sends it such a login;
+`model.program_personal` - it treats a person's subscriptions of the second agent program like those of the first one:
+kept, logged in and renewed by record ID, opened for a session of an organization only when the sealed use allows it,
+and it reads `kind` of a row of `subscriptions.shared` (ADR-1882 as amended on 2026-12-27), so the hub lists such
+releases and sends the login of a person's further one only to such a device;
 `ready.hub` - it decides no Ready and writes none, and names `ready_target` in every registration of
 `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so the hub decides Ready
 for such a device and refuses its registration without the target, while an older runner's passes as before from

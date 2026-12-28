@@ -33,12 +33,15 @@ record that is due - every `openai_subscription` record of an owner is measured 
   request only (`credentials.subscriptions.opened`); the token and the account are never logged, stored or put into an
   error or an item;
 - **result**: `200` with a valid document -> `parsers.program_windows` -> one outbox item `quota {owner_id, family:
-  "openai", subscription_id, windows, fetched_at}` (none when the document names no window); a refusal of the login -
-  `401`, or a `403` whose body is the endpoint's JSON error (`refused`) - -> `quota {owner_id, family,
+  "openai", subscription_id, account_ref, windows, fetched_at}` (none when the document names no window); a refusal of
+  the login - `401`, or a `403` whose body is the endpoint's JSON error (`refused`) - -> `quota {owner_id, family,
   subscription_id, unavailable: true, fetched_at}`; a `403` with any other body (a page of an edge in front of the
   endpoint, a challenge) says nothing about the login and is a failed read like a malformed document, another status
   or a transport error: logged (status or error type only) and read again after the interval (the first reading of a
   version earlier, above).
+- **whose account**: the reading names the login's account (`account_ref`, `quota.program_account.ref_of`: read from the
+  opened record, no request of its own) only towards a hub of `ACCOUNT_API`, as `quota.account` does for the first
+  program;
 - **need**: every reading that settled - windows, a refusal, or a login that cannot be read - is handed to the renewal
   of the same logins (`settle`, `program_renewal.ProgramRenewer.usage_settled`), which reports by record ID what the
   login needs in an item of its own; after a `401` it renews the login once first, and then the new version is read
@@ -65,6 +68,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
+from agent_runner.quota import program_account
 from agent_runner.quota.further import owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
@@ -80,6 +84,8 @@ FAMILY_API = 8
 `agent_hub.subscriptions.device_state`)."""
 RECORDS_API = 10
 """`subscriptions.api` from which the hub accepts `quota.family` together with the `subscription_id` of the record."""
+ACCOUNT_API = 11
+"""`subscriptions.api` from which the hub accepts `quota.family` together with `quota.account_ref`."""
 ACCOUNT_HEADER = "ChatGPT-Account-Id"
 """The header name the pinned client sends the account with (`codex_http_client::CHATGPT_ACCOUNT_ID_HEADER`); HTTP
 header names compare without case, so it is the gateway's `provision.ACCOUNT_HEADER`."""
@@ -207,6 +213,11 @@ def here(context: Any, desired: Mapping[str, Any] | None) -> bool:
     return role.acting(context, desired)
 
 
+def by_account(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes the account of a reading (`subscriptions.api >= ACCOUNT_API`, module docstring)."""
+    return _level(desired) >= ACCOUNT_API
+
+
 @dataclass(frozen=True, repr=False)
 class Login:
     """What one read sends: the access token and the account; memory only, never shown."""
@@ -237,6 +248,8 @@ class RecordState(OwnerState):
     tries are used up (no new ones until a reading settles)."""
     unopened: int | None = None
     """The version that did not open in the last read (logged once per version), None when it opened."""
+    ref: str | None = None
+    """The account of the login the last read sent (`program_account.ref_of`), None for one that names none."""
 
 
 @dataclass
@@ -248,6 +261,8 @@ class ProgramQuotaPoller:
     """Record ID -> its schedule."""
     named: bool = False
     """The hub takes the reading of a record by its ID (`by_id` of the last `tick`)."""
+    accounts: bool = False
+    """The hub takes the account of a reading (`by_account` of the last `tick`)."""
     fetched: dict[str, float] = field(default_factory=dict)
     """Owner -> the last fetch of a named owner's record that was not cached (the `now` of `tick`)."""
     central: Callable[[Any, Mapping[str, Any] | None], bool] = here
@@ -276,7 +291,7 @@ class ProgramQuotaPoller:
             self.records.clear()  # no read here: neither a login is opened nor the endpoint asked (module docstring)
             self.fetched.clear()
             return
-        self.named = by_id(desired)
+        self.named, self.accounts = by_id(desired), by_account(desired)
         polled = owners(desired)
         for owner in [name for name in self.fetched if name not in polled]:
             del self.fetched[owner]
@@ -342,6 +357,7 @@ class ProgramQuotaPoller:
             async with subscriptions.opened(self.context, item) as body:
                 token = provision.owner_secret(KIND, body)
                 account = provision.owner_account(KIND, body)
+                state.ref = program_account.ref_of(body)
         except cache.CredentialUnavailable as exc:
             if state.unopened != item.version:
                 self.line(f"program_credential_unusable owner={item.owner} reason={exc.reason} id={item.id}")
@@ -417,6 +433,8 @@ class ProgramQuotaPoller:
             self._again(item, state, now)
             return
         state.settled_at, state.failures = now, None
+        if self.accounts and state.ref is not None:
+            reading["account_ref"] = state.ref
         if await self.enqueue({**reading, "windows": windows, "fetched_at": time_text(now)}):
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")
         await self._settled(item, now, None)

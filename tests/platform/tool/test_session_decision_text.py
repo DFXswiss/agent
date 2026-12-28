@@ -72,7 +72,6 @@ def test_the_tool_keeps_the_sentences_of_the_clients_catalogs() -> None:
     )
     for reason, text in subaddresses.MISSING.items():
         page = named[f"address.missing.{reason}"].replace(" \N{EN DASH} ", " - ")
-        page = page if reason == "file" else page.replace("{label}", "ChatGPT")
         if reason in TOOL_STEPS:
             assert text.split(" - ")[0] == page.split(" - ")[0], reason
             assert "agent-platform subscriptions addresses" in text or "run the command again" in text, reason
