@@ -581,7 +581,9 @@ def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dic
     state, draft, base, head, head_sha, node_id, author, stored = found
     right = rights.shown(connection, scope.person, scope.org, repo)
     kind = right.kind + (rights.AUTHOR if author is not None and author == right.account else "")
-    unread = [{"act": act, "conditions": [], "refusals": {kind: "facts_missing"}} for act in PULL_ACTS]
+    unread: list[dict[str, Any]] = [
+        {"act": act, "conditions": [], "refusals": {kind: "facts_missing"}} for act in PULL_ACTS
+    ]
     rows = connection.execute(_NEWEST, (scope.org, repo, number, SHOWN)).fetchall()
     place = release_wg(connection, scope) if release_text.governs(repo, base) else None
     return {

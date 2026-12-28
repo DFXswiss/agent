@@ -387,7 +387,9 @@ function OrgActs({
               type="button"
               className={BUTTON}
               aria-haspopup="dialog"
-              onClick={() => setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target, node, account })}
+              onClick={() =>
+                setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target, node, account })
+              }
               data-testid={`acts.do.${act}`}
               data-count={conditions.length}
             >
