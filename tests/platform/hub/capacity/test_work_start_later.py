@@ -1215,6 +1215,7 @@ def test_a_final_answer_lost_in_a_restart_never_ends_a_wait_for_disk_that_just_b
     )
     scene.desk.hub.clock.advance(backstop)
     scene.desk.online(scene.short, NEVER)
+    scene.desk.online(scene.room, NEVER)
     with held(scene):
         assert found.post().json() == LEFT | USUAL
     later.wait()
