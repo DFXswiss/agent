@@ -17,6 +17,7 @@
 // why on its own row (`AddressNote`): a waiting one on its row, any other one on a row without actions, titled by the
 // address its opened record names.
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { providerOfKind } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import { type AddressOutcome, type OpenedAddress, reloadAfter } from '../../core/subscriptions/addresses';
@@ -25,7 +26,6 @@ import {
   type OrgSubscriptionRow,
   type OrgSubscriptions as Loaded,
   orgWaiting,
-  programOf,
   syncOrgAddresses,
 } from '../../core/subscriptions/orgs';
 import { providerName } from '../../core/subscriptions/subscriptions';
@@ -106,8 +106,8 @@ export interface OrgEntry {
   readonly onChanged: () => void;
   /** Why the admin's write could not store its address for the members (`AddressNote`), empty when it could. */
   readonly issues: readonly AddressIssue[];
-  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first program, "Own mailbox". A row only
-   *  there for its address has none - the page read nothing of it beyond the address. */
+  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first provider, "Own mailbox". A row
+   *  only there for its address has none - the page read nothing of it beyond the address. */
   readonly waits: boolean;
 }
 
@@ -139,7 +139,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           </span>
         )}
         <span className="text-gray-600" data-testid="orgsubs.row.provider">
-          {row.program === null ? t('subscription-login.org.provider.unknown') : providerName(row.program)}
+          {row.provider === null ? t('subscription-login.org.provider.unknown') : providerName(row.provider)}
         </span>
         {row.need !== null && row.need.blocker !== null && (
           <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={row.need.blocker}>
@@ -162,7 +162,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
               {t('subscription-login.login-now')}
             </button>
-            {row.program === 'claude' && (
+            {row.provider === 'claude' && (
               <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
                 {t('subscription-login.org.mailbox')}
               </button>
@@ -170,7 +170,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           </div>
         )
       )}
-      {running?.what === 'login' && row.program === 'openai' && (
+      {running?.what === 'login' && row.provider === 'openai' && (
         <OrgProgramLogin
           key={`${row.key}:${running.round}`}
           target={{ org: row.org, ...(row.byId && { subscriptionId: row.key }) }}
@@ -178,7 +178,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           onClose={toggleLogin}
         />
       )}
-      {running?.what === 'login' && row.program === 'claude' && (
+      {running?.what === 'login' && row.provider === 'claude' && (
         <SubscriptionLogin
           key={`${row.key}:${running.round}`}
           org={row.org}
@@ -218,7 +218,7 @@ function addressRow(
   return {
     key,
     org,
-    program: programOf(kind),
+    provider: providerOfKind(kind),
     byId: true,
     name: null,
     email: opened?.email ?? null,

@@ -109,7 +109,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
 
-from . import basemerge, light, machine, texts, untaken
+from . import basemerge, light, light_begun, machine, texts, untaken
 
 LOG = logging.getLogger("agent_hub.coordinator")
 Connection = psycopg.Connection[Any]
@@ -1156,7 +1156,11 @@ def _facts_of(
         **({} if work is None else _led(connection, work, pull, kept if ci == "failure" else None, merge)),
     )
     first = found.review1
-    if found.leads and light_absent(repo, Delivered(*pull[28:31]), kept, built, None if first is None else first.at):
+    if found.leads and (
+        light_absent(repo, Delivered(*pull[28:31]), kept, built, None if first is None else first.at)
+        # ADR-3419: a status of the controller alone is no start, it may wait or have stopped
+        or (light.platform_runs(repo) and not light_begun.has_begun(connection, repo_id, number, now, records=records))
+    ):
         found = replace(found, light_absent=True)
     return found, device
 
@@ -1206,7 +1210,8 @@ def light_absent(
 ) -> bool:
     """The hub knows that a light check of the head has no run (`machine.Facts.light_absent`). Where the platform's CI
     controller runs the light checks (`light.platform_runs`), their aggregate `light.STATUS` is missing among the
-    delivered statuses, whatever else lies on the head. Elsewhere the usable facts of the head (`kept`) say whether a
+    delivered statuses, whatever else lies on the head; one that is there but shows no begun check is judged by
+    `light_begun` (`_facts_of`). Elsewhere the usable facts of the head (`kept`) say whether a
     required workflow has no run (`light_missing`), unless their build could not read the runs
     (`hubfacts.LIGHT_UNREAD`); without such an answer, as while the reader is throttled, the delivered runs say it
     (`Delivered.light_missing`). There the hub
@@ -1588,7 +1593,7 @@ def wake(
     (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`), whose guard leaves a task in this mode to
     this driver (its rule 2); the task's prompt lock and row are only tried, never waited for (ADR-1191 section 3), and
     the next pass tries again. Returns the state with the started session on the job (`Order.woken`), else with the time
-    since when the resting one could take it (`Order.able_since`)."""
+    since when the resting one could take it (`untaken.able`)."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pull request areas
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as above
 
@@ -1609,17 +1614,16 @@ def wake(
             session = openpulls.start_main(connection, locked, now, online_seconds, effects)
     else:
         bound = max(machine.TAKE_WAIT, wait)
-        able = untaken.able_since(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
-        if able != order.able_since:
-            order = replace(order, able_since=able)
-            state = replace(state, order=order)
+        able = untaken.able(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
+        if able != order:
+            order, state = able, replace(state, order=able)
         session = untaken.replaced(
             connection, locked, main, order, now, bound=bound, online_seconds=online_seconds, effects=effects
         )
     if session is None:
         return state
     starts = order.starts + (order.woken is not None)
-    return replace(state, order=replace(order, woken=session, starts=starts, able_since=None))
+    return replace(state, order=replace(order, woken=session, starts=starts, able_since=None, able_seen=None))
 
 
 Kept = dict[str, dict[str, Any]]

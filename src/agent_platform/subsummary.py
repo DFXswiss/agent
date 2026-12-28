@@ -69,7 +69,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import subaddresses, urgencyhold
+from agent_platform import subaddresses, sublist, urgencyhold
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -87,8 +87,6 @@ ROUTE = "/v1/me/subscriptions/summary"
 OPERATOR = "operator"
 SHARED = "shared"
 """The source of a subscription of another owner the user's sessions may use (ADR-703)."""
-PROGRAM = "program"
-"""The source of the user's own subscription login of the second agent program (while the hub has `multi_agent` on)."""
 SORTS = ("name", "least-free", "usable-again")
 """The choices of "Sorted by" (2026-12-04), the page's default first."""
 HUB_ORDER = {"least-free": "least_free", "usable-again": "usable_again"}
@@ -126,12 +124,16 @@ def _record_name(entry: dict[str, Any]) -> str | None:
 
 def query(entries: list[dict[str, Any]], *, names: bool) -> dict[str, str]:
     """The keys of the sealed names from the entries of `subscriptions list` (module docstring), only with `names`
-    (`token_files`); never what the tool could open: the hub decides itself which records verify (owner rule
+    (`token_files`) and only of the first provider's records, whose tokens those files hold; never what the tool could
+    open: the hub decides itself which records verify (owner rule
     2026-12-10)."""
     keys = [
         f"{entry['id']}:{name_key(name)}"
         for entry in entries
-        if names and entry.get("status") != "unverifiable" and (name := _record_name(entry)) is not None
+        if names
+        and entry["provider"] == sublist.FIRST_PROVIDER
+        and entry.get("status") != "unverifiable"
+        and (name := _record_name(entry)) is not None
     ]
     return {"names": ",".join(keys)} if keys else {}
 
@@ -159,11 +161,26 @@ SLEEP: Callable[[float], None] = time.sleep
 ELAPSED: Callable[[], float] = time.monotonic
 
 
-def ordered(account: Account, route: str, params: dict[str, str], *, waiting: str) -> dict[str, Any]:
+def _plain(account: Account, route: str, params: dict[str, str]) -> dict[str, Any]:
+    """The answer of `route`; no `?` without a query: the hub signs and checks the target as received, where an empty
+    query has no `?`."""
+    answer: dict[str, Any] = account.call("GET", route + (f"?{urlencode(params)}" if params else ""))
+    return answer
+
+
+def ordered(
+    account: Account,
+    route: str,
+    params: dict[str, str],
+    *,
+    waiting: str,
+    ask: Callable[[Account, str, dict[str, str]], dict[str, Any]] = _plain,
+) -> dict[str, Any]:
     """The answer of `route` with its figures (SUB-SUMMARY-ORDER, SUB-USAGE-ORDER; SUB-HOURS-ORDER,
     `agent_platform.subhours`): the hub makes them after the request and names an `order` until they are there, by which
     they are asked for again - with every answer's own one, as the hub starts a new order for one it no longer keeps.
-    `hub_refused` (`waiting`) after `ORDER_SECONDS` or `ORDER_ASKS` times."""
+    `hub_refused` (`waiting`) after `ORDER_SECONDS` or `ORDER_ASKS` times.
+    `ask`: how each of these requests is sent, for the figures in the form of the one list (`sublist.summary`)."""
     order: dict[str, str] = {}
     end = ELAPSED() + ORDER_SECONDS
     for turn in range(ORDER_ASKS + 1):
@@ -174,9 +191,7 @@ def ordered(account: Account, route: str, params: dict[str, str], *, waiting: st
             SLEEP(pause)
             if ELAPSED() > end:  # a pause may end late, as on a suspended machine
                 break
-        query = urlencode({**params, **order})
-        # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
-        answer: dict[str, Any] = account.call("GET", route + (f"?{query}" if query else ""))
+        answer = ask(account, route, {**params, **order})
         if "order" not in answer:
             return answer
         placed = answer["order"]
@@ -189,7 +204,7 @@ def ordered(account: Account, route: str, params: dict[str, str], *, waiting: st
 def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` for the listed records (and the span of the course)."""
     found = query(entries, names=bool(entries) and token_files(account))
-    answer = ordered(account, ROUTE, {**found, **(span or {})}, waiting="summary_waiting")
+    answer = ordered(account, ROUTE, {**found, **(span or {})}, waiting="summary_waiting", ask=sublist.summary)
     if not all(isinstance(answer.get(name), dict) for name in ("general", "fable")):
         raise unverified("response_invalid")
     return answer
@@ -268,7 +283,7 @@ def _titled(by_id: dict[str, dict[str, Any]], titles: dict[str, dict[str, Any]] 
 def _naming(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """The naming of a subscription as the page names it (owner order of 2026-12-23, `agent_platform.subaddresses`):
     `title`, its e-mail address - an own record's from the opened record, one of another owner from the address the
-    hub returns with its row, the own login of the second program from its opened record (`title`, `program_titles`) -,
+    hub returns with its row -,
     else why there is none with its ID and the repair, and then `address_missing` with the reason; a token file by the
     sentence that names its label (`file`, as the page); one that does not verify never by what it claims; never an
     owner's name."""
@@ -283,8 +298,6 @@ def _naming(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[st
     if item["source"] == SHARED:
         # one the list of `subscriptions list` does not hold (its titles name every one it holds)
         return subaddresses.missing("gone", key)
-    if item["source"] == PROGRAM:
-        return subaddresses.missing("program", key)
     return subaddresses.own_title({"id": key, **entry})
 
 
@@ -379,8 +392,7 @@ def _account(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[s
 
 
 def _preview_lines(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
-    """Every line of the hub's preview of a category, in the hub's order: one per provider (the first program's and,
-    while the hub has `multi_agent` on, the second agent program's own login)."""
+    """Every line of the hub's preview of a category, in the hub's order: one per provider."""
     lines: list[dict[str, Any]] = variant.get("preview", {}).get("lines", [])
     return [line for line in lines if line["category"] == category]
 
@@ -410,7 +422,7 @@ def _preview_line(
 
 def _per_line(lines: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
     """`free_again` or `not_recovering` of a category: the one line's as it is, or - a category with a line per provider
-    (the second agent program's own login while the hub has `multi_agent` on) - every line's items in the hub's order,
+    - every line's items in the hub's order,
     each with its `provider`, so none of them is missing and none stands for the whole category."""
     if len(lines) == 1:
         found: list[dict[str, Any]] = lines[0][field]
@@ -551,7 +563,7 @@ def overview(
     titles: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The answer of `subscriptions summary` from the hub's answer (module docstring); `titles`: the naming of each
-    subscription of another owner and of the own login of the second program by its key (`naming_of`,
+    subscription of another owner by its key (`naming_of`,
     `agent_platform.subaddresses`, owner order of 2026-12-23)."""
     variant = _variant(answer, fable)
     by_id = _titled(_named(entries), titles)
@@ -606,31 +618,9 @@ def summary_lines(
     line of every category and, from a hub that sends `owner_requests`, the line "Action needed"; `titles` as in
     `overview`."""
     answer = read(account, entries)
-    found = overview(answer, entries, fable=False, sort="name", titles=program_titles(account, answer, titles))
+    found = overview(answer, entries, fable=False, sort="name", titles=titles)
     lines: list[str] = found["lines"]
     return lines
-
-
-def program_titles(
-    account: Account, answer: dict[str, Any], titles: dict[str, dict[str, Any]] | None
-) -> dict[str, dict[str, Any]]:
-    """`titles` with the naming of the own login of the second program when the hub's answer names one (a key of the
-    source `PROGRAM`): its address from the opened own record, read once and only then (`subaddresses.own_program`;
-    the owner's second-program address is never taken from an address stored for the members); `unopened` or
-    `unloaded` with its key when it does not open or is another login."""
-    titles = dict(titles or {})
-    keys = sorted(
-        {
-            str(item["key"])
-            for name in ("general", "fable")
-            for item in answer[name].get("subscriptions", [])
-            if isinstance(item, dict) and item.get("source") == PROGRAM
-        }
-    )
-    if not keys:
-        return titles
-    found = subaddresses.own_program(account)
-    return {**titles, **{key: naming_of(subaddresses.program_title(found, key)) for key in keys}}
 
 
 def _listed(account: Account) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
@@ -658,7 +648,7 @@ def _summary(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         raise PlatformError("invalid_argument", reason="sort")
     entries, titles = _listed(account)
     answer = read(account, entries)
-    return overview(answer, entries, fable=args.fable, sort=args.sort, titles=program_titles(account, answer, titles))
+    return overview(answer, entries, fable=args.fable, sort=args.sort, titles=titles)
 
 
 def _text(ms: int) -> str:
@@ -690,7 +680,6 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     entries, titles = _listed(account)
     answer = whole_course(account, entries, span)
     variant = _variant(answer, fable)
-    titles = program_titles(account, answer, titles)
     course = variant.get("history")
     if not isinstance(course, dict):
         raise unverified("response_invalid")
