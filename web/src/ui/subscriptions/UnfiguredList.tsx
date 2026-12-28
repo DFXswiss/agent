@@ -1,0 +1,164 @@
+// The rows of `/subscriptions/all` before the figures of an older hub are there, or when they fail (`unfigured`): such a
+// hub may take up to a minute for its summary, so the page shows at once what the list and the opened records say - the
+// name, the provider, what a subscription needs and its actions - and no figure. The rows with the figures
+// (`SubscriptionRows.tsx`) take their place as soon as the summary is there.
+import { Link } from 'react-router-dom';
+import { searchMatches } from '../../core/calm/query';
+import { rowAction } from '../../core/subscriptions/overview-view';
+import {
+  loginPath,
+  onAccessPage,
+  ownerAsks,
+  providerName,
+  type SubscriptionRow,
+} from '../../core/subscriptions/subscriptions';
+import '../../core/i18n/lazy/subscription-login';
+import '../../core/i18n/lazy/sublimits';
+import '../../core/i18n/lazy/calm';
+import { type RowProps, WindowedList } from '../lists/WindowedList';
+import { NeedLine, type OnLogin, UnverifiableLine } from './ProviderList';
+import { RowActions } from './SubscriptionRows';
+import { useTexts } from './texts';
+
+const PAGE_ROWS = 25;
+const MAX_ROWS = 200;
+const LINK = 'inline-flex min-h-11 items-center text-xs text-blue-800 underline';
+
+interface Item {
+  readonly row: SubscriptionRow;
+  readonly now: number;
+  readonly onLogin: OnLogin;
+}
+
+const keyOf = (item: Item): string => item.row.key;
+const attributesOf = (item: Item) => ({ 'data-key': item.row.key });
+const same = (a: Item, b: Item): boolean => a.row === b.row && a.now === b.now && a.onLogin === b.onLogin;
+
+function Row({ item }: RowProps<Item>) {
+  const { row, now, onLogin } = item;
+  const { t, title, detail, statusText } = useTexts();
+  const name = title(row);
+  const more = detail(row);
+  return (
+    <div
+      className="flex min-w-0 items-start gap-x-1 py-1 text-sm"
+      data-testid="subscriptions.unfigured"
+      data-key={row.key}
+      data-status={row.status}
+    >
+      <div className="flex min-w-0 flex-1 flex-col [overflow-wrap:anywhere]">
+        <span>
+          <span className="font-medium" data-testid="subscriptions.unfigured.title">
+            {name}
+          </span>
+          <span className="text-gray-600">
+            {more !== null && more !== name && ` ${more}`} · {providerName(row.provider)}
+          </span>
+        </span>
+        <NeedLine row={row} now={now} onLogin={onLogin} />
+        {row.need === null && (
+          <span className="text-gray-700" data-testid="subscriptions.unfigured.state">
+            {row.status === 'measured' ? t('subscription-login.state.unchecked') : statusText(row)}
+          </span>
+        )}
+        <UnverifiableLine row={row} />
+        {row.need === null && rowAction(row) === 'login' && (
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center self-start font-semibold text-blue-800 underline"
+            onClick={() => onLogin(row)}
+            data-testid="subscriptions.unfigured.login"
+          >
+            {t('subscriptions.login')}
+          </button>
+        )}
+        {row.source === 'record' && (
+          <span className="flex min-w-0 flex-wrap gap-x-4">
+            <Link
+              to={onAccessPage(row) ? loginPath(row) : '/subscriptions/manage'}
+              className={LINK}
+              data-testid="subscriptions.unfigured.manage"
+            >
+              {t(onAccessPage(row) ? 'subscriptions.manage.own' : 'subscriptions.manage')}
+            </Link>
+            {row.byKind !== true && (
+              <Link
+                to={`/subscriptions/limits/${encodeURIComponent(row.key)}`}
+                className={LINK}
+                data-testid="subscriptions.unfigured.limits"
+              >
+                {t('sublimits.link')}
+              </Link>
+            )}
+          </span>
+        )}
+      </div>
+      <span className="flex min-h-11 w-11 shrink-0 items-center justify-end md:w-8">
+        <RowActions row={row} onLogin={onLogin} />
+      </span>
+    </div>
+  );
+}
+
+/** `rows` in their own order, by name. `only`: the ones whose status asks their owner; how many wait only the figures
+ *  say, so that is named as not known. A chosen `category` is the hub's word too: no row is listed for it before. */
+export function UnfiguredList({
+  rows,
+  now,
+  onLogin,
+  only,
+  query,
+  provider,
+  category,
+}: {
+  readonly rows: readonly SubscriptionRow[];
+  readonly now: number;
+  readonly onLogin: OnLogin;
+  readonly only: boolean;
+  readonly query: string;
+  readonly provider: string;
+  readonly category: string;
+}) {
+  const { t, locale, fullName } = useTexts();
+  const asks = ownerAsks(null);
+  const items = rows
+    .filter(
+      (row) =>
+        category === '' &&
+        (!only || asks(row)) &&
+        (provider === '' || row.provider === provider) &&
+        (query === '' || searchMatches(fullName(row), query, locale)),
+    )
+    .map((row): Item => ({ row, now, onLogin }));
+  return (
+    <>
+      {only && (
+        <p role="status" className="text-gray-700" data-testid="subscriptions.unfigured.unknown">
+          {t('subscriptions.waiting.unknown')}
+        </p>
+      )}
+      {items.length > 0 && (
+        <WindowedList
+          listId="subscriptions.all"
+          items={items}
+          getKey={keyOf}
+          Row={Row}
+          same={same}
+          rowAttributes={attributesOf}
+          newest="start"
+          page={PAGE_ROWS}
+          maxRows={MAX_ROWS}
+          testId="subscriptions.unfigured.rows"
+          className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+          // an open row menu paints beyond the box of its row (as the rows with the figures)
+          rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=menu])]:[content-visibility:visible]"
+        />
+      )}
+      {items.length === 0 && query !== '' && (
+        <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.unfigured.none">
+          {t('calm.list.none')}
+        </p>
+      )}
+    </>
+  );
+}

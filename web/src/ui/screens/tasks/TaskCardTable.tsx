@@ -11,13 +11,16 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { parseTime } from '../../../core/encoding/time';
+import type { ListId } from '../../../core/lists/ids';
+import type { ListPaging } from '../../../core/lists/window';
 import { WORK_STATES } from '../../../core/tasks/workStates';
 import { TimeLabel } from '../../calm/TimeLabel';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { type Column, ResponsiveTable, ROW_HIT } from '../../calm/ResponsiveTable';
 import { useTableSort } from '../../calm/useTableSort';
 import { useI18n } from '../../i18n';
-import type { RowAttributes } from '../../lists/WindowedList';
-import { RowFigures, RowState, type TaskItemData, TaskTitle, taskKey } from './TaskItem';
+import { type RowAttributes, WindowedList } from '../../lists/WindowedList';
+import { RowFigures, RowState, sameTaskItem, TaskItem, type TaskItemData, TaskTitle, taskKey } from './TaskItem';
 import '../../../core/i18n/lazy/tasks';
 
 export interface TaskCardTableProps {
@@ -57,8 +60,47 @@ const SELECT_HIT = `${ROW_HIT} block w-full min-w-0 text-left`;
 /** The title's link: a block, so its one line is cut at the cell's edge. */
 const OPEN_HIT = `${ROW_HIT} block min-w-0`;
 
-export function TaskCardTable({
+/** The tasks as a card table that shows at most ten of them: the list beside other content. */
+export const TaskCardTable = (props: TaskCardTableProps) => <CardTable {...props} most={OVERVIEW_LIMIT} />;
+
+/** The whole task list as a card table, on its list page: the table's rows are the window of the shared list, which
+ *  bounds them, at most 480 px high from `md` with the rows scrolling under the head. */
+export function TaskCardList({
+  listId,
   items,
+  page,
+  maxRows,
+  paging,
+  ...table
+}: Omit<TaskCardTableProps, 'capped' | 'empty' | 'since' | 'testId'> & {
+  readonly listId: ListId;
+  readonly page: number;
+  readonly maxRows: number;
+  readonly paging: ListPaging;
+}) {
+  return (
+    <WindowedList
+      listId={listId}
+      items={items}
+      getKey={taskKey}
+      Row={TaskItem}
+      same={sameTaskItem}
+      newest="start"
+      page={page}
+      maxRows={maxRows}
+      testId="tasks.list"
+      hasMore={paging.hasMore}
+      loading={paging.loading}
+      failed={paging.failed}
+      onLoadMore={paging.loadMore}
+      renderWindow={(shown) => <CardTable {...table} items={shown} most={shown.length} capped />}
+    />
+  );
+}
+
+function CardTable({
+  items,
+  most,
   showWorkgroup = false,
   owner = false,
   card = true,
@@ -69,7 +111,7 @@ export function TaskCardTable({
   capped = false,
   taskKeys = true,
   testId = 'tasks.card-table',
-}: TaskCardTableProps) {
+}: TaskCardTableProps & { readonly most: number }) {
   const { t } = useI18n();
   const figured = items.some((item) => item.figures != null);
   const columns = useMemo((): readonly Column<TaskItemData>[] => {
@@ -201,7 +243,7 @@ export function TaskCardTable({
       columns={columns}
       rows={sorted.rows}
       getKey={taskKey}
-      limit={items.length}
+      limit={most}
       sort={sorted.sort}
       onSort={sorted.onSort}
       rowAttributes={rowAttributes}

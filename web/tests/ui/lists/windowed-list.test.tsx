@@ -125,6 +125,28 @@ describe('a newest-first list', () => {
     expect(screen.getByTestId('list.status')).toHaveTextContent('Showing entries 1–4 of 22');
   });
 
+  it('shows every row while the caller says so, wherever the window stands, and then the window again', () => {
+    const items = newestFirst(20);
+    const view = mount({ items });
+    readOn('list');
+    readOn('list');
+    const window = ['t17', 't16', 't15', 't14', 't13', 't12'];
+    expect(texts()).toEqual(window);
+    view.update({ items, every: true });
+    expect(texts()).toEqual(items.map((item) => item.text));
+    expect(screen.queryByTestId('list.older')).toBeNull();
+    expect(screen.queryByTestId('list.newer')).toBeNull();
+    // a new order takes no row away, also not the one the window stands on
+    const turned = [...items].reverse();
+    view.update({ items: turned, every: true });
+    expect(texts()).toEqual(turned.map((item) => item.text));
+    view.update({ items: newestFirst(21), every: true });
+    expect(texts()).toHaveLength(21);
+    view.update({ items, every: false });
+    expect(texts()).toEqual(window);
+    expect(screen.getByTestId('list')).toHaveAttribute('data-mode', 'anchored');
+  });
+
   it('offers "Jump to the newest" at the newest end only, and returns to the default size', () => {
     mount({ items: newestFirst(20), as: 'ol', rowHeight: 'lg', rowClassName: 'extra', size: undefined as never });
     expect(screen.getByTestId('list').tagName).toBe('OL');
@@ -1191,6 +1213,29 @@ describe('focus when the focused row leaves the list (review KOR-35)', () => {
     spy.mockRestore();
     expect(document.activeElement).toBe(document.body); // not moved to the next row
     outside.remove();
+  });
+});
+
+describe('a window that stands without a row (`frame`)', () => {
+  const renderWindow = (shown: readonly Item[]) => <input data-testid="head" data-rows={shown.length} />;
+
+  it('keeps what the window draws when the last row goes, with its focus and its state', () => {
+    const view = mount({ items: newestFirst(2), renderWindow, frame: true, empty: <p data-testid="none" /> });
+    const head = screen.getByTestId<HTMLInputElement>('head');
+    fireEvent.change(head, { target: { value: 'typed' } });
+    act(() => head.focus());
+    view.update({ items: [], renderWindow, frame: true, empty: <p data-testid="none" /> });
+    expect(screen.getByTestId('head')).toBe(head);
+    expect(head).toHaveValue('typed');
+    expect(head).toHaveFocus();
+    expect(head).toHaveAttribute('data-rows', '0');
+    expect(screen.queryByTestId('none')).toBeNull();
+  });
+
+  it('gives way to the empty text without it', () => {
+    mount({ items: [], renderWindow, empty: <p data-testid="none" /> });
+    expect(screen.getByTestId('none')).toBeInTheDocument();
+    expect(screen.queryByTestId('head')).toBeNull();
   });
 });
 

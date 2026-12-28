@@ -26,6 +26,12 @@ function rankOf(text: string, needle: string): number | null {
   return best;
 }
 
+/** Whether `text` is the text searched for, as `matching` compares them (its first rank); never for an empty query. */
+export function isWhole(text: string, query: string, locale: string): boolean {
+  const needle = query.trim().toLocaleLowerCase(locale);
+  return needle !== '' && text.toLocaleLowerCase(locale) === needle;
+}
+
 /** The items one of whose texts holds `query`, the best match first (`rankOf`) and in their own order within a rank;
  *  all of them in their own order for an empty one. */
 export function matching<T>(

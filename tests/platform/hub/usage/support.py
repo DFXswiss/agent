@@ -22,6 +22,7 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import Outbox, item, usage_body
+from tests.platform.kind_cases import KINDS
 
 BUDGET = "2.5"
 SUBAGENT = "subagent.request"
@@ -41,6 +42,8 @@ class Meter:
         devices = sorted([ops.scene.device, ops.scene.other_device], key=lambda actor: actor.id)
         self.low, self.high = devices
         self.seqs: dict[str, int] = {}
+        self.kind = KINDS[0]
+        """The kind of the logins `subscribe` stores (`tests.platform.kind_cases`)."""
 
     @property
     def outbox(self) -> Outbox:
@@ -114,12 +117,13 @@ class Meter:
         self.execute("UPDATE hub.credential SET kind = %s WHERE owner_id = %s", kind, owner.id)
 
     def subscribe(self, owner: Actor) -> None:
-        """A stored `claude_subscription` credential of the owner (the hub keeps it as opaque ciphertext)."""
+        """A stored subscription login (`kind`) of the owner (the hub keeps it as opaque ciphertext)."""
         self.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, true)",
+            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, true)",
             new_id(),
             owner.id,
+            self.kind,
             secrets.token_bytes(32),
             secrets.token_bytes(64),
             self.hub.clock(),

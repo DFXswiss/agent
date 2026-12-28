@@ -1,8 +1,11 @@
 // The release section on the page of the release pull request of DFXswiss/agent (ADR-1821 section 4, on ADR-849's
-// mailbox; `core/release/releaseApproval.ts`). Shown once per workgroup that links the pull request, only while the hub
-// serves merge requests, only for the pull request `staging` -> `main` of DFXswiss/agent (once closed, its requests show
-// invalid), and only to a person with a live release grant of `dfxswiss/agent` into `main` in that workgroup
-// (`useReleaseGrant`, `opensReleaseFlow`).
+// mailbox; `core/release/releaseApproval.ts`). Shown once per workgroup where the person holds a live release grant of
+// `dfxswiss/agent` into `main` (`useReleaseGrant`, `opensReleaseFlow`), only while the hub serves merge requests and only
+// for the pull request `staging` -> `main` of DFXswiss/agent (once closed, its requests show invalid). No task has to
+// link the pull request, because the release automation opens it without one: the hub names the workgroups of the
+// person's grants (`granted`, from `ReleaseReviews.tsx`), beside those that link it (`hits`). The page shows the first
+// ten, those of a grant before the others, once the hub answered for the grants; "Show all" leads to the list of every
+// one (`…/all?list=release`).
 //
 // - It is an overview: of every list the first ten entries and one link with the total. Nothing is confirmed or signed
 //   here, since a person confirms only what they saw as a whole: the release text (its thirteen lines), the open checks
@@ -28,15 +31,16 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { releaseKeysPath } from '../../core/release/approvalKeys';
 import type { PullRef } from '../../core/pulls/address';
-import type { DeepLinkHit } from '../../core/pulls/deeplink';
+import { type DeepLinkHit, deepLinkPath } from '../../core/pulls/deeplink';
 import { addressWith } from '../../core/calm/query';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import { mergeRequestsOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Disclosure } from '../calm/Disclosure';
-import { Overview, OverviewList } from '../calm/Overview';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import type { RowProps } from '../lists/WindowedList';
 import { pullListPath } from '../merges/place';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
@@ -44,6 +48,7 @@ import { ApprovalKeys } from './ApprovalKeys';
 import { CanaryStep } from './CanaryStep';
 import { useReleaseGrant } from './ReleaseCard';
 import { LockedApproval, ReleaseOverview, RequiredChecks } from './ReleaseOverview';
+import type { GrantPlace } from './ReleaseReviews';
 import {
   approvalKey,
   ApprovalRow,
@@ -72,23 +77,77 @@ import '../../core/i18n/lazy/release';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 
-/** The release action once per workgroup that links the pull request (module comment). */
-export function ReleaseSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+/** What the sub-page of the pull request (`…/all`) lists, by its address: with `?list=release` every workgroup of the
+ *  release action, else every link. */
+export const LIST_KEY = 'list';
+export const RELEASE_LIST = 'release';
+
+/** One workgroup of the release action. */
+export interface ReleasePlace {
+  readonly org: string;
+  readonly wg: string;
+  readonly repo: string;
+  readonly number: number;
+}
+
+export const releasePlaceKey = (item: ReleasePlace): string => `${item.org} ${item.wg}`;
+
+/** The workgroups of the release action, each once: first those the hub names for a grant of the person, then the
+ *  others that link the pull request; none while the hub serves no merge requests or for another repository. None
+ *  either until the hub answered for the grants (`granted` null): a linked workgroup shown before would ask for its
+ *  grant and then give its place to one the hub names. */
+export function useReleasePlaces(
+  pull: PullRef,
+  hits: readonly DeepLinkHit[],
+  granted: readonly GrantPlace[] | null,
+): readonly ReleasePlace[] {
   const { app } = useAppEnv();
   const on = useStore(mergeRequestsOn, app.store);
-  const places = useMemo(() => {
-    const seen = new Map<string, { readonly org: string; readonly wg: string }>();
-    for (const hit of hits) seen.set(`${hit.org} ${hit.link.wg}`, { org: hit.org, wg: hit.link.wg });
-    return [...seen.values()];
-  }, [hits]);
-  if (!on || pull.repo.toLowerCase() !== RELEASE_REPOSITORY.toLowerCase()) return null;
+  return useMemo(() => {
+    if (!on || granted === null || pull.repo.toLowerCase() !== RELEASE_REPOSITORY.toLowerCase()) return [];
+    const all = [...granted, ...hits.map(({ org, link }): GrantPlace => ({ org, wg: link.wg }))];
+    const places = all.map(({ org, wg }): ReleasePlace => ({ org, wg, repo: pull.repo, number: pull.number }));
+    return [...new Map(places.map((place) => [releasePlaceKey(place), place])).values()];
+  }, [on, pull, hits, granted]);
+}
+
+/** The release action once per workgroup of `useReleasePlaces`: the first `OVERVIEW_LIMIT`, so the page asks for no
+ *  more grants than these, then "Show all" to the list of every one, without a number: the hub names no total of them
+ *  (module comment). */
+export function ReleaseSections({
+  pull,
+  hits,
+  granted,
+}: {
+  readonly pull: PullRef;
+  readonly hits: readonly DeepLinkHit[];
+  readonly granted: readonly GrantPlace[] | null;
+}) {
+  const { t } = useI18n();
+  const places = useReleasePlaces(pull, hits, granted);
+  if (places.length === 0) return null;
   return (
-    <>
-      {places.map(({ org, wg }) => (
-        <ReleaseSection key={`${org} ${wg}`} org={org} wg={wg} repo={pull.repo} number={pull.number} />
-      ))}
-    </>
+    <Overview
+      more={places.length > OVERVIEW_LIMIT}
+      allTo={`${deepLinkPath(pull)}/all`}
+      filters={{ [LIST_KEY]: RELEASE_LIST }}
+      testId="release.places.overview"
+    >
+      <OverviewList
+        items={places}
+        getKey={releasePlaceKey}
+        Row={ReleasePlaceRow}
+        label={t('release.title')}
+        framed={false}
+        testId="release.places"
+      />
+    </Overview>
   );
+}
+
+/** The release action of one workgroup, as a row of either list. */
+export function ReleasePlaceRow({ item }: RowProps<ReleasePlace>) {
+  return <ReleaseSection {...item} />;
 }
 
 function ReleaseSection({

@@ -22,8 +22,9 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits, occasions
 from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
+from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _candidates, _current, _further, _settings
+from tests.platform.hub.models.test_access import _candidates, _current, _decide, _further, _settings, _task
 from tests.platform.hub.models.test_deferral import _now, _placed
 
 
@@ -46,19 +47,30 @@ def _refused(keys: Keys, session: str, *, review: bool = True) -> datetime:
     return at
 
 
+def _started(keys: Keys, program: programs.Program) -> tuple[str, Order]:
+    """`test_deferral._placed` for a session of `program`: an urgent task whose order a runner carries out."""
+    session = program.session(keys)
+    _task(keys, session, urgency="urgent")
+    order = _decide(keys, session, _now(keys), applied=True)
+    assert order is not None
+    return session, order
+
+
 def _on(keys: Keys, session: str) -> tuple[str, str, str | None, object]:
     """`(kind, source, key, wait)` of the session's current order."""
     found = _current(keys, session)
     return found[1], found[2], found[3], found[4]
 
 
-def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(keys: Keys) -> None:
+@programs.both
+def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(
+    keys: Keys, program: programs.Program
+) -> None:
     """Fails before the fix: every session lands on the subscription with the highest figure, and the refused one
     stays there."""
-    reader = keys.bill.scene.reader.id
     _settings(keys, "subscription")
-    best, next_, third = _further(keys, reader, 10), _further(keys, reader, 20), _further(keys, reader, 30)
-    sessions = [_placed(keys)[0] for _ in range(4)]
+    best, next_, third = program.shared(keys, 10, 0), program.shared(keys, 20, 0), program.shared(keys, 30, 0)
+    sessions = [_started(keys, program)[0] for _ in range(4)]
     # the owner's ranking (ADR-818 amendment 2026-12-16): all of them on the highest figure, placements break ties only
     assert {_on(keys, session) for session in sessions} == {("subscription", SHARED, best, None)}
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)  # past the grace of the placement
@@ -82,22 +94,24 @@ def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(ke
     assert _on(keys, refused) == ("subscription", SHARED, third, None)
     # once the mark has passed, its next choice is the highest figure again (the ranking is unchanged)
     keys.hub.clock.advance(limits.DEFER.total_seconds() + 1)
-    assert _placed(keys)[1] == Order("subscription", SHARED, best)
+    assert _started(keys, program)[1] == Order("subscription", SHARED, best)
     looked = occasions.review(keys.hub)
     assert looked >= 1
     assert _on(keys, refused)[2] == third  # a running session keeps what it runs on while it stays eligible
 
 
-def test_sessions_refused_at_the_same_moment_wait_staggered_and_resume_without_a_person(keys: Keys) -> None:
+@programs.both
+def test_sessions_refused_at_the_same_moment_wait_staggered_and_resume_without_a_person(
+    keys: Keys, program: programs.Program
+) -> None:
     """With no other subscription the refused sessions wait until their mark ends, each by its own offset
     (`access.spread`): they do not come back at one moment. At their time the periodic job places them again on
     the subscription, with no prompt of a person."""
-    reader = keys.bill.scene.reader.id
     _settings(keys, "subscription")
-    only = _further(keys, reader, 10)
+    only = program.shared(keys, 10, 0)
     # two, below `limits.STREAK`: three counted `429` without an answer in between would mark the whole subscription
     # used up until `limits.PROBE` (in production the answers of the other sessions on it end every streak)
-    sessions = [_placed(keys)[0] for _ in range(limits.STREAK - 1)]
+    sessions = [_started(keys, program)[0] for _ in range(limits.STREAK - 1)]
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)
     at = {session: _refused(keys, session, review=False) for session in sessions}
     assert occasions.review(keys.hub) >= 1

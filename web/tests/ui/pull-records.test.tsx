@@ -734,7 +734,7 @@ describe('the tasks and their to-dos', () => {
     expect(rest).toHaveAttribute('href', `/github/${REPO}/pull/${NUMBER}/all`);
     // only the tasks shown read their to-dos
     await waitFor(() => expect(screen.getAllByTestId('todos.summary')).toHaveLength(10));
-    expect(t.client.calls.filter((call) => call.target.endsWith('/todos'))).toHaveLength(10);
+    expect(t.client.calls.filter((call) => call.target.endsWith('/todos?limit=10'))).toHaveLength(10);
   });
 
   it('leads nowhere else while every linked task is shown', async () => {

@@ -1,7 +1,7 @@
 """U-HUB-models (KONZEPT E-73, ADR-818 section 6, owner decision of 2026-12-14): the readings of the second agent
 program's own subscription login (`quota` with `family`) are kept with that record (`hub.subscription_quota`,
 `agent_hub.subscriptions.store.store_family_reading`), never in the first program's windows, and its own step
-(`agent_hub.models.access.program_step`) is used up by them exactly as the first program's own subscription is by its
+(`agent_hub.models.access.own_step`) is used up by them exactly as the first program's own subscription is by its
 readings (`own_step`); the hub decides again for the sessions under the family's own key (`own:<family>:<owner>`)."""
 
 from __future__ import annotations
@@ -422,17 +422,23 @@ def test_the_own_step_is_used_up_by_a_reading_as_the_first_programs(keys: Keys) 
     with keys.hub.pool.connection() as connection:
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        assert access.program_step(connection, facts) == access.Step(access.FREE)
+        found = access.own_step(connection, facts, "subscription")
+        # free, ranked by the same selection figure as the first program's own subscription
+        assert found.state == access.FREE
+        assert found.rank == pytest.approx(0.5)
+        assert found.measured_at is not None
     # a window at 100 %: used up until its reset, as `own_step` reads the first program's own subscription
     assert _reading(keys, _window("five_hour", 100, format_time(reset)), seconds=0) == ("ok", None)
     with keys.hub.pool.connection() as connection:
-        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=reset)
+        assert access.own_step(connection, facts, "subscription") == access.Step(access.USED_UP, until=reset)
         # a later end of a limit the hub keeps wins
         latest = now + timedelta(hours=5)
         _limit(keys, limits.own_key(keys.bill.scene.writer.id, FAMILY), "exhausted", codex, at=now, until=latest)
-        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=latest)
+        assert access.own_step(connection, facts, "subscription") == access.Step(access.USED_UP, until=latest)
         # after the reset the window is free again
-        found = access.program_step(connection, dataclasses.replace(facts, now=reset + timedelta(seconds=1)))
+        found = access.own_step(
+            connection, dataclasses.replace(facts, now=reset + timedelta(seconds=1)), "subscription"
+        )
         assert found == access.Step(access.USED_UP, until=latest)
 
 
@@ -445,7 +451,7 @@ def test_a_used_up_window_without_a_known_reset_is_tried_again_after_the_probe(k
     with keys.hub.pool.connection() as connection:
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        found = access.program_step(connection, facts)
+        found = access.own_step(connection, facts, "subscription")
     assert found == access.Step(access.USED_UP, until=access.recheck(now, limits.PROBE, facts.waiting), probe=True)
 
 

@@ -25,6 +25,7 @@ from agent_runner import spawner
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.model import gateways
 from agent_runner.prompts import deliver
 from agent_runner.prompts.verify import UNREADABLE, PromptRefused
 from agent_runner.requests.service import FollowUp, Incoming, RequestClosed
@@ -506,31 +507,55 @@ def test_locate_reads_the_session_and_its_vm(monkeypatch: pytest.MonkeyPatch) ->
         "b": SimpleNamespace(state="suspended", vm_id=None),
         "c": SimpleNamespace(state="working", vm_id="vm-gone"),
         "e": SimpleNamespace(state="idle", vm_id="vm-old"),
+        "first": SimpleNamespace(state="idle", vm_id="vm-before"),
+        "second": SimpleNamespace(state="idle", vm_id="vm-1"),
+        "second-before": SimpleNamespace(state="idle", vm_id="vm-before"),
+        "third": SimpleNamespace(state="idle", vm_id="vm-1"),
+    }
+    # the agent program of the session's records (`runner.session.agent_program`; null: the first one)
+    programs = {
+        "a": None,
+        "first": "claude-code",
+        "second": "codex-app-server",
+        "second-before": "codex-app-server",
+        "third": "antigravity-cli",
     }
 
     async def get(_conn: Any, session: str) -> Any:
         return rows.get(session)
 
     async def vm_get(_pool: Any, vm_id: str) -> Any:
-        return None if vm_id == "vm-gone" else SimpleNamespace(lima_name=f"agent-{vm_id}")
+        return None if vm_id == "vm-gone" else SimpleNamespace(id=vm_id, lima_name=f"agent-{vm_id}")
 
     async def current(_pool: Any, vm_id: str, change: Any) -> bool:
+        if change == terminal.PROGRAM_GUEST:
+            return vm_id != "vm-before"  # a golden from before the second program's terminal
         assert change == terminal.GUEST
         return vm_id != "vm-old"  # a golden from before the helper
 
     monkeypatch.setattr(guest_features, "current_guest", current)
 
+    class Connection:
+        async def execute(self, sql: str, params: tuple[str]) -> Any:
+            assert sql == gateways.PROGRAM_SQL
+
+            async def fetchone() -> tuple[str | None] | None:
+                return (programs[params[0]],) if params[0] in programs else None
+
+            return SimpleNamespace(fetchone=fetchone)
+
     class Pool:
         @contextlib.asynccontextmanager
         async def connection(self) -> AsyncIterator[object]:
-            yield object()
+            yield Connection()
 
     monkeypatch.setattr(records, "get", get)
     monkeypatch.setattr(vm_records, "get", vm_get)
     context = SimpleNamespace(pool=Pool())
 
     async def main() -> list[Any]:
-        return [await terminal.locate(context, name) for name in ("a", "b", "c", "d", "e")]
+        names = ("a", "b", "c", "d", "e", "first", "second", "second-before", "third")
+        return [await terminal.locate(context, name) for name in names]
 
     assert asyncio.run(main()) == [
         ("idle", "agent-vm-1"),
@@ -538,6 +563,10 @@ def test_locate_reads_the_session_and_its_vm(monkeypatch: pytest.MonkeyPatch) ->
         ("working", None),
         None,
         ("idle", None),
+        ("idle", "agent-vm-before"),
+        ("idle", "agent-vm-1"),
+        ("idle", None),  # its golden gives the second program no pane
+        ("idle", None),  # the third program has none
     ]
 
 

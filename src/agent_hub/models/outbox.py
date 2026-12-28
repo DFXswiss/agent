@@ -204,7 +204,7 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
 
     A reading of a family without a named record whose owner is an organization holding the family's subscription as its
     primary record (`access.org_record`, ADR-1882 as amended on 2026-12-21) is the reading of that record as well: its
-    sessions are ordered under the record's ID (`access.org_program_step`), so the reading is applied to the record's
+    sessions are ordered under the record's ID (`access._program_reads`), so the reading is applied to the record's
     key too (`limits.read`, `limits.sessions_on`, `_serve`; module docstring of `agent_hub.models.limits`, "A record
     that works again")."""
     if binding.family_ignored(body.family):

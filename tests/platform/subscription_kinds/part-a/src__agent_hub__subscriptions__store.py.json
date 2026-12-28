@@ -1,0 +1,10 @@
+{
+  "source": "src/agent_hub/subscriptions/store.py",
+  "why": "The readings of one kind are stored in a way of their own.",
+  "found": {
+    "kind": 2,
+    "alias": 10,
+    "provider": 1,
+    "value": 1
+  }
+}

@@ -55,6 +55,7 @@ The hub judges a lease only once it has had signs of its devices (heartbeats and
 After a restart, or after its devices could not reach it, it waits one lease before it judges any target silent, so a run goes on while the hub is away (E-78); a target reports its lease from the first moment, also while its VM starts.
 A lease that runs out after the start ends the attempt `lost`, and the run is never started again; a repeated `accepted` of a running attempt (a target that lost its run) never renews that lease.
 A hub that answers the source no more, because its switch `placed_test_runs` went off or it closed the ticket, ends the run the same way: `error` with `vm_lost`, once the source sent the target the whole workspace or heard of the start, and also when it cannot know (after its own restart).
+A source that hears of it only once the switch is on again gets its started attempt as `cancelled` with the reason `switched_off` and ends the run `vm_lost` as well; every other cancellation stays one.
 Only a run whose command cannot have started fails retryable, and its next attempt then runs on the session's own device.
 A restarted target never starts an attempt again that runs; it goes on with the job of one whose VM still runs, and its reports `alive` renew the lease as before (amended by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md) point 9).
 

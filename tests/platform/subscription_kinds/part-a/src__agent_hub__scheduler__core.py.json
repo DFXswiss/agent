@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/scheduler/core.py",
+  "why": "A candidate without a program counts as one of the first.",
+  "found": {
+    "value": 1
+  }
+}

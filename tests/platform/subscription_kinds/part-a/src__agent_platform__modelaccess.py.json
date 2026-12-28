@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_platform/modelaccess.py",
+  "why": "The text of an access is made for one provider.",
+  "found": {
+    "provider": 1
+  }
+}

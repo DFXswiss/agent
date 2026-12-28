@@ -192,6 +192,7 @@ new control workflow needs the owner's decision and an entry there.
 A job that builds or tests anything is light or
 heavy and follows rules 1 to 5.
 One control workflow starts another since the addendum of [ADR-943](943-release-pull-request-within-seconds.md): the release step dispatches the release source check of each release pull request it opens, and nothing else (`SOURCE_DISPATCH` of the same test).
+Since 2026-12-28 it also dispatches the release gate of the one into `main` ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15, `GATE_DISPATCH`).
 
 **No deadlock of the lifecycle.**
 `platform-pr-check` is the required workflow of `.github/pr-guard.json`.
@@ -206,6 +207,7 @@ A draft that a person marks ready without `ci` gets no run (above).
 **Release pull requests.**
 `auto-release-pr.yaml` opens them as drafts (#880 `staging` -> `main` and #881 `develop` ->
 `staging` were both drafts of `github-actions[bot]` on 2026-12-10).
+Since 2026-12-28 `staging` -> `main` opens ready (ADR-1821 section 15); `develop` -> `staging` stays a draft.
 Their `pull_request` runs were not held as "Action
 required": on the head of #880 (`staging`, c03af7d8) the pull request runs `check`, `release source branch` and `event`
 and the push runs `static` and `web` all completed `success` (before this change the light workflows ran on drafts).
