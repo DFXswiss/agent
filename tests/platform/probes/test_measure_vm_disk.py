@@ -492,26 +492,19 @@ def ended(pid: str) -> bool:
         return True
 
 
+@pytest.mark.usefixtures("stoppable")
 def test_a_stopped_call_ends_what_its_program_started(tmp_path: Path) -> None:
-    stopped: list[float] = []
-
-    @contextlib.contextmanager
-    def released() -> Iterator[None]:
-        until = time.monotonic() + 20
-        while not (tmp_path / "started").exists() and time.monotonic() < until:
-            time.sleep(0.01)
-        stopped.append(time.monotonic())
-        vm.sys.exit(2)
-        yield
-
-    started = f"sleep 60 & echo $! > {tmp_path / 'pid'}; mv {tmp_path / 'pid'} {tmp_path / 'started'}; wait"
-    with pytest.raises(SystemExit):
-        vm.call(["bash", "-c", started], released)
-    pid = (tmp_path / "started").read_text(encoding="utf-8").strip()
-    while not (gone := ended(pid)) and time.monotonic() < stopped[0] + 20:
+    # the program itself sends the signal, a second after its start: by then the script waits for its end
+    program = f"sleep 60 & echo $! > {tmp_path / 'pid'}; sleep 1; kill -TERM $PPID; wait"
+    began = time.monotonic()
+    with pytest.raises(SystemExit) as raised, vm.held() as released:
+        vm.call(["bash", "-c", program], released)
+    assert raised.value.code == 2
+    pid = (tmp_path / "pid").read_text(encoding="utf-8").strip()
+    while not (gone := ended(pid)) and time.monotonic() < began + 20:
         time.sleep(0.01)
     assert gone
-    assert time.monotonic() < stopped[0] + 20  # and not at the planned end of the program
+    assert 1 <= time.monotonic() - began < 20  # and not at the planned end of the program
 
 
 def test_a_call_says_how_its_program_ended() -> None:
