@@ -3746,7 +3746,8 @@
    "/properties/subscriptions/anyOf/0/maxItems": "open",
    "/properties/subscriptions/anyOf/1/maxItems": "open",
    "/properties/unchecked/properties/count/maximum": "open",
-   "/properties/unchecked/properties/subscriptions/maxItems": "open"
+   "/properties/unchecked/properties/subscriptions/maxItems": "open",
+   "/properties/unlisted/maxItems": "open"
   },
   "contracts/audit/pr.parity.json": {
    "/properties/led_seconds/maximum": "time"
@@ -4762,6 +4763,7 @@
    "/properties/shared/maxItems": "answer",
    "/properties/subscriptions/anyOf/0/maxItems": "open",
    "/properties/subscriptions/anyOf/1/maxItems": "open",
+   "/properties/unlisted/maxItems": "open",
    "/properties/groups/maxItems": "answer"
   },
   "contracts/api/subscriptions-summary.response.json": {
