@@ -349,9 +349,7 @@ class AcpRuntime:
                 self._update(params)
             return
         if method == "session/request_permission":
-            self._send(
-                {"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": self._permission(params)}}
-            )
+            self._send({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": self._permission(params)}})
             return
         self._send(
             {"jsonrpc": "2.0", "id": message["id"], "error": {"code": METHOD_NOT_FOUND, "message": "not offered"}}
