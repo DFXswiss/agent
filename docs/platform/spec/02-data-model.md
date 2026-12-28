@@ -1126,6 +1126,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `state` NULL (`pending`, `success`, `failure`, `error`), `description` NULL (fixed words, codes, workflow names and the time Review 1 was ordered or began, at most 140 characters), `target_url` NULL, `run_id` bigint NULL (the linked GitHub Actions run), `posted_at` NULL, `tries`, `next_at` NULL, `failure` NULL (a code)
   - Keys: index (`posted_at`) WHERE `state` = 'pending' AND `run_id` IS NOT NULL (`core_head_light_running`)
   - Notes: the commit status `agent/light-checks` the job `prflow.ci_status` (`agent_hub.prflow.cistatus`) posted last on a head whose light checks the hub starts (hub migration `20261226132046_core_head_light`); the job posts only what differs from it.
+    `failure` is the code of the last try that brought no entry, also `rate_limited` and `later` (no room in the shared budget), which leave `tries` and `next_at` as they are (#3766); such a row may have no `state` yet.
     Never deleted (E-66), every overwrite but one of only its times and retry is kept by `hub.keep_row()`.
 
 #### 2.4.3 Shared sessions (KOR-46, ADR-083)
@@ -2920,6 +2921,14 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: what a subscription (a further one or the primary record, of either agent program) needs before it can be measured again, as the measuring device reports it (`quota.need`, SUB-NEED, hub migration 0052, 05-runner.md §10.6a): `since` stays while the row exists, a newer reading without need removes it, it never expires; a new `blocker` notifies the owner (`subscription.attention`)
   - ADR-1892 §6e: a record with `login_incomplete` for its stored version is no subscription: it is in no list from the report on, notifies nobody, and the job `subscriptions.unfinished` removes the record once that version is 30 minutes old by the hub's time (`agent_hub.subscriptions.unfinished.LOGIN`).
   - ADR-1892 §6f: `unreadable` is the hub's own cause, with the blocker `manual`, for a reading the provider refused without a need of the device; `since` is the first refusal, and the first reading that works ends the row.
+- Table: `renewal_claim`
+  - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `claimed_at`
+  - Notes: the newest claim of a device on the renewal of a subscription login at the provider (ADR-092 §2, hub migration `20261228114003_renewal_claim`; `POST /v1/device/renewal-claims`).
+    For 15 minutes no other device gets one on the record; for 7 days the device may write the renewal it claimed; replaced in place, never deleted by the writer
+- Table: `quota_unopened`
+  - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `failed_at`
+  - Notes: the newest version of a subscription record a device repeatedly could not open for its reading (`quota.unopened`, ADR-1027, the same migration).
+    While the record has that version and for one hour, the election of `quota_poll_owners` prefers a candidate without one; replaced in place, never deleted by the writer
 - Table: `subscription_account`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `account_ref` text NULL, `seen_at`, `source` (`upload`, `measured`)
   - `account_ref` is compared only among records of one kind: for `claude_subscription` the hex SHA-256 of `claude-account:` and the provider's account UUID, for `openai_subscription` that of `openai-account:`, the account ID, `:` and the lower-case address (ADR-1882 as amended on 2026-12-27).
@@ -3431,7 +3440,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `event_pruned` also counts the events the class `event-contents-2026-12` removed (the owner's decision of 2026-12-15, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents), which are no screen content.
 - Class: `3c`
   - Meaning: derived at runtime, the information is elsewhere
-  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
+  - Tables: `renewal_claim` and `quota_unopened` (short-lived state of the renewal and of the election; a renewal is a version of `credential`), `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
   - Tables (ADR-1049 §3): `milestone_pr_check` (the rows of `milestone_pr` whose kept state the job `milestones.evaluate` checks again; the state is in `pr_link` and `pr_link_watch`)
   - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)

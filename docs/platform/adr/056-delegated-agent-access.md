@@ -248,6 +248,7 @@ inside the registration (§6).
   approves in the browser and copies no code; the token is read from the program's screen with the runner's screen
   reader (ADR-051) and stored as a `setup_token` record.
 - The settings show the kind ("from the Claude Code login" / "long-lived token") and the expiry of the stored token.
+  (Amended 2026-12-28, owner order of 2026-12-27, pull request #3721: they show the origin and the expiry of a login of every provider in the same place, and when a login ended, the reason and "Log in again".)
 
 ### 8. The agent tool
 - A separate CLI in the `agent` repository, `agent-platform` (package `agent_platform`), made for AI agents, with a

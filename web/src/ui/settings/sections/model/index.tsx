@@ -1,5 +1,5 @@
-// Settings section "Model access" (06-web.md section 8.2, ADR-010): the preference (automatic, Claude subscription,
-// Anthropic API key, DFX platform) and the model, saved in the user's settings (`PUT /v1/me/settings`). The models come
+// Settings section "Model access" (06-web.md section 8.2, ADR-010): the preference (automatic, subscription,
+// API key, DFX platform; the same for both providers) and the model, saved in the user's settings (`PUT /v1/me/settings`). The models come
 // only from the hub's configuration (`GET /v1/config`, `models` per access kind; `core/credentials/model.ts`); a model
 // the new preference does not allow falls back to the default. The platform is available only on DFX devices.
 // The model stands in two rows (ADR-1032), "Main agent" and directly under it "Subagents": the model of the child

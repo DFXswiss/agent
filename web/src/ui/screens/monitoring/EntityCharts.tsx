@@ -1,10 +1,11 @@
 // The charts of one device, VM or session (06-web.md section 9.1, 08-monitoring.md section 6): a range switch (15 min,
 // 1 h, 6 h, 24 h, 7, 30, 90 days) and the charts CPU, memory, disk (workspace for a session) and network – for a VM and
 // a work VM also the memory inside it and the CPU health (a work VM's busy share with the busy share of its job limit;
-// CPU pressure; load) –, each with legend, tooltip and data table. The series are read by range when the panel opens or
-// the range changes; the hub answers the window of the range (a chart's further metric is read with the window of its
-// first, `loadChart`), and the line under the switch says what it read (raw samples or 5-minute rollups, one point per
-// step) once the first chart is loaded. The slice keeps only the series of the shown range.
+// CPU pressure; load) –, each with legend, tooltip and data table, one below the other in the full width (ADR-3757).
+// The series are read by range when the panel opens or the range changes; the hub answers the window of the range (a
+// chart's further metric is read with the window of its first, `loadChart`), and the line under the switch says what
+// it read (raw samples or 5-minute rollups, one point per step) once the first chart is loaded. The slice keeps only
+// the series of the shown range.
 import '../../../core/i18n/lazy/monitoring';
 import { useEffect, useMemo, useState } from 'react';
 import type { EntityKind } from '../../../core/monitoring/overview';
@@ -116,7 +117,8 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
     <div className="flex flex-col gap-4" data-testid="monitoring.charts" data-range={range.id}>
       <RangeSwitch ranges={RANGES} value={range} onChange={setRangeId} testId="monitoring.range" />
       <RangeSource spec={requests[0]!.spec} requests={requests[0]!.requests} />
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* one chart below the other, each in the full width of the panel at every width (ADR-3757) */}
+      <div className="flex w-full min-w-0 flex-col gap-4">
         {requests.map((chart) => (
           <ChartOf key={chart.spec.id} kind={props.kind} spec={chart.spec} requests={chart.requests} />
         ))}

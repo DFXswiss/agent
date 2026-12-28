@@ -52,7 +52,7 @@ def _peer_keys(context: Any) -> Any:
         log = book_for(context).log(org) if org else None
         member = None if log is None else log.state.member(device)
         if member is not None and member.kind == "device" and member.platform_seq is None:
-            return Keys(kem=b64u_decode(member.kem, 32), sig=b64u_decode(member.sig, 32))
+            return Keys(kem=b64u_decode(member.kem, 32), sig=b64u_decode(member.sig, 32), own=True)
         return None
 
     return keys

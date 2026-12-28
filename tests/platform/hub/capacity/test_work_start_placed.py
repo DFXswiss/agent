@@ -814,6 +814,56 @@ def test_admit_held_back_after_a_refusal_waits_refused(scene: Moves) -> None:
     assert f": {held.ANYWHERE['refused']}. " in answer["held_back"]["message"]
 
 
+def owned(scene: Moves, task: str, *devices: Actor) -> None:
+    """The devices are own devices of the task's organization."""
+    scene.desk.execute(
+        "UPDATE hub.device SET kind = 'org', owner_org = (SELECT org_id FROM hub.task WHERE id = %s)"
+        " WHERE id = ANY(%s::uuid[])",
+        task,
+        [device.id for device in devices],
+    )
+
+
+def test_a_session_on_an_own_device_gets_its_work_vm_only_on_own_devices(scene: Moves) -> None:
+    """Rule E-62 (module docstring of `agent_hub.workplace.store`): `A` is an own device without room and `B`, with
+    room, one of the platform: the start waits for `A`'s disk instead of going to `B`. Once `B` is an own device of the
+    same organization as well, it takes the start."""
+    task, session = scene.task(state="working")
+    owned(scene, task, scene.short)
+    scene.desk.online(scene.short, FULL)
+    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
+    assert placements(scene, session) == []
+    owned(scene, task, scene.room)
+    scene.desk.hub.clock.advance(4)  # past the retry time of the ticket
+    answer = poll(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+
+
+def test_an_own_device_takes_its_start_itself_beside_a_less_occupied_platform_device(scene: Moves) -> None:
+    """The order of ADR-1452 ranks only the devices that may take the start: `B` carries less, but is no own device."""
+    task, session = scene.task(state="working")
+    busy(scene, scene.short)
+    owned(scene, task, scene.short)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.short.id)
+
+
+def test_a_session_on_a_platform_device_may_get_its_work_vm_on_an_own_device(scene: Moves) -> None:
+    """The rule binds the start of an own device alone: a session on a platform device gets no item for a VM."""
+    task, session = scene.task(state="working")
+    owned(scene, task, scene.room)
+    scene.desk.online(scene.short, FULL)
+    assert poll(scene, session)["device_id"] == scene.room.id
+
+
+def test_a_platform_device_that_refused_is_not_what_an_own_device_waits_for(scene: Moves) -> None:
+    """`B` refused the start as a platform device; the wait of an own device names its own disk, never `refused`."""
+    task, session, placement = placed_on_room(scene)
+    assert store_report(scene, placement, "refused", "no_room") == {"state": "refused"}
+    owned(scene, task, scene.short)
+    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
+
+
 def test_admit_with_the_only_target_holding_a_grant_waits_busy(scene: Moves) -> None:
     """`busy`: `B` holds the disk, but its one open grant is the first start's (not accepted yet): a second start
     waits with the reason `busy`."""

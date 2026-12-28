@@ -54,8 +54,8 @@ export function Chart({
    *  reach it as always) or the table is open (then it stays visible, so the mouse closes it again): the start page of
    *  net free (ADR-1189). */
   readonly quietTable?: boolean;
-  /** A card with less room around and between its parts (a chart beside others at the top of a page, the platform
-   *  overview); the control "Data table" keeps its full touch target. Below the wide breakpoint its drawing is lower, it has
+  /** A card with less room around and between its parts (a low chart in the full width at the top of a page, one
+   *  below the other, the platform overview, ADR-3757); the control "Data table" keeps its full touch target. Below the wide breakpoint its drawing is lower, it has
    *  less room above and below, and it names the value of its line beside the value range (`Sparkline`); so the
    *  platform overview keeps the height of C2 on a phone (ADR-3670). */
   readonly compact?: boolean;

@@ -1,6 +1,6 @@
 {
   "prefix": "Fehler in der Session:",
-  "subagent_hook_seen": "Claude Code wollte selbst einen Subagenten starten; Subagenten startet nur die Plattform.",
+  "subagent_hook_seen": "Das Agentenprogramm wollte selbst einen Subagenten starten; Subagenten startet nur die Plattform.",
   "gateway_route": "Ein Modellaufruf auf einem unbekannten Weg wurde abgelehnt.",
   "hook_handler_failed": "Eine Sicherheitsprüfung (Hook) ist fehlgeschlagen.",
   "transcript_unreadable": "Das Gesprächsprotokoll der Session war nicht lesbar.",
