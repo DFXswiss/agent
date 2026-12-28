@@ -62,3 +62,9 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - `hub.ci_start.state` (text) takes these three values, and `device_id` is set exactly for `taken` and `refused` (migration `20261228104500_ci_start_ended`).
 - A device's end of such a start stays `409 conflict` with the same `detail.reason` as before.
 - A start whose head was pushed over stays ended when that head becomes the head again; a new one may be asked, and the hub orders its own again.
+
+## Addendum 2026-12-28: the end says whose start it was (ADR-3419 point 6)
+
+- `api/device-ci-start-post.response.json`: new required field `automatic` (boolean), true when the hub ordered the start itself, also on the repeat of an end.
+  An older runner does not read it.
+  From an older hub it is missing, and a newer controller then holds only a start with names whose list did not tell the hub's own starts apart: one it saved before it knew the list `automatic`, or one of a hub from before that list.

@@ -666,7 +666,7 @@ describe('the numbers of a situation on its sub-page', () => {
     const link = await screen.findByTestId('home.situation.subscriptions.orgs');
     expect(link).toHaveTextContent(/^Show the subscriptions of your organizations that need an admin$/);
     // the next read fails: the way stays, without the word of before that one waits
-    act(() => failAcross(t.store));
+    act(() => failAcross(t.store, 'unavailable'));
     expect(link).toHaveTextContent(/^Subscriptions of your organizations$/);
     act(() => putAcross(t.store, t.store.getState().attention.across!));
     expect(link).toHaveTextContent(/that need an admin$/);

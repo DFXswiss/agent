@@ -21,8 +21,8 @@ base, so it never starts a heavy check (`store.open_starts`). A head is owed one
   stays the same.
 
 Each start is a transaction of its own, which asks the whole condition again for its head once it holds the lock of the
-pull request's starts (`order`, `STILL`): a member's start, a push or a withdrawn review since the pass began leaves no
-second and no stale start.
+pull request's starts, in the statement that stores the start (`order`, `STILL`): a member's start, a push or a
+withdrawn review since the pass began leaves no second and no stale start.
 
 The job `cistart.ended` ends the open starts whose pull request closed (`not_open`), whose head was pushed over
 (`not_the_head`) or that no controller took within `store.OPEN_FOR_S` (`expired`), a member's as well as the hub's own,
@@ -98,6 +98,8 @@ STILL = {
     for records in (False, True)
 }
 """`OWED` for one head and the workgroup its start would belong to."""
+ORDER = {records: store.insert_owed(STILL[records]) for records in (False, True)}
+"""The start of that head, stored only while it is owed one."""
 
 
 def params(now: Any) -> dict[str, Any]:
@@ -115,21 +117,10 @@ def params(now: Any) -> dict[str, Any]:
 def order(connection: Any, head: tuple[Any, ...], now: Any, *, records: bool) -> bool:
     """Order the start of `head`, a row of `OWED`; False when it is owed none any more (module docstring)."""
     org, wg, repo, number, sha = head
-
-    def owed() -> bool:
-        asked = params(now) | {"org": org, "wg": wg, "repo": repo, "number": number, "head": sha}
-        return connection.execute(STILL[records], asked).fetchone() is not None
-
+    asked = params(now) | {"org": org, "wg": wg, "repo": repo, "number": number, "head": sha}
+    names = light.PLATFORM[repo]
     return store.order(
-        connection,
-        org=org,
-        wg=wg,
-        repo=repo,
-        number=number,
-        head_sha=sha,
-        checks=light.PLATFORM[repo],
-        now=now,
-        owed=owed,
+        connection, ORDER[records], asked, org=org, wg=wg, repo=repo, number=number, checks=names, now=now
     )
 
 

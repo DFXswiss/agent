@@ -1,5 +1,5 @@
-"""U-HUB-cistart (timing, ADR-1191): the statements of the jobs `cistart.owed` and `cistart.ended`, each start ordered and
-each one ended stay within 100 ms on every single call, on a real PostgreSQL, at a volume far above the real one.
+"""U-HUB-cistart (timing, ADR-1191): the statements of the jobs `cistart.owed` and `cistart.ended`, each start ordered
+and each one ended stay within 100 ms on every single call, on a real PostgreSQL, at a volume far above the real one.
 
 The estate is that of the routes' timing test (`test_routes_timing.seed`: 50 repositories with 1,000 pull requests each
 and the starts of `VOLUME`), its measured repository made one whose light checks the platform runs, with `OPEN` open
@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -95,7 +96,7 @@ def test_the_job_and_each_start_it_orders_stay_below_100_ms(
     _each_call("the heads owed a start", owed)
     org, wg, repo, number, head = found[0]
     one = {"org": org, "wg": wg, "repo": repo, "number": number, "head": head}
-    planned(jobs.STILL[True], jobs.params(now) | one)
+    planned(jobs.ORDER[True], jobs.params(now) | one | {"ident": uuid4(), "checks": ["checks"], "at": now})
     heads = iter(found)
 
     def ordered() -> None:

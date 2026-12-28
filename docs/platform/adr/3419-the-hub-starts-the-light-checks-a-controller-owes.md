@@ -1,6 +1,6 @@
 # ADR-3419: The hub starts the light checks a CI controller owes a reviewed head
 
-Status: Accepted (2026-12-27), on the owner's order of 2026-12-27 that no open pull request may rest; points 2 to 7 made exact on the same day (DFXswiss/agent#3539), point 6 on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607); points 6 and 7 changed on 2026-12-28 (DFXswiss/agent#3704).
+Status: Accepted (2026-12-27), on the owner's order of 2026-12-27 that no open pull request may rest; points 2 to 7 made exact on the same day (DFXswiss/agent#3539), point 6 on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607), and points 5 and 6 once more on that day; points 6 and 7 changed on 2026-12-28 (DFXswiss/agent#3704).
 It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-66](../KONZEPT.md#e-66)
@@ -43,7 +43,7 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
      A check that waits 15 minutes for room raises an alert of its own, so no normally queued start stays unchanged for two hours.
 4. The alarm `light_late` reads the same answer, so it stays until the checks have begun and comes back when they stopped.
 5. The order is a row of `hub.ci_start` in the workgroup of the responsible task and has no actor.
-   Right before it is written, the whole of point 2 is asked again for its head under the lock of the pull request's starts.
+   The statement that writes it asks the whole of point 2 again for its head, under the lock of the pull request's starts, and only a row it wrote is audited.
    A member's start, a push or a withdrawn review in between therefore leaves no second and no outdated order.
 6. The device reads the hub's orders in a list of their own (`automatic`), without check names, and in the members' list `starts` as well, by the same ID and with the names of `light.PLATFORM`.
    A controller that reads `automatic` takes the order once and ignores those names.
@@ -54,9 +54,10 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
    An order a controller from before this list saved with names becomes one for the light checks as long as its end was not asked.
    While the controller cannot read the hub's list, it asks no start's end for the first time, so such an order never starts under its old names.
    That wait lasts until a read succeeds, however long the reads fail: the hub's expiry does not end it, but the first read that succeeds no longer lists an order that expired meanwhile, and the controller drops it.
-   An order whose `taken` that older controller had asked and whose answer was lost keeps its names, which are the light checks the hub named when it ordered.
-   Only an order saved before the update can be one, but the controller asks its end again until the hub answers, which can be long after the update.
-   When the hub had recorded that `taken`, it confirms it again also after the hour of the expiry, and the checks start under those names if the pull request is still open at that head.
+   An order whose `taken` that older controller had asked and whose answer was lost is no longer in the hub's list, so the answer to the repeated end says with `automatic` that the hub ordered it.
+   It then becomes one for the light checks as well, whatever names it was saved with.
+   While the answer does not say it, because the hub or the runner is older, such a start starts nothing and its end is asked again.
+   When the hub had recorded that `taken`, it confirms it again also after the hour of the expiry, and the checks start if the pull request is still open at that head.
    Members' starts stay as they are, and an open order of the hub makes none of them a duplicate.
    They come first in the device's page of 20 entries, and the hub's orders fill the places that are left, two entries each.
 7. It is repeated for as long as the checks have not begun: an order nobody takes ends after an hour, and the next pass orders again.

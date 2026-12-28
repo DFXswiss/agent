@@ -49,9 +49,7 @@ def _expire(checkpoints: Checkpoints) -> None:
 
 
 def _uncoordinate(checkpoints: Checkpoints) -> None:
-    checkpoints.outbox.desk.execute(
-        "UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo_id(checkpoints)
-    )
+    checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo_id(checkpoints))
 
 
 OUTDATED: dict[str, tuple[Callable[[Checkpoints], None], str]] = {
@@ -89,7 +87,7 @@ def test_a_start_of_the_current_head_stays_open_and_is_taken(checkpoints: Checkp
     assert jobs.end_outdated(context_of(checkpoints)) == 1
     assert (_row(checkpoints, kept)[0], _row(checkpoints, gone)[0]) == ("open", "not_the_head")
     assert [item["id"] for item in device_open(checkpoints)[1]["starts"]] == [kept]
-    assert device_end(checkpoints, kept, "taken") == (200, {"state": "taken"})
+    assert device_end(checkpoints, kept, "taken") == (200, {"state": "taken", "automatic": False})
     assert jobs.end_outdated(context_of(checkpoints)) == 0
 
 

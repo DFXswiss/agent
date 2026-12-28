@@ -18,6 +18,7 @@ import pytest
 
 from agent_hub.cistart import jobs, store
 from agent_hub.coordinator import light, light_begun
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.features import CI_START_ACTION
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW, device_end, device_open
@@ -136,7 +137,8 @@ def test_a_reviewed_head_without_its_light_checks_gets_their_start(checkpoints: 
     assert set(start) == {"id", "repo", "number", "head_sha", "created_at"}
     assert page["starts"] == [{**start, "checks": NAMES}]
     assert (start["repo"], start["number"], start["head_sha"]) == (BACKEND, NUMBER, HEAD)
-    assert device_end(checkpoints, start["id"], "taken") == (200, {"state": "taken"})
+    for _asked in range(2):  # the repeat of a lost answer says again that the hub ordered it
+        assert device_end(checkpoints, start["id"], "taken") == (200, {"state": "taken", "automatic": True})
     query = {"repo": BACKEND, "number": str(NUMBER)}
     checkpoints.outbox.hub.clock.advance(1)
     status, page = error(scene.reader.browser.get(f"/v1/workgroups/{scene.wg}/ci-starts", params=query))
@@ -364,6 +366,26 @@ def test_what_happened_since_the_pass_began_leaves_no_second_and_no_stale_start(
     assert (happened, _by_hub(checkpoints)) == ([name], (0, 0))
 
 
+@pytest.mark.parametrize("name", ["a push", "the review was withdrawn", "the checks began"])
+def test_what_is_committed_right_before_the_insert_leaves_no_stale_start(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The order holds the lock of the starts, which these changes do not take, and has made the start's ID: the insert
+    itself asks whether the head is still owed one. Red on the old state: the statement that asked had already run, so
+    the start was stored and audited."""
+    repo = _scene(checkpoints)
+    make, happened = uuid7, []
+
+    def between(at: int) -> str:
+        MEANWHILE[name](checkpoints, repo)
+        happened.append(name)
+        return make(at)
+
+    monkeypatch.setattr(store, "uuid7", between)
+    assert _pass(checkpoints) == 0
+    assert (happened, _by_hub(checkpoints)) == ([name], (0, 0))
+
+
 def test_without_the_start_action_nothing_is_ordered(checkpoints: Checkpoints) -> None:
     """While `ci_start_action` is off no controller reads a start (`agent_hub.cistart.routes`)."""
     _scene(checkpoints)
@@ -405,10 +427,10 @@ def test_the_failure_of_one_head_does_not_stop_the_next(
     at = checkpoints.outbox.hub.clock() - timedelta(minutes=3)
     desk.execute("UPDATE hub.core_review SET at = %s", at)
 
-    def failing(connection: Any, **values: Any) -> bool:
+    def failing(connection: Any, *args: Any, **values: Any) -> bool:
         if values["number"] == NUMBER:
             raise RuntimeError("invented")
-        return order(connection, **values)
+        return order(connection, *args, **values)
 
     monkeypatch.setattr(store, "order", failing)
     assert _pass(checkpoints) == 1
