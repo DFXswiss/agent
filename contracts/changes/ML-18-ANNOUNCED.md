@@ -23,4 +23,6 @@ Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/s
   Here there is none: the hub gives a placement only to a device that announced the token, and takes a start for placing only from such a device.
   This holds for the raise of the stop that keeps the disk as well (`runner_raises/PR-3469.json`, kind `vm`): only a device that announced the token gets such an order.
   A raised minimum would instead take all work from every older device, which today's path serves correctly.
+- A target whose runner ends after it started a kept disk again and before the hub answered its `started` keeps that disk: the new runner stops the VM, and the placement starts it again.
+  Until now the new runner deleted it as a VM that had served, while the hub still counted the disk as kept.
 - A target whose end of the stream the hub refuses `busy` opens it again every 2 s for as long as the source's end waits for it (60 s), where the source heard `unpaired` before and began a new stream.

@@ -1909,13 +1909,15 @@ Example, two parts and their combination:
     The target finds the resume as `placed` with `kept_until`; it reports a start that fails as `refused` and keeps the disk, and a disk that is gone as `ended` with the reason `disk_gone`.
   - Every resume is an attempt of its own, named by `resumed_at`, which the order names and every report repeats: a report or a request of an older one changes nothing.
     To a report of an older attempt the hub answers `stopped`, also when the session needs the VM again already: the VM stops, so no call from before goes on, and the newer attempt starts from the disk.
-    A VM that still runs when an attempt begins, because its stop failed or a restart of the runner found it running, stops first; while its end is not confirmed the attempt is `refused` with `workvm_unavailable`.
+    A VM that still runs when an attempt begins, because its stop failed, stops first; while its end is not confirmed the attempt is `refused` with `workvm_unavailable`.
     After a restart of the runner an attempt waits until the VM of its own placement was taken up, not for any other VM.
   - A resume never moves to another device, although a start may take any ([E-92](../KONZEPT.md#e-92)): the disk is on this one.
   - The hub ends the placement, and the target deletes the disk, once the time passed, the session ended, the task closed, the source no longer names the placement, or `work_vm_anywhere` went off.
     A target that was offline then deletes it when its desired state no longer lists the placement, and at the latest after its own keep time for a stopped VM, counted from the stop, also while the hub is not reachable.
   - A stopped disk outlives a restart of the runner like a stopped VM of the device's own sessions: nothing runs in it, and the calls after a resume have a key of their own, so none from before is repeated.
     Its row names the placement (`runner.workvm.placement`, set before `accepted`), and the new runner deletes every disk no listed placement keeps, also when the list is empty.
+  - A resume is handed over once the hub answered `started` with `running`; until then the row of the VM is `running` with `stopped_at` still set.
+    A runner that ends in between served no call in it, so the new one stops that VM and keeps its disk, and the placement starts it again.
 
 ### 12.2e Model access of a run (ADR-2970)
 - `model`: `{models, max_tokens}`, 1 to 4 model IDs the access of the session covers and 1 to 20,000,000 tokens.

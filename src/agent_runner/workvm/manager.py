@@ -1602,6 +1602,10 @@ class WorkVms:
         self.placed_processes: Counter[str] = Counter()
         """Per placed VM the long-lived processes of its session that run in it or start for it (`placed_target._held`):
         they are no call in progress and stand in no job list, and while one lives the VM is not unused (`_unused`)."""
+        self.placed_resumes: set[str] = set()
+        """The placed VMs whose kept disk starts for a resume the hub does not count as running yet
+        (`placed_target._again`): their row keeps `stopped_at` when it becomes `running` (`_started_again`), until the
+        hub does (`placed_target._counted`)."""
         self.closing: set[asyncio.Task[None]] = set()
         """The closes of hub tickets their start did not wait for to the end (`_end_ticket`), kept until they end."""
         self.placed_browsers: set[str] = set()
@@ -4897,13 +4901,15 @@ class WorkVms:
         return None
 
     async def _started_again(self, vm: WorkVm) -> WorkVm:
-        """The start of a stopped VM succeeded (`_start_stopped`, under the VM's lock): its row is `running`."""
+        """The start of a stopped VM succeeded (`_start_stopped`, under the VM's lock): its row is `running`, without
+        `stopped_at` unless its placement still has to be handed over (`placed_resumes`)."""
+        stop: dict[str, Any] = {} if vm.id in self.placed_resumes else {"stopped_at": None}
         self.resume_failures.pop(vm.id, None)
         self.nothing_unsaved.discard(vm.id)  # what is written from now on is looked for at the next stop
         self.came_up.add(vm.id)
         # shielded: a cancel waits for the row to be `running` (the instance runs) and is raised afterwards
         running = await _to_the_end(
-            records.update(self.deps.db, vm.id, state="running", stopped_at=None, last_used_at=self.deps.now())
+            records.update(self.deps.db, vm.id, state="running", last_used_at=self.deps.now(), **stop)
         )
         assert running is not None
         self.deps.log(f"runner.workvm resumed workvm_id={vm.id} slot={vm.slot}")
@@ -5252,7 +5258,9 @@ class WorkVms:
             if not await self._boundary_holds():  # the guard could not end it (`_cut`): it stays closed to calls
                 return False
             self.nothing_unsaved.discard(vm.id)
-            await records.update(self.deps.db, vm.id, expect=("stopping",), state="running", stopped_at=None)
+            # a placed VM keeps the time of its stop until the hub counts it as running (`placed_target._counted`)
+            stop: dict[str, Any] = {} if vm.scope == PLACED_SCOPE else {"stopped_at": None}
+            await records.update(self.deps.db, vm.id, expect=("stopping",), state="running", **stop)
             self.deps.log(f"runner.workvm slot_settled workvm_id={vm.id} state=running")
             return True
         self.deps.log(f"runner.workvm slot_released workvm_id={vm.id} state={vm.state} cause=not_running")
@@ -6331,19 +6339,24 @@ class WorkVms:
     def _adoptable(self, vm: WorkVm) -> bool:
         """A leftover that is taken up again while its instance exists (`_adopt`); the others go in any case, a placed
         VM that ran too: what ran in it was known to the former daemon only (`placed_target`, "After a restart"). A
-        stopped one of a placement is taken up like every stopped VM. A `starting` one only when it was a stopped VM
-        before (`_resumed`): its disk may hold unsaved work. The VM of a test run goes on with its run (`kept_runs`)."""
+        stopped one of a placement is taken up like every stopped VM, and so is one whose resume was not handed over
+        yet: it runs with `stopped_at` set (`placed_resumes`) and served no call. A `starting` one only when it was a
+        stopped VM before (`_resumed`): its disk may hold unsaved work. The VM of a test run goes on with its run
+        (`kept_runs`)."""
         if vm.id in self.kept_runs:
             return vm.state == "running"
         if vm.scope == PLACED_SCOPE:
-            return vm.placement is not None and (vm.state in ("stopped", "stopping") or self._resumed(vm))
+            resumed = vm.state in ("starting", "running") and vm.stopped_at is not None
+            return vm.placement is not None and (vm.state in ("stopped", "stopping") or resumed)
         return vm.scope not in OWNED_SCOPES and (vm.state in ("running", "stopped", "stopping") or self._resumed(vm))
 
     async def _adopt(self, vm: WorkVm, statuses: dict[str, str] | None) -> bool:
         """Whether a VM left over from before a restart is taken up again (`reconcile`); a running VM whose instance
         no longer runs is taken up as stopped (disk kept), or as `stopping` while Lima names neither `Running` nor
         `Stopped` (`Broken`): the slot pass or the next use ends it first. With an unreadable slot (`None`)
-        a running or stopped VM is kept as it is; the slot pass settles it once Lima answers."""
+        a running or stopped VM is kept as it is; the slot pass settles it once Lima answers. A placed VM that still
+        runs is stopped here: the hub counts it as stopped or its resume as not handed over, so nothing goes on in it.
+        While that stop fails its row keeps `stopped_at`, so no later restart takes it for one that served."""
         if not self._adoptable(vm):
             return False
         self.placed_left |= vm.scope == PLACED_SCOPE
@@ -6363,7 +6376,9 @@ class WorkVms:
         # the restart, instead of holding it for another `decisions.idle.workvm_s` while every waiting request comes
         # back at once (owner, 2026-12-03: the queue of up to six minutes after the restart of release 48)
         fields: dict[str, Any] = {"state": state}
-        if state == "stopped" and vm.state != "stopped":
+        if vm.scope == PLACED_SCOPE:
+            fields["stopped_at"] = vm.stopped_at or self.deps.now()
+        elif state == "stopped" and vm.state != "stopped":
             fields["stopped_at"] = self.deps.now()
         elif state == "running":
             fields["stopped_at"] = None  # the start of a stopped VM the restart cut off, and that ended well
@@ -6374,6 +6389,8 @@ class WorkVms:
             self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state=changed")
             return True
         self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={state}")
+        if vm.scope == PLACED_SCOPE and state == "running":
+            await self.stop(changed, reason="restart")
         return True
 
     async def _instances(self, slot: int, lima: Lima) -> tuple[list[Instance] | None, LimaError | None]:

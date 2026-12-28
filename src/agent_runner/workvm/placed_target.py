@@ -55,6 +55,11 @@ session's device gives the calls after a resume a key of their own, so none from
 placement (`WorkVm.placement`), and the disk is judged once the work VM reconciliation took it up (`_taken_up`),
 whatever else that daemon left.
 
+A resume is over only once the hub counts it as running (the answer to `started`). Until then the row says `running`
+with the time of the stop still set (`WorkVms.placed_resumes`, `_counted`): the disk is a kept one, so a daemon that
+ends between the boot and that answer leaves a VM the reconciliation stops with its disk, never one it deletes. It
+served no call, and its placement starts it again.
+
 **The scratch directory** of a placement holds the input and the kept answers of its calls, sealed with the key of the
 placement's task, to which the directory is bound (`bulkio.make_scratch`, ADR-776 section 2b). It goes with the
 placement, and one a crash left goes at the daemon's next start with every scratch directory; what the disk still holds
@@ -407,7 +412,12 @@ class PlacedTarget:
                 raise OperationFailed("workvm_unavailable")
         if vm is not None and vm.state == "stopped":
             workvms.check_credit(holder)
-            vm = await workvms._resume(vm, holder.id, wait=False)
+            disk = vm.id
+            workvms.placed_resumes.add(disk)
+            try:
+                vm = await workvms._resume(vm, holder.id, wait=False)
+            finally:
+                workvms.placed_resumes.discard(disk)
         if vm is None or vm.state == "deleting":
             self._end(placement, DISK_GONE)
             raise OperationFailed("workvm_unavailable")
@@ -459,23 +469,39 @@ class PlacedTarget:
                 self._end(placement, state)
                 return
             self.log(f"runner.workvm placed_started placement_id={placement} workvm_id={vm.id}")
-            await self._hold(placement, vm)
+            await self._hold(placement, vm, resumed=KEPT in order)
         finally:
             await self._leave(placement)
             await bulkio.run(bulkio.remove_scratch, scratch)
 
-    async def _hold(self, placement: str, vm: WorkVm) -> None:
-        """Wait until the placement is to end; a VM the device's own passes deleted ends it too. A look at the VM's row
-        that fails says nothing about the VM: it is logged, and the next interval looks again."""
+    async def _hold(self, placement: str, vm: WorkVm, *, resumed: bool) -> None:
+        """Wait until the placement, which the hub counts as running from here on (`_counted`), is to end; a VM the
+        device's own passes deleted ends it too. A look at the VM's row that fails says nothing about the VM: it is
+        logged, and the next interval looks again."""
         stop, db = self.stops[placement], self.workvms.deps.db
-        while not stop.done():
-            await asyncio.wait({stop}, timeout=self.report_seconds)
+        while True:
             try:
                 current = await records.get(db, vm.id)
                 if current is None or current.state in ("deleting", "deleted"):
                     self._end(placement, await records.delete_reason(db, vm.id) or "failed")
+                elif current.stopped_at is not None and (resumed or current.state == "running"):
+                    await self._counted(vm, resumed=resumed)
+                resumed = False
             except Exception as error:
                 self._failed(placement, error)
+            if stop.done():
+                return
+            await asyncio.wait({stop}, timeout=self.report_seconds)
+
+    async def _counted(self, vm: WorkVm, *, resumed: bool) -> None:
+        """The hub counts the VM as running: the stop its row still names is over (module docstring, "After a
+        restart"). One that stopped by itself between the boot of its resume and the hub's word (`resumed`) is an
+        ordinary stopped VM of a running placement from now on."""
+        workvms = self.workvms
+        async with workvms._lock(vm.id):
+            runs = await records.update(workvms.deps.db, vm.id, expect=("running",), stopped_at=None)
+            if runs is None and resumed:
+                await records.update(workvms.deps.db, vm.id, expect=(STOPPED,), stopped_at=workvms.deps.now())
 
     async def _leave(self, placement: str) -> None:
         """No call of the placement is served any more: its stream ends, then the calls and processes that still run in
