@@ -1855,6 +1855,12 @@ def _github_merge(repo: str, base_ref: str, pull: Mapping[str, Any]) -> dict[str
     }
 
 
+def _apps(facts: Mapping[str, Any]) -> frozenset[str]:
+    """The Apps whose approval counts: the platform's App for its own release alone (ADR-1821 section 7), never for the
+    `staging` of a fork."""
+    return APP_LOGINS if GITHUB_MERGE in facts and not facts["fork"] else frozenset()
+
+
 async def _pull_of(read: Any, path: str) -> dict[str, Any]:
     """GitHub's answer of the pull request a build begins with; the merge state of one that is no draft is waited for
     (`computed`), in the reader's builds and the event lane's alike (ADR-3487)."""
@@ -1941,9 +1947,7 @@ async def build(
         read, repo, number, pull, head, **_named(fell_back=fell_back, classes=classes, records=review_columns.records())
     )
     facts.update(_guarded_facts(guarded, facts.get(FORK_APPROVAL)), **review_columns.mark())
-    # the App reviews the platform's own release alone (ADR-1821 section 7), never the `staging` of a fork
-    apps = APP_LOGINS if GITHUB_MERGE in facts and not facts["fork"] else frozenset()
-    facts.update(await _approvals(read, repo, number, head, apps=apps))
+    facts.update(await _approvals(read, repo, number, head, apps=_apps(facts)))
     # ADR-1821 section 7: whether only the missing review holds a release
     facts.update(await release_hold.fact(read, repo, number, pull, head, base=base_ref, facts=facts, now=now))
     wording, facts[SUMMARY_BOTH] = await rules["text"].wording(read, repo, number, pull)

@@ -206,6 +206,8 @@ describe('the section', () => {
     expect(await screen.findByTestId('acts.right')).toHaveTextContent('in the background');
     expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
     expect(screen.queryByTestId('acts.offered')).toBeNull();
+    // nor the runs: an act with the other account's number is refused
+    expect(screen.queryByTestId('acts.branch')).toBeNull();
     await waitFor(() =>
       expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]),
     );

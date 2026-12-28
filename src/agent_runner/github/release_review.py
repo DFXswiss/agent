@@ -35,7 +35,8 @@ person's passkey over exactly this release there is no review.
 
 **That write is the only request about the pull request** (rule E-93, points 3 and 8): no read before it, none after it
 and none between two tries; beside it GitHub is only told to make the App's token for this write, for the installation
-the App's record names (`ops.write_client`): nothing is read there. Whether the review stands is confirmed by the hub's database, which its background read of the pull
+the App's record names (`ops.write_client`): nothing is read there.
+Whether the review stands is confirmed by the hub's database, which its background read of the pull
 request fills: the executor asks the hub every `PAUSE_S` seconds until the App's bot account is among the approvals, at
 most `LIMIT_S`.
 
@@ -50,13 +51,14 @@ the hub to keep it (`_confirmed`): a release that ends meanwhile, an expired tex
 nothing back, so the outcome is `given`. Only an account the hub names as one whose review GitHub does not count is
 still `review_no_access`.
 
-The answer is `{step: "done", outcome}`; the outcome also goes to the hub as a plain code beside the sealed
-answer (`Flow.respond`), since the merge waits for it: `given`; `review_not_connected` (this device cannot open the
-App's record, or the App is not installed on the repository or its record names no installation there); `review_no_access` (GitHub refuses the App the write);
-`review_refused` (GitHub refused the review, for example for a pull request of the App itself); `review_stale`;
-`review_invalid`; `review_unreachable` (nobody confirmed the review); `review_facts_missing` (the hub had no fresh
-facts, and nothing was written). The executor cannot tell whether the target allowlists the key: the hub checked that
-before it released the request, and the merge and the target check it again.
+The answer is `{step: "done", outcome}`; the outcome also goes to the hub as a plain code beside the sealed answer
+(`Flow.respond`), since the merge waits for it: `given`; `review_not_connected` (this device cannot open the App's
+record, or the App is not installed on the repository, or its record names no installation there); `review_no_access`
+(GitHub refuses the App the write); `review_refused` (GitHub refused the review, for example for a pull request of the
+App itself); `review_stale`; `review_invalid`; `review_unreachable` (nobody confirmed the review);
+`review_facts_missing` (the hub had no fresh facts, and nothing was written). The executor cannot tell whether the
+target allowlists the key: the hub checked that before it released the request, and the merge and the target check it
+again.
 """
 
 from __future__ import annotations

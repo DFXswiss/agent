@@ -116,6 +116,7 @@ For a person whose GitHub account may merge into `main`, each of these reasons b
 After the approval the page names why the merge did not come; the same request is then approved again while it is valid:
 
 - "The platform's central executor cannot use the organization's GitHub App": an operator releases the organization's credentials to the central executor once ([central-executor.md](central-executor.md) section 13).
+  If they are released already, the App's record names no installation for the account DFXswiss, or the App is no longer installed on the repository: install it there and store the App's record anew.
 - "GitHub does not let the platform's GitHub App write an approval": the installation of `dfx-agent` on the repository lacks `pull_requests: write` or `contents: write`; an administrator of the organization grants it at GitHub.
 - "A rule of GitHub blocks the merge" after the page said "GitHub approval: given": GitHub does not count the App's review.
   Then only a bypass entry for the App helps: ruleset of `main` (21100936), rule "Require a pull request before merging", bypass actor of the type "Integration" with the App `dfx-agent`; the owner decides it, nobody else ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 7).

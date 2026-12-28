@@ -184,8 +184,8 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 - **What the hub counts.**
   For the platform's own release pull request alone, never for one of a fork, the facts count the review of exactly this App as one of an account that may write; every other App's review counts nothing, there and everywhere else.
 - **What the audit log keeps.**
-  `pr.release_approval` names with `approved` and `ordered` the person and the fingerprint of the key, with `ordered` also who writes at GitHub (`written_by`: `app`, or `person` for the act of section 16), and with the new event `reviewed`, whose actor is the person, that the App gave the review in that person's name.
-  A `reviewed` without `written_by` says that the request wrote nothing, because a review the App gave before stands for it.
+  `pr.release_approval` names with `approved` and `ordered` the person and the fingerprint of the key, with `ordered` also who writes at GitHub (`written_by`: `app`, or `person` for the act of section 16), and with the new event `reviewed`, whose actor is the person, that the approving review stands at GitHub for that person's approval.
+  `reviewed` names no writer: the hub cannot tell whether this request wrote the review or one the App gave before stands for it.
 - **What the trust boundary is now.**
   The hub already held the App's right to write for its merges, so it gains none.
   A dishonest hub still cannot make the executor write a review, because the executor checks the person's signature and the passkey over the text itself.

@@ -436,7 +436,7 @@
   "reason.lease_expired": "Ein Merge-Versuch wurde unterbrochen; der Merge wartet auf den nächsten Versuch.",
   "reason.facts_pending": "Der Hub liest die Fakten dieses Heads noch; der Merge wartet und wird danach beurteilt.",
   "reason.github_approval_pending": "Das Release wartet auf die GitHub-Freigabe seines Commits.",
-  "reason.review_not_connected": "Der zentrale Ausführer der Plattform kann die GitHub-App der Organisation nicht verwenden: Ein Operator gibt sie ihm einmal frei; gib danach dieses Release erneut frei.",
+  "reason.review_not_connected": "Der zentrale Ausführer der Plattform kann die GitHub-App der Organisation nicht verwenden: Ein Operator gibt sie ihm einmal frei oder hinterlegt sie neu, falls ihre Installation für dieses Repository fehlt; gib danach dieses Release erneut frei.",
   "reason.review_no_access": "GitHub lässt die GitHub-App der Plattform auf DFXswiss/agent keine Freigabe schreiben: Ein Administrator des Repositorys gibt ihr dort einmal Schreibrecht; gib danach dieses Release erneut frei.",
   "reason.review_refused": "GitHub hat die Freigabe durch die GitHub-App der Plattform abgelehnt, zum Beispiel weil die App den Pull Request selbst geöffnet hat; gib dieses Release erneut frei, sobald die Ursache behoben ist.",
   "reason.review_stale": "Der Pull Request oder main hat sich vor der GitHub-Freigabe geändert: Gib den nächsten Release-Antrag des Ziels frei oder diesen erneut, solange er noch gültig ist.",

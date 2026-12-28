@@ -348,7 +348,8 @@ def test_the_outcome_goes_only_with_the_final_answer_of_the_kind(checkpoints: Ch
 def test_the_audit_names_the_person_their_passkey_and_who_writes(
     checkpoints: Checkpoints, required: int, outcome: str, wrote: bool
 ) -> None:
-    """An approval the App gave before is no new write in this person's name."""
+    """`ordered` names the writer; `reviewed` says only that the approval stands, since an approval the App gave before
+    may stand for this one, with or without a write the hub let happen."""
     release = Release(checkpoints)
     envelope = release.ordered(required)
     if wrote:
@@ -362,7 +363,7 @@ def test_the_audit_names_the_person_their_passkey_and_who_writes(
     assert (ordered["fingerprint"], ordered["written_by"]) == (fingerprint_of(release.keys[-1]), "app")
     if outcome == "given":
         wanted = {"event": "reviewed", "pull": NUMBER, "state": "ordered", "reason": None, "count": required}
-        assert rows[-1][1] == {**wanted, **({"written_by": "app"} if wrote else {})}
+        assert rows[-1][1] == wanted
 
 
 def test_the_executor_waits_for_the_review_and_merges_once_it_counts(

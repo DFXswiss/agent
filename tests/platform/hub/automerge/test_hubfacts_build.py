@@ -650,22 +650,22 @@ def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
 
 
 @pytest.mark.parametrize(
-    ("login", "branches", "source", "counted"),
+    ("login", "origin", "counted"),
     [
-        ("dfx-agent[bot]", ("staging", "main"), "DFXswiss/agent", 1),
-        ("dfx-agent[bot]", ("staging", "main"), "somebody/agent", 0),
-        ("app[bot]", ("staging", "main"), "DFXswiss/agent", 0),
-        ("dfx-agent[bot]", ("feature", "main"), "DFXswiss/agent", 0),
-        ("dfx-agent[bot]", ("staging", "develop"), "DFXswiss/agent", 0),
-        ("dfx-agent[bot]", ("develop", "staging"), "DFXswiss/agent", 0),
+        ("dfx-agent[bot]", ("staging", "main", "DFXswiss/agent"), 1),
+        ("dfx-agent[bot]", ("staging", "main", "somebody/agent"), 0),
+        ("app[bot]", ("staging", "main", "DFXswiss/agent"), 0),
+        ("dfx-agent[bot]", ("feature", "main", "DFXswiss/agent"), 0),
+        ("dfx-agent[bot]", ("staging", "develop", "DFXswiss/agent"), 0),
+        ("dfx-agent[bot]", ("develop", "staging", "DFXswiss/agent"), 0),
     ],
 )
 def test_the_platforms_app_approves_a_release_and_nothing_else(
-    rules: Rules, monkeypatch: pytest.MonkeyPatch, login: str, branches: tuple[str, str], source: str, counted: int
+    rules: Rules, monkeypatch: pytest.MonkeyPatch, login: str, origin: tuple[str, str, str], counted: int
 ) -> None:
     """ADR-1821 section 7: the App writes the review a person's passkey approval ordered. Red on the old state: no
     approval of an App counted, so the merge never saw it."""
-    head, base = branches
+    head, base, source = origin
     monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
     read = world()
     read.answers[f"/repos/{REPO}/rules/branches/{base}"] = []

@@ -434,7 +434,7 @@ function OrgActs({
           />
         </div>
       )}
-      {connected === true && (
+      {connected === true && !other && (
         <Disclosure summary={t('acts.runs')} testId="acts.branch">
           <Runs
             key={newest[0]?.id}
