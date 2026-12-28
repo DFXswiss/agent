@@ -7847,7 +7847,9 @@ Integers reject booleans.
   - Arguments: `{type,params,idempotency_key?:string≤128}`; instead of `params` the same object as JSON text `params_json` (a model path that sends an object of free keys empty;
     the guest parses it strictly - no duplicate keys, no `NaN`/`Infinity` - and applies the storable rule of the object form before every check, an empty `params` next to it is ignored, both with content or text that is no such JSON object are `params_invalid`)
   - Result: `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform checks it again at `until` and goes on or holds it again;
-    a guest with the change `HOT-52-waiting` gets it at once)
+    a guest with the change `HOT-52-waiting` gets it at once).
+    A `pending` operation whose VM waits for room (`test.run`, `workvm.request`, `browser.open`) carries the reason `vm_room` (VM-ROOM-WAITING): `message` is the hub's sentence with the figures of its `held_back`, `until` the time the wait ends when no room came free.
+    The platform asks again by itself until then; a guest with the change `VM-ROOM-WAITING` gets this answer as soon as the hub names a reason
   - A refused request says what helps to request it again (ADR-2944): the `message` of `params_invalid` names the example of the type, the one of `unknown_type` the closest known types, each with the next step.
     That holds for what the guest refuses itself, also arguments that do not match the tool, and for a `rejected` with `params_invalid` the platform answers within the wait, after its own words.
     An answer read later with `get_operation` and an operation that ends `failed` keep the platform's words alone; the `local_error` the runner gets stays the plain sentence
