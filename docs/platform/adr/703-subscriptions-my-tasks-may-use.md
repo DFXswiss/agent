@@ -165,13 +165,14 @@ The user decided (2026-12-03):
 
    Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6c and §6e: four things are told apart.
    - The ID says which record an entry means: `subscription_id` identifies every entry, also one of a primary subscription; the web has it behind the copy control.
-     The shared label applies only to another owner's further subscription.
-     An entry of another person's own (primary) record keeps its `owner_id`; one of a further record has none in the tool.
+     In the tool, an entry of another person's own (primary) record keeps its `owner_id`; one of another owner's further record has none.
    - The title is the e-mail address of the subscription, or its ID when no address opens for the reader; never its owner, also for another person's own record.
    - The address an entry carries: the hub returns each entry of another owner's record with `address`, and its title comes from it.
      An entry of a session (`session show`, `task usage`, the tab "Consumption", session detail) has it sealed for the session's organization.
-     An entry of the use per person (`subscriptions usage`, "Who used how much") has it sealed for one of the caller's organizations.
-   - The lookup in the list: only for an entry of an older hub, which carries no address, the title comes from its row of `GET /v1/me/subscriptions`; it is the ID when the list does not hold the record.
+     An entry of the use per person (`subscriptions usage`, "Who used how much") has it sealed for an organization of the caller's sessions.
+   - The lookup in the list `GET /v1/me/subscriptions`: the tool titles only an entry of an older hub, which carries no address, by its row there, and by its ID when the list does not hold the record.
+     The web titles another owner's entry by the address it carries.
+     On "Who used how much" it takes the address of the entry's row in the list as long as the carried one is not open; a session's entry without an address is not shown.
 
 ## Consequences
 

@@ -121,8 +121,9 @@ measure only). The token is created on the device and never printed here.
   verified member names of the user's organizations (`PeopleNames`, null when none names them). Own subscriptions
   carry `name` and `email` as `list` shows them; a subscription of the workspace (`workspace`, ADR-896: another
   owner's the user's sessions may use through the user's organizations) lists every person of those organizations'
-  use; any other subscription of another owner lists only the caller's row; a further one is named by its
-  `label` as `shared` of `list` names those, without `owner_id` (ADR-703), another person's primary one by `owner_id`.
+  use; any other subscription of another owner lists only the caller's row. Each one's `title` is its address, else its
+  ID (ADR-1892 section 6e); another owner's further one carries no `owner_id` (ADR-703), another person's primary one
+  keeps it.
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
   `by_session` (ADR-103 sections 5 and 8), only with `--subscription` (that subscription alone), `--session` or
   `--task`, else null with the reason in `by_session` of the answer: every session with its task, first and last use,
