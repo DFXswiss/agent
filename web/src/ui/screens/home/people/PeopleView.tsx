@@ -117,16 +117,9 @@ export function usePeople(org: string, userId: string, directory: Directory) {
   return { people, order, nameOf };
 }
 
-/** A failed read of the people, with "Try again" (`more`: the next page failed, the loaded rows stay). */
-export function PeopleError({
-  org,
-  code,
-  more,
-}: {
-  readonly org: string;
-  readonly code: string;
-  readonly more: boolean;
-}) {
+/** A failed read of the people, with "Try again", which asks for the page that failed (`loadPeople`); the loaded rows
+ *  stay. */
+export function PeopleError({ org, code }: { readonly org: string; readonly code: string }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   return (
@@ -135,7 +128,7 @@ export function PeopleError({
       <button
         type="button"
         className="min-h-11 underline"
-        onClick={() => void loadPeople(app.tasks, org, more)}
+        onClick={() => void loadPeople(app.tasks, org, true)}
         data-testid="agents.people.reload"
       >
         {t('attention.reload')}

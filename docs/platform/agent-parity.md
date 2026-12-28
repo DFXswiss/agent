@@ -1374,7 +1374,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task list --wg --status --urgency --assignee --topic --github-org --repo`
   - State: done
 - Action: task-history
-  - Screen: screens/task (tab "History": the ten newest entries, `/history`: every one; who changed which field when, old → new, from the task's audit rows and its signed `task.meta`/`task.fields` events, joined on the client; "locked" for a value the reader cannot open; ADR-455 §1)
+  - Screen: screens/task (tab "History": the ten newest entries; `/o/:org/t/:task/history`: every one, with a search over who and what, newest or oldest first; who changed which field when, old → new, from the task's audit rows and its signed `task.meta`/`task.fields` events, joined on the client; "locked" for a value the reader cannot open; ADR-455 §1)
   - Command: `task history --task`
   - State: done
 - Action: topic-fields

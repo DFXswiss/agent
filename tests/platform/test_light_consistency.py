@@ -82,6 +82,7 @@ LISTED = {
         "tests/platform/hub/scheduler/test_sessionroom.py",
         "tests/platform/hub/telemetry/test_views.py",
         "tests/platform/images/test_files.py",
+        "tests/platform/images/test_harness_names_no_foreign_source.py",
         "tests/platform/images/test_harness_reference.py",
         "tests/platform/images/test_harness_roles.py",
         "tests/platform/images/test_harness_rules.py",

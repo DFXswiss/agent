@@ -672,6 +672,20 @@ def test_the_table_of_the_ignored_has_the_most_ignored_first(desk: Desk, seed: S
     assert table[3]["tests"] == {**cell("none", None, now), "runs": None, "markers": 0}
 
 
+def test_the_table_of_the_ignored_holds_only_the_first_rows_asked_for(desk: Desk, seed: Seed) -> None:
+    for index in range(12):
+        marked(seed, repo(seed, f"invented/repo-{index}"), index + 1)
+    every = get(desk)
+    assert len(every["ignored_by_repo"]) == 12
+    first = get(desk, limit="10")
+    assert first["ignored_by_repo"] == every["ignored_by_repo"][:10]
+    # the number of all rows and everything else of the page stay the same
+    assert first["totals"]["repos"] == 12
+    assert {**first, "ignored_by_repo": None, "now": None} == {**every, "ignored_by_repo": None, "now": None}
+    for value in ("0", "51", "ten"):
+        get(desk, status=400, limit=value)
+
+
 @pytest.mark.parametrize(
     ("values", "state", "count"),
     [
