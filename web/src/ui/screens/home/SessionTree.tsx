@@ -4,7 +4,7 @@
 // whose instruction started it ("triggered by"), a subagent's purpose where the browser can open the sealed parameters
 // of its `subagent.request`, and the GitHub identity of a subagent that acts with another one than the task. An agent
 // whose parent is not among the ten stands at the top with its own handle (`partialTree`). With more of them one link
-// with the hub's number leads to every agent of the task, its tab "Sessions".
+// with the hub's number leads to every agent of the task, the list page of its sessions.
 import { useEffect, useMemo, useState } from 'react';
 import { taskNumber } from '../../../core/agents/name';
 import { OPERATION_KINDS } from '../../../core/operations/kinds';
@@ -145,7 +145,7 @@ export function SessionTree({
           total={found.total}
           bound={SESSIONS_COUNTED}
           more={found.more}
-          allTo={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(task)}?tab=sessions`}
+          allTo={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(task)}/sessions`}
           testId="attention.tree.all"
         >
           <OverviewList

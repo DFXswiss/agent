@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not relay whether the hub ordered a ci start itself, so its controller can start an order of the hub under check names an earlier controller saved"}

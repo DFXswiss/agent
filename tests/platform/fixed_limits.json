@@ -1910,6 +1910,9 @@
    "MAX_PERCENT": "integer",
    "MAX_WINDOWS": "page"
   },
+  "src/agent_runner/quota/program_account.py": {
+   "TOKEN_PART_MAX": "size"
+  },
   "src/agent_runner/quota/reader.py": {
    "MAX_RETRY_AFTER_S": "time",
    "RATE_LIMIT_MIN_S": "time"
@@ -3693,6 +3696,9 @@
    "/$defs/transfer/properties/items/maximum": "integer",
    "/properties/items/maxItems": "answer"
   },
+  "contracts/api/org-subscription-transfer-item.request.json": {
+   "/properties/use/properties/orgs/maxItems": "open"
+  },
   "contracts/api/org-subscription-transfer-get.response.json": {
    "/$defs/transfer/properties/done/maximum": "integer",
    "/$defs/transfer/properties/failed/maximum": "integer",
@@ -5154,6 +5160,10 @@
    "/$defs/imap_port/maximum": "integer",
    "/$defs/use/properties/wgs/maxItems": "answer",
    "/$defs/smtp_port/maximum": "integer"
+  },
+  "contracts/credentials/openai_subscription.json": {
+   "/anyOf/0/properties/use/properties/orgs/maxItems": "open",
+   "/anyOf/1/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/credentials/orchestrator_instructions.json": {
    "/properties/instructions/maxItems": "answer"

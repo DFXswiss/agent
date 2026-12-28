@@ -43,10 +43,10 @@ def _listed(owner: Actor) -> dict[str, object]:
 
 
 def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
-    # 9: the test hub has the switch multi_agent on (the renewal of the second program's login, the readings of its
-    # quota and an organization's records by ID, `api_of`)
+    # 11: the test hub has the switch multi_agent on (the renewal of the second program's login, the readings of its
+    # quota, an organization's records by ID and the `account_ref` of either provider, `api_of`)
     assert meter.state(meter.low)["subscriptions"] == {
-        "api": 10,
+        "api": 11,
         "shared": [],
         "duplicates": [],
         "usage_unknown": True,  # `usage.subscription_unknown` (ADR-103 section 1)

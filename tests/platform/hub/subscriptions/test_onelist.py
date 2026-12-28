@@ -168,7 +168,7 @@ def test_a_person_reads_the_subscriptions_of_both_providers_in_one_shape(desk: A
     legacy = studio.desk.record(writer, FIRST)
     assert studio.desk.put(writer, legacy, 0).status_code == 200
     primary, second = str(legacy["header"]["id"]), _own(studio, writer)
-    further = uses._put(studio.desk, writer, pool=False, orgs=[studio.org])
+    further = uses._put(studio.desk, writer, FIRST, pool=False, orgs=[studio.org])
     _aged(studio, second, further, primary)
     answer = _mine(writer)
     rows = answer["subscriptions"]
@@ -181,7 +181,8 @@ def test_a_person_reads_the_subscriptions_of_both_providers_in_one_shape(desk: A
     assert [row["owner_id"] for row in rows] == [writer.id] * 3
     assert [row["use"] for row in rows] == [NOBODY, {"pool": False, "orgs": [studio.org]}, NOBODY]
     # what the hub cannot say of the second provider is null in the same field
-    assert [row["duplicate"] for row in rows] == [None, False, False]
+    assert rows[0]["fable_state"] is None
+    assert [row["duplicate"] for row in rows] == [False, False, False]
     assert [row["limits"] for row in rows] == [[], [], []]
     old = _mine(writer, "")
     assert [row["id"] for row in old["subscriptions"]] == [further, primary]
@@ -243,12 +244,9 @@ def test_without_the_second_program_the_list_names_the_first_ones_alone(desk: An
 
 @pytest.mark.parametrize("kind", [FIRST, KIND])
 @pytest.mark.parametrize("primary", [True, False])
-def test_the_routes_by_id_serve_a_persons_record_of_either_provider(
-    desk: Any, owner: Any, kind: str, primary: bool
-) -> None:
+def test_the_routes_by_id_serve_a_persons_record_of_either_provider(desk: Any, kind: str, primary: bool) -> None:
     """Read, history of its limits and removal by ID, for the primary record of both providers and for a further one;
-    unknown to everybody else. A person cannot store a further one of the second provider yet (the check
-    `credential_primary_check` of the table), so the test's own database drops that check for it."""
+    unknown to everybody else."""
     studio = _studio(desk)
     writer, reader = studio.scene.writer, studio.scene.reader
     record = studio.desk.record(writer, kind, body=PROGRAM_LOGIN if kind == KIND else None)
@@ -256,7 +254,6 @@ def test_the_routes_by_id_serve_a_persons_record_of_either_provider(
     stored = writer.browser.put(f"/v1/me/credentials/{kind}", json={"record": record, "expected_version": 0})
     assert stored.status_code == 200, stored.text
     if not primary:
-        owner.execute("ALTER TABLE hub.credential DROP CONSTRAINT credential_primary_check")
         studio.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", record_id)
     path = f"/v1/subscriptions/{record_id}"
     assert reader.browser.get(path).status_code == 404
@@ -300,9 +297,11 @@ def test_an_organization_reads_the_subscriptions_of_both_providers_in_one_shape(
         (primary, KIND, "openai", True),
     ]
     assert [row["owner_id"] for row in rows] == [studio.org] * 3
-    assert [row["use"] for row in rows] == [NOBODY] * 3
+    # a record of the second provider without a named use serves its organization; the first one's is measured only
+    own = {"pool": False, "orgs": [studio.org]}
+    assert [row["use"] for row in rows] == [own, NOBODY, own]
     assert [row["fable_state"] for row in rows if row["kind"] == KIND] == [None, None]
-    assert [row["duplicate"] for row in rows] == [None, False, None]
+    assert [row["duplicate"] for row in rows] == [False, False, False]
     assert [[item["kind"] for item in row["limits"]] for row in rows] == [[limits.EXHAUSTED], [], [limits.BLOCKED]]
     assert [row["need"] and row["need"]["cause"] for row in rows] == [None, "token_refused", "provider_refused"]
     assert (found["kas"]["kind"], found["kas"]["record"]["header"]["id"]) == (kas.KAS, login)

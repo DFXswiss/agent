@@ -258,7 +258,7 @@ from agent_hub.subscriptions import summary
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
-from agent_hub.subscriptions.shared import Release, Shared, released_in
+from agent_hub.subscriptions.shared import Release, Shared, released_in, walk_kinds
 from agent_hub.subscriptions.store import FAMILY_KINDS, family_reading, reading_of, readings_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
@@ -946,8 +946,8 @@ def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgRead
     count with those of its ID. Each record's verdict is the one rule of both programs (`verdict.of_records`), by which
     the first program's candidates are judged as well: by the digest of the stored bytes, with the signature checks
     this process keeps since before it served (`verdict.warm`). It is asked here and not kept in the prepared lists,
-    whose rows belong to a release of a further subscription (`hub.subscription_use`), which an organization's own
-    record of this program does not have (ADR-1963, section 1b)."""
+    which serve the walk the releases of the first program alone (ADR-1963, section 1b). Only a record whose use
+    names its organization is read (`shared.SERVES_OWNER`)."""
     kind = FAMILY_KINDS[family]
     primary = org_record(connection, scope.org, kind)
     unnamed = {} if primary is None else {primary: scope.org}
@@ -1701,9 +1701,13 @@ def has_record(connection: Connection, owner: UUID, kind: str, kept: dict[Any, A
     return row is not None
 
 
-ORG_RECORD = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND owner_kind = 'org' AND is_primary"
+ORG_RECORD = (
+    "SELECT c.id FROM hub.credential c WHERE c.owner_id = %s AND c.kind = %s AND c.owner_kind = 'org' AND c.is_primary"
+    " AND " + shared_rule.SERVES_OWNER.format(c="c")
+)
 """The organization's one record of a kind it holds as its primary record (`records.ORG_PRIMARY_KINDS`, ADR-1882 as
-amended): one probe of the unique index `credential_owner_primary`."""
+amended) while its use names the organization, as the one rule releases it: one probe of the unique index
+`credential_owner_primary` and one of the use's primary key."""
 
 
 def org_record(connection: Connection, org: UUID, kind: str, kept: dict[Any, Any] | None = None) -> UUID | None:
@@ -1879,7 +1883,7 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
             facts.takes_further and bool(shared_rule.org_further(connection, org, kind))
         )
         return held and bool(released_owners(connection, facts.device, [org]))
-    releases = released_in(connection, [str(org)], facts.platform)
+    releases = released_in(connection, [str(org)], facts.platform, kinds=walk_kinds())
     return bool(released_owners(connection, facts.device, [release.owner for release in releases]))
 
 
@@ -2306,11 +2310,12 @@ class Outage:
 
 def org_outage(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> Outage | None:
     """The state of an organization's subscriptions of every agent program as a whole, whatever any session runs or
-    asks: an outage when it has at least one subscription - a further subscription the one rule releases for it or a
-    further program's subscription it holds that the hub's verdict verifies (`candidate_rows.read`) - and every one of
-    them is used up by a window of the whole subscription (`quotas.whole_used_up`) or exhausted or blocked by a limit
-    the hub keeps (`limits.state`). A deferral, a record on probation, a refused model, a refusal of a runner and a week
-    per model are no outage; None without one.
+    asks: an outage when it has at least one subscription - a subscription of either program the one rule releases for
+    it and the decision can give a session (`shared.Release.orderable`), which the hub's verdict verifies
+    (`candidate_rows.read`) - and every one of them is used up by a window of the whole subscription
+    (`quotas.whole_used_up`) or exhausted or blocked by a limit the hub keeps (`limits.state`).
+    A deferral, a record on probation, a refused model, a refusal of a runner and a week per model are no outage; None
+    without one.
 
     A further program's subscription counts while sessions can run on it: while the switch `multi_agent` is on, and one
     that is not the primary record while a device of the organization opens it (`shared.takes_further`). The limits of
@@ -2323,8 +2328,9 @@ def org_outage(connection: Connection, org: UUID, now: datetime, platform: Platf
     verdicts = {release.id: verdict for release, verdict in zip(prepared.releases, prepared.verdicts, strict=True)}
     keys = {str(record): [str(record)] for record in verdicts}
     if settings is not None and settings.features.enabled(MULTI_AGENT):
-        opened = any(not held.primary for held in prepared.programs) and shared_rule.takes_further(connection, org)
-        for held in prepared.programs:
+        programs = [held for held in prepared.programs if held.release.orderable()]
+        opened = any(not held.primary for held in programs) and shared_rule.takes_further(connection, org)
+        for held in programs:
             if held.primary or opened:
                 verdicts[held.id] = held.verdict
                 family = [limits.own_key(org, held.family)] if held.primary else []
@@ -2441,7 +2447,7 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
     if _further(facts):
         holder = connection.execute(HOLDER, (order.key, served)).fetchone()
         return reader.org if holder is None else UUID(str(holder[0]))
-    for release in released_in(connection, [str(org) for org in served], facts.platform):
+    for release in released_in(connection, [str(org) for org in served], facts.platform, kinds=walk_kinds()):
         if str(release.id) != order.key:
             continue
         named = release.orgs()

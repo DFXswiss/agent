@@ -71,8 +71,8 @@ of a device that does not poll the owner (`agent_hub.usage.binding.family_refuse
 Either form then keeps the sample of the measured subscription - the further one, or the owner's primary record - for
 the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
 
-A windows report may carry `account_ref` (HOT-39, ADR-081 section 8): the account behind the measured token, kept for
-the further subscription or, without `subscription_id`, for the owner's primary record
+A windows report of either program may carry `account_ref` (HOT-39, ADR-081 section 8): the account behind the measured
+token, kept for the named subscription or, without `subscription_id`, for the owner's primary record of the program
 (`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate own subscription is recognised at
 the next measurement.
 A measurement of the account an upload named already leaves that naming as it is (`accounts.NAME`).
@@ -100,6 +100,7 @@ from agent_hub.costs.periods import hour_of
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
+from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import accounts, history, need
 from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
@@ -286,6 +287,9 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     if body.family is not None:
+        if body.account_ref is not None:
+            kind = BY_FAMILY[body.family].kind
+            accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched, kind=kind)
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_family_reading(
             item.connection,

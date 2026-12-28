@@ -6005,7 +6005,7 @@
     },
     "one_subscription": {
       "type": "object",
-      "description": "PR-3381: a subscription of either provider in the one shape of the lists asked with list=one, the same fields in every row; a value the provider cannot have, or the hub cannot judge for it, is null, never absent",
+      "description": "PR-3381: a subscription of either provider in the one shape of the lists asked with list=one, the same fields in every row; a value the provider cannot have is null, never absent",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6105,7 +6105,7 @@
               "type": "null"
             }
           ],
-          "description": "HOT-39: the record's account is already a subscription of one of the owner's organizations; null where the hub keeps no account of the record"
+          "description": "HOT-39: the primary record's account is already a subscription of the same kind of one of the owner's organizations; false for every other record; null only from a hub that judged it for the first kind alone"
         },
         "need": {
           "anyOf": [

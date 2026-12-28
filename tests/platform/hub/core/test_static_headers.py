@@ -713,7 +713,8 @@ LIST_PAGES = (
     RELEASE_SIGN,
 )
 """The list pages behind the first ten entries of another page (06-web.md section 12.3c), the ones of
-`test_spa_routes_have_the_list_pages_behind_ten_entries`."""
+`test_spa_routes_have_the_list_pages_behind_ten_entries`. The list pages of a task, its sessions among them, are not
+measured here; `test_the_list_pages_of_a_task_a_whiteboard_entry_and_the_muted_users_are_answered` names them."""
 
 
 @pytest.mark.timing
