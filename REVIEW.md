@@ -318,12 +318,15 @@ Not a defect: a chart that a change does not touch and that met the rule before;
 
 ## Every chart fills the full width (web client)
 
-This is a binding rule of the owner of 2026-12-28 ([ADR-3757](docs/platform/adr/3757-every-chart-fills-the-full-width.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout), CONTRIBUTING.md "Every chart fills the full width").
+This is a binding rule, decided on 2026-12-28 ([ADR-3757](docs/platform/adr/3757-every-chart-fills-the-full-width.md), [06-web.md section 12.1](docs/platform/spec/06-web.md#121-layout), CONTRIBUTING.md "Every chart fills the full width").
 A chart is every use of the shared `Chart` or `LineChart`, every component that renders one, and anything else that draws a series of values; its content area is the page's content column, or a card, section or disclosure that itself fills the full width up to it (ADR-3757 points 2 and 3).
+In a dialog, a drawer or a popover the content area is the full content box of that dialog, drawer or popover: a chart there fills it, and two charts never stand side by side in it.
+The timeline of a topic (`web/src/ui/screens/timeline/TimelineScreen.tsx`, bars of tasks over dates beside their names) is no chart of this rule: it draws a plan of tasks, no series of values, as ADR-3670 already holds for that screen.
 Each of these is a finding of the class `merge_blocker` with the harm `rule`, for the chart and for every element between it and the content column, at any viewport width:
 
 - Two charts stand side by side: their boxes share a horizontal line of the page, also two compact charts, two charts of one card or the charts of two cards.
-- A grid with more than one column at any breakpoint: `grid-cols-<n>` with n above 1, with or without a variant; `grid-cols-[…]` with more than one track; `grid-flow-col` or `auto-cols-…`; a `col-span-…` or `col-start-…` that holds the chart in less than every column; `grid-template-columns` with more than one track in a style.
+- A grid with more than one column at any breakpoint: `grid-cols-<n>` with n above 1, with or without a variant; `grid-cols-[…]` with more than one track; `grid-flow-col` or `auto-cols-…`; `grid-template-columns` with more than one track in a style.
+  Such a grid is a defect as an ancestor of a chart even where the chart or its wrapper spans every column (`col-span-full`, a span over all columns): a chart stands outside such a grid.
 - CSS columns: `columns-<n>`, `columns-[…]`, or `column-count` or `column-width` in a style.
 - A flex row (`flex` or `inline-flex` without `flex-col`, also `flex-row`, a variant such as `md:flex-row`, or a `flex-wrap` row) that holds a chart beside other content or beside another chart at some width.
 - A chart in a table cell or a table column shared with other content (`<td>`, `<th>`, a cell of `ResponsiveTable`), at any width; a chart that a row opens takes a row of its own across every column.

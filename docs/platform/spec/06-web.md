@@ -4642,6 +4642,7 @@ all still shown, in these places:
   Below 861 px each compact card draws its chart across its content width, 64 px high, with its value range and its newest value in one row above the drawing and its time range below it (§12.1, ADR-3670).
   These charts and the five rows of the devices (below) keep the landing page with the charts open and drawn within C2 (§12.3c), measured in the volume gate with the app shell and a day of the hub's fleet steps; ADR-3035 names the figures.
   Without the charts, develop at `32c791ac` was already 1 390 px high on the desktop with ten rows, over the 1 385 px of C2.
+  The figures of C2 with the charts were measured with the two charts side by side on the desktop; #3758, which sets them one below the other (ADR-3757), measures the page again.
   A step without a value, and a step the hub has not computed yet (`computed: false`), is a gap of its line, never a zero.
   A range without any value reads "No data", a failed read is a sentence with its reason, and the charts load only while the disclosure is open.
   **The rows**: each row shows, in this order, the device's own name, its one state, its load, the last contact, its active work, the number of its VMs and the row menu with "Copy ID".

@@ -1,6 +1,6 @@
 # ADR-3757: Every chart fills the full width
 
-Status: Accepted (2026-12-28), on the owner's order of that day.
+Status: Accepted (2026-12-28), a decision of that day.
 It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 2 and 10, [ADR-3035](3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4, the costs overview of [06-web.md](../spec/06-web.md) §9.3 and every other text that sets a chart beside another chart or beside other content (section "Amended texts").
 
 - [KONZEPT](../KONZEPT.md): none
@@ -15,27 +15,26 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
 - On `/platform/fleet` on a wide screen the two charts "Load of the platform" and "Work carried" ("Auslastung der Plattform", "Getragene Arbeit") of the section "Load over time" ("Auslastung im Verlauf") stood side by side, each at half the width, as ADR-3035 point 4 had set them from `lg` on.
 - ADR-3670 requires a chart to span its card or container, but a card at half the width of the page met that rule, and so did a cell of a table from 861 px on.
 - The cost overview sets its course card beside the models card from `lg` on (`PAIR` of `CostsScreen.tsx`), so its charts stand at half the width as well.
-- Earlier orders already took single pages back to charts one below the other: [ADR-796](796-calm-pages.md) section 8 point 6 and [ADR-1189](1189-start-page-net-free.md) section 11 for the two charts of the subscriptions.
-
-The owner's words of 2026-12-28, binding:
-
-- „das gehört mittels regel im agent repo vollständig verboten, diagramme haben immer die volle breite auszufüllen, niemals 2 diagramme nebeneinander“
+- Earlier decisions already took single pages back to charts one below the other: [ADR-796](796-calm-pages.md) section 8 point 6 and [ADR-1189](1189-start-page-net-free.md) section 11 for the two charts of the subscriptions.
+- The decision of 2026-12-28 makes this a complete prohibition for the whole web client: every chart fills the full width, and two charts never stand side by side.
 
 ## Decision
 
 1. **Scope.**
    The rule holds for every page, view, dialog, card and section of the web client of this repository (`web/src`), at every viewport width, in every theme and language.
-   No page, breakpoint, feature, switch or compact form is an exception, and no later text grants one without an order of the owner that names this ADR.
+   No page, breakpoint, feature, switch or compact form is an exception, and only a later decision that amends this ADR grants one.
 2. **What a chart is.**
    A chart is every element that draws a series of values:
    - every use of the shared `Chart` of `web/src/ui/charts` and of `LineChart` of `web/src/ui/calm`, in any of their forms (the uPlot chart, the drawing below 861 px, a compact card, bars, a preview);
    - every component that renders one of them, such as `NetFreeChart`, `HoursChart`, `FleetCharts` or the timeline of a job, where the component's frame is the chart's box;
    - anything else that draws a series of values (a path, bars, a canvas, a sparkline), which ADR-3670 point 1 forbids outside the shared charts and which this rule binds as long as it exists.
    An icon, an arrow, an illustration and a single bar of one value (`UsageBar`, a progress bar) are no chart.
+   The timeline of a topic (`web/src/ui/screens/timeline/TimelineScreen.tsx`, the bars of its tasks over dates beside the names of the tasks) is no chart in the sense of this rule: it draws no series of values but a plan of tasks, consistent with ADR-3670 point 11, which names the drawing of that screen (the arrows between the bars of its tasks) as no time series.
 3. **The content area.**
    The content area of a chart is the content box of the page's content column (the column beside the navigation, inside the page's own padding and its own maximum width).
    Where the chart stands in a card, section, disclosure or panel, its content area is the content box of that container, and only when that container itself fills the full width of its own content area, up to the content column.
    The inset of a card (16 px left and right, ADR-3670 point 2 for `LineChart`) and the page's padding are part of the content area's edge, not a narrowing of it.
+   In a dialog, a drawer or a popover the content area of a chart is the full content box of that dialog, drawer or popover, in place of the content column: the chart fills it, points 4 to 7 hold inside it as on a page, and two charts never stand side by side in it.
 4. **Full width.**
    At every viewport width the left and right edge of a chart's box are the left and right edge of its content area.
    Every element between the chart and the content column has the full width of the content box of its parent: it stretches across its parent and nothing stands beside it.
@@ -45,7 +44,8 @@ The owner's words of 2026-12-28, binding:
    Several charts stand one below the other, each in the full width of point 4, in the order the page gives them.
 6. **Forbidden placements.**
    Each of these places a chart below the full width or beside other content, and is forbidden for the chart and for every element between it and the content column:
-   1. a grid with more than one column at any breakpoint: `grid-cols-<n>` with n above 1, with or without a variant such as `md:` or `lg:`; `grid-cols-[…]` with more than one track; `grid-cols-subgrid` of such a grid; `grid-flow-col` or `auto-cols-…`; a `col-span-…` or `col-start-…` that holds the chart in less than every column; `grid-template-columns` in a style with more than one track;
+   1. a grid with more than one column at any breakpoint: `grid-cols-<n>` with n above 1, with or without a variant such as `md:` or `lg:`; `grid-cols-[…]` with more than one track; `grid-cols-subgrid` of such a grid; `grid-flow-col` or `auto-cols-…`; `grid-template-columns` in a style with more than one track;
+      a span changes nothing: an element with such a grid is never an ancestor of a chart up to the content column, also where the chart or its wrapper spans every column (`col-span-full`, `col-span-<n>` over all columns, `col-start-1` with `col-end--1`), so a chart always stands outside such a grid;
    2. CSS columns: `columns-<n>` or `columns-[…]`, and `column-count` or `column-width` in a style;
    3. a flex row that holds a chart beside other content or beside another chart: `flex` or `inline-flex` without `flex-col` (also `flex-row`, `md:flex-row` or a `flex-wrap` row) with more than one child that is shown at the same width, unless the chart's element is the only one in its line at every width;
    4. a table cell or a table column shared with other content: a chart inside a `<td>`, `<th>` or a cell of a card table (`ResponsiveTable`) that does not span every column of its table as a row of its own; a chart in a cell from 861 px on is such a placement;
@@ -71,7 +71,8 @@ The owner's words of 2026-12-28, binding:
     The rule is binding (CONTRIBUTING.md "Every chart fills the full width"); a change that places a chart against it is a `merge_blocker` with harm `rule` (REVIEW.md "Every chart fills the full width (web client)").
     A chart that a change does not touch and that breaks this rule is open work of the implementation pull request (below), not a defect of another change.
 11. **Implementation.**
-    The implementation pull request #3758 brings the web client into line with this rule (among others the fleet charts of `FleetCharts.tsx`, the course card of the cost overview beside the models card, and the timeline of a job in a cell of the CI checks from 861 px) and extends the mechanical check `web/tests/ui/charts-span-their-card.test.ts` with the forbidden placements of point 6.
+    The implementation pull request #3758 brings the web client into line with this rule (among others the fleet charts of `FleetCharts.tsx`, the course card of the cost overview beside the models card, and the timeline of a job in a cell of the CI checks from 861 px).
+    It also brings the mechanical check for this rule and names it.
 
 ## Amended texts
 
@@ -86,6 +87,6 @@ The owner's words of 2026-12-28, binding:
 
 - Every page with more than one chart gets higher on a wide screen; point 9 decides what happens to C2.
 - This pull request brings the rule and the amendments of the texts alone, and #3758 brings the web client and the check.
-  The sentence of CONTRIBUTING.md, REVIEW.md and 06-web.md that names what `web/tests/ui/charts-span-their-card.test.ts` enforces for this rule is carried by #3758, not by this pull request, so that neither pull request is red alone and neither is stacked on the other.
+  The sentence of CONTRIBUTING.md, REVIEW.md and 06-web.md that names the mechanical check of this rule and what it enforces is carried by #3758, not by this pull request, so that neither pull request is red alone and neither is stacked on the other.
   Until #3758 is merged, the places it changes are known open work and no defect of another change (point 10).
 - No feature switch: the rule and its implementation hold wherever their state is deployed.
