@@ -952,26 +952,38 @@ Steps and endpoints: `04-crypto.md` §5.14, `03-api.md` §4.1a.
 ### 4.0 Situation view (home of an organization, `/o/:org`, KOR-39, ADR-076)
 
 Home (`/o/:org`, `HomeScreen.tsx`, `home.screen`) is a calm landing page in the form of the DFX Work prototype's Home (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c).
+It is an overview only ([ADR-3861](../adr/3861-start-page-overview-only.md)): counts, tiles and charts, and no single task, step or deploy request.
+A tile is a count of the hub and as a whole the link to the page that lists what it counts (`SummaryTile.tsx`); a number that is not known is a dash, never 0.
 It shows, in this order, and nothing else:
 
 1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`, the capture form of "Tasks", `/o/:org/tasks?capture=1`, while the user may write a workgroup) and "New task with agent" (`home.new.toggle`);
-2. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
-3. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
-4. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
-5. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`, `HomeCards.tsx`), each a table of the first tasks with "Show all";
-6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
+2. the filter line (`home.filters`, `PeriodFilter.tsx`): the one period of the page, "Time range" with 1 h, 5 h, 24 h, 7 d, 30 d and 90 d (`home.period.<range>`), in the address as `?range=`, 24 hours without it;
+3. the first tile (`home.deploys`, `DeployTile`): how many production deploys wait for the reader's approval, the link to `/o/:org/deploys`;
+4. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
+5. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
+6. the reader's own numbers (`home.work`, `HomeCards.tsx`) as three tiles: "Tasks assigned to you" (`home.steps`), "Waiting for you" (`home.card.waiting`) and "My open tasks" (`home.card.mine`);
+7. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
+8. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
 
-Between 3 and 4 stand the tasks assigned to the reader (`home.steps.card`, `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) while there is one: what people assigned to them and older steps of sessions, across every organization, in the hub's order of `GET /v1/me/open-steps` (the most urgent and within it the longest waiting first).
-At most eight rows are shown, each with the title as the link to its task, the urgency, the organization and since when it waits, and only these eight are read.
-Measured on 2026-12-27: with ten rows the page without its charts is 1460 px high on the desktop size, with `start_net_free` on 1484 px, above the 1385 px of C2; eight rows take 117 px less.
-With more, "Show all {n}" names the hub's `total` and leads to `/o/:org/situation?show=steps` (`home.steps.page`), which brings the hub's next page while scrolling (section 12.4).
+The period of the filter line holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
+The page has no filter by workgroup: the workgroup selector of the composer chooses where a new task goes and stays there.
+On "My subscriptions", the monitoring page and the platform overview the same charts keep their own range switch and their own parameter in the address.
+
+The first tile always stands at its place, also with 0, because the web knows no fact that says whether the reader may approve deploys: the hub decides it per request and workgroup, and somebody who may approve none reads 0.
+A failed read says so below the tile with "Reload" (`home.deploys.failed`), beside the last good number or a dash.
+
+"Tasks assigned to you" (`StepTile` in `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) counts what people assigned to the reader and older steps of sessions, across every organization: the hub's `total` of `GET /v1/me/open-steps?limit=1`.
+It leads to `/o/:org/situation?show=steps` (`home.steps.page`), the full list in the hub's order (the most urgent and within it the longest waiting first), which brings the hub's next page while scrolling (section 12.4).
+A row there has the title as the link to its task, the urgency, the organization and since when it waits.
 That page has a search over the titles of the loaded steps and the orders "Most urgent first" (the hub's) and "Title".
-The list is read again on a new `task.attention` notification, when the hub's number of tasks that wait for a person changes and after a reconnect.
-A failed read, also the first one, says so at both places with "Reload" (`home.steps.failed`) and keeps the rows of the last good one, so a failure never looks like "nothing waits".
+The number and the list are read again on a new `task.attention` notification, when the hub's number of tasks that wait for a person changes and after a reconnect.
+A failed read, also the first one, says so at both places with "Reload" (`home.steps.failed`) and keeps what the last good one said, so a failure never looks like "nothing waits".
 
-The page's opening summary is the five tiles of the organization card, five figures (C14).
-A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the first ten rows of the card table of the task list.
-With more, "Show all {n}" (`home.org-card.show-all`) names the hub's number of the tile and leads to `/o/:org/tasks/all` with the same filter: `?work_state=<state>`, for "Finished today" `?done_today=1`.
+"Waiting for you" leads to `/o/:org/tasks?mine=1&overview=waiting`, "My open tasks" to `/o/:org/tasks?mine=1&open=1`.
+While work management is off the hub cannot filter the open tasks: the tile is then "My tasks", every own task, and leads to `/o/:org/tasks?mine=1`.
+
+The page's opening summary is the first tile and the five tiles of the organization card, six figures (C14).
+A tile of the card leads to `/o/:org/tasks/all` with the hub's filter of its state: `?work_state=<state>`, for "Finished today" `?done_today=1`.
 "Model availability" is a card of its own, not part of the summary.
 The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
 An address of the situation view of before leads there: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people` (§4.0a), and `?by=person` wins where an address holds both.
@@ -995,8 +1007,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
   The agent tree is read when it is opened: the ten newest agents of the task (`GET /v1/tasks/{task}/sessions?limit=10`), each below the agent it reports to where that one is among them, else at the top with its own handle; with more agents one link "Show all {n}" (`attention.tree.all.show-all`, the hub's number) leads to the list page of the task's sessions (`/o/:org/t/:task/sessions`, §5.3).
   The hub counts the agents up to 10,000; above that the link says "Show all, more than 10,000".
-  The open deploy requests that wait for the reader (`DeployApprovalList`) stand on Home the same way: the first ten (`GET /v1/orgs/{org}/deploy-attention?limit=10`) and "Show all {n}" with the hub's `total` to `/o/:org/deploys`, which reads 50 a page while scrolling, with search and the order by workgroup (`?sort=workgroup`).
-  The hub counts these requests up to 10,000; above that the link says "Show all, more than 10,000".
+  The open deploy requests that wait for the reader stand on Home as the first tile with the hub's `total` (`DeployTile`, `GET /v1/orgs/{org}/deploy-attention?limit=1`).
+  It leads to `/o/:org/deploys`, which reads 50 a page while scrolling, with search and the order by workgroup (`?sort=workgroup`).
+  The hub counts these requests up to 10,000; above that the tile says "more than 10,000".
   Above the lists "Needs a decision" and "Waiting for me" (`tasks.situation.deploys`), which read on while scrolling, only the link with this number stands (`DeployApprovalsLink`, `limit=1`: only the number is read).
 
 - **One overview of all tasks** at the top of the sub-page of the situations (`core/attention/tiles.ts`; the counting of
@@ -1067,9 +1080,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The numbers are loaded again after every batch of the shown organization's live frames (at most once a second),
   after a reconnect and every 30 s for the other organizations.
   The navigation entry Home (sidebar,
-  icon rail, phone bottom bar) carries as its red count the hub's number of Home's card "Waiting for you" (the user's
+  icon rail, phone bottom bar) carries as its red count the hub's number of Home's tile "Waiting for you" (the user's
   tasks in the states "Waiting" and "Waiting for merge", `mine` with the overview `waiting`), so the two never differ.
-  Home shows that card in both states of the feature `start_net_free`, so the badge stays on Home in both; while the feature is on, the navigation entry "Tasks" also carries the count of decisions on the user's own tasks (`needs_decision_mine`, §5.1a, ADR-1189 §6).
+  Home shows that tile in both states of the feature `start_net_free`, so the badge stays on Home in both; while the feature is on, the navigation entry "Tasks" also carries the count of decisions on the user's own tasks (`needs_decision_mine`, §5.1a, ADR-1189 §6).
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
   link "Go to your AI subscriptions" to the page `/subscriptions`, with the list `/subscriptions/all` the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
@@ -1660,24 +1673,26 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` (`NetFreeScreen.tsx`) instead of Home above: the same Home in the form of the DFX Work prototype, without the composer.
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
-  2. the organization card (`home.org-card`) with the five task states as tiles, and below it the tasks assigned to the reader (`home.steps.card`) while there is one, as on Home;
-  3. the card "Model availability" (`home.availability`), as on Home:
+  2. the filter line with the one period of the page (`home.filters`, `?range=`), as on Home;
+  3. the first tile, the deploys that wait for the reader's approval (`home.deploys`), as on Home;
+  4. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
+  5. the reader's own numbers (`home.work`): "Tasks assigned to you", "Waiting for you" and "My open tasks", as on Home;
+  6. the card "Model availability" (`home.availability`), as on Home:
      - the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions and the next release;
      - the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
      - the link "AI subscriptions" to "My subscriptions" (`home.availability.subscriptions`);
-  4. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`), as on Home;
-  5. one quiet line (`home.links`) with the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`;
-  6. the part `home.devices`, while the feature `start_device_capacity` is on as well (below).
+  7. one quiet line (`home.links`) with the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`;
+  8. the part `home.devices`, while the feature `start_device_capacity` is on as well (below).
 
-  The page opens with five figures (C14): the five tiles of the organization card; "Model availability" is a card of its own, not part of the summary.
+  The page opens with six figures (C14): the first tile and the five tiles of the organization card; "Model availability" is a card of its own, not part of the summary.
   The situations of the open tasks stand only on their sub-page, which "Situations" opens.
 
   While the feature `start_device_capacity` is on as well (and `device_capacity_charts`, [ADR-1291](../adr/1291-device-capacity-on-the-start-page.md); the owner, 2026-12-15: „das sind die 2 wichtigsten Kernmarken“), the part `home.devices` stands last.
   It holds the heading "Devices: net free" (`home.devices.heading`, level 2) with the link "Open monitoring" to `/o/:org/monitoring` (`home.devices.link`), the chart "Net free over time" of the devices and below it the two hourly charts of the used device capacity.
-  Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
+  Each is the component of the monitoring page (§9.1) with its read, open, in the one period of the page: here it has no range switch, and the parameters `capacity_range` and `hours_range` of the monitoring page have no effect.
   The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
 
-  "Model availability" reads what the list of the subscriptions (`/subscriptions/all`) reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
+  "Model availability" reads what the list of the subscriptions (`/subscriptions/all`) reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the page's period, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
   Below its two charts a platform admin also sees the section "GitHub quota" (`GitHubQuotaChart.tsx`, the owner's orders of 2026-12-27 and 2026-12-28), from `GET /v1/platform/github-quota`; every figure in it is a free share, never a used one.
   At its top left stands the large figure of "Model availability" (`FreeShare`): "34.9% free", the share of the hourly requests of all identities together that is free now (`free.percent`), with its bar.
   Beside it stand how many of the identities with a live window are usable, when the scarcest one is full again and how many requests were held back in the period; the (i) of the heading says what counts.
@@ -1685,17 +1700,16 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Below it stands one row per identity with its name, its free share as a bar and a number and its reset, the scarcest first; an identity without a live window says so in words and stands last.
   Ten rows stand here; while there are more, "Show all" leads to `/o/:org/github-quota` with the chosen period (C3), without a number, because the hub names none.
   Below the rows stands the chart "Free GitHub quota over time": the free share over the chosen period, one line per App installation and account with its name.
-  It follows the period of the section and its time axis and writes 0 % as a line on the ground of the axis, never as a gap.
+  It follows the period of the page and its time axis and writes 0 % as a line on the ground of the axis, never as a gap.
   More than four lines take the eight colours of `QUOTA_PALETTE`; from the ninth on they are dashed, dotted, then in dashes and dots, with the same look beside the name, with one dot more for each further round of the colours, so no two lines look alike.
   The hub answers in pages (`next_after`), all of one window (`to`), and the section shows the lines of all of them.
   The free share, the usable identities, the scarcest one and the held requests are the hub's figures of all identities; the browser adds nothing and only puts the rows in the order of the hub's shares.
   A failed read takes the figures away and shows its reason with "Reload", so no old figure stands as the current one.
   Nobody else sees it or asks for it, because the route's right is `platform:admin`; it has no feature switch.
-  One range switch and one switch "Preview" hold for both charts; the milestones "When free again" stay on "My subscriptions", and the controls "Data table" are out of sight until they have the keyboard focus.
+  The one period of the page and one switch "Preview" hold for both charts; the milestones "When free again" stay on "My subscriptions", and the controls "Data table" are out of sight until they have the keyboard focus.
   The hours are asked for beside the figures, the code of the charts beside both: no part of the page waits for them, and a failed read of the hours is one line with "Reload" in place of that chart.
-  Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`) and the token use per hour alone with its own range switch, as there; a locked session signs in again.
-  The tiles and the cards read the counters and lists of the task list (`GET /v1/orgs/{org}/tasks/counts`, the hub's filters `work_state`, `done_today`, `mine` and `overview`).
-  The list below a tile and each of the two cards read the ten newest tasks of the organization in one request (`GET /v1/orgs/{org}/tasks?limit=10`), no list of each workgroup.
+  Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`) and the token use per hour alone, in the period of the page as well; a locked session signs in again.
+  The tiles of the organization card, "Waiting for you" and "My open tasks" read only the counters of the task list (`GET /v1/orgs/{org}/tasks/counts`, with the hub's filters `mine`, `open` and `overview`); the page reads no task.
   An address of the situation view leads to the sub-page of its list: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people`.
   An address with both, `/o/:org?show=<tile>&by=person`, leads to `/o/:org/people`, as "By person" won on the situation view.
   `/o/:org?new=1` leads to "New task" of the workgroup the composer of Home preselects, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
@@ -2019,7 +2033,7 @@ older links keep working.
 
 **While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
 
-- the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar; "Home" keeps the red count of its card "Waiting for you";
+- the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar; "Home" keeps the red count of its tile "Waiting for you";
 - above the list, because it reads on while scrolling and nothing stands below it, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
 - the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with "Optimize processes" of scope `org` (§4.0b), what it is behind the i symbol beside its label (C15);
@@ -2241,7 +2255,7 @@ again when a filter changes, when a row of the shown workgroups appears or chang
 person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps the last numbers and says so.
 While the hub answers `counting` instead of figures (KEPT-COUNTS), every place that shows its figures shows dashes or nothing, never an earlier figure and no error, says that the tasks are being counted, and asks again after five seconds (`COUNTING_RETRY_MS`).
 The note is one element (`CountingNote` of `ui/screens/tasks/TaskCounters.tsx`, the text `tasks.dashboard.counting`), quiet and in place, so a figure that arrives replaces it without a jump.
-It stands under the counters of the task overview (`dashboard.counts.counting`), under the summary of the task list of a workgroup (`tasks.summary.counting`), in the head of Home's cards "Waiting for you" and "My tasks" (`home.card.waiting.counting`, `home.card.mine.counting`) and under the tiles of an organization's card (`home.org-card.counting`).
+It stands under the counters of the task overview (`dashboard.counts.counting`), under the summary of the task list of a workgroup (`tasks.summary.counting`), once under Home's tiles "Waiting for you" and "My open tasks" (`home.work.counting`) and under the tiles of an organization's card (`home.org-card.counting`).
 The badge of the entry Home, which shows nothing at zero, shows a grey dash instead of the red count, with the note as its title and as the text of a screen reader (`shell.badge.attention.counting`).
 The counters per person of the task overview (`tasks.group.person.counting`) and the member list (`PeopleStatus`) say the same of their figures.
 The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
@@ -5743,7 +5757,7 @@ the client shows nothing of this section and sends no `handling`.
 - Used device capacity per hour (`08-monitoring.md` §6.3a, feature `start_device_capacity`, ADR-1291): while the switch is on, the page shows below the two charts "Used device capacity per hour", closed until asked for like them (`hours`, its range `hours_range`).
   Opened, one range switch (as above) and two stacked bar charts of `GET /v1/monitoring/runner-hours`, one bar per UTC hour in core hours: "Per hour by person" (each person named by the member list, "you" for oneself; beyond four people the three who used most and "n further people") and "Per hour by kind" ("Agent sessions", "Ubuntu VMs", "CI").
   No figure of their own stands above them (C14); the tooltip and the data table name each part and the hub's total of the hour; an hour the hub has not computed yet is a gap, and one sentence names from when the hours are complete.
-  The same component stands open on the start page of net free (§4.0, ADR-1291).
+  The same component stands open on the start page of net free, there in the one period of that page (§4.0, ADR-1291, ADR-3861).
 
 ### 9.2 Audit
 
@@ -6220,7 +6234,7 @@ The long-task monitor
   is ADR-642 §2.
   While the hub has work management on, the category "Tasks" also holds the topics with the views of an open topic,
   and the header the two actions search and "Create" (§12.1a).
-  The entry Home carries the number of Home's card "Waiting for you" in both states of the feature `start_net_free`; while the feature is on, the entry Tasks also carries the badge of the decisions on the user's own tasks (`needs_decision_mine`, §4.0, §5.1a, ADR-1189 §6).
+  The entry Home carries the number of Home's tile "Waiting for you" in both states of the feature `start_net_free`; while the feature is on, the entry Tasks also carries the badge of the decisions on the user's own tasks (`needs_decision_mine`, §4.0, §5.1a, ADR-1189 §6).
   The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub).
   While it is on, the sub-page of a situation leads back to Home, and the one of every person leads back to "Tasks" (open decision D-1189-4 of ADR-1189).
   Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of
@@ -7592,6 +7606,7 @@ A **list page** is a sub-page whose single purpose is one list.
 - #: C14
   - Criterion: A landing page opens with its summary: at most six figures that answer the page's main question, then the overview list.
     Exception by the owner's order of 2026-12-19: the open pull request overview opens with its chart "Open pull requests over time", and its summary follows directly (ADR-796 §10, ADR-1516 §8).
+    The start page `/o/:org` is an overview only and has no overview list: its filter line stands above its summary, and its own numbers follow as tiles (§4.0, ADR-3861).
 - #: C15
   - Criterion: A text that explains how a page, a figure, a filter or a control works is not visible on the page: it stands behind an i symbol beside the thing it explains (`web/src/ui/calm/Info`).
     It holds on every page of the web client, on landing pages, sub-pages and in dialogs.

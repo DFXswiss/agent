@@ -1,0 +1,76 @@
+# ADR-3861: The start page of an organization is an overview only, with one period for the whole page
+
+Status: Accepted (2026-12-28), a decision of that day.
+It amends [ADR-1189](1189-start-page-net-free.md) sections 1 and 11 (the parts of the page and the range switch of its charts), [ADR-1291](1291-device-capacity-on-the-start-page.md) sections 1 and 3 (the range of the device charts there), and [ADR-796](796-calm-pages.md) section 9 (what the start page opens with).
+It also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) section 7 (where the start page shows the open deploy requests) and [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) decision 7 (the list of the open steps stands on its page, the start page counts them).
+
+- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
+- Deviates from DESIGN.md: no
+- Summary: The start page `/o/:org` shows counts, tiles and charts and no single task, step or deploy request; every count is the link to the page that lists what it counts.
+  One period filter directly under the head sets every chart of the page, and the first tile counts the production deploys that wait for the reader's approval.
+  There is no feature switch.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- The start page listed single entries at five places: the first ten open deploy requests, the first eight open steps, the first ten tasks of a pressed state tile, of "Waiting for you" and of "My tasks".
+- Each of these lists has a page of its own with every entry, a search and an order, so the start page repeated their beginning.
+- Each chart of the page had a range of its own: one switch for the two charts of the subscriptions, one each for the capacity of the devices and for its use per hour.
+  Two charts of the page could therefore show two different periods.
+- The open deploy requests stood on the page only while there was one, and their place moved with the length of the lists around them.
+
+## Decision
+
+1. **An overview, no entries.**
+   Both forms of the start page (`HomeScreen.tsx`, and `NetFreeScreen.tsx` while `start_net_free` is on) show no row of a single task, step, deploy request or pull request.
+   A count is a tile (`SummaryTile.tsx`): a word, the hub's number (rule E-58) and as a whole the link to the page that lists what it counts.
+   A number that is not known is a dash, never 0, and a failed read says so beside the tiles.
+2. **The order of the page.**
+   Head, filter line, the tile of the deploy requests, the composer (with `start_net_free` off, while it is open), the organization card with the five task states, the reader's own numbers, "Model availability", the quiet links, and last the devices' part of ADR-1291.
+   The first tile and the five states are the page's summary, six figures (C14).
+3. **Where each tile leads.**
+   - Deploy requests: `/o/:org/deploys`.
+   - A task state: `/o/:org/tasks/all?work_state=<state>`, "Finished today" `?done_today=1`; the list page applies the filter the hub counts with.
+   - "Tasks assigned to you": `/o/:org/situation?show=steps`.
+   - "Waiting for you": `/o/:org/tasks?mine=1&overview=waiting`.
+   - "My open tasks": `/o/:org/tasks?mine=1&open=1`; while work management is off the hub cannot filter the open ones, and the tile is "My tasks" with `?mine=1`.
+   The list pages stay as they are.
+4. **One period for the whole page.**
+   The filter line stands directly under the head and always in sight, with the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d.
+   The choice is in the address as `?range=`; without it, and with a range the page does not know, it is 24 h.
+   Every chart and every other figure of the page that depends on a period follows it, and none has a range switch of its own there; `capacity_range` and `hours_range` have no effect on the start page.
+5. **The workgroup selector stays in the composer.**
+   It is no filter of the page: it chooses where a new task goes and changes no figure, so it would mislead beside a filter that does.
+   The composer can be closed, so the filter line cannot stand in its context line.
+6. **The other pages keep their switches.**
+   "My subscriptions", the monitoring page and the platform overview use the same chart components with a range switch of their own.
+   A component shows its switch only when the page gives it a way to change the range (`onRange`), or when the page gives it no period (`period`).
+7. **The first tile is always there.**
+   The web client knows no fact that says whether the reader may approve deploys: the hub decides it per request and workgroup when it answers `GET /v1/orgs/{org}/deploy-attention`.
+   A tile that waited for the answer would move the page, so it stands at its place from the start, also with 0; somebody who may approve none reads 0.
+8. **Only numbers are read.**
+   The page asks for the smallest page of the two lists it counts (`limit=1`) and takes the hub's `total`; the tasks come from the counters `GET /v1/orgs/{org}/tasks/counts`.
+   No route is added or changed, so every call keeps its handler and its measured time ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+   The page no longer calls `GET /v1/orgs/{org}/tasks`, and no title of a task is fetched and opened for it.
+9. **What stays although it has rows.**
+   The section "GitHub quota" of "Model availability" (platform admins only) keeps its free share per identity: the rows are the legend of its chart and a figure each, no entry of work.
+
+## Alternatives
+
+- **Fewer rows instead of none.**
+  Three rows of a list are still single entries, and the page would keep reading and opening titles.
+- **The state tiles as switches of an inline list.**
+  That list is the beginning of the list page; the link leads to the same rows with a search and an order.
+- **A new route that answers all counts at once.**
+  It would join counts of different rights and speeds in one statement, for calls that already answer within the limit.
+- **Hide the first tile while its number is 0.**
+  Nobody could tell "nothing waits" from "not read yet", and the tiles below would move.
+
+## Consequences
+
+- A person sees at the first glance what waits and how much, and one click away the entries themselves.
+- The page is lower, and its height no longer depends on how many entries wait.
+- A chart that comes to the start page takes the period of the page and brings no range switch.
+- An address with `capacity_range` or `hours_range` still sets the monitoring page; on the start page it changes nothing.
+- The organization-wide task list `GET /v1/orgs/{org}/tasks` has no caller in the web client any more; the route stays for other clients.

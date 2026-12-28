@@ -72,7 +72,11 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
           </span>
         )}
         <span className="ml-auto flex items-center gap-2">
-          <Link className={CARD_BUTTON} to={`/o/${encodeURIComponent(org)}/members`} data-testid="home.org-card.members">
+          <Link
+            className={CARD_BUTTON}
+            to={`/o/${encodeURIComponent(org)}/members`}
+            data-testid="home.org-card.members"
+          >
             {t('home.org.members')}
           </Link>
         </span>
