@@ -128,8 +128,9 @@ KAS = sublist.KAS
 ORG = "org"
 DOMAIN_MAX = 253
 JOB_MAX = 200
-"""The most records of one job, of both programs together (`contracts/api/org-subscription-transfer-create.request.json`;
-the hub refuses a larger one whole). A person may hold as many of each program (`_in_jobs`)."""
+"""The most records of one job, of both programs together
+(`contracts/api/org-subscription-transfer-create.request.json`; the hub refuses a larger one whole). A person may hold
+as many of each program (`_in_jobs`)."""
 UNCHECKED_MAX = 401
 """The most records `unchecked` names (`contracts/api/org-subscriptions.response.json`): the limits of both programs."""
 KEY_MISSING = subscriptions.KEY_MISSING

@@ -141,6 +141,36 @@ class Hub:
             return {"owner_id": self.user, "primary": True, "record": self.own_program}
         return None
 
+    def _start(self, body: Json) -> Json:
+        """The start of a job (`POST .../subscription-transfers`)."""
+        if not 1 <= len(body["subscriptions"]) <= 200:  # `orgowned.MAX_ITEMS`, both programs together
+            raise PlatformError("hub_refused", hub_error="request_invalid", status=400)
+        reserved = self.pending if body["filter"].startswith("program") else None
+        logins = {*self.program, *self.further}
+        if self.own_program is not None:
+            logins.add(self.own_program["header"]["id"])
+        for made, job in self.jobs.items():
+            # `orgowned._reserve_program`: a program login with a pending item of another job
+            if any(
+                item["state"] == "pending" and item["subscription_id"] in logins & set(body["subscriptions"])
+                for item in job["items"]
+            ):
+                reserved = made
+        if reserved is not None:
+            refused = PlatformError("hub_refused", hub_error="conflict", status=409, reason="duplicate")
+            refused.detail = {"reason": "duplicate", "transfer_id": reserved}
+            raise refused
+        source, target = (self.user, self.org) if body["direction"] == "to_org" else (self.org, self.user)
+        items = [
+            {"subscription_id": rid, "from_owner": source, "to_owner": target, "state": "pending", "reason": None}
+            for rid in body["subscriptions"]
+        ]
+        self.jobs[body["id"]] = {"transfer": {**body, "started_by": self.user}, "items": items}
+        if self.lose_start is not None:
+            lost, self.lose_start = self.lose_start, None
+            raise lost
+        return self.jobs[body["id"]]
+
     def _answer(self, method: str, path: str, body: Any) -> Json:  # noqa: PLR0911, PLR0912 - one answer per route
         base = f"/v1/orgs/{self.org}"
         if (method, path) == ("GET", f"/v1/me/credentials/{PROGRAM}"):
@@ -172,33 +202,7 @@ class Hub:
                 raise PlatformError("hub_refused", hub_error="not_found")
             return {"owner_id": self.owners[rid], "primary": False, "record": self.records[rid]}
         if (method, path) == ("POST", f"{base}/subscription-transfers"):
-            if not 1 <= len(body["subscriptions"]) <= 200:  # `orgowned.MAX_ITEMS`, both programs together
-                raise PlatformError("hub_refused", hub_error="request_invalid", status=400)
-            reserved = self.pending if body["filter"].startswith("program") else None
-            logins = {*self.program, *self.further}
-            if self.own_program is not None:
-                logins.add(self.own_program["header"]["id"])
-            for made, job in self.jobs.items():
-                # `orgowned._reserve_program`: a program login with a pending item of another job
-                if any(
-                    item["state"] == "pending" and item["subscription_id"] in logins & set(body["subscriptions"])
-                    for item in job["items"]
-                ):
-                    reserved = made
-            if reserved is not None:
-                refused = PlatformError("hub_refused", hub_error="conflict", status=409, reason="duplicate")
-                refused.detail = {"reason": "duplicate", "transfer_id": reserved}
-                raise refused
-            source, target = (self.user, self.org) if body["direction"] == "to_org" else (self.org, self.user)
-            items = [
-                {"subscription_id": rid, "from_owner": source, "to_owner": target, "state": "pending", "reason": None}
-                for rid in body["subscriptions"]
-            ]
-            self.jobs[body["id"]] = {"transfer": {**body, "started_by": self.user}, "items": items}
-            if self.lose_start is not None:
-                lost, self.lose_start = self.lose_start, None
-                raise lost
-            return self.jobs[body["id"]]
+            return self._start(body)
         if method == "GET" and path.startswith(f"{base}/subscription-transfers/"):
             return self.jobs[path.rsplit("/", 1)[1]]
         if method == "PUT" and "/items/" in path:
