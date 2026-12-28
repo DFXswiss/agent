@@ -335,6 +335,11 @@ class Kept:
         return _at(self.value.get("wait_until"))
 
     @property
+    def endless(self) -> bool:
+        """The machine says that no time ends its wait (`machine.State.endless`)."""
+        return self.value.get("endless") is True
+
+    @property
     def delivered(self) -> datetime | None:
         return None if self.order is None else _at(self.order.get("delivered_at"))
 
@@ -417,7 +422,7 @@ def _bound(kept: Kept, *, worked: bool = True) -> datetime | None:
     that of its delivered job, else that of the work of the task.
     Where the hub does not lead the workgroup it orders no fix job again: it asks after `machine.FIX_WAIT` unless
     somebody works on it (`worked`, `machine._unpushed`), and its question waits for a new head without an end."""
-    if kept.until is not None:
+    if kept.until is not None or kept.endless:
         return kept.until
     if kept.job is None:
         return _after(kept.since, WORK_BOUNDS.get(kept.reason))
@@ -519,7 +524,7 @@ def _unworked(kept: Kept, reason: str | None, around: Around) -> Next:
         return Next(WAITING, reason or machine.WORK_RUNNING, live.by, live.id, live.since, _bound(kept))
     if kept.job is not None:
         began, until = kept.began, _bound(kept, worked=False)
-        if kept.until is None and kept.reviews and began is not None:
+        if until is not None and kept.until is None and kept.reviews and began is not None:
             until = machine.review_again_at(began, around.quiet)
         return Next(IDLE, kept.job, since=began, until=until)
     step = reason or (NOT_SEEN if kept.step in machine.STEPS else kept.step)
