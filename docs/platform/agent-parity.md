@@ -1270,9 +1270,9 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: (none: only a person's click starts a review of a release, the hub refuses every agent, so that no session orders its own review; the state is `api GET /v1/orgs/{org}/release-reviews`)
   - State: n/a
 - Action: person-acts
-  - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726)
-  - Command: (none: rule E-102 widens what a person can do, not what agents may; the act is given by the person in the browser alone, the hub refuses every agent, and the central executor takes only a request signed with the person's own identity)
-  - State: n/a
+  - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726, ADR-3819)
+  - Command: `pr merge --own-account --method`, `pr ready --own-account` (the person confirms the act with their passkey and their browser signs it; without the option for a repository the hub does not keep, as `merge target` and `merge request`), `workflow-run rerun --own-account`; approving, closing, reopening and starts: `api POST /v1/orgs/{org}/person-acts`, confirmed alike
+  - State: done
 - Action: error-pages
   - Screen: screens/errors, screens/notfound
   - Command: (no action: every failure of the tool is one JSON object with error and next)
@@ -2030,7 +2030,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: pr-view, pr-records
 - Route: `GET /v1/orgs/{org}/person-acts`
   - Actions: person-acts
+- Route: `GET /v1/orgs/{org}/person-acts/{act}`
+  - Actions: person-acts
 - Route: `POST /v1/orgs/{org}/person-acts`
+  - Actions: person-acts
+- Route: `POST /v1/orgs/{org}/person-pulls`
   - Actions: person-acts
 - Route: `GET /v1/orgs/{org}/workflow-runs`
   - Actions: workflow-run-view, person-acts
@@ -2532,6 +2536,9 @@ persons.
   - Way without a person: `github connect --org --app-id --private-key --client-id --installation` (the company account of a team organization is its GitHub App: the admin's App ID and key file, no device page and no person at GitHub, ADR-681);
     a person's token is never a company account (`github connect --org` without the App options stores only the operator's account and refuses every other token with the error github_app_refused)
   - Kind: built
+- Step: action:person-acts
+  - Way without a person: `merge request`, `workflow-run rerun` (in a repository the hub keeps, the hub merges by a merge grant and re-runs under the platform's conditions; an act past them, or in any other repository, is the person's own on GitHub and needs their passkey, ADR-3819)
+  - Kind: outside
 - Step: next:not_paired
   - Way without a person: `register --own-account`, `recover --hub`
   - Kind: built

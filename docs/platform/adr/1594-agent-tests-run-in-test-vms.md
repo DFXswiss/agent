@@ -65,7 +65,7 @@ Owner expects one core sufficient for ~90% after offloading tests (hypothesis, n
 ### 3. The test VM keeps what the run needs
 
 - `test.run` is unchanged: its cores (the request's `cpus`, the declaration of the command's script, else 1 core), its time limit, its result and the deletion of its VM.
-- The workspace under test is the session workspace as `test.run` exports it, uncommitted edits included; an export that fails ends the operation `upstream_error`, and no run starts.
+- The workspace under test is the session workspace as `test.run` exports it, uncommitted edits included; an export that fails ends the operation `upstream_error`, a workspace above the export's limit ends it `limit_exceeded` at once, and no run starts.
 
 ### 4. The development VM keeps one core unless a caller names more
 

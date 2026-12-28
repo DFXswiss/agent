@@ -193,6 +193,7 @@ def test_a_blocked_pull_request_is_not_merged_and_every_blocker_is_a_line(tool: 
         f"blocked: {REPO}#42",
         "  - review2: Review 2 of exactly this head is missing or reports defects.",
         "  - checks: Not every check is green.",
+        f"  > {found['own_way']['who']}: agent-platform pr merge {REPO}#42 --own-account",
     ]
 
 
@@ -658,7 +659,8 @@ def test_a_draft_names_its_step_out_of_draft_and_is_never_asked(
     found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
     assert (found["outcome"], [b["code"] for b in found["blockers"]]) == ("blocked", ["draft"])
     assert found["remediation"] == [prmerge.ready_remedy(f"{REPO}#42")]
-    assert found["lines"][-1] == (
+    assert found["own_way"]["command"] == f"agent-platform pr merge {REPO}#42 --own-account"
+    assert found["lines"][-2] == (
         "  > the pull request's task takes it out of draft once both reviews name its head (ADR-1905): "
         f"agent-platform pr ready {REPO}#42"
     )

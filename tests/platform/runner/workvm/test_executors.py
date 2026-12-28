@@ -99,8 +99,11 @@ def test_with_work_vms_the_manager_decides(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_a_test_run_goes_to_the_test_runs_or_fails_without_work_vms(monkeypatch: pytest.MonkeyPatch) -> None:
+    named: list[tuple[str | None, str | None]] = []
+
     class FakeRuns:
         async def execute(self, ctx: OperationContext) -> dict[str, Any]:
+            named.append((Waiter("t").tells, Waiter("t").operation_id))
             return {"run_id": "tr-000000000001", "params": dict(ctx.params)}
 
     monkeypatch.setattr(executors, "testruns_for", lambda context: None)
@@ -110,6 +113,8 @@ def test_a_test_run_goes_to_the_test_runs_or_fails_without_work_vms(monkeypatch:
     monkeypatch.setattr(executors, "testruns_for", lambda context: FakeRuns() if context is CONTEXT else None)
     result = asyncio.run(executors.run_tests(operation_context({"kind": "unit", "command": "x"})))
     assert result == {"run_id": "tr-000000000001", "params": {"kind": "unit", "command": "x"}}
+    # its session is told why the test VM waits (VM-ROOM-WAITING), while a cut still sets aside no test run
+    assert (named, Waiter("t").tells) == ([(OPERATION, None)], None)
 
 
 def test_the_browser_operations_go_to_the_browsers_or_fail_without_work_vms(monkeypatch: pytest.MonkeyPatch) -> None:

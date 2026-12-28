@@ -12465,7 +12465,7 @@
     },
     "step_confirmation": {
       "type": "object",
-      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS, or the trust entry of POST /v1/orgs/{org}/log): agent_id the agent, method and route the step, target the concrete path with its query, fields the decisive fields of its body the person decides on; bound to the SHA-256 of the exact body, which the hub keeps and never answers",
+      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS, or the trust entry of POST /v1/orgs/{org}/log): agent_id the agent, method and route the step, target the concrete path with its query, fields the decisive fields of its body the person decides on; bound to the SHA-256 of the exact body, which the hub keeps and never answers; act is the act of the person on GitHub the request asks for (then fields is empty), null for every other step",
       "properties": {
         "confirmation_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -12500,6 +12500,16 @@
         },
         "fields": {
           "$ref": "#/$defs/step_confirmation_fields"
+        },
+        "act": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/person_act_asked"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -12510,7 +12520,8 @@
         "target",
         "created_at",
         "expires_at",
-        "fields"
+        "fields",
+        "act"
       ],
       "additionalProperties": false
     },
@@ -12578,6 +12589,16 @@
         "fields": {
           "$ref": "#/$defs/step_confirmation_fields"
         },
+        "act": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/person_act_asked"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "outcome": {
           "type": "string",
           "enum": [
@@ -12595,6 +12616,7 @@
         "created_at",
         "expires_at",
         "fields",
+        "act",
         "outcome"
       ],
       "additionalProperties": false
@@ -14413,6 +14435,7 @@
               "type": "string",
               "enum": [
                 "account_unknown",
+                "account_unconfirmed",
                 "right_unread"
               ]
             },
@@ -14429,7 +14452,7 @@
         "reason"
       ],
       "additionalProperties": false,
-      "description": "ADR-3726: the right GitHub gives the caller's connected account in the repository as the hub read it in the background within the last 15 minutes; role null with reason while the hub knows none"
+      "description": "ADR-3726: the right GitHub gives the caller's connected account in the repository as the hub read it in the background within the last 15 minutes; role null with reason while the hub knows none; account_unconfirmed (ADR-3819): GitHub has not named the account for the caller's own token yet, so nothing of a repository the hub does not keep is read or shown"
     },
     "person_act": {
       "type": "object",
@@ -14547,6 +14570,155 @@
       ],
       "additionalProperties": false,
       "description": "ADR-3726: one act of a person on GitHub through their own account, with every condition of the platform the person passed over; act_unanswered: no executor answered in time (outcome_at the end of that time)"
+    },
+    "person_act_asked": {
+      "type": "object",
+      "description": "ADR-3819: the act of a person on GitHub an agent asks its person for (POST /v1/orgs/{org}/person-acts with request null), as the person sees it and as their browser seals it; every field that is not of the act is null; node_id is the pull request's node ID a merge or ready signs; account_id is the GitHub account that writes the act",
+      "properties": {
+        "account_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "act": {
+          "type": "string",
+          "enum": [
+            "merge",
+            "ready",
+            "approve",
+            "close",
+            "reopen",
+            "rerun",
+            "dispatch"
+          ]
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}$"
+        },
+        "number": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_sha": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "merge",
+                "squash",
+                "rebase"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workflow": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,95}\\.ya?ml$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "node_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_=+/-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failed_only": {
+          "type": "boolean"
+        },
+        "passed_over": {
+          "type": "array",
+          "maxItems": 80,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2112
+          }
+        }
+      },
+      "required": [
+        "act",
+        "repo",
+        "number",
+        "base",
+        "head_sha",
+        "method",
+        "run_id",
+        "workflow",
+        "branch",
+        "node_id",
+        "account_id",
+        "failed_only",
+        "passed_over"
+      ],
+      "additionalProperties": false
     }
   }
 }

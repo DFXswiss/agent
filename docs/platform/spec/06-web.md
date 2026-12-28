@@ -4261,6 +4261,14 @@ Until the setting names a task no run can start, and the page says so.
   Before the confirmation it says what GitHub does not promise: Ready, a close and a reopening are tied to no commit, and a draft stays ready when GitHub refuses its merge.
   After `conditions_changed` the page shows the new list, and nothing was sent to GitHub.
   Each time it is opened it names the person's connected account to the hub again.
+  For a pull request the organization does not keep, the page names it to the hub (`POST /v1/orgs/{org}/person-pulls`) and reads the stored state every 3 seconds while the hub's read is due (`outside`).
+  It says in one quiet line that the read is awaited, that GitHub did not answer or that GitHub does not show the pull request (`acts.outside`, `data-state`); a person with several organizations sees the last one for none of them.
+  While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819).
+  When that comes to nothing, it says so and links the connection (`acts.connect`).
+  The dialog of a merge offers the methods the repository allows, the hub's choice first; a refusal for the method shows the allowed ones.
+  While it stays open the page asks for a new read once a minute; the runs of the branch are there for a kept repository only.
+  A finished run with a failed job also has "Run failed jobs again" (`acts.run.failed`).
+  In the settings section "Confirmations" an act an agent asks for shows whole, with the pull request's ID at GitHub (`confirmations.act`), and confirming it seals and signs exactly that act.
   The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.
   The page shows the outcome and, after a lost answer, that the hub's facts will show what came of it.
   The outcome is the central executor's report of GitHub's answer.
