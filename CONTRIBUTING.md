@@ -562,6 +562,10 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   Move longer work out of the request path and expose its status through the Agent API.
   Treat any overrun as a priority 1 defect.
   Never conceal it with a timeout, an error response or a raised limit.
+- The Agent platform is never stricter than GitHub for carrying out merges and comparable actions ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102)).
+  Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss.
+  Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
+  Until the platform is built to this rule, what it still refuses is an open deviation, and nobody goes around such a refusal.
 
 The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
 

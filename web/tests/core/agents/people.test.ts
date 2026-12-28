@@ -2,7 +2,7 @@
 // person's main agents, page by page (targets, cursors, malformed answers and other orgs' or people's tasks refused,
 // failures recorded, the refresh after a reconnect, nothing after a sign-out), the order of the view and the
 // attention record of an agent.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { agentsTarget, loadMainAgents, selectAgentAttention, selectAgentIds } from '../../../src/core/agents/ofPerson';
 import { isPersonRow, loadPeople, orderPeople, PAGE_SIZE, peopleTarget } from '../../../src/core/agents/people';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -71,6 +71,40 @@ describe('people', () => {
     // the first page again starts the list over
     expect(await loadPeople(t.context, t.org)).toBe(2);
     expect(people(t).owners).toEqual(['me', 'b']);
+  });
+
+  it('read every page the list holds again after a reconnect, and drop a page asked for before that', async () => {
+    const t = await taskWorld();
+    const names = Array.from({ length: 2 * PAGE_SIZE + 20 }, (_, at) => `p${String(at).padStart(3, '0')}`);
+    const waiting: (() => void)[] = [];
+    let hold = false;
+    t.client.on(`GET /v1/orgs/${t.org}/people/agents`, async (_body, target) => {
+      const after = new URLSearchParams(target.split('?')[1]).get('after');
+      const behind = names.filter((name) => after === null || name > after);
+      const page = behind.slice(0, PAGE_SIZE);
+      const answer = {
+        people: page.map((name) => person(name)),
+        next_after: behind.length > PAGE_SIZE ? page.at(-1)! : null,
+      };
+      if (hold && after === 'p098') await new Promise<void>((done) => waiting.push(done));
+      return answer;
+    });
+    await loadPeople(t.context, t.org);
+    await loadPeople(t.context, t.org, true);
+    expect(people(t)).toMatchObject({ owners: names.slice(0, 2 * PAGE_SIZE), nextAfter: 'p099' });
+    // both pages again, not the first one alone
+    names.unshift('new');
+    expect(await loadPeople(t.context, t.org, false, true)).toBe(2 * PAGE_SIZE);
+    expect(people(t)).toMatchObject({ owners: names.slice(0, 2 * PAGE_SIZE), nextAfter: 'p098', status: 'ready' });
+    // a page of the old list never joins a list that was read again meanwhile: the pages between would be missing
+    hold = true;
+    const late = loadPeople(t.context, t.org, true);
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    names.splice(0, names.length, 'x', 'y');
+    await loadPeople(t.context, t.org, false, true);
+    waiting[0]!();
+    expect(await late).toBe(0);
+    expect(people(t)).toMatchObject({ owners: ['x', 'y'], nextAfter: null, status: 'ready' });
   });
 
   it('leave a loading list alone, record failures, refuse malformed answers, refresh quietly', async () => {
@@ -152,6 +186,40 @@ describe('main agents', () => {
     expect(agents(t, 'someone-else').status).toBe('idle');
   });
 
+  it('read every page the list holds again after a reconnect, and drop a page asked for before that', async () => {
+    const t = await taskWorld();
+    const names = Array.from({ length: 7 }, (_, at) => `a${at}`);
+    const waiting: (() => void)[] = [];
+    let hold = false;
+    t.client.on(`GET /v1/orgs/${t.org}/main-agents`, async (_body, target) => {
+      const start = Number(new URLSearchParams(target.split('?')[1]).get('before') ?? 0);
+      const answer = {
+        items: names.slice(start, start + 2).map((name) => agentItem(t, name, 1)),
+        next_before: start + 2 < names.length ? String(start + 2) : null,
+      };
+      if (hold && start === 4) await new Promise<void>((done) => waiting.push(done));
+      return answer;
+    });
+    const read = (more: boolean, refresh = false) =>
+      loadMainAgents(t.context, t.org, OWNER, 2, more, refresh ? 'held' : null);
+    await read(false);
+    await read(true);
+    expect(agents(t)).toMatchObject({ ids: ['a0', 'a1', 'a2', 'a3'], nextBefore: '4' });
+    // both pages again, not the first one alone
+    names.unshift('new');
+    expect(await read(false, true)).toBe(4);
+    expect(agents(t)).toMatchObject({ ids: ['new', 'a0', 'a1', 'a2'], nextBefore: '4', status: 'ready' });
+    // a page of the old list never joins a list that was read again meanwhile: the pages between would be missing
+    hold = true;
+    const late = read(true);
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    names.splice(0, names.length, 'x', 'y');
+    await read(false, true);
+    waiting[0]!();
+    expect(await late).toBe(0);
+    expect(agents(t)).toMatchObject({ ids: ['x', 'y'], nextBefore: null, status: 'ready' });
+  });
+
   it('leave a loading list alone, record failures, refuse malformed answers, refresh quietly', async () => {
     const t = await taskWorld();
     let answer: () => unknown = () => ({ items: [agentItem(t, 'a', 1)], next_before: null });
@@ -171,10 +239,10 @@ describe('main agents', () => {
       expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE)).toBe(0);
       expect(agents(t)).toMatchObject({ status: 'error', code: 'unavailable', ids: ['a'] });
     }
-    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, false, true)).toBe(0);
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, false, 'held')).toBe(0);
     expect(agents(t).status).toBe('error');
     answer = () => ({ items: [agentItem(t, 'b', 2)], next_before: null });
-    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, false, true)).toBe(1);
+    expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, false, 'held')).toBe(1);
     expect(agents(t)).toMatchObject({ ids: ['b'], status: 'ready' });
   });
 
@@ -192,6 +260,136 @@ describe('main agents', () => {
     });
     expect(await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE)).toBe(0);
     expect(agents(t).status).toBe('idle');
+  });
+});
+
+describe('the preview of a person', () => {
+  it('reads its ten agents again after a reconnect and no more, whatever the full list left in the store', async () => {
+    const t = await taskWorld();
+    const names = Array.from({ length: 120 }, (_, index) => `a${index}`);
+    t.client.on(`GET /v1/orgs/${t.org}/main-agents`, (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1]);
+      const start = Number(query.get('before') ?? 0);
+      const end = start + Number(query.get('limit'));
+      return { items: names.slice(start, end).map((name) => agentItem(t, name, 1)), next_before: String(end) };
+    });
+    await loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE);
+    expect(agents(t).ids).toHaveLength(PAGE_SIZE);
+    expect(await loadMainAgents(t.context, t.org, OWNER, 10, false, 'first')).toBe(10);
+    expect(t.client.calls.slice(1).map((call) => call.target)).toEqual([agentsTarget(t.org, OWNER, null, 10)]);
+    expect(agents(t)).toMatchObject({ ids: names.slice(0, 10), nextBefore: '10', status: 'ready' });
+  });
+});
+
+const LISTS = [
+  {
+    name: 'people',
+    route: (t: TaskWorld) => `GET /v1/orgs/${t.org}/people/agents`,
+    read: (t: TaskWorld, more: boolean, refresh = false) => loadPeople(t.context, t.org, more, refresh),
+    page: (_t: TaskWorld, ids: string[], next: string | null): unknown => ({
+      people: ids.map((id) => person(id)),
+      next_after: next,
+    }),
+    list: (t: TaskWorld) => {
+      const { owners, nextAfter, status, code } = people(t);
+      return { ids: owners, next: nextAfter, status, code };
+    },
+  },
+  {
+    name: 'main agents',
+    route: (t: TaskWorld) => `GET /v1/orgs/${t.org}/main-agents`,
+    read: (t: TaskWorld, more: boolean, refresh = false) =>
+      loadMainAgents(t.context, t.org, OWNER, PAGE_SIZE, more, refresh ? 'held' : null),
+    page: (t: TaskWorld, ids: string[], next: string | null): unknown => ({
+      items: ids.map((id) => agentItem(t, id, 1)),
+      next_before: next,
+    }),
+    list: (t: TaskWorld) => {
+      const { ids, nextBefore, status, code } = agents(t);
+      return { ids, next: nextBefore, status, code };
+    },
+  },
+];
+
+describe.each(LISTS)('late answers of the list of $name', ({ route, read, page, list }) => {
+  /** A world whose reads the test answers one by one, in the order they were asked for. */
+  async function asked() {
+    const t = await taskWorld();
+    const reads: { readonly resolve: (value: unknown) => void; readonly reject: (error: Error) => void }[] = [];
+    t.client.on(route(t), () => new Promise((resolve, reject) => reads.push({ resolve, reject })));
+    const ask = async (more: boolean, refresh = false) => {
+      const before = reads.length;
+      const done = read(t, more, refresh);
+      await vi.waitFor(() => expect(reads).toHaveLength(before + 1));
+      return { done, ...reads[before]! };
+    };
+    const first = await ask(false);
+    first.resolve(page(t, ['a', 'b'], 'b'));
+    await first.done;
+    return { t, ask };
+  }
+
+  it('drops a further page of the replaced list, also with the same cursor', async () => {
+    const { t, ask } = await asked();
+    const late = await ask(true);
+    const again = await ask(false, true);
+    again.resolve(page(t, ['a', 'b'], 'b'));
+    expect(await again.done).toBe(2);
+    late.resolve(page(t, ['gone'], null));
+    expect(await late.done).toBe(0);
+    expect(list(t)).toEqual({ ids: ['a', 'b'], next: 'b', status: 'ready', code: null });
+    // the tail as it is now comes with the next read
+    const next = await ask(true);
+    next.resolve(page(t, ['c'], null));
+    expect(await next.done).toBe(1);
+    expect(list(t)).toEqual({ ids: ['a', 'b', 'c'], next: null, status: 'ready', code: null });
+  });
+
+  it('drops a failure of the replaced list', async () => {
+    for (const more of [true, false]) {
+      const { t, ask } = await asked();
+      const late = await ask(more);
+      const again = await ask(false, true);
+      again.resolve(page(t, ['a', 'b', 'c'], null));
+      await again.done;
+      late.reject(new HubError('unavailable', 503));
+      expect(await late.done).toBe(0);
+      expect(list(t)).toEqual({ ids: ['a', 'b', 'c'], next: null, status: 'ready', code: null });
+    }
+  });
+
+  it('reads the first page again after a failed first read, and the further page after a failed further one', async () => {
+    const { t, ask } = await asked();
+    const target = () => t.client.calls.at(-1)!.target;
+    const failed = await ask(false);
+    failed.reject(new HubError('unavailable', 503));
+    await failed.done;
+    expect(list(t)).toEqual({ ids: ['a', 'b'], next: 'b', status: 'error', code: 'unavailable' });
+    // the rows held are older than the failed read: their further page is not asked for
+    const again = await ask(true);
+    expect(target()).not.toMatch(/(after|before)=/);
+    again.resolve(page(t, ['new', 'a'], 'a'));
+    await again.done;
+    expect(list(t)).toEqual({ ids: ['new', 'a'], next: 'a', status: 'ready', code: null });
+    const further = await ask(true);
+    further.reject(new HubError('unavailable', 503));
+    await further.done;
+    const retried = await ask(true);
+    expect(target()).toMatch(/(after|before)=a/);
+    retried.resolve(page(t, ['b'], null));
+    await retried.done;
+    expect(list(t)).toEqual({ ids: ['new', 'a', 'b'], next: null, status: 'ready', code: null });
+  });
+
+  it('keeps the later of two reads that start the list over', async () => {
+    const { t, ask } = await asked();
+    const older = await ask(false, true);
+    const newer = await ask(false, true);
+    newer.resolve(page(t, ['new'], null));
+    expect(await newer.done).toBe(1);
+    older.resolve(page(t, ['a', 'b'], 'b'));
+    expect(await older.done).toBe(0);
+    expect(list(t)).toEqual({ ids: ['new'], next: null, status: 'ready', code: null });
   });
 });
 
