@@ -2393,10 +2393,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Von selbst merged der Hub nur noch den Pull Request, den ein Task eines Admins der Organisation erstellt hat, und nur den nimmt er von selbst aus dem Draft; die Rolle liest er im Moment des Entscheids aus der geprüften Mitgliedschaft.
   Jeder andere wartet mit dem Grund `not_admin` auf eine Person, auch mit „an“, mit der Arbeitsweise `auto_merge` oder in einer Klasse; ein Merge-Auftrag eines Admins und der Merge durch eine Person bleiben.
   Eine Session, die noch arbeitet, oder eine Eingabe, die noch nicht zugestellt ist, hält den Pull Request eines Admins nicht mehr auf; insoweit ist der Nachtrag vom 2026-12-24 überholt ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), Zusatz vom 2026-12-26).
-- **Nachtrag (Entscheid des Owners vom 2026-12-28):** „ich will das der hub immer sofort instant merged“;
-  „er soll alles direkt mergen, was die bedingungen zum mergen erfüllt. pr die von mir erstellt wurden bzw aus tasks erstellt worden sind die von mir gestartet wurden, sollen uneingeschränkt sofort gemerged werden, ausser ich habe eine andere anweisung gegeben. Workflows, CI-Regeln, Guard-Konfiguration machen keinen unterschied, wenn es von mir kommt“.
+- **Nachtrag (Entscheid des Owners vom 2026-12-28):** Der Hub merged jeden fertigen Pull Request sofort, der die Bedingungen des Merges erfüllt.
+  Den Pull Request des Owners, aus seinem eigenen Task oder von ihm selbst erstellt, merged er ohne weitere Sperre, solange der Owner nichts anderes anordnet; Workflows, CI-Regeln und die Guard-Konfiguration halten ihn dann nicht auf.
   Wessen Pull Requests der Hub so merged, ist eine Einstellung der Organisation (Merge-Owner, `agent-platform repo merge-owner`); ein Eintrag gilt nur, solange seine Person aktiver Admin ist.
-  Die Migration nennt den Gründer jeder Organisation; ausgenommen sind private Organisationen und ein Gründer, der nicht mehr aktiver Admin ist. Diese Einträge haben kein `set_by` und keine Audit-Zeile.
+  Die Migration nennt den Gründer jeder Organisation; ausgenommen sind private Organisationen und ein Gründer, der nicht mehr aktiver Admin ist.
+  Diese Einträge haben kein `set_by` und keine Audit-Zeile.
   Für den Pull Request eines Merge-Owners – aus seinem Task oder, ohne Task, von seinem bestätigten GitHub-Konto – entfallen `not_admin`, `not_eligible` und `protected_path`, auch für `.github/`, den Guard und den Auto-Merge-Code; in einem Kern-Repository auch ohne Link zu einem Task.
   Hat ein Task einer anderen Person auf ihn gepusht, ihn rebased oder seine Konflikte gelöst, ist er niemandes, und es gilt alles wie bisher; einen Push direkt auf GitHub, ausserhalb der Plattform, sieht der Hub nicht.
   Ausserhalb der Kern-Repositories zählt nur ein Pull Request, den ein Task der Plattform erstellt hat: von jedem anderen hat der Hub dort keine Zeile und kann ihn nicht entscheiden.

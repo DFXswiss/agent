@@ -167,14 +167,47 @@ planner from joining the other way round): as a plain join it walked the fresh f
 at `ASKED_LIMIT` hits, and read all fresh ones whenever fewer pull requests qualify (#3304). `+ interval '0'` keeps the
 index on `built_at` out of that read: while the statistics are older than the facts, the planner takes hardly any for
 fresh and read all fresh ones by it for every single pull request (#3323)."""
-_UNLINKED_WHOSE = unlinked.LEFT_OUT + " AND " + unlinked.WHOSE
-_UNLINKED_PULLS = _FINISHED.replace("{whose}", _UNLINKED_WHOSE, 1)
+UNLINKED_ASKED_LIMIT = 200
+"""The most pull requests of which one statement of `agent_hub.automerge.unlinked` asks whose they are (`_UNLINKED_*`),
+the newest build first. Asked of every fresh finished pull request (about 9,000 in `test_merge_owners_timing.py`, each
+with an open link, so none qualified), a call with a cold cache took 115.7 ms in the measuring run of #3829, and with
+`ASKED_LIMIT` still 101.6 ms. An older one comes up again as soon as its facts are renewed (`hubfacts.MAX_AGE_S`)."""
+_UNLINKED_PULLS = (
+    "SELECT p.repo_id, p.number, p.built_at FROM ("
+    "SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, r.full_name, p.head_sha FROM hub.core_pull p"
+    " JOIN hub.core_repo r ON r.id = p.repo_id"
+    " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    f" WHERE p.state = 'open' AND NOT p.draft AND {hubfacts.FINISHED}"
+    " AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
+    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at) AND " + unlinked.LEFT_OUT + "{pulls}"
+    f" ORDER BY f.built_at DESC, p.repo_id, p.number LIMIT {UNLINKED_ASKED_LIMIT}) p"
+    " WHERE " + unlinked.WHOSE + " ORDER BY p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
+)
 _UNLINKED_DRAFTS = _UNLINKED_PULLS.replace("NOT p.draft", "p.draft", 1)
-_UNLINKED_REVIEWED = _REVIEWED.replace("{whose}", _UNLINKED_WHOSE, 1)
+_UNLINKED_REVIEWED = (
+    "SELECT p.repo_id, p.number, p.built_at FROM ("
+    "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls, p.head_sha FROM hub.core_pull p"
+    " JOIN hub.core_repo r ON r.id = p.repo_id"
+    " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
+    " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number"
+    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at + interval '0' >= %(fresh)s"
+    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at) OFFSET 0) f"
+    " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
+    " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
+    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND " + unlinked.LEFT_OUT + "{pulls}"
+    f" ORDER BY f.built_at DESC, p.repo_id, p.number LIMIT {UNLINKED_ASKED_LIMIT}) p"
+    " WHERE " + unlinked.WHOSE + " ORDER BY p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
+)
 """The same three selections for the pull requests of a person whose pull requests the hub merges at once that no link
 auto-merge would take decides, and whose head needs a request (`unlinked.WHOSE`): decided by
 `agent_hub.automerge.unlinked`, at most `SCAN_LIMIT` each. What that path left alone on the same build
-(`unlinked.LEFT_OUT`) is left out first, before the limit."""
+(`unlinked.LEFT_OUT`) is left out first, before both bounds; whose they are is asked of the
+`UNLINKED_ASKED_LIMIT` newest at most. Written out in full rather than from `_FINISHED` and `_REVIEWED`, so a change
+of the link path's parameters (for example the ones of #3843) never reaches this path, and neither order of merging
+breaks the other at run time."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"

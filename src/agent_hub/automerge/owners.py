@@ -144,6 +144,19 @@ OUTSIDE: LiteralString = (
 """The same of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`), through the names
 of its links as `admins.OUTSIDE` reads them: a device named a creation of such a person, and every task that wrote to it
 through a named link is such a person's; (b) does not apply there, the hub mirrors no author outside them."""
+NAMED_SINCE: LiteralString = (
+    "EXISTS (SELECT 1 FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"
+    " ON by.wg_id = ln.wg_id AND by.epoch = ln.epoch AND by.tag = ln.tag"
+    " JOIN hub.task tk ON tk.id = by.task_id"
+    " JOIN hub.org_merge_owner mo ON mo.org_id = p.org_id AND mo.person_id = tk.owner_id"
+    " WHERE ln.repo = p.repo AND ln.number = p.number AND ln.org_id = p.org_id AND by.role = 'created'"
+    " AND mo.ended_at IS NULL AND mo.set_at > p.merge_built_at)"
+)
+"""The person of a creating task of the pull request `p` outside the core repositories (its row of
+`hub.pull_record_pull`, with `merge_built_at`) was named after the row's last build: the names of its links as
+`OUTSIDE` reads them, the task and the setting by their keys. A build held for a person before the naming is built
+again once (`agent_hub.records.outside_merge.BUILD_DUE`); one held after it, a fork or a base outside the list, stays
+with that person."""
 
 _LIST: LiteralString = (
     "SELECT mo.person_id, mo.ended_at IS NULL, mo.ended_at IS NULL AND COALESCE(om.kind = 'user' AND om.role = 'admin'"

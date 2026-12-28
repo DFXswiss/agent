@@ -762,11 +762,10 @@ There is no new feature switch, since the owner asked for none.
 
 ## Addendum of 2026-12-28: the owner's pull requests are merged at once, without any further hold
 
-The owner, 2026-12-28, verbatim:
-
-> ich will das der hub immer sofort instant merged
-
-> er soll alles direkt mergen, was die bedingungen zum mergen erfüllt. pr die von mir erstellt wurden bzw aus tasks erstellt worden sind die von mir gestartet wurden, sollen uneingeschränkt sofort gemerged werden, ausser ich habe eine andere anweisung gegeben. Workflows, CI-Regeln, Guard-Konfiguration machen keinen unterschied, wenn es von mir kommt
+The owner decided on 2026-12-28 that the hub merges every finished pull request at once when the conditions of the merge hold.
+A pull request the owner opened, or that a task the owner started opened, is merged at once without any further hold, unless the owner ordered otherwise.
+Workflows, CI rules and the guard's configuration make no difference for it.
+The owner's exact words stand in the text of pull request #3829.
 
 **Who** (`agent_hub.automerge.owners`).
 The persons this holds for are a setting of the organization, never a constant: `hub.org_merge_owner`, one row per person, set by an admin with `PUT /v1/orgs/{org}/merge-owners` or `agent-platform repo merge-owner set`, ended and never deleted.
@@ -777,6 +776,10 @@ The migration `20261228161500_org_merge_owner` names, for every organization tha
 - A task created it: every creating task (`hub.core_pull_task`, role `created`) is such a person's.
 - No task created it: the author GitHub names is the account such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the person's own sealed record), and no other person confirmed the same account.
 - A task of a member that created the pull request through a shared account is the member's creating task, so it never counts; an account only named, not confirmed, proves nothing.
+- A company account of the organization (ADR-681) is not left out by its number: its record is sealed, and no row of the hub names its GitHub account in plain text.
+  The installation accounts of `hub.github_app` are no such sign, because a person's own account can be one.
+  It counts only when a person confirmed it as their own and nobody else did.
+  A shared account is confirmed by several persons, so it counts for nobody.
 - Written by somebody else: in both ways no row of a writing role (`created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`) may name a task whose person is not such a person.
   A member's or another admin's session that pushed to, rebased or fixed the owner's pull request makes it nobody's, and it keeps the rules of the addenda before this one; a second task of the same owner does not.
   This holds in the live facts of every decision, the kept facts read with them and the merge executor's own last check (`engine._ROW` reads `holds.FACTS`), so a push between the hand-over and the write holds the request too.
@@ -796,7 +799,8 @@ Every other instruction of the person stays as well: `off` on any link, a person
 A pull request from a fork stays with a person (decision D3): the light checks cannot start on a fork's branch, so its checks are never the platform's.
 Other persons, other admins included, keep the rules of the addenda before this one.
 
-**Said openly**: a session of a task of such a person can now change the gate itself - the guard, the workflows, `.github/pr-guard.json`, the driver, this ADR - and the hub merges that change once its two reviews and its checks pass; between such a change and `develop` stand only the two reviews and the checks.
+**Said openly**: a session of a task of such a person can now change the gate itself - the guard, the workflows, `.github/pr-guard.json`, the driver, this ADR - and the hub merges that change once the reviews the setting asks for and its checks pass.
+Between such a change and `develop` stand only the reviews the setting asks for and the checks.
 The release into `staging` and `main` stays a person's.
 
 **Without a link** (`agent_hub.automerge.unlinked`).
@@ -805,10 +809,15 @@ The hub's own pass (`automerge.hub_decide`) takes it with the same facts, condit
 A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
 A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
 A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `TRIED` for links), before their limit, so pull requests that wait hide no finished older one.
+That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
+That question is asked of the 200 newest fresh finished pull requests at most (`hubdecide.UNLINKED_ASKED_LIMIT`), so a cold read stays within 100 ms; an older one comes up again once its facts are renewed.
+The selections are written out on their own, apart from the link path's, so a change of either path's parameters leaves the other alone.
 Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason.
 This path covers the core repositories only: outside them, a pull request without a platform task has no row of the hub (see "Whose pull request").
 
 **After the release**: a link that waits `protected_path`, `not_admin` or `not_eligible` today is decided again by the hub's sweep with the new fact, without a new event.
+Outside the core repositories, a build of such a person's pull request that is held for a person is built again once when the person was named after the build (`owners.NAMED_SINCE`, `outside_merge.BUILD_DUE`).
+A build held for a person after the naming, such as a fork or a base outside the list, stays with a person and is not built again for its age.
 
 Reads: index probes on the rows of one pull request in the statements that decide already, and per pass the statements of `hubdecide` with the bound `SCAN_LIMIT` (ADR-1191).
 Data: hub migration `20261228161500_org_merge_owner`; its seed takes the creator of each organization that is not private while that person is an active admin of it (a private organization and a creator who is no longer an active admin are skipped), and its rows have no `set_by` and no audit row.

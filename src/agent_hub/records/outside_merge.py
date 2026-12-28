@@ -178,7 +178,11 @@ BUILD_DUE: LiteralString = (
     " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND ((p.merge_failure IS NULL"
     " AND p.merge_asked IS NOT DISTINCT FROM p.head_sha AND " + LIVE + ")"
     " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:stage', 'held:asked')"
-    " OR (COALESCE(p.merge_failure, '') = 'held:person' AND NOT " + owners.OUTSIDE + ")"
+    " OR (COALESCE(p.merge_failure, '') = 'held:person' AND NOT ("
+    + owners.NAMED_SINCE
+    + " AND "
+    + owners.OUTSIDE
+    + "))"
     " OR (COALESCE(p.merge_failure, '') = 'held:waits_for' AND " + personwaits.WAITS + ")"
     " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")"
     " OR (COALESCE(p.merge_failure, '') = 'held:not_admin' AND NOT " + admins.OUTSIDE + ")))))"
@@ -194,9 +198,11 @@ rebuilt for its age, only once the row changed (the review findings of #2558 and
 request (`held:earlier_open`) is rebuilt for its age once that one is no longer open (`holds.OUTSIDE`), one held for a
 person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), and one of no
 admin (`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
-builds. A build held for a person (`held:person`) is rebuilt for its age once its pull request comes from a person whose
-pull requests the hub merges at once (`owners.OUTSIDE`): for such a person a protected path no longer waits for one
-(the owner's decision of 2026-12-28, `agent_hub.automerge.owners`)."""
+builds. A build held for a person (`held:person`) is rebuilt for its age once, when its pull request comes from a person
+whose pull requests the hub merges at once (`owners.OUTSIDE`) and that person was named after the build
+(`owners.NAMED_SINCE`): for such a person a protected path no longer waits for one (the owner's decision of 2026-12-28,
+`agent_hub.automerge.owners`). A build held after the naming (a fork, a base outside the list) stays with a person, so
+it is not rebuilt for its age again."""
 HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage", "held:asked")
 """The holds of a build `BUILD_DUE` rebuilds only once the row changed: none changes while the head and the read stay
 (the base of the build, the verdict `person` of a head in no class, the stage of the profile the build's trusted state

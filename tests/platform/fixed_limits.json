@@ -2887,7 +2887,8 @@
   "src/agent_hub/automerge/hubdecide.py": {
    "ASKED_LIMIT": "size",
    "SCAN_LIMIT": "size",
-   "TRIED_MAX": "size"
+   "TRIED_MAX": "size",
+   "UNLINKED_ASKED_LIMIT": "size"
   },
   "src/agent_hub/automerge/owners.py": {
    "OWNERS_MAX": "setting"

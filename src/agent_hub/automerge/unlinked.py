@@ -32,7 +32,8 @@ account, or whose task ended, has no link auto-merge would still take and so was
   does for links, kept apart from it).
 - **Why it waits**: audited `pr.merge_held` on the pull request (`target_kind` `pull`) with the reason and who can merge
   it, once per head and reason in this process (`TOLD`, memory only: a restart audits a standing reason once more).
-- **Bounds**: the hubdecide statements read at most `hubdecide.SCAN_LIMIT` pull requests each; at most `PER_PASS` are
+- **Bounds**: the hubdecide statements ask whose of at most `hubdecide.UNLINKED_ASKED_LIMIT` pull requests, the
+  newest build first, and read at most `hubdecide.SCAN_LIMIT` pull requests each; at most `PER_PASS` are
   decided per pass, each with `ROW` by the keys of the pull request, its probes by their indexes. The audit lock is
   taken without waiting (`audit.chain.try_audit_lock`), so the pass ends while another transaction holds it, and the
   executor's queue is asked with a lock timeout of `store.HAND_OVER_LOCK_TIMEOUT` (ADR-1191: a job waits for no lock).
@@ -116,13 +117,14 @@ LEFT: dict[tuple[UUID, int], tuple[datetime, datetime]] = {}
 left alone (`decide`, `left_alone`). Memory only, kept apart from `hubdecide.TRIED`; a miss costs one decision."""
 _LEFT_LOCK = threading.Lock()
 LEFT_OUT: LiteralString = (
-    "NOT EXISTS (SELECT 1 FROM unnest(%(left_repos)s::uuid[], %(left_numbers)s::int[],"
-    " %(left_builts)s::timestamptz[]) t(repo, number, built)"
-    " WHERE t.repo = p.repo_id AND t.number = p.number AND t.built = p.built_at)"
+    "(p.repo_id, p.number, f.built_at) NOT IN (SELECT t.repo, t.number, t.built FROM unnest(%(left_repos)s::uuid[],"
+    " %(left_numbers)s::int[], %(left_builts)s::timestamptz[]) t(repo, number, built))"
 )
-"""The pull request `p` (with `repo_id`, `number` and `built_at`) is not left alone on its build (`LEFT`): the
-selections of `hubdecide` leave it out before their limit, so pull requests that wait take no place of a finished
-one."""
+"""The pull request `p` (with `repo_id` and `number`, its facts `f` with `built_at`) is not left alone on its build
+(`LEFT`): the selections of `hubdecide` leave it out before their bounds, so pull requests that wait take no place of a
+finished one. `NOT IN` over the list, none of whose values is ever null, is one hashed filter in the read of the
+candidates, before `WHOSE`: as `NOT EXISTS` after that read the planner put its anti join above `WHOSE`, which then
+read the cold rows of every pull request left alone, up to 153 ms in the measuring run of #3829."""
 WHOSE: LiteralString = (
     "NOT "
     + head_asked("p.full_name")
