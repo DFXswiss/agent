@@ -578,8 +578,8 @@ def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]
     with keys.hub.pool.connection() as connection:
         figures["SAME (accounts.same)"] = _slowest(lambda: accounts.same(connection, UUID(writer), "a" * 64))
     # the version a write of the next one expects: the stored one, so each call ends the mark
-    found = keys.rows(occasions._STORED_VERSION, writer, "claude_subscription")
-    stored = int(found[0][0]) if found else 0
+    found = keys.rows(occasions._STORED_VERSION, own, writer, "claude_subscription")
+    stored = int(found[0][0])
 
     def mark() -> None:
         keys.execute(
@@ -654,7 +654,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         }
         ordered = results["ordered"][0]
         assert ordered is not None
-        assert ordered[0] == own
+        assert ordered.key == own
         assert results["refused"][0] == (own,)
         assert limits.sessions_on(connection, [own]) == [session]
         # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through

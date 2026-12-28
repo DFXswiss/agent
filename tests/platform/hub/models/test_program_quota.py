@@ -487,39 +487,42 @@ def test_the_election_of_a_family_reading_names_no_runner_device(keys: Keys) -> 
 def test_the_own_step_is_used_up_by_a_reading_as_the_first_programs(keys: Keys) -> None:
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
+    codex, record = _pinned(keys, "subscription"), own_record(keys, keys.bill.scene.writer.id, FAMILY)
     now = _now(keys)
     reset = now + timedelta(hours=3)
-    # a reading below 100 % uses nothing up
+    # a reading below 100 % uses nothing up: free with what is left of the window, by the reading one second old
     assert _reading(keys, _window("five_hour", 99.5, format_time(reset))) == ("ok", None)
     with keys.hub.pool.connection() as connection:
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        assert access.program_step(connection, facts) == access.Step(access.FREE)
+        assert access.program_step(connection, facts) == access.Step(
+            access.FREE, key=record, rank=pytest.approx(0.5), measured_at=now - timedelta(seconds=1)
+        )
     # a window at 100 %: used up until its reset, as `own_step` reads the first program's own subscription
     assert _reading(keys, _window("five_hour", 100, format_time(reset)), seconds=0) == ("ok", None)
     with keys.hub.pool.connection() as connection:
-        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=reset)
+        assert access.program_step(connection, facts) == access.Step(access.USED_UP, key=record, until=reset)
         # a later end of a limit the hub keeps wins
         latest = now + timedelta(hours=5)
-        _limit(keys, own_record(keys, keys.bill.scene.writer.id, FAMILY), "exhausted", codex, at=now, until=latest)
-        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=latest)
+        _limit(keys, record, "exhausted", codex, at=now, until=latest)
+        assert access.program_step(connection, facts) == access.Step(access.USED_UP, key=record, until=latest)
         # after the reset the window is free again
         found = access.program_step(connection, dataclasses.replace(facts, now=reset + timedelta(seconds=1)))
-        assert found == access.Step(access.USED_UP, until=latest)
+        assert found == access.Step(access.USED_UP, key=record, until=latest)
 
 
 def test_a_used_up_window_without_a_known_reset_is_tried_again_after_the_probe(keys: Keys) -> None:
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
+    codex, record = _pinned(keys, "subscription"), own_record(keys, keys.bill.scene.writer.id, FAMILY)
     now = _now(keys)
     assert _reading(keys, _window("seven_day", 100, None), seconds=0) == ("ok", None)
     with keys.hub.pool.connection() as connection:
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
         found = access.program_step(connection, facts)
-    assert found == access.Step(access.USED_UP, until=access.recheck(now, limits.PROBE, facts.waiting), probe=True)
+    again = access.recheck(now, limits.PROBE, facts.waiting)
+    assert found == access.Step(access.USED_UP, key=record, until=again, probe=True)
 
 
 def test_a_reading_is_read_under_the_familys_key_only(keys: Keys) -> None:

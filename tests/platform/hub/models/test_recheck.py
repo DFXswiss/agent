@@ -88,7 +88,7 @@ def test_an_own_subscription_used_up_without_a_known_end_names_no_release(keys: 
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
     _settings(keys, "subscription")
-    session = _session(keys)
+    session, record = _session(keys), own_record(keys, writer)  # every step names the record it judged
     hub = keys.hub
 
     def step() -> Step:
@@ -97,11 +97,11 @@ def test_an_own_subscription_used_up_without_a_known_end_names_no_release(keys: 
             assert facts is not None
             return access.own_step(connection, facts, "subscription")
 
-    assert step() == Step(FREE)
+    assert step() == Step(FREE, key=record)
     # the measuring device reported a limit and no time it ends
     own_limit(keys, writer, T0, readable=False)
     retry = T0 + limits.PROBE
-    assert step() == Step(USED_UP, until=retry, probe=True)
+    assert step() == Step(USED_UP, key=record, until=retry, probe=True)
     # no wait until a time that has passed, and no session without access (2026-12-14): it waits on it until the time
     # of the next try, and its order stands within that time
     waits = own_order(keys, retry)
@@ -110,12 +110,12 @@ def test_an_own_subscription_used_up_without_a_known_end_names_no_release(keys: 
     assert (_current(keys, session)[0], len(_log(keys, session))) == (1, 1)
     # a known end is a release
     own_limit(keys, writer, T0, LATER)
-    assert step() == Step(USED_UP, until=LATER)
+    assert step() == Step(USED_UP, key=record, until=LATER)
     # refused by its provider besides: no access for any session (ADR-818 amendment 2026-12-16), with the release it
     # has besides the refusal - and when nobody knows it the time of its next try (Review 2 at 1429e0b: never no wait)
-    _limit(keys, own_record(keys, writer), "blocked", session)
-    assert step() == Step(access.REFUSED, until=LATER, why=access.BLOCKED)
+    _limit(keys, record, "blocked", session)
+    assert step() == Step(access.REFUSED, key=record, until=LATER, why=access.BLOCKED)
     own_limit(keys, writer, T0)
-    assert step() == Step(access.REFUSED, until=retry, lasting=True, probe=True, why=access.BLOCKED)
+    assert step() == Step(access.REFUSED, key=record, until=retry, lasting=True, probe=True, why=access.BLOCKED)
     keys.execute("DELETE FROM hub.subscription_limit WHERE owner_id = %s", writer)
-    assert step() == Step(access.REFUSED, why=access.BLOCKED)
+    assert step() == Step(access.REFUSED, key=record, why=access.BLOCKED)

@@ -508,9 +508,9 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         found = reach.subscriptions(connection, desk.org, writer, auto, devices)
         assert ([access.first for access in found.own], found.owner) == ([True, True], writer)
         rows = connection.execute(
-            "SELECT id FROM hub.credential WHERE owner_id = %s"
-            " AND id IS DISTINCT FROM hub.subscription_unnamed(owner_id, kind)",
-            (writer,),
+            "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s"
+            " AND id <> hub.subscription_unnamed(owner_id, kind)",
+            (writer, reach.OWN_SUBSCRIPTION),
         ).fetchall()
         records = reach.Subscriptions(tuple((str(row[0]), writer) for row in rows), found.own, writer)
         assert len(records.released) == RECORDS

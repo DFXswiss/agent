@@ -373,13 +373,14 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
         assert facts.model != REFUSED
-        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=soon)
+        assert access.program_step(connection, facts) == access.Step(access.USED_UP, key=second, until=soon)
         # the refused model of the session's model ends later: the latest end counts
         found = access.program_step(connection, dataclasses.replace(facts, model=REFUSED))
-        assert found == access.Step(access.USED_UP, until=later)
+        assert found == access.Step(access.USED_UP, key=second, until=later)
         # a block of its provider: refused, with the release besides it
         _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
-        assert access.program_step(connection, facts) == access.Step(access.REFUSED, until=soon, why=access.BLOCKED)
+        found = access.program_step(connection, facts)
+        assert found == access.Step(access.REFUSED, key=second, until=soon, why=access.BLOCKED)
     # the session that runs on it keeps its order, as the first program's session does while its own record is
     # refused by its provider with a mark besides it (the first program's limits above): its runner continues it on
     # the renewed record - no wait, no other access, and the stored order stays as it was
