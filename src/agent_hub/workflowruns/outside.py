@@ -36,8 +36,6 @@ from agent_hub.orgs import rights
 from . import slots, target
 
 Connection = psycopg.Connection[Any]
-START = "start_outside"
-"""The reason of a refused start in such a repository."""
 KEPT = "repository_kept"
 """The reason of a request whose repository the hub coordinates by now."""
 REACHED = (

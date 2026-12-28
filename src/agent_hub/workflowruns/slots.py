@@ -118,9 +118,7 @@ def lock(connection: Connection, org: UUID, repo: str, branch: str) -> None:
     connection.execute(LOCK, (f"{org}:{repo}:{branch}",))
 
 
-def known(
-    connection: Connection, found: Mirrored, now: datetime, *, enabled: bool, branch: str | None = None
-) -> bool:
+def known(connection: Connection, found: Mirrored, now: datetime, *, enabled: bool, branch: str | None = None) -> bool:
     """Whether the kept runs of the repository are whole and current now, by the projector's position as
     `agent_hub.ghmirror.ci.head_checks` reads it: every delivery projected since the first, no rebuild, and no stored
     delivery waiting longer than `ci.LAG_SECONDS`; and no unsettled delivery of a run of `branch`, or of any without

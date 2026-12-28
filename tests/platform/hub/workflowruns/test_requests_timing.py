@@ -157,18 +157,11 @@ SEEDED = (
 )
 
 
-def prepare(
-    estate: Estate, owner: psycopg.Connection[Any], database: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> Bench:
-    """Seed the volume, one shown request with its run, and put the timer around the app (module docstring). The volume
-    gets its statistics before the first request reads it, as a served table has them."""
-    for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
-        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
-    monkeypatch.setattr(timing, "SLOW_SECONDS", BOUND_SECONDS)
-    now, admin = estate.hub.clock(), estate.scene.admin
+def seed(estate: Estate, owner: psycopg.Connection[Any], database: HubDatabase, now: datetime) -> None:
+    """The volume of the module docstring, with its statistics, as a served table has them."""
     task, repo = estate.pull(PULL, name=AGENT), repo_id(estate.checkpoints, name=AGENT)
     owner.execute("UPDATE hub.core_pull SET read_at = %s", (now + timedelta(days=1),))  # the clock moves with each call
-    values = {"agent": GITHUB[AGENT], "app": GITHUB[APP], "now": now, "org": estate.org, "user": admin.id}
+    values = {"agent": GITHUB[AGENT], "app": GITHUB[APP], "now": now, "org": estate.org, "user": estate.scene.admin.id}
     values |= {"task": task, "repo": repo}
     counts = {"runs": RUNS, "stale": STALE, "forks": FORKS, "others": OTHERS, "requests": REQUESTS, "recent": RECENT}
     counts |= {"reasons": REASONS, "repositories": REPOSITORIES, "pulls": PULLS, "links": LINKS}
@@ -177,6 +170,18 @@ def prepare(
     for statement in VOLUME.split(";\n"):
         owner.execute(statement, values | counts)
     quiet(database, *SEEDED)
+
+
+def prepare(
+    estate: Estate, owner: psycopg.Connection[Any], database: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> Bench:
+    """Seed the volume, one shown request with its run, and put the timer around the app (module docstring). The volume
+    gets its statistics before the first request reads it."""
+    for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    monkeypatch.setattr(timing, "SLOW_SECONDS", BOUND_SECONDS)
+    now, admin = estate.hub.clock(), estate.scene.admin
+    seed(estate, owner, database, now)
     shown = estate.start(admin, branch="staging")[1]["id"]
     owner.execute(
         "UPDATE hub.workflow_run_request SET state = 'sent', claimed_at = %s, ended_at = %s WHERE id = %s",

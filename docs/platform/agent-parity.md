@@ -2673,3 +2673,9 @@ persons.
 - Step: next:orchestrator_only
   - Way without a person: `mission show`, `mission set` (a local agent of the user and the user's hosted orchestrator read and write the shared mission by themselves; the agent of a task's session works on its instruction and needs none of it)
   - Kind: built
+- Step: next:workflow_run_session
+  - Way without a person: `workflow-run start --repo --workflow --branch`, `workflow-run rerun --repo --run` (a local agent of the user or the user's hosted orchestrator, outside a session); the agent of a task's session uses its operations github.rerun and github.workflow_dispatch (ADR-3800)
+  - Kind: built
+- Step: next:org_admin
+  - Way without a person: `workflow-run rerun --repo --run --org` (the agent of an account that is an admin of the organization, person or agent; ADR-3800)
+  - Kind: built

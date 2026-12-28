@@ -315,7 +315,7 @@ def create(
     found = target.kept(connection, org, name)
     if found is None:
         fields = _outside(connection, user, org, name, body)
-        return _stored(connection, user, org, body, name, fields, now=now, holder=holder)
+        return _stored(connection, user, org, body, repo=name, fields=fields, now=now, holder=holder)
     try:
         entry, aim, run = judge(
             connection,
@@ -334,7 +334,7 @@ def create(
         raise Refused(refusal, org=org, user=user, action=body.action) from None
     attempt = None if run is None else run.attempt
     fields = Fields(entry.file, aim.branch, aim.number, aim.head_sha, entry.heavy, attempt)
-    return _stored(connection, user, org, body, name, fields, now=now, holder=holder)
+    return _stored(connection, user, org, body, repo=name, fields=fields, now=now, holder=holder)
 
 
 class Fields(NamedTuple):
@@ -354,7 +354,7 @@ def _outside(connection: Connection, user: UUID, org: UUID, repo: str, body: Run
     `Refused` for a start there."""
     place = outside.repository(connection, user, org, repo)
     if body.run_id is None:
-        raise Refused(target.Refused(outside.START), org=org, user=user, action=body.action)
+        raise Refused(target.Refused("start_outside"), org=org, user=user, action=body.action)
     attempt, workflow, branch, head = outside.kept_run(connection, place, body.run_id)
     return Fields(workflow, branch, None, head, False, attempt, outside=True)
 
@@ -364,9 +364,9 @@ def _stored(
     user: UUID,
     org: UUID,
     body: RunRequest,
+    *,
     repo: str,
     fields: Fields,
-    *,
     now: datetime,
     holder: Holder | None,
 ) -> dict[str, Any]:

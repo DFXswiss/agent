@@ -297,7 +297,7 @@ OLD_INSERT = (
     " %(attempt)s, %(failed)s, %(id)s, NULL, 'migration-0001', 'queued', now(), NULL, NULL)"
 )
 """The statement of the hub code before this migration."""
-START = {"action": "start", "workflow": "test.yml", "branch": "develop", "head": LEAD}
+START: dict[str, Any] = {"action": "start", "workflow": "test.yml", "branch": "develop", "head": LEAD}
 START |= {"run": None, "attempt": None, "failed": None}
 AGAIN = {**START, "action": "rerun", "run": 5, "attempt": 1, "failed": True}
 

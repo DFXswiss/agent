@@ -50,8 +50,9 @@ def scene(hub: HubFake, account: User) -> Scene:
     return Scene(hub, account)
 
 
-def serve(scene: Scene, method: str, path: str, status: int, answer: Any) -> None:
-    scene.hub.hooks[(method, f"/v1/orgs/{scene.org}/{path}")] = lambda body, request: (status, answer)
+def serve(scene: Scene, method: str, path: str, status: int, answer: Any, *, org: str | None = None) -> None:
+    """The hub's answer on a route of `org`, by default the scene's organization."""
+    scene.hub.hooks[(method, f"/v1/orgs/{org or scene.org}/{path}")] = lambda body, request: (status, answer)
 
 
 def sent(scene: Scene) -> list[dict[str, Any]]:
@@ -209,19 +210,18 @@ def test_of_several_organizations_the_first_that_answers_is_asked(
     tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(prmerge, "_orgs", lambda account, wg: [OTHER_ORG, scene.org])
-    elsewhere = ("GET", f"/v1/orgs/{OTHER_ORG}/workflow-runs")
     listed = {"repo": "dfxswiss/other", "workflows": [], "runs": [], "current": True, "cut": False, "outside": True}
     serve(scene, "GET", "workflow-runs", 200, listed)
     serve(scene, "POST", "workflow-run-requests", 200, outside())
     refusals = [(404, {"error": "not_found"}), (403, {"error": "forbidden", "detail": {"reason": "org_admin"}})]
     for answer in refusals:
-        scene.hub.hooks[elsewhere] = lambda body, request, answer=answer: answer
+        serve(scene, "GET", "workflow-runs", *answer, org=OTHER_ORG)
         assert tool.run(*AGAIN)[1]["org_id"] == scene.org
         serve(scene, "GET", "workflow-runs", *answer)
         found = tool.run(*AGAIN)[1]
         assert (found["error"], found["reason"]) == ("hub_refused", "workflow_run_not_kept")
         serve(scene, "GET", "workflow-runs", 200, listed)
-    scene.hub.hooks[elsewhere] = lambda body, request: (429, {"error": "rate_limited"})
+    serve(scene, "GET", "workflow-runs", 429, {"error": "rate_limited"}, org=OTHER_ORG)
     assert tool.run(*AGAIN)[1]["hub_error"] == "rate_limited"
 
 
