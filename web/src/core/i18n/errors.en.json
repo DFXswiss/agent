@@ -481,8 +481,8 @@
   },
   "merge_unsupported": {
     "title": "Not possible",
-    "body": "Closed, merged or a fork.",
-    "action": "Open it at GitHub."
+    "body": "Closed, merged, a draft or a fork. A session merges none of these.",
+    "action": "A person merges it on the pull request's page here, or with agent-platform pr merge on their own computer."
   },
   "mode_needs": {
     "title": "This working mode needs another one",

@@ -17,6 +17,8 @@ answer of the hub knows a third state.
 - `failures(connection, records)`: the failures of the given records, by record; a row shows them by `beside`.
 - `forget(connection, ...)`: a new record of the kind whose readings are kept by its owner (`KEPT_BY_OWNER`) starts
   without what the owner's record before it left: neither its reading nor its refusal is an outcome of the new one.
+- `of_former(connection, ...)`: whether a late report is about the record before the stored one, so that nothing it
+  says counts for the new one.
 - `expire(connection, now)`: the job `subscriptions.outcomes`. A record whose measurement no device reported within
   `WAIT` of its last change gets the failure `no_device`, so none stays out of the lists for longer than that.
 """
@@ -56,6 +58,12 @@ HAS_OUTCOME = (
 )
 """Over a record `c` of `hub.credential`: its measurement has an outcome. Each branch is a probe of a primary key (some
 readings are kept by owner, `reported.KEPT_BY_OWNER`)."""
+REMOVED = (
+    "EXISTS (SELECT 1 FROM hub.row_history h WHERE h.table_name = 'credential' AND h.op = 'delete'"
+    " AND h.row_key ->> 'id' = c.id::text)"
+)
+"""Over a record `c`: a record of its ID was removed before, by the history row every deletion leaves (rule E-66); a
+probe of the partial index over the removed credential records."""
 INCOMPLETE = "login_incomplete"
 ADDRESS_UNKNOWN = "address_unknown"
 UNSHOWN = (INCOMPLETE, ADDRESS_UNKNOWN)
@@ -79,6 +87,19 @@ COSTED = f"({HAS_OUTCOME} AND NOT {NEVER})"
 stays in every sum, so its cost stays beside it."""
 PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
 PENDING = "SELECT c.id FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND NOT " + LISTED
+_AT = "SELECT c.created_at FROM hub.credential c WHERE c.owner_id = %(owner)s AND "
+STORED = _AT + "c.id = %(id)s FOR KEY SHARE OF c"
+STORED_PRIMARY = _AT + "c.kind = %(kind)s AND c.is_primary FOR KEY SHARE OF c"
+"""When the record a report is about was stored. The lock keeps it from being removed and stored again before the
+report is kept."""
+FORMER = "SELECT 1 FROM hub.credential c WHERE c.id = %(id)s AND " + REMOVED
+FORMER_PRIMARY = (
+    "SELECT 1 FROM hub.row_history h WHERE h.sel_kind IN ('user', 'org') AND h.sel_id = %(owner)s"
+    " AND h.table_name = 'credential' AND ((h.op = 'delete' AND h.old_values ->> 'kind' = %(kind)s)"
+    " OR (h.op = 'update' AND h.old_values ? 'owner_id')) LIMIT 1"
+)
+"""Whether there was a record before the stored one that a report may be about: one of the same ID; for a report without
+an ID one of the owner's that was removed, of the kind, or moved to another owner."""
 FAIL = (
     "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at, device_id)"
     " SELECT c.id, c.owner_id, %(cause)s, %(at)s, %(device)s FROM hub.credential c"
@@ -139,6 +160,21 @@ def forget(connection: Connection, *, owner: UUID, kind: str) -> None:
     stores a new one."""
     if by_owner(kind, True):
         connection.execute(FORGET, {"owner": owner})
+
+
+def of_former(connection: Connection, *, owner: UUID, kind: str, record: UUID | None, at: datetime) -> bool:
+    """Whether a measurement of the time `at` was of the record before the stored one (ADR-1892 section 6d): it is from
+    before the stored one was created, and there was one before. `record`: the ID the report names; without it the
+    report is about the owner's primary record of `kind`. The first record of an owner has none before it, so a device
+    whose clock runs behind never loses its first reading."""
+    names = {"owner": owner, "kind": kind, "id": record}
+    when, former = (STORED_PRIMARY, FORMER_PRIMARY) if record is None else (STORED, FORMER)
+    stored = connection.execute(when, names).fetchone()
+    if stored is None:  # none, or it was removed while the statement waited for its lock: look for the one in its place
+        stored = connection.execute(when, names).fetchone()
+    if stored is None or at >= stored[0]:
+        return False
+    return connection.execute(former, names).fetchone() is not None
 
 
 def failures(connection: Connection, records: Iterable[UUID | str]) -> dict[UUID, dict[str, Any]]:

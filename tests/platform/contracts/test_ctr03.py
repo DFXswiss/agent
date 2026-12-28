@@ -180,6 +180,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "CI-START",  # a device fetches the open starts of heavy checks of its workgroups and reports their end
         "ADR-1821",  # section 7: a central executor asks whether it may write the GitHub approval of a release
         "ADR-3726",  # a central executor asks whether it may write an act of a person on GitHub
+        "ADR-3819",  # a central executor hands in the account GitHub named for a person's token
         "ADR-2852",  # a device starts a VM of a measuring run placed on it and reports its end
         "PULL-RECORDS",  # a device reads the review facts of a head from the hub (pull-request-records.md)
         "PR-3327",  # ADR-1892 section 6e: a device stores the sealed addresses of the subscriptions it measures

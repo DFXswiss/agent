@@ -61,15 +61,17 @@ def mirrored(
 
 
 def named(checkpoints: Checkpoints, user: str, account: int = ACCOUNT, *, confirmed: bool = False) -> None:
-    """The person's client named `account`, and an executor confirmed it when `confirmed`."""
+    """The person's client named `account`; with `confirmed` GitHub named it to an executor for the person's token."""
     now = checkpoints.outbox.hub.clock()
     checkpoints.outbox.desk.execute(
-        "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, confirmed_at = EXCLUDED.confirmed_at",
+        "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proven_account)"
+        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id,"
+        " confirmed_at = EXCLUDED.confirmed_at, proven_account = EXCLUDED.proven_account",
         user,
         account,
         now,
         now if confirmed else None,
+        account if confirmed else None,
     )
 
 
@@ -186,6 +188,8 @@ class Acts:
         if act == "merge":
             sent["method"] = "squash"
         sent["request"] = sealed or self.sealed()
+        if body.get("request", sent["request"]) is None:  # an agent names the account the confirmation shows
+            sent["account_id"] = ACCOUNT
         client = getattr(actor or self.writer, "browser", actor)
         return error(client.post(self.path, json={**sent, **body}))
 
@@ -200,6 +204,18 @@ class Acts:
         """The executor's question whether it may write, with the account of the record it opened."""
         client = self.checkpoints.client(device or self.device)
         return error(client.post(f"/v1/device/requests/{request}/person-act", json={"account_id": account}))
+
+    def check(self, *, kind: str = "credential.check", device: Actor | None = None) -> str:
+        """The writer asks a device to check their GitHub connection; the ID of the request."""
+        envelope = self.sealer.request(self.writer, device or self.device, kind, body={"kind": "github"})
+        sent = error(self.writer.browser.post("/v1/device-requests", json={"envelope": envelope}))
+        assert sent[0] == 200, sent
+        return str(envelope["header"]["id"])
+
+    def prove(self, request: str, account: int = ACCOUNT, device: Actor | None = None) -> tuple[int, Any]:
+        """The executor hands the hub the account GitHub named for the token of the writer's record."""
+        client = self.checkpoints.client(device or self.device)
+        return error(client.post(f"/v1/device/requests/{request}/github-account", json={"account_id": account}))
 
     def answer(self, request: str, outcome: str | None, *, final: bool = True) -> tuple[int, Any]:
         client = self.checkpoints.client(self.device)

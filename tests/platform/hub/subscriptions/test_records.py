@@ -7,6 +7,7 @@ measures the owner, or the one that wrote the stored version)."""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -14,12 +15,16 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.agents import programs
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.models import candidate_rows
+from agent_hub.scheduler import settings
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
+from tests.platform.hub.models.test_program_limits import FAMILY
+from tests.platform.hub.models.test_program_limits_timing import place
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.outcome_support import seen
@@ -557,3 +562,57 @@ def test_a_choice_of_own_subscriptions_names_its_wrong_parameter(desk: Desk) -> 
     assert refused(browser, path, limit="1", via="everybody") == ["/via"]
     assert refused(browser, path, part="shared", need="1") == ["/part"]
     assert refused(browser, path, part="subscriptions", via="pool") == ["/via"]
+
+
+@pytest.fixture
+def bound(desk: Desk) -> Iterator[None]:
+    """The configuration a placed session's access decision needs, bound."""
+    settings.bind(desk.hub.config)
+    yield
+    settings.unbind()
+
+
+def test_a_session_pinned_to_the_second_program_keeps_its_order_through_every_occasion(desk: Desk, bound: None) -> None:
+    """After each of these writes the hub decides the access of the owner's live sessions again: the owner's settings,
+    the task's consent and model, and a further subscription of the first program stored by the owner, stored by a
+    device and removed. A session pinned to the second program's family stays live on the owner's own subscription of
+    that family, on the order its runner carried out, through all of them."""
+    writer, device = desk.scene.writer, desk.scene.device
+    assert desk.put(writer, desk.record(writer, f"{FAMILY}_subscription"), 0).status_code == 200
+    session = place(desk.hub, desk.scene, "subscription")
+    [(task,)] = desk.world.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+
+    def order() -> list[tuple[Any, ...]]:
+        return desk.world.rows(
+            "SELECT a.seq, a.kind, a.source, a.applied FROM hub.session s JOIN hub.session_access a"
+            " ON a.session_id = s.id WHERE s.id = %s AND s.state NOT IN ('stopped', 'failed')",
+            session,
+        )
+
+    placed = order()
+    assert [row[1:] for row in placed] == [("subscription", "own", True)]
+    request_id = _request(desk, writer, device)
+    further = _created(desk, writer)
+    key = further["header"]["id"]
+    assert order() == placed
+    chosen = {
+        "model_access": "auto",
+        "model_id": None,
+        "locale": "en",
+        "fallback": {"own_to_dfx": True, "operator_to_platform": False},
+    }
+    model = {"model_id": programs.FAMILY_DEFAULTS[FAMILY]}
+    by_owner = _record(desk, writer, record_id=key, version=2)
+    by_device = _record(desk, writer, record_id=key, version=3, author=device)
+    occasions: dict[str, Callable[[], Any]] = {
+        "the settings": lambda: writer.browser.put("/v1/me/settings", json=chosen),
+        "the consent": lambda: writer.browser.post(f"/v1/tasks/{task}/model-consent", json={}),
+        "the model": lambda: writer.browser.put(f"/v1/tasks/{task}/model", json=model),
+        "stored by the owner": lambda: _put(writer, by_owner, 1),
+        "stored by a device": lambda: _device_put(desk.client(device), writer, by_device, 2, request_id),
+        "removed": lambda: writer.browser.delete(f"/v1/subscriptions/{key}"),
+    }
+    for name, occasion in occasions.items():
+        response = occasion()
+        assert response.status_code == 200, (name, response.text)
+        assert order() == placed, name

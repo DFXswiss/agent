@@ -66,9 +66,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    checks only while the pull request is no draft or carries the label `ci` (a draft without it pauses or stops
    them, `Head.paused`, `_pause`; a command on such a draft starts only what it names); a newer head ends
    them (`superseded`) and queues them anew; a restarted controller restores such a run that had ended as ended and
-   starts it again only on a person's new command (`_new_run`); the log line `ci.release_heavy number=<n> sha=<head>
-   checks=<k>` names each such head once, when its heavy checks are first queued (`_log_release`). A head whose
-   checks are all heavy and that no command named stays followed without a run and without a status. A light check
+   starts it again only on a person's new command (`_new_run`); one a restart of the runner cut runs once more by
+   itself, by the hub's schedule for heavy checks (`heavy` of `ci_retry`, contracts/changes/CI-RETRY.md); the log line
+   `ci.release_heavy number=<n> sha=<head> checks=<k>` names each such head once, when its heavy checks are first
+   queued (`_log_release`). A head whose checks are all heavy and that no command named stays followed without a
+   run and without a status. A light check
    that is still queued when its pull request becomes a draft without the label again waits ("waiting for the label
    ci or ready for review"); one that runs then is stopped in the runner,
    so it keeps no VM, and waits the same way (`_pause`). The label `ci` set or the draft marked ready later queues the
@@ -209,14 +211,15 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   and the VM. GitHub gets no line of the output, and nobody keeps the complete output (the hub stores no full log,
   ADR-080 addendum of 2026-12-12): the head's page shows the state, the counts and the size of the output. A check
   the runner no longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never
-  repeated silently.
+  repeated silently: the hub's schedule runs it again visibly (**again**).
 - **again** (contracts/changes/CI-RETRY.md): the hub decides whether a check that ended `error` runs again and sends
   its schedule in the device state (`ci_retry`: the closed reasons of an infrastructure fault, the number of runs and
   the waits), which the runner hands over on every tick (`retry`, `_ask_retry`). A light check that ended `error` with
   a listed reason and ran fewer than `attempts` times is queued again under a new key after its wait (`_again`), its
   status `pending` "retry <n>/<attempts> after <reason>" - visibly, never silently; after the last run its `error`
-  names the attempts. A heavy check never runs again by itself (ADR-902), only by a new command (step 2a); also
-  one the release rule `staging` -> `main` started (ADR-1929) runs once per head.
+  names the attempts. A heavy check runs again by itself only by its own part of the schedule (`heavy`): once, after a
+  restart of the runner cut it, also one the release rule `staging` -> `main` started (ADR-1929); after every other
+  end only by a new command (step 2a, ADR-902).
   `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and `cancelled` never run again
   by themselves, and without the hub's schedule nothing does.
 
@@ -271,7 +274,8 @@ of a check follows the same rule: `error` for an open check, the final status Gi
 Each last word of a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not
 stay `pending`: at most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for
 good (`PERMANENT`: the commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
-reason=<expired|full|kind>`). Its link is the head's page, as for every status of a check.
+reason=<expired|full|kind>`). A followed head that posts a status drops the one of its commit on the same context
+(`_overtake`), and a restart loses them all. Its link is the head's page, as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -667,8 +671,8 @@ class Run:
     absence, is known, at most `UNJUDGED_KEEP_S` (`Controller._judge`, Review 1 rounds 1 and 11 of #1061). The ledger
     keeps it (`ended`, `pending`), so a restart judges it instead of starting the check afresh."""
     final: bool = False
-    """An `error` end judged for good (`_again`: the bound reached, a reason the schedule does not list, no schedule, a
-    heavy check): the schedule never runs the check again; the ledger keeps it with the reason (`ended`), and a
+    """An `error` end judged for good (`_again`: the bound reached, a reason the schedule does not list, no schedule for
+    the check): the schedule never runs the check again; the ledger keeps it with the reason (`ended`), and a
     restarted controller restores such a run as ended (`_new_run`: state `error`, the same status, no start), so no
     runner that forgot its key runs it afresh. A person's new command clears it (`_order_again`, `_new_run`) and runs
     the check anew under the next key."""
@@ -795,7 +799,8 @@ class Head:
     def paused(self, run: Run) -> bool:
         """A queued light check - or a heavy one the release rule `RELEASE_HEAVY` queued (ADR-1929) - of a pull request
         that is a draft without the label `ci` again (ADR-889 rule 1); one a person's manual command named is not
-        paused. (A heavy run no command ordered exists only through that release rule.) A head whose light checks only
+        paused, also when the hub's schedule runs it again. (A heavy run no command ordered exists only through that
+        release rule.) A head whose light checks only
         its Review 1 record starts (`recorded`) is such a draft again once the comments decide."""
         unlabelled = not self.light or (self.recorded and self.reviewed_by == BY_COMMENT)
         return run.state == "queued" and not run.ordered and unlabelled
@@ -859,8 +864,8 @@ class Head:
 LEFTOVER_KEEP_S = 3600.0
 """How long a last status of a superseded head is posted again at most (`Controller._flush`). Not `ENDING_KEEP_S`:
 that bounds asking the runner for the reports of an ended head (by the runner's keep of a check's log); this bounds
-posting a status to GitHub, which also ends at GitHub's permanent refusal (`PERMANENT`) or once the head is followed
-again."""
+posting a status to GitHub, which also ends at GitHub's permanent refusal (`PERMANENT`) or once a followed head posts a
+new status on the same commit and context (`Controller._overtake`)."""
 LEFTOVER_MAX = 200
 """At most this many leftovers wait; a new one drops the oldest."""
 PERMANENT = frozenset({"not_found", "unprocessable", "gone", VENDOR_NAMES})
@@ -870,7 +875,7 @@ refuses its text, ADR-657)."""
 
 @dataclass(frozen=True)
 class Leftover:
-    """A status of a head the controller no longer follows that GitHub has not taken yet (`Controller._flush`)."""
+    """The last status of an ended turn of a head that GitHub has not taken yet (`Controller._flush`)."""
 
     repository: Repository
     sha: str
@@ -1038,12 +1043,13 @@ def orphan_of(value: object) -> Orphan | None:
 EndedKey = tuple[str, int, str, str, str]
 """An ended run of the ledger (`Controller.ended_runs`): repository key, pull request number, head SHA, digest of the
 definition and check name."""
-Ended = tuple[int, str, int, bool, str | None, str | None, float | None]
+Ended = tuple[int, str, int, bool, str | None, str | None, float | None, bool, bool]
 """What the ledger keeps of an ended run: its attempt (`Run.attempt`), end state, the schedule's count (`Run.tries`),
 whether its `error` was judged for good (`Run.final`), the reason of the end (`Run.reason`), the description of
 the status the end owes (`Run.want`, whether GitHub took it or not; of an end whose retry decision waits, the status of
-the end) and, while that decision
-waits for the hub's schedule, when the end came on the wall clock (`pending`, `Run.awaiting`)."""
+the end) and, while that decision waits for the hub's schedule, when the end came on the wall clock (`pending`,
+`Run.awaiting`), whether a command had ordered the check (`Run.ordered`) and whether its own status goes to GitHub
+(`posts_check`)."""
 
 Command = tuple[str, int, str, tuple[str, ...]]
 """A manual command of the ledger (`Controller.handled`, `Controller.pending`): repository key, pull request number,
@@ -1400,7 +1406,8 @@ class Controller:
     """Reads the app's slug at GitHub (`AppGitHub.app_slug`) for `announce` (None: the runner gets no app named)."""
     slug: str | None = None
     leftovers: list[Leftover] = field(default_factory=list)
-    """The last aggregate of superseded heads that GitHub has not taken yet, posted again every tick (`_flush`)."""
+    """The last words of superseded heads (a check's own status or the aggregate) that GitHub has not taken yet, posted
+    again every tick (`_flush`); in memory only, so a restart loses them."""
     reports: bool = True
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
@@ -1920,7 +1927,19 @@ class Controller:
                     shown = run.want if waits is None else waits.status
                     status = None if shown is None else shown[1]
                     pending = None if waits is None else waits.wall
-                    found[key] = (run.attempt, run.state, run.tries, run.final, run.reason, status, pending)
+                    own = waits is not None and posts_check(head.repository, run)
+                    ordered = waits is not None and run.ordered
+                    found[key] = (
+                        run.attempt,
+                        run.state,
+                        run.tries,
+                        run.final,
+                        run.reason,
+                        status,
+                        pending,
+                        ordered,
+                        own,
+                    )
         return [
             {
                 "repo": repo,
@@ -1937,10 +1956,20 @@ class Controller:
                 **({"status": status} if status is not None else {}),  # the description the end owes
                 # the retry decision still waits for the hub's schedule: a restart judges it, never starts it afresh
                 **({"pending": pending} if pending is not None else {}),
+                **({"ordered": True} if ordered else {}),  # with `pending`: the run again starts on a draft as well
+                **({"own": True} if own else {}),  # with `pending`: its own status waits for a last word
             }
-            for (repo, number, sha, version, name), (attempt, state, tries, final, reason, status, pending) in sorted(
-                found.items()
-            )
+            for (repo, number, sha, version, name), (
+                attempt,
+                state,
+                tries,
+                final,
+                reason,
+                status,
+                pending,
+                ordered,
+                own,
+            ) in sorted(found.items(), key=lambda item: item[0])
         ]
 
     def _load_ended(self, entries: object) -> None:
@@ -1956,6 +1985,7 @@ class Controller:
             # bounds of `_attempts_of`: a positive count
             tries, final, reason = entry.get("tries"), entry.get("final", False), entry.get("reason")
             status, pending = entry.get("status"), entry.get("pending")
+            ordered, own = entry.get("ordered", False), entry.get("own", False)
             waits = pending is None or (
                 isinstance(pending, (int, float))
                 and not isinstance(pending, bool)
@@ -1972,7 +2002,7 @@ class Controller:
                 and named
                 and described
                 and waits
-                and isinstance(final, bool)
+                and all(isinstance(flag, bool) for flag in (final, ordered, own))
                 and isinstance(repo, str)
                 and self.config.repository(repo) is not None
                 and isinstance(number, int)
@@ -1998,6 +2028,8 @@ class Controller:
                     None if reason is None else str(reason),
                     None if status is None else str(status),
                     None if pending is None else float(pending),
+                    ordered,
+                    own,
                 )
                 self.ended_runs[(repo.lower(), number, sha, version, name)] = ended
 
@@ -2034,14 +2066,17 @@ class Controller:
     def _end_waiting(self, repository: Repository, number: int, sha: str, note: str, keep: str | None = None) -> None:
         """Forget the ended runs of an earlier start for this head (except those of the definition `keep`), and give
         each whose retry decision still waited its last word: `error` with `note`, stamped with its definition's
-        digest, on its own status and the aggregate, as the repository's `statuses` names them, again on later ticks
-        until GitHub takes it (`_leave`)."""
+        digest, on its own status and the aggregate, as the repository's `statuses` names them, the own status of a
+        heavy check always (`posts_check`, kept as `own`), again on later ticks until GitHub takes it (`_leave`)."""
         ended: dict[str, list[str]] = {}
         for key in [key for key in self.ended_runs if key[:3] == (repository.key, number, sha) and key[3] != keep]:
-            if self.ended_runs.pop(key)[6] is not None:
-                ended.setdefault(key[3], []).append(key[4])
+            found = self.ended_runs.pop(key)
+            if found[6] is not None:
+                names = ended.setdefault(key[3], [])
+                if repository.per_check or found[8]:
+                    names.append(key[4])
         for version, names in sorted(ended.items()):
-            contexts = [f"agent/{name}" for name in sorted(names)] if repository.per_check else []
+            contexts = [f"agent/{name}" for name in sorted(names)]
             contexts += [aggregate.CONTEXT] if repository.aggregated else []
             for context in contexts:
                 self._leave(Leftover(repository, sha, context, "error", stamped(version, note), None, self.clock()))
@@ -2092,7 +2127,7 @@ class Controller:
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
         found = self.ended_runs.pop(key, None)
         if found is not None:
-            attempt, state, tries, final, reason, status, pending = found
+            attempt, state, tries, final, reason, status, pending, was_ordered, _own = found
             # a person's new command after a restart runs a heavy check again whatever its end (the escape hatch of
             # #889: its red status otherwise keeps blocking the merge), a light one only after an `error` - whether the
             # command was read before or after the head was accepted again (Review 1 round 11) - under the next key so
@@ -2105,15 +2140,17 @@ class Controller:
                 run.tries, run.final = tries, final
             if not again and pending is not None:
                 # the end was audited before the restart; only its retry decision waited: it waits on, for the rest
-                # of its limit, and is judged by the hub's schedule (`_judge`)
+                # of its limit, and is judged by the hub's schedule (`_judge`); one a command had ordered stays ordered,
+                # so its run again is not paused on a draft without the label `ci`
+                run.ordered = ordered or was_ordered
                 run.state, run.reason, run.audited = state, reason, True
                 shown = (STATUS_OF[state], status if status is not None else describe(state, reason, 0, None))
                 run.want = shown
                 waited = min(max(0.0, self.wall() - pending), UNJUDGED_KEEP_S)
                 self._await(run, self.clock() - waited, pending, shown)
             elif not again and (state in ENDED_FOR_GOOD or (state == "error" and final) or check.heavy):
-                # (a heavy check no command names is one the release rule `RELEASE_HEAVY` queued, ADR-1929: it ran
-                # once on the head, whatever its end, and only a person's new command runs it again)
+                # (a heavy check no command names is one the release rule `RELEASE_HEAVY` queued, ADR-1929: its end was
+                # judged by the hub's schedule before the restart, and only a person's new command runs it again)
                 # a check no command names that ended for good before the restart - a final `error` (Review 1 round 5),
                 # or a `failure` or `success` (a light check whose run again passed or failed): it stays ended - no
                 # start, so no runner that forgot its key (more than an hour later, or after a reboot) runs it afresh;
@@ -2835,12 +2872,19 @@ class Controller:
         return self.wall() - pull.created_at < LINK_WAIT_S
 
     def _store(self, head: Head) -> None:
-        """Follow `head`; a head that comes back is followed anew, so the last word of its earlier turn (a leftover)
-        no longer applies. Until then - also when its acceptance ends early - the leftover stays."""
-        self.leftovers = [
-            item for item in self.leftovers if (item.repository.key, item.sha) != (head.repository.key, head.sha)
-        ]
+        """Follow `head`; one that comes back, or whose base changed the definition, is followed anew. A last word of
+        its earlier turn (a leftover) goes with the first status the head posts on the same context (`_overtake`)."""
         self.heads[(head.repository.key, head.number)] = head
+
+    def _overtake(self, head: Head, context: str) -> None:
+        """Drop the leftovers of the head's commit on `context`, on which the head posts a status now (`_status`): an
+        old last word never follows a newer status. One of a context on which nothing new is posted stays until GitHub
+        takes it, else that status would stay `pending` or lose its `failure`: a check the definition no longer names, a
+        heavy one no command ordered again, a light one of a draft without the label `ci`, the aggregate of a head
+        without checks, and the last word of another pull request on the same commit while this head's status is
+        unchanged."""
+        posted = (head.repository.key, head.sha, context)
+        self.leftovers = [item for item in self.leftovers if (item.repository.key, item.sha, item.context) != posted]
 
     async def _accept(
         self, repository: Repository, pull: Pull, attribution: Attribution, *, light: bool | None = None
@@ -3401,11 +3445,11 @@ class Controller:
     async def _ended(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:
         """A check ended: its end is audited and counted at once (`_take_end`), then the hub's schedule decides whether
         it runs again (`_again`). While the schedule is not known (the runner has no device state yet after its start)
-        the decision of a light check's `error` waits (`Run.awaiting`, `_judge`): its status says so, and it is judged
-        on a later tick, at the latest after `UNJUDGED_KEEP_S` as without a schedule (a heavy check never runs again by
-        itself, ADR-902, so its end is judged at once)."""
+        the decision of an `error` waits (`Run.awaiting`, `_judge`): its status says so, and it is judged on a later
+        tick, at the latest after `UNJUDGED_KEEP_S` as without a schedule. That holds for a heavy check as well: the
+        restart that cut it is exactly when the schedule is not known."""
         await self._take_end(head, run, answer)
-        if run.state == "error" and not self.schedule_known and not run.check.heavy:
+        if run.state == "error" and not self.schedule_known:
             self.log(f"ci.check_unjudged number={head.number} check={run.check.name}")
             self._await(run, self.clock(), self.wall())
             return
@@ -3463,6 +3507,14 @@ class Controller:
             state, description = run.want
             run.want = (state, f"{description} after {run.tries + 1} attempts")
 
+    def _runs_for(self, check: Check) -> Mapping[str, Any] | None:
+        """The hub's schedule for `check`: a heavy one has its own runs and reasons (`heavy`) with the same waits; None
+        while the hub sent none for it (an older hub or runner), then the check is not repeated."""
+        if self.schedule is None or not check.heavy:
+            return self.schedule
+        heavy = self.schedule.get("heavy")
+        return {**self.schedule, **heavy} if isinstance(heavy, Mapping) else None
+
     def _again(self, head: Head, run: Run) -> None:
         """Carry out the hub's retry schedule (`schedule`, contracts/changes/CI-RETRY.md) for a check that just ended
         and was audited: one that ended `error` with a reason the schedule lists and ran fewer than its `attempts`
@@ -3470,19 +3522,17 @@ class Controller:
         from now (the last value for every later retry), its status `pending` "retry <n>/<attempts> after <reason>";
         once it ran `attempts` times its `error` names them. A check that failed, timed out, passed or was cancelled,
         an `error` the schedule does not list, and every check while no schedule came (an older hub or runner) stay as
-        they ended. Only a light check runs again by itself: a heavy check starts only by a person's hand (ADR-902,
-        ADR-863), so after an `error` it runs again only by a new command (`_order_again`). The device decides none of
-        this: the hub sent the reasons, the bound and the waits (KONZEPT E-76, ADR-820 section 4)."""
-        schedule = self.schedule
+        they ended. A heavy check has a schedule of its own (`_runs_for`): the hub lists only the restart of the
+        runner, once; after every other `error` it runs again only by a person's new command (ADR-902, `_order_again`).
+        The device decides none of this: the hub sent the reasons, the bound and the waits (KONZEPT E-76, ADR-820
+        section 4)."""
+        schedule = self._runs_for(run.check)
         if run.state != "error":
             return
         # a run judged for good before a restart (`Run.final`) is restored as ended and never ends here again
         if schedule is None or run.reason not in schedule["reasons"]:
             run.final = True
             return
-        if run.check.heavy:
-            run.final = True
-            return  # ADR-902: a heavy suite starts only by a person's hand, also again (`_order_again`)
         if run.tries + 1 >= schedule["attempts"]:
             run.final = True
             self._name_attempts(run)
@@ -3695,6 +3745,9 @@ class Controller:
         return done
 
     async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:
+        """Post a status of a followed head; whether GitHub took it. An older leftover on the context goes first, also
+        when GitHub refuses the new status: the head posts it again on the next tick (`_post`)."""
+        self._overtake(head, context)
         try:
             await self.github.status(
                 head.repository, head.sha, state=state, context=context, description=description, target_url=link

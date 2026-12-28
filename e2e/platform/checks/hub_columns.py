@@ -818,6 +818,12 @@ github_hub_word: metrics | identity:code resource:code rate_limit:number remaini
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
 github_owner_word: webhooks | device_id:uuid owner:code open_changes:number received_at:time
 github_quota_identity: metrics | resource:code identity:code last_hour:time
+github_quota_order: metrics | resource:code generation:number digest:bytes kept_at:time confirmed_at:time
+  replaced_at:time
+github_quota_page: metrics | resource:code generation:number range_id:code sort:code page:number identities:codes
+github_quota_phase: metrics | resource:code state:code ends_at:time
+github_quota_row: metrics | resource:code identity:code app:code account:code rate_limit:number remaining:number
+  free_percent:number reset_at:time
 github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time rate_limit:number
   remaining:number free_percent:number usable:number live:number
 github_quota_wait: metrics | identity:code resource:code lane:code waits:number longest_s:number first_at:time
@@ -1005,8 +1011,11 @@ release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid
 person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear
   number:number base:clear head_sha:code method:code node_id:code run_id:number workflow:clear branch:clear
   passed_over:clear role:code role_read_at:time release_id:uuid created_at:time written_at:time outcome:code
-  outcome_at:time state:code
-github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time
+  outcome_at:time failed_only:flag state:code
+person_pull: corepulls | person_id:uuid org_id:uuid repo:clear number:number asked_at:time read_at:time outcome:code
+  account_id:number role:code state:code draft:flag base:clear head:clear head_sha:code node_id:code conflict:flag
+  word:code author_id:number waiting:flag stale:flag frozen:flag methods:codes method:code acts:json
+github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time proven_account:number
 github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
 release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed_at:time
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number
@@ -1056,7 +1065,8 @@ session_figure_delta: metrics | id:number session_id:uuid requests:number input_
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes
-  fields:json created_at:time expires_at:time decided_at:time outcome:code proven_by:code used_at:time
+  fields:json created_at:time expires_at:time decided_at:time outcome:code proven_by:code used_at:time act:json
+  envelope:json
 subscription_address: credentials | id:number record_id:uuid org_id:uuid epoch:number sealed:code@ciphertext
   reason:code author_id:uuid written_at:time record_version:number
 subscription_address_head: credentials | record_id:uuid org_id:uuid history_id:number epoch:number

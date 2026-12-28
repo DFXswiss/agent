@@ -1178,7 +1178,8 @@ async function changeOnce(
   const before = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address
   // from the same step, and a use that is set again also stores it for the ones it was released to before
-  const added = use.orgs.filter((item) => !before.includes(item));
+  // - the user itself, the use for the own sessions, is no organization
+  const added = use.orgs.filter((item) => !before.includes(item) && item !== userId);
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
   // the user's primary record of the second provider: a changed login is a new one to the hub (`writeSecond`)
