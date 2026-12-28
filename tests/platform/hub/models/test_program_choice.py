@@ -85,6 +85,8 @@ KEYS = {FIRST: "anthropic_api_key", SECOND: "openai_api_key"}
 OTHER = {FIRST: SECOND, SECOND: FIRST}
 FAMILY = {FIRST: combinations.CLAUDE, SECOND: combinations.OPENAI}
 MODEL = {FIRST: "claude-sonnet-5-5", SECOND: "gpt-5.2-codex"}
+NO_ROLE = "another-model"
+"""A role model no program allows: an organization without a setting gives its tasks the first program's default one."""
 RUNS = (
     MODEL_ACCESS_ORDER,
     TASK_MODEL,
@@ -519,6 +521,7 @@ def test_a_used_up_subscription_is_released_by_its_limit_whatever_model_it_refus
 def test_a_refusal_of_the_model_a_session_without_a_named_one_runs_counts(keys: Keys, kind: str, access: str) -> None:
     """The family's default runs by name in the second program, so its refusal excludes the subscription as in the
     access decision; the default of a first-program subscription has no name a refusal could hold."""
+    _role_model(keys, NO_ROLE)
     default = FAMILY_DEFAULTS.get(FAMILY[kind])
     held = _own if access == "own" else _shared
     out = _limit_key(keys, kind, held(keys, kind, 0), access)
@@ -534,6 +537,7 @@ def test_the_creators_default_model_counts_only_where_a_session_runs_it(keys: Ke
     """It is a preference within the first program (`access.PROGRAM_MODELS`): a session of the second one never runs
     it, so its refusal excludes no subscription there."""
     model = {FIRST: MODEL[FIRST], SECOND: ASTRA}[kind]
+    _role_model(keys, NO_ROLE)
     _settings(keys, model=model)
     held = _own if access == "own" else _shared
     out = _limit_key(keys, kind, held(keys, kind, 0), access)
@@ -1232,8 +1236,9 @@ def test_a_subagent_leaves_a_subscription_that_refuses_the_role_model_of_its_tas
 
 @both
 def test_a_subagent_leaves_a_subscription_that_refuses_the_model_it_runs_unnamed(keys: Keys, kind: str) -> None:
-    """Without a role model a subagent of the second program runs its family's default by name, whatever its parent is
-    bound to; the default of a first-program subscription has no name a refusal could hold."""
+    """Without a role model its program allows, a subagent of the second program runs its family's default by name,
+    whatever its parent is bound to; the default of a first-program subscription has no name a refusal could hold."""
+    _role_model(keys, NO_ROLE)
     default = FAMILY_DEFAULTS.get(FAMILY[kind])
     mine = _shared(keys, kind, 10)
     _task, session = _new(keys)
