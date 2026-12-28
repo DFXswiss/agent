@@ -22,10 +22,14 @@ The placement now asks the same facts the access decision reads, per candidate d
   releases for the organization (`agent_hub.subscriptions.shared.released_in`, named by the organization), for the
   second program the organization's own records of the pinned kind - the first of the rule on every device, each other
   one only on a device whose runner opens such records by their ID (`model.program_records`, ADR-1882), as the access
-  decision there. The order in which the decision takes them plays no part otherwise. For `auto` the owner's own API key
-  counts as well (the `anthropic_api_key` record; `auto` exists only without a pin of the second program): the walk of
-  `auto` takes the own API key before the organization's subscriptions, so a device that opens it serves the session
-  whatever it opens of the rest.
+  decision there. The crossing rules of the decision hold (`agent_hub.models.access.walk`): while an own subscription
+  may serve, the organization's and the operator's count only where the owner's setting `fallback_own_to_dfx` or the
+  task's consent lets the session cross (`_judged`), so a device that opens only those lacks one. An own subscription
+  its provider refused, or one that needs a login, serves no session and bars nothing; one that is used up bars, as the
+  session waits for it. The order in which the decision takes them plays no part otherwise. For `auto` the owner's own
+  API key counts as well (the `anthropic_api_key` record; `auto` exists only without a pin of the second program): the
+  walk of `auto` takes the own API key before the organization's subscriptions, so a device that opens it serves the
+  session whatever it opens of the rest.
 - **Which device opens one** (`lacking`): the device holds the key of the record's owner - the rule the access
   decision applies (`agent_hub.credentials.eligibility.eligible_owners`: a user's `CK` by the eligibility rule, an
   organization's credential key by a wrap of its current epoch) - and its runner has not refused it there. An own
@@ -123,6 +127,18 @@ _OWN = (
 """The subscriptions of one kind that serve the own sessions of their owners, each owner's in the order of the rule
 (`agent_hub.subscriptions.ownuse`), and with `key` the API key record: probes of the indexes
 `subscription_own_use_owner` and `credential_owner_primary`."""
+_CROSSING = (
+    "SELECT COALESCE(u.fallback_own_to_dfx, false) OR COALESCE(t.model_consent, false)"
+    " OR COALESCE(t.agent_profile->>'name' = %(orchestrator)s, false) OR COALESCE(a.crossed, false)"
+    " FROM (SELECT %(owner)s::uuid AS owner, %(task)s::uuid AS task, %(session)s::uuid AS session) x"
+    " LEFT JOIN hub.user_settings u ON u.user_id = x.owner LEFT JOIN hub.task t ON t.id = x.task"
+    " LEFT JOIN hub.session_access a ON a.session_id = x.session"
+)
+"""Whether a session of the owner may run on an organization's subscription beside an own one that may serve, as the
+access decision lets it: by the owner's setting or the task's consent (`agent_hub.models.access.Settings.crossing`), as
+a hosted orchestrator, which runs on an organization's subscriptions alone (`agent_hub.models.access.pool_org`), or as
+a session that keeps such a subscription (`hub.session_access.crossed`). Before the task or the session is stored its
+part is no: three probes of primary keys."""
 _ORDERED = (
     "SELECT DISTINCT l.device_id::text, l.access_key FROM hub.access_limit l"
     " JOIN hub.credential c ON c.id::text = l.access_key"
@@ -273,7 +289,7 @@ class Subscriptions:
     program by their ID. None when every released record counts on every device."""
     files: bool = True
     """The operator's token files serve the session (`_FILES`): they are logins of the first program, so False for a
-    session of the second."""
+    session of the second, and for one whose owner's own subscription bars them (`_judged`)."""
     fetched: Mapping[str, str] = field(default_factory=dict)
     """By record of `released` that a runner also fetches by its owner and kind, that target (`<owner>:<kind>`)."""
 
@@ -307,6 +323,40 @@ def _own_accesses(connection: Connection, owner: UUID | str, walk: Walk) -> tupl
         key = limits.own_api_key(holder) if kind == OWN_API_KEY else record
         found.append(Own(key, record, f"{holder}:{kind}" if first else record, first))
     return tuple(found)
+
+
+def _judged(
+    connection: Connection,
+    owner: UUID | str,
+    walk: Walk,
+    own: tuple[Own, ...],
+    *,
+    now: datetime,
+    task: UUID | str | None,
+    session: UUID | str | None,
+) -> tuple[tuple[Own, ...], bool]:
+    """The own accesses that may serve a session, and whether one of the own subscriptions among them bars the
+    organization's from it - the rules of the access decision (`agent_hub.models.access`), the same for both agent
+    programs: one its provider refused or that needs a login serves no session (`refused_own`), one of the first
+    program whose account already is a subscription of the owner's organization serves from there alone
+    (`duplicate_records`; the hub compares no accounts of the second one's), and any other bars the organization's
+    unless the session may cross (`_CROSSING`). Nothing is read without an own subscription."""
+    from agent_hub.models import access  # noqa: PLC0415 - the models area imports the scheduler
+    from agent_hub.profiles.model import ORCHESTRATOR  # noqa: PLC0415 - kept beside the other lazy imports
+    from agent_hub.subscriptions.accounts import duplicate_records  # noqa: PLC0415 - its imports reach the scheduler
+
+    held = {item.record for item in own if item.key == item.record}  # an API key's limits stand under another key
+    if not held:
+        return own, False
+    out = access.refused_own(connection, sorted(map(UUID, held)), now)
+    if walk.program is None:
+        out |= set(map(str, duplicate_records(connection, [UUID(str(owner))])))
+    serving = tuple(item for item in own if item.record not in out)
+    if held <= out:
+        return serving, False
+    names = {"owner": owner, "task": task, "session": session, "orchestrator": ORCHESTRATOR}
+    row = connection.execute(_CROSSING, names).fetchone()
+    return serving, not (row is not None and row[0])
 
 
 @dataclass(frozen=True)
@@ -393,7 +443,10 @@ def subscriptions(
     walk: Walk,
     devices: Sequence[str] | None = None,
     *,
+    now: datetime,
     private: bool = False,
+    task: UUID | str | None = None,
+    session: UUID | str | None = None,
 ) -> Subscriptions:
     """What a session of `owner` in `org` that walks `walk` may run on (module docstring), by device of `devices`
     where they differ (`_by_device`): one path for both agent programs. `private`: `org` is private and the switch
@@ -401,12 +454,20 @@ def subscriptions(
     decision reads it, never the configuration of the route or job that places), so the organizations the one rule
     serves on each device count as well (`agent_hub.subscriptions.shared.admin_orgs_by_device`).
 
+    While an own subscription that may serve at `now` bars the organization's (`_judged`, by the setting of `owner`, the
+    consent of `task` and the order of `session`, each None before it is stored), the own accesses are all it may run
+    on. An own access that serves no session counts only for a placement that has nothing else to judge a device by.
+
     Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when some
     device could open it: a further one of the second program while a device of its organization opens those
     (`shared.taking_further`). `private` is then the switch of the view's configuration alone: the rule itself reads
     whether `org` is private, and serves the organizations some device of it acts in (`shared.serving`)."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
+    own = _own_accesses(connection, owner, walk)
+    serving, barred = _judged(connection, owner, walk, own, now=now, task=task, session=session)
+    if barred:
+        return Subscriptions((), serving, str(owner), files=False)
     asked = str(org)
     wanted = [str(device) for device in devices or ()]
     served: dict[str, tuple[str, ...]] = {}
@@ -419,7 +480,8 @@ def subscriptions(
     if devices is None:
         opening = shared.taking_further(connection, {record.owner for record in records if record.further})
         records = [record for record in records if not record.further or record.owner in opening]
-    own = _own_accesses(connection, owner, walk)
+    if devices is None or records or serving:
+        own = serving
     return Subscriptions(
         tuple((record.id, record.owner) for record in records),
         own,

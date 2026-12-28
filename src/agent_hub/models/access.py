@@ -1939,10 +1939,21 @@ def own_refusal(held: Iterable[limits.Limit], *, needs_login: bool) -> str | Non
     its provider's refusal of its current version holds (`held`: the limits of the record that hold now; a block ends
     with the record's next version, `limits.renewed`, or - while it is not confirmed - a readable reading of the
     current one, `limits.read`), else `token` while its current version needs a login (`needs_login`: the record is one
-    of `needing_login`). The one check of the decision (`own_step`) and the model picker (`agent_hub.models.choice`)."""
+    of `needing_login`). The one check of the decision (`own_step`), the model picker (`agent_hub.models.choice`) and
+    the placement (`refused_own`)."""
     if any(limit.kind == limits.BLOCKED for limit in held):
         return BLOCKED
     return TOKEN if needs_login else None
+
+
+def refused_own(connection: Connection, records: Sequence[UUID], now: datetime) -> set[str]:
+    """Those of a person's own subscriptions `records` that are no access for any session now (`own_refusal`), by ID:
+    the placement judges them before there is a session (`agent_hub.scheduler.reach`). Two statements for all."""
+    held = limits.active(connection, [str(record) for record in records], now)
+    stale = needing_login(connection, records)
+    return {
+        key for key in map(str, records) if own_refusal(held.get(key, []), needs_login=key in stale) is not None
+    }
 
 
 def platform_step(connection: Connection, facts: Facts) -> Step:

@@ -231,9 +231,9 @@ def test_an_organization_serves_a_session_of_the_family_only_with_a_record_its_d
 ) -> None:
     """`access._served`, the rule of the hosted orchestrator's organization, for the second program: the organization
     holds a record of the family and the session's device its key, by the one rule (`released_owners`) - no relay or
-    executor is asked. A further record counts on a device that opens it. A pin to the API key of the family changes
-    nothing: the hosted orchestrator runs on the organization's subscription, as with the first program."""
-    session, record = _pinned_main(keys)
+    executor is asked. A pin to the API key of the family changes nothing: the hosted orchestrator runs on the
+    organization's subscription, as with the first program."""
+    session, _record_id = _pinned_main(keys)
     facts = _facts(keys, session)
 
     def never(*_args: Any) -> Any:
@@ -249,9 +249,8 @@ def test_an_organization_serves_a_session_of_the_family_only_with_a_record_its_d
     assert served()
     assert not served(device=UUID(str(new_id())))
     assert served(pinned=combinations.find(CODEX, "openai", combinations.API_KEY))
-    keys.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", record)
-    assert not served(takes_further=False)
-    assert served(takes_further=True)
+    # its only record is the one every runner opens
+    assert served(takes_further=False)
 
 
 @pytest.mark.parametrize("kind", [combinations.SUBSCRIPTION, combinations.API_KEY])
@@ -952,12 +951,12 @@ def test_the_organizations_subscription_serves_a_task_that_read_production_logs(
     assert _order(keys, child)[:3] == ("subscription", "shared", record)
 
 
-def test_an_organization_holds_at_most_one_primary_record_of_the_kind(keys: Keys) -> None:
-    """The unique index `credential_owner_primary`: a second primary record of the kind is refused; the check
+def test_an_organization_holds_several_subscriptions_and_no_api_key_of_the_program(keys: Keys) -> None:
+    """Each of its records serves its sessions, the one stored first is the one a form without an ID means; the check
     `credential_org_check`: an organization holds no API key of the program."""
-    _org_record(keys)
-    with pytest.raises(Exception, match="credential_owner_primary"):
-        _org_record(keys)
+    records = [UUID(_org_record(keys)) for _ in range(2)]
+    with keys.hub.pool.connection() as connection:
+        assert access.own_records(connection, UUID(_desk(keys).org), KIND) == records
     with pytest.raises(Exception, match="credential_org_check"):
         keys.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"

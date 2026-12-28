@@ -40,7 +40,13 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.release.canary_support import BEFORE, COMMIT, MADE, Release, head
 from tests.platform.hub.release.support import NUMBER, path, scene_release, sign_in_key
 from tests.platform.hub.release.test_release_facts import RenewingTokens, Tokens, reader
-from tests.platform.hub.scheduler.test_reach import by_default, own_record, program_record, released
+from tests.platform.hub.scheduler.test_reach import (
+    by_default,
+    needs_login,
+    own_record,
+    program_record,
+    released,
+)
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 RUNNING = cli.EXIT_RUNNING
@@ -293,6 +299,28 @@ def test_the_page_judges_the_program_and_the_access_the_canary_runs_on(
     release.create()
     stored = "SELECT agent_program, provider_family, access_kind FROM hub.task_combination WHERE task_id = %s"
     assert desk.rows(stored, release.task) == [(program, family, kind)]
+
+
+@BOTH
+def test_an_own_subscription_that_needs_a_login_is_no_access_for_the_canary(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, program: str, family: str
+) -> None:
+    """The rule of the access walk: such a subscription serves no session, so the canary could not start on it; one of
+    the organization serves instead, without a setting."""
+    desk = checkpoints.outbox.desk
+    scene_release(checkpoints)
+    monkeypatch.setattr(credit, "exhausted", lambda *_arguments: True)
+    walk = _walk(program, family, "subscription")
+    by_default(desk, walk)
+    own = own_record(desk, desk.scene.writer.id, RECORDS[program, "subscription"])
+    assert _says(checkpoints)["model_access"] is True
+    needs_login(desk, own)
+    assert _says(checkpoints)["model_access"] is False
+    if walk.program is None:
+        released(desk, desk.org)
+    else:
+        program_record(desk, desk.org, "org")
+    assert _says(checkpoints)["model_access"] is True
 
 
 @BOTH

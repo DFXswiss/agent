@@ -702,7 +702,7 @@ def with_reach(
     one, the candidates stay as they are, as for every session: the session is placed as before and its decision there
     may find no access (`combination_unavailable` or `model_access_unavailable`) - the placement waits for no device
     that may never come, and the start failure names the reason."""
-    subscriptions = _reached(connection, found, wg_id, owner, task)
+    subscriptions = _reached(connection, found, wg_id, owner, task, now=now)
     return found if subscriptions is None else _marked(connection, found, subscriptions, now)
 
 
@@ -713,6 +713,7 @@ def _reached(
     owner: UUID | str | None,
     task: UUID | str | None,
     *,
+    now: datetime,
     session: UUID | str | None = None,
 ) -> reach.Subscriptions | None:
     """What a new session of `owner` may run on (`reach.subscriptions`), None when the reach is not judged: without an
@@ -736,7 +737,9 @@ def _reached(
     else:
         [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
     devices = [item.device_id for item in found if usable(item)]
-    return reach.subscriptions(connection, org, owner, walk, devices, private=bool(private))
+    return reach.subscriptions(
+        connection, org, owner, walk, devices, now=now, private=bool(private), task=task, session=session
+    )
 
 
 ORG_OF = "SELECT org_id FROM hub.wg WHERE id = %s"
@@ -781,7 +784,7 @@ def choose_reaching(
     decision = choose(found, now=now, preferred=preferred, avoid=avoid)
     if not isinstance(decision, Placement):
         return decision
-    subscriptions = _reached(connection, found, wg_id, owner, task, session=session)
+    subscriptions = _reached(connection, found, wg_id, owner, task, now=now, session=session)
     if subscriptions is None or not reach.lacking(connection, [decision.device_id], subscriptions, now):
         return decision
     return choose(_marked(connection, found, subscriptions, now), now=now, preferred=preferred, avoid=avoid)

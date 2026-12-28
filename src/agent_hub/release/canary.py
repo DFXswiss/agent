@@ -266,8 +266,9 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
     person's current access), of either agent program: a subscription the placement counts for that program
     (`reach.subscriptions`) or the operator's of the first one, the person's own API key of that program, or DFX access
     while the organization has credit. While the feature `multi_agent` is off the person's access setting decides, as
-    for every task then. It says nothing of a limit that is used up right now, and nothing of one device: that the
-    access decision answers at the start."""
+    for every task then. An own subscription its provider refused or that needs a login is none, by the rule of the
+    access walk. It says nothing of a limit that is used up right now, and nothing of one device: that the access
+    decision answers at the start."""
     admin_on = config.features.enabled(ADMIN_PRIVATE_ACCESSES)
     if config.features.enabled(MULTI_AGENT):
         pinned, _model = defaults.within(connection, wg, user, config.platform_root_key, None, admin_on=admin_on)
@@ -275,7 +276,7 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
     else:
         walk = reach.walked(connection, None, user)
     if walk.reaches():
-        if reach.subscriptions(connection, org, user, walk, private=admin_on).owners():
+        if reach.subscriptions(connection, org, user, walk, now=now, private=admin_on).owners():
             return True
         if walk.program is None and _operators(connection, config, user, org, admin_on=admin_on):
             return True

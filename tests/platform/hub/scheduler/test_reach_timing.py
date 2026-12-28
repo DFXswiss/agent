@@ -390,12 +390,12 @@ def _admin_figures(
     devices = [item.device_id for item in candidates]
     served = shared.admin_orgs_by_device(connection, private, writer, devices, on=True)
     assert len(served) == len(devices)  # every candidate serves them, none is withheld
-    found = reach.subscriptions(connection, private, writer, walk, devices, private=True)
+    found = reach.subscriptions(connection, private, writer, walk, devices, now=now, private=True)
     assert found.served is not None
     assert len(found.released) == ADMIN_ORGS * ADMIN_RELEASED
     assert len(reach.lacking(connection, devices, found, now)) < len(devices)
     assert reach.walked(connection, None, writer).reaches()  # `load.with_reach` below judges the session
-    pinned = reach.subscriptions(connection, private, writer, SECOND, devices, private=True)
+    pinned = reach.subscriptions(connection, private, writer, SECOND, devices, now=now, private=True)
     assert len(pinned.released) == ADMIN_ORGS  # each admin organization's record, none withheld
     assert all(pinned.counts(device, record) for device in devices for record, _org in pinned.released)
     union = sorted({org for orgs in served.values() for org in orgs})
@@ -408,13 +408,13 @@ def _admin_figures(
             lambda: shared.admin_orgs_by_device(connection, private, writer, devices, on=True)
         ),
         "reach.subscriptions (admin's private organization)": _slowest(
-            lambda: reach.subscriptions(connection, private, writer, walk, devices, private=True)
+            lambda: reach.subscriptions(connection, private, writer, walk, devices, now=now, private=True)
         ),
         "reach.lacking (admin's private organization)": _slowest(
             lambda: reach.lacking(connection, devices, found, now)
         ),
         "reach.subscriptions (admin's private organization, second program)": _slowest(
-            lambda: reach.subscriptions(connection, private, writer, SECOND, devices, private=True)
+            lambda: reach.subscriptions(connection, private, writer, SECOND, devices, now=now, private=True)
         ),
         "reach.lacking (admin's private organization, second program)": _slowest(
             lambda: reach.lacking(connection, devices, pinned, now)
@@ -500,6 +500,7 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
     task, session = _estate(desk, owner)
     _seed(desk, owner, task, session)
     grant_operator(desk, fleet, desk.scene.writer)
+    crossing(desk)  # the writer's own subscriptions bar nothing, so every record is read
     quiet(migrated_db, *SEEDED_HERE)
     now, online = hub.clock(), hub.config.device_online_seconds
     writer = desk.scene.writer.id
@@ -513,7 +514,7 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         figures["health.failures (candidates)"] = _slowest(lambda: health.failures(connection, now, devices))
         figures["health.failures (textfile)"] = _slowest(lambda: health.failures(connection, now))
         auto = reach.Walk(reach.AUTO)
-        found = reach.subscriptions(connection, desk.org, writer, auto, devices)
+        found = reach.subscriptions(connection, desk.org, writer, auto, devices, now=now)
         assert ([access.first for access in found.own], found.owner) == ([True, True], writer)
         rows = connection.execute(
             "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s"
@@ -522,16 +523,16 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         ).fetchall()
         records = reach.Subscriptions(tuple((str(row[0]), writer) for row in rows), found.own, writer)
         assert len(records.released) == RECORDS
-        program = reach.subscriptions(connection, desk.org, writer, SECOND, devices)
+        program = reach.subscriptions(connection, desk.org, writer, SECOND, devices, now=now)
         assert (len(program.released), len(program.own), program.owner) == (RECORDS + 1, 1, writer)
         assert all(program.counts(device, record) for device in devices for record, _owner in program.released)
         figures.update(_reach_figures(desk, connection, devices, records, "first program"))
         figures.update(_reach_figures(desk, connection, devices, program, "second program"))
         figures["reach.subscriptions (first program)"] = _slowest(
-            lambda: reach.subscriptions(connection, desk.org, writer, auto, devices)
+            lambda: reach.subscriptions(connection, desk.org, writer, auto, devices, now=now)
         )
         figures["reach.subscriptions (second program)"] = _slowest(
-            lambda: reach.subscriptions(connection, desk.org, writer, SECOND, devices)
+            lambda: reach.subscriptions(connection, desk.org, writer, SECOND, devices, now=now)
         )
         figures["reach.walked"] = _slowest(lambda: reach.walked(connection, task, writer))
         with monkeypatch.context() as patched:
