@@ -86,7 +86,7 @@ They read the session's own organization; for a session of P they also read the 
 - The placement of a new session of P asks the decision's reading for every candidate device at once (#2397, `agent_hub.scheduler.reach.subscriptions` with `private`): `shared.admin_orgs_by_device` is `ADMIN_ORGS` with the same `ON_DEVICE` (`shared.on_device`) over all candidates in one statement.
   The volume bound of section 7a is counted once over the union of the devices' sets (`shared.withheld_sets`, fail closed: the count grows with the organizations it is over, so a union within the bound holds each device's set within it, and above it every device keeps only P's own accesses, as the reads of the served records over that union fail closed anyway).
   Before, one count per distinct set grew with the candidates (Review 2 of #2397 at 008f614).
-  On a device whose runner opens further records of the second program (`model.program_records`, ADR-1882), a task pinned to its subscription also counts the further records of P and of each X served there (`shared.org_held`, `shared.admin_further`), the records the decision may take there.
+  On a device whose runner opens the records of the second program by their ID (`model.program_records`, ADR-1882), a task pinned to its subscription also counts the other records of P and of each X served there (`shared.org_held`, `shared.admin_records`), the records the decision may take there.
   Each candidate then opens what the decision there may take: the releases of P and of the X served on that device, or for the second program's subscription P's own record, the records of those X and the owner's own one.
   A candidate that opens none is not taken while another usable candidate opens one (`agent_hub.scheduler.reach.lacking`); without such a candidate the candidates stay as they are.
   So a session of P whose owner holds no own subscription is no longer placed on a device of P only, where its decision finds none of X's accesses (`combination_unavailable`, detail `credential`).
@@ -172,7 +172,7 @@ They read the session's own organization; for a session of P they also read the 
 - Every other session, and every session while the switch is off, keeps the former statement and parameters (`UPSERT`, `tokens.RECORD`).
 - So the record's figures, quota estimates and limits count the use exactly as one by a session of X, and P's own figures and its session billing (KOR-31) stay P's: no parallel structure.
 - `hub.token_usage` names it `shared` for P (`agent_hub.subscriptions.tokens`, the same organizations).
-- A use of X's subscription of the second program is accounted as a use by a session of X: it is no `claude_subscription`, so neither keeps a row of it in `hub.subscription_usage` (it has one since 2026-12-27, ADR-1882), and both keep their limits and readings under the record's ID and X's family key (`limits.own_key`, `agent_hub.models.outbox.quota_read`).
+- A use of X's subscription of the second program is accounted as a use by a session of X: it is no `claude_subscription`, so neither keeps a row of it in `hub.subscription_usage` (it has one since 2026-12-27, ADR-1882), and both keep their limits and readings under the record's ID (`agent_hub.models.outbox.quota_read`; until 2026-12-27 also under X's family key).
 - While the switch is off, or once the admin role is gone, such an item is dropped from `hub.subscription_usage` as before.
 
 ### 6. What X's people read of such a use
@@ -345,7 +345,6 @@ WITH pairs AS (
   FROM served s
   JOIN hub.subscription_use u ON u.orgs ? s.org::text OR u.pool
   JOIN hub.credential c ON c.id = u.credential_id AND c.kind IN ('claude_subscription', 'openai_subscription')
-    AND NOT (c.is_primary AND c.owner_kind = 'user')
   WHERE u.pool OR c.owner_id = s.org OR EXISTS (
     SELECT 1 FROM hub.org_member m WHERE m.principal_id = c.owner_id AND m.org_id = s.org AND m.removed_seq IS NULL)
 )

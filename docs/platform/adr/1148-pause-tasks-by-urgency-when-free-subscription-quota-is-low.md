@@ -316,8 +316,8 @@ The subscriptions of the second agent program are treated as those of the first 
   Each is the headline of section 1 over its subscriptions, with the same weights (`summary.org_figure` with `provider`).
 - A session is judged by the variant it draws on (`Subject.variant`): the family of the second program when its task is pinned to it, else the variant of its model.
   So a task is neither held while its own program has plenty left because the other one is used up, nor does it run on while its own is used up because the other one is free.
-- Of the second program's subscriptions the figure counts those of the organization itself whose use names it, which the hub's verdict verifies and a session can run on: the primary record on a device that opens the organization's records, a further one only on a device that also keeps those records by their ID (`shared.records_devices`), as the access decision orders them.
-  A limit of the primary record counts under its ID and under the family's key of the organization (`limits.states_of`).
+- Of the second program's subscriptions the figure counts those of the organization itself whose use names it, which the hub's verdict verifies and a session can run on, as the access decision orders them.
+  A device that does not keep those records by their ID (`shared.records_devices`) opens only the one a form without an ID means ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), `hub.subscription_unnamed`).
 - A part without a reading has no figure, and nothing is held by it (section 3 point 5).
 - An order of the second program on the organization's subscription names its source in the decision log like every other one, so it is a moment the organization's subscriptions served (ADR-818 section 6, the end of an outage).
 - Hub migration `20261227165416_urgency_second_program` admits the variant in both tables; no row changes, and the hub before it writes and reads only the two former variants.
