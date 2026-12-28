@@ -126,7 +126,6 @@ def test_reload_stops_when_the_session_turned_meanwhile(
 def test_the_start_up_hook_leaves_an_agent_alone_that_is_being_replaced(
     manager: sessions.SessionManager,
     context: ControlContext,
-    fake_system: FakeSystem,
     tmux_runner: TmuxRunner,
     monkeypatch: pytest.MonkeyPatch,
     starting: bool,
@@ -138,7 +137,7 @@ def test_the_start_up_hook_leaves_an_agent_alone_that_is_being_replaced(
     if starting:
         set_session(context, state="agent_starting")
     replaced, found = manager._running[SESSION], list[dict[str, str]]()
-    monkeypatch.setattr(fake_system, "stop_unit", lambda name: found.append(manager.reattach()))
+    monkeypatch.setattr(manager.system, "stop_unit", lambda name: found.append(manager.reattach()))
     assert manager.restart(SESSION) if starting else manager.reload(SESSION, (CONFIG,), SENTENCE)
     assert found == [{}]
     assert manager._running[SESSION] is not replaced
