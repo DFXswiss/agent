@@ -163,6 +163,25 @@ function usePlaces(reads: readonly Read[], onPlaces: ((places: readonly GrantPla
   }, [reads, onPlaces]);
 }
 
+/** The IDs of the person's organizations as one text, so a new profile object with the same organizations reads nothing
+ *  anew. */
+function useOrgIds(): string {
+  const { app } = useAppEnv();
+  const profile = useStore((state) => state.me.profile, app.store);
+  return meOrgs(profile)
+    .map((item) => item.org_id)
+    .join(' ');
+}
+
+/** The workgroups of the person's grants for the release alone, for the list page of the release action, which shows no
+ *  reviews: the same read. */
+export function useGrantPlaces(pull: PullRef): readonly GrantPlace[] {
+  const { reads } = useReviews(pull, useOrgIds());
+  const [places, setPlaces] = useState<readonly GrantPlace[]>([]);
+  usePlaces(reads, setPlaces);
+  return places;
+}
+
 /** The section of the reviews (module comment); nothing for a pull request that is no open release. `release` says that
  *  the hub's row names the pull request as `staging` -> `main`; `onPlaces` takes the workgroups of the person's grants
  *  (one function for the life of the page). */
@@ -177,12 +196,7 @@ export function ReleaseReviews({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const profile = useStore((state) => state.me.profile, app.store);
-  // the organizations as one text, so a new profile object with the same organizations reads nothing anew
-  const orgs = meOrgs(profile)
-    .map((item) => item.org_id)
-    .join(' ');
-  const { reads, reload, actions, setActions } = useReviews(pull, orgs);
+  const { reads, reload, actions, setActions } = useReviews(pull, useOrgIds());
   usePlaces(reads, onPlaces);
   const start = async (org: string, answer: Answer, review: ReleaseReview, target: ReviewTarget) => {
     const key = actionKey(org, review);

@@ -588,6 +588,7 @@ Production had the one-step release on since 2026-12-27, and the release pull re
 - **The section shows by the grant.**
   The page showed the approval only for workgroups with a task that links the pull request, and none links the one the automation opened.
   It now shows it for every workgroup the hub names for the person's live release grant (`start_in` of `GET /v1/orgs/{org}/release-reviews`), beside the linked ones, each once.
+  The page shows the first ten, those of a grant before the others, and "Show all {n}" leads to the list of every one (`/github/:owner/:repo/pull/:number/all?list=release`).
   No route and no field is added, and every check of sections 4 and 10 stays: the page still reads the grant, the target and the pull request before it shows anything.
 - **The hub builds the facts by itself.**
   The facts of a head were due only when a task, a merge request or a review record named the pull request, so the lock stayed `checks_unread` for good.

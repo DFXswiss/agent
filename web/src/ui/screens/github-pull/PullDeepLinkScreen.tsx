@@ -13,7 +13,8 @@
 //   `OVERVIEW_LIMIT` in the calm overview (`Overview`, `OverviewList`), then "Show all {n}" to the sub-page
 //   (`PullDeepLinkAllScreen`, the shared `FullListPage` with the orders newest and oldest first).
 // - For the release pull request `staging` -> `main` of DFXswiss/agent, the one release action of each workgroup where
-//   the person holds a live release grant (`release/ReleaseSection.tsx`, ADR-1821), also when no task links it.
+//   the person holds a live release grant (`release/ReleaseSection.tsx`, ADR-1821), also when no task links it: the
+//   first `OVERVIEW_LIMIT`, then "Show all {n}" to the sub-page with `?list=release` (`AllReleases`).
 // - For an open release pull request `staging` -> `main` the states of its release review and security review with their
 //   start (`release/ReleaseReviews.tsx`), also when no task links it. One read per organization of the user asks for
 //   them, and its answer names the workgroups of the person's grants for the release action; on every other pull request
@@ -60,13 +61,22 @@ import { CARD, CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
+import { useQueryParam } from '../../calm/useQuery';
 import { ciStartOn, mergeRequestsOn } from '../../../core/work/features';
 import { CiStartSection } from '../../cistart/CiStartSection';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
-import { type GrantPlace, ReleaseReviews } from '../../release/ReleaseReviews';
-import { ReleaseSections } from '../../release/ReleaseSection';
+import { type GrantPlace, ReleaseReviews, useGrantPlaces } from '../../release/ReleaseReviews';
+import {
+  LIST_KEY,
+  RELEASE_LIST,
+  type ReleasePlace,
+  releasePlaceKey,
+  ReleasePlaceRow,
+  ReleaseSections,
+  useReleasePlaces,
+} from '../../release/ReleaseSection';
 import { PullNotes } from '../../records/PullNotes';
 import { PullRecords } from '../../records/PullRecords';
 import type { RowProps } from '../../lists/WindowedList';
@@ -102,11 +112,14 @@ export function PullDeepLinkScreen() {
   );
 }
 
-/** The sub-page of every link (module comment). */
+/** The sub-page of every link, or with `?list=release` of every workgroup of the release action (module comment). */
 export function PullDeepLinkAllScreen() {
   const ref = useRoutePull();
+  const [list] = useQueryParam(LIST_KEY);
   if (ref === null) return <Invalid />;
-  return <Lookup key={pullKey(ref)} pull={ref} page={(pull, status) => <AllLinks pull={pull} status={status} />} />;
+  const page = (pull: PullRef, status: Status) =>
+    list === RELEASE_LIST ? <AllReleases pull={pull} status={status} /> : <AllLinks pull={pull} status={status} />;
+  return <Lookup key={pullKey(ref)} pull={ref} page={page} />;
 }
 
 /** A malformed address, in the frame of the error pages (module comment). */
@@ -492,6 +505,77 @@ function AllLinks({ pull, status }: { readonly pull: PullRef; readonly status: S
       empty={
         <p className="text-sm text-gray-700" data-testid="deeplink.all.empty" data-status={status.kind}>
           {t(found === null ? 'pulls.deeplink.loading' : 'pulls.deeplink.all.empty')}
+        </p>
+      }
+    />
+  );
+}
+
+/** One workgroup of the release action: its organization and name, then the action where the person holds a grant. */
+function Release({ item }: RowProps<ReleasePlace>) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="release.all.place" data-wg={item.wg}>
+      <Place org={item.org} wg={item.wg} />
+      <ReleasePlaceRow item={item} />
+    </div>
+  );
+}
+
+/** What the search of the release sub-page matches per workgroup (by `releasePlaceKey`): the names its row shows, as
+ *  `useHitTexts` reads them. */
+function usePlaceTexts(places: readonly ReleasePlace[]): ReadonlyMap<string, string> {
+  const { app } = useAppEnv();
+  const select = useCallback(
+    (state: StoreState): string =>
+      JSON.stringify(
+        places.map(({ org, wg }) => {
+          const directory = selectDirectory(org)(state);
+          return [directory.orgName ?? '', directory.workgroups.get(wg) ?? ''].join(' ');
+        }),
+      ),
+    [places],
+  );
+  const encoded = useStore(select, app.store);
+  return useMemo(() => {
+    const texts = JSON.parse(encoded) as string[];
+    return new Map(places.map((place, index) => [releasePlaceKey(place), texts[index]!]));
+  }, [places, encoded]);
+}
+
+/** The sub-page of every workgroup of the release action in the shared sub-page shell: those of a grant first, or by
+ *  name. Only the rows in the window ask for their grant. */
+function AllReleases({ pull, status }: { readonly pull: PullRef; readonly status: Status }) {
+  const { t } = useI18n();
+  const found = status.kind === 'ready' ? status.found : null;
+  const places = useReleasePlaces(pull, found?.hits ?? NO_HITS, useGrantPlaces(pull));
+  const texts = usePlaceTexts(places);
+  const text = useCallback((place: ReleasePlace) => texts.get(releasePlaceKey(place))!, [texts]);
+  const sorts = useMemo<readonly SortDef<ReleasePlace>[]>(
+    () => [
+      { id: 'grant', label: t('pulls.deeplink.release.sort.grant'), compare: () => 0 },
+      { id: 'name', label: t('pulls.deeplink.release.sort.name'), compare: (a, b) => text(a).localeCompare(text(b)) },
+    ],
+    [t, text],
+  );
+  const name = pullLabel(pull);
+  return (
+    <FullListPage<ReleasePlace>
+      title={t('pulls.deeplink.release.title', { name })}
+      back={{ to: deepLinkPath(pull), label: t('pulls.deeplink.all.back', { name }) }}
+      listId="pulls.deeplink"
+      items={places}
+      getKey={releasePlaceKey}
+      Row={Release}
+      text={text}
+      searchLabel={t('pulls.deeplink.release.search')}
+      searchPlaceholder={t('pulls.deeplink.release.search')}
+      sorts={sorts}
+      ready={found !== null}
+      testId="release.all"
+      intro={found !== null && <Notes found={found} />}
+      empty={
+        <p className="text-sm text-gray-700" data-testid="release.all.empty" data-status={status.kind}>
+          {t(found === null ? 'pulls.deeplink.loading' : 'pulls.deeplink.release.empty')}
         </p>
       }
     />
