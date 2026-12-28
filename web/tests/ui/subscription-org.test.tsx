@@ -822,6 +822,31 @@ describe("the actions of the organization's subscriptions", () => {
     expect(await w.opened(id)).toMatchObject({ name, note: 'a new note' });
   });
 
+  it.each(LABELLED)('leaves a label with spaces as it is unless the person edits it ($provider)', async (seat) => {
+    const { id, own } = seat;
+    /** The labels stored after one field of the form is changed to `value`. */
+    const saved = async (note: string, field: string, value: string) => {
+      const w = await page({}, undefined, async (world) => {
+        await fill(world);
+        const labels = { name: ' Spaced ', note, email: 'spaced@example.com' };
+        await world.put(id, own ? body(labels) : programBody(labels), own ? { own: true } : { program: true });
+      });
+      const found = await act(id, 'edit');
+      fireEvent.change(found.getByTestId(`subcard.${field}`), { target: { value } });
+      expect(found.getByTestId('subcard.save')).toBeEnabled();
+      fireEvent.click(found.getByTestId('subcard.save'));
+      await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+      const stored = await w.opened(id);
+      cleanup();
+      return stored;
+    };
+    for (const note of [' for the docs ', '   ']) {
+      // an edited field is stored trimmed, the other one is not written
+      expect(await saved(note, 'note', ' edited ')).toMatchObject({ name: ' Spaced ', note: 'edited' });
+      expect(await saved(note, 'name', ' New ')).toMatchObject({ name: 'New', note });
+    }
+  });
+
   it.each(LABELLED)('opens the form with what was written until the record is read ($provider)', async (seat) => {
     const { id, own } = seat;
     const w = await page();

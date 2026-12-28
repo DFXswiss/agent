@@ -4,6 +4,7 @@
 // in the address, and its rows are the same cards with the same actions and forms. The dialogs themselves are the
 // subject of `subscription-logins.test.tsx`.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
@@ -49,11 +50,11 @@ async function seed(hub: SubHub) {
   await hub.add(id(11), body(), { owner: ORG });
 }
 
-async function page(path: string, fill: (hub: SubHub) => Promise<void> = seed) {
+async function page(path: string, fill: (hub: SubHub) => Promise<void> = seed, pages = PAGES) {
   const { t, hub } = await world();
   await fill(hub);
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
-  const mounted = mount(t, PAGES, path);
+  const mounted = mount(t, pages, path);
   return { t, hub, ...mounted };
 }
 
@@ -376,6 +377,41 @@ describe('Manage subscriptions: while the list is read', () => {
     await hub.add(id(1), body({ name: 'Beside' }));
   };
   const PROVIDERS = [{ provider: 'claude' }, { provider: 'openai' }];
+
+  it.each([
+    { provider: 'claude', path: PAGES[0]!.path, count: 'submanage.overview.figure.all', none: 'Subscriptions–' },
+    { provider: 'openai', path: PAGES[0]!.path, count: 'submanage.overview.figure.all', none: 'Subscriptions–' },
+    { provider: 'claude', path: PAGES[1]!.path, count: 'submanage.all.count', none: null },
+    { provider: 'openai', path: PAGES[1]!.path, count: 'submanage.all.count', none: null },
+  ])('names no number from the first render of a new read on ($provider, $path)', async (view) => {
+    // what each render of the page has put into the document
+    let seen: (string | null)[] = [];
+    const number = () => screen.queryByTestId(view.count)?.textContent ?? null;
+    const watched = PAGES.map(({ path, element }) => ({
+      path,
+      element: (
+        <Profiler id={path} onRender={() => seen.push(number())}>
+          {element}
+        </Profiler>
+      ),
+    }));
+    const fill = async (hub: SubHub) => {
+      await further(view.provider)(hub);
+      hub.failGet.set(id(0), new HubError('unavailable', 503));
+    };
+    const { t, hub } = await page(view.path, fill, watched);
+    await waitFor(() => expect(number()).toMatch(/2/));
+    const { until, release } = late();
+    t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    const retry = await screen.findByTestId('submanage.retry');
+    seen = [];
+    fireEvent.click(retry);
+    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
+    expect(new Set(seen)).toEqual(new Set([view.none]));
+    hub.failGet.clear();
+    release();
+    await waitFor(() => expect(number()).toMatch(/2/));
+  });
 
   it.each(PROVIDERS)('closes the form "Use" when the record cannot be read again ($provider)', async ({ provider }) => {
     const { hub } = await page('/subscriptions/manage', further(provider));

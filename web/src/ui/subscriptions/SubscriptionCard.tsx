@@ -50,6 +50,10 @@ interface Labels {
   readonly note: string;
 }
 
+/** Whether the person changed a field that opened with `seen`: a stored value nobody touched is never written again,
+ *  also one with spaces around it, and neither is a change that is stored as `seen` (it is stored trimmed). */
+const edited = (value: string, seen: string): boolean => value !== seen && value.trim() !== seen;
+
 /** Whether the subscription `id` has an open form now. */
 export type OnOpen = (id: string, open: boolean) => void;
 
@@ -206,12 +210,12 @@ export function SubscriptionCard({
   const saveLabels = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      const renamed = name.trim() !== seen.name;
+      const renamed = edited(name, seen.name);
       if (renamed) {
         await renameManaged(app.tasks, item, name);
         wrote({ name: name.trim() });
       }
-      if (note.trim() === seen.note) return;
+      if (!edited(note, seen.note)) return;
       try {
         await noteManaged(app.tasks, item, note);
       } catch (error) {
@@ -222,8 +226,8 @@ export function SubscriptionCard({
       wrote({ note: note.trim() });
     });
   };
-  // a name is asked for; a subscription that has none (titled by its address) may stay without
-  const named = isLabel(name.trim(), 64) || (seen.name === '' && name.trim() === '');
+  // a new name has to be one; one nobody changed stays as it is, also none (the subscription is titled by its address)
+  const named = !edited(name, seen.name) || isLabel(name.trim(), 64);
   // the one name of a subscription (`subscriptionNames`, owner order of 2026-12-23): its address, else the sentence
   // with its ID and the repair; its own name or "own sessions" is the second line
   const row = cardRow(item);
