@@ -2798,6 +2798,10 @@ makes the checks right after the answer, so list again to see whether one of the
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+It compares each of them, for both agent programs, with the organization's subscriptions and with each other before it
+starts: one of an account that is there already stays yours (`same_account_as`), and so does one whose renewal is due
+(`renewal_due`, move it after `retry_after`); the others move.
+The dry run names this in each entry, and the answer lists in `left_out` what stayed, with its `reason`.
 `subscriptions transfer --org <org> --id <subscription>` moves exactly one of your own subscriptions the same way, of
 either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
 `subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
@@ -2808,8 +2812,8 @@ Every refusal after the job's start names its `transfer_id` (a lost answer to th
 it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
 login to another organization - then a new transfer releases it.
-`not_compared` in the answer of `transfer --program` or of a `program login` of the organization names its
-subscriptions of that program whose records do not open here (`id`, `provider`, and why in `unverifiable`): whether
+`not_compared` in the answer of `transfer --domain`, `transfer --program` or a `program login` of the organization names
+its subscriptions of the compared program whose records do not open here (`id`, `provider`, and why in `unverifiable`): whether
 one of them is of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
 (`same_account_as`).
 `address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its

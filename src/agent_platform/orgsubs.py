@@ -26,6 +26,11 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   the organization's newest epoch with the same ID and the next version (`PUT .../items/{id}`), one short request per
   record; a record that does not open ends `failed` with its reason. `--job <id>` goes on with the pending items of an
   earlier job (after an interruption). The hub shows the job to every admin.
+  Before any job every match is compared with the organization's subscriptions of its provider and with the matches
+  before it (`_compare`, one account, one record): one of an account that is there already stays (`same_account_as`),
+  and so does one whose access token is renewed soon (`renewal_due` with `retry_after`); the others move. The dry run
+  names this in its entries, the answer in `left_out`, and both name in `not_compared` the organization's records that
+  do not open here.
 - `subscriptions transfer --org <org> --program [--dry-run]` (ADR-1882 amendment of 2026-12-23): the caller's own
   subscription login of the second agent program (`openai_subscription`, its one primary record) moves to the
   organization without a new login - as its primary record, or as a further one beside it (amendment of 2026-12-25) -,
@@ -231,13 +236,13 @@ def has_primary_program(account: Account, org: str) -> bool:
     return any(row.get("kind") == PROGRAM_KIND and row.get("primary") is True for row in rows)
 
 
-def _org_programs(
-    account: Account, org: str, rows: list[dict[str, Any]]
+def _org_logins(
+    account: Account, org: str, rows: list[dict[str, Any]], kind: str = PROGRAM_KIND
 ) -> Iterator[tuple[str, int, dict[str, Any] | str]]:
-    """`(record ID, version, body)` of each of the organization's subscriptions of the second provider in `rows`
-    (`_rows`), opened with its key (`_opened`); the code instead of the body of one that does not open. One removed
-    since the list was read is left out."""
-    wanted = [row for row in rows if row.get("kind") == PROGRAM_KIND and row["record"] is not None]
+    """`(record ID, version, body)` of each of the organization's subscriptions of `kind` (the second provider's unless
+    named) in `rows` (`_rows`), opened with its key (`_opened`); the code instead of the body of one that does not open.
+    One removed since the list was read is left out."""
+    wanted = [row for row in rows if row.get("kind") == kind and row["record"] is not None]
     if not wanted:
         return
     keys = account.org_cred_keys(org)
@@ -252,12 +257,16 @@ def _org_programs(
 
 
 Login = tuple[str | None, object, str | None]
-"""What tells two logins of the second program apart - the address in lower case and the account the login names - and
-why that address is the stored one (`subaddresses.address_fallback`)."""
+"""What tells two logins of one program apart - the address in lower case and the account the login names - and why that
+address is the stored one (`subaddresses.address_fallback`). A login of the first program names no account and its token
+no address, so its stored address alone tells, which is no fallback."""
 
 
-def _account_of(body: dict[str, Any]) -> Login:
-    """The `Login` of an opened body."""
+def _account_of(body: dict[str, Any], kind: str = PROGRAM_KIND) -> Login:
+    """The `Login` of an opened body of `kind`."""
+    if kind != PROGRAM_KIND:
+        stored = body.get("email")
+        return stored.lower() if isinstance(stored, str) else None, None, None
     email = subaddresses.program_address(body)
     return None if email is None else email.lower(), body.get("account_id"), subaddresses.address_fallback(body)
 
@@ -292,7 +301,7 @@ def _held_account(
     same: str | None = None
     fallback: str | None = None
     skipped: list[dict[str, str]] = []
-    for record_id, _version, opened in _org_programs(account, org, _rows(account, org)):
+    for record_id, _version, opened in _org_logins(account, org, _rows(account, org)):
         if isinstance(opened, str):
             skipped.append(_not_compared(record_id, opened))
             continue
@@ -305,11 +314,12 @@ def _held_account(
     return same, fallback, skipped
 
 
-def _not_compared(record_id: str, code: str) -> dict[str, str]:
+def _not_compared(record_id: str, code: str, kind: str = PROGRAM_KIND) -> dict[str, str]:
     """An entry of `not_compared`: a subscription of the organization whose account is unknown here, since its record
     does not open, and why (`unverifiable`, as `subscriptions org` names it). It may be of the compared account. Only
-    subscriptions of the second program are compared, so its provider is known without opening it."""
-    return {"id": record_id, "provider": sublist.SECOND_PROVIDER, "unverifiable": code}
+    subscriptions of the compared `kind` are read, so its provider is known without opening it."""
+    provider = sublist.SECOND_PROVIDER if kind == PROGRAM_KIND else subscriptions.FIRST_PROVIDER
+    return {"id": record_id, "provider": provider, "unverifiable": code}
 
 
 def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str, Any]:
@@ -334,7 +344,7 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str,
     found: dict[str, tuple[int, Login]] = {}
     skipped: list[dict[str, str]] = []
     ended = False  # the record holds no login (any more), so there is no account to compare
-    for held, version, opened in _org_programs(account, org, rows):
+    for held, version, opened in _org_logins(account, org, rows):
         if isinstance(opened, str):
             skipped.append(_not_compared(held, opened))
             continue
@@ -561,10 +571,12 @@ def _domain(value: str) -> str:
     return domain
 
 
-def _matching(account: Account, domain: str) -> list[dict[str, Any]]:
+def _matching(account: Account, domain: str) -> tuple[list[dict[str, Any]], dict[str, tuple[str, Login]]]:
     """The caller's own further subscriptions, of either provider, whose address ends in `@domain`, opened with its `CK`
-    (provider, label and address only are kept)."""
-    found = []
+    (provider, label and address only are kept), with `renewal_due` and `retry_after` for a login that may not move now
+    (`_renewal_due`); and the kind and `Login` of each by its ID, for `_compare`."""
+    found: list[dict[str, Any]] = []
+    logins: dict[str, tuple[str, Login]] = {}
     for meta in subscriptions.listed(account):
         if meta["primary"]:
             continue
@@ -574,12 +586,64 @@ def _matching(account: Account, domain: str) -> list[dict[str, Any]]:
         except subscriptions.Unverifiable as error:
             found.append({**shown, "unverifiable": error.code})
             continue
-        email, name = _address(kind, body), body.get("name")
+        email, name, login = _address(kind, body), body.get("name"), _account_of(body, kind)
+        due = _renewal_due(body, datetime.now(UTC).timestamp()) if kind == PROGRAM_KIND else None
         body.pop("mailbox", {}).clear()
         body.clear()
         if isinstance(email, str) and email.lower().endswith(f"@{domain}"):
-            found.append({**shown, "name": name, "email": email})
-    return found
+            entry = {**shown, "name": name, "email": email}
+            if due is not None:
+                entry.update(renewal_due=True, retry_after=format_time(datetime.fromtimestamp(due, UTC)))
+            found.append(entry)
+            logins[entry["id"]] = (kind, login)
+    return found, logins
+
+
+def _compare(
+    account: Account, org: str, matching: list[dict[str, Any]], logins: dict[str, tuple[str, Login]]
+) -> list[dict[str, str]]:
+    """One account, one record (ADR-1882 point 8) for `transfer --domain`: names in each entry of `matching` the
+    subscription of its provider that is of the same account (`same_account_as`, `_same_account`) - one the organization
+    holds, else an earlier match, also one that does not move now -, with `address_fallback` when a stored address
+    decided it (`_decided_by`). Returned are the organization's subscriptions that do not open here
+    (`_not_compared`)."""
+    if not logins:
+        return []
+    seen: list[tuple[str, str, Login]] = []
+    skipped: list[dict[str, str]] = []
+    rows = _rows(account, org)
+    for kind in sorted({kind for kind, _login in logins.values()}):
+        for record_id, _version, opened in _org_logins(account, org, rows, kind):
+            if isinstance(opened, str):
+                skipped.append(_not_compared(record_id, opened, kind))
+                continue
+            seen.append((kind, record_id, _account_of(opened, kind)))
+            opened.pop("mailbox", {}).clear()
+            opened.clear()
+    for entry in matching:
+        if entry["id"] not in logins:
+            continue  # it does not open, so it does not move
+        kind, ours = logins[entry["id"]]
+        others = [(held, theirs) for of_kind, held, theirs in seen if of_kind == kind]
+        same = next(((held, theirs) for held, theirs in others if _same_account(ours, theirs)), None)
+        if same is None:
+            decided = next(filter(None, (_decided_by(ours, theirs) for _held, theirs in others)), None)
+        else:
+            entry["same_account_as"] = same[0]
+            decided = _decided_by(ours, same[1])
+        entry.update(subaddresses.fallback_field(decided))
+        seen.append((kind, entry["id"], ours))
+    return skipped
+
+
+STAYS = {"unverifiable": "unverifiable", "same_account_as": "same_account", "renewal_due": "renewal_due"}
+"""The field of an entry of `transfer --domain` that keeps it from moving -> the `reason` of its entry in `left_out`;
+the first one counts."""
+
+
+def _stays(entry: dict[str, Any]) -> str | None:
+    """Why a match does not move (`STAYS`), None for one that does."""
+    return next((reason for field, reason in STAYS.items() if field in entry), None)
 
 
 def ensure_key(account: Account, org: str, *, reread: bool = False) -> tuple[int, bytes]:
@@ -719,10 +783,15 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if args.domain is None:
         raise PlatformError("invalid_argument", reason="domain")
     domain = _domain(args.domain)
-    matching = _matching(account, domain)
-    movable = [item for item in matching if "unverifiable" not in item]
+    matching, logins = _matching(account, domain)
+    skipped = _compare(account, org, matching, logins)
+    named: dict[str, Any] = {"not_compared": skipped} if skipped else {}
+    movable = [item for item in matching if _stays(item) is None]
     if args.dry_run or not movable:
-        return {"org_id": org, "domain": domain, "dry_run": bool(args.dry_run), "subscriptions": matching}
+        return {"org_id": org, "domain": domain, "dry_run": bool(args.dry_run), "subscriptions": matching, **named}
+    left_out = [{**item, "reason": reason} for item in matching if (reason := _stays(item)) is not None]
+    if left_out:
+        named["left_out"] = left_out
     ensure_key(account, org)
     job = uuid7()
     body = {
@@ -736,7 +805,11 @@ def transfer(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     except PlatformError as error:
         subscriptions.explain(error)
         raise
-    return _resume(account, org, job)
+    try:
+        return {**_resume(account, org, job), **named}
+    except PlatformError as error:
+        error.fields.update(named)  # `--job` ends this move later without a comparison of its own
+        raise
 
 
 def _by_id(account: Account, org: str, record_id: str, args: Any) -> dict[str, Any]:

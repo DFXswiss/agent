@@ -9,9 +9,10 @@
 // KOR-73 (ADR-100 section 1): its own mailbox (address shown, set, removed, checked); a subscription with one logs in
 // automatically from it. Every form opens below the row and works as before. ADR-1882 as amended on 2026-12-25 and
 // 2026-12-27: the same card is every subscription of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`)
-// as its active admin manages it: no use (an organization's subscription serves its own sessions) and "Move back to
-// me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
-// provider beside the state; a mailbox is the first provider's only until #3379 builds the second one's automatic login.
+// as its active admin manages it: no "Use" (its use mirror says whom it serves, by default its organization; an admin
+// changes it with the agent tool) and "Move back to me"; an own one offers "Move to an organization" to an admin of one
+// (`MoveSubscription.tsx`). Every card names its provider beside the state; a mailbox is the first provider's only until
+// #3379 builds the second one's automatic login.
 import { type FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {

@@ -754,6 +754,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
    The client that opens both records compares them, since the hub cannot: the same address, ignoring case, and no two different accounts.
    The account ID alone decides nothing, because the members of a team share it, each with a quota of their own; a login without an address is compared with none.
    A move of such a login is refused before any job (`same_account`).
+   *Amended 2026-12-28: a move by domain (`transfer --domain`) compares every match for both programs, also with the other matches, leaves the ones of a known account out and moves the others; a login of the first program names no account, so its address alone decides.*
    A login learns its account only at the provider, and the device stores the record itself, so the client that started the login compares it once it is stored.
    When another record of the organization, written before this one, is a login of the same account, the client takes the new login back and says so with that record and the place to end the login at the provider (`same_account_login`): a record this login made is removed, and one that existed is logged out and keeps its name and note.
    "Written before" is the time in the signed headers, which every renewal and every change of a name signs again.
@@ -870,7 +871,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
 5. **No default provider** (added on 2026-12-27).
    Every subscription of another owner a caller's sessions may use names the kind of its record inside the hub (`shared.Shared.kind`), and each list derives the provider from it.
    Before, one of the first program named none, and each reader filled it in.
-6. **The subscriptions a login or a move could not be compared with** name it too, in `not_compared` of the agent tool and in the note of the web: only the second program's are compared.
+6. **The subscriptions a login or a move could not be compared with** name it too, in `not_compared` of the agent tool and in the note of the web: only the second program's are compared, and by `transfer --domain` those of both.
 
 ### Not built
 
