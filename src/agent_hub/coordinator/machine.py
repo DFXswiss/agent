@@ -2037,9 +2037,9 @@ def _merge_until(facts: Facts, state: State) -> list[datetime]:
 
 
 def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[datetime]:
-    """Until when `_first_review` holds the first job of run `run`: for an unknown merge state (`_merge_until`), then for
-    a review that runs already or for the author - but not where the conflict job takes the place of the review, or was
-    given already."""
+    """Until when `_first_review` holds the first job of run `run`: for an unknown merge state (`_merge_until`), then
+    for a review that runs already or for the author - but not where the conflict job takes the place of the review,
+    or was given already."""
     if facts.mergeable == UNKNOWN and _conflict_stands(facts, state):
         return [_pushed_until(facts, state)]
     ends = _merge_until(facts, state)
