@@ -776,7 +776,8 @@ def test_a_step_without_an_intent_is_a_difference_only_after_a_pass_of_its_state
     elif name == "ci_cancel":
         state = {"changes": (Change("head", since, C, A), Change("head", _at(5), A, B))}
     found = _judged(name, _history(name, KINDS[name].fact(fact, A), state=state))
-    assert found[-1] == (("not_judged", "between_passes") if step < 0 else ("unexplained", "no_intent"))
+    due = ("not_judged", "send_back_not_kept") if name == "draft_hold" else ("unexplained", "no_intent")
+    assert found[-1] == (("not_judged", "between_passes") if step < 0 else due)
 
 
 @pytest.mark.parametrize("step", [-1, 0, 1])

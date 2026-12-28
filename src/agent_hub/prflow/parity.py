@@ -263,6 +263,7 @@ NO_FACT: Mapping[str, str] = {
 """The kinds the hub keeps no fact for, with their cause of `NOT_JUDGED`."""
 NOTHING_FOLLOWED, PARTLY_FOLLOWED = "nothing_followed", "partly_followed"
 NO_INTENT, WRITE_FAILED = "no_intent", "write_failed"
+STALE = (EXPLAINED_RESULT, "stale")
 UNEXPLAINED_CAUSES = (NOTHING_FOLLOWED, PARTLY_FOLLOWED, NO_INTENT, WRITE_FAILED)
 """An intent nothing followed, or only a part of what it asks for, a fact no intent was recorded for, and an intent
 whose write was refused or failed."""
@@ -553,7 +554,7 @@ def _lost(intent: Intent) -> tuple[str, str] | None:
         return None
     if any(o == "failed" or o.startswith("refused:") for o in intent.outcomes):
         return UNEXPLAINED, WRITE_FAILED
-    return (EXPLAINED_RESULT, "stale") if "stale" in intent.outcomes else None
+    return STALE if "stale" in intent.outcomes else None
 
 
 def _unfollowed(history: History, intent: Intent, undone: Iterable[datetime] = ()) -> tuple[str, str]:
@@ -954,7 +955,7 @@ def _answers(history: History, intent: Intent, fact: Fact, until: datetime | Non
         return False
     if not job or at >= intent.at:
         return at >= intent.at - CLOCKS
-    return at >= max(_begun(history, intent).since - parity_waits.PASS, _before(history, intent))
+    return at + parity_waits.PASS >= _begun(history, intent).since and at >= _before(history, intent)
 
 
 def _before(history: History, intent: Intent) -> datetime:
@@ -1193,7 +1194,8 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
         free, results = list(started), dict[int, tuple[str, str]]()
         marked = any(intent.detail.get("records") == "true" for intent in intents)
         for intent, since, until in _spans(history, intents):
-            own = _begun_in(history, intent, started if _lost(intent) else free, since, until)
+            ended = _lost(intent)
+            own = _begun_in(history, intent, started if ended else free, since, until) if ended != STALE else {}
             free = [run for run in free if run not in own.values()]
             # while the review records decide, the marked intent of the same start is the one that counts
             if own or not marked or intent.detail.get("records") == "true":

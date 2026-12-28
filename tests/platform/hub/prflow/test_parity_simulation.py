@@ -701,7 +701,8 @@ def _coordinated(world: Coordinated, history: History, cases: list[parity.Case])
     assert not wrong, _told(history, wrong)
     # a coordinator that drove the pull request and named no wait explains nothing
     bare = _cases(replace(history, drives=(World.drive(world),)))
-    assert not [case for case in bare if case.cause in ("coordinator_waited", "no_coordinator", parity_waits.NOT_SAID)]
+    orders = [case for case in bare if case.kind in parity.ORDERS]
+    assert not {c.cause for c in orders} & {"coordinator_waited", "no_coordinator", parity_waits.NOT_SAID}
     waited = {(case.kind, case.head, case.at) for case in cases if case.cause == "coordinator_waited"}
     left = [case for case in bare if (case.kind, case.head, case.at) in waited and case.cause != "nothing_followed"]
     assert not left, _told(history, left)

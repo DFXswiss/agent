@@ -131,8 +131,8 @@ def test_the_machine_gives_nothing_but_a_conflict_beside_a_job_no_session_got(ki
 
 def test_every_reason_the_coordinator_can_write_is_in_the_table() -> None:
     """A reason the coordinator newly names fails here, and so does one of the audit's contract."""
-    kept = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]["enum"]
-    assert set(FORBIDS) == set(kept)
+    kept = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]
+    assert set(FORBIDS) == {reason for form in kept for reason in form["enum"]}
     assert set(FORBIDS) >= set(machine.WAITS)
     assert parity_waits.ALL == set(parity.ORDERS) == set(WANTS)
     for always, in_step in FORBIDS.values():
