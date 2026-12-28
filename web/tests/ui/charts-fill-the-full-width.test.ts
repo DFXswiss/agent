@@ -32,8 +32,10 @@
 // - a width that does not stretch: a maximum width of any size (`max-w-3xl`, `max-w-[40rem]`, the style `maxWidth` of
 //   a length; `max-w-full` and `max-w-none` pass), `w-fit`, `w-min`, `w-max`, `inline-block`, a float;
 // - an indentation between the chart and the page's content column: a horizontal margin (`ml-*`, `mr-*`, `ms-*`,
-//   `me-*`, `mx-*`, also `auto`, `space-x-*` of the element whose children it spaces, and the style `marginLeft`,
-//   `marginRight` or `marginInline…`) on any element around it. Only horizontal spacing counts. Horizontal padding is not
+//   `me-*`, also `auto`, `mx-*` and `m-*` for their left and right part, `space-x-*` of the element whose children it
+//   spaces, and the style `margin` for its left and right part, `marginLeft`, `marginRight` or `marginInline…`) on any
+//   element around it; `mx-auto` and `m-auto` are no indentation but centre a width below the full (point 6.7), which
+//   is the finding where it exists. Only horizontal spacing counts. Horizontal padding is not
 //   read: the own padding of a container that spans the full width (a card, a section, the `Disclosure` panel's `pl-6`,
 //   a dialog, a table row across every column) is allowed, padding on a plain wrapper is not, and telling them apart is
 //   left to the review.
@@ -386,16 +388,18 @@ const UNSTRETCHED = (base: string): boolean =>
   (/^max-w-/.test(base) && base !== 'max-w-full' && base !== 'max-w-none' && !fractional(base)) ||
   /^(w-fit|w-min|w-max|inline-block|float-(left|right|start|end))$/.test(base);
 
-/** A horizontal margin (`ml-4`, `sm:ml-8`, `mx-4`, `ms-2`, `mr-auto`): an indentation between a chart and the page's
- *  content column, forbidden on every element between them. A negative margin indents nothing. Horizontal padding is
+/** A horizontal margin (`ml-4`, `sm:ml-8`, `mx-4`, `m-4` for its left and right part, `ms-2`, `mr-auto`,
+ *  `space-x-4`): an indentation between a chart and the page's content column, forbidden on every element between
+ *  them. `mx-auto` and `m-auto` centre a width below the full (ADR-3757 point 6.7, not 6.8): that width is the finding,
+ *  not the margin. A negative margin indents nothing. Horizontal padding is
  *  not read: the own padding of a container that spans the full width (a card, a section, the `Disclosure` panel's
  *  `pl-6`, a dialog, a table row across every column) is allowed, and whether a padded wrapper is such a container is
  *  left to the review. */
-const INDENT = /^(?:(ml|mr|ms|me|mx)-(?!0$)|space-x-(?!0$|reverse$))/;
+const INDENT = /^(?:(ml|mr|ms|me)-(?!0$)|(m|mx)-(?!0$|auto$)|space-x-(?!0$|reverse$))/;
 
 /** The style properties of a horizontal margin (point 6.8), of several columns (points 6.1 and 6.2) and of a maximum
  *  width (point 6.6). */
-const STYLE_MARGIN = ['marginLeft', 'marginRight', 'marginInline', 'marginInlineStart', 'marginInlineEnd'] as const;
+const STYLE_MARGIN = ['margin', 'marginLeft', 'marginRight', 'marginInline', 'marginInlineStart', 'marginInlineEnd'] as const;
 const STYLE_COLUMNS = ['gridTemplateColumns', 'columnCount', 'columnWidth', 'columns'] as const;
 
 /** Why the element `outer` puts the chart `chart` beside other content, per kind; `child` is the child of `outer` the
@@ -498,13 +502,24 @@ function placeOffences(
     }
   }
   const indent = classes.find((token) => INDENT.test(token.base));
-  const margin = styleOf(outer, STYLE_MARGIN, consts).find(
-    ([, plain]) => plain !== 0 && plain !== '0' && plain !== '0px' && !String(plain).startsWith('-'),
-  );
+  const margin = styleOf(outer, STYLE_MARGIN, consts).find(([name, plain]) => horizontalMargin(name, plain));
   if (indent !== undefined) found.push({ kind: 'inset', what: `an indentation (${indent.name})` });
   else if (margin !== undefined)
     found.push({ kind: 'inset', what: `an indentation (${margin[0]}: ${String(margin[1])})` });
   return found;
+}
+
+/** Whether a margin in a style indents across the width: its left or right part is a length other than 0 (`margin`
+ *  counts for its left and right part, `'8px 0'` for none), `auto` centres (a width below the full, not this kind),
+ *  and a negative margin indents nothing. */
+function horizontalMargin(name: string, plain: string | number): boolean {
+  const indents = (part: string | number) =>
+    part !== 0 && !/^-/.test(String(part)) && !/^(0[a-z%]*|auto)$/.test(String(part).trim());
+  if (name !== 'margin' || typeof plain === 'number') return indents(plain);
+  const parts = plain.trim().split(/\s+/);
+  const right = parts[1] ?? parts[0]!;
+  const left = parts[3] ?? right;
+  return indents(left) || indents(right);
 }
 
 /** The plain values (a string or a number) of the style properties `names` of an element, with their names. */
@@ -702,6 +717,9 @@ describe('every chart fills the full width (ADR-3757)', () => {
       ['<div className="sm:mx-4"><LineChart title="t" series={[]} xLabels={[]} /></div>', 'an indentation (sm:mx-4)'],
       ['<div className="flex flex-col space-x-4"><Chart id="a" {...props} /></div>', 'an indentation (space-x-4)'],
       ["<div style={{ marginLeft: 16 }}><Chart id=\"a\" {...props} /></div>", 'an indentation (marginLeft: 16)'],
+      // the shorthand of all sides counts for its left and right part
+      ['<div className="md:m-4"><Chart id="a" {...props} /></div>', 'an indentation (md:m-4)'],
+      ["<div style={{ margin: '0 16px' }}><Chart id=\"a\" {...props} /></div>", 'an indentation (margin: 0 16px)'],
       // the alignment of a grid that does not stretch (ADR-3757 point 6.7)
       ['<div className="grid items-center"><Chart id="a" {...props} /></div>', 'a grid that narrows it (items-center)'],
       // a width that does not stretch: a maximum width of any size, a width of its content, an inline block, a float
@@ -761,6 +779,10 @@ describe('every chart fills the full width (ADR-3757)', () => {
       '<div className="-ml-4 pl-0"><Chart id="a" {...props} /></div>',
       '<div className="min-w-0 pb-2 pl-6"><Chart id="a" {...props} /></div>',
       '<div className="mt-4 mb-2 md:px-4"><Chart id="a" {...props} /></div>',
+      // a card's own `p-4` (padding is not read), `mx-auto` without a width below the full, a vertical style margin
+      '<section className="flex flex-col rounded-lg border p-4"><Chart id="a" {...props} /></section>',
+      '<div className="mx-auto m-0 w-full"><Chart id="a" {...props} /></div>',
+      "<div style={{ margin: '8px 0' }}><Chart id=\"a\" {...props} /></div>",
       '<div className="flex flex-col"><span className="ml-auto self-end">x</span><Chart id="a" {...props} /></div>',
     ];
     for (const text of alike) expect(placeFindings(path, text), text).toEqual([]);
