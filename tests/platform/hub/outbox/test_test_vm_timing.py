@@ -11,6 +11,7 @@ The same way the session of a work VM sample (ADR-1776, ML-18): the test marked 
 from __future__ import annotations
 
 import gc
+import sys
 import time
 from typing import Any
 from uuid import uuid4
@@ -164,9 +165,18 @@ def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
     return _attempts(outbox, migrated_db, ATTEMPTS)
 
 
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
 @pytest.fixture
-def few_attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
+def few_attempts(outbox: Outbox, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> str:
     """The session of the test of every run."""
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
     return _attempts(outbox, migrated_db, FEW)
 
 
