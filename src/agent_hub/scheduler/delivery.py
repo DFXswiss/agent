@@ -82,10 +82,10 @@ CHARGED_SQL = (
 """SQL over `hub.session s`: the session costs the credit of its organization, so used up credit holds it - every one
 on a platform device, and one with platform access on an organization's own (the runner's rule,
 `agent_runner.billing.pause.charged`)."""
-_PAID_SINCE = "CASE WHEN {paused} THEN (SELECT a.refilled_at FROM hub.credit_account a WHERE a.org_id = s.org_id) END"
+_PAID_SINCE = "CASE WHEN {paused} THEN (SELECT {refilled} FROM hub.credit_account a WHERE a.org_id = s.org_id) END"
 """SQL over `hub.session s`: when the used up credit of its organization was last filled up again, for a session
 suspended for model quota that waits for that as well (`_paused_sql`). The account keeps that time from the
-moment of the change (`billing.credit`, `refilled_at`), whoever changed the balance; the history of the credits cannot
+moment of the change (`billing.credit`, `refilled_sql`), whoever changed the balance; the history of the credits cannot
 tell it (Reviews 2 of #3290)."""
 _BEGAN = (
     "GREATEST(n.received_at, p.connected_at, s.wait_at, s.release_closed_at,"
@@ -165,6 +165,7 @@ def _ready_since_sql(start: int) -> str:
         interrupted=INTERRUPTED_SQL,
         paused=_paused_sql(),
         unpaid=credit.exhausted_sql("s.org_id", "k.received_at", start),
+        refilled=credit.refilled_sql(start),
     )
 
 
@@ -272,11 +273,13 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
     from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
     from agent_hub.sessions import prompts  # noqa: PLC0415 - as above
 
+    start = credit.start_micro()
     query = READY_SQL.format(
         holds=watchdog.HOLDS_SQL.replace("%s", "%(holding)s"),
         waits=watchdog.ORDER_WAITS,
         paused=_paused_sql(),
-        unpaid=credit.exhausted_sql("s.org_id", "%(now)s", credit.start_micro()),
+        unpaid=credit.exhausted_sql("s.org_id", "%(now)s", start),
+        refilled=credit.refilled_sql(start),
         moving=prompts.HELD_FOR_MOVE,
         interrupted=INTERRUPTED_SQL,
     )

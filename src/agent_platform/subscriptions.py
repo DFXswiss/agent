@@ -1325,7 +1325,8 @@ def _followed(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -
 def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """Several subscriptions at once (ADR-100 section 2): every login starts before any is followed; the starts and
     the rounds of reads are paced to `REQUESTS_PER_MINUTE`, and a read the hub refuses for the rate (`rate_limited`)
-    waits its `retry_after` and is read again in the next round."""
+    waits its `retry_after` and is read again in the next round. Every result names its `provider`: each login is one of
+    the first program (`claude.login`)."""
     _wait_option(args)
     entries = _entries(args, context)
     target = _device(account, args.device, parallel=True)
@@ -1365,7 +1366,11 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
         # a round reads every login not yet done or failed (also those waiting at `authorize` or `verify`): rounds far
         # enough apart that the reads of the next one stay within `REQUESTS_PER_MINUTE`
         time.sleep(max(devicereq.POLL_S, reads * 60 / REQUESTS_PER_MINUTE))
-    return {"subscriptions": [{"name": entry["name"], **results[record_id]} for record_id, entry, _prepared in started]}
+    shown = [
+        {"name": entry["name"], **results[record_id], "provider": FIRST_PROVIDER}
+        for record_id, entry, _prepared in started
+    ]
+    return {"subscriptions": shown}
 
 
 def _point(text: str) -> dict[str, float]:
@@ -2076,6 +2081,15 @@ def _usage_entry(item: object) -> dict[str, Any]:
     return item
 
 
+def _provided(person: dict[str, Any]) -> dict[str, Any]:
+    """The `subscriptions` of a person of `usage`, each with its `provider` (null when the hub names none, an older
+    one); empty for a person whose answer lists none."""
+    uses = person.get("subscriptions")
+    if not isinstance(uses, list):
+        return {}
+    return {"subscriptions": [{"provider": None, **use} if isinstance(use, dict) else use for use in uses]}
+
+
 def _by_session_valid(rows: object) -> bool:
     """`by_session` of a person as `contracts/api/subscriptions-usage.response.json` `session_use` describes it."""
     return isinstance(rows, list) and all(
@@ -2225,7 +2239,9 @@ def usage_overview(
             }
             for person in entry["people"]
         ]
-        row: dict[str, Any] = {**entry, "name": named.get("name"), "email": named.get("email"), "people": people}
+        # null: an older hub names no provider, and its figures are of both programs' subscriptions, so none is guessed
+        row: dict[str, Any] = {"provider": None, **entry, "people": people}
+        row.update(name=named.get("name"), email=named.get("email"))
         if named.get("status") == "unverifiable":
             # a record that does not verify says so here too, with its code and repair (ADR-082 section 9.14)
             row.update({key: named[key] for key in ("status", "code", "next") if key in named})
@@ -2235,7 +2251,12 @@ def usage_overview(
         found.append({**(row if entry["own"] else foreign_label(row)), **title})
     # per person across subscriptions, the most consumed first (the owner's decision of 2026-12-11), as the hub sends it
     overall = [
-        {**person, "name": people_names.get(person["user_id"]), "you": person["user_id"] == account.user_id}
+        {
+            **person,
+            **_provided(person),
+            "name": people_names.get(person["user_id"]),
+            "you": person["user_id"] == account.user_id,
+        }
         for person in answer.get("people") or []
         if isinstance(person, dict) and isinstance(person.get("user_id"), str)
     ]

@@ -1,0 +1,7 @@
+{
+  "repo": "example-org/app",
+  "base": "develop",
+  "merge_after": "both",
+  "pulls": "all",
+  "repair_ignores": null
+}

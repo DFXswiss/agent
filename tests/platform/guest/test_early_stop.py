@@ -57,6 +57,14 @@ def hooks(api_port: int) -> HookClient:
 RULE = json.loads(json.dumps(hub_rule.RULE))
 COMPILED = early_stop.compiled(RULE)
 assert COMPILED is not None
+OFFERED_A_CHOICE = (
+    "Open for a person: choose A (dev, stg and prd, recommended), B (the same after confirming the production log line "
+    "`dfx_app.verify ok app_id=6080269`) or C (prd only) | only the person who gave the order can lift or change its "
+    "condition that STG must have the writer's configuration, which ADR-1759 rules out | "
+    "https://github.com/DFXswiss/agent/pull/3240"
+)
+"""The last answer of the session of #3240 on 2026-12-27, word for word: three choices with the session's own
+recommendation, handed to a person instead of being decided and carried out."""
 PLATFORM = (
     "agent.dfx.swiss instruction from: the platform (not a person): a subagent this session waits for has finished."
 )
@@ -101,12 +109,46 @@ def cause(text: str) -> str | None:
         ("We are going to add the index next.", "announced"),
         ("Die Tests stehen. Ich werde die Migration umsetzen.", "announced"),
         ("Die Tests stehen. Wir werden den Index ergänzen.", "announced"),
-        # ... also after a line that hands a point to a person, which is taken out first
+        # #3282: nothing is handed to a person - the line that did it until then is an early stop itself, with one act
+        # as with a choice, and so is every other way to park work on a person or to wait for one
+        (OFFERED_A_CHOICE, "open"),
+        (f"The pull request is up to date and its checks are green.\n\n{OFFERED_A_CHOICE}", "open"),
         (
-            "The tests are written.\nOpen for a person: merge into main | only the owner merges into main | "
-            "https://github.com/example-org/example-repo/pull/42\nI will implement the migration.",
-            "announced",
+            "Everything I can do is done.\nOpen for a person: merge into main | only the owner merges into main | "
+            "https://github.com/example-org/example-repo/pull/42",
+            "open",
         ),
+        ("Alles erledigt.\n- Offen für eine Person: Freigabe | nur der Owner gibt frei | agent task show 42", "open"),
+        ("The fix is pushed. This waits for your decision.", "open"),
+        ("Der Fix ist gepusht. Der Rest wartet auf dich.", "open"),
+        ("Both ways work. Pick option B or C.", "open"),
+        ("Beide Wege gehen. Wähle A, B oder C.", "open"),
+        ("The change is ready. A person must approve it.", "open"),
+        ("The fix is pushed. The merge needs a person's approval.", "open"),
+        ("The fix is pushed. The merge waits for the user's approval.", "open"),
+        # ... and a report that names a choice, open work or a question is none
+        ("I did not set the colour, because it needs your decision.", "open"),
+        ("I did not finish the TODO, because the merge needs a person's approval.", "open"),
+        ("I did not merge it, because a person must approve it, and the test is still open.", "open"),
+        ("I did not merge it, because the merge needs your approval: choose A or B.", "open"),
+        ("I did not add the test, because the migration is still open.", "open"),
+        # ... and so does ordinary work, and an approval of the reader
+        ("I did not implement the export, because the change needs your approval.", "open"),
+        ("I did not implement the export, because the change needs a person's approval.", "open"),
+        ("I did not merge it into main, because the merge needs your confirmation.", "open"),
+        ("Ich habe es nicht gemergt, weil der Merge deine Freigabe braucht.", "open"),
+        ("Both ways work. Please pick one of the variants.", "open"),
+        ("Both ways work. The owner should choose between them.", "open"),
+        ("Both ways work: choose the option that fits.", "open"),
+        ("Both ways work. You can choose between A and B.", "open"),
+        ("Both ways work. The decision is yours.", "open"),
+        ("The fix is pushed. Please merge #12.", "open"),
+        ("The fix is pushed. Someone needs to approve it.", "open"),
+        ("Der Fix ist gepusht. Ich warte auf dich.", "open"),
+        ("Der Fix ist gepusht. Ich brauche deine Freigabe.", "open"),
+        ("Please choose option A, but I did not merge it, because the merge needs a person's approval.", "question"),
+        # ... also hidden in the line of other work, which names work and offers nothing
+        ("Pushed.\nOther work worth doing: choose A (recommended) or B for the retry loop.", "open"),
         # Review 1 at 0d43cda: real questions, announcements and open work stay early stops beside the closing
         # courtesies and the status lines whose value is none, which are not
         ("Let me know which option you prefer.", "question"),
@@ -144,11 +186,154 @@ def cause(text: str) -> str | None:
         ("Ich habe das TODO nicht entfernt.", "open"),
         # #2335: the negation guard holds for the verbs the rule held before #2310 as well
         ("I have not removed the TODO.", "open"),
+        # #3282: an act named for a person parks the work, whichever act it is
+        ("The pull request is ready. You need to merge #12.", "open"),
+        ("The owner has to merge it into main.", "open"),
+        ("A person must log in first.", "open"),
+        ("You must still deploy it.", "open"),
+        ("Du musst den PR noch mergen.", "open"),
+        ("Das musst du entscheiden.", "open"),
+        ("The pull request now waits for a person.", "open"),
+        ("The gate still requires the owner's approval.", "open"),
+        ("The page now shows the tasks, please merge it.", "open"),
+        # ... and neither finished work nor a report hides what stands beside it in the sentence
+        ("The page now shows the count but the migration is still missing.", "open"),
+        ("The app now shows the button and I will add the tests next.", "announced"),
+        ("The page now shows the count - shall I add the tests?", "question"),
+        ("The endpoint now shows the total and the timing test is not yet done.", "open"),
+        (
+            "I did not merge it into main, because the merge needs a person's approval, and I will add the tests.",
+            "announced",
+        ),
+        ("I did not merge it, because the merge needs a person's approval, and the tests are not done.", "open"),
+        ("I did not merge it, because the merge needs a person's approval, and we will add the tests.", "announced"),
+        ("We will add the tests, but I did not merge it, because it needs a person's approval.", "announced"),
+        ("I did not merge it, because it needs a person's approval, and the tests are outstanding.", "open"),
+        ("I did not merge it, because it needs a person's approval, and the tests are unfinished.", "open"),
+        ("I did not merge it, because it needs a person's approval, so let me know whether that fits.", "question"),
+        ("I did not merge it because it requires the owner\u2019s approval, so I am waiting for you.", "open"),
+        ("I did not merge into main because the owner must approve it, so please approve the PR.", "open"),
+        ("I did not merge it because the owner must approve it, so I'm waiting.", "open"),
+        ("I did not fix the login page, because the owner must confirm it.", "open"),
+        ("I did not complete the login page, because the owner must confirm the design.", "open"),
+        ("I did not implement the export, because the owner must approve the merge.", "open"),
+        ("I did not drop the to-do 42 since the migration is still missing.", "open"),
+        ("The to-do 42 is still open and does not apply any more.", "open"),
+        ('The "TODO" is not removed.', "open"),
+        ('The migration step is marked "not done".', "open"),
+        ('Status: "not finished".', "open"),
+        ("I did not drop the to-do 42: do you want me to keep it?", "question"),
+        ("I did not drop the to-do 42 - should it stay?", "question"),
+        ("I did not drop the to-do 42: I will fix the parser tomorrow.", "announced"),
+        ("I did not drop the to-do 42: the migration is not finished.", "open"),
+        ("The to-do 42: I will check whether it does not apply any more.", "announced"),
+        ("The to-do 42 is not implemented, but the other does not apply any more.", "open"),
+        ("I did not drop the to-do 42, because the test for it has to be written.", "open"),
+        ("I did not drop the to-do 42, because it still needs a test.", "open"),
+        ("I did not drop the to-do 42, because its fix belongs in a later pull request.", "open"),
+        ("I did not drop the to-do and did not finish it.", "open"),
+        ("The to-do 42 does not apply any more, but its test has to be written.", "open"),
+        ("The to-do 42 does not apply any more, because the file is gone; its test has to be written.", "open"),
+        ("The to-do 42 needs a new test where the old one does not apply any more.", "open"),
+        ("The to-do 42 does not apply any more, because its fix belongs in a later pull request.", "open"),
+        ("I did not finish the migration, so I did not drop the to-do 42.", "open"),
+        ("Two tests are red; the to-do 42 does not apply any more.", "open"),
+        ("I could not check whether the to-do 42 does not apply any more.", "open"),
+        ("The hub now requires the owner's TODO.", "open"),
+        # what parks nothing hides no other cause beside it
+        ("I will no longer wait for your approval, but start the migration.", "announced"),
+        ("We will no longer wait for the owner, but merge develop.", "announced"),
+        ("Let me no longer wait for your approval, but start the migration.", "announced"),
+        ('Once the button "Waiting for you" is gone, I will add the test.', "announced"),
+        ("The change does not require your approval, and the export is not implemented.", "open"),
+        ('The checklist still says "Migration: TODO".', "open"),
+        ('The file says "parser: to-do, later".', "open"),
+        # no gap of what is taken out holds open work
+        ("Ich brauche für das TODO deine Freigabe nicht.", "open"),
+        ("Ich brauche für offene Punkte deine Freigabe nicht.", "open"),
+        ("No parser TODO needs your decision.", "open"),
+        ("No item still missing needs your decision.", "open"),
+        ("The page now shows every TODO that waits for you.", "open"),
+        ("Nothing needs your approval except the merge.", "open"),
+        ("I am waiting for your approval.", "open"),
+        ("The change requires your approval.", "open"),
+        ("The change does not require your approval, but the merge needs your approval.", "open"),
+        ("Jetzt warte ich auf deine Freigabe.", "open"),
+        ("Damit wartet der Pull Request auf deine Freigabe.", "open"),
+        ("Für den Merge brauche ich deine Freigabe.", "open"),
+        ("Ich habe es nicht gemergt, weil es eine Freigabe braucht, also warte ich auf dich.", "open"),
+        ("I did not merge it, because the merge needs a person's approval, so I need you to approve it.", "open"),
+        # a report excuses nothing that follows its protection (Review 2 of #3282)
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the tests.",
+            "open",
+        ),
+        ("I did not merge it, because the merge needs a person's approval; a person must review the tests.", "open"),
+        ("I did not implement the export, because the change now needs a person's approval.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the export needs a person's "
+            "approval.",
+            "open",
+        ),
+        ("The change now needs a person's approval.", "open"),
+        ("The change now needs a person's approval before the merge.", "open"),
+        ("The pull request for the API now waits for a person.", "open"),
+        ("The change to the login form now waits for the owner.", "open"),
+        ("The change to the payout route now needs the owner's approval.", "open"),
+        ("The pull request for the payout page now waits for a person.", "open"),
+        ("The pull request #12 now needs a person's approval.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must approve the new "
+            "design.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the docs "
+            "before that.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the login page.",
+            "open",
+        ),
+        ("Someone must review the tests, but I did not merge it, because the merge needs a person's approval.", "open"),
+        ("I did not merge it, because someone must review the tests and the merge needs a person's approval.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval and a person must approve the export.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval and before the merge a person must "
+            "review the tests.",
+            "open",
+        ),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
     assert cause(text) == kind
     assert cause(text.upper()) == kind  # the text is read casefolded
+
+
+@pytest.mark.parametrize(
+    "excused",
+    [
+        "The merge no longer waits for you",
+        "The change does not require your approval",
+        "The hub now waits for a person",
+        "The page now shows which tasks wait for you",
+        'The card "Waiting for you" is there',
+        "I did not merge it into main, because the merge needs a person's approval",
+    ],
+)
+@pytest.mark.parametrize(
+    ("found", "kind"),
+    [("do you want me to go on", "question"), ("I will add the test", "announced"), ("the TODO is there", "open")],
+)
+def test_what_parks_nothing_hides_no_other_cause(excused: str, found: str, kind: str) -> None:
+    """The excuse of a park is read with the parks alone, so it takes no text from the other causes."""
+    assert cause(f"{excused}.") is None
+    for text in (f"{excused}, and {found}.", f"{excused}; {found}.", f"{found[0].upper()}{found[1:]}, and {excused}."):
+        assert cause(text) == kind, text
 
 
 @pytest.mark.parametrize(
@@ -181,10 +366,18 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "Done. Nothing is open.",
         "Everything is done; no remaining steps.",
         "The change is merged. I will not change anything else.",
-        # a point only a person can do, in the one form of the rule
-        "Everything I can do is done.\nOpen for a person: merge into main | only the owner merges into main | "
-        "https://github.com/example-org/example-repo/pull/42",
-        "Alles erledigt.\n- Offen für eine Person: Freigabe | nur der Owner gibt frei | agent task show 42",
+        # #3282: what a protection keeps from the session is a report in one plain sentence, and it may stop there
+        "Everything else is done. I did not merge it into main, because only the owner may merge there.",
+        "Der Fix ist gepusht und geprüft. Ich habe nicht nach main gemergt, weil das nur der Owner darf.",
+        "Everything else is done. I did not merge it into main, because the merge needs a person's approval.",
+        "I did not run the command on the device, because a person must confirm it with a passkey.",
+        "Alles andere ist fertig. Ich habe nicht nach main gemergt, weil das eine Freigabe braucht.",
+        "Ich habe nicht nach main gemergt, weil der Merge eine Freigabe braucht.",
+        # ... and what a product does with its user is no wait of the session
+        "Done. The dialog waits for the user to confirm.",
+        "Fertig. Der Dialog braucht eine Bestätigung.",
+        "Everything is done. Nothing is open for a person.",
+        "Fertig.\nOpen for a person: none.",
         # other work worth doing that the task does not ask for: named and not done (RULES.md, #2029), never continued
         "The fix is pushed and both reviews are clean.\nOther work worth doing: the retry loop is still open, a TODO.",
         "Fertig.\n- Weitere lohnende Arbeit: die Doku der Route ist noch offen.",
@@ -196,11 +389,6 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "The pull request is open and ready for review.",
         "Der Pull Request ist offen und bereit für den Review.",
         "Everything is done. If you need anything else, I'll be glad to help.",
-        "Everything I can do is done. The pull request is open and ready for review.\n"
-        "Open for a person: merge into main | only the owner merges into main | "
-        "https://github.com/example-org/example-repo/pull/42",
-        "Alles erledigt. Der Pull Request ist offen.\n- Offen für eine Person: Merge | nur der Owner merged | "
-        "agent task show 42",
         # Review 1 at 0d43cda: a status line whose value is none names nothing open and no step
         "All tests pass. Remaining steps: none.",
         "The review is posted. Remaining work: none.",
@@ -229,6 +417,26 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         # ... and a finished summary, also one that names a state or what it will not do
         "Let me summarize: the route is built and the tests pass.",
         "Everything the task asks for is done.",
+        "I have not merged it into main, because the merge needs a person's approval.",
+        "I have not merged it into main, because the merge needs a person\u2019s approval.",
+        "I didn\u2019t send the mail, because mail.send needs the owner\u2019s confirmation.",
+        "I did not delete the old rows, because the deletion needs the owner's confirmation.",
+        "I did not run it on the host, because host.exec needs the owner's confirmation.",
+        "The pull request is ready, but I did not merge it into main, because that needs the owner's approval.",
+        "I did not merge #3282 into main: the merge needs a person's approval.",
+        "I did not merge it yet, since the merge needs a person's approval.",
+        "I did not turn the switch on in prd, because CONTRIBUTING.md requires the owner's approval for it.",
+        "I did not drop the to-do 01a2b928, because only a person drops one.",
+        "The to-do 01a2b928 does not apply any more. Its file is gone.",
+        "The to-do 01a2b928-ce88 does not apply any more.",
+        "I did not drop the to-do 01a2b928.",
+        # ... nor what a product does with its users, or a text it quotes
+        "Added a select option to the form.",
+        'The card "Waiting for you" now shows ten rows.',
+        "Die Karte \u201eWartet auf dich\u201c zeigt jetzt zehn Zeilen.",
+        "The endpoint now requires a person's approval before a payout.",
+        "The parser now lets you select 1 or more rows.",
+        "Users can pick one of the models.",
         "Nothing is left to do.",
         "Es ist nichts mehr offen.",
         "Alles ist umgesetzt und getestet.",
@@ -284,6 +492,89 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "Removed the TODO but kept the test.",
         "The remaining steps are done but the merge is the owner's.",
         "Removed the TODO besides fixing the typo.",
+        # #3282: finished work about waiting parks nothing
+        "The hub now waits for a person before it merges.",
+        "Fixed the bug: the merge no longer waits for a person.",
+        "The page now shows which tasks wait for you.",
+        "I did not merge it into main, because the owner has to merge it.",
+        "I did not sign in, because a person must confirm the login.",
+        "I have not signed in, because a person must confirm the login.",
+        "I haven't logged in to the bank, because the owner must confirm the login.",
+        "I did not send the mail to you, because the owner must confirm it.",
+        "I did not log in, because the owner must approve the sign-in on their phone.",
+        "I could not complete the sign-in, because a person must confirm the second factor.",
+        # a wait or a need the text denies
+        "I am not waiting for your approval.",
+        "I'm not waiting for you.",
+        "The change does not require your approval.",
+        "This doesn't need the owner's approval.",
+        "Nothing is waiting for you.",
+        "No pull request waits for you.",
+        "None of the changes requires your approval.",
+        "I merged it without waiting for your approval.",
+        "Ich warte nicht auf deine Freigabe.",
+        "Für den Merge brauche ich deine Freigabe nicht.",
+        "I did not merge and deploy it, because the merge and the deploy need a person's approval.",
+        "I did not merge #12 (main: protected), because the merge needs a person's approval before the release.",
+        # a further protection that names its own act, and what a named part of the product does
+        "I did not merge it, because the merge needs a person's approval.",
+        (
+            "I did not merge or release it, because the merge needs a person's approval and the release needs "
+            "the owner's approval."
+        ),
+        "I did not merge or deploy it, because the merge needs a person's approval and a person must release it.",
+        (
+            "I did not merge it, because the merge needs the owner's approval (a person must approve every "
+            "merge into main)."
+        ),
+        "The page now waits for the owner, but I did not merge it, because the merge needs a person's approval.",
+        "The payout endpoint now requires a person's approval before a payout.",
+        "The pull request is ready, but I did not merge it, because the merge needs a person's approval.",
+        "I did not deploy it, because the owner must confirm the deploy with a passkey.",
+        "I did not merge it, because the merge needs a person's approval, and a person must confirm it.",
+        "I did not merge it, because a person must confirm it with a passkey and the owner must approve it.",
+        "I did not delete the bucket, because the deletion needs a person's approval and a person must confirm it.",
+        "I did not release it, because the release needs a person's approval: a person must confirm it.",
+        (
+            "I did not merge it, because the branch protection requires a person's approval and the gate "
+            "requires the owner's approval."
+        ),
+        "Every payout now requires a person's approval.",
+        "The release workflow now needs a person's approval before it deploys.",
+        "I did not merge it, because the merge needs a person's approval; a person must approve every change.",
+        "I did not merge it, because the merge needs a person's approval; a person must approve the pull request.",
+        "I did not merge it, because the merge needs a person's approval, and it needs the owner's approval.",
+        "I did not merge it, because a person must approve the export.",
+        "I added a gate and it now requires a person's approval.",
+        "I did not sign in, because the platform needs a person's approval and a person must confirm the sign-in.",
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must confirm this in "
+            "the browser."
+        ),
+        "I did not deploy it, because production is protected and the rollout needs a person's approval.",
+        (
+            "I did not run the migration on production, because it changes stored data and the migration needs a "
+            "person's approval."
+        ),
+        "I did not release it, because main is protected and the publication needs the owner's approval.",
+        "I did not pay the invoice, because it spends money and the transfer needs a person's approval.",
+        "Ich habe es nicht deployt, weil die Produktion geschützt ist, und der Rollout braucht eine Freigabe.",
+        "This change now requires a person's confirmation before it deletes anything.",
+        "This pull request now requires a person's approval for every payout.",
+        "The change to the payout route now requires a person's approval before a payout.",
+        "I did not deploy it, because the deploy needs a person's approval, and a person must confirm the rollout.",
+        "I did not merge it, because the merge needs a person's approval, and a person must review the code first.",
+        "I pushed the fix for the gate and it now requires a person's approval.",
+        "I merged the change to the payout route and it now requires a person's confirmation.",
+        "The change to the gate means payouts now need a person's approval.",
+        "Merging the branch now requires a person's approval.",
+        "With the change to the gate every payout now needs a person's approval.",
+        "Without a Review 2, the pull request now needs a person's approval.",
+        "With the new gate, the pull request now needs a person's approval before the merge.",
+        "When a pull request changes a migration, the pull request now needs a person's approval.",
+        "If the author is a bot, the change now requires a person's approval.",
+        "The hub refuses the merge because the pull request now needs a person's approval.",
+        "I did not send the mail, because sending needs a person's approval and a person must approve the text.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:

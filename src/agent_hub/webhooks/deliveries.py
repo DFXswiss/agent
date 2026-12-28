@@ -171,9 +171,10 @@ def owner_of(payload: Mapping[str, Any], event: str | None = None) -> str | None
     """The GitHub owner the delivery speaks for, in lower case (module docstring). A delivery that names a repository
     speaks for the owner its `full_name` names - the name the delivery is stored and routed by -, and only when
     `repository.owner.login` names the same owner; a repository without a valid `full_name`, or with an owner login
-    that differs from it, speaks for nobody (None: refused). Without a repository: `organization.login`, else
-    `sender.login`. With `event` (the route names it only for an `app` hook, ADR-2032 S2) an event of
-    `INSTALLATION_EVENTS` speaks for the account of its installation (`installation_account`), never for its sender."""
+    that differs from it, speaks for nobody (None: refused as malformed). Without a repository:
+    `organization.login`, else `sender.login`. With `event` (the route names it only for an `app` hook, ADR-2032 S2) an
+    event of `INSTALLATION_EVENTS` speaks for the account of its installation (`installation_account`), never for its
+    sender."""
     if event in INSTALLATION_EVENTS:
         return installation_account(payload)
     repository = payload.get("repository")

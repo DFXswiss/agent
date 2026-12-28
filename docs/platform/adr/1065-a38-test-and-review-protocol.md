@@ -10,6 +10,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) fo
 What a pull request and a release need says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone, since 2026-12-24 for every core repository: wherever this decision asks for heavy suites on the release head, fresh results of the heavy tests take their place.
 Section 3 stays as it is.
 Changed by the [amendment of 2026-12-26](#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check of the release pull request, and nothing repeats it by itself.
+Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): in stage 1 the touched heavy runs start after the light checks, no longer before Review 1.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59) (its entry "Seit 2026-12-12 ADR-1065")
 - Deviates from DESIGN.md: no
@@ -246,6 +247,7 @@ So, changing only how section 7 shows the items:
 
 - The gate creates one commit status on the head, `release gate`.
   No ruleset of `main` requires it ([amendment of 2026-12-27 of ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)); the hub's merges wait for it.
+  The one exception is that of [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12, which an administrator of the organization approves for `staging` -> `main` of `DFXswiss/agent`.
   Its description says how many items passed and which are open (`N of M passed; waiting for: ...`) or the first that
   failed.
 - Its link opens the judging run, whose job summary lists every item - each light check, each heavy suite with its
@@ -302,7 +304,7 @@ So, superseding only the automatic starts of sections 8 and 9:
 - The schedule stays four times an hour: a scheduled run is an event of its own, independent of any push, and the
   fallback for a delayed or dropped event.
 - The separate release approvals stay: the release review and the Cloudflare security review records, the record rule,
-  the recorders and the status `release gate`, which the hub's merges wait for and no ruleset of `main` requires.
+  the recorders and the status `release gate`, which the hub's merges wait for (exception: section 10) and no ruleset of `main` requires.
 - Which gate file runs: the release pull request's `pull_request` run uses the file of its merge ref
   (`refs/pull/<n>/merge`, for a release pull request the tree of `staging`), so it starts no suite from the merge of
   this amendment into `staging` on; the `workflow_run`, comment and schedule runs use the default branch's file,
