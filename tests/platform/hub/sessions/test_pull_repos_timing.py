@@ -116,7 +116,7 @@ def _named(
             owner.execute(statement, values)
     owner.execute("ANALYZE " + ", ".join(SEEDED))
     quiet(database, *SEEDED)
-    mains = [
+    mains: list[dict[str, Any]] = [
         {"session_id": new_id(), "task_id": _task_id(n), "org_id": desk.org, "state": STATES[n % len(STATES)]}
         for n in range(1, listed + 1)
     ]
