@@ -35,8 +35,8 @@ after an outage, `agent_hub.monitoring.rollup`), long after `RECENT` passed its 
 longest step but the current one whose sessions' and work VMs' (`TOTAL_KINDS`) rollups it wrote, in the transaction in
 which it writes them (`hub.fleet_work_mark`, `rollup.mark_fleet_steps`): the mark is durable exactly when the rollups
 are, and the raw samples that same transaction may prune are not needed. After a rollup pass that set no marks (the
-release before, during a rolling update; `metric_rollup_cursor.fleet_marked_through`) the next one marks every longest
-step of the rollups' retention. Each pass reads at most `LATE_WINDOWS` open marks (`OPEN_MARKS`: first those whose
+release before, also one whose database clock stepped back; `metric_rollup_cursor.fleet_marked_through` NULL or other
+than the cursor) the next one marks every longest step of the rollups' retention. Each pass reads at most `LATE_WINDOWS` open marks (`OPEN_MARKS`: first those whose
 step reaches the retention edge within `EXPIRING`, oldest first, then the newest), the
 count of marks of each as it read it, and recomputes the platform steps of every step length of each marked step it
 computed before - from `backfill_before` up to the longest step the recent steps begin in, which `compute` recomputes
