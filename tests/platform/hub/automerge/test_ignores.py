@@ -250,6 +250,16 @@ def test_a_task_of_an_older_run_hides_no_task_of_the_run_that_counts(
     assert judge(writer, scene, entry(), older) == []  # the run that counts names none
 
 
+def test_a_task_of_an_older_run_judges_no_row_of_the_base(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    """The base has a newer run with the same time. Red on the old state: the closed task held the pull request."""
+    develop(writer, scene, datetime(2026, 12, 29, 12, tzinfo=UTC))
+    closed = task_of(writer, scene, "closed")
+    older = entry(task=closed, run=("2026-12-27T09:00:00Z", *FAILED[1:]))
+    assert judge(writer, scene, older) is None
+    same = entry(task=closed, run=("2026-12-27T10:00:00Z", *FAILED[1:]))
+    assert judge(writer, scene, older, same) == [[ROW, ignores.CLOSED]]
+
+
 def test_only_what_the_entries_say_together_counts(writer: psycopg.Connection[Any], scene: Scene) -> None:
     passed = ("2026-12-27T11:01:00Z", "1.000", "4", "pass")
     assert judge(writer, scene, entry(), entry("", run=passed)) is None  # a later pass took the time back

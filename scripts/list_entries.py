@@ -219,6 +219,12 @@ def reason_of(form: Form, named: Iterable[tuple[str, Values, str]], values: Valu
     return own or other
 
 
+def reasons(form: Form, files: Mapping[str, str], rows: Mapping[str, Values]) -> dict[str, str]:
+    """Why the entries `files` ignore each of `rows` until its time (`reason_of`), empty where none says it."""
+    named = lines(form, files)
+    return {name: reason_of(form, named.get(name, ()), values) for name, values in rows.items()}
+
+
 def _entered(file: str) -> datetime:
     """The time in the name of an entry."""
     found = FILE.fullmatch(file)
@@ -396,7 +402,10 @@ def write(
         return
     known = repairs(form, files)
     ahead = {name: values[-1] for name, values in lines.items() if (moment(values[-1]) or FIRST) > now}
-    named = {name: known.get((name, until), "") for name, until in ahead.items()} | dict(tasks or {})
+    # a line that keeps the time of its row keeps the reason of the run that counts, whatever another run names
+    same = {name: rows[name] for name, until in ahead.items() if name in rows and rows[name][-1] == until}
+    named = {name: known.get((name, until), "") for name, until in ahead.items()}
+    named |= reasons(form, files, same) | dict(tasks or {})
     lines |= {name: _gone(form, base.get(name)) for name, values in lines.items() if values[-1] == GONE}
     went = {name for one, text in files.items() for name, values in read(form, one, text).items() if values[-1] == GONE}
     back = _anew(form, lines, went - rows.keys())

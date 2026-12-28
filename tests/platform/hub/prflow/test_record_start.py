@@ -24,7 +24,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import dispatch, jobs, start, store
 from agent_hub.prflow.live import Write, WriteRefused
-from agent_hub.prflow.plan import LIMITED_TRIES
+from agent_hub.prflow.plan import LIMITED_TRIES, TRIES
 from agent_hub.records.store import Finding
 from tests.platform.hub.prflow.test_dispatch import Dispatching
 from tests.platform.hub.prflow.test_shadow import Pool
@@ -667,6 +667,56 @@ def test_starts_the_rate_limit_keeps_refusing_end_after_a_bounded_number(
     assert _kinds(owner) == {"ci_dispatch": LIMITED_TRIES + 1, **({"ci_recover": 1} if recovered else {})}
     assert len(dispatcher.answers) == 30 - LIMITED_TRIES - 1 - recovered
     assert "ci_lost" in _asked(owner, scene)
+
+
+@pytest.mark.parametrize("repo", [AGENT, APP])
+def test_a_refusal_by_the_rate_limit_after_starts_that_expired_is_sent_once_the_quota_is_back(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    repo: str,
+) -> None:
+    """The hub sent nothing for a day, and the quota was used up at the last of `plan.TRIES`. Red before: the refusal
+    took that one, and neither a start nor a recovery nor the question followed."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, repo)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    _facts(owner, scene)
+    last = _expired(hub_pool, now, TRIES)
+    assert _dispatches(owner) == TRIES
+    begun = _passes(hub_pool, last, monkeypatch, Refusing(_quota()), first=30, last=240)
+    assert set(begun) == {scene.org}
+    assert _kinds(owner) == {"ci_dispatch": TRIES + 1}
+    assert "ci_lost" not in _asked(owner, scene)
+
+
+def _expired(pool: Pool, begin: datetime, times: int) -> datetime:
+    """`times` passes from `begin` on without the job that sends the starts, each after the start of the one before
+    expired; when the last one ran."""
+    step = store.LIVE_WINDOW + timedelta(minutes=1)
+    for number in range(times):
+        at = begin + number * step
+        jobs.sweep(SimpleNamespace(pool=pool, clock=lambda at=at: at, config=SimpleNamespace(features=FLOW)))
+    return begin + (times - 1) * step
+
+
+@pytest.mark.parametrize("led", [True, False])
+def test_the_question_follows_once_every_start_expired(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, *, led: bool
+) -> None:
+    """Also for a pull request no task leads and without a review (`prflow.unled`). Red before: silence."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, APP)
+    if led:
+        lead(owner, scene)
+        decide(writer, review(scene, at=now), FLOW, now=now)
+    _facts(owner, scene)
+    last = _expired(hub_pool, now, TRIES)
+    assert "ci_lost" not in _asked(owner, scene)
+    _expired(hub_pool, last, 3)
+    assert _kinds(owner) == {"ci_dispatch": TRIES}
+    assert _asked(owner, scene).count("ci_lost") == 1
 
 
 def test_two_hub_processes_send_a_repeated_start_once(
