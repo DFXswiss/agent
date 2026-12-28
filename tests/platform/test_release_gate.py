@@ -762,11 +762,14 @@ def test_a_dispatch_with_no_number_asks_github_for_no_pull_request(tmp_path: Pat
 def test_the_runbook_names_the_reasons_in_the_words_of_the_page() -> None:
     """Section 5 of the runbook of the one-step release: each entry begins with a sentence or title of the page."""
     root = GATE.parents[2]
-    catalog = next((root / "web" / "src").rglob("release.en.json"))
-    words = list(json.loads(catalog.read_text(encoding="utf-8")).values())
+    words: list[str] = []
+    for name, keys in (("release.en.json", ""), ("merge.en.json", "reason.")):  # why no merge came
+        catalog = next((root / "web" / "src").rglob(name))
+        texts = json.loads(catalog.read_text(encoding="utf-8"))
+        words += [text for key, text in texts.items() if key.startswith(keys)]
     runbook = (root / "docs/platform/runbooks/one-step-release.md").read_text(encoding="utf-8")
     quoted = re.findall(r'^- (?:No section )?"([^"]+)"', runbook.partition("## 5. ")[2], re.MULTILINE)
-    assert len(quoted) == 12
+    assert len(quoted) == 15
     assert [text for text in quoted if not any(word.startswith(text) for word in words)] == []
     for text in ("Approve with your passkey", "Reviews of this release", "Release anyway"):
         assert text in runbook, text
