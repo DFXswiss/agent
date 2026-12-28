@@ -55,6 +55,10 @@ export const settingsOf = (patch: Record<string, unknown> = {}): Record<string, 
   ...patch,
 });
 
+/** Another valid answer of the stored settings by its file name. */
+export const settingsFixture = (name: string): Record<string, unknown> =>
+  fixture(`org-costs-value-settings.response/valid/${name}`);
+
 const SETTINGS = `/v1/orgs/${ORG}/costs/value/settings`;
 
 /** The value requests' answers: the answer of a period (`get`), the save (`put`) and the stored settings (`stored`);
@@ -85,18 +89,37 @@ export interface Options {
   /** The signed-in person: an admin of the organization, a member (default), or one the store does not name yet. */
   readonly role?: 'admin' | 'member' | 'anonymous';
   readonly locale?: 'en' | 'de';
+  /** The organization's verified name (`org.profile`); not known without it. */
+  readonly orgName?: string;
+}
+
+/** Names the signed-in person as an admin of `org` in the organization's log (`useOrgView`). */
+export function makeAdmin(store: ReturnType<typeof createStore>, org: string): void {
+  const state = { isAdmin: (id: string) => id === ADA, principals: new Map(), invites: new Map() };
+  store.update('orgs', (orgs) => ({
+    ...orgs,
+    byId: { ...orgs.byId, [org]: { ...orgEntry(orgs, org), log: { state } as never } },
+  }));
 }
 
 /** Opens `path` with the fake hub `answer`; returns the router and the recorded requests. */
 export function open(path: string, answer: Answer, options: Options = {}) {
   const store = createStore();
+  const named = (options.orgName === undefined ? [] : [{ name: options.orgName }]).map((body) => ({
+    header: { kind: 'org.profile', ref: '', author: ADA, wg: '' },
+    body,
+  }));
+  const people = [
+    [ADA, 'Ada Lovelace'],
+    [BOB, 'Bob Builder'],
+  ].map(([id, name]) => ({
+    header: { kind: 'member.profile', ref: id!, author: id!, wg: '' },
+    body: { display_name: name },
+  }));
   putEvents(
     store,
     ORG,
-    [
-      [ADA, 'Ada Lovelace'],
-      [BOB, 'Bob Builder'],
-    ].map(([id, name], index) => ({
+    [...people, ...named].map(({ header, body }, index) => ({
       org: ORG,
       scopeId: ORG,
       scopeSeq: index + 1,
@@ -104,18 +127,13 @@ export function open(path: string, answer: Answer, options: Options = {}) {
       event: {},
       status: 'verified' as const,
       code: null,
-      header: { kind: 'member.profile', ref: id!, author: id!, wg: '', id: `e${index}` },
-      body: { display_name: name },
+      header: { ...header, id: `e${index}` },
+      body,
     })),
   );
   const role = options.role ?? 'member';
   if (role !== 'member') {
-    // the organization's log names the signed-in person as its admin (`useOrgView`)
-    const state = { isAdmin: (id: string) => id === ADA, principals: new Map(), invites: new Map() };
-    store.update('orgs', (orgs) => ({
-      ...orgs,
-      byId: { ...orgs.byId, [ORG]: { ...orgEntry(orgs, ORG), log: { state } as never } },
-    }));
+    makeAdmin(store, ORG);
     if (role === 'admin') store.update('me', (me) => ({ ...me, userId: ADA }));
   }
   const request = vi.fn(async (method: string, target: string, init?: { body?: unknown }) =>

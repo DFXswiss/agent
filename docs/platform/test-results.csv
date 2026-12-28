@@ -29,7 +29,7 @@ hub/attention,2026-12-27T14:46:54Z,344.406,8,fail,2027-01-10T00:00:00Z
 
 hub/audit,2026-12-27T14:05:57Z,195.367,4,fail,2027-01-10T00:00:00Z
 
-hub/auth,2026-12-27T08:45:11Z,146.198,8,pass,
+hub/auth,2026-12-27T11:37:05Z,184.608,2,pass,
 
 hub/autofix,2026-12-27T13:24:34Z,180.843,4,fail,2027-01-10T00:00:00Z
 
@@ -51,7 +51,7 @@ hub/backup: split and memory,2026-12-27T00:14:46Z,460.051,4,pass,
 
 hub/basics,2026-12-27T12:53:01Z,275.224,2,fail,2027-01-10T00:00:00Z
 
-hub/billing and costs,2026-12-27T07:29:39Z,378.993,4,fail,2027-01-09T00:00:00Z
+hub/billing and costs,2026-12-27T11:00:08Z,487.441,2,fail,2027-01-09T00:00:00Z
 
 hub/boards,2026-12-26T19:59:02Z,121.409,2,pass,
 
@@ -69,7 +69,7 @@ hub/central,2026-12-27T09:31:31Z,180.374,4,fail,2027-01-10T00:00:00Z
 
 hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
 
-hub/community and invites,2026-12-27T09:00:59Z,85.984,4,pass,
+hub/community and invites,2026-12-27T11:39:56Z,84.425,2,pass,
 
 hub/contexts,2026-12-27T06:26:56Z,191.115,2,pass,
 
@@ -411,7 +411,7 @@ tool/tasks,2026-12-26T18:26:34Z,102.667,4,pass,
 
 tool/telegram and vault,2026-12-27T05:37:34Z,130.469,4,pass,
 
-tool/work management,2026-12-27T04:30:34Z,147.048,4,pass,
+tool/work management,2026-12-27T11:14:55Z,131.767,2,pass,
 
 web build and scripts,2026-12-27T10:44:37Z,9.815,4,fail,2027-01-10T00:00:00Z
 

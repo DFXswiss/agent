@@ -36,7 +36,8 @@ next call to the hub failed (point 3 there). Everything else of its path with th
    A mail account whose `webmail_autologin` the list does not name (`Y` or `N`) is `unchanged` (`autologin_unknown`):
    the provider switches it to `Y` when a password is set without it, and no other setting may change.
    When a subscription or mailbox record does not open here, its mailbox is unknown, so no mail account is known to be
-   free: every match is then `unchanged` (`records_unverifiable`) and the answer names those records (`unverifiable`);
+   free: every match is then `unchanged` (`records_unverifiable`) and the answer names those records (`unverifiable`,
+   and the subscriptions among them with their `provider` in `unverifiable_subscriptions`);
    the records are repaired or removed first. Nothing of an unmatched mail account is ever sent back to the provider.
 3. `--dry-run` stops here: each match is `planned` with the mail account's login and the IMAP host, nothing changes.
 4. Otherwise a device that checks mailboxes is chosen first (none: `no_device` before anything changed). On the
@@ -102,14 +103,13 @@ from contextlib import suppress
 from datetime import timedelta
 from typing import Any
 
-from agent_platform import mailboxes, orgkas, subscriptions
+from agent_platform import mailboxes, orgkas, sublist, subscriptions
 from agent_platform.account import Account, user_identity_only
 from agent_platform.commands import Context
 from agent_platform.credentials import read_record, valid_kas
 from agent_platform.devicereq import submit, wait
 from agent_platform.errors import PlatformError, for_org
 from agent_platform.eventio import rows_of, uuid_argument
-from agent_platform.hub import segment
 from agent_platform.kas import Kas, KasError, MailAccount
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
@@ -261,12 +261,15 @@ def _credential(account: Account, org: str | None) -> Kas:
 
 
 def _org_entries(account: Account, org: str) -> list[dict[str, Any]]:
-    """The organization's subscriptions as the candidates of point 1 (module docstring): each opened with the
+    """The organization's subscriptions of the first provider, whose login signs in through a mailbox, as the
+    candidates of point 1 (module docstring): each opened with the
     organization's key (`subscriptions.open_own`), with its address and own mailbox; one that does not open is
     `unverifiable`."""
     keys = account.org_cred_keys(org)
     entries = []
-    for row in rows_of(account.call("GET", f"/v1/orgs/{segment(org)}/subscriptions"), "subscriptions"):
+    for row in rows_of(sublist.of_org(account, org), "subscriptions"):
+        if row.get("kind") != subscriptions.KIND:
+            continue
         record_id = str(row.get("id"))
         entry: dict[str, Any] = {"id": record_id, "primary": False, "status": "unverifiable", "name": None}
         entry.update(provider=row.get("provider", subscriptions.FIRST_PROVIDER), email=None, mailbox=None)
@@ -292,7 +295,8 @@ def _selected(
     """The subscriptions every mailbox in use is read from, the candidates of the command (module docstring point 1)
     and the ones it names: the user's own (`subscriptions list`), or with `org` the organization's - beside the
     user's own, whose mailboxes are in use as well."""
-    own = subscriptions.overview(account, named=False)["subscriptions"]
+    listed = subscriptions.overview(account, named=False)["subscriptions"]
+    own = [entry for entry in listed if entry["provider"] == subscriptions.FIRST_PROVIDER]
     entries = own if org is None else _org_entries(account, org)
     every = own if org is None else [*entries, *own]
     if args.id is None:
@@ -319,6 +323,17 @@ def _in_use(account: Account, entries: list[dict[str, Any]]) -> tuple[set[str], 
         else:
             unknown.append(box["id"])
     return found, unknown
+
+
+def _closed(entries: list[dict[str, Any]], unknown: list[str]) -> dict[str, Any]:
+    """What an answer names of the records that do not open here (`_in_use`), nothing without one: their IDs
+    (`unverifiable`) and the subscriptions among them with their provider (`unverifiable_subscriptions`,
+    SUB-PROVIDER), as with `--id` one may have no row in the answer."""
+    found: dict[str, Any] = {"unverifiable": unknown} if unknown else {}
+    closed = [entry for entry in entries if entry["status"] == "unverifiable"]
+    if closed:
+        found["unverifiable_subscriptions"] = [{"id": one["id"], "provider": one["provider"]} for one in closed]
+    return found
 
 
 def _skip(entry: dict[str, Any]) -> str | None:
@@ -604,7 +619,7 @@ def _plan(
             work.append((entry, row, mail))
         else:
             row.update(result="unchanged", reason=reason)
-    extra: dict[str, Any] = {"unverifiable": unknown} if unknown else {}
+    extra = _closed(every, unknown)
     if org is not None:
         # the organization's path only: the own KAS login from before that is still to be moved (`orgkas.own_hint`)
         extra.update(org_id=org, **orgkas.own_hint(account, org, me))

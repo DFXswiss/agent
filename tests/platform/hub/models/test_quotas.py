@@ -14,6 +14,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import window
+from tests.platform.hub.walking import refused, walk
 
 
 def test_the_binding_window_and_the_state_of_one_subscription() -> None:
@@ -446,3 +447,27 @@ def test_a_held_key_makes_dfx_access_available(keys: Keys) -> None:
         keys.issuer.id,
     )
     assert _quotas(keys)["platform"] == {"available": True}
+
+
+def test_the_quotas_of_an_org_are_read_by_pages(keys: Keys) -> None:
+    writer, path = keys.bill.scene.writer, f"/v1/orgs/{keys.org}/quotas"
+    meter = keys.bill.meter
+    meter.subscribe(writer)
+    assert meter.quota(writer.id, window("five_hour", 5), window("seven_day", 50)) == ("ok", None)
+    keys.bill.platform(keys.issuer)
+    _grant_operator_subscriptions(keys)
+    snapshot = [_subscription(f"max-0{number}", "usable", fetched_at=meter.time(-1)) for number in (3, 1, 2)]
+    assert keys.status("operator_quota", {"at": meter.time(-1), "subscriptions": snapshot}) == ("ok", None)
+    whole = _quotas(keys)
+    listed = whole["operator"]["subscriptions"]
+    assert (len(listed), len(whole["own"]["windows"])) == (3, 2)
+    cut = writer.browser.get(path, params={"limit": "1"}).json()
+    assert cut == {
+        **whole,
+        "own": {**whole["own"], "windows": whole["own"]["windows"][:1], "windows_total": 2},
+        "operator": {**whole["operator"], "subscriptions": listed[:1], "subscriptions_total": 3},
+    }
+    for limit in (1, 2, 3):
+        assert walk(writer.browser, path, "subscriptions", limit=limit, part="subscriptions") == (listed, {3})
+    assert refused(writer.browser, path, part="own") == ["/part"]
+    assert refused(writer.browser, path, before="x") == ["/before"]

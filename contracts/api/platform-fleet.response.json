@@ -371,6 +371,11 @@
                 "additionalProperties": false
               }
             ]
+          },
+          "vms_total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "with `limit` or `part=devices`: every listed VM of the device"
           }
         },
         "required": [
@@ -430,7 +435,8 @@
               "group_counts": {},
               "active": {},
               "work_starts": {},
-              "vm_queue": {}
+              "vm_queue": {},
+              "vms_total": {}
             },
             "additionalProperties": false
           },
@@ -467,7 +473,8 @@
               "group_counts": {},
               "active": {},
               "work_starts": {},
-              "vm_queue": {}
+              "vm_queue": {},
+              "vms_total": {}
             },
             "additionalProperties": false
           }
@@ -736,6 +743,10 @@
           "$ref": "#/$defs/state_counts",
           "description": "contracts/changes/FLEET-STATE.md: the devices per state of their status, each device in exactly one, so the four add up to devices; absent from an older hub"
         },
+        "capacity_low": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/FLEET-SUMMARY-TOTALS.md: the devices whose capacity_low is true, whatever their state (no count of restricted, which also counts the other restrictions); absent from an older hub"
+        },
         "vms": {
           "$ref": "../common.json#/$defs/count"
         },
@@ -751,6 +762,10 @@
         "test_vms": {
           "$ref": "#/$defs/test_counts",
           "description": "ADR-1836: the test VMs of the inventory per kind (part of vms, each VM once); absent from an older hub"
+        },
+        "test_vms_total": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/FLEET-SUMMARY-TOTALS.md: the test VMs of the inventory of both kinds together, test_vms.ci plus test_vms.test_run; absent from an older hub"
         },
         "active_test_vms": {
           "$ref": "#/$defs/test_counts",
@@ -1066,7 +1081,7 @@
       },
       "maxItems": 10000,
       "uniqueItems": true,
-      "description": "FLEET-ASSIGNMENT: the work images the listed VMs name, each once, ascending; a VM's assignment.image is the index of its image here. Absent from an older hub"
+      "description": "FLEET-ASSIGNMENT: the work images the listed VMs name, each once, ascending; a VM's assignment.image is the index of its image here. Absent from an older hub; with `limit` or `part=vms` only the images of the VMs in the answer"
     },
     "assignment_cap": {
       "anyOf": [
@@ -1156,14 +1171,102 @@
     "outdated": {
       "type": "boolean",
       "description": "FLEET-BUILT-AT: true when the build of this answer began more than 5 seconds ago (the hub logs it as well), as for the first read after a pause in reading, which asks for a build at once: a read a second later gets the current answer; never hidden. Absent from an older hub"
+    },
+    "devices_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "with `limit` and `part=summary`: every listed device, exact"
+    },
+    "vms_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "with `limit` and `part=summary`: every listed VM, exact"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "devices",
+        "vms",
+        "queue",
+        "summary"
+      ],
+      "description": "the list this page is of, or `summary`; only in an answer to `part`"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only in an answer to a page: every row of the list under the filters, exact, the same on every page; of `queue` the starts the device named, at most its 100 oldest"
+    },
+    "low_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `part=summary`: the listed devices whose capacity is low (`capacity_low`), exact"
+    },
+    "queue": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ts": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "the report is more than 60 s old"
+            },
+            "stale_at": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "when it turns stale"
+            },
+            "counts": {
+              "type": "object",
+              "properties": {
+                "session": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "work": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "ci": {
+                  "$ref": "../common.json#/$defs/count"
+                }
+              },
+              "required": [
+                "session",
+                "work",
+                "ci"
+              ],
+              "additionalProperties": false,
+              "description": "every start that waits, by kind, also beyond `entries`"
+            }
+          },
+          "required": [
+            "ts",
+            "stale",
+            "stale_at",
+            "counts"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "only with `part=queue`: the newest VM start queue the device reported (08-monitoring.md section 4.2); null when it reported none or is no listed device"
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "../outbox/objects.json#/$defs/vm_queue_entry"
+      },
+      "description": "only with `part=queue`: the starts that wait, the longest waiting first"
     }
   },
-  "required": [
-    "devices",
-    "vms",
-    "orgs",
-    "summary"
-  ],
   "additionalProperties": false,
   "$defs": {
     "device_status": {
@@ -1184,7 +1287,7 @@
           "items": {
             "$ref": "#/$defs/status_reason"
           },
-          "maxItems": 7,
+          "maxItems": 6,
           "description": "empty exactly while the state is online"
         }
       },
@@ -1196,7 +1299,7 @@
     },
     "status_reason": {
       "type": "object",
-      "description": "FLEET-STATE: one reason of a device's state: offline (not online; since its last contact), paused (closed for new sessions; since the pause), capacity_low (the capacity warning, capacity_reasons), below_minimum_version (its runner is below the minimum version and gets no work, runner_version), start_failures (its start failures take it out of the placement, start_failures.failing), not_active (its device state is not active), not_reachable (its newest sample says it is not reachable; since that sample)",
+      "description": "FLEET-STATE: one reason of a device's state: offline (not online; since its last contact), paused (closed for new sessions; since the pause), capacity_low (the capacity warning, capacity_reasons), below_minimum_version (its runner is below the minimum version and gets no work, runner_version), not_active (its device state is not active), not_reachable (its newest sample says it is not reachable; since that sample). Failed starts are no reason (FLEET-STATE-STARTS): the device's start_failures is a detail of the scheduling and changes neither status nor summary.states. A hub before FLEET-STATE-STARTS also sent start_failures here; a client reads any code it does not know as another reason",
       "properties": {
         "code": {
           "type": "string",
@@ -1205,7 +1308,6 @@
             "paused",
             "capacity_low",
             "below_minimum_version",
-            "start_failures",
             "not_active",
             "not_reachable"
           ]
@@ -1386,5 +1488,140 @@
       ],
       "additionalProperties": false
     }
-  }
+  },
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the whole answer, with `limit` its lists cut to so many rows with their totals; each field is checked by the properties above",
+      "properties": {
+        "devices": {},
+        "vms": {},
+        "orgs": {},
+        "devices_truncated": {},
+        "vms_truncated": {},
+        "orgs_truncated": {},
+        "summary": {},
+        "hardware_total": {},
+        "work_state": {},
+        "ci_pulls": {},
+        "images": {},
+        "assignment_cap": {},
+        "hub_starts": {},
+        "built_at": {},
+        "outdated": {},
+        "devices_total": {},
+        "vms_total": {}
+      },
+      "required": [
+        "devices",
+        "vms",
+        "orgs",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the devices and the organizations they name",
+      "properties": {
+        "part": {
+          "type": "string",
+          "const": "devices"
+        },
+        "devices": {},
+        "orgs": {},
+        "built_at": {},
+        "outdated": {},
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "devices",
+        "orgs",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the VMs, the organizations and images they name and the reader's `ci_pulls` of them",
+      "properties": {
+        "part": {
+          "type": "string",
+          "const": "vms"
+        },
+        "vms": {},
+        "orgs": {},
+        "images": {},
+        "ci_pulls": {},
+        "built_at": {},
+        "outdated": {},
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "vms",
+        "orgs",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the starts that wait on a device for a VM, read from the device's own report",
+      "properties": {
+        "part": {
+          "type": "string",
+          "const": "queue"
+        },
+        "queue": {},
+        "entries": {},
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "queue",
+        "entries",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "the figures without a list",
+      "properties": {
+        "part": {
+          "type": "string",
+          "const": "summary"
+        },
+        "summary": {},
+        "hardware_total": {},
+        "work_state": {},
+        "assignment_cap": {},
+        "hub_starts": {},
+        "devices_total": {},
+        "low_total": {},
+        "vms_total": {},
+        "devices_truncated": {},
+        "vms_truncated": {},
+        "orgs_truncated": {},
+        "built_at": {},
+        "outdated": {}
+      },
+      "required": [
+        "part",
+        "summary",
+        "devices_total",
+        "low_total",
+        "vms_total"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

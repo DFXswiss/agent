@@ -14,17 +14,20 @@ kind `work` that waited more than 60 s or got no grant while another device had 
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import jsonschema
 import pytest
 
-from agent_hub.capacity import disk, rebalance, starts
+from agent_hub.capacity import disk, held, rebalance, starts
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.runplace import store as runplace
@@ -50,6 +53,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import Desk
 
+REPO_ROOT = Path(__file__).resolve().parents[4]
 REPORT = "/v1/device/work-placements/report"
 CANCEL = "/v1/device/work-placements/cancel"
 STATE = "/v1/device/state"
@@ -154,7 +158,7 @@ def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_pl
     scene.desk.online(scene.room, small)
     scene.desk.offline(scene.room)
     armed = image_race(scene, monkeypatch, session)
-    assert poll(scene, session) == {"state": "waiting"}
+    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
     assert not armed
     assert placements(scene, session) == []
     assert ticket_of(scene, session)[3] == starts.DISK
@@ -327,7 +331,7 @@ def test_no_target_without_the_feature(scene: Moves) -> None:
         "UPDATE hub.device SET features = array_remove(features, 'work.placed') WHERE id = %s", scene.room.id
     )
     scene.desk.online(scene.short, FULL)
-    assert poll(scene, session) == {"state": "waiting"}
+    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
     assert scene.desk.rows("SELECT reason, room_elsewhere FROM hub.work_start WHERE session_id = %s", session) == [
         ("disk", False)
     ]
@@ -416,7 +420,8 @@ def test_a_silent_target_loses_its_placement_and_the_start_is_placed_again(scene
     scene.desk.hub.clock.advance(int(work.ATTEMPT_LEASE.total_seconds()) + 1)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, ROOMY)
-    assert poll(scene, session) == {"state": "waiting"}  # `B` is held back for the ticket after its loss
+    # `B` is held back for the ticket after its loss, and `A` could hold the disk one day (`FULL`)
+    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
     assert placements(scene, session)[0][1:3] == ("lost", work.REASON_LOST)
     scene.desk.hub.clock.advance(int(work.REFUSAL_HOLD.total_seconds()) + 1)
     scene.desk.online(scene.short, FULL)
@@ -548,6 +553,48 @@ def test_a_running_vm_on_a_silent_target_ends_lost_at_the_poll_of_its_closed_tic
     )
     assert placements(scene, session) == [(scene.room.id, "lost", work.REASON_LOST)]
     assert ticket_of(scene, session)[2] is True  # the ticket stays closed: a lost VM is lost
+
+
+@pytest.mark.parametrize("state", ["suspended", "vm_assigning", "resuming"])
+def test_the_closed_ticket_of_a_session_that_has_not_ended_answers_its_placement(scene: Moves, state: str) -> None:
+    """The session that requested the VM is suspended while another one of the task uses it: its device still reads how
+    the VM stands, the end of the placement as well, and a poll of another size is refused as before."""
+    _task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["placement_id"], answer["placement_state"]) == ("placed", placement, "running")
+    other_size = scene.fleet.client(scene.short).post(PATH, json=sized(session, 1, 2))
+    assert (other_size.status_code, other_size.json()["error"]) == (400, "request_invalid")
+    assert report(scene, scene.room, placement, "ended").json() == {"state": "ended"}
+    answer = poll(scene, session)
+    assert (answer["state"], answer["placement_id"], answer["placement_state"]) == ("placed", placement, "ended")
+
+
+@pytest.mark.parametrize("over", ["stopping", "stopped", "failed", "task"])
+def test_the_closed_ticket_of_a_session_that_is_over_answers_closed(scene: Moves, over: str) -> None:
+    task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    if over == "task":
+        scene.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", scene.now(), task)
+    else:
+        scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", over, session)
+    assert poll(scene, session) == {"state": "closed"}
+
+
+def test_only_the_sessions_own_device_reads_the_placement_of_its_closed_ticket(scene: Moves) -> None:
+    """Neither the VM's target nor a session of another task with a ticket of the same name learns of the placement."""
+    _task, session, placement = placed_on_room(scene)
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
+    foreign = scene.fleet.client(scene.room).post(PATH, json=sized(session, 1, 1))
+    assert (foreign.status_code, foreign.json()["error"]) == (403, "forbidden")
+    _other_task, other = scene.task(state="working")
+    assert poll(scene, other).get("placement_id") != placement
+    assert poll(scene, session)["placement_id"] == placement
 
 
 def test_a_placed_ticket_neither_waits_nor_holds_a_turn(scene: Moves) -> None:
@@ -733,9 +780,14 @@ def test_admit_waits_its_turn_behind_an_older_due_ticket(scene: Moves) -> None:
         now + starts.LEASE,
         now,
     )
-    assert poll(scene, session) == {"state": "waiting"}
+    answer = poll(scene, session)
+    assert waits(answer) == ("waiting", starts.TURN)
     assert ticket_of(scene, session)[3] == starts.TURN
     assert placements(scene, session) == []
+    # its turn is judged before any device is read: no figure of the caller (`held.held_back` without a capacity)
+    assert answer["held_back"]["disk"]["free_mib"] is None
+    assert answer["held_back"]["cores"]["device"] is None
+    assert f": {held.TEXTS['turn']}. The VM needs " in answer["held_back"]["message"]
 
 
 def test_admit_without_an_eligible_device_waits_ineligible(scene: Moves) -> None:
@@ -746,7 +798,7 @@ def test_admit_without_an_eligible_device_waits_ineligible(scene: Moves) -> None
     scene.desk.execute(
         "UPDATE hub.device SET vm_class = NULL WHERE id = ANY(%s::uuid[])", [scene.short.id, scene.room.id]
     )
-    assert poll(scene, session) == {"state": "waiting"}
+    assert waits(poll(scene, session)) == ("waiting", work.INELIGIBLE)
     assert ticket_of(scene, session)[3] == work.INELIGIBLE
 
 
@@ -756,8 +808,10 @@ def test_admit_held_back_after_a_refusal_waits_refused(scene: Moves) -> None:
     _task, session, placement = placed_on_room(scene)
     assert store_report(scene, placement, "refused", "no_room") == {"state": "refused"}
     scene.desk.online(scene.short, {**FULL, disk.MAX: 10 * GIB})  # below the clone of one core: never on `A`
-    assert poll(scene, session) == {"state": "waiting"}
+    answer = poll(scene, session)
+    assert waits(answer) == ("waiting", starts.REFUSED)
     assert ticket_of(scene, session)[3] == starts.REFUSED
+    assert f": {held.ANYWHERE['refused']}. " in answer["held_back"]["message"]
 
 
 def test_admit_with_the_only_target_holding_a_grant_waits_busy(scene: Moves) -> None:
@@ -765,8 +819,27 @@ def test_admit_with_the_only_target_holding_a_grant_waits_busy(scene: Moves) -> 
     waits with the reason `busy`."""
     task, session, _placement = placed_on_room(scene)
     sub = child(scene, task, session)
-    assert poll(scene, sub, 2) == {"state": "waiting"}
+    assert waits(poll(scene, sub, 2)) == ("waiting", starts.BUSY)
     assert ticket_of(scene, sub)[3] == starts.BUSY
+
+
+def test_a_placed_start_that_waits_names_why_with_the_callers_figures(scene: Moves) -> None:
+    """Review 2 of #2233: the placed path answered a judged wait as a bare `waiting`, so the session read "Waiting for
+    central VM assignment" and the device logged `held_back=none` (defect c of ML-16). It names the reason judged over
+    every eligible device (`held.ANYWHERE`), with the figures of the caller's device, in the shape of the contract."""
+    _task, session = scene.task(state="working")
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, FULL)
+    answer = poll(scene, session)
+    contract = REPO_ROOT / "contracts" / "api" / "device-work-start.response.json"
+    validator = jsonschema.Draft202012Validator(json.loads(contract.read_text(encoding="utf-8")))
+    assert not list(validator.iter_errors(answer)), answer
+    found = answer["held_back"]
+    assert found["reason"] == starts.DISK
+    assert found["short"] == ["disk"]
+    assert found["disk"]["free_mib"] == 0  # `A` reports no room for a work VM (`FULL`)
+    assert f": {held.ANYWHERE['disk']}. This device has 0.0 GiB of disk free for " in found["message"]
+    assert held.AGAIN not in found["message"]
 
 
 def test_a_start_that_waited_for_the_disk_past_the_backstop_ends(scene: Moves) -> None:
@@ -775,7 +848,7 @@ def test_a_start_that_waited_for_the_disk_past_the_backstop_ends(scene: Moves) -
     _task, session = scene.task(state="working")
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, FULL)
-    assert poll(scene, session) == {"state": "waiting"}
+    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
     assert ticket_of(scene, session)[3] == starts.DISK
     scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()) + 1)
     scene.desk.online(scene.short, FULL)
@@ -796,11 +869,15 @@ def test_a_placed_start_that_waits_during_a_rollout_is_not_ended_and_says_so(sce
 
     rollout(scene, scene.short, scene.room)
     for _ in range(3):
-        assert asked() == {"state": "waiting", "rollout": True}
+        answer = asked()
+        assert waits(answer) == ("waiting", starts.DISK)
+        assert answer["rollout"] is True
         scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()) + 1)
     rollout(scene, scene.short, scene.room, closed=False)
     scene.desk.hub.clock.advance(-2)  # just below the backstop since the last judgement of the rollout
-    assert asked() == {"state": "waiting"}
+    answer = asked()
+    assert waits(answer) == ("waiting", starts.DISK)
+    assert "rollout" not in answer
     scene.desk.hub.clock.advance(4)
     answer = asked()
     assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
@@ -863,7 +940,7 @@ def test_a_suspended_session_keeps_the_waiting_ticket_of_its_test_run(scene: Mov
     started_run(scene, session)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, FULL)
-    assert poll(scene, session) == {"state": "waiting"}
+    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
     scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
     assert poll(scene, session) == {"state": "waiting"}  # before its retry time: `unjudged`
     assert ticket_of(scene, session)[2] is False
@@ -885,7 +962,7 @@ def test_a_suspended_session_without_a_running_test_run_loses_its_waiting_ticket
         started_run(scene, session, state=running)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, FULL)
-    assert poll(scene, session) == {"state": "waiting"}
+    assert waits(poll(scene, session)) == ("waiting", starts.DISK)
     scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
     assert poll(scene, session) == {"state": "closed"}
     assert ticket_of(scene, session)[2] is True

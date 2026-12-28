@@ -638,7 +638,9 @@ def test_the_checks_of_an_ignored_workflow_are_kept_for_the_release_alone(
         found = {"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}}
         read.pulls = [pull(head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
         facts = build(read).facts
-        assert (facts["checks"], facts["red_checks"]) == (other, True)
+        # a branch of the repository itself owes the verdict on its heavy runs, which no job gave here (ADR-3478)
+        state = "pending" if head == "feature" and other == "success" else other
+        assert (facts["checks"], facts["red_checks"]) == (state, True)
         kept = {"runs": [21], "suites": [9], "red_checks": other == "failure"}
         assert facts.get(checks.IGNORED) == (kept if head == "staging" else None)
 
@@ -902,14 +904,18 @@ def _built(read: Answers) -> dict[str, Any]:
 
 
 def test_the_rows_of_the_heavy_runs_hold_the_head_and_are_no_light_check(rules: Rules) -> None:
-    """ADR-3478: the red status holds Ready and the merge like every other one, and `light_alone` and the triage say
-    how the light checks stand without it. The gate is red for the rows as well, so it changes neither."""
+    """ADR-3478, on a head that owes no verdict of a run (`heavyrows`): the red status holds Ready and the merge like
+    every other one, and `light_alone` and the triage say how the light checks stand without it. The gate is red for
+    the rows as well, so it changes neither."""
     rules.gate = False
     found = _built(_with_rows("failure"))
     assert (found["checks"], found["red_checks"]) == ("failure", True)
-    assert found[checks.LIGHT_ALONE] == {"red": False, "checks": "success"}
+    assert found[checks.LIGHT_ALONE] == {"red": False, "checks": "success", "rows": "failure"}
     assert (found["triage"]["red"], found["triage"]["checks"]) == (False, "success")
-    assert _built(_with_rows("failure", check="failure"))[checks.LIGHT_ALONE] == {"red": True, "checks": "failure"}
+    red = _built(_with_rows("failure", check="failure"))[checks.LIGHT_ALONE]
+    assert red == {"red": True, "checks": "failure", "rows": "failure"}
+    pending = _built(_with_rows("pending"))[checks.LIGHT_ALONE]
+    assert pending == {"red": False, "checks": "success", "rows": "pending"}
     rules.light = False
     found = _built(_with_rows("failure"))
     assert (found[checks.LIGHT_ALONE]["checks"], found["triage"]["checks"]) == ("failure", "failure")
@@ -921,8 +927,9 @@ def test_the_rows_of_the_heavy_runs_hold_the_head_and_are_no_light_check(rules: 
 
 def test_the_light_checks_alone_fail_closed_on_an_unread_list() -> None:
     rows = [{"context": checks.HEAVY_ROWS, "state": "failure"}]
-    found = checks.light_alone([], rows, frozenset(), None, "success", leave_out=frozenset())
-    assert found == {checks.LIGHT_ALONE: {"red": False, "checks": "failure"}}
+    found = checks.light_alone([], rows, frozenset(), None, "success", leave_out=frozenset(), rows="failure")
+    assert found == {checks.LIGHT_ALONE: {"red": False, "checks": "failure", "rows": "failure"}}
+    assert checks.rows_state({checks.LIGHT_ALONE: {"red": False, "checks": "success"}}) == "failure"  # an older build
 
 
 def test_a_repository_the_hub_gates_runs_agent_ci_s_merge_gate(rules: Rules, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -69,6 +69,22 @@ Told = dict[tuple[str, str, str, str, str], int]
 """The requests of S0 by `(identity, resource, kind, endpoint, outcome)` (`github_calls.Calls.told_by_caller`)."""
 
 
+@dataclass(frozen=True)
+class Low:
+    """The answer that left the lowest share of its limit in the hour it came in, its window live then, and the time it
+    came (`seen`): the kept word is the one with the most used, which can have requests left although an answer
+    before it had none (GitHub raised the limit, or the other window is used up)."""
+
+    limit: int
+    remaining: int
+    reset: int
+    seen: float
+
+    @property
+    def share(self) -> float:
+        return self.remaining / self.limit
+
+
 @dataclass
 class _Budget:
     """What the meter holds of one identity and resource since the last `drain`."""
@@ -80,6 +96,14 @@ class _Budget:
     longest: dict[str, int] = field(default_factory=dict)
     fresh: bool = False
     read: bool = False
+    lows: dict[int, Low] = field(default_factory=dict)
+    """The lowest answer of each hour since the last pass that wrote, by the hour of `Low.seen`."""
+
+    def lower(self, found: Low) -> None:
+        """Keep `found` when it leaves a lower share than the one kept of its hour."""
+        hour = int(found.seen // 3600)
+        if hour not in self.lows or found.share < self.lows[hour].share:
+            self.lows[hour] = found
 
 
 @dataclass(frozen=True)
@@ -88,7 +112,8 @@ class Taken:
     counted requests per lane since the last pass (from S0's counter) and the held requests and the longest hold per
     lane; `read` whether an answer of GitHub came since (a hold alone names no new word, so it changes no limit,
     `store._add`); `calls` the requests since the last pass as `(kind, endpoint, outcome, count)`, the form of a
-    report's breakdown (`store.Item.calls`)."""
+    report's breakdown (`store.Item.calls`); `lows` the answer with the lowest share left of each hour since
+    then, also when the newest word tells it too: after a failed write another word can have replaced that one."""
 
     identity: str
     resource: str
@@ -100,6 +125,7 @@ class Taken:
     longest: Mapping[str, int]
     read: bool = False
     calls: tuple[tuple[str, str, str, int], ...] = ()
+    lows: tuple[Low, ...] = ()
 
 
 def _numbered(kind: str, value: object) -> str | None:
@@ -198,7 +224,8 @@ class Meter:
         one that binds is the one with the most used. So while the kept word's window is live, a word of the other
         window, earlier or later, replaces it only when that window is live too and shows more used (or as much with a
         higher limit); once the kept word's window ended, a later window replaces it and an earlier one changes
-        nothing, as before."""
+        nothing, as before. Whichever word stays, the answer of a live window that left the lowest share of its
+        hour since the last pass is kept beside it (`Low`)."""
         if identity is None:
             return
         with self._lock:
@@ -209,14 +236,17 @@ class Meter:
                 return  # no whole word
             if not (0 < limit <= COUNT_MAX and 0 <= remaining <= COUNT_MAX and reset <= TIMESTAMP_MAX):
                 return
+            now = self._wall()
+            if reset > now:
+                budget.lower(Low(limit, remaining, reset, now))
             if budget.reset is None or budget.limit is None or budget.remaining is None:
                 budget.limit, budget.remaining, budget.reset = limit, remaining, reset
             elif reset == budget.reset:
                 if limit - remaining >= budget.limit - budget.remaining:
                     budget.limit, budget.remaining = limit, remaining
-            elif budget.reset > self._wall():  # the kept window is live: the other one only when it binds
+            elif budget.reset > now:  # the kept window is live: the other one only when it binds
                 used, before = limit - remaining, budget.limit - budget.remaining
-                if reset > self._wall() and (used > before or (used == before and limit > budget.limit)):
+                if reset > now and (used > before or (used == before and limit > budget.limit)):
                     budget.limit, budget.remaining, budget.reset = limit, remaining, reset
             elif reset > budget.reset:
                 budget.limit, budget.remaining, budget.reset = limit, remaining, reset
@@ -275,6 +305,7 @@ class Meter:
                     dict(budget.longest),
                     budget.read,
                     calls.get((identity, resource), ()),
+                    tuple(budget.lows.values()),
                 )
                 for (identity, resource), budget in sorted(self._budgets.items())
                 if budget.fresh or (identity, resource) in counted or (identity, resource) in calls
@@ -282,17 +313,21 @@ class Meter:
             for budget in self._budgets.values():
                 budget.held, budget.longest = {}, {}
                 budget.fresh = budget.read = False
+                budget.lows = {}
             return taken
 
     def restore(self, taken: list[Taken]) -> None:
-        """Put back what a failed write took (`drain`), so the next pass writes it: the holds and whether GitHub
-        answered, and the counted requests by going back to the counts as of the last pass that wrote."""
+        """Put back what a failed write took (`drain`), so the next pass writes it: the holds, the lowest
+        share of each hour and whether GitHub answered, and the counted requests by going back to the counts as of the
+        last pass that wrote."""
         with self._lock:
             self._written, self._told = self._before, self._told_before
             for item in taken:
                 budget = self._budgets.setdefault((item.identity, item.resource), _Budget())
                 budget.fresh = True
                 budget.read = budget.read or item.read
+                for low in item.lows:
+                    budget.lower(low)
                 for lane, value in item.held.items():
                     budget.held[lane] = min(budget.held.get(lane, 0) + value, COUNT_MAX)
                 for lane, value in item.longest.items():

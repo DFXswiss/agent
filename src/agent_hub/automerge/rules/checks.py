@@ -27,9 +27,10 @@ themselves say, so it is no check of the head either and nothing waits for it.""
 HUB_STATUSES = frozenset({HUB_STATUS, LIGHT_STATUS})
 """The hub's own statuses, left out wherever the checks of a head are judged."""
 HEAVY_ROWS = "heavy test rows"
-"""The status that says whether every heavy test run the change touches has a renewed row that passed or is ignored
-(`scripts/list_checks.py --rows`, ADR-3478). It is a check of the head, so it holds Ready and every merge like any other
-status, but no light check: a heavy run starts only after fully green light checks (`light_alone`)."""
+"""The check that says whether every heavy test run the change touches has a renewed row that passed or is ignored
+(`scripts/list_checks.py --rows`, ADR-3478). It holds Ready and every merge like any other check, but it is no light
+check: a heavy run starts only after fully green light checks (`light_alone`). The commit status of this name only shows
+the result; where the head owes it, the hub reads it from the run itself (`agent_hub.automerge.heavyrows`)."""
 BAD_STATUSES = frozenset({"failure", "error"})
 CANCELLER_JOB = "nothing to run"
 """The one job of the canceller's called workflow (ADR-957 point 4): skipped by design."""
@@ -172,8 +173,19 @@ def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
 
 
 LIGHT_ALONE = "light_alone"
-"""The kept fact with the checks of the head without `HEAVY_ROWS` while that status is on the head and not green
-(`light_alone`); absent otherwise."""
+"""The kept fact with the checks of the head without `HEAVY_ROWS` while that check is not green (`light_alone`); absent
+otherwise."""
+
+
+def rows_of(statuses: list[dict[str, Any]]) -> str:
+    """The state of `HEAVY_ROWS` by the commit statuses alone, for a head that owes no verdict of a run
+    (`agent_hub.automerge.heavyrows`): `success` without one."""
+    return worst(status_state(status) for status in statuses if status["context"] == HEAVY_ROWS)
+
+
+def without_rows(statuses: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The statuses but `HEAVY_ROWS`."""
+    return [status for status in statuses if status["context"] != HEAVY_ROWS]
 
 
 def light_alone(
@@ -184,15 +196,68 @@ def light_alone(
     required: str,
     *,
     leave_out: frozenset[str],
+    rows: str,
 ) -> dict[str, Any]:
     """The fact `LIGHT_ALONE` (the hub's own, no copy): `red` (`red_checks`) and `checks` (`ran_state` with `verdicts`
-    and `leave_out` left out, and `required`; `failure` for `ignored` None, unread) of the lists without `HEAVY_ROWS`.
-    Empty while that status is green or missing."""
-    rest = [status for status in statuses if status["context"] != HEAVY_ROWS]
-    if all(status["state"] == "success" for status in statuses if status["context"] == HEAVY_ROWS):
+    and `leave_out` left out, and `required`; `failure` for `ignored` None, unread) of the lists without `HEAVY_ROWS`,
+    and `rows`, the state of that check: `failure`, or `pending` while nobody judged the rows. Empty while it is
+    `success`."""
+    if rows == "success":
         return {}
+    rest = without_rows(statuses)
     state = "failure" if ignored is None else checks_with(ran_state(runs, rest, leave_out, ignored), required)
-    return {LIGHT_ALONE: {"red": red_checks(runs, rest, verdicts), "checks": state}}
+    return {LIGHT_ALONE: {"red": red_checks(runs, rest, verdicts), "checks": state, "rows": rows}}
+
+
+def light_unseen(rows: str) -> dict[str, Any]:
+    """The fact `LIGHT_ALONE` of a head whose checks did not read, with `rows` as its state of `HEAVY_ROWS`."""
+    return {LIGHT_ALONE: {"red": True, "checks": "failure", "rows": rows}}
+
+
+def rows_state(facts: Mapping[str, Any]) -> str:
+    """The state of `HEAVY_ROWS` in the kept facts: `failure` also for facts of a build that did not name it yet."""
+    alone = facts.get(LIGHT_ALONE)
+    if not isinstance(alone, Mapping):
+        return "success"
+    return "pending" if alone.get("rows") == "pending" else "failure"
+
+
+RUNNING = "checks_running"
+"""The kept fact that a check of the head has no result yet (`running`); absent otherwise. A gate that holds the head
+until its checks are green turns `checks` into `failure` already while they run (`hubfacts._gate_holds`), so only this
+fact tells such a head from one that nothing will turn green (`agent_hub.coordinator.store.wait_of`)."""
+
+
+def checks_with_rows(state: str, rows: str) -> str:
+    """The `checks` fact with the check of the rows of the heavy runs: a red one is red, and one nobody judged keeps a
+    head from `success`."""
+    return rows if rows == "failure" or (rows == "pending" and state == "success") else state
+
+
+def running(
+    workflows: tuple[str, ...],
+    workflow_runs: list[dict[str, Any]] | None,
+    runs: list[dict[str, Any]],
+    statuses: list[dict[str, Any]],
+    *,
+    verdicts: frozenset[str],
+    ignored: frozenset[int] | None,
+) -> dict[str, Any]:
+    """The fact `RUNNING` (the hub's own, no copy): a required workflow, a check run or a status of the head is queued
+    or runs. The `verdicts` and the rows of the heavy runs are none: the first may wait for the very review this fact
+    holds back, and `LIGHT_ALONE` names the second."""
+    open_workflows = workflow_runs is not None and any(
+        workflows_state((path,), workflow_runs) == "pending" for path in workflows
+    )
+    open_runs = any(
+        run_state(run) == "pending"
+        for run in runs
+        if run["name"] not in verdicts and not documented_skip(run, ignored or frozenset())
+    )
+    open_statuses = any(
+        status_state(status) == "pending" for status in without_rows(statuses) if status["context"] not in verdicts
+    )
+    return {RUNNING: True} if open_workflows or open_runs or open_statuses else {}
 
 
 LIFECYCLE_OPEN = "lifecycle_open"
