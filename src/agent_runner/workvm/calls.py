@@ -144,6 +144,7 @@ async def _end(
     role: str,
     tries: int,
     connect: stream.Connect | None,
+    *,
     stale: Callable[[], bool] = lambda: False,
 ) -> AsyncIterator[stream.Socket]:
     """One paired end of the phase `calls`, opened up to `tries` times while the hub refuses it `busy`, and no more once

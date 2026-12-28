@@ -17,7 +17,7 @@ from __future__ import annotations
 import multiprocessing
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -218,16 +218,16 @@ def _living(device: Device) -> list[list[Any]]:
 
 
 @pytest.fixture
-def placed(  # noqa: PLR0917 - the scene's fixtures
-    hub: Any, live: LiveHub, scene: Moves, databases: list[str], tmp_path: Path
-) -> Iterator[Scene]:
+def placed(hub: Any, live: LiveHub, scene: Moves, databases: list[str], tmp_path: Path) -> Iterator[Scene]:
     """The scene, and no process of it after the test."""
     made = Scene(scene, live, tmp_path, databases)
     try:
         yield made
     finally:
         for device in made.devices:
-            if device.process.is_alive():
+            if device.process.is_alive():  # only after a failure: what the device logged says why
+                with suppress(Exception):
+                    print(f"device {device.spec['device']}", *device.look()["logs"][-40:], sep="\n")
                 device.process.kill()
             device.process.join(30)
 

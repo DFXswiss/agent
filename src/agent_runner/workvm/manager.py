@@ -2615,10 +2615,17 @@ class WorkVms:
             )
             raise await self._without_vm(waiter, timed_out)
         finally:
-            try:
-                await self._abandon_placed(waiter)
-            finally:
-                await self._end_ticket(waiter, request, send)
+            await self._end_poll(waiter, request, send)
+
+    async def _end_poll(
+        self, waiter: Waiter, request: dict[str, Any], send: Callable[[Mapping[str, Any]], Awaitable[Any]]
+    ) -> None:
+        """The poll of a hub ticket is over, however it ended: a placement without its VM ends first, and the ticket
+        ends also when that fails."""
+        try:
+            await self._abandon_placed(waiter)
+        finally:
+            await self._end_ticket(waiter, request, send)
 
     def _heard(self, waiter: Waiter, state: str, asked: datetime) -> None:
         """Note the hub's answer to the poll sent at `asked`. A start with a limit for a silent hub (`_hub_time`) ends

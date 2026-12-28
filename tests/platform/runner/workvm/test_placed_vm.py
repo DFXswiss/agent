@@ -245,7 +245,7 @@ def test_a_start_whose_vm_is_ready_too_late_starts_no_process(world: World, late
             world.now += timedelta(seconds=START_WITHIN + late)
             return await ready(*args)
 
-        target._ready = slow  # type: ignore[method-assign]
+        target._ready = slow  # type: ignore[assignment, method-assign]
         shell = target.calls.placed[PLACEMENT].shell
         argv = jobs.start_argv(jobs.new_job_id(), "/workspace", None)
         found = await shell(argv, stdin=jobs.start_input("make", [], None), timeout=30.0, limit=4096)

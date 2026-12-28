@@ -25,7 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
-from agent_runner import taskkeys
+from agent_runner import sealfile, taskkeys
 from agent_runner.central import operations
 from agent_runner.contexts import env as contexts_env
 from agent_runner.contexts import offload
@@ -41,7 +41,7 @@ from agent_runner.sync import runtime, ws
 from agent_runner.sync.http import HubClient
 from agent_runner.vaultuse import ssh
 from agent_runner.vm import capacity as vm_capacity
-from agent_runner.workvm import hints, jobs, reconcile, service
+from agent_runner.workvm import hints, jobs, reconcile, remote, service
 from agent_runner.workvm.browser import Browsers
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.manager import CallFailed, WorkVms
@@ -86,7 +86,9 @@ def run_device(spec: dict[str, Any], pipe: Any) -> None:
 
 
 class _Shell:
-    """The shell of a VM of this device's machine; its long-lived processes are `RELAY`."""
+    """The shell of a VM of this device's machine; its long-lived processes are `RELAY`. A placed VM's call brings its
+    input as a sealed scratch file, which the VM's own shell feeds to the helper; the kit's helpers take the text of a
+    job and of a browser's action as bytes, and only an archive as its file."""
 
     def __init__(self, shell: Any, answer: Path) -> None:
         self.shell, self.answer = shell, answer
@@ -94,8 +96,10 @@ class _Shell:
     def argv(self, _argv: Sequence[str]) -> list[str]:
         return [sys.executable, "-c", RELAY, str(self.answer)]
 
-    async def __call__(self, argv: Sequence[str], **options: Any) -> jobs.ShellResult:
-        found: jobs.ShellResult = await self.shell(argv, **options)
+    async def __call__(self, argv: Sequence[str], *, stdin: bytes | Path | None, **options: Any) -> jobs.ShellResult:
+        if isinstance(stdin, Path) and remote.classify(argv) in ("start", "browser.call"):
+            stdin = sealfile.read_bytes(stdin)
+        found: jobs.ShellResult = await self.shell(argv, stdin=stdin, **options)
         return found
 
 
