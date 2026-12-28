@@ -323,9 +323,11 @@ function repo(value: unknown): OwnerRepo {
 const path = (org: string, owner: string): string =>
   `/v1/orgs/${encodeURIComponent(org)}/github/${encodeURIComponent(owner)}`;
 
-/** The page of `owner` in one organization. */
-export async function loadOwner(context: TasksContext, org: string, owner: string): Promise<OwnerPage> {
-  const body = record(await context.client.request('GET', path(org, owner)));
+/** The page of `owner` in one organization, with at most `rows` repositories in the table of the ignored (every one
+ *  without it). */
+export async function loadOwner(context: TasksContext, org: string, owner: string, rows?: number): Promise<OwnerPage> {
+  const query = rows === undefined ? '' : `?limit=${rows}`;
+  const body = record(await context.client.request('GET', `${path(org, owner)}${query}`));
   const totals = record(body.totals);
   return {
     org,
@@ -340,9 +342,14 @@ export async function loadOwner(context: TasksContext, org: string, owner: strin
 }
 
 /** What a read of `owner` in one organization brought (module comment). */
-export async function readOwner(context: TasksContext, org: string, owner: string): Promise<OwnerOutcome> {
+export async function readOwner(
+  context: TasksContext,
+  org: string,
+  owner: string,
+  rows?: number,
+): Promise<OwnerOutcome> {
   try {
-    return { page: await loadOwner(context, org, owner) };
+    return { page: await loadOwner(context, org, owner, rows) };
   } catch (error) {
     const code = sendErrorCode(error);
     return code === 'not_found' ? { page: null } : { code };

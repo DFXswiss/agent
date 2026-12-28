@@ -24,6 +24,7 @@ from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.costs.support import Costs
 from tests.platform.hub.costs.value_support import Value
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.subscription_addresses import SEALED
 
 H = timedelta(hours=1)
 
@@ -59,6 +60,7 @@ def _audit(ai: Value) -> list[Any]:
 def test_the_settings_keep_their_history(ai: Value, records: tuple[str, str, str]) -> None:
     named, serving, _foreign = records
     now = ai.costs.now()
+    sealed = ai.address(named)
     first = ai.settings(
         {
             "prices": [{"tier": "max_20x", "monthly_price_micro_usd": 200_000_000}],
@@ -83,6 +85,7 @@ def test_the_settings_keep_their_history(ai: Value, records: tuple[str, str, str
             "set_at": format_time(now),
             "set_by": ai.scene.admin.id,
             "owner_id": ai.scene.writer.id,
+            "address": {"sealed": {"org_id": ai.org, "epoch": 1, "sealed": sealed}},
         }
     ]
     assert _audit(ai) == [{"prices": 1, "assignments": 1, "tiers": "max_20x"}]
@@ -199,6 +202,7 @@ def test_each_assignment_names_the_provider_of_its_record(ai: Value, records: tu
     of another kind has its ID."""
     now, gone = ai.costs.now(), new_id()
     second = ai.subscription(now, kind="openai_subscription")
+    ai.address(second)
     other = ai.subscription(now, kind="github")
     for record in (records[0], second, gone, other):
         ai.assign(record, "pro", now)
@@ -237,6 +241,11 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
     owners = {row["subscription_id"]: (row["tier"], row["owner_id"]) for row in body["assignments"]}
     assert owners == {named: ("pro", ai.scene.writer.id), serving: ("max_5x", None)}
     assert [row["subscription_id"] for row in body["assignments"]] == sorted(owners)
+    # each row names its address, also the one whose owner is no member (any more); without one there is no row
+    told = {row["subscription_id"]: row["address"]["sealed"]["sealed"] for row in body["assignments"]}
+    assert told == {named: SEALED, serving: SEALED}
+    ai.hidden(serving)
+    assert [row["subscription_id"] for row in ai.stored().json()["assignments"]] == [named]
     assert written["assignments"][0]["owner_id"] is not None
     # a read (03-api.md section 1): a member who is no admin is refused, anyone else learns nothing of the organization
     response = ai.stored(ai.scene.writer, contract=False)
@@ -248,8 +257,8 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
     response = ai.scene.admin.browser.get("/v1/orgs/not-an-id/costs/value/settings", extensions={"contract": False})
     assert (response.status_code, response.json()) == (404, {"error": "not_found"})
     # the read log (agent_hub.http.readlog, ADR-063 section 3): the admin's first successful read is a row of its own;
-    # the second one has the same read key (actor, result, organization, target, no query) inside the window, so it
-    # only counts, and ending the window writes one `audit.repeat` with that count
+    # the two after it have the same read key (actor, result, organization, target, no query) inside the window, so they
+    # only count, and ending the window writes one `audit.repeat` with that count
     admin = ai.scene.admin.id
     logged = ai.costs.rows(
         "SELECT seq, actor_id::text, org_id::text FROM hub.audit"
@@ -265,7 +274,7 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
         (
             admin,
             ai.org,
-            {"action": "read.org.costs.value.settings", "repeats": 1, "first_seq": logged[0][0], "window_s": 300},
+            {"action": "read.org.costs.value.settings", "repeats": 2, "first_seq": logged[0][0], "window_s": 300},
         )
     ]
     # the refusals are rows of their own (another result, actor or organization: other keys)

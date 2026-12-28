@@ -8,7 +8,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { loadOperation, pullOperationEvents } from '../../../core/operations/load';
-import { type IssueComment, type ListEntry, selectOperation } from '../../../core/operations/view';
+import { HubError } from '../../../core/net/signedFetch';
+import {
+  type IssueComment,
+  type ListEntry,
+  operationView,
+  selectOperation,
+  selectOperationTask,
+} from '../../../core/operations/view';
 import type { OperationRow } from '../../../core/store/slices/operations';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { TasksContext } from '../../../core/tasks/pull';
@@ -62,10 +69,17 @@ export function ResultPage({
   const { t } = useI18n();
   const task = useTaskWords(row);
   const typeLabel = useTypeLabel();
-  const view = useStore(
+  const found = useStore(
     useMemo(() => selectOperation(row.wg_id, operation), [row.wg_id, operation]),
     app.store,
   );
+  const nothing = useMemo(() => operationView([], operation, null), [operation]);
+  const taskOf = useStore(
+    useMemo(() => selectOperationTask(row.wg_id, operation), [row.wg_id, operation]),
+    app.store,
+  );
+  // the address names a task and an operation: the answer to one of another task is not shown below this one
+  const view = taskOf === row.task_id ? found : nothing;
   const [round, setRound] = useState(0);
   const [read, setRead] = useState<{ readonly done: boolean; readonly code: string | null }>({
     done: false,
@@ -74,7 +88,10 @@ export function ResultPage({
   useEffect(() => {
     let live = true;
     loadOperation(app.tasks, operation)
-      .then((found) => pull(app.tasks, found))
+      .then((asked) => {
+        if (asked.task_id !== row.task_id) throw new HubError('not_found', 404);
+        return pull(app.tasks, asked);
+      })
       .then(
         () => live && setRead({ done: true, code: null }),
         (failure: unknown) => live && setRead({ done: false, code: sendErrorCode(failure) }),
@@ -82,7 +99,7 @@ export function ResultPage({
     return () => {
       live = false;
     };
-  }, [app, operation, pull, round]);
+  }, [app, row.task_id, operation, pull, round]);
   const { listing, issue } = view;
   const entries = listing?.entries ?? NONE;
   const comments = issue?.comments ?? NONE;

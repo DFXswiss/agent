@@ -1,5 +1,5 @@
 """The section `subscriptions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-090; ADR-027 section 4
-`<area>/device_state.py:SECTION`): `{api: 11, shared, duplicates, usage_unknown,
+`<area>/device_state.py:SECTION`): `{api: 11, shared, duplicates, outcomes, addresses, usage_unknown,
 primary_renewal}`. `api` tells the runner that this hub accepts `quota.subscription_id` and the subscription endpoints
 of section 6.1 (1), `usage.subscription_id` (2, ADR-103),
 `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them only to such a
@@ -17,8 +17,9 @@ it takes the account of such a reading (11, `quota.family` with `quota.account_r
 - the five only while the feature `multi_agent` is on, else the hub announces 6 (`api_of`);
 `shared` lists the further subscriptions this device may be asked to use, by the one rule of the list
 (`store.shared_for`, `shared.released_in`: their mirrored use names an organization the device is assigned in that their
-owner is an active member of, or - on a platform device - the operator's pool while their owner holds the platform role
-`operator` and the verified platform log grants it to such an organization; and the device holds the owner's `CK`),
+owner is an active member of or that owns them itself, or - on a platform device - the operator's pool while their
+owner holds the platform role `operator` and the verified platform log grants it to such an organization; and the
+device holds the owner's `CK`),
 each with `orgs`, the organizations whose sessions may use it. The runner uses one only for a session of an
 organization `orgs` names and the sealed `use` of the record allows (a device that announced `model.program_personal`
 gets the releases of both programs, each row with its `kind`; every other device those of the first one, as before), and
@@ -33,6 +34,10 @@ hub's walk skips that own subscription when it decides a session's access (`agen
 `duplicate`; ADR-818 section 2), so their sessions use the organization's subscription and no order names the
 duplicate. Only a runner from before ADR-818, which still chooses itself, reads the list and skips it in its own
 selection.
+`outcomes: true` tells the runner that this hub takes a failed measurement with its cause (`quota.failure`,
+`agent_hub.subscriptions.outcomes`) and the addresses of the records it measures (`GET
+/v1/device/subscription-addresses`); a field of its own and no level of `api`, because it holds for both programs, also
+while `multi_agent` is off.
 `usage_unknown: true` tells the runner that this hub takes `subscription_unknown` of a `usage` item (ADR-103 section 1),
 on every hub since the field, whatever the switches.
 `primary_renewal: true` tells the runner that this hub takes the renewal of a person's own first-program login without a
@@ -109,6 +114,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "family_elected": True,
         "shared": shared_for(request.connection, request.device_id, orgs, platform, kinds=kinds, jit_off=True),
         "duplicates": duplicates,
+        "outcomes": True,
+        "addresses": True,
         "usage_unknown": True,
         "primary_renewal": True,
     }

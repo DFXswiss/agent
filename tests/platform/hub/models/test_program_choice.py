@@ -20,6 +20,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.agents import choice, combinations, defaults, review2_fallback
+from agent_hub.agents.programs import FAMILY_DEFAULTS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import (
     ADMIN_PRIVATE,
@@ -35,7 +36,7 @@ from agent_hub.device.features import (
 from agent_hub.features import OFF
 from agent_hub.models import access as decision
 from agent_hub.models import limits
-from agent_hub.models.access import SHARED
+from agent_hub.models.access import SHARED, facts_of
 from agent_hub.scheduler import settings
 from agent_hub.tasks import requests
 from agent_runner.github import a38_models
@@ -82,6 +83,7 @@ KINDS = (FIRST, SECOND)
 PROGRAM = {FIRST: "claude-code", SECOND: CODEX}
 KEYS = {FIRST: "anthropic_api_key", SECOND: "openai_api_key"}
 OTHER = {FIRST: SECOND, SECOND: FIRST}
+FAMILY = {FIRST: combinations.CLAUDE, SECOND: combinations.OPENAI}
 MODEL = {FIRST: "claude-sonnet-5-5", SECOND: "gpt-5.2-codex"}
 RUNS = (
     MODEL_ACCESS_ORDER,
@@ -487,10 +489,58 @@ def test_the_end_of_a_refused_model_is_a_release_like_every_other_one(keys: Keys
     _mark(keys, other, until=timedelta(hours=3))
     task, _session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
-    # used up as well until later than the other one: the later end counts
+    # used up as well until later than the other one: its own release counts
     _mark(keys, out, until=timedelta(hours=9))
     task, _session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("access", ["shared", "own"])
+@pytest.mark.parametrize("until", [timedelta(hours=1), None])
+def test_a_used_up_subscription_is_released_by_its_limit_whatever_model_it_refuses(
+    keys: Keys, kind: str, access: str, until: timedelta | None
+) -> None:
+    """As in the access decision (`access.own_step`, `access.candidates`): a refusal of the model neither moves the
+    release of a used-up subscription nor makes an unknown one known."""
+    _role_model(keys, MODEL[kind])
+    held = _own if access == "own" else _shared
+    out = _limit_key(keys, kind, held(keys, kind, 0), access)
+    other = _limit_key(keys, OTHER[kind], held(keys, OTHER[kind], 0), access)
+    _mark(keys, out, until=until)
+    _mark(keys, out, limits.REFUSED_MODEL, until=timedelta(hours=2 if until is None else 9), model=MODEL[kind])
+    _mark(keys, other, until=timedelta(hours=3))
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind] if until is None else kind], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("access", ["shared", "own"])
+def test_a_refusal_of_the_model_a_session_without_a_named_one_runs_counts(keys: Keys, kind: str, access: str) -> None:
+    """The family's default runs by name in the second program, so its refusal excludes the subscription as in the
+    access decision; the default of a first-program subscription has no name a refusal could hold."""
+    default = FAMILY_DEFAULTS.get(FAMILY[kind])
+    held = _own if access == "own" else _shared
+    out = _limit_key(keys, kind, held(keys, kind, 0), access)
+    _mark(keys, out, limits.REFUSED_MODEL, model=default or MODEL[kind])
+    held(keys, OTHER[kind], 90)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind] if default else kind], "subscription", True)
+
+
+@both
+@pytest.mark.parametrize("access", ["shared", "own"])
+def test_the_creators_default_model_counts_only_where_a_session_runs_it(keys: Keys, kind: str, access: str) -> None:
+    """It is a preference within the first program (`access.PROGRAM_MODELS`): a session of the second one never runs
+    it, so its refusal excludes no subscription there."""
+    model = {FIRST: MODEL[FIRST], SECOND: ASTRA}[kind]
+    _settings(keys, model=model)
+    held = _own if access == "own" else _shared
+    out = _limit_key(keys, kind, held(keys, kind, 0), access)
+    _mark(keys, out, limits.REFUSED_MODEL, model=model)
+    held(keys, OTHER[kind], 90)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind] if kind == FIRST else kind], "subscription", True)
 
 
 @both
@@ -1097,6 +1147,29 @@ def test_a_subagent_that_names_no_model_takes_part_in_the_same_choice(keys: Keys
 
 
 @both
+def test_a_subagent_of_another_program_runs_its_familys_default_and_not_the_tasks_model(keys: Keys, kind: str) -> None:
+    """Its own combination names no model, and the task's belongs to the task's program (`access.OWN_PROGRAM`): the
+    device state and the access decision name the default of the child's family (none for the first program, whose
+    subscription has its own) - also for a model of the task that the child's family has."""
+    mine = _shared(keys, kind, 10)
+    task, session = _new(keys)
+    _working(keys, session)
+    _mark(keys, mine)
+    _shared(keys, OTHER[kind], 0)
+    child = _subagent(keys, session)["child_session_id"]
+    assert _runs(keys, child)[:2] == (PROGRAM[OTHER[kind]], None)
+    default = FAMILY_DEFAULTS["openai"] if OTHER[kind] == SECOND else None
+    for model in (MODEL[kind], ASTRA if OTHER[kind] == SECOND else MODEL[FIRST]):
+        keys.execute("UPDATE hub.task SET model_id = %s, model_by_role = true WHERE id = %s", model, task)
+        [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == child]
+        assert entry["model_id_pref"] == default
+        with keys.hub.pool.connection() as connection:
+            facts = facts_of(connection, child, keys.hub.clock(), keys.hub.config.platform_root_key)
+        assert facts is not None
+        assert facts.model == default
+
+
+@both
 def test_a_subagent_keeps_the_tasks_program_while_that_is_the_better_one_or_was_named(keys: Keys, kind: str) -> None:
     _shared(keys, kind, 10)
     _task, session = _new(keys)
@@ -1155,6 +1228,20 @@ def test_a_subagent_leaves_a_subscription_that_refuses_the_role_model_of_its_tas
     _shared(keys, OTHER[kind], 50)
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if refused else None)
+
+
+@both
+def test_a_subagent_leaves_a_subscription_that_refuses_the_model_it_runs_unnamed(keys: Keys, kind: str) -> None:
+    """Without a role model a subagent of the second program runs its family's default by name, whatever its parent is
+    bound to; the default of a first-program subscription has no name a refusal could hold."""
+    default = FAMILY_DEFAULTS.get(FAMILY[kind])
+    mine = _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    _mark(keys, mine, limits.REFUSED_MODEL, model=default or MODEL[kind])
+    _shared(keys, OTHER[kind], 50)
+    chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
+    assert chosen == (PROGRAM[OTHER[kind]] if default else None)
 
 
 @both

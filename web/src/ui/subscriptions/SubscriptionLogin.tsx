@@ -2,9 +2,10 @@
 // itself (an online one that announced `subscriptions`, `subscriptionDevices`), the `claude.login` request names the
 // subscription (and, for a new one, its label and note); then the relay of the credentials section runs
 // (`LoginRequest`: open the link, paste the code, done). The token is created on the device and never reaches this page.
-// KOR-73 (ADR-100): with a device that runs logins side by side the record may be written first (own mailbox, use), the
-// login carries the subscription as its slot and may register a new account; a login that needs this is refused for
-// an older device (`no_device_available`). Without a device that can run the login the flow says so and names a
+// KOR-73 (ADR-100): with a device that runs logins side by side the login carries the subscription as its slot, runs
+// with the stored record's own mailbox, may register a new account and brings a new subscription's own mailbox; a login
+// that needs this is refused for an older device (`no_device_available`). Nothing is stored until the login is complete,
+// and a new attempt names the same subscription. Without a device that can run the login the flow says so and names a
 // missing login program (`loginDevices`, `login_cli_missing`; 2026-12-07). ADR-1892: with `org` the login of that
 // organization's subscription by an active admin, on a device that holds the organization's key (`orgLoginDevices`).
 // ADR-106: a finished login whose screen was taken over stays shown until the person closes it (`loginTakenOver`).
@@ -63,7 +64,7 @@ export function SubscriptionLogin({
     const devices =
       target === undefined
         ? loginDevices(app.tasks)
-        : orgLoginDevices(app.tasks, target, first.current.ownMailbox === true);
+        : orgLoginDevices(app.tasks, target, first.current.ownMailbox === true || first.current.mailbox !== undefined);
     devices
       .then(async (found) => {
         if (closed) return;

@@ -713,14 +713,14 @@ def _answer(
 
 CHILD_PROGRAM_SQL = (
     "SELECT COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family, c.provider_family),"
-    " ARRAY[s.requested_model, s.subagent_setting_model,"
-    " CASE WHEN sc.session_id IS NULL THEN t.model_id ELSE sc.model_id END]"
+    f" {access.PROGRAM_MODELS}"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s"
 )
 """The program, family and named models of a child as its entry of the device state reads them (`agent_hub.sessions.
-device_state.SESSIONS_SQL`): its own combination, else its task's; four probes of primary keys."""
+device_state.SESSIONS_SQL`): its own combination, else its task's, and the models the access decision reads as well
+(`access.PROGRAM_MODELS`); four probes of primary keys."""
 
 
 def _child_program(connection: Connection, child: UUID, *, with_model: bool) -> dict[str, Any]:
@@ -1870,7 +1870,7 @@ def _place_chosen(
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     if held is None or not held.by_hub:
         return None
-    named = _open_models(connection, task, parent, request)
+    named = _open_models(connection, task, parent, request, further=held.further)
     if named is None:
         return None
     models, bound = named
@@ -1897,11 +1897,12 @@ def _place_chosen(
 
 
 def _open_models(
-    connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest
+    connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest, *, further: bool
 ) -> tuple[tuple[str | None, ...], bool] | None:
     """The models named for a subagent on its task's program, the first one first, as the access decision finds them
     (`access.DECIDED_MODEL`), and whether they are required: that of its parent's binding, which is, else the task's
-    role model and its owner's default, which are preferences.
+    role model and its owner's default, which are preferences. In a `further` program only the role model is named
+    (`access.PROGRAM_MODELS`): its sessions are bound by the task's pin and never run the owner's default.
     None: it runs that program without a choice (`_place_chosen`), because somebody named its model - one the hub gave
     the task by its role (`task.model_by_role`, ADR-1012 section 4) is nobody's choice -, or because it lives in the one
     VM of its task (a test workgroup, ADR-112), which holds the sessions of one program (ADR-3028)."""
@@ -1917,6 +1918,8 @@ def _open_models(
     kept, bound, bound_model, role, default = _one(connection, named, (parent.id, task.id))
     if kept:
         return None
+    if further:
+        return (role,), False
     return ((bound_model,), True) if bound else ((role, default), False)
 
 

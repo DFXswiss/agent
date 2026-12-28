@@ -44,8 +44,8 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   (`scripts/hub_test_requests.py`, WEB-09).
 - `POST /devices/<id>/{vms,metrics,usage,rollups}`: VMs, metric samples, usage and rollups of the monitoring screen
   (`scripts/hub_test_metrics.py`, WEB-12).
-- `POST|GET /volume/seed`, `POST /volume/{invite,joined,subscriptions,live}`: the data set of the volume gate
-  (`scripts/hub_test_volume.py`, KOR-35), cached in a lane of the volume gate (`scripts/hub_test_volume_cache.py`,
+- `POST|GET /volume/seed`, `POST /volume/{invite,joined,subscriptions,measured,live}`: the data set of the volume
+  gate (`scripts/hub_test_volume.py`, KOR-35), cached in a lane of the volume gate (`scripts/hub_test_volume_cache.py`,
   HOT-21).
 - `POST /sessions/<id>/orchestrator {"pairing_id", "pub", "pop", "fp", "forged"?}`: the keys of a main orchestrator
   session registered by the session's device (`scripts/hub_test_orchestrator.py`, ADR-082 section 6); `GET` of the
@@ -182,6 +182,7 @@ FEATURES = (
     "vm.choice",
     "github.identities",
     "subscriptions",
+    "subscriptions.addresses",
     "subscriptions.parallel",
     "task.model",
 )
@@ -702,17 +703,20 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
         def _volume_post(self, body: Json) -> Json | None:
             """The routes of the volume gate (KOR-35, `scripts/hub_test_volume.py`)."""
             volume = director.volume
+            answer: Json | None = None
             if self.path == "/volume/seed":
-                return dict(volume.start(dict(body.get("counts", {})), director.root.public_key().public_bytes_raw()))
-            if self.path == "/volume/invite":
-                return dict(volume.admin_invite())
-            if self.path == "/volume/joined":
-                return dict(volume.joined(str(body["user_id"])))
-            if self.path == "/volume/subscriptions":
-                return dict(volume.subscriptions(str(body["user_id"])))
-            if self.path == "/volume/live":
-                return dict(volume.live_load(float(body.get("seconds", 10)), int(body.get("rate", 200))))
-            return None
+                answer = dict(volume.start(dict(body.get("counts", {})), director.root.public_key().public_bytes_raw()))
+            elif self.path == "/volume/invite":
+                answer = dict(volume.admin_invite())
+            elif self.path == "/volume/joined":
+                answer = dict(volume.joined(str(body["user_id"])))
+            elif self.path == "/volume/subscriptions":
+                answer = dict(volume.subscriptions(str(body["user_id"])))
+            elif self.path == "/volume/measured":
+                answer = dict(volume.measured(str(body["owner_id"])))
+            elif self.path == "/volume/live":
+                answer = dict(volume.live_load(float(body.get("seconds", 10)), int(body.get("rate", 200))))
+            return answer
 
         def do_POST(self) -> None:
             try:

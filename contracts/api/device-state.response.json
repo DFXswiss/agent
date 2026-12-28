@@ -475,7 +475,7 @@
                 },
                 "max_size_by_person": {
                   "type": "boolean",
-                  "description": "ADR-2054 as corrected on 2026-12-24: whether a person set max_size for this one device (a device override, never a platform or kind default). Only then max_size holds the test VM of a test.run; otherwise that VM is bounded by what the device physically has. Absent from an older hub, and then max_size holds it as before"
+                  "description": "ADR-2054 as corrected on 2026-12-24: whether a person set max_size for this one device (a device override, never a platform or kind default). Only then max_size holds the test VM of a test.run and, since 2026-12-28, the VM of a CI check; otherwise that VM is bounded by what the device physically has. Absent from an older hub, and then max_size holds it as before"
                 }
               },
               "additionalProperties": false
@@ -1296,7 +1296,7 @@
         },
         "subscriptions": {
           "type": "object",
-          "description": "KOR-69, ADR-090: sent by a hub that accepts quota.subscription_id and the subscription endpoints of section 6.1; api tells the runner it may send them; shared lists the further subscriptions this device may be asked to use, by the one rule of the list GET /v1/me/subscriptions and of the placement (ADR-788: their mirrored use names an organization the device serves that their owner is an active member of, or - on a platform device - the operator's pool while their owner holds the platform role operator and the verified platform log grants it to such an organization; and the device holds the owner's CK), each with the organizations it is released for; the runner checks the sealed use on top",
+          "description": "KOR-69, ADR-090: sent by a hub that accepts quota.subscription_id and the subscription endpoints of section 6.1; api tells the runner it may send them; shared lists the further subscriptions this device may be asked to use, by the one rule of the list GET /v1/me/subscriptions and of the placement (ADR-788: their mirrored use names an organization the device serves that their owner is an active member of or that owns them itself, or - on a platform device - the operator's pool while their owner holds the platform role operator and the verified platform log grants it to such an organization; and the device holds the owner's CK), each with the organizations it is released for; the runner checks the sealed use on top",
           "properties": {
             "api": {
               "type": "integer",
@@ -1316,6 +1316,16 @@
               },
               "minItems": 0,
               "maxItems": 10000
+            },
+            "outcomes": {
+              "type": "boolean",
+              "const": true,
+              "description": "ADR-1892 sections 6c and 6d: the hub takes a failed measurement with its cause (outbox item quota, failure) and the addresses of the records this device measures (GET /v1/device/subscription-addresses, PUT /v1/device/subscriptions/{id}/addresses); absent from an older hub, to which a runner sends neither"
+            },
+            "addresses": {
+              "type": "boolean",
+              "const": true,
+              "description": "ADR-1892 section 6e: the hub stores a subscription only with the address of its account (address and addresses of the credential writes) and takes the needs address_unknown and login_incomplete; absent from an older hub, which refuses these fields"
             },
             "usage_unknown": {
               "type": "boolean",

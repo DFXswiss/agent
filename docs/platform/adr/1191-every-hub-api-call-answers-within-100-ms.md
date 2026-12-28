@@ -193,6 +193,7 @@ The rule requires the following; this decision states them as requirements, not 
 - A metric of these durations and an alarm for every single request and every statement over the bound.
 - A view for the operator of the routes and statements that broke the bound recently, with their figures.
 - A test in CI that fails when a single request of a route, or a statement behind it, takes longer than 100 ms, measured as section 2 says, at a volume like production's.
+  Under [ADR-3753](3753-software-tests-and-the-100-ms-measurement-are-separate.md) the separate measurement of the response times takes the place of this test, and the bound, the volume and the measure stay as they are.
 - A statement timeout and pool settings that fit the rule: no statement runs longer than 100 ms, and no call waits for a connection so long that it cannot answer within 100 ms.
 - A bound on every wait for a lock inside a request, also for the advisory locks the hub takes with `pg_advisory_xact_lock`: at the snapshot of section 6 no request path sets a `lock_timeout`, so such a wait has no bound (section 9).
 - A bound on identical work that runs at the same time: the same expensive request of several callers does not run several times side by side.

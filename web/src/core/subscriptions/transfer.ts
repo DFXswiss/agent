@@ -10,6 +10,9 @@
 //   under its newest epoch with the same ID and the next version and stores it (`PUT .../items/{id}`). The hub moves no
 //   key and sees no body; there is never a second copy of a login. The sealed body names whom the record serves at its
 //   new owner (`servedBy`).
+// - The same write stores the account's address for the new owner and for the members of the organizations that may see
+//   the record there (ADR-1892 section 6e, `addressFields`). A record from before whose address nobody can name does
+//   not move: `address_required`, before any job is started.
 // - A login of the second provider whose access token is renewed within the next minutes does not move (`renewal_due`):
 //   the provider rotates the refresh token with every renewal, and one written to the former owner after the move would
 //   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once.
@@ -26,9 +29,11 @@ import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
+import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from '../credentials/address';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
 import { currentKey, ownKeys } from '../credentials/records';
 import {
+  emailOf,
   fetchSubscription,
   isUse,
   kindOfProvider,
@@ -39,7 +44,7 @@ import {
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
-import { PROGRAM_KIND } from './addresses';
+import { readStoredAddress } from './addresses';
 import { orgList } from './onelist';
 import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
@@ -62,6 +67,8 @@ interface OpenedLogin {
   readonly id: string;
   readonly version: number;
   readonly body: Record<string, unknown>;
+  /** The address of its account: the one the body names, else the one the hub holds for the present owner. */
+  readonly email: string;
 }
 
 interface Move {
@@ -80,7 +87,8 @@ function moveOf(context: RequestsContext, org: string, provider: Program, direct
   return { org, provider, direction, userId, identity };
 }
 
-/** Opens the record `id` at its present owner (module comment). */
+/** Opens the record `id` at its present owner with the address of its account (`address_required` when nobody can name
+ *  it). */
 async function open(context: RequestsContext, move: Move, id: string): Promise<OpenedLogin> {
   const toOrg = move.direction === 'to_org';
   const answer = await fetchSubscription(context, id, toOrg && move.provider === 'openai');
@@ -88,7 +96,12 @@ async function open(context: RequestsContext, move: Move, id: string): Promise<O
   const keys = toOrg ? await ownKeys(context, move.userId, move.identity) : await orgKeys(context, move.org);
   const found = await openSubscription(context, id, answer, keys, toOrg ? undefined : move.org);
   if (found.provider !== move.provider) throw new RequestError('header_invalid');
-  return { id, version: found.header.version as number, body: { ...found.body } };
+  const version = found.header.version as number;
+  const present = toOrg ? { owner: move.userId } : { owner: move.org, org: move.org };
+  const email =
+    emailOf(found.provider, found.body) ?? (await readStoredAddress(context, { id, version, ...present }, keys));
+  if (email === null) throw new RequestError(ADDRESS_REQUIRED);
+  return { id, version, body: { ...found.body }, email };
 }
 
 /** `renewal_due` for a login of the second provider that is renewed within the next minutes (module comment). */
@@ -103,7 +116,7 @@ function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin):
 async function checkAccount(context: RequestsContext, move: Move, login: OpenedLogin): Promise<NotCompared[]> {
   if (login.body.token === undefined) return [];
   const { org, provider } = move;
-  const ours = accountOf(login.body, provider);
+  const ours = { ...accountOf(login.body, provider), email: login.email.toLowerCase() };
   const answer = await orgList(context, org);
   const rows = isRecord(answer) ? orgRows(answer).filter((row) => row.provider === provider) : [];
   if (rows.length === 0) return [];
@@ -119,7 +132,7 @@ async function checkAccount(context: RequestsContext, move: Move, login: OpenedL
     }
     if (opened.body.token === undefined) continue;
     const theirs = accountOf(opened.body, provider);
-    if (ours.email === null || theirs.email === null) notCompared.push({ id: row.id, provider, code: 'no_address' });
+    if (theirs.email === null) notCompared.push({ id: row.id, provider, code: 'no_address' });
     else if (sameAccount(ours, theirs)) throw new RequestError('same_account');
   }
   return notCompared;
@@ -147,7 +160,7 @@ async function pendingJob(context: RequestsContext, move: Move, id: string, job:
 /** Records the job of one subscription, or finds the pending one of the same move; its ID. */
 async function startJob(context: RequestsContext, move: Move, id: string): Promise<string> {
   const job = uuid7(context.now());
-  const filter = move.provider === 'openai' ? `program=${PROGRAM_KIND}` : 'web';
+  const filter = move.provider === 'openai' ? `program=${kindOfProvider(move.provider)}` : 'web';
   try {
     await context.client.request('POST', base(move.org), {
       body: { id: job, direction: move.direction, filter, subscriptions: [id] },
@@ -178,10 +191,11 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
     : currentKey(context, move.userId, move.identity);
 }
 
-/** Whether the hub refused the field `use` of a request. */
-function namesUse(error: HubError): boolean {
+/** Whether the hub does not know a field of the request: it names the object that holds the field, here the whole body
+ *  (`''`), and nothing else. `/use` is the refusal of a hub that knows the field and not this use. */
+function unknownField(error: HubError): boolean {
   const { pointers } = detailOf(error);
-  return error.code === 'request_invalid' && Array.isArray(pointers) && pointers.includes('/use');
+  return error.code === 'request_invalid' && Array.isArray(pointers) && pointers.length === 1 && pointers[0] === '';
 }
 
 /** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
@@ -201,11 +215,18 @@ function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
 
 /** Seals the opened record for its new owner and stores it as the job's item; false when a newer version is stored. */
 async function store(context: RequestsContext, move: Move, job: string, login: OpenedLogin): Promise<boolean> {
-  const body = servedBy(move, login.body);
+  const body = { ...servedBy(move, login.body), email: login.email };
   const { epoch, key } = await targetKey(context, move);
+  const toOrg = move.direction === 'to_org';
+  const owner = toOrg ? move.org : move.userId;
+  const sealedFor = { id: login.id, owner, epoch, key };
+  const state = context.store.getState();
+  const address = await (toOrg
+    ? addressFields(state, sealedFor, login.email, [move.org])
+    : addressFields(state, sealedFor, login.email, [], ownOrgs(state)));
   const header = newHeader({
     id: login.id,
-    owner: move.direction === 'to_org' ? move.org : move.userId,
+    owner,
     kind: kindOfProvider(move.provider),
     version: login.version + 1,
     epoch,
@@ -214,14 +235,14 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
   });
   const record = await sealCredential(key, header, bodyJson(body), move.identity.sig.privateKey);
   const path = `${base(move.org)}/${encodeURIComponent(job)}/items/${encodeURIComponent(login.id)}`;
-  const item = { record, expected_version: login.version };
+  const item = { record, expected_version: login.version, ...address };
   // the mirror of the sealed use, as every write of a record sends it
   const use = mirrorOfUse(body, move.direction === 'to_org' ? move.org : undefined);
   const put = (sent: unknown): Promise<unknown> => context.client.request('PUT', path, { body: sent });
   try {
     const answer = await put({ ...item, ...use }).catch((error: unknown) => {
       // a hub from before 2026-12-27 knows no `use` here
-      if (use.use !== undefined && error instanceof HubError && namesUse(error)) return put(item);
+      if (use.use !== undefined && error instanceof HubError && unknownField(error)) return put(item);
       throw error;
     });
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
@@ -233,8 +254,12 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
 }
 
 async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<void> {
-  // the organization's first key is made before the job, as the agent tool makes it
-  if (move.direction === 'to_org') await ensureOrgKey(context, move.org);
+  if (move.direction === 'to_org') {
+    // the organization's first key is made before the job, as the agent tool makes it, and no job starts whose record
+    // this browser cannot seal the address of for the members
+    await ensureOrgKey(context, move.org);
+    await orgAddresses(context.store.getState(), login.id, login.email, [move.org]);
+  }
   const job = await startJob(context, move, login.id);
   if (await store(context, move, job, login)) return;
   // a renewal or another change stored a newer version meanwhile: opened and sealed again, once

@@ -19,7 +19,7 @@ statement, together with the device's kind and class, and builds `decisions` fro
   without a class or for cores its class does not offer), `idle` `{session_s, vm_s, workvm_s, workvm_keep_stopped_s,
   browser_s, mac_s, mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size,
   max_size_by_person}` (the cores of the largest work VM, and whether a person set them for this one device, `_workvm`:
-  only such a value holds a test VM, ADR-2054 as corrected on 2026-12-24), `context` `{interval_s,
+  only such a value holds a test VM or a CI VM, ADR-2054 as corrected since), `context` `{interval_s,
   workspace_mib, transcript_mib, wait_s}`, `log_max_mib`, `browser` `{live_max_kbps, search_url}` and
   `guest_operator_root`. A leaf without a stored value is left out, and so
   is a group without any leaf: the device then refuses the work that needs it with `decision_missing <field>` and
@@ -286,8 +286,8 @@ _stored_workvm = _group("workvm")
 
 def _workvm(request: DecisionRequest) -> object:
     """`workvm`: its stored leaves and `max_size_by_person`, computed and never stored: whether `max_size` is an
-    override of this one device, which only a person sets (`set_value`). The device holds the test VM of a `test.run`
-    to `max_size` only then; the default holds the other VMs alone (ADR-2054 as corrected on 2026-12-24)."""
+    override of this one device, which only a person sets (`set_value`). The device holds the VM of a `test.run` or a
+    CI check to `max_size` only then; the default holds the other VMs alone (ADR-2054 as corrected since)."""
     leaves = _stored_workvm(request)
     if not isinstance(leaves, dict):
         return OMIT

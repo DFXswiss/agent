@@ -41,6 +41,7 @@ import { device } from './device-requests';
 import { readBack, readOn } from './reach';
 
 const SECOND_ORG = '0190f000-0000-7000-8000-0000000000e7';
+const FURTHER = '0190f000-0000-7000-8000-0000000000fb';
 const PAGES = [
   { path: '/subscriptions/manage', element: <SubscriptionManager /> },
   { path: '/subscriptions/manage/all', element: <SubscriptionManagerAll /> },
@@ -483,8 +484,10 @@ describe('while the list of the organization is read again', () => {
 describe('the full list of the organization', () => {
   const many = async (w: ManageWorld) => {
     await fill(w);
-    for (let index = 0; index < 8; index += 1)
-      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, body({ name: `Seat ${index}`, email: null }));
+    for (let index = 0; index < 8; index += 1) {
+      const seat = body({ name: `Seat ${index}`, email: `seat-${index}@example.com` });
+      await w.put(`0190f000-0000-7000-8000-00000000080${index}`, seat);
+    }
   };
 
   it('is reached by "Show all" and has search, order and the filters provider and state', async () => {
@@ -688,7 +691,7 @@ describe('adding a subscription to the organization', () => {
     w.t.client.on(list, answer);
     fireEvent.click(screen.getByTestId('orgprogram.check'));
     const refused = await screen.findByTestId('orgprogram.refused');
-    expect(refused).toHaveTextContent('already has a subscription of this account: Second.');
+    expect(refused).toHaveTextContent('already has a subscription of this account: second@example.com (Second).');
     expect(refused).toHaveTextContent('https://chatgpt.com/');
     expect(w.hub.rows.has(sent.subscription_id)).toBe(false);
     // closing it reads the list again
@@ -867,6 +870,7 @@ describe("the actions of the organization's subscriptions", () => {
       email: 'seat@example.com',
       use: null,
       reading: null,
+      failure: null,
       mailbox: null,
       ...(provider === 'openai' && { owned: { org: w.t.org, sameAs: null } }),
     };
@@ -1062,10 +1066,14 @@ describe("the actions of the organization's subscriptions", () => {
     { what: 'mailbox', id: SEAT },
     { what: 'mailbox', id: A },
     { what: 'use', id: SEAT },
+    // an own further subscription of the second provider
+    { what: 'use', id: FURTHER },
   ])('writes the $what of a subscription after the name that was sent before ($id)', async ({ what, id }) => {
     const w = await page({}, undefined, async (world) => {
       await fill(world);
-      await world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
+      const further = programBody({ name: 'Further', email: 'further@example.com' });
+      if (id === FURTHER) await world.put(id, further, { program: true, own: true });
+      else await world.put(id, body({ name: 'Boxed', mailbox: MAILBOX }), id === SEAT ? { own: true } : {});
     });
     const held = await holdRead(w, id);
     const found = await act(id, 'edit');
@@ -1350,6 +1358,22 @@ describe("the actions of the organization's subscriptions", () => {
     await act(id, 'edit');
     expect(found.getByTestId('subcard.name')).toHaveValue('Other');
     expect(found.getByTestId('subcard.note')).toHaveValue('of another writer');
+  });
+
+  it.each(LABELLED)('keeps what was written while a search takes the card away ($provider)', async ({ id, own }) => {
+    const w = await page({}, fullList(own));
+    const found = await act(id, 'edit');
+    // the list is not read again before the end
+    w.t.client.on(own ? 'GET /v1/me/subscriptions' : `GET /v1/orgs/${w.t.org}/subscriptions`, () => {
+      return new Promise(() => undefined);
+    });
+    fireEvent.change(found.getByTestId('subcard.name'), { target: { value: 'New' } });
+    fireEvent.click(found.getByTestId('subcard.save'));
+    await waitFor(() => expect(screen.queryByTestId('subcard.labels')).toBeNull());
+    search('no such subscription');
+    await waitFor(() => expect(screen.queryByTestId(`subcard.${id}`)).toBeNull());
+    search('');
+    expect((await act(id, 'edit')).getByTestId('subcard.name')).toHaveValue('New');
   });
 
   it('logs out with the address of the right provider, sets the mailbox and removes', async () => {
@@ -1750,6 +1774,7 @@ describe('moving a subscription', () => {
       email: 'seat@example.com',
       use: { pool: false, orgs: [] },
       reading: null,
+      failure: null,
       mailbox: null,
     } as const;
     mount(w.t, [{ path: '/s', element: <SubscriptionCard item={item} onChanged={() => (changed += 1)} /> }], '/s');

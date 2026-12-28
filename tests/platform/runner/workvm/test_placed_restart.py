@@ -270,13 +270,14 @@ def test_a_placed_run_whose_record_cannot_be_read_ends_with_the_restart_and_its_
     assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "restart")]
 
 
-@pytest.mark.parametrize("record", ["unreadable", "missing", "never written"])
+@pytest.mark.parametrize(("record", "lasted"), [("unreadable", 0), ("missing", 5000), ("never written", 0)])
 def test_a_placed_run_that_ended_with_the_restart_never_starts_again_on_the_device_of_its_session(
-    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, record: str
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, record: str, lasted: int
 ) -> None:
     """The run ends `restart` for want of its record, and by the operation's next attempt the switch is off. Red before:
     that attempt ran the command a second time, on the session's own device; then its answer lost the resources and the
-    duration the run's row has."""
+    duration the run's row has. Only the look at the runs of the runner before (`reconcile`) measures that duration
+    (`lasted`); a run that ends without a result of its target has 0 there."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)
     write = runkeep._write
@@ -309,9 +310,9 @@ def test_a_placed_run_that_ended_with_the_restart_never_starts_again_on_the_devi
     assert (result["state"], result["reason"], result["tail"]) == ("error", "vm_lost", MAY_HAVE_RUN)
     assert scene[DEVICE_A].world.started == []
     ((run_id, stored, resources),) = rows(scene[DEVICE_A], "SELECT run_id, result, resources FROM runner.test_run")
-    assert (run_id, stored["reason"], stored["duration_ms"]) == (result["run_id"], "restart", 5000)
+    assert (run_id, stored["reason"], stored["duration_ms"]) == (result["run_id"], "restart", lasted)
     assert resources["cpus"] == PARAMS["cpus"]  # ADR-390 section 6: every run says its resources
-    assert (result["resources"], result["duration_ms"]) == (resources, 5000)
+    assert (result["resources"], result["duration_ms"]) == (resources, lasted)
 
 
 def next_runner(devices: dict[str, Device], before: Runs) -> Runs:
@@ -387,11 +388,17 @@ SIZED = {"declared": None, "cpus": 2, "reason": "requested", "message": "No reso
 
 
 def after(
-    device: Device, *earlier: tuple[str | None, dict[str, Any] | None], apart: int = 1, lost: int | None = None
+    device: Device,
+    *earlier: tuple[str | None, dict[str, Any] | None],
+    apart: int = 1,
+    lost: int | None = None,
+    states: str = "",
+    snapshot: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The operation's answer on a device whose runs the hub places no more, after its `earlier` runs: the attempt the
     hub had named and the result of the row. The clock reads `apart` seconds more at each one. The runner kept the
-    result of the run `lost`, which a restart ended."""
+    result of the run `lost`, which a restart ended, and with it the record `snapshot` of the workspace. `states` has a
+    digit per run, whose repetition is the digest of its workspace; without it all runs had the same one."""
     operation(device)
     with psycopg.connect(device.world.dsn, autocommit=True) as conn:
         for index, (placement, result) in enumerate(earlier):
@@ -403,7 +410,7 @@ def after(
                 " %s::jsonb, %s, %s::jsonb)",
                 (
                     f"tr-{index:012x}",
-                    *(OP, SESSION, TASK, WG, WG, "0" * 64, at, at),
+                    *(OP, SESSION, TASK, WG, WG, (states[index] if states else "0") * 64, at, at),
                     None if result is None else json.dumps({"run_id": f"tr-{index:012x}", "state": "error", **result}),
                     placement,
                     json.dumps(SIZED),
@@ -418,6 +425,8 @@ def after(
                 runs.keep = runkeep.Folder(directory=device.world.tmp / "run-files", log=device.world.logs.append)
                 ended = {"run_id": f"tr-{lost:012x}", "reason": "restart", "tail": "collected 3 items"}
                 assert await runs.keep.put(runkeep.LOST, TASK, OP, ended)
+                if snapshot is not None:
+                    assert await runs.keep.put(runkeep.SNAPSHOT, TASK, OP, snapshot)
                 runs.settled.set()
             return await runs.execute(ctx())
 
@@ -494,6 +503,65 @@ def test_an_answer_for_a_run_that_may_have_started_keeps_its_figures_and_claims_
     assert "collected 3 items" in tail
     assert "new run" not in tail
     assert tail.endswith(MAY_HAVE_RUN)
+    assert scene[DEVICE_A].world.started == []
+
+
+UNPROVEN = (ATTEMPT, {"reason": "restart"})
+
+
+@pytest.mark.parametrize("apart", [1, -1], ids=["in order", "clock set back"])
+@pytest.mark.parametrize(
+    ("other", "states", "snapshot", "note"),
+    [
+        (UNPROVEN, "01", None, testrun.UNSURE),
+        (UNPROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, testrun.UNSURE),
+        (UNPROVEN, "10", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, testrun.UNSURE),
+        (UNPROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNSURE),
+        (UNPROVEN, "11", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
+        (PROVEN, "11", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
+        # the record of a later attempt, which exported once more and ended before it had a row
+        (UNPROVEN, "11", {"digest": "2" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
+        (UNPROVEN, "11", {"digest": "1" * 64, "anew": True}, testrun.UNCHECKED),  # of a runner before `requested`
+        (UNPROVEN, "11", {"digest": "2" * 64, "anew": True}, None),
+        (UNPROVEN, "00", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, None),
+        (UNPROVEN, "00", None, None),
+        (PROVEN, "10", {"digest": "0" * 64, "anew": False, "requested": "0" * 64}, testrun.UNSURE),
+        (PROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, None),
+    ],
+)
+def test_an_answer_for_runs_that_may_have_started_says_of_none_on_which_workspace_it_ran(
+    scene: dict[str, Device],
+    *,
+    other: tuple[str, dict[str, Any]],
+    states: str,
+    snapshot: dict[str, Any] | None,
+    note: str | None,
+    apart: int,
+) -> None:
+    """The named run is only the one with the smallest random ID, and nothing says that its command started. Red before:
+    where its digest was another one than the requested, or than the one of the run with the earliest time, the answer
+    said that it ran on the session's workspace; where only the other run's was, it said nothing. Red before as well:
+    where nobody knew the requested workspace, it said that the runs did not all have it."""
+    result = after(scene[DEVICE_A], UNPROVEN, other, apart=apart, lost=1, states=states, snapshot=snapshot)
+    assert (result["run_id"], result["reason"]) == ("tr-000000000000", "vm_lost")
+    said = [text for text in (testrun.ANEW, testrun.UNSURE, testrun.UNCHECKED) if text in result["tail"]]
+    assert said == ([] if note is None else [note])
+    assert result["tail"].endswith(MAY_HAVE_RUN)
+    assert scene[DEVICE_A].world.started == []
+
+
+def test_the_only_run_that_may_have_started_is_given_its_workspace_without_a_word_that_it_ran(
+    scene: dict[str, Device],
+) -> None:
+    """Its row says `vm_lost`, so the answer knows the run and its workspace, but not whether its command started. Red
+    before: the answer said that it ran on the session's workspace."""
+    snapshot = {"digest": "1" * 64, "anew": True, "requested": "0" * 64}
+    lost_vm = (ATTEMPT, {"reason": "vm_lost"})
+    result = after(scene[DEVICE_A], lost_vm, PROVEN, lost=1, states="10", snapshot=snapshot)
+    assert (result["run_id"], result["reason"]) == ("tr-000000000000", "vm_lost")
+    assert testrun.ANEW in result["tail"]
+    assert " ran " not in result["tail"]
+    assert result["tail"].endswith(MAY_HAVE_RUN)
     assert scene[DEVICE_A].world.started == []
 
 

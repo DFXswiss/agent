@@ -112,3 +112,4 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
 - `missing` of a served subscription of a session goes by the present holder of the record, not by `owner_id`, the owner at the use.
 - `outside` therefore also names one that another organization or a person outside holds now; the answer never names that holder.
 - Only the description of `subscription_address` changes: no field, no new reason, no fixture.
+- [SUBSCRIPTION-ADDRESS-REQUIRED](SUBSCRIPTION-ADDRESS-REQUIRED.md) takes `missing` away: a subscription whose address is not stored is no entry of the session, whoever holds it now.

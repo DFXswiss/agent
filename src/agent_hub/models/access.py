@@ -74,9 +74,10 @@ free access:
   (`recheck` after `limits.PROBE`, `Step.probe`) - never until a time that has passed, and never an order without a
   wait (what the runner does with a wait: below, "Nothing free is left");
 - an own subscription whose current version its provider refused (`401`/`403`, a block the hub keeps since ADR-818
-  section 6) or whose current version needs a login (its measuring device reported the token expired or refused
-  since that version was stored, `NEEDS_LOGIN`) is no access for every session - a start, a child session, a session
-  on another access and a decision made again alike (`own_step`, `walk`; ADR-818 amendment of 2026-12-16): the
+  section 6) or whose current version needs a login (its measuring device reported the token expired or refused or
+  its renewal refused since that version was stored, `NEEDS_LOGIN`) is no access for every session - a start, a
+  child session, a session on another access and a decision made again alike (`own_step`, `walk`; ADR-818 amendment
+  of 2026-12-16): the
   incident of 2026-12-16 placed three review children on such a record, and each failed with `401`. It is no access
   until its record changes (a renewal or a login stores a new version) or, for a block that is not confirmed, a
   readable reading of the current version shows the token works again (`limits.read`, `limits._OWN_WORKS`: a confirmed
@@ -84,7 +85,10 @@ free access:
   `own`, so it never bars the free subscriptions of the organization; the paid DFX access keeps its gate - only with
   the setting `fallback_own_to_dfx` or the task's consent (`barred` with `refused`). A running session on it moves at
   its next decision and keeps its order only while nothing is allowed and free (`_holds`). The decision log
-  names it as the excluded candidate `own` (`Reader.logged`);
+  names it as the excluded candidate `own` (`Reader.logged`). This is asked before the device is: a dead record the
+  session's device cannot open, or whose order the device's runner refused, bars the organization's subscriptions no
+  more than on a device that opens it - with nothing else free the session waits there for the next try, as for every
+  own record its device cannot use (`Step.shut`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
   `pooled`, the same for both programs): never an own access and never DFX access;
 - a session of an admin's private organization (ADR-1907, while the switch `admin_private_accesses` is on) finds
@@ -133,7 +137,7 @@ program supplies only its records and limit keys (`_program`): the owner's recor
 `openai_api_key` under `CK` with the limits of the family's own keys (`own_step`, `limits.own_key` with the family), and
 the organizations' `openai_subscription` records (`_program_reads`, ADR-1882; the order `SHARED` with the record's ID,
 its limits kept under that ID; released by the one rule `released_owners`). What still differs has its reason where it
-stands: no DFX access exists for it (`family_of`), the hub compares no accounts of it
+stands: no DFX access exists for it (`family_of`), the rule of a duplicate account is not asked for it yet
 (`_walked`), and its models are those of the family's table (`Reader.serves`). A session that ran on an organization's
 record before the crossing rules applied to its program keeps exactly that one while it stays eligible (`CROSSED_AT`).
 The central relay is no condition of it: it serves such a session as it serves the first program's, only while a central
@@ -154,10 +158,11 @@ Nothing free is left (`order_of`): with a release time among the skipped accesse
 (`wait_until` = the earliest release, `dfx_choice` = a DFX access is barred only by the crossing rule, never while the
 organization's credit is used up, and - for a first order that binds the session to the family of the access it waits
 on - only a DFX access of that family: the bound session could never take one of the other family) - a main session
-on the skipped access with the earliest release, a child session not at all (`model_quota_exhausted`); without a
-release time, or when only an own record that does not open could be waited for, the session gets no access
-(`model_access_unavailable`). A subscription that serves the session but is used up, blocked or refused by the
-runner for a time nobody knows (`HELD`) has a release time for this rule: the time of its next try after
+on the skipped access with the earliest known release (the time of a next try, below, is none: `order_of`), a child
+session not at all (`model_quota_exhausted`); without a release time, or when only an own record that does not open
+could be waited for, the session gets no access (`model_access_unavailable`). A subscription that serves the session
+but is used up, blocked or refused by the runner for a time nobody knows (`HELD`) has a release time for this rule: the
+time of its next try after
 `limits.PROBE` (`pool`, `own_step`). What the runner makes of such an order is unchanged: a running child keeps its
 gateway and its continuation waits until that time (`agent_runner.model.gateways._without_access` `KEEP`,
 `agent_runner.model.retry.align`); a child that has not started yet fails at its start with `model_quota_exhausted`,
@@ -178,8 +183,8 @@ a waiting session, whose order may stay as it is (`agent_hub.models.occasions.ou
 session whose order still names one (`FILE`) gets a new order by the same walk (`_former`). Each excluded one keeps
 its reason: `not_eligible` (the device may not open the owner's records, or the record does not verify by the hub's
 verdict, `agent_hub.subscriptions.verdict`, so "My subscriptions" shows no figure of it), `token` (the measuring device
-reported the record's token expired or refused, `hub.subscription_need`; or the session ran on a
-token file), `blocked` and `deferred` (a central limit), `used_up`
+reported the record's token expired or refused, or its renewal refused, `LOGIN_CAUSES`, `hub.subscription_need`; or the
+session ran on a token file), `blocked` and `deferred` (a central limit), `used_up`
 (`quotas.subscription_state` with the family of the session's model, or a central limit, names a release),
 `not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
 `limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
@@ -230,7 +235,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.agents import combinations, pinning, relay
+from agent_hub.agents import combinations, pinning, programs, relay
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.central import relay as central_relay
@@ -253,13 +258,14 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
+from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Release, Shared, released_in, walk_kinds
-from agent_hub.subscriptions.store import FAMILY_KINDS, family_reading, reading_of, readings_of
+from agent_hub.subscriptions.store import family_reading, reading_of, readings_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
 from agent_hub.usage.binding import online_window
@@ -317,9 +323,6 @@ STEP_WHY = {FREE: moves.RELEASED, USED_UP: moves.EXHAUSTED, MISSING: moves.REMOV
 REASON_WHY = {USED_UP: moves.EXHAUSTED, REFUSES_MODEL: moves.MODEL}
 """Why a session leaves the access of a step by its state, and a subscription of the organization by the reason it is
 excluded for (`agent_hub.models.moves.WHY`); anything else is `unusable`."""
-WALKED_FAMILIES = combinations.PROGRAM_FAMILIES - combinations.RELAYED_FAMILIES
-"""The families of the further programs whose sessions the walk orders like the first program's (`family_of`); a relayed
-family has no step of the walk (`_fixed`)."""
 WAITED = frozenset({USED_UP, REFUSES_MODEL, DEFERRED, RATE_LIMITED})
 """The reasons with a release time a session without any other access waits for: a used-up subscription, one that
 refuses the session's model until the refusal's time has passed, one that is deferred for new placements until
@@ -385,11 +388,18 @@ class Settings:
 
 def family_of(step: str, bound: str | None) -> str:
     """The provider family of the access of `step` for a session bound to `bound`: a subscription and an API key are of
-    the program's own family - `bound` for a further program the walk orders (`WALKED_FAMILIES`), whose records its
-    steps then read (`own_step`, `_program_reads`), else the first program's (`FAMILIES`) -; DFX access is always its
-    own."""
+    the program's own family - `bound` when it is one of the registry (`agent_hub.subscription_kinds`), whose records
+    its steps then read (`record_kind`), else the first program's (`FAMILIES`); a relayed family is none of the registry
+    and has no step of the walk (`_fixed`) -; DFX access is always its own."""
     kind = KIND_OF[step]
-    return bound if bound in WALKED_FAMILIES and kind != "platform" else FAMILIES[kind]
+    return bound if bound is not None and bound in BY_FAMILY and kind != "platform" else FAMILIES[kind]
+
+
+def record_kind(step: str, family: str | None) -> str:
+    """The credential kind of a record of an own step (`subscription`, `api_key`) of the provider family `family` (None:
+    the first program's, `FAMILIES`), by the registry of the subscription kinds."""
+    entry = BY_FAMILY[FAMILIES[step] if family is None else family]
+    return entry.kind if step == "subscription" else entry.api_key_kind
 
 
 def plan(preference: str, family: str | None = None) -> tuple[str, ...]:
@@ -446,6 +456,10 @@ class Step:
     """Why a `refused` own subscription is no access, as the decision log names it (`Reader.logged`): `blocked` (its
     provider refused its current version, `limits.BLOCKED`) or `token` (its current version needs a login,
     `NEEDS_LOGIN`); None for every other state."""
+    shut: datetime | None = None
+    """A `refused` own subscription the session's device could not use besides - it cannot open the record, or its
+    runner refused it - is tried again there at this time: with nothing else free the session waits for it (`walk`) and
+    does not keep an order the device cannot carry out (`_holds`). None for every other access."""
     rank: float | None = None
     """The selection figure of a free subscription (`product`, in percent, unrounded), None without a measured one:
     the walk compares the owner's own subscription with the organization's by it (`walk`)."""
@@ -498,11 +512,12 @@ def walk(
     there and never crosses to the other family; `logs`: the session's task has read production logs - a step whose
     family and kind are outside the permitted provider families (`combinations.logs_permitted`) is left out whatever
     the settings allow, and offered as no choice (ADR-775 section 3 as amended on 2026-12-23, `Outcome.logs`). An own
-    subscription its provider refused or that needs a login (`refused`) is no access and
-    names no release, for every session (module docstring), and - like a missing record - puts the owner into no
-    class `own`: it never bars a free subscription of the organization. The paid DFX access (`platform`) stays barred
-    for such an owner without the setting `fallback_own_to_dfx` or the task's consent (`barred` with `refused`): the
-    owner's order of 2026-12-16 opened the free subscriptions, no paid access."""
+    subscription its provider refused or that needs a login (`refused`) is no access and names no release - only the
+    time of the next try on a device that cannot use it (`Step.shut`) -, for every session (module docstring), and -
+    like a missing record - puts the owner into no class `own`: it never bars a free subscription of the
+    organization. The paid DFX access (`platform`) stays barred for such an owner without the setting
+    `fallback_own_to_dfx` or the task's consent (`barred` with `refused`): the owner's order of 2026-12-16 opened the
+    free subscriptions, no paid access."""
     out = Outcome()
     own = pool_used_up = refused = False
     for step in plan(preference, family):
@@ -519,6 +534,8 @@ def walk(
                 # free subscriptions of the organization (the owner's order of 2026-12-16, "nimm die abos die frei
                 # sind"); the paid DFX access keeps its consent gate (`barred` with `refused`)
                 refused = refused or found.state == REFUSED
+                # one the device cannot use besides is tried again there, as every record it cannot use (`Step.shut`)
+                out.releases += [] if found.shut is None else [(found.shut, step, None)]
                 continue
             own = True  # the owner belongs to `own` even when the required model needs another access
             if serves(step):
@@ -545,7 +562,7 @@ def walk(
 
 
 def outranks(rank: float | None, than: float | None) -> bool:
-    """A selection figure beats another (`product`): a measured one beats an unmeasured one, a higher one a lower
+    """A selection figure beats another (`product`): a measured one beats one without a figure, a higher one a lower
     one; an equal one does not - the tie goes by the order of the choice (`order_key`, the walk's order)."""
     return rank is not None and (than is None or rank > than)
 
@@ -647,11 +664,16 @@ def order_of(out: Outcome, *, depth: int, credit_exhausted: bool, binds: bool = 
     choice = out.choice and not credit_exhausted
     if depth > 0:
         return Order(wait_until=until, dfx_choice=choice, reason=QUOTA)
-    # the skipped access with the earliest release a session can start on, the first of the walk on a tie
-    startable = [(when, index) for index, (when, _step, found) in enumerate(out.releases) if found is not None]
+    # the skipped access with the earliest known release a session can start on, the first of the walk on a tie; one
+    # used up for an unknown time only without a known release: the time of its next try is none (`Step.probe`), as
+    # within the organization's subscriptions (`pool`). The wait ends at the earliest time of all, so the session looks
+    # again at that next try
+    startable = [
+        (found.probe, when, index) for index, (when, _step, found) in enumerate(out.releases) if found is not None
+    ]
     if not startable:
         return Order(wait_until=until, dfx_choice=choice, reason=UNAVAILABLE)
-    _when, step, held = out.releases[min(startable)[1]]
+    _when, step, held = out.releases[min(startable)[2]]
     assert held is not None  # only a startable release was taken
     kind = KIND_OF[step]
     if binds:
@@ -825,7 +847,7 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
     subscription as well - its 5-hour window and week whole, capped by the week of Fable -, as the Fable variant of
     "My subscriptions" counts it (`summary.for_fable`, `summary.window_product`); for any other session a week of
     Fable is no window of the figure. None without a reading and for one that reports none of these windows: such a
-    subscription is not measured and ranks after every measured one (`order_key`); among the unmeasured ones, and as
+    subscription is not measured and ranks after every measured one (`order_key`); among those without a figure, and as
     the fallback when nothing is measured, it stays eligible.
 
     A readable reading that reports one of the two windows and not the other is measured, the missing window whole
@@ -875,7 +897,7 @@ def _read_at(reading: dict[str, Any] | None) -> tuple[Sequence[dict[str, Any]] |
 
 
 LOGIN_CAUSES = (
-    "(n.cause IN ('token_expired', 'token_refused') OR (n.cause = 'renewal_failed' AND c.kind = 'openai_subscription'))"
+    "n.cause IN ('token_expired', 'token_refused', 'renewal_failed', 'login_incomplete')"
     " AND n.fetched_at >= c.updated_at"
 )
 """SQL over a need `n` and its record `c`: the record's current version needs a login (`NEEDS_LOGIN`,
@@ -884,12 +906,12 @@ NEEDS_LOGIN = (
     "SELECT n.credential_id::text FROM hub.subscription_need n JOIN hub.credential c ON c.id = n.credential_id"
     " WHERE n.credential_id = ANY(%b) AND " + LOGIN_CAUSES
 )
-"""The records whose measuring device reported that their token expired or was refused (`quota.need`, 05-runner.md
-section 10.6a): the hub's only knowledge of a record's token - its `expires_at` is sealed in the record. Only a
-report made since the record's newest version was stored counts: a new login or a renewal stores a new version, and a
-report from before it is about the token it replaced. A subscription of the second agent program (ADR-1882) counts
-with `renewal_failed` as well: the provider refused its renewal, or the usage endpoint still answers `401` for the
-renewed login. A `403` of that endpoint is never reported as one of these causes."""
+"""The records whose measuring device reported that their token expired or was refused, or that their renewal failed
+(`quota.need`, 05-runner.md section 10.6a): the hub's only knowledge of a record's token - its `expires_at` is sealed
+in the record. Only a report made since the record's newest version was stored counts: a new login or a renewal stores
+a new version, and a report from before it is about the token it replaced. The causes are the same for both agent
+programs: `renewal_failed` says that the provider refused the renewal, or that the usage endpoint still answers `401`
+for the renewed login - never that a renewal failed for a passing reason, nor a `403` of that endpoint."""
 
 
 def needing_login(connection: Connection, records: Sequence[UUID]) -> set[str]:
@@ -945,10 +967,12 @@ def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgRead
     reads without naming it are kept under the family's key of its organization as well (`store.access_keys`), so they
     count with those of its ID. Each record's verdict is the one rule of both programs (`verdict.of_records`), by which
     the first program's candidates are judged as well: by the digest of the stored bytes, with the signature checks
-    this process keeps since before it served (`verdict.warm`). It is asked here and not kept in the prepared lists,
-    which serve the walk the releases of the first program alone (ADR-1963, section 1b). Only a record whose use
-    names its organization is read (`shared.SERVES_OWNER`)."""
-    kind = FAMILY_KINDS[family]
+    this process keeps since before it served (`verdict.warm`). The prepared lists hold these records with a verdict as
+    well (`Prepared.programs`), for the check of an outage (`org_outage`), but serve the walk the releases of the first
+    program alone; the walk asks for the verdict itself, because the union of several lists an admin's private
+    organization reads names none of them (ADR-1963, section 1b). Only a record whose use names its organization is
+    read (`shared.SERVES_OWNER`)."""
+    kind = record_kind("subscription", family)
     primary = org_record(connection, scope.org, kind)
     unnamed = {} if primary is None else {primary: scope.org}
     for org, record in shared_rule.admin_records(connection, scope.org, scope.admin, kind).items():
@@ -1017,6 +1041,28 @@ def _no_row() -> summary.Row | None:
     return None
 
 
+def _kept_reads(connection: Connection, scope: Scope) -> OrgReads:
+    """`_org_reads`, made once per organization in a pass of `decide_again` (`Scope.shared`)."""
+    if scope.shared is None:
+        return _org_reads(connection, scope)
+    key = _org_key(scope)
+    found: OrgReads | None = scope.shared.get(key)
+    if found is None:
+        found = scope.shared[key] = _org_reads(connection, scope)
+    return found
+
+
+def _opened_owners(connection: Connection, scope: Scope, reads: OrgReads) -> set[UUID]:
+    """The owners of the records `reads` whose key the session's device holds, by the one release rule of an
+    organization's subscriptions (`released_owners`, ADR-1882 amendment of 2026-12-23); without the answer asked ahead
+    (`Asked`) only the owners of a verified record are asked for."""
+    if reads.asked is not None and reads.asked.device == scope.device:
+        return reads.asked.eligible()
+    verified = zip(reads.releases, reads.verdicts, strict=True)
+    owners = [release.owner for release, verdict in verified if verdict == summary.VERIFIED]
+    return released_owners(connection, scope.device, owners)
+
+
 def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     """The further subscriptions the one rule releases for the organization (ADR-788), each with the limit the hub
     keeps centrally for it (`limits.state`) - the state "My subscriptions" shows of it. The reads that do not depend
@@ -1025,21 +1071,13 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     in one statement (ADR-1191 section 4: no statement per subscription and session)."""
     kept = {} if scope.shared is None else scope.shared
     org_key = _org_key(scope)
-    reads = kept.get(org_key)
-    if reads is None:
-        reads = kept[org_key] = _org_reads(connection, scope)
+    reads = _kept_reads(connection, scope)
     releases, verdicts, stale, readings = reads.releases, reads.verdicts, reads.stale, reads.readings
     # the drafts depend on the session only by its device (eligibility) and its model's family (`subscription_state`)
     drafts_key = ("drafts", *org_key, scope.device, scope.family)
     if drafts_key in kept:
         return list(kept[drafts_key])
-    # the one release rule of an organization's subscriptions (`released_owners`, ADR-1882 amendment of 2026-12-23)
-    if reads.asked is not None and reads.asked.device == scope.device:
-        eligible = reads.asked.eligible()
-    else:
-        verified = zip(releases, verdicts, strict=True)
-        owners = [release.owner for release, verdict in verified if verdict == summary.VERIFIED]
-        eligible = released_owners(connection, scope.device, owners)
+    eligible = _opened_owners(connection, scope, reads)
     held = limits.states_in(reads.active)
     found = []
     for key, release, verdict in zip(reads.keys, releases, verdicts, strict=True):
@@ -1403,6 +1441,8 @@ class Facts:
     depth: int
     preference: str
     model: str | None
+    """The model the access is decided for (`DECIDED_MODEL`); for a session of a further agent program the one the hub
+    sends to its device (`facts_of`, `PROGRAM_MODELS`)."""
     required: bool
     settings: Settings
     platform_device: bool
@@ -1530,6 +1570,17 @@ PINNED_JOIN = (
 attempt, a subagent - reads the same row; and, read first, the own combination of a subagent that has one (`sc`): a
 review subagent of the accepted second program (ADR-1882, `agent_hub.agents.review_child`), or one the hub chose the
 other program for (`agent_hub.agents.choice.for_child`)."""
+PROGRAM_MODELS = (
+    "ARRAY[s.requested_model, "
+    + SETTING_MODEL
+    + ", CASE WHEN "
+    + OWN_PROGRAM
+    + " THEN sc.model_id ELSE t.model_id END]"
+)
+"""SQL over `PINNED_JOIN`: the models named for a session of a further agent program, the first one first: its
+request's, that of its owner's setting for subagents, and its own combination's or - only without one (`OWN_PROGRAM`) -
+its task's; never the owner's default. The device state reads the same (`agent_hub.sessions.device_state.SESSIONS_SQL`).
+The session runs the first one of its family, else the family's default (`programs.session_model`)."""
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
@@ -1538,7 +1589,8 @@ SESSION = (
     " " + LOGS_READ + ", COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family,"
     " c.provider_family), COALESCE(sc.access_kind, c.access_kind),"
     " COALESCE(s.agent_profile, t.agent_profile) IS NOT NULL,"
-    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency, %s = ANY(d.features)"
+    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency, %s = ANY(d.features),"
+    " " + PROGRAM_MODELS + ""
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
 )
@@ -1663,7 +1715,9 @@ def facts_of(
         depth=row[3],
         # a pinned task's access kind and family hold whatever the owner's preference says (ADR-1027)
         preference=row[4] if pinned is None else pinned.kind,
-        model=row[5],
+        # a further program's session runs what the device state names, never the owner's default model: a limit of a
+        # refused model is kept under that name
+        model=row[5] if pinned is None or not pinned.further else programs.session_model(pinned.family, *row[25]),
         required=bool(row[6]),
         settings=Settings(own_to_dfx=row[7], operator_to_platform=row[8], consent=row[9]),
         platform_device=bool(row[10]),
@@ -1746,41 +1800,41 @@ def released_owners_sent(connection: Connection, device: UUID, owners: Iterable[
     return eligible_owners_sent(connection, device, owners)
 
 
-def _own_record(connection: Connection, facts: Facts, kind: str) -> Step | None:
-    """The one check of an own record of `kind` for every program (module docstring): `missing` without the owner's
-    primary record, `unusable` until `RECHECK` while the session's device cannot open it (no `CK`), None when the
-    device may open it - the caller decides the rest."""
-    kept = None if facts.verified is None else facts.verified.shared
-    if not has_record(connection, facts.owner, kind, kept):
-        return Step(MISSING)
+def _shut_until(connection: Connection, facts: Facts, held: Iterable[limits.Limit]) -> datetime | None:
+    """Until when the session's device cannot use an own record its owner has, for every program (module docstring):
+    `RECHECK` from now while it cannot open it (no `CK`), else the end of its runner's refusal among the record's limits
+    `held` (`limits.refuse`); None when it can."""
     if not is_eligible(connection, facts.device, facts.owner):
-        return Step(UNUSABLE, until=recheck(facts.now, RECHECK, facts.waiting))
-    return None
+        return recheck(facts.now, RECHECK, facts.waiting)
+    return limits.refused_by(held, {facts.device}, facts.now, facts.session)
 
 
 def own_step(connection: Connection, facts: Facts, step: str, model: str | None = None) -> Step:
     """The owner's own access of a step (module docstring), for either agent program: the subscription is used up by the
     rule of "My subscriptions" with its latest limit and the limit the hub keeps centrally (`quotas.own_release`), for a
-    required model with the week of its family, and while it refused the session's model (`limits`, HOT-26); an API key
-    never is. A record the runner of the device refused (`limits.refuse`) is not usable there while the refusal holds. A
-    subscription its provider refused (`401`/`403`, `limits.BLOCKED`) or whose current version needs a login
-    (`own_refusal`) is `refused`, with the release it has besides that: no access for any session (`walk`).
+    required model with the week of its family, and - while that rule finds it usable - while it refused the session's
+    model (`limits`, HOT-26); an API key never is.
+    A subscription its provider refused (`401`/`403`, `limits.BLOCKED`) or whose current version needs a login
+    (`own_refusal`) is `refused`, with the release it has besides that: no access for any session (`walk`), on whatever
+    device - asked before the device is, so a dead record bars nothing where the device cannot use it either
+    (`Step.shut`). Any other record the device cannot open, or that its runner refused while the refusal holds
+    (`limits.refuse`), is not usable there (`_shut_until`).
     `model`: the model the session runs on a subscription (`Reader.model`, None: the subscription's default) - the
     one check of the model for the owner's own subscription and for the organization's (`Scope.model`). A session of the
     second program names only other records and keys (`_program`): the record of its family's kind, its limits under the
     family's key (`limits.own_key`, `limits.own_api_key` with the family) and its reading (`store.family_reading`)."""
     program = _program(facts)
     family = None if program is None else program.family
-    kind = CREDENTIAL[step] if program is None else replace(program, kind=step).credential_kind
-    found = _own_record(connection, facts, kind)
-    if found is not None:
-        return found
+    kind = record_kind(step, family)
+    if not has_record(connection, facts.owner, kind, None if facts.verified is None else facts.verified.shared):
+        return Step(MISSING)
     own = (limits.own_key if step == "subscription" else limits.own_api_key)(facts.owner, family)
     # one read of the record's limits serves the runner's refusal, the release and the marks of its provider
     held = limits.active(connection, [own], facts.now).get(own, [])
-    barred_until = limits.refused_by(held, {facts.device}, facts.now, facts.session)
-    if barred_until is not None:
-        return Step(UNUSABLE, until=barred_until)
+    why = own_refusal(connection, facts.owner, held, kind) if step == "subscription" else None
+    shut = _shut_until(connection, facts, held)
+    if shut is not None and why is None:
+        return Step(UNUSABLE, until=shut)
     if step == "api_key":
         return Step(FREE)
     reading = (
@@ -1790,7 +1844,7 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
     )
     windows = [] if reading is None else reading["windows"]
     week = quotas.model_family(model) if facts.required and model is not None else None
-    # the release besides a block: a block has none; the block itself is read below (`own_refusal`)
+    # the release besides a block: a block has none; the block itself is read above (`own_refusal`)
     release = quotas.own_release(
         connection, facts.owner, windows, facts.now, family=week, blocked=False, held=held, program=family
     )
@@ -1799,8 +1853,10 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
         for limit in held
         if limit.kind == limits.REFUSED_MODEL and limit.model == model and limit.until is not None
     ]
-    ends = [*([] if release is None else [release]), *refused]
-    latest = max(ends) if ends else None
+    # the state of the whole subscription first, a refusal of the session's model only while that is not used up - as
+    # the organization's subscriptions are judged (`candidates`, `KEPT`): the refusal neither moves its release nor
+    # makes an unknown one known
+    latest = release if release is not None else max(refused, default=None)
     # a release that is not after `now` is unknown (`quotas.subscription_state` answers `now` for a limit without a
     # known end): the subscription is used up and no time is named, as `candidates` and the model picker
     # (`choice._release`) read it - never a wait until a time that has passed already
@@ -1808,12 +1864,11 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
     # used up - for a time nobody knows: tried again after `limits.PROBE`, a wait and never an order without one
     probe = latest is not None and until is None
     retry = recheck(facts.now, limits.PROBE, facts.waiting) if probe else until
-    why = own_refusal(connection, facts.owner, held, kind)
     if why is not None:
         # its provider refused the current version (`401`/`403`), or that version needs a login: no access for any
         # session, and no release time, until the record changes - with the time of the next try when it is used
         # up besides for a time nobody knows
-        return Step(REFUSED, until=retry, lasting=probe, probe=probe, why=why)
+        return Step(REFUSED, until=retry, lasting=probe, probe=probe, why=why, shut=shut)
     if latest is not None:
         return Step(USED_UP, until=retry, probe=probe)
     # its selection figure, as the organization's subscriptions are ranked by it (`walk`, `_higher_pool`)
@@ -1831,15 +1886,13 @@ OWN_NEEDS_LOGIN = (
 measuring device made since its newest version was stored. A renewal or a login stores a new version, which ends it."""
 
 
-def own_refusal(
-    connection: Connection, owner: UUID, held: Iterable[limits.Limit], kind: str = CREDENTIAL["subscription"]
-) -> str | None:
+def own_refusal(connection: Connection, owner: UUID, held: Iterable[limits.Limit], kind: str) -> str | None:
     """Why the owner's own subscription is no access for any session (module docstring), None while it may serve:
     `blocked` while its provider's refusal of its current version holds (`held`: the limits of `limits.own_key` that
     hold now; a block ends with the record's next version, `limits.renewed`, or - while it is not confirmed - a
     readable reading of the current one, `limits.read`), else `token` while its current version needs a login
     (`OWN_NEEDS_LOGIN`). The one check of the decision (`own_step`) and the model picker (`agent_hub.models.choice`).
-    `kind`: the credential kind of the subscription, the first program's without one."""
+    `kind`: the credential kind of the subscription (`record_kind`)."""
     if any(limit.kind == limits.BLOCKED for limit in held):
         return BLOCKED
     return TOKEN if connection.execute(OWN_NEEDS_LOGIN, (owner, kind)).fetchone() is not None else None
@@ -1868,30 +1921,55 @@ ORCHESTRATOR_ORG = (
 )
 """The session's organization is the private organization of its owner, the owner its only active user member."""
 OWNER_ORGS = (
-    "SELECT m.org_id FROM hub.org_member m JOIN hub.org_member d ON d.org_id = m.org_id"
-    " AND d.principal_id = %(device)s AND d.removed_seq IS NULL WHERE m.principal_id = %(owner)s AND m.kind = 'user'"
-    " AND m.removed_seq IS NULL AND m.org_id <> %(org)s ORDER BY m.org_id"
+    "SELECT d.principal_id::text, m.org_id FROM hub.org_member m JOIN hub.org_member d ON d.org_id = m.org_id"
+    " AND d.principal_id = ANY(%(devices)s::uuid[]) AND d.removed_seq IS NULL WHERE m.principal_id = %(owner)s"
+    " AND m.kind = 'user' AND m.removed_seq IS NULL AND m.org_id <> %(org)s ORDER BY m.org_id"
 )
-"""The other organizations the owner is an active user member of in which the device acts, by ID."""
+"""`(device, organization)` for every other organization the owner is an active user member of in which one of the
+devices acts, by the organization's ID."""
+
+
+def orchestrator_orgs(
+    connection: Connection, org: UUID | str, owner: UUID | str, devices: Iterable[UUID | str]
+) -> dict[str, list[UUID]]:
+    """By device of `devices`, the organizations whose subscriptions may serve a hosted orchestrator of `owner` in
+    `org` there, by ID: the one rule of the decision (`pool_org`, for its one device) and of the placement
+    (`agent_hub.scheduler.reach`, for every candidate). Empty unless `org` is the private organization of `owner`; a
+    device that acts in no such organization is left out."""
+    names = {"owner": owner, "org": org, "devices": [str(device) for device in devices]}
+    private = connection.execute(ORCHESTRATOR_ORG, names).fetchone()
+    if private is None or not private[0]:
+        return {}
+    found: dict[str, list[UUID]] = {}
+    for device, serving in connection.execute(OWNER_ORGS, names).fetchall():
+        found.setdefault(str(device), []).append(UUID(str(serving)))
+    return found
 
 
 def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
-    """The organization has subscriptions for a session on the device: a further subscription released for it that
-    the device may open, for a session of the second agent program a record of its family that the device may open
-    (`_program_reads` reads the same ones). The access kind the task is pinned to is not asked, for either program:
-    the hosted orchestrator runs on the organization's subscriptions
-    (`pooled`), and on its owner's own access only where no organization serves it. The session's device opens the
-    record for the same organizations (`agent_runner.model.ordered._served_opened`): an active user membership of the
-    owner is enough, for either program."""
+    """The organization has subscriptions for a session on the device, by the reads and the two conditions of its pool
+    (`_shared`), for either agent program: a record that verifies by the hub's verdict and that the device may open.
+    One without such a record serves nothing, so the next organization is asked. The access kind the task is pinned to
+    is not asked, for either program: the hosted orchestrator runs on the organization's subscriptions (`pooled`), and
+    on its owner's own access only where no organization serves it. The session's device opens the record for the same
+    organizations (`agent_runner.model.ordered._served_opened`): an active user membership of the owner is enough, for
+    either program."""
     program = _program(facts)
-    if program is not None:
-        kind = FAMILY_KINDS[program.family]
-        held = org_record(connection, org, kind) is not None or (
-            facts.takes_further and bool(shared_rule.org_further(connection, org, kind))
-        )
-        return held and bool(released_owners(connection, facts.device, [org]))
-    releases = released_in(connection, [str(org)], facts.platform, kinds=walk_kinds())
-    return bool(released_owners(connection, facts.device, [release.owner for release in releases]))
+    scope = Scope(
+        facts.session,
+        org,
+        facts.device,
+        facts.platform,
+        None,
+        facts.now,
+        shared=None if facts.verified is None else facts.verified.shared,
+        program=None if program is None else program.family,
+        takes_further=facts.takes_further,
+    )
+    reads = _kept_reads(connection, scope)
+    opened = _opened_owners(connection, scope, reads)
+    judged = zip(reads.releases, reads.verdicts, strict=True)
+    return any(verdict == summary.VERIFIED and release.owner in opened for release, verdict in judged)
 
 
 def pool_org(connection: Connection, facts: Facts) -> UUID | None:
@@ -1899,21 +1977,16 @@ def pool_org(connection: Connection, facts: Facts) -> UUID | None:
     `agent_runner.model.hosted.pool_org_of`): for a main session whose effective rights profile is the built-in
     `orchestrator` (the name the hub gives only to the tasks it created as hosted orchestrators and locks there,
     ADR-320 section 3; since ADR-912 with its read-only lookups) in the private organization of its owner, the first
-    organization by ID the owner is an active user member of, in which the device acts and that has subscriptions for
-    it; None for every other session."""
+    organization by ID the owner is an active user member of, in which the device acts (`orchestrator_orgs`) and that
+    has subscriptions for it (`_served`: verified ones the device may open); None for every other session. The placement
+    asks the same of every candidate device (`agent_hub.scheduler.reach`)."""
     if facts.depth != 0:
         return None
     profile = effective(connection, facts.session)
     if profile is None or profile.name != ORCHESTRATOR:
         return None
-    names = {"owner": facts.owner, "org": facts.org, "device": facts.device}
-    private = connection.execute(ORCHESTRATOR_ORG, names).fetchone()
-    if private is None or not private[0]:
-        return None
-    for (org,) in connection.execute(OWNER_ORGS, names).fetchall():
-        if _served(connection, facts, org):
-            return UUID(str(org))
-    return None
+    serving = orchestrator_orgs(connection, facts.org, facts.owner, [facts.device]).get(str(facts.device), [])
+    return next((org for org in serving if _served(connection, facts, org)), None)
 
 
 def admin_served(connection: Connection, facts: Facts) -> tuple[UUID, ...]:
@@ -1977,11 +2050,12 @@ class Reader:
         return not self.facts.required or self.facts.model in self.catalog.allowed[kind]
 
     def model(self) -> str | None:
-        """The model the session runs on a subscription: the model it prefers when the catalog - for the second program
-        its family's table - allows it there, else the subscription's default (None)."""
+        """The model the session runs on a subscription: the model it prefers when the catalog allows it there, else the
+        subscription's default (None). For the second program it is the model the hub sends to the device, which is
+        always named (`Facts.model`): the family's default is no None, so a refusal of it matches."""
         model, program = self.facts.model, _program(self.facts)
         if program is not None:
-            return model if combinations.model_allowed(self.catalog, program, model) else None
+            return model
         return model if model is not None and model in self.catalog.allowed["subscription"] else None
 
     def look(self, step: str) -> Step:
@@ -2092,9 +2166,9 @@ LOGGED = (
 
 
 def _text(candidate: Candidate) -> str:
-    """A candidate in the log line: `<key>=<rank>`, `<key>=unmeasured` or `<key>=<reason>`."""
+    """A candidate in the log line: `<key>=<rank>`, `<key>=unread` (no figure) or `<key>=<reason>`."""
     rank = candidate.rank
-    return f"{candidate.key}={candidate.reason or ('unmeasured' if rank is None else format(rank, '.1f'))}"
+    return f"{candidate.key}={candidate.reason or ('unread' if rank is None else format(rank, '.1f'))}"
 
 
 def applies(facts: Facts, order: Order) -> bool:
@@ -2585,7 +2659,7 @@ def _judge(
         catalog,
         hosted or facts.org,
         keep,
-        waits=runs is not None and runs[3] is not None,
+        waits=runs is not None and _waiting(runs),
         locked=locked,
         gateway=_gateway(connection, facts),
         admin=() if hosted is not None else admin_served(connection, facts),
@@ -2682,10 +2756,10 @@ def _walked(
     hosted: UUID | None,
     runs: Sequence[Any] | None,
 ) -> Order:
-    """The order the walk of the session's steps gives (module docstring), the same for both agent programs. The hub
-    compares accounts of the first program's records alone, so the rule of a duplicate account asks nothing for the
-    second. A hosted orchestrator whose family production logs bar goes through the walk, which leaves every step out
-    (`Outcome.logs`)."""
+    """The order the walk of the session's steps gives (module docstring), the same for both agent programs. The rule
+    of a duplicate account is asked for the first program alone; the hub keeps the accounts of both
+    (`subscriptions.accounts`). A hosted orchestrator whose family production logs bar goes through the walk, which
+    leaves every step out (`Outcome.logs`)."""
     program = _program(facts)
     if hosted is not None and (program is None or not _logs_bar(facts)):
         out = pooled(reader.serves, reader.look)
@@ -2811,15 +2885,27 @@ def _running(
     return None, None
 
 
+def _waiting(current: Sequence[Any]) -> bool:
+    """The session of the order `current` waits for an access, so any free one takes it. Not one with the mark `crossed`
+    (`CROSSED_AT`) that only the hold by urgency pauses (`urgency.REASON`): its subscription serves it, and the hold
+    moves no session to another access (ADR-1148 section 4 point 1), while a new walk would apply the crossing rules and
+    take the subscription away. A session without the mark is walked anew under a hold."""
+    if current[3] is None:
+        return False
+    crossed = len(current) > CROSSED_AT and bool(current[CROSSED_AT])
+    return not (crossed and current[REASON_AT] == urgency.REASON)
+
+
 def _staying(reader: Reader, current: Sequence[Any] | None, duplicate: bool) -> Outcome | None:
     """The walk that keeps a running session on the access it runs on (ADR-818 section 6: a session is moved only
     when its access must change; ADR-081 section 4: no flapping, a running session is never moved back): the walk
     with every other free access taken as used up, when it still reaches the step of the session's access and finds
     that free - the owner's preference still names the step, the crossing rules still allow it, its catalog serves
     the session's model. None for a session without an order a runner carried out, for one that waits (any free
-    access takes it), and when the access cannot stay: then the walk decides. A session whose order carries the mark
-    `crossed` (`CROSSED_AT`) keeps exactly its subscription without the crossing rules."""
-    if current is None or current[0] is None or current[3] is not None or not current[4]:
+    access takes it, `_waiting`), and when the access cannot stay: then the walk decides. A session whose order carries
+    the mark `crossed` (`CROSSED_AT`) keeps exactly its subscription without the crossing rules, also while the hold by
+    urgency pauses it."""
+    if current is None or current[0] is None or _waiting(current) or not current[4]:
         return None
     step = OPERATOR if current[1] in (SHARED, FILE) else current[0]
 
@@ -2850,8 +2936,9 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
     other access is allowed (ADR-081 section 4 point 7): the refusal follows a renewal as a rule, the runner continues
     the session on the renewed record, and a session whose access was taken away instead would fail. With another
     access allowed the hub moves it like any session whose access cannot be used. The same for both agent programs, each
-    with the record of its own family (`own_step`): the stored record ends the block (`limits.renewed`). A refusal of
-    the runner (`UNUSABLE`) or a used-up record is no such case; neither is a pin whose steps name no subscription (a
+    with the record of its own family (`own_step`): the stored record ends the block (`limits.renewed`). A record the
+    session's device cannot open or whose order its runner refused (`UNUSABLE`, `Step.shut`) or a used-up one is no such
+    case; neither is a pin whose steps name no subscription (a
     relayed family, an API key), nor a task that has read production logs while its pinned family is outside the
     permitted provider families: its step is left out, fail closed (ADR-775 section 3 as amended on 2026-12-23,
     `_logs_bar`)."""
@@ -2862,7 +2949,8 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
         program = _program(facts)
         if program is None or program.kind != "subscription" or _logs_bar(facts):
             return False
-    return reader.look("subscription").state == REFUSED
+    found = reader.look("subscription")
+    return found.state == REFUSED and found.shut is None
 
 
 def label_of(order: Order) -> str | None:
@@ -2924,12 +3012,13 @@ CURRENT = (
     "SELECT kind, source, key, wait, applied, cause->>'reason', crossed FROM hub.session_access WHERE session_id = %s"
 )
 """The current order of a session as far as a new decision is compared with it (`(kind, source, key, wait,
-applied)`), the reason it names (`REASON_AT`; only the rule of the hold by urgency reads it, `_over`) and its mark
+applied)`), the reason it names (`REASON_AT`; read for the hold by urgency only: `_over`, `_waiting`) and its mark
 `crossed` (`CROSSED_AT`)."""
 REASON_AT = 5
 """The place of the order's reason in a row of `CURRENT`, after the five columns a decision compares."""
 CROSSED_AT = 6
-"""The place of the mark `crossed` in a row of `CURRENT` (hub migration 20261227164741_session_access_crossed): the
+"""The place of the mark `crossed` in a row of `CURRENT` (hub migrations 20261227164741_session_access_crossed
+and 20261228100237_session_access_crossed_held, the second for the sessions the hold by urgency paused then): the
 session ran on this subscription of the organization before the one walk applied the crossing rules to its program, and
 it keeps exactly that one while it stays eligible (`_staying`). No decision sets it; one for another subscription clears
 it (`RECORD`)."""

@@ -39,7 +39,8 @@
   `last_transition` is the newest that holds: a `shadow` one, or a `live` one that was claimed - whatever GitHub
   answered, but a failure that passes by itself, which is repeated a few times (`_lost_again`) - or has not run and can
   still run within `LIVE_WINDOW`; a `live` one that never reached GitHub, recorded `stale` or expired unrun, releases
-  the transition, so the planner records the next attempt under a new key.
+  the transition, so the planner records the next attempt under a new key. The hub records none `live` any more
+  (`record_new`); only an earlier version's are.
   `transition_shown`: the reader showed the result of that newest holding `ready` or `draft_hold` of the head - the view
   is a draft after a hold or Ready after a Ready, or the reader recorded that `draft` change after the intent
   (`hub.core_pull_change`), so a held head a bot or app takes out of draft is held back again. `light_seen`: the reader
@@ -50,9 +51,10 @@
   status, the hub's own `agent/hub` among them. A repository whose light workflows `light.RUNS` does not name has no
   known run, so its start is recorded once per head (`plan.record_dispatch`), never held back on a guess.
 - `record_new`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
-  (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new. The planner's `ready` is never `LIVE`: Ready has one
-  path, `prflow.ready`. A start of the light checks marked while the
-  review records decide (`plan.hub_starts`) is always `LIVE`: the hub carries it out itself (`prflow.dispatch`).
+  (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new. The planner's `ready` and `draft_hold` are never
+  `LIVE`: Ready has one path, `prflow.ready`, and a draft hold is not written (`prflow.live`). A start of the light
+  checks marked while the review records decide (`plan.hub_starts`) is always `LIVE`: the hub carries it out itself
+  (`prflow.dispatch`).
   While they decide, `read_done` counts only the marked dispatches, and only the unmarked ones while they do not.
 
 Every statement reads or writes one pull request through an index, or at most `limit` candidates; none takes a lock
@@ -79,6 +81,7 @@ from .plan import (
     AGAIN_TRIES,
     CARRIED,
     LIMITED_TRIES,
+    RECORDED,
     RECORDS,
     RECORDS_WRITES,
     TIME_LIMIT,
@@ -375,9 +378,9 @@ def read_done(
     out (`plan.CARRIED`) was never written, so it stands for nothing - its key is another one (`plan.standing_key`) -
     and the lost writes are named (`plan.Done.lost`), with those that never left the hub (`plan.Done.unsent`) and those
     that may have reached GitHub and are repeated (`_lost_again`): such a dispatch or recovery of the light checks
-    starts no wait for its run, unlike one `prflow.dispatch` carries out (`records`); the shadow `ready`, whose Ready
-    has its own path, counts as before, and `transitions` counts every row, so an attempt's number is never used
-    twice."""
+    starts no wait for its run, unlike one `prflow.dispatch` carries out (`records`); the shadow `ready` and
+    `draft_hold`, which are only ever records, count as before, and `transitions` counts every row, so an attempt's
+    number is never used twice."""
     view = pull.view
     expired = None if now is None else now - LIVE_WINDOW
     heads = [view.head_sha] if view.previous_head is None else [view.head_sha, view.previous_head]
@@ -437,7 +440,8 @@ def read_done(
         unsent=frozenset(str(row[0]) for row in rows if (live or _marked(row)) and row[8]),
         rate_refused=frozenset(limited),
         waits=_waits(rows if live else [row for row in rows if _marked(row)], again, limited),
-        status_unsent=sum(1 for row in statuses if live and row[8]),
+        # unsent, outdated or expired: GitHub has none of them; a repeated one (`again`) may have reached it
+        status_unsent=sum(1 for row in statuses if live and not row[6] and str(row[0]) not in again),
         restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),
     )
 
@@ -446,7 +450,7 @@ def _mode_of(intent: Intent, mode: str) -> str:
     """The mode an intent is recorded in when the caller records in `mode` (`record_new`)."""
     if hub_starts(intent):
         return LIVE
-    return SHADOW if intent.kind == "ready" and mode == LIVE else mode
+    return SHADOW if intent.kind in RECORDED and mode == LIVE else mode
 
 
 def record_new(
@@ -454,8 +458,9 @@ def record_new(
 ) -> list[Intent]:
     """The intents in `mode`, each once per key (module docstring); those that were new, in their order. A start of the
     light checks the hub carries out itself while the records decide (`plan.hub_starts`) is recorded `LIVE` whatever
-    `mode` is, so `prflow.dispatch` carries it out; the planner's `ready` is recorded `SHADOW` instead of `LIVE`, so
-    `prflow.ready` alone writes a Ready; every other intent keeps `mode`."""
+    `mode` is, so `prflow.dispatch` carries it out; the planner's `ready` and `draft_hold` (`plan.RECORDED`) are
+    recorded `SHADOW` instead of `LIVE`: `prflow.ready` alone writes a Ready, and nothing writes a draft hold; every
+    other intent keeps `mode`."""
     added: list[Intent] = []
     for intent in intents:
         cursor = connection.execute(

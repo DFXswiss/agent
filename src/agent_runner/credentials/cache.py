@@ -29,6 +29,8 @@ duration of one use (`opened`) and is never written, logged or put into an answe
   record itself on every attempt and builds the body from it (`slot() -> (version, record ID, body)`): the write is
   pinned to the version that body was built from, so a field it carries over (the GitHub release `use`, ADR-636)
   never overwrites a version another device wrote meanwhile - that version conflicts and is read again.
+  A login of either agent program is only written with its account's address (ADR-1892 section 6e, `addresses`): in the
+  record's `email`, and in `address` and `addresses` of the same request; without one nothing is written.
 - `replace(context, owner, kind, record, cached_id)`: a record the caller verified (`verify_record`) under another ID
   than the cached one takes its place in one transaction, only while the cached row, read `FOR UPDATE`, still holds the
   record `cached_id` (compare-and-swap on the cached ID); False and nothing changed otherwise (the Telegram bridge's
@@ -94,8 +96,10 @@ Slot = Callable[[], Awaitable[tuple[int, str, Mapping[str, object]]]]
 class CredentialUnavailable(Exception):
     """A credential cannot be used: `missing` (no record), `key_missing` (no `CK` of the record's epoch on this
     device), `invalid` (the record does not open or its body is not an object), `refused` (the hub refused a write:
-    `code`), `unenrolled`, or from `acting.opened`: `no_owner` (an operation whose task owner is unknown), `not_owner`
-    (another person's record) and `not_released` (the owner's record is not released to the workgroup, ADR-636)."""
+    `code`), `unenrolled`, `no_address` and `address_unread` (a login of an agent program whose account names no
+    address, or whose provider gave no answer: `addresses.named`), or from `acting.opened`: `no_owner` (an operation
+    whose task owner is unknown), `not_owner` (another person's record) and `not_released` (the owner's record is not
+    released to the workgroup, ADR-636)."""
 
     def __init__(self, reason: str, code: str | None = None) -> None:
         super().__init__(reason)
@@ -646,6 +650,23 @@ async def _transient[T](
             attempt += 1
 
 
+async def _request(
+    context: Any, owner: str, kind: str, record_id: str, *, version: int, body: Mapping[str, object], request_id: str
+) -> dict[str, Any]:
+    """The request of `put` that writes `body` as version `version + 1`: a login of an agent program carries its
+    account's address in the record and sealed beside it (`addresses.named`, `addresses.sealed`)."""
+    from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
+
+    login = kind in addresses.KINDS
+    if login:
+        body = await addresses.named(context, kind, body)
+    record = await seal(context, owner, kind, record_id, version=version, body=body)
+    out: dict[str, Any] = {"record": record, "expected_version": version, "request_id": request_id}
+    if login:
+        out |= await addresses.sealed(context, record, str(body["email"]), body)
+    return out
+
+
 async def put(
     context: Any,
     owner: str,
@@ -660,32 +681,20 @@ async def put(
     """Write the owner's credential as this device (answering request `request_id`); the stored version. `delays` and
     `sleep` repeat a read or write lost in transport; `slot` reads the current record and builds the body on every
     attempt instead of `body` (module docstring)."""
-    sync, identity = _sync(context), context.identity
-    epoch = await newest_epoch(context, owner)
-    if epoch is None:
+    from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
+
+    send = functools.partial(_sync(context).client.request, "PUT", _target(owner, kind))
+    if await newest_epoch(context, owner) is None:
         raise CredentialUnavailable("key_missing")
-    key = await _key(context, owner, epoch)
-    target = _target(owner, kind)
     for _attempt in range(PUT_ATTEMPTS):
+        built = body
         if slot is None:
             version, record_id = await _transient(
                 context, lambda: current_slot(context, owner, kind), delays, sleep, "read"
             )
-            plaintext = body_json(dict(body))
         else:
             version, record_id, built = await _transient(context, slot, delays, sleep, "read")
-            plaintext = body_json(dict(built))
-        header = credential_format.new_header(
-            id=record_id,
-            owner=owner,
-            kind=kind,
-            version=version + 1,
-            epoch=epoch,
-            author=identity.device.device_id,
-            ts=time_text(sync.wall()),
-        )
-        record = credential_format.seal_credential(key, header, plaintext, identity.keys.signing_key())
-        body_out = {"record": record, "expected_version": version, "request_id": request_id}
+        body_out = await _request(context, owner, kind, record_id, version=version, body=built, request_id=request_id)
         # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the
         # hub before this write never caches its answer after it; the slot's read stays outside (the lock is no
         # re-entrant one, and `slot` may fetch)
@@ -696,7 +705,7 @@ async def put(
         async with _fetch_lock(context, owner, kind):
             try:
                 answer = await _transient(
-                    context, functools.partial(sync.client.request, "PUT", target, body_out), delays, sleep, "write"
+                    context, functools.partial(addresses.write, send, body_out, owner), delays, sleep, "write"
                 )
             except HubRefusal as refusal:
                 if refusal.code != "version_conflict":
@@ -707,7 +716,7 @@ async def put(
                 if not isinstance(found, int) or isinstance(found, bool) or found < 1:
                     raise CredentialUnavailable("refused", "response_invalid")
                 stored = found
-                await _written(context, owner, kind, stored, record)
+                await _written(context, owner, kind, stored, body_out["record"])
         if stored is None:
             continue  # `version_conflict`: the slot is read again, outside the lock
         _line(context, f"stored owner={owner} kind={kind} version={stored}")

@@ -329,7 +329,11 @@ def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Key
     assert meter.usage(plain, keys.device, output_tokens=7) == ("ok", None)
     _settings(keys, "api_key")
     keys.bill.meter.subscribe(keys.bill.scene.writer)
-    keys.execute("UPDATE hub.credential SET kind = 'anthropic_api_key' WHERE owner_id = %s AND is_primary", writer)
+    keys.execute(
+        "UPDATE hub.credential SET kind = 'anthropic_api_key', address = NULL, address_epoch = NULL"
+        " WHERE owner_id = %s AND is_primary",
+        writer,
+    )
     keyed, order = _placed(keys)
     assert order == Order("api_key", "own")
     assert meter.usage(keyed, keys.device, output_tokens=7) == ("ok", None)

@@ -12,13 +12,14 @@ import {
   setSubscriptionMailbox,
   subscriptionDevices,
 } from '../../core/credentials/subscriptions';
-import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
+import type { PreparedRequest } from '../../core/requests/client';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useRequestView } from '../settings/sections/credentials/useRequestView';
-import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { failureCode, useRefusal } from './refusal';
 import { EMPTY_MAILBOX, MailboxFields, type MailboxDraft, mailboxOf } from './fields';
+import { useFocusReturn } from './focusReturn';
 import type { Writes } from './writes';
 import '../../core/i18n/lazy/subscription-login';
 
@@ -27,7 +28,7 @@ const LOGIN_CLI_MISSING = 'login_cli_missing';
 
 function CheckOutcome({ prepared }: { readonly prepared: PreparedRequest }) {
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const { view } = useRequestView(prepared);
   const progress = view === null ? { step: 'waiting' as const } : checkProgress(view);
   if (progress.step === 'waiting')
@@ -71,7 +72,7 @@ export function SubscriptionMailbox({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [draft, setDraft] = useState<MailboxDraft>(EMPTY_MAILBOX);
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -85,17 +86,20 @@ export function SubscriptionMailbox({
       shown.current = false;
     };
   }, []);
+  const holdFocus = useFocusReturn();
   const write = async (value: Mailbox | null) => {
+    const returnFocus = holdFocus();
     setFailure(null);
     setSaving(true);
     writes.start();
     try {
-      await writes.inTurn(() => setSubscriptionMailbox(app.tasks, id, value, org));
+      await writes.inTurn(app.tasks, (context) => setSubscriptionMailbox(context, id, value, org));
       onChanged();
       if (shown.current) onClose();
     } catch (error) {
-      if (shown.current) setFailure(requestErrorCode(error));
+      if (shown.current) setFailure(failureCode(error));
       else writes.failed(value === null ? 'mailbox-remove' : 'mailbox', error);
+      returnFocus();
     }
     setSaving(false);
   };
@@ -114,7 +118,7 @@ export function SubscriptionMailbox({
       }
       setCheck(await startCheck(app.tasks, device, 'mailbox', id, org));
     } catch (error) {
-      setFailure(requestErrorCode(error));
+      setFailure(failureCode(error));
     }
   };
   return (

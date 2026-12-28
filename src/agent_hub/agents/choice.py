@@ -38,7 +38,10 @@ which subscription a session runs on is the access decision's, made anew for eve
   is not free until that refusal ends, a used-up week of that model's family uses it up as well - an own one only for a
   model somebody requires (`Asked.required`) -, and its figure is the one for that model, all as in the access decision
   (`access.own_step`, `access.candidates`): the role model of the task's handling where the program allows it, else the
-  creator's default model where it does, else the program's default - for each program its own.
+  creator's default model where it does, else the program's default - for each program its own. A session of the second
+  program never runs the creator's default, and without a named model it runs its family's default by name
+  (`programs.session_model`), so a refusal of that one counts. A used-up subscription is free again at its own release,
+  whatever model it refuses.
 - **Choices that wait** (`_pending`): a task the hub chose a program for keeps the key of the access that won
   (`hub.task_combination.access_key`). Until its first session is placed no order names that access, so the choice
   counts it there as one placement; from its first order on the placements count it, so neither its retries nor a
@@ -491,7 +494,7 @@ def _pending(connection: Connection, keys: Sequence[str]) -> dict[str, int]:
 
 def _models(connection: Connection, asked: Asked, facts: Facts) -> dict[str, str | None]:
     """The model a session of the task would run on a subscription of each program (module docstring), as
-    `access.Reader.model` finds it; None: the subscription's default."""
+    `access.Reader.model` finds it; None: the default of a first-program subscription, which no refusal names."""
     known = settings.access()
     catalog, role = None if known is None else known.catalog, None
     if asked.handling is not None and known is not None and known.features.enabled(TASK_HANDLING):
@@ -501,6 +504,11 @@ def _models(connection: Connection, asked: Asked, facts: Facts) -> dict[str, str
     found: dict[str, str | None] = {}
     for program in SUBSCRIPTIONS:
         combination = _of(program, combinations.SUBSCRIPTION)
+        if combination.further:
+            # the model the hub sends to the device (`access.PROGRAM_MODELS`): always a named one, never the default of
+            # the creator
+            found[program] = programs.session_model(combination.family, *asked.models.get(program, (role,)))
+            continue
         named = (
             handling_settings.fits(catalog, combination, model)
             for model in asked.models.get(program, (role, facts.model))
@@ -757,11 +765,10 @@ def _state(
         release = quotas.own_release(
             connection, asked.user, windows, now, family=week, blocked=False, held=marks, program=family
         )
-        if refused is not None:
-            release = refused if release is None else max(release, refused)
     else:
         ends = [limit.until for limit in marks if limit.kind == limits.EXHAUSTED]
         release = quotas.subscription_state(windows, now, limited=bool(ends), until=_last(ends), family=week)
+    # used up first, by its own release alone: a refusal of the model neither moves that nor makes an unknown one known
     if release is not None:
         return limits.EXHAUSTED, release if release > now else None
     if refused is not None:

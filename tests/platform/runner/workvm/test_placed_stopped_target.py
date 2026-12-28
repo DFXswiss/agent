@@ -1499,7 +1499,8 @@ def test_what_is_left_of_a_start_the_hub_does_not_call_unstarted_stays(world: Wo
         former = carrier(vms, reports)
         vm = await started(former, reports)
         script: list[str | Exception] = [AWAY] * REPORT_TRIES if answer == "away" else [answer]
-        again = at_the_hub(ending=script)
+        # the hub counted the VM as running, and a running VM is never refused
+        again = at_the_hub(ending=script, refused=[HubRefusal(400, "request_invalid")])
         target = await restarted(world, former, again)
         await told(target, order("accepted"))
         if answer != "ended":

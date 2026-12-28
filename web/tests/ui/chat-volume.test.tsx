@@ -93,6 +93,26 @@ describe('file groups', () => {
     expect(screen.queryByTestId('chat.files.list')).toBeNull();
   });
 
+  it('names the lowest and the highest event of the run where the order of time is another one', async () => {
+    const t = await chat();
+    const base = 5_000_000;
+    // twelve files whose times go up while their events are 2, 1, 3, …, 12
+    put(
+      t,
+      [2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 12, 11].map((seq, at) => {
+        const ts = `2026-11-21T12:00:${String(at).padStart(2, '0')}.000Z`;
+        const body = { path: `src/f${seq}.txt`, op: 'write', sha256: 'a'.repeat(64), size: seq };
+        return verified(t, 'session.file', body, { session: MAIN, ts, seq: base + seq });
+      }),
+    );
+    fireEvent.click(screen.getByTestId('chat.files.toggle'));
+    expect(screen.getAllByTestId('chat.file.path')[0]).toHaveTextContent('src/f11.txt');
+    expect(screen.getByTestId('chat.files.show-all')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/t/${TASK}/sessions/${MAIN}/files?from=${base + 1}&to=${base + 12}`,
+    );
+  });
+
   it('shows ten files without a link', async () => {
     const t = await chat();
     put(

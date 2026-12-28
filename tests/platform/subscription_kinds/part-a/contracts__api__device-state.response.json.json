@@ -1,0 +1,9 @@
+{
+  "source": "contracts/api/device-state.response.json",
+  "why": "What a device is told about models, sessions and renewal is described for one program at a time.",
+  "found": {
+    "kind": 2,
+    "term": 1,
+    "text": 7
+  }
+}

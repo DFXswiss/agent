@@ -201,6 +201,7 @@ This list is the complete set of columns; section 8 and 04-crypto.md section 7 n
   - GitHub's facts: number, title (300 characters at most), author login, `draft` (`isDraft`), `labels` (their names), `state` (`open`, `merged`, `closed`), base and head branch, head SHA, `merged_by`, `created_at`, `updated_at`, `merged_at`, `closed_at`, and GitHub's `review_decision` (`reviewDecision`, stored for display only, no rule reads it).
   - The merge state of section 3: `mergeable`, `mergeable_for` (the head and base SHA), `mergeable_current`, `mergeable_pending_since`.
   - The CI of the head: `ci` (`success`, `failure`, `pending`, `none`, recomputed from `hub.core_check`, confirmed by GitHub's `statusCheckRollup`) and the counts per conclusion.
+    The hub's own statuses `agent/hub` and `agent/light-checks` count in neither, and the comparison with GitHub's rollup accounts for them ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)).
   - The A38 review state (section 5): `review1` and `review2`, each the count, the newest result, the head it names and `on_head`.
   - `comments`, the newest comment's ID, author and time.
   - Computed at write time: `release`, `counted`, `merge_ready` and the class (section 5); `read_at` and the delivery (its `seq`) or reconciliation that wrote it.
