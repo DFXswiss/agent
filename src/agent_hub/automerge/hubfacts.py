@@ -1544,6 +1544,18 @@ def _not_yet(state: object) -> object:
     return "pending" if state in ("success", "none") else state
 
 
+async def _platform_lists(
+    read: Any, repo: str, head: str, base_ref: str, lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None
+) -> tuple[tuple[list[dict[str, Any]], list[dict[str, Any]]] | None, Aggregate | None]:
+    """The head's `lists` with only the CI controller's own aggregate under the base's current definition among its
+    statuses (`_aggregate`), and that aggregate, where the platform runs the repository's light checks; else unchanged
+    and none (module docstring)."""
+    if lists is None or not platform_light.platform_runs(repo):
+        return lists, None
+    aggregate = await _aggregate(read, repo, head, base_ref, lists[1])
+    return (lists[0], aggregate.statuses(lists[1])), aggregate
+
+
 def _aggregate_missing(facts: dict[str, Any], reason: str | None) -> None:
     """The facts of a head without an aggregate of its light checks that counts (`_aggregate`): no state of the checks
     passes and the light checks are missing (`light_missing`); named as not started where nothing stands there, else
@@ -1599,12 +1611,7 @@ async def _check_facts(
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
     listed = await check_lists(read, repo, head)
-    head_lists = _without_hub_status(listed)
-    aggregate: Aggregate | None = None
-    if head_lists is not None and platform_light.platform_runs(repo):
-        # only the CI controller's own aggregate under the base's current definition counts (module docstring)
-        aggregate = await _aggregate(read, repo, head, base_ref, head_lists[1])
-        head_lists = head_lists[0], aggregate.statuses(head_lists[1])
+    head_lists, aggregate = await _platform_lists(read, repo, head, base_ref, _without_hub_status(listed))
     merge_lists = ([], []) if other == head else _without_hub_status(await check_lists(read, repo, other))
     both = (
         None
@@ -3061,6 +3068,12 @@ def _unread(built: Built) -> bool:
     return facts.get("draft") is True and "unavailable" in (facts.get("draft_hold"), state)
 
 
+def _noticing(job: _Job) -> dict[str, Any]:
+    """The keyword `noticing` of `build` where the job's rule selects the notice (`_Job.noticing`), none otherwise: a
+    callee of another form (a test's) is asked exactly as before the rule existed."""
+    return {"noticing": job.noticing} if job.noticing else {}
+
+
 def _inputs(context: Any, job: _Job) -> str:
     """What a build takes from the hub's own tables and switches, beside the pull request itself (`_build_one`)."""
     switches = context.config.features
@@ -3345,7 +3358,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
                 triage=pull.coordinated,
                 fell_back=job.fell_back,
                 **_named(classes=classes),
-                **({"noticing": job.noticing} if job.noticing else {}),
+                **_noticing(job),
             )
             built = await ignores.with_ignores(
                 context, read, pull.full_name, pull.number, built, org_id=job.org_id, repo_id=pull.repo_id, now=job.at,

@@ -22,7 +22,7 @@ from agent_hub.coordinator import light as platform_light
 from agent_hub.merging import policy
 from tests.platform.hub.automerge import test_hubfacts_backend as world
 from tests.platform.hub.automerge.test_executor_handover import kept
-from tests.platform.hub.automerge.test_hubfacts_build import NOW
+from tests.platform.hub.automerge.test_hubfacts_build import NOW, NUMBER
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import BUILT, Scene, built
 from tests.platform.hub.contexts.support import Checkpoints
 
@@ -75,7 +75,7 @@ class Ordering:
             noticing = tuple(named.get("noticing", ()))
             self.noticing.append(noticing)
             found = await REAL_BUILD(
-                self.read, world.BACKEND, world.NUMBER, protected=(), now=NOW, triage=named.get("triage", False),
+                self.read, world.BACKEND, NUMBER, protected=(), now=NOW, triage=named.get("triage", False),
                 noticing=noticing,
             )  # fmt: skip
             facts = {name: value for name, value in BUILT.items() if name not in CHECK_FACTS}

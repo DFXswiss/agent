@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -152,16 +151,15 @@ def rules(monkeypatch: pytest.MonkeyPatch) -> BackendRules:
 
 
 @pytest.fixture(autouse=True)
-def controller(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def controller(monkeypatch: pytest.MonkeyPatch) -> None:
     """The hub knows the CI controller's account (`light.controller`)."""
     monkeypatch.setattr(platform_light, "controller", lambda: LOGIN)
-    yield
 
 
 def build(
     read: Answers, repo: str = BACKEND, *, triage: bool = False, noticing: tuple[str, ...] = NOTICING
 ) -> dict[str, Any]:
-    named = {"noticing": noticing} if noticing else {}
+    named: dict[str, Any] = {"noticing": noticing} if noticing else {}
     built = asyncio.run(hubfacts.build(read, repo, NUMBER, protected=(), now=NOW, triage=triage, **named))
     return built.facts
 

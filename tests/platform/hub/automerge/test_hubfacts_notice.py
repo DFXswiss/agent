@@ -11,13 +11,15 @@ change notice and of the aggregate of the platform's light checks that need no d
   (`ignores.refused`, `ignores.unread`, `ignores.judged`, `prflow.facts._unjudged`).
 - The judgement stands in for the run of the workflow only where the lifecycle names exactly the one check it
   implements (`database_notice.stands_for`, `database_notice.lifted`); after the companion change nothing is lifted.
+- A build is asked to judge the notice only where the job's rule selects it (`hubfacts._noticing`).
 """
 
 from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -27,7 +29,7 @@ from agent_hub.coordinator import light as platform_light
 from agent_hub.dfx_app import identity
 from agent_hub.prflow import facts as prflow_facts
 from tests.platform.hub.automerge import test_hubfacts_backend as world
-from tests.platform.hub.automerge.test_hubfacts_build import HEAD, NOW
+from tests.platform.hub.automerge.test_hubfacts_build import HEAD, NOW, NUMBER, Answers
 
 # -- the controller's account ------------------------------------------------------------------------------------
 
@@ -77,10 +79,10 @@ def test_the_last_read_moves_the_build_for_what_the_facts_judged(change: dict[st
     assert hubfacts._moved(BASE, {**BASE, **change}, head=HEAD, base_ref="develop") is moved
 
 
-class Edited(world.Answers):
+class Edited(Answers):
     """The read of `test_hubfacts_backend` whose last read of the pull request (`AppRead.fresh`) shows `change`."""
 
-    def __init__(self, read: world.Answers, change: dict[str, Any]) -> None:
+    def __init__(self, read: Answers, change: dict[str, Any]) -> None:
         super().__init__(answers=read.answers, files=read.files, pulls=read.pulls)
         self.change = change
         self.fresh_reads = 0
@@ -97,10 +99,8 @@ def rules(monkeypatch: pytest.MonkeyPatch) -> world.BackendRules:
     return found
 
 
-def build(read: world.Answers) -> hubfacts.Built:
-    return asyncio.run(
-        hubfacts.build(read, world.BACKEND, world.NUMBER, protected=(), now=NOW, noticing=world.NOTICING)
-    )
+def build(read: Answers) -> hubfacts.Built:
+    return asyncio.run(hubfacts.build(read, world.BACKEND, NUMBER, protected=(), now=NOW, noticing=world.NOTICING))
 
 
 @pytest.mark.parametrize(
@@ -283,3 +283,15 @@ def test_the_lifecycle_is_lifted_only_for_the_implemented_check() -> None:
         "conditional_workflows": [],
         "required_checks": {},
     }
+
+
+@pytest.mark.parametrize(
+    ("noticing", "named"),
+    [(world.NOTICING, {"noticing": world.NOTICING}), ((), {})],
+    ids=["the rule selects the notice", "no rule selects it"],
+)
+def test_a_build_is_asked_to_judge_the_notice_only_where_the_rule_selects_it(
+    noticing: tuple[str, ...], named: dict[str, Any]
+) -> None:
+    job = cast(hubfacts._Job, SimpleNamespace(noticing=noticing))
+    assert hubfacts._noticing(job) == named
