@@ -583,7 +583,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    Since #2780 this holds for the second program's primary record as well, an organization's or a person's; before, one `404` of its read ended its pending renewal.
    A hub below `subscriptions.api` 9 does not list the second program's records, so towards it the pending renewal of a primary record stays (`record=unproven reason=hub_api` in the log).
    While `multi_agent` is off the hub answers the second program's list empty, so an empty one counts, for a pending renewal and for the purge of cached records, only when the device state read after it announces `subscriptions.api` 9.
-   A pending renewal wins over the mark `renewal_refused` that another device wrote meanwhile, as in the first program.
+   A pending renewal wins over the mark `renewal_refused` that another device wrote over exactly the renewed version, as in the first program; a mark of a later login ends it ([ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) section 2).
 6. **The withdrawal.**
    A deleted record is purged by its ID and withdrawn from the sessions that hold exactly it.
    A session that holds another record of the organization keeps it while this device still caches that one; an unknown holder is withdrawn, as before.
@@ -1006,9 +1006,10 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
    It keeps the need a `401` showed for the same version and withdraws the one of another version, also after a restart, and it starts no login of the platform itself.
    The renewed and the refused version are kept per record in `runner.login_refusal`: tracked by the record alone, a login that replaced a renewed one was called refused without a renewal of its own.
    A person's own login of the first program with a refresh token is renewed by the same rule, towards a hub that names `subscriptions.primary_renewal`.
-   This renewal is new, so only a central executor makes it ([KONZEPT E-62](../KONZEPT.md#e-62), [E-95](../KONZEPT.md#e-95)); an ordinary runner reports such a login at its first `401`, as before.
-   A device that is no central executor any more, or that the hub no longer names for the owner, still writes the renewal it stored, because the row is the only copy of the new refresh token.
-   Every renewal that existed before stays where it runs: the device the hub names renews the second program's logins, a person's and an organization's, and the first program's further subscriptions, an ordinary runner until a central executor measures ([ADR-538](538-a-runner-is-only-hardware.md) step P2).
+   *Amended 2026-12-28:* the device the hub names makes it, as every other renewal: only central executors once one is eligible for the owner ([KONZEPT E-62](../KONZEPT.md#e-62), [E-95](../KONZEPT.md#e-95)), an ordinary runner until then.
+   Before, only a central executor renewed this one login, so without one the same person's login of the second program stayed alive and the one of the first program ended at its first `401`; both programs are treated the same everywhere.
+   A device that the hub no longer names for the owner still writes the renewal it stored, because the row is the only copy of the new refresh token.
+   The device the hub names is an ordinary runner until a central executor measures ([ADR-538](538-a-runner-is-only-hardware.md) step P2), for the logins of both programs, primary and further, a person's and an organization's.
    Until this change a `403` was reported as `token_refused` or `renewal_failed` for a login of the first program.
    Until this change the first program's further subscriptions reported a renewal that failed for a passing reason as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).
    So `renewal_failed` proves a dead login for either program, and the hub places no session on such a record, like on one with `token_expired` or `token_refused` (`access.LOGIN_CAUSES`).

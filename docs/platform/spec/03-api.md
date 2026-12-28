@@ -6035,7 +6035,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
     a runner sends `record_version` of a `401`, `403` or `402` in `access_observation` (ADR-818 §6 amendment 2026-12-14) only with `model_fallback.api >= 5`;
     `quota_poll_owners` = subscription owners whose quota this device polls (the eligible online device with the newest runner, among equals the one with the smallest ID; among the central executors that take the measurement only, for every owner one of them is eligible for, §4.16a, ADR-538 step P2).
-    Among these candidates the one with the fewest of the owner's records it could not open in the last hour comes first (`quota.unopened` below, ADR-1027).
+    Among these candidates the one with the fewest of the owner's records it could not open in the last hour comes first (`quota.unopened`, ADR-1027).
+    That item is taken from every device that is eligible for the owner, elected or not, because the first one of a round can move the duty; every other `quota` item only from the elected device.
     After a local store wipe the runner continues its outbox at `last_origin_seq + 1` and never re-delivers the prompts in `delivered_prompt_event_ids`.
     `resume_from` and `context` only on main sessions (§4.6.3).
     `task_closed: true` while the session's task is closed (KOR-43: the runner deletes the task's work VMs at once).
@@ -6312,13 +6313,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - A login never creates a removed record again, of either program and also when it was open at the removal: `403 forbidden`.
   - A further `openai_subscription` record of an organization or of a person is written by the same rules (ADR-1882 as amended on 2026-12-24 and 2026-12-27): while answering a `program.login` whose `slot` is its ID, or without a request as a re-seal or renewal.
     Only the login creates one, once per request, an organization's while the switch `org_program_subscriptions` is on, else `403 forbidden`; while `multi_agent` is off every such write is `403 forbidden`.
-  - A device that claimed a renewal of the record in the last 7 days writes it whatever the election says by then (`renewal.may_renew`, rule 5; the same for `PUT /v1/device/credentials/{owner}/{kind}`).
+  - A device that claimed a renewal of the login the record still holds in the last 7 days writes it whatever the election says by then (`renewal.may_renew`, rule 5; the same for `PUT /v1/device/credentials/{owner}/{kind}`).
+    The claim ends with that write, and with every write that may store another login (ADR-092 §2).
 - Endpoint: `POST /v1/device/renewal-claims`
   - Right: device eligible for the owner's CK (else `403 forbidden`)
-  - Request → Response: `{owner_id,subscription_id,version}` → `{claimed}`: the device claims the renewal of a stored subscription login of either agent program, primary or further, right before it asks the provider (ADR-092 §2, `agent_hub.credentials.claims`).
-    `claimed: true` only for the device `quota_poll_owners` names, on exactly the stored version, while no other device holds a claim of the last 15 minutes on the record; the same device may claim again.
+  - Request → Response: `{owner_id,subscription_id,version,returned?}` → `{claimed}`: the device claims the renewal of a stored subscription login of either agent program, primary or further, right before it asks the provider (ADR-092 §2, `agent_hub.credentials.claims`).
+    `claimed: true` only for the device `quota_poll_owners` names, on exactly the stored version, while no other device holds a claim of the last 15 minutes on the record, nor one of the last 24 hours on the login it still holds; the same device may claim again.
     `claimed: false` changes nothing, and the device asks the provider for nothing.
-    No release: a claim ends by its time.
+    `returned: true` gives the device's claim back, because its request brought no new login or was not made: `claimed: false`, the next elected device may claim at once, and the device may no longer write by that claim.
     Audit: the generic row of the request
 - Endpoint: `GET /v1/device/requests/{id}` / `POST /v1/device/requests/{id}/responses`
   - Right: device addressed

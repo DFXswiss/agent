@@ -29,10 +29,12 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    meanwhile): the opened row is sealed anew under the newest epoch and written with `PUT
    /v1/device/subscriptions/{id}` without a request (`subscriptions._put`). Written → the row goes. `version_conflict`
    → the current record decides: does it hold the new access and the new refresh token, an earlier write arrived and
-   the row goes; does it still hold the refresh token the renewal replaced (an owner changed its
-   name, note or use), or was it refused meanwhile (`relogin`, a renewal of another device that lost the race), the
-   new tokens are merged into it (its other fields win) and the row is kept for the next try; otherwise a newer login
-   won and the row goes. A gone record drops the row, but only on proof (`_failed`): the row is the only copy of the
+   the row goes; is it the login the renewal was made of (`follows`: it still holds the refresh token the renewal
+   replaced, an owner changed its name, note or use; or its version is the mark `relogin` that took the place of
+   exactly the renewed one, by a device that lost the race), the new tokens are merged into it (its other fields win)
+   and the row is kept for the next try; otherwise a newer login or a logout won and the row goes. The mark alone
+   proves nothing: a login stored in between may be the one that was refused, and its mark is no word about this
+   renewal. A gone record drops the row, but only on proof (`_failed`): the row is the only copy of the
    rotated refresh token, and the hub answers a write `forbidden` and a read by ID `404` both for a record it does not
    hold and to a device that lost the owner's key. So after `forbidden` or `not_found` the owner's list decides
    (`subscriptions.held_at_hub`): a list without the record drops the row; a record it names (the device no longer
@@ -61,8 +63,8 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
    which keeps it as its own pending row, writes it by step 4 and confirms it; the runner device deletes its row
    then.
-7. **The primary record** (`Subscription.primary`; `subscription.SubscriptionPoller`, only on a central executor and
-   towards a hub that takes the write, `subscriptions.primary_renewal`): the same steps on the owner record
+7. **The primary record** (`Subscription.primary`; `subscription.SubscriptionPoller`, only towards a hub that takes
+   the write, `subscriptions.primary_renewal`): the same steps on the owner record
    `/v1/device/credentials/{owner}/claude_subscription`, written with `renewal: true` (`cache.put_renewal`). Its
    pending row stands in `runner.credential_renewal` (one per owner and kind) and is not handed over, as the second
    program's primary one; the sessions of this device take the new version from the cache, so step 3a does not concern
@@ -397,6 +399,18 @@ async def _recreated(context: Any, item: Subscription, exc: Exception) -> bool:
     return held is None and await _replaced(context, item.owner, item.id)
 
 
+def follows(base: Mapping[str, Any], base_version: int, current: Mapping[str, Any], version: int) -> bool:
+    """`current`, the record at `version`, is still the login of `base`, the record at `base_version` a renewal was made
+    of (module docstring, step 4), for the logins of both programs. Two proofs: it holds the same refresh token, or it
+    is the mark `relogin` that directly replaced `base_version` - a device marks a version only while it holds the
+    refused refresh token, and a mark that was edited stays one. Two records without a refresh token prove nothing: one
+    of them may be a logout."""
+    replaced = base.get("refresh_token")
+    if replaced is not None and current.get("refresh_token") == replaced:
+        return True
+    return version == base_version + 1 and current.get("relogin") == RELOGIN and "refresh_token" not in current
+
+
 async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pending | None:
     """After a `version_conflict`: the row merged into the current record (kept), or None (dropped): a newer login won,
     or the record already holds the renewed login - an earlier write arrived, only its answer was lost. Only both tokens
@@ -414,8 +428,7 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
         if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
             await _end(context, item, WRITTEN, stands=current.version)
             return None
-        replaced = base.get("refresh_token")
-        if now.get("refresh_token") != replaced and not (now.get("relogin") == RELOGIN and "refresh_token" not in now):
+        if not follows(base, item.base_version, now, current.version):
             await _end(context, item, "newer_login")
             return None
         merged = _merge(now, body)
@@ -564,20 +577,28 @@ class Renewer:
                     await self._hand_over(current, fields["token"], fields["expires_at"])
                 return await self._flush(item, now)
             if status in (400, 401) and answer.get("error") == "invalid_grant":
-                return await self._refused(current, body["refresh_token"], now)
+                marked = await self._refused(current, body["refresh_token"], now)
+                await self._give_back(current)  # a mark that was not written leaves the refusal to the next device
+                return marked
             _line(self.context, f"renew_failed id={current.id} status={status}")
             self._hold(current.id, now, current.version)
+            await self._give_back(current)
             if status in REFUSALS:
                 self.denied[current.id] = (current.version, self.retry_at[current.id])
             return False
         except httpx.HTTPError as exc:
             _line(self.context, f"renew_failed id={current.id} error={type(exc).__name__}")
             self._hold(current.id, now, current.version)
+            await self._give_back(current)
             return False
         finally:
             request.clear()
             answer.clear()
             fields.clear()
+
+    async def _give_back(self, current: Subscription) -> None:
+        owner, version = current.owner, current.version
+        await claims.give_back(self.context, self.desired, owner=owner, record_id=current.id, version=version)
 
     async def _hand_over(self, current: Subscription, token: str, expires_at: str | None = None) -> None:
         """The new token to this device's sessions on the record first (module docstring, step 3a), with its end

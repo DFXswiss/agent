@@ -736,13 +736,14 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    check, login and renewal take the first program's paths (`credential.check`, the subscription login as `claude.login`
    runs it, the renewal of the subscription token), never a path of their own.
    The quota of the subscription login is read on the first program's path (`quota.program_quota`, 05-runner.md §10.6): one election names the device that measures and renews every subscription of an owner, and one rule takes its reports (`agent_hub.usage.polling.polls_for`).
-   One login is excepted from the renewal: a person's primary full login of `claude_subscription` is renewed only by a central executor ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: the need of every login"; 05-runner.md §10.6).
+   It renews every one of them, a person's primary login of either program included ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-28; 05-runner.md §10.6).
    With an eligible central executor only central executors are candidates ([KONZEPT E-95](../KONZEPT.md#e-95)); without one the owner's online devices that already hold the owner's key are, for both programs alike.
    That second case is the open gap of [KONZEPT part D](../KONZEPT.md#d-offen), which both programs share and leave together; no device gets a key or a right for it that it does not hold for the first program.
    Among those devices the hub elects the one with the newest runner, among equals the one with the smallest ID.
    A runner from before this reading reads the first program alone and has a lower version, so the second program is unread at most until one runner of the owner is updated.
    A device that repeatedly could not open a record of the owner comes after every candidate that opens them all (added by #3714, `hub.quota_unopened`): a failure counts for one hour and only for the version that did not open.
    It moves the duty among the candidates and changes none: with an eligible central executor only central executors are asked, and an owner whose candidates all fail keeps the order of before.
+   Every failure of a round counts, also the ones reported after the first one moved the duty: the hub takes the report from every eligible device, because a device can only speak against itself, and compares complete counts.
    *Amended 2026-12-27:* this replaces the rule of 2026-12-22 that only a central executor reads the second program's quota.
    Reason: both programs are treated the same everywhere, and condition 4 of decision A below bounds what a runner device does beyond the first program's path, which this reading does not leave.
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):

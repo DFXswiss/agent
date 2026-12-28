@@ -5,7 +5,8 @@ central executor that takes the measurement nothing changes.
 
 ADR-092 section 2 (`agent_hub.credentials.claims`): the hub gives one device at a time the renewal of a subscription
 login at the provider - the elected one, on exactly the stored version - and lets it write what it renewed when the
-election moved meanwhile. One rule for the logins of either agent program, primary and further."""
+election moved meanwhile, as long as the record holds the login the claim was for. One rule for the logins of either
+agent program, primary and further."""
 
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_hub.central import device_state, renewals, store
-from agent_hub.credentials.claims import CLAIM_S, FINISH
+from agent_hub.credentials.claims import CLAIM_S, FINISH, UNANSWERED
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -745,8 +746,8 @@ EVERY_LOGIN = pytest.mark.parametrize(
 )
 
 
-def claim(desk: Desk, device: Actor, owner: Actor, record: Json, version: int = 1) -> bool:
-    body = {"owner_id": owner.id, "subscription_id": record["header"]["id"], "version": version}
+def claim(desk: Desk, device: Actor, owner: Actor, record: Json, version: int = 1, **said: object) -> bool:
+    body = {"owner_id": owner.id, "subscription_id": record["header"]["id"], "version": version, **said}
     response = desk.client(device).post(CLAIMS, json=body)
     assert response.status_code == 200, response.text
     return bool(response.json()["claimed"])
@@ -760,6 +761,19 @@ def renewed(desk: Desk, device: Actor, owner: Actor, record: Json, version: int,
         return device_put(desk, device, owner, new, version - 1)
     body = {"record": new, "expected_version": version - 1, "renewal": True}
     return desk.client(device).put(f"/v1/device/credentials/{owner.id}/{header['kind']}", json=body)
+
+
+def by_the_owner(desk: Desk, owner: Actor, record: Json, version: int, *, primary: bool, **said: object) -> None:
+    """The owner writes the record as `version`: a login, a logout or an edit, which the hub cannot open."""
+    header = record["header"]
+    new = desk.record(owner, header["kind"], record_id=header["id"], version=version, body=PROGRAM_LOGIN)
+    path = f"/v1/me/credentials/{header['kind']}" if primary else f"/v1/subscriptions/{header['id']}"
+    answer = owner.browser.put(path, json={"record": new, "expected_version": version - 1, **said})
+    assert answer.json() == {"version": version}, answer.text
+
+
+def claimed(desk: Desk) -> list[tuple[Any, ...]]:
+    return list(desk.world.rows("SELECT device_id::text, version FROM hub.renewal_claim ORDER BY device_id"))
 
 
 def passed(desk: Desk, seconds: float, *here: Actor) -> None:
@@ -822,12 +836,18 @@ def test_a_claim_outlasts_a_change_of_the_election_and_its_device_writes_the_ren
 def test_the_elected_device_takes_a_renewal_over_that_never_arrived(
     desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
 ) -> None:
+    """The first device may hold the new login and has not written it: the refresh token is not sent a second time while
+    it may still come back. A device that stays away leaves the login to the elected one after `UNANSWERED`."""
     lower, higher = pair
     writer = desk.scene.writer
     record = store(desk, writer)
     assert claim(desk, lower, writer, record)
     online(desk, lower, ago=WINDOW)
     passed(desk, CLAIM_S - 1, higher)
+    assert not claim(desk, higher, writer, record)
+    passed(desk, 1, higher)
+    assert not claim(desk, higher, writer, record)
+    passed(desk, UNANSWERED.total_seconds() - CLAIM_S - 1, higher)
     assert not claim(desk, higher, writer, record)
     passed(desk, 1, higher)
     assert claim(desk, higher, writer, record)
@@ -863,3 +883,115 @@ def test_a_record_that_was_only_sealed_again_stays_with_the_claiming_device(
     online(desk, lower, ago=WINDOW)
     assert polls(desk, higher) == [writer.id]
     assert not claim(desk, higher, writer, record, version=2)
+
+
+@EVERY_LOGIN
+def test_a_claim_ends_with_another_login_of_a_person(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    """The owner logs in again, or out, under the same record ID while the claiming device is away: what that device
+    renewed belongs to the login before, and its claim allows no write over the new one."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    assert claim(desk, lower, writer, record)
+    online(desk, lower, ago=WINDOW)
+    assert polls(desk, higher) == [writer.id]
+    by_the_owner(desk, writer, record, 2, primary=primary)
+    answer = renewed(desk, lower, writer, record, 3, primary=primary)
+    assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})
+    # the new login is nobody's claim: the elected device renews it as soon as no request can be under way
+    passed(desk, CLAIM_S, higher)
+    assert claim(desk, higher, writer, record, version=2)
+    assert renewed(desk, higher, writer, record, 3, primary=primary).json() == {"version": 3}
+
+
+@EVERY_LOGIN
+def test_a_claim_ends_with_the_first_write_of_its_device(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    assert claim(desk, lower, writer, record)
+    online(desk, lower, ago=WINDOW)
+    assert renewed(desk, lower, writer, record, 2, primary=primary).json() == {"version": 2}
+    passed(desk, CLAIM_S, higher)
+    assert claim(desk, higher, writer, record, version=2)
+    assert renewed(desk, higher, writer, record, 3, primary=primary).json() == {"version": 3}
+    answer = renewed(desk, lower, writer, record, 4, primary=primary)
+    assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})
+
+
+@EVERY_LOGIN
+def test_a_claim_goes_along_with_a_write_of_another_device(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    """The device that took over was refused with the replaced refresh token and marked the record: the login is still
+    the one the first device renewed, and it may write that renewal over the mark, once."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    assert claim(desk, lower, writer, record)
+    online(desk, lower, ago=WINDOW)
+    passed(desk, UNANSWERED.total_seconds(), higher)
+    assert claim(desk, higher, writer, record)
+    assert renewed(desk, higher, writer, record, 2, primary=primary).json() == {"version": 2}
+    assert claimed(desk) == [(lower.id, 2), (higher.id, 1)]
+    assert renewed(desk, lower, writer, record, 3, primary=primary).json() == {"version": 3}
+    assert claimed(desk) == [(lower.id, 2), (higher.id, 1)]
+
+
+@EVERY_LOGIN
+def test_a_claim_goes_along_with_a_rotation_of_the_owners_key(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    """The rotation seals the same login under a new key, so the refresh token is still the one being replaced."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    assert claim(desk, lower, writer, record)
+    header, key = record["header"], desk.key_only(writer, 2)
+    rotated = desk.record(
+        writer, header["kind"], record_id=header["id"], version=2, epoch=2, key=key, body=PROGRAM_LOGIN
+    )
+    body = {"epoch": 2, "wraps": [desk.wrap(writer, writer, 2, writer)], "records": [rotated]}
+    answer = writer.browser.post("/v1/me/credentials/rotate", json=body)
+    assert answer.status_code == 200, answer.text
+    assert claimed(desk) == [(lower.id, 2)]
+    online(desk, lower, ago=WINDOW)
+    passed(desk, CLAIM_S, higher)
+    assert not claim(desk, higher, writer, record, version=2)
+
+
+def test_a_claim_goes_along_with_an_edit_whose_client_says_that_the_login_stayed(
+    desk: Desk, pair: tuple[Actor, Actor]
+) -> None:
+    """`same_login` exists for the second program's primary record alone; an edit without the word may be a login."""
+    lower, _higher = pair
+    writer = desk.scene.writer
+    record = program_login(desk, writer)
+    assert claim(desk, lower, writer, record)
+    by_the_owner(desk, writer, record, 2, primary=True, same_login=True)
+    assert claimed(desk) == [(lower.id, 2)]
+    by_the_owner(desk, writer, record, 3, primary=True)
+    assert claimed(desk) == [(lower.id, 2)]
+
+
+@EVERY_LOGIN
+def test_a_claim_that_was_given_back_holds_nobody_and_allows_no_write(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    """The provider gave no new login: the next elected device need not wait for one that cannot arrive."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    assert claim(desk, lower, writer, record)
+    assert not claim(desk, higher, writer, record, returned=True)  # it holds none, so nothing changes
+    online(desk, lower, ago=WINDOW)
+    assert not claim(desk, higher, writer, record)
+    assert not claim(desk, lower, writer, record, returned=True)
+    answer = renewed(desk, lower, writer, record, 2, primary=primary)
+    assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"})
+    assert claim(desk, higher, writer, record)
+    assert renewed(desk, higher, writer, record, 2, primary=primary).json() == {"version": 2}

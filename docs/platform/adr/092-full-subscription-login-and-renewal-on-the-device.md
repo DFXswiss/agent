@@ -93,10 +93,12 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   provider's answer and the store loses the new refresh token (the next renewal gets `invalid_grant` → "log in
   again"); there is no earlier moment at which it could be stored.
 - **Concurrent writes:** a `version_conflict` (the owner renamed it, changed its use or logged in again
-  meanwhile) opens the current record: if it still holds the refresh token the renewal used, or another device marked
-  it `relogin` after the provider refused that token (the race of a moved measuring duty), the new tokens are merged
-  into it (its name, note, use win) and written as its next version; otherwise a newer login won and the row is
+  meanwhile) opens the current record: if it still holds the refresh token the renewal used, or its version is the mark `relogin` that directly replaced the renewed one (the race of a moved measuring duty), the new tokens are merged into it (its name, note, use win) and written as its next version; otherwise a newer login or a logout won and the row is
   dropped.
+  The mark alone decides nothing (corrected after #3714): a login stored in between may be the one the provider refused, and its mark is no word about the renewed one.
+  Nor do two records without a refresh token: after a merge into a mark the next conflict may be a logout.
+  Both programs share the one rule (`agent_runner.quota.renewal.follows`).
+  The price: a renewal that meets a mark written after a rotation or an edit is dropped, and the login asks for a person once more.
   `404` drops the row.
   Transport errors and `forbidden` keep it.
   The row is sealed anew under the newest
@@ -126,10 +128,23 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   logged-out subscription.
 - **One claim per renewal** (added by #3714): the election can move while a device asks the provider, or between its reading and its renewal, and two requests with the same refresh token can end the login.
   So the elected device claims the renewal at the hub right before the request (`POST /v1/device/renewal-claims`, `agent_hub.credentials.claims`), for the version it opened and for either agent program, primary and further records alike.
-  Nobody else gets a claim on the record for 15 minutes, also not on a version that was only sealed again; then the elected device may take over.
+  Nobody else gets a claim on the record for 15 minutes, whatever became of it.
   The device of a claim may write its renewal for 7 days whatever the election says by then, so a renewal that waited for the hub wins over the mark `relogin` of the device that took over.
+  **A claim is for one login, not for the record** (corrected after #3714, where it allowed any write of the record for 7 days).
+  Its version is the login's: a write that keeps the login takes it along (`claims.carry`) - the rotation of a credential key, an edit with `same_login`, and for the claims of the other devices whatever a device wrote without a request (a re-seal, a renewal, a mark).
+  Every other write ends it: the first write of its own device, a login or a logout of a person, a login on a device, a new owner, and any edit of which the hub cannot tell that the login stayed, a changed release among them.
+  The hub cannot open a record, so in doubt the claim ends: at worst a renewal is lost that waited while the election moved, and the owner logs in again.
+  The right of the device on the owner is asked at every write, so a device that lost it writes nothing.
+  **A refresh token is not sent a second time while its answer may exist elsewhere** (decided after #3714).
+  A claim whose login is still stored means that its device may hold a renewal it could not write yet, after a crash or without a connection.
+  So no other device gets a claim for 24 hours (`claims.UNANSWERED`), also not after a re-seal; before, the elected device took over after 15 minutes and its refusal marked a login whose new tokens were waiting.
+  After 24 hours it takes over, so a device that never comes back leaves no login dead, and a person can log in at any time, which ends the wait.
+  The same device may ask again at once: it wrote no answer into its store, so nobody holds one.
+  A device whose request ended without a new login - a refusal, another answer, a broken connection - or was not made gives its claim back (`returned: true`), and the next elected device may ask at once.
+  Bounds considered: no takeover at all leaves a login dead with its device; 15 minutes loses the renewal of every device that is offline for longer; 24 hours is the wait this decision uses after a refused renewal as well (`renewal.REFUSED_AGAIN_S`).
   Without a claim the provider is not asked, and nothing is reported of the login.
   Towards a hub without claims the runner reads its state anew right before the request and renews only while that answer names it.
+  When that answer announces the claims, because the hub was replaced since the round began, it claims.
 - **Nothing between the answer and the store** (added by #3714): from the provider's answer to the row nothing runs that may fail but the storing itself, for both agent programs.
   The key is read before the request, and the mark of a renewal after a `401` follows in a transaction of its own.
 - **A stop of the daemon cancels no renewal under way** for as long as its supervisor waits (`agent_runner.lifecycle.SUPERVISOR_STOP_S`, 7 s from the signal): the request and the storing of its answer go on, and no request begins while the daemon stops.
