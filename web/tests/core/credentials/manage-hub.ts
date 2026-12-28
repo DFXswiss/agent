@@ -138,8 +138,11 @@ export async function manageWorld(options: ManageOptions = {}) {
     if (method === 'PUT' && known !== undefined && hub.failPut.length === 0 && known.version !== sent.expected_version)
       throw new HubError('version_conflict', 409);
     const found = handle(method, id, sent);
-    if (method === 'PUT' && known !== undefined)
-      hub.rows.set(id, { ...hub.rows.get(id)!, primary: known.primary, owner: ownerOf(known) });
+    // the owner's use ends the mark of a person's primary record
+    if (method === 'PUT' && known !== undefined) {
+      const primary = known.primary && (sent.use === undefined || ownerOf(known) !== me);
+      hub.rows.set(id, { ...hub.rows.get(id)!, primary, owner: ownerOf(known) });
+    }
     return found;
   };
 

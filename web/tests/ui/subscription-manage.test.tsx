@@ -221,21 +221,46 @@ describe.each([
     expect(own.getByTestId('subcard.program')).toHaveTextContent(shown);
     expect(own.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     expect(own.getByTestId('subcard.state')).toHaveTextContent(state);
-    // the link to "Model access"; the first provider's is changed there only, the second one's here as well
+    // the link to "Model access"; of the first provider's the use alone is changed here
     const actions = provider === 'openai';
     expect(own.getByTestId('subcard.access')).toHaveTextContent(actions ? 'Model access' : link);
     expect(own.getByTestId('subcard.access')).toHaveAttribute(
       'href',
       actions ? '/subscriptions/access#settings-credentials' : to,
     );
-    if (actions) expect(own.getByTestId('subcard.actions')).toBeVisible();
-    else expect(own.queryByTestId('subcard.actions')).toBeNull();
+    fireEvent.click(own.getByTestId('subcard.actions.more'));
+    expect(own.getByTestId('subcard.use')).toBeVisible();
+    expect(own.queryByTestId('subcard.edit') !== null).toBe(actions);
+    expect(own.queryByTestId('subcard.remove') !== null).toBe(actions);
     if (actions && refused) expect(own.getByTestId('subcard.login')).toHaveTextContent('Log in now');
     expect(document.body.innerHTML).not.toContain('not-real');
     // a further one is changed here
     const further = within(screen.getByTestId(`subcard.${id(1)}`));
     expect(further.queryByTestId('subcard.access')).toBeNull();
     expect(further.getByTestId('subcard.actions')).toBeVisible();
+  });
+
+  it('gets its use here, and is a subscription like any other after it', async () => {
+    const { t } = await page('/subscriptions/manage', ownSessions(provider, false));
+    const own = () => within(screen.getByTestId(`subcard.${id(0)}`));
+    await counted(2);
+    fireEvent.click(own().getByTestId('subcard.actions.more'));
+    fireEvent.click(own().getByTestId('subcard.use'));
+    // nothing is chosen yet: the form says what it is used for now and saves nothing
+    expect(own().getByTestId('subuse.own')).toHaveTextContent('Your own sessions use it now.');
+    expect(own().getByTestId('subuse.measure')).not.toBeChecked();
+    expect(own().getByTestId('subuse.shared')).not.toBeChecked();
+    expect(own().getByTestId('subuse.save')).toBeDisabled();
+    fireEvent.click(own().getByTestId('subuse.shared'));
+    expect(own().queryByTestId('subuse.own')).toBeNull();
+    fireEvent.click(own().getByTestId(`subuse.org.${t.org}`));
+    fireEvent.click(own().getByTestId('subuse.save'));
+    expect(await screen.findByTestId('subuse.saved')).toBeVisible();
+    await waitFor(() => expect(own().getByTestId('subcard.use-kind')).toHaveTextContent('shared with sessions'));
+    expect(own().queryByTestId('subcard.access')).toBeNull();
+    fireEvent.click(own().getByTestId('subcard.use.close'));
+    fireEvent.click(own().getByTestId('subcard.actions.more'));
+    expect(own().getByTestId('subcard.edit')).toBeVisible();
   });
 
   it('is there beside the others while the rest is still read, without a number of the list', async () => {

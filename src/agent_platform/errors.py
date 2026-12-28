@@ -387,6 +387,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "<address>` where it has the option, or log the subscription in again; if it stays, update this tool. Nothing "
         "was stored."
     ),
+    ("hub_refused", "renewal_running"): (
+        "A device renews the login of this subscription right now, and a change of its use would lose the new login. "
+        "Nothing was changed: run the command again in 15 minutes at the latest, or as soon as the renewal is done."
+    ),
     ("hub_refused", "address_key_missing"): (
         "The current member key of the organization `org_id` is not here, or its log does not verify, so the "
         "subscription's e-mail address cannot be sealed for its members, and no subscription is stored without it. "

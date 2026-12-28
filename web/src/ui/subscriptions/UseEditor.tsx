@@ -1,7 +1,9 @@
-// The use of a further subscription (KOR-69, ADR-090 section 3): "only measure" (the default) or "for sessions of"
+// The use of an own subscription (KOR-69, ADR-090 section 3): "only measure" (the default) or "for sessions of"
 // the organizations of the user (and, for a user with the platform role `operator`, the operator's pool). Saved as the
 // sealed use of the record (`setSubscriptionUse`); nobody else's session uses the subscription otherwise. Only what the
 // person changed is written: what another device set while the form was open stays, and the form shows it after a save.
+// A subscription without a chosen use serves its owner's own sessions (`own`): the form says so and saves nothing before
+// the person chooses one of the two, which ends that for good (ADR-1882, amendment of 2026-12-28).
 import { useEffect, useRef, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type SubscriptionUse, setSubscriptionUse, UseChanged } from '../../core/credentials/subscriptions';
@@ -103,9 +105,12 @@ const assumed = (seen: SubscriptionUse, doubt: Doubt, mine: SubscriptionUse): Su
 export function UseEditor({
   id,
   from: { use, doubt: open },
+  own = false,
   writes,
 }: {
   readonly id: string;
+  /** The subscription serves its owner's own sessions: nobody chose its use yet. */
+  readonly own?: boolean;
   /** The use the form opens with, and what of it is in doubt; a later one changes nothing the person sees or chose. */
   readonly from: UseStart;
   /** The writes of the subscription: a save takes its turn among them, and one that failed after the form was closed is
@@ -127,6 +132,12 @@ export function UseEditor({
   const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...seen.orgs])];
   const showPool = operator || seen.pool;
   const [shared, setShared] = useState(use.pool || use.orgs.length > 0);
+  // whether the person still has to choose: the form opened with a subscription of the own sessions
+  const [unchosen, setUnchosen] = useState(own && !shared);
+  const choose = (forOthers: boolean) => {
+    setUnchosen(false);
+    setShared(forOthers);
+  };
   const [pool, setPool] = useState(use.pool);
   const [chosen, setChosen] = useState<readonly string[]>(use.orgs);
   const [state, setState] = useState<{ readonly kind: 'idle' | 'saving' | 'saved' } | { kind: 'error'; code: string }>({
@@ -182,12 +193,17 @@ export function UseEditor({
     // no choice changes while it is written
     <fieldset className="flex flex-col gap-1" disabled={state.kind === 'saving'} data-testid="subuse">
       <legend>{t('subscription-login.use.label')}</legend>
+      {unchosen && (
+        <p className="text-sm text-gray-700" data-testid="subuse.own">
+          {t('subscription-login.use.own')}
+        </p>
+      )}
       <label className="flex min-h-11 items-center gap-2">
         <input
           type="radio"
           name={`subuse-${id}`}
-          checked={!shared}
-          onChange={() => setShared(false)}
+          checked={!shared && !unchosen}
+          onChange={() => choose(false)}
           data-testid="subuse.measure"
         />
         {t('subscription-login.use.measure')}
@@ -197,7 +213,7 @@ export function UseEditor({
           type="radio"
           name={`subuse-${id}`}
           checked={shared}
-          onChange={() => setShared(true)}
+          onChange={() => choose(true)}
           data-testid="subuse.shared"
         />
         {t('subscription-login.use.shared')}
@@ -212,7 +228,13 @@ export function UseEditor({
           onToggle={toggle}
         />
       )}
-      <button type="button" className={PRIMARY} onClick={() => void save()} data-testid="subuse.save">
+      <button
+        type="button"
+        className={PRIMARY}
+        disabled={unchosen}
+        onClick={() => void save()}
+        data-testid="subuse.save"
+      >
         {t('subscription-login.use.save')}
       </button>
       {state.kind === 'saved' && (

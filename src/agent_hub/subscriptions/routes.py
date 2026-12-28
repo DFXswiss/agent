@@ -10,7 +10,7 @@
 | `GET /v1/orgs/{org}/usage/hours` | `org:member`: a workspace's tokens per hour (`tokens.answer`, ADR-896 §8) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
 | `GET /v1/subscriptions/{id}/limits` | `user`: the history of an own record's limits (`refusals.answer`, SUB-LIMITS) |
-| `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
+| `PUT /v1/subscriptions/{id}` | `user`: an own subscription (the primary record only with its `use`) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
 | `PUT /v1/subscriptions/{id}/addresses` | `user`: the record's addresses for members (`addresses`, ADR-1892 §6c) |
 | `GET /v1/device/subscriptions?owner_id=&kind=` | `device_eligible`: the metadata of the owner's subscriptions |
@@ -35,16 +35,18 @@ agent program (`summary.program_rows`); switched off it is not read.
 
 A browser write is signed by the caller's identity or the caller's own-identity agent (ADR-082 section 9.5) and sealed
 under the caller's current `CK` epoch (`agent_hub.credentials.records.put_identity` with the kind of its header): a
-new record is never primary, and a write of the primary record is `403 forbidden` (it is written through `PUT
-/v1/me/credentials/claude_subscription`, whose body form the deployed web client knows). `use` (optional) replaces the
-plaintext mirror of the record's sealed use (`store.set_use`; ADR-090 section 3); without it the mirror stays. Reads and
+new record is never primary. `use` (optional) replaces the plaintext mirror of the record's sealed use
+(`store.set_use`; ADR-090 section 3); without it the mirror stays. A write of a person's primary record names `use`:
+its owner chooses whom it serves, as for every other subscription, and the record loses its mark in the same
+transaction (`_released`, ADR-1882 as amended on 2026-12-28). Without `use` it stays `403 forbidden` (its other content
+is written through `PUT /v1/me/credentials/{kind}`, whose body form the deployed clients know). Reads and
 deletes of a record that is not the caller's are `404 not_found`.
 
 The routes by ID and the lists serve the subscriptions of both providers with the same rights and forms (ADR-1882,
 amendments of 2026-12-24 and 2026-12-27): every active admin of an organization reads, renames, logs out and removes
 each of its subscriptions, its primary one of the second provider included, and a person reads and removes the own ones
 by their ID, whatever the provider (`orgowned.manageable`). A person may hold up to `records.MAX_SUBSCRIPTIONS` of
-each, a new one never primary, with `use`; the primary one is written through `/v1/me/credentials`. The switch
+each, a new one never primary, with `use`. The switch
 `org_program_subscriptions` guards one act alone, the creation of a further one of an organization, on the browser's and
 the device's `PUT`, at a `program.login`
 (`agent_hub.requests.store.create_request`) and at the move of a person's own login to an organization that holds a
@@ -903,33 +905,54 @@ async def get_subscription_limits(
 
 
 def _write_owner(
-    connection: Any, record_id: UUID, user: UUID, org_id: str | None, *, enabled: bool, kind: str, create: bool
+    connection: Any, record_id: UUID, user: UUID, body: PutBody, *, enabled: bool, kind: str, create: bool
 ) -> records.Owner:
     """The owner of a browser write of a record of `kind` (module docstring): the stored record's owner when the caller
     manages it, else
-    - a new record - the caller, or the organization `org_id` names while the caller is an active admin of it and the
-    switch `org_subscriptions` is on (ADR-1892). A stored record of somebody else is written as the caller's, which
+    - a new record - the caller, or the organization `body.org_id` names while the caller is an active admin of it and
+    the switch `org_subscriptions` is on (ADR-1892). A stored record of somebody else is written as the caller's, which
     `records.put_identity` refuses (`409 id_conflict`, as before ADR-1892), as it does a stored record of another kind;
-    a person's primary record is `403 forbidden`, an organization's primary subscription of the second program is
-    written here like its further ones. A new record of the second program is the caller's own like one of the first; an
-    organization's is created only with `create`, the switch `org_program_subscriptions` (`request_invalid`, pointer
-    `/record/header/kind`)."""
+    a person's primary record is `403 forbidden` unless the write names its `use` (`_released`), an organization's
+    primary subscription of the second program is written here like its further ones. A new record of the second program
+    is the caller's own like one of the first; an organization's is created only with `create`, the switch
+    `org_program_subscriptions` (`request_invalid`, pointer `/record/header/kind`)."""
     stored = records.load_subscription(connection, record_id)
     if stored is not None:
-        if stored.primary and stored.owner.kind == records.USER:
+        if stored.primary and stored.owner.kind == records.USER and body.use is None:
             raise HubError("forbidden")
         try:
             return orgowned.manageable(connection, record_id, user, enabled=enabled, programs=True).owner
         except HubError:
             return records.Owner(user, records.USER)
-    if org_id is None:
+    if body.org_id is None:
         return records.Owner(user, records.USER)
-    org = UUID(org_id)
+    org = UUID(body.org_id)
     if not enabled or not rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
         raise HubError("forbidden")
     if kind in PROGRAM_KINDS and not create:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/kind"]})
     return records.Owner(org, records.ORG)
+
+
+def _released(
+    connection: Any, found: records.Identity, change: records.Change, now: datetime, root_key: bytes
+) -> records.Change:
+    """The owner chose the use of the record (`use`), so it is no primary one any more: it serves whom its use names -
+    the owner's own sessions in those organizations among them - and is measured, limited and renewed under its ID like
+    every other subscription. Its reading and the marks of a used-up quota that hold go with it (`store.carry`). Called
+    under the owner's lock (`records.put_identity`) with the record `found` as stored now. A record without the mark
+    stays as it is.
+
+    `409 conflict` with reason `in_use` while a device renews the login of the version this write replaced
+    (`claims.running`): the device writes the new token to the record without an ID, where it finds none after this,
+    and the token the provider replaced would be lost. The client repeats the write."""
+    if not found.primary or found.owner.kind != records.USER:
+        return change
+    if claims.running(connection, found.id, change.version - int(change.stored), now):
+        raise HubError("conflict", detail={"reason": "in_use"})
+    devices = records.unmark(connection, found, now=now, root_key=root_key)
+    store.carry(connection, found.id, found.owner.id, found.kind, now)
+    return replace(change, devices=tuple(sorted({*change.devices, *devices})))
 
 
 @router.put("/v1/subscriptions/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
@@ -942,7 +965,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
     create = kind == KIND or _creates_program(context)
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
-        owner = _write_owner(connection, record_id, user, body.org_id, enabled=enabled, kind=kind, create=create)
+        owner = _write_owner(connection, record_id, user, body, enabled=enabled, kind=kind, create=create)
         change = records.put_identity(
             connection,
             owner=owner,
@@ -971,6 +994,9 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
                 required=(owner.id,) if org and named else used,
             )
         if body.use is not None:
+            found = records.load_subscription(connection, record_id)
+            assert found is not None  # stored above, under the owner's lock
+            change = _released(connection, found, change, now, context.config.platform_root_key)
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
