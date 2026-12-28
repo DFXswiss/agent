@@ -5105,6 +5105,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Unter den Geräten liest jedes einer Arbeitsgruppe der Organisation zugeordnete Gerät ihren Schlüssel (Regel W2), und ein Abo einer Organisation geht nur an eine Session, deren eigenes Gerät ihn hält (`eligible_owners`).
     Seit dem Entscheid des Auftraggebers vom 2026-12-23 („das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos“, [ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), Nachtrag vom 2026-12-23) gilt das auch für das Abo des zweiten Agent-Programms einer Organisation.
     Es teilt diese Lücke mit ihren Abos des ersten Programms (eine Regel, `access.released_owners`), statt E-95 vor Gate 3 allein zu folgen; beide wechseln mit Gate 3 gemeinsam.
+    Auch das Lesen der Kontingente teilt die Lücke, für Personen wie Organisationen: Beide Programme haben eine Wahl des messenden Geräts und eine Regel für seine Berichte (`agent_hub.usage.polling.polls_for`), das gewählte Gerät misst und erneuert die Abos beider Programme.
+    Ausgenommen ist das Erneuern der eigenen Hauptanmeldung einer Person beim ersten Programm (`claude_subscription` mit Refresh-Token): Das macht nur ein zentraler Ausführer ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), „Built: the need of every login“).
+    Ohne geeigneten zentralen Ausführer ist das ein Gerät, das den Schlüssel des Owners nach der bestehenden Regel schon hält; kein weiteres Gerät bekommt dafür einen Schlüssel.
+    Mit einem geeigneten zentralen Ausführer misst und erneuert kein anderes Gerät eines der beiden; beide verlassen die Lücke gemeinsam.
     Auf dem Hub-Host läuft noch kein zentraler Ausführer.
   - Schließt: die Pull Requests von Gate 3 aus central-executor.md §13.1, dann die Aktivierung nach §13
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden

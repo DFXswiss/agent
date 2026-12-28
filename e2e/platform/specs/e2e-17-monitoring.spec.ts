@@ -134,7 +134,7 @@ async function agrees(item: Locator, testId: string, expected: () => Promise<str
 async function history(page: Page, item: Locator, kind: string): Promise<void> {
   await item.getByTestId(`monitoring.${kind}.charts-toggle`).click();
   const cpu = item.getByTestId('monitoring.charts').locator('[data-testid="monitoring.chart"][data-chart="cpu"]');
-  // the uPlot chart from md on, a sparkline on phones (06-web.md sections 9.1, 12.1)
+  // the uPlot chart from md on, below it the drawing across the card (06-web.md sections 9.1, 12.1, ADR-3670)
   const drawn =
     page.viewportSize()!.width >= MD ? cpu.locator('canvas') : cpu.getByTestId('monitoring.chart.sparkline');
   await expect(drawn).toBeVisible({ timeout: 30_000 });

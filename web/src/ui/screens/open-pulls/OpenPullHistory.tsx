@@ -6,8 +6,8 @@
 //   reader's own pull requests by default) the hub's figures of that person, within the workgroups the reader reads. The
 //   page attributes nothing itself: no GitHub author and no person of today.
 // - The window is 24 hours, 7 or 30 days (`?history=`, default 30 days), with the monitoring's range switch.
-// - The shared chart of the monitoring (`ui/charts/Chart`): a time axis, a localized tooltip of date and count, the
-//   sparkline on a phone, the theme's colours in light and dark, and "Data table" as the accessible alternative. A
+// - The shared chart of the monitoring (`ui/charts/Chart`): a time axis, a localized tooltip of date and count, below
+//   the wide breakpoint the drawing across the card with its value and time range (ADR-3670), the theme's colours in light and dark, and "Data table" as the accessible alternative. A
 //   partial or missing slot is null: the line breaks there, never a zero and never a line across a gap.
 // - Honest states: reading, a failed read with "Reload", no snapshot yet, one snapshot (its figure in a sentence, no
 //   line), no complete slot in the window; beside the chart the freshness (the newest snapshot and since when the hub

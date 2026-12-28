@@ -1,7 +1,7 @@
 // The parts of a bar chart (`ChartProps.bars`, SUB-HOURS: the token use per hour on "My subscriptions") that every
 // presentation of the chart shares: every point is a bar from its time for `bars` seconds, so the time axis reaches
-// the end of the last bar, the cursor stands on the bar it is in, the keyboard moves from bar to bar, and the phone's
-// sparkline draws a rectangle per bar. Several series are stacked (ADR-896: one part per line of the course): the bar
+// the end of the last bar, the cursor stands on the bar it is in, the keyboard moves from bar to bar, and the drawing
+// below the wide breakpoint (`Sparkline`) draws a rectangle per bar on that axis. Several series are stacked (ADR-896: one part per line of the course): the bar
 // of a point is as high as the sum of its series, the first series on top (`stacked`).
 
 /** The tops of the stacked bars: per series and point the sum of its value and the values of every later series (a
@@ -76,10 +76,10 @@ export function barKey(key: string, current: number | null, count: number): numb
   }
 }
 
-/** The bars of a sparkline of `values` in a box of `width` × `height` with the top `max`, as one SVG path (one closed
- *  rectangle per value, side by side over the whole width; a value of 0 or null has none) – one element whatever the
- *  number of bars, so 90 days of hours are no list of 2161 elements. `place`: where the bar of an index begins and ends
- *  on a time axis shared with the chart above (`axisPlace`); a bar beside that axis has none. */
+/** The bars of a narrow drawing of `values` in a box of `width` × `height` with the top `max`, as one SVG path (one
+ *  closed rectangle per value; a value of 0 or null has none) – one element whatever the number of bars, so 90 days of
+ *  hours are no list of 2161 elements. `place`: where the bar of an index begins and ends on the chart's time axis
+ *  (`axisPlace`); a bar beside that axis has none. Absent, the bars stand side by side over the whole width. */
 export function sparkBars(
   values: readonly (number | null)[],
   max: number,
@@ -98,6 +98,7 @@ export function sparkBars(
   return bars.join(' ');
 }
 
-/** The x of a time (unix seconds) on the axis `span` in a box of `width`, a time beside the axis at its end. */
+/** The x of a time (unix seconds) on the axis `span` in a box of `width`, a time beside the axis at its end; an axis
+ *  without a length puts every time in the middle. */
 export const axisPlace = (seconds: number, [from, to]: readonly [number, number], width: number): number =>
-  Math.min(Math.max(((seconds - from) / (to - from)) * width, 0), width);
+  to > from ? Math.min(Math.max(((seconds - from) / (to - from)) * width, 0), width) : width / 2;

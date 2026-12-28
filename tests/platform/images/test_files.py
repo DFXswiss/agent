@@ -186,6 +186,8 @@ def test_control_unit() -> None:
     assert service["MemoryMax"] == ["2G"]
     # two malloc arenas for all threads (agent_guest/memory.py, HOT-55)
     assert service["Environment"] == ["MALLOC_ARENA_MAX=2"]
+    # a restart never ends the client of a session's unit before the control process knows that it stops
+    assert service["KillMode"] == ["mixed"]
     assert "agent-guest-harden.service" in sections["Unit"]["After"][0].split()
     # A failed boot hardening keeps the guest services stopped (fail closed).
     assert sections["Unit"]["Requires"] == ["agent-guest-harden.service"]

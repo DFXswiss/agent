@@ -197,6 +197,7 @@ def test_a_refused_token_with_a_mailbox_is_logged_in_again_and_a_check_for_human
         record = hub.add(login_token(NOW - 60, mailbox=MAILBOX), owner=ALICE)
         logins = Logins(unattended.HUMAN_CHECK, unattended.HUMAN_CHECK, unattended.RENEWED)
         polls = poller(env, double, logins)
+        polls.clock = lambda: 0.0  # a login takes no time
         double.queue(USAGE_PATH, 401, {"error": {"type": "authentication_error"}})
         await polls.tick(DESIRED, NOW)
         # the token has ended: the platform logs it in itself (nobody asked yet), the login starts at once
@@ -212,11 +213,12 @@ def test_a_refused_token_with_a_mailbox_is_logged_in_again_and_a_check_for_human
         )
         assert f"own_login_failed id={record} blocker=human_check" in env.log()
         assert [(entry[0], entry[1]) for entry in need.unmeasurable(env.context)] == [(record, NOW)]
-        # not tried again before its time; then once more - still the check, the owner stays asked
-        retry = NOW + 30 + RETRY_S[unattended.HUMAN_CHECK]
+        # not tried again before its time, counted from the end of the failed login; then once more - still the check,
+        # the owner stays asked
+        retry = NOW + RETRY_S[unattended.HUMAN_CHECK]
         double.queue(USAGE_PATH, 401, {})
         await polls.tick(DESIRED, retry - 1)
-        assert logins.asked == [record]
+        assert (logins.asked, polls.logins) == ([record], {})
         await polls.tick(DESIRED, retry)
         await settled(polls)
         assert logins.asked == [record, record]
@@ -870,6 +872,7 @@ def test_a_refused_renewal_nobody_names_keeps_its_need(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add({"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}, owner=ALICE)
         need.unnamed(env.context)[ALICE] = {record: 1}
+        assert await records.sync_owner(env.context, ALICE)
         polls = poller(env, double, Logins())
         polls.desired = ADDRESSES
         await polls.attend(hub_item(hub, record), NOW)
@@ -924,16 +927,22 @@ def test_a_primary_record_names_the_version_whose_body_was_judged(store_dsn: str
     run(store_dsn, body)
 
 
-def test_a_further_record_names_the_version_whose_body_was_judged(store_dsn: str) -> None:
+@pytest.mark.parametrize("replaced", [False, True])
+def test_a_further_record_names_the_version_whose_body_was_judged(store_dsn: str, replaced: bool) -> None:
+    """The need names the judged version, also while the hub holds a newer one the device does not know yet; once the
+    device cached a login in its place, nothing is told of the judged one."""
+
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(EMPTY, owner=ALICE)
         judged = hub_item(hub, record)
+        assert await records.sync_owner(env.context, ALICE)
         polls = poller(env, double, Logins())
         polls.desired = ADDRESSES
         hub.add(login_token(NOW + 86_400), owner=ALICE, version=2, record_id=record)
-        assert await records.sync_owner(env.context, ALICE)  # the login is cached before the report
+        if replaced:
+            assert await records.sync_owner(env.context, ALICE)  # the login is cached before the report
         await polls.attend(judged, NOW + 30)
-        assert needs(await quota_items(env)) == [("unavailable", INCOMPLETE)]
+        assert needs(await quota_items(env)) == ([] if replaced else [("unavailable", INCOMPLETE)])
 
     run(store_dsn, body)
 

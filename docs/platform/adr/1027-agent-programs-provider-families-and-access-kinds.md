@@ -86,8 +86,7 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
    provider family, access kind, model), editable by workgroup admins in the dashboard and by CLI and API.
    A new task
    without an explicit choice takes it at its creation and keeps it.
-   The migration gives every existing workgroup
-   `claude-code` / `claude` / its current access kind / model null.
+   A workgroup without an admin-set default has the migrated default: the hub chooses the program and the access of each new task (section 5).
 
 ### 2. Identifiers (the specification the code follows)
 
@@ -170,30 +169,69 @@ Every other triple is refused (`400 request_invalid`).
   today.
   One access kind per workgroup would do that (a member on their own API key, or on DFX access, in a workgroup
   whose others hold subscriptions).
-  So the hub migration writes no row: the **migrated default** pins the program
-  `claude-code`, and its access is **the creator's current access** - at a task's creation the hub resolves the
-  creator's current access with today's rules of ADR-818 §2 (their access preference; for `auto` the own subscription,
-  the own API key, the organization's subscriptions and DFX access, in this order) and stores that kind with the task,
-  which then never changes it (requirement 6 holds per task).
-  A creator on DFX access gets `claude-code` /
-  `openrouter` / `platform`, every other `claude-code` / `claude` / their kind.
-  `GET /v1/workgroups/{wg}` shows the
-  migrated default as `claude-code` with `provider_family`, `access_kind` and `model_id` null.
+  So the hub migration writes no row: the **migrated default** is **the creator's current access**, which the hub resolves at a task's creation over the first and the second agent program alike and stores with the task, which then never changes it (requirement 6 holds per task).
+  How the program is chosen is the section "One choice across both agent programs" below.
+  `GET /v1/workgroups/{wg}` shows the migrated default as `agent_program` `auto` with `provider_family`, `access_kind` and `model_id` null.
   A new workgroup has the
   same default.
 - An admin-set default names an explicit combination with its access kind; a task takes it at its creation and stores
   it.
   A later change of the default changes no existing task.
 
+#### One choice across both agent programs
+
+The accesses of the first and of the second agent program are treated the same: they take part in one choice, by the rules of the access decision ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)), implemented in `agent_hub.agents.choice`.
+
+- **When the hub chooses**: for a new task that names no combination in a workgroup without an admin-set default.
+  A task a session captures with `person.request` or `task.capture` is such a task: it is pinned at its creation like one captured with `POST /v1/tasks`.
+  An admin-set default is checked for it as for every new task: a default whose model the catalog no longer has is refused.
+  A repeated registration captures nothing anew and gets its first answer, whatever the default says since.
+  A combination a person names and an admin-set default stay as they are.
+  A `model_id` the request names decides the program by its family; the person's default model in the settings is a preference inside the first program's catalog and decides no program.
+- **The access kind** follows the creator's preference.
+  For `auto` it is a subscription when a device opens an own one of either program, else an API key when a device opens one of either, else a subscription when one of the organization serves its sessions, else DFX access when the organization holds a DFX key, else the kind of what the creator holds.
+  An own access of either program that no device opens serves nothing, but still needs the crossing `fallback_own_to_dfx`.
+  Without it the task takes the kind of that access and waits for it; it goes neither to a subscription of the organization nor to DFX access.
+  A new task has no consent of its own yet, so the setting alone decides.
+  A task that runs only the first program keeps the same rule: an own access of the second program bars DFX access without the crossing.
+  DFX access exists for the first program only.
+- **The subscription**: the free one with the highest selection figure wins, then the one with the fewest placements, then the smallest ID.
+  Own subscriptions and the organization's take part under the same crossing rule for both programs.
+  A used-up, deferred or refused subscription yields to a free one of the other program.
+  While none is free, the one released first decides; one with an unknown release comes after every known one, then an own one that cannot serve now.
+  A subscription its owner released for the operator's pool takes part like every other one of the organization while the platform log grants the pool; a token file of a device takes no part ([ADR-538](538-a-runner-is-only-hardware.md)).
+- **The API key**: an own key of either program counts alike; of two the one with fewer live sessions wins.
+- **A tie favours no program**: it goes to the access with the fewest placements, then to the smallest ID of the record.
+- **Only what can run takes part**: an access counts only while a device of the workgroup runs its program and opens its record - an online one, or any while none is online.
+  This holds for own and shared accesses of both programs alike.
+  An own subscription no device opens keeps the organization's subscriptions away without the crossing, by the rule of the access decision's walk; one its provider refused or that needs a login does not.
+  For a window of the agent tool a device runs the second program only when it announced `program.sessions` as well, because an older one has no terminal of that program.
+  While the workgroup has no device at all, the own accesses of both programs count.
+  A subscription of the organization counts only when the hub's verdict verifies its record, for both programs and for the access kind alike, because the access decision places no session on another one.
+  The choice reads exactly the records the walk of that decision reads: one an organization owns serves it only while its use names it, for both programs, and a login of the second program a person released is not among them while the walk does not take it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Not built yet").
+  Without any access that takes part the task runs the first program.
+- **The third program** is only ever named, never chosen.
+- **What is stored**: `hub.task_combination.by_hub` says whether the hub chose the program among both; it is false for every task created before the column and for a task whose program a person, an admin or a named model decided.
+- **Subagents**: a subagent that names no model, of a task with `by_hub`, takes part in the same choice with the access kind of its task, at every depth.
+  It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device can take the child now; otherwise it runs its task's program.
+  Neither program is a default there: without a free access of the other program the subagent stays with its task's.
+  Its combination is stored in `hub.session_combination` and is read before the task's at every place.
+  A subagent that names a model of its task's family runs that model, in either program.
+  A task whose program was decided by a person, an admin or a model keeps it for its subagents.
+  So does a task of a test workgroup: its sessions share the one VM of the task ([ADR-112](112-test-workgroup-vm-per-task.md)), and a VM holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
+- **A session keeps its program**: a restart, a resume, a recovery and a failover successor continue a checkpoint, which belongs to one program.
+  This is the same for both programs.
+
 ### 6. Pinned for the task's whole life, and placement
 
-Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) for one case: the Review 2 subagent of a first-program task that names the preferred Review 2 model of an accepted program runs that program with its own combination; every other session keeps the task's pin.
+Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) for one case: the Review 2 subagent of a first-program task that names the preferred Review 2 model of an accepted program runs that program with its own combination; every other session keeps the task's pin, except a subagent of a task whose program the hub chose (section 5, "One choice across both agent programs").
 Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: that reviewer exists only while the preferred model is in effect, that is while every device the hub gives gate work also takes the decision.
 
 - The combination is stored with the task and copied to every session of it: main sessions, resumes, restarts,
   re-placements, failover successors (`failover_of`) and subagents.
   A subagent request that names another program,
   family or access kind is refused; a model of the pinned family is allowed (ADR-791 §2).
+  A subagent of a task whose program the hub chose may get a combination of its own (section 5), and its own successors keep that one.
 - ADR-791's binding holds as before; the pinned family is the family it binds to, and the hub's decision of ADR-818
   walks only the pinned access kind.
 - **The program reaches the guest.**
@@ -206,6 +244,11 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
   (`id_conflict`).
   A golden from before this decision refuses the unknown field: nothing falls back to the first
   program.
+- **A child its parent's device starts** begins before the next device state lists it.
+  The answer of its registration therefore names its program (`child_program`) to a runner that announced the feature `child.program`.
+  A child of another program than the first one stays on its parent's device only where the runner announced that feature; from an older runner it goes to another device, waits for one or is denied.
+  The next attempt of a refused child whose program the hub chose keeps that program and starts from the device state, which names it: on another device that runs the program, or on its parent's once that runner takes a child placed later (`subagent.beside`, [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
+  Where no such device could ever start it, the attempt is an ordinary child of the task.
 - **Placement rule.**
   A session of a task whose program is not `claude-code` is placed only on a device that announces
   the runtime feature of that program (`agent.codex-app-server`, `agent.antigravity-cli`).
@@ -419,8 +462,7 @@ and a window is that program's terminal.
 A request that names another program for such a task is `400
 request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator was never pinned at all until pull request #3390.
 A workgroup
-default of another program does not apply to a captured task, an analysis or a window: it takes `claude-code` with
-the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.within`).
+default of a program such a task does not run does not apply to it: it takes the creator's current access (section 5) among the programs it runs, with the program's default model (`agent_hub.agents.defaults.within`).
 A session of a task pinned to another program never becomes the main
 orchestrator (`409 orchestrator_unavailable`, reason `program`).
 
@@ -439,12 +481,12 @@ What this section limits holds now as follows:
 
 - **Captured tasks and analyses** run the first and the second program (`combinations.FULL_PROGRAMS`); the third
   program they name is `400 request_invalid` at `/agent_program`, and a workgroup default of the third program gives
-  them the first program with the creator's current access (`agent_hub.agents.defaults.within`).
+  them the creator's current access chosen among the first and the second program (`agent_hub.agents.defaults.within`).
 - **The main orchestrator**: a session of a task pinned to the first or the second program may become it; the second
   program's configuration carries the orchestrator's second MCP server while its session is the claimed orchestrator.
   Only a task pinned to the third program keeps the reason `program`.
 - **Subagents, rights profiles, restore and the failover successor** run in tasks of the first and the second
-  program: a subagent is a new session of the task's program at depth + 1, a rights profile narrows the second
+  program: a subagent is a new session at depth + 1 of the task's program or of the one the hub chooses for it (section 5), a rights profile narrows the second
   program's platform tools exactly as the first program's `--disallowedTools`, and the checkpoint of a session of the
   second program is the rollout of its thread, sealed, restored and continued (`thread/resume`) through the same path
   as the first program's checkpoint (`agent_kind` `codex-app-server`; it is restored only into a session of the same
@@ -454,13 +496,14 @@ What this section limits holds now as follows:
 Amended by pull request #3390: every session type runs on both programs, so the only program section 13 still limits is the third one.
 
 - **A window of the agent tool** (`start: true`) runs the first and the second program: both have a terminal in the guest ([ADR-544](544-window-ssh-tmux-attach.md), "Both agent programs").
-  The third program it names is `409 combination_unavailable` with the reason `terminal_window`, and a workgroup default of the third program gives it the first program.
+  The third program it names is `409 combination_unavailable` with the reason `terminal_window`, and a workgroup default of the third program gives it the creator's current access chosen among the first and the second program (section 5).
 - **A task handled by an orchestrator session** runs the first and the second program ([ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) section 7 (b)); the third program it names is `400 request_invalid` at `/agent_program`.
 - **The hosted orchestrator** runs the first and the second program on the subscriptions of an organization of its owner ([ADR-320](320-hosted-orchestrator.md) section 1).
   A request for it takes only the access kind `subscription` (`400 request_invalid` at `/access_kind`).
   The access kind of a pin decides nothing for it: on neither program does it run on an API key, and which of the organization's subscriptions serves it is decided by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2.
   A request that names no combination takes the default of its workgroup when that is a subscription of the first or the second program, else the program of the model it names.
-  Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): the free one with the highest selection figure wins, and while none is free the one released first; a tie goes to the first program.
+  Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): the free one with the highest selection figure wins, and while none is free the one released first.
+  A tie favours no program: it goes to the subscription with the fewest placements, then to the smallest ID of the record.
   The second program chosen like this is pinned; the first one needs no pin, because a hosted orchestrator without one walks the subscriptions of the first program.
 - **Devices.**
   A window and a hosted orchestrator of the second program go only to a device whose runner announced `program.sessions`; without one the session waits with `combination_unavailable` (`device_runtime`), as it does without the program's runtime.
@@ -675,13 +718,16 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    Their
    check, login and renewal take the first program's paths (`credential.check`, the subscription login as `claude.login`
    runs it, the renewal of the subscription token), never a path of their own.
-   The quota of the subscription login is read only by a central executor that measures the owner, never by a device that provides VMs (`quota.program_quota`, 05-runner.md §10.6).
-   Without a central executor nothing reads it and the hub keeps no quota limit of it; the program's tasks still run, and their limits come from the provider's `429` answers.
-   Decision of 2026-12-22 (orchestrator in the owner's mandate of 2026-12-19 "decide yourself", variant B): the second program's quota is read only by a central executor ([ADR-538](538-a-runner-is-only-hardware.md) §1: the central executor runs on the hub host).
-   Reason: decision A below covers only the opening of the two kinds on the direct path, login and renewal, and allows no further extension of the deviation (condition 4).
-   The hub refuses a reading of the family from any other device (`agent_hub.usage.binding.family_refused`).
+   The quota of the subscription login is read on the first program's path (`quota.program_quota`, 05-runner.md §10.6): one election names the device that measures and renews every subscription of an owner, and one rule takes its reports (`agent_hub.usage.polling.polls_for`).
+   One login is excepted from the renewal: a person's primary full login of `claude_subscription` is renewed only by a central executor ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: the need of every login"; 05-runner.md §10.6).
+   With an eligible central executor only central executors are candidates ([KONZEPT E-95](../KONZEPT.md#e-95)); without one the owner's online devices that already hold the owner's key are, for both programs alike.
+   That second case is the open gap of [KONZEPT part D](../KONZEPT.md#d-offen), which both programs share and leave together; no device gets a key or a right for it that it does not hold for the first program.
+   Among those devices the hub elects the one with the newest runner, among equals the one with the smallest ID.
+   A runner from before this reading reads the first program alone and has a lower version, so the second program is unread at most until one runner of the owner is updated.
+   *Amended 2026-12-27:* this replaces the rule of 2026-12-22 that only a central executor reads the second program's quota.
+   Reason: both programs are treated the same everywhere, and condition 4 of decision A below bounds what a runner device does beyond the first program's path, which this reading does not leave.
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
-   an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a central executor and renewed and measured by the central executor the hub elects ([KONZEPT E-95](../KONZEPT.md#e-95)); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
+   an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a device that holds that key and renewed and measured by the device the hub elects, a central executor once one is eligible ([KONZEPT E-95](../KONZEPT.md#e-95)); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
    *Amended 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of an owner is measured by its ID, at once after its login, and the hub keeps each reading under that record's own keys.*
    *Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: both programs alike for a person"): a person and an organization hold up to 200 records of the kind each, and the sealed use of a record says whom it serves, as for the first program.*
    *Amended a third time on 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): the lists, the figures and the routes by ID serve the subscriptions of both families alike, in one list with one shape.*

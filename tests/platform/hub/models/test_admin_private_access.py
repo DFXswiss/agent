@@ -457,6 +457,7 @@ def test_the_views_promise_an_organization_only_while_a_device_of_the_private_or
     - exactly when a decision of a session of it can place it there."""
     private, record, session = _scene(keys)
     writer, root = UUID(keys.bill.scene.writer.id), keys.hub.config.platform_root_key
+    [(wg,)] = keys.rows("SELECT default_wg FROM hub.org WHERE id = %s", private)
     # a live DFX key of the private organization: without the organization's subscriptions its default is DFX access
     keys.execute(
         "INSERT INTO hub.dfx_key (request_id, org_id, device_id, requested_at) VALUES (%s, %s, %s, %s)",
@@ -468,7 +469,7 @@ def test_the_views_promise_an_organization_only_while_a_device_of_the_private_or
 
     def default_kind() -> str:
         with keys.hub.pool.connection() as connection:
-            return defaults.current_access(connection, writer, UUID(private), root, admin_on=True).kind
+            return defaults.within(connection, wg, writer, root, None, admin_on=True)[0].kind
 
     assert _offered(keys, private)
     assert default_kind() == combinations.SUBSCRIPTION
@@ -500,6 +501,7 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
     # the device state of the scene's device, read before the private organization below exists (its rows are no
     # verified log, which the device state reads)
     subscriptions = keys.bill.meter.state(keys.device)["subscriptions"]
+    assert subscriptions.pop("family_elected") is True  # whatever the switch
     assert "admin_private" not in subscriptions
     named = {"api", "shared", "duplicates", "usage_unknown", "primary_renewal", "outcomes", "addresses"}
     assert set(subscriptions) == named

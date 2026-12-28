@@ -634,7 +634,9 @@ def test_the_window_connects_again_after_a_break_and_waits_for_the_next_session(
     assert "The device of this session runs an older runner" in text
     assert "agent.dfx.swiss refused it: no_device (device_not_assigned)." in text  # the device does not serve
     assert window.INTERRUPTED in text
-    assert len({slot for _session, slot, _target, _ssh in person.attached}) == 1  # the same window, the same slot
+    # the same window, the same slot, and the same session: one whose pane was opened anew (a restart of the guest's
+    # control process under the second program) is attached again without the person
+    assert len({(session, slot) for session, slot, _target, _ssh in person.attached}) == 1
 
 
 def test_a_tmux_client_that_failed_in_the_vm_connects_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

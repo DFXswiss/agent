@@ -64,10 +64,8 @@ def bound(keys: Keys) -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def central(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The device that polls the writer (`meter.low`) is a central executor that takes the measurement: only such a
-    device reports the second program's quota (decision of 2026-12-22, variant B, #2072;
-    `test_program_quota.as_central`). Before that decision these tests reported from the same device as a plain runner
-    device."""
+    """The device that polls the writer (`meter.low`) is a central executor that takes the measurement
+    (`test_program_quota.as_central`)."""
     as_central(keys, monkeypatch, keys.bill.meter.low)
 
 

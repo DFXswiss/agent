@@ -11,11 +11,22 @@ import pytest
 
 from agent_runner.operations import register
 from agent_runner.operations.register import Decision, parse_decision, plain_type
+from agent_runner.sessions.desired import Program
 
 from ..reconcile.rig import Rig
 from .kit import ok, run, setup
 
 OP = "01930009-0000-7000-8000-000000000001"
+NAMED = {
+    "agent_program": "codex-app-server",
+    "program": {
+        "model_id": "second-model",
+        "models_allowed": [{"model_id": "second-model", "context_window": 272_000}],
+        "permitted_kinds": [],
+        "disabled_tools": ["shell"],
+    },
+}
+"""`child_program` of a registration answer (ADR-1027)."""
 
 
 async def ready(env: Any) -> Any:
@@ -227,6 +238,18 @@ BOOKED = {"booking_id": UUID, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_ho
             {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 16},
             Decision("accepted", child_session_id=UUID, child_vm_cpus=16),
         ),
+        # ADR-1027: the agent program of a child this device starts, with the hub's decision for it
+        (
+            {"state": "accepted", "child_session_id": UUID, "child_program": NAMED},
+            Decision(
+                "accepted",
+                child_session_id=UUID,
+                child_program=(
+                    "codex-app-server",
+                    Program("second-model", (("second-model", 272_000),), (), ("shell",)),
+                ),
+            ),
+        ),
     ],
 )
 def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
@@ -268,10 +291,16 @@ def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
         {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 3},  # no size of any class
         {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": True},
         {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": "4"},
+        {"state": "accepted", "child_program": NAMED},  # only with the child
+        {"state": "accepted", "child_session_id": UUID, "child_elsewhere": True, "child_program": NAMED},  # not here
+        {"state": "accepted", "child_session_id": UUID, "child_program": "codex-app-server"},
+        {"state": "accepted", "child_session_id": UUID, "child_program": {**NAMED, "program": None}},
+        {"state": "accepted", "child_session_id": UUID, "child_program": {**NAMED, "agent_program": "other"}},
+        {"state": "accepted", "child_session_id": UUID, "child_program": {**NAMED, "more": 1}},
     ],
 )
 def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match=r"uuid|decision"):
+    with pytest.raises(ValueError, match=r"uuid|decision|sessions"):
         parse_decision(data)
 
 

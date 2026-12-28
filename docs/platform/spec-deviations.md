@@ -793,8 +793,9 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/RUN-12.md #17; agent-core: decisions/KOR-05.md; AUD-01 B-18
   - Handling: spec updated
 - §: §10.6 (polling device)
-  - As built: The hub picks the online device with the smallest ID among the devices eligible for the owner's `CK` (`device/state.quota_poll_owners`, authoritative); a device that is not online polls for nobody (agent-core: `src/agent_hub/usage/polling.py:7-10,40`).
+  - As built: The hub picks the online device with the newest runner, among equals the one with the smallest ID, among the devices eligible for the owner's `CK` (`device/state.quota_poll_owners`, authoritative); a device that is not online polls for nobody (agent-core: `src/agent_hub/usage/polling.py:7-10,40`).
     Since ADR-538 step P2 the election runs among the central executors that take the measurement only, for every owner one of them is eligible for (03-api.md §4.16a).
+    Among those executors the smallest ID decides; the newest runner comes first only without one (ADR-1027 §2).
   - Source: agent-core: decisions/HUB-14.md #11
   - Handling: as built
 - §: §11.1 (one active request)
@@ -924,7 +925,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent-core: decisions/WEB-12.md #5
   - Handling: as built
 - §: §9.1 (charts)
-  - As built: Additional range 15 min; steps 15 s / 15 s / 60 s / 300 s / 1800 s / 7200 s / 21600 s; below `md` an SVG sparkline replaces the uPlot chart (agent-core: `src/agent_hub/monitoring/read.py:126` `RANGES`, `web/src/ui/charts/Chart.tsx:50`).
+  - As built: Additional range 15 min; steps 15 s / 15 s / 60 s / 300 s / 1800 s / 7200 s / 21600 s; below 861 px an SVG drawing across the content width of the card, with its value range and its time range, replaces the uPlot chart (agent-core: `src/agent_hub/monitoring/read.py:126` `RANGES`, `web/src/ui/charts/Chart.tsx`, `web/src/ui/charts/Sparkline.tsx`; ADR-3670).
   - Source: agent-core: decisions/WEB-12.md #7; agent-core: decisions/WEB-12.md #8
   - Handling: as built
 - §: §9.2 (audit time filter; also 03 §4.11)

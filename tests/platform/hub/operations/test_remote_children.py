@@ -509,7 +509,9 @@ def _pinned(ops: Ops, task: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The task is pinned to the program `codex-app-server` (ADR-1027): `load.runtime_of` names `AGENT_CODEX` for it,
     as with the switch `multi_agent` on and that pin, for every caller (the registration, `placement.other_mover`, the
     sweep); the parent's device runs the program."""
-    monkeypatch.setattr(load, "runtime_of", lambda _connection, task_id: AGENT_CODEX if str(task_id) == task else None)
+    monkeypatch.setattr(
+        load, "runtime_of", lambda _connection, task_id, _session=None: AGENT_CODEX if str(task_id) == task else None
+    )
     _runs_codex(ops, ops.device)
 
 

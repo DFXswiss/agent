@@ -16,9 +16,9 @@ the hub included, ends in the whole build as before:
   tables and switches, the same proven tips of the base and of the default branch, whose files hold the trusted rules,
   both settled when the oldest answer about their files the build used was asked (`standing.settled`, `hubfacts.Used`:
   the builds of a pass share answers), and the same standing answers about the repository and the rules of the base,
-  both of them and asked since the last change of any was said (`standing.stood`, `whole`), not older than
-  `hubfacts.REBUILD_S`, without a failed read. Never a build that judged an ignored row (`ignores.judged`): the task
-  the row names may close, and no delivery says so.
+  both of them and the very ones the build used (`standing.stood`, `whole`, `hubfacts.Used.current`), looked at again
+  right before the facts are kept, not older than `hubfacts.REBUILD_S`, without a failed read. Never a build that
+  judged an ignored row (`ignores.judged`): the task the row names may close, and no delivery says so.
 - **No person holds the draft**, the head is no fork's and no release's, the rows of its heavy runs are judged
   (`carriable`) and the build asked for nobody's right to write, that of an approver or, while the comments decide, of
   the poster of a visual review: it may come or go without a delivery (`hubfacts.Used`). The facts of the others depend

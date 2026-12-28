@@ -49,6 +49,7 @@ def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
     # quota, an organization's records by ID and the `account_ref` of either provider, `api_of`)
     assert meter.state(meter.low)["subscriptions"] == {
         "api": 11,
+        "family_elected": True,  # the readings of the second program are taken from whatever device is elected
         "shared": [],
         "duplicates": [],
         "outcomes": True,  # ADR-1892 section 6d: the hub takes failures and the addresses, for both programs

@@ -72,6 +72,12 @@ a subscription login (`agent_hub.requests.purposes.can`).
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).
 
+`child.program` (ADR-1027 section 6): the runner reads `child_program` of the registration answer of a
+`subagent.request` and starts a child it keeps with that agent program. The hub leaves a child of another program than
+the first one on its parent's device only when that device announced it
+(`agent_hub.operations.placement.parent_starts`): an older runner refuses the unknown field, and
+without it would start the first program.
+
 `model.access_order` (KONZEPT E-73, ADR-818 sections 5 and 7): the runner carries out the access order of a session
 (`sessions[].access` of `GET /v1/device/state`, `child_access` of the registration answer of `subagent.request`) and
 chooses no model access itself. The hub records an order as applied - a placement that counts for the next choice -
@@ -377,6 +383,12 @@ of ADR-1774): the entry of `sessions` carries `child_prompts` without `parent_el
 child over as one its session requested (`agent_runner.subagents.remote.BESIDE`). With it the parent's device is
 a candidate of a waiting child like every other one (`agent_hub.sessions.child_retry.taking`); a device without it
 refuses such a child (`subagent_not_requested`), so the hub places none there."""
+CHILD_PROGRAM = "child.program"
+"""The runner reads `child_program` of the registration answer of `subagent.request` (ADR-1027,
+contracts/changes/ADR-1027-child-program.md) and starts the child on that agent program. The hub answers the field only
+to such a device, whose parser takes it, and leaves a child of another program than the first one on its parent's device
+only when that device announced it (`agent_hub.operations.placement.parent_starts`): an older runner would start the
+first program on the other one's access."""
 MAX_FEATURES = 72
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
@@ -475,16 +487,20 @@ Since `program.sessions` (ADR-544, contracts/changes/SECOND-PROGRAM-TERMINAL.md)
 47, so the largest valid announcement is 64 tokens and 64 leaves room for none. The token sorts in the middle and stays;
 a hub of 60, 56, 52 or 48 cuts one more token for it, `vnc`, `terminal`, `subscriptions` and `run.placed`.
 
+Since `child.program` (ADR-1027, contracts/changes/ADR-1027-child-program.md) `agent_runner.sync.ws.FEATURES` holds 48,
+so the largest valid announcement is 65 tokens. The token sorts early and stays; a hub of 64 cuts `work.placed` alone,
+and one of 60, 56, 52 or 48 cuts one more token for it, `vm.choice`, `task.model`, `subagent.retry` and `review.once`.
+
 72 (contracts/changes/AGENT-FEATURES-BOUND.md): several features come at the same time, each with its own change, and 64
 has no room for all of them on a fully configured central executor. The bound leaves room beyond those, as every raise
 before did; a feature that fits needs no change here. At most 2,375 bytes of header value, and `devices[].features` of
 `GET /v1/me/devices` takes as many (`maxItems` 72). A hub that is still on a smaller bound keeps the first sorted tokens
 and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_features.py` names them in their order).
 
-Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 47, so the
-largest valid announcement is 64 tokens and 72 leaves room for eight. The token sorts early and stays; a hub of 64
-keeps all of them, and one of 60, 56, 52 or 48 cuts one more token for it, `vm.cpus`, `telegram`, `subagent.retry`
-and `review.once`, only of a fully configured central executor."""
+Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 49, so the
+largest valid announcement is 66 tokens and 72 leaves room for six. The token sorts early and stays; a hub of 64 cuts
+`wait.self_pull` beside `work.placed`, and one of 60, 56, 52 or 48 cuts one more token for it, `terminal.files`,
+`subscriptions.parallel`, `subagent.beside` and `review.ended`, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

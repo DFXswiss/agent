@@ -117,6 +117,8 @@ class Scene:
     """The hub takes the renewal of a first-program primary login."""
     central: bool = True
     """This device is a central executor."""
+    named: bool = True
+    """The hub names this device for the owner in `quota_poll_owners`."""
     first: SubscriptionPoller = field(init=False)
     further: FurtherPoller = field(init=False)
     renewing: program_renewal.ProgramRenewer = field(init=False)
@@ -167,7 +169,7 @@ class Scene:
 
     async def tick(self, at: float) -> None:
         section = {"api": self.api, **({"primary_renewal": True} if self.takes else {})}
-        desired = {"quota_poll_owners": [self.owner], "subscriptions": section}
+        desired = {"quota_poll_owners": [self.owner] if self.named else [], "subscriptions": section}
         if self.kind == PRIMARY:
             await self.first.tick(desired, at)
             return

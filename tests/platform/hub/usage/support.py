@@ -27,6 +27,8 @@ from tests.platform.kind_cases import KINDS
 
 BUDGET = "2.5"
 SUBAGENT = "subagent.request"
+PROGRAMS = (("claude_subscription", None), ("openai_subscription", "openai"))
+"""Each agent program as `(credential kind, family of its `quota` item)`: the first one's item names none."""
 
 
 def window(name: str, used: float, resets: str | None = None) -> Json:
@@ -88,8 +90,19 @@ class Meter:
     def quota_body(self, owner: str, *windows: Json, fetched: str | None = None) -> Json:
         return {"owner_id": owner, "windows": list(windows), "fetched_at": fetched or self.outbox.now(-1)}
 
-    def quota(self, owner: str, *windows: Json, device: Actor | None = None, fetched: str | None = None) -> Any:
-        return self.status("quota", self.quota_body(owner, *windows, fetched=fetched), device or self.low)
+    def quota(
+        self,
+        owner: str,
+        *windows: Json,
+        device: Actor | None = None,
+        fetched: str | None = None,
+        family: str | None = None,
+    ) -> Any:
+        """The reading of the owner's own subscription, of the second program with `family`."""
+        body = self.quota_body(owner, *windows, fetched=fetched)
+        if family is not None:
+            body["family"] = family
+        return self.status("quota", body, device or self.low)
 
     # --- scene ---
 
@@ -98,6 +111,11 @@ class Meter:
         task, session = self.ops.session(device)
         self.execute("UPDATE hub.session SET model_access = %s WHERE id = %s", access, session)
         return task, session
+
+    def login(self, owner: Actor, kind: str) -> None:
+        """`subscribe` with a login of the kind `kind` (`PROGRAMS`)."""
+        self.subscribe(owner)
+        self.execute("UPDATE hub.credential SET kind = %s WHERE owner_id = %s", kind, owner.id)
 
     def subscribe(self, owner: Actor) -> None:
         """A stored subscription login (`kind`) of the owner (the hub keeps it as opaque ciphertext)."""
