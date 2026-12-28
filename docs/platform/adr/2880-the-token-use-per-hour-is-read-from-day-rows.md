@@ -117,7 +117,7 @@ Amended by PR-3672 (2026-12-28): a page from before point 9 gets its figures wit
      The thread (`orders._confirm_off`) runs right after such a row is recorded, outside every request: one transaction that finds the rows by what only each of them is and commits with a record of its own, so everything it saw is on the disk when its commit returns.
      It compares no position in the log, since a crash of the database while the hub lives on gives the positions of lost rows to new ones; a lost row drops its order, and the next request leaves a new one.
      That repairs what the seventh measurement names as not repaired: the one commit of the first request that waited for the disk.
-     With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and no request of the three routes over 62.8 ms after, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).
+     With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and no request of the three routes over 25.4 ms after, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).
 
 ## Rejected
 
