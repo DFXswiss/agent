@@ -286,7 +286,7 @@ export async function readNewest(
   context: Pick<RequestsContext, 'client'>,
   target: string,
   limit: number,
-  enough: (newestFirst: readonly Listed[]) => boolean,
+  enough: (newestFirst: readonly Listed[]) => boolean | Promise<boolean>,
 ): Promise<Mailbox> {
   const entries: Listed[] = [];
   // above every `seq`: the first page starts at the newest entry
@@ -300,7 +300,7 @@ export async function readNewest(
     const read = pageOf(answer, before, true);
     entries.push(...read.entries);
     before = read.next;
-    done = !read.more || enough(entries);
+    done = !read.more || (await enough(entries));
   }
   return { entries: entries.reverse(), cut: !done };
 }

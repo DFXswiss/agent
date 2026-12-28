@@ -64,6 +64,7 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 
 9. **A session that ends counts for every job of the task.**
    A started session gets the jobs of all pull requests, so the wait before the next start ([ADR-3370](3370-a-job-no-session-takes-starts-a-session.md)) is the longest one of the jobs no session took (`store._one_wake`).
+   Each of those jobs keeps the start (`store._shared`), so the wait stays when the pull request the session was started for is closed; the audit names the start once.
    A job ordered after that end waits only its own, so a new conflict is not held by the failed starts of another job.
 
 ## Consequences
@@ -72,7 +73,7 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
   That is the price of a review that waits for no VM; the harness still asks for the checks before the push.
 - A review may start on a head its author pushes over an hour later; the machine then starts the head's steps again as for every new head.
 - The audit and the merge conditions keep the values `quick_checks` and `quick_running` for older rows.
-- A runner hands no prompt with a job of an earlier prompt whose delivery the hub has not taken yet; it waits for that report (`agent_runner.notices.delivery._overlaps`).
+- A runner hands no prompt with a job of an earlier prompt whose delivery the hub has not taken yet; it waits for that report and the listing after it (`agent_runner.notices.delivery._overlaps`).
 - No guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over the prompt's `id` alone, so a job that came later is listed again.
   A runner that restarts between the hand-over of a prompt and its report therefore has its further jobs handed a second time; that is rare and costs one repeated job.
 
