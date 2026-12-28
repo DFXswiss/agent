@@ -1294,6 +1294,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the changes of the operations' numbers the triggers of hub.operation insert, deleted when the job"
             " analysis.operation_counts folds them into operation_count; every operation is in hub.operation",
         ),
+        "core_pull_next": (
+            "3c",
+            "what happens next on an open pull request, replaced when the job coordinator.next_steps works out another"
+            " answer (coordinator.nextstore, 20261228113748_core_pull_next); derived from tables that keep their"
+            " own history",
+        ),
         "fleet_answer": (
             "3c",
             "one row, the newest answer of GET /v1/platform/fleet the hub built, replaced by the next build"

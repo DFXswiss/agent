@@ -3390,6 +3390,9 @@
    "_CODE.sub('_', error.code.lower())[:40]": "size",
    "said[:140]": "external"
   },
+  "src/agent_hub/coordinator/nextstep.py": {
+   "str(self.step)[:64]": "size"
+  },
   "src/agent_hub/prflow/dispatch.py": {
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   },

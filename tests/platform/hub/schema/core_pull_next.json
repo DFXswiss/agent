@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["pull_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wgs", "ARRAY"],
+    ["work", "jsonb"],
+    ["outside", "jsonb"],
+    ["changed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["pull_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "what happens next on an open pull request, worked out outside the request (ADR-3368, KONZEPT E-101, migration",
+      "20261228113748_core_pull_next)"
+    ]
+  }
+}
