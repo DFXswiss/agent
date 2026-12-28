@@ -340,7 +340,7 @@ def test_a_release_that_ends_removes_its_row_and_a_new_one_is_added(
 ) -> None:
     records = seeded(keys, kind, 3)
     _read(keys)
-    ended(keys, kind, records[0])
+    ended(keys, records[0])
     counted = Counted(monkeypatch)
     found = _read(keys)
     assert counted.reset() == (0, 1)
@@ -386,7 +386,7 @@ def test_every_release_of_the_list_names_the_kind_of_its_record(
 def test_a_record_the_owner_does_not_hold_is_unverifiable_and_gets_no_row(keys: Keys) -> None:
     holders = owners(keys, 2)
     records = seed(keys, holders, 2)
-    release = shared.Release(records[0], UUID(holders[1]), shared.FIRST_PROGRAM, (keys.org,), ())
+    release = shared.Release(records[0], UUID(holders[1]), shared.FIRST_PROGRAM[0], (keys.org,), ())
     with transaction(keys.hub.pool) as connection:
         found = candidate_rows._judge(
             connection, UUID(keys.org), [release], platform=None, key=key_of(keys), now=keys.hub.clock()
@@ -490,8 +490,8 @@ def test_rebuild_record_builds_the_lists_its_record_reaches(
 
 
 def test_a_new_subscription_of_the_second_program_reaches_the_list_of_its_organization(keys: Keys) -> None:
-    """`OF_RECORD`: a list built before the organization held the record has no row of it and no use names it; the
-    write of the record builds the list of the organization that holds it, and of no other."""
+    """`OF_RECORD`: a list built before the organization held the record has no row of it; the use the database writes
+    with the record names the organization, so the write builds its list, and no other."""
     seed(keys, owners(keys, 1), 1)
     _read(keys)
     [record] = programs(keys, 1)
@@ -564,15 +564,28 @@ def test_the_job_finds_every_list_and_named_organization_page_by_page(
 def test_the_job_finds_an_organization_that_holds_only_the_second_program(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No use names it: its ownership does (`HOLDERS_NEXT`), page by page over the organizations."""
+    """The use the database writes with the record names it (`USES_NEXT`), as one of the first program does."""
     [record] = programs(keys, 1)
     monkeypatch.setattr(candidate_rows, "PAGE", 1)
     org = UUID(str(keys.org))
     with keys.hub.pool.connection() as connection:
         assert candidate_rows.known(connection) == [(org, False), (org, True)]
-    ended(keys, PROGRAM, record)
+    ended(keys, record)
     with keys.hub.pool.connection() as connection:
         assert candidate_rows.known(connection) == []
+
+
+def test_a_members_subscription_of_the_second_program_is_in_the_list_and_no_session_gets_it_yet(keys: Keys) -> None:
+    """One rule releases both programs, so a member's released subscription of the second one is a row of the list; the
+    decision gives a session only the ones the organization holds (`Release.orderable`), so nothing that counts what
+    is left counts it."""
+    [lent] = seed(keys, owners(keys, 1), 1)
+    keys.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", PROGRAM, lent)
+    [held] = programs(keys, 1)
+    found = _read(keys)
+    assert found.releases == []
+    assert {program.id: program.release.orderable() for program in found.programs} == {lent: False, held: True}
+    assert found == _current(keys)
 
 
 @pytest.mark.parametrize("kinds", [KINDS, KINDS[:1], KINDS[1:]], ids=["both", "first", "second"])

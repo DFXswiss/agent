@@ -10,9 +10,12 @@ import { RequestError } from '../requests/client';
 export const REFUSALS = [
   /** The organization already holds a login of the same account, which has one quota. */
   'same_account',
+  /** One of two compared logins names no address, so whether both are of one account is unknown: no refusal of a move,
+   *  but the reason a subscription was not compared (`NotCompared`). */
+  'no_address',
   /** The platform renews the login within the next minutes, so it does not move now. */
   'renewal_due',
-  /** The person holds a login of the second provider already and takes no other. */
+  /** The person holds a login of the second provider already, and the hub is from before 2026-12-27. */
   'program_exists',
   /** A further subscription of the second provider is switched off (`org_program_subscriptions`). */
   'program_further_off',

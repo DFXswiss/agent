@@ -42,6 +42,8 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
     'the one list of a page of a situation (`/o/:org/situation`, `?situation=` of the Tasks page), the rest are links',
   'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx':
     'the list page "All subscriptions", which gives the shell its own body (nothing stands below the rows)',
+  'src/ui/subscriptions/UnfiguredList.tsx':
+    'the rows of the list page "All subscriptions" while an older hub has not answered their figures',
 };
 
 /** The components that are "more" controls. */

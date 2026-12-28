@@ -95,7 +95,7 @@ from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_tas
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
-from agent_hub.subscriptions.shared import released_in
+from agent_hub.subscriptions.shared import released_in, walk_kinds
 from agent_hub.subscriptions.store import family_reading, reading_of
 from agent_hub.tasks.service import task_for_write
 from agent_hub.usage import binding
@@ -352,7 +352,7 @@ def shared_with(
     `shared.admin_orgs`) -, as pool entries (`_entries`): only those the hub's verdict verifies (`_verified`)."""
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if admin else None
-    releases = released_in(connection, [str(org), *admin], platform, private=private)
+    releases = released_in(connection, [str(org), *admin], platform, kinds=walk_kinds(), private=private)
     owners = {release.id: release.owner for release in releases}
     return _entries(connection, _verified(connection, owners, platform, access.record_kind("subscription", None)), now)
 

@@ -2,21 +2,24 @@
 // figures of the repository from the summary, its CI of develop / staging / main and its first five open pull requests
 // of `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, head and base branch, CI, review, the time
 // of the last change and the task where the hub names one. No more are read (06-web.md section 12.3c, C3): with more,
-// one link names the hub's number of all of them and leads to their list page (`RepoListScreen`) with the filters.
+// one link names the hub's number of all of them and leads to their list page (`RepoListScreen`) with the filters. The
+// search stands on that page, which looks through all of them: "Search a pull request" leads there however few there
+// are, and an address with a search text (`#q=`, a link from before the list page) goes on there with its filters.
 // The filters class, author and "without task" stand in the address and are the hub's, the release pull requests come
 // only on request (`?release=1`). The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each
 // pull request, "Show ignored" (`?ignored=1`) lists only the ignored ones. Live without a reload: every frame `pulls`
 // of the org reads the page again (`usePulls`, `useSummary`). The counts of the overview page of a GitHub owner lead
 // here with `?counted=`: exactly the pull requests of that count, ignored ones too, without the two switches.
 import '../../../core/i18n/lazy/repos';
-import { Link, useParams } from 'react-router-dom';
-import { addressWith } from '../../../core/calm/query';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
+import { addressWith, SEARCH_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { PULLS_COUNTED, type RepoRow } from '../../../core/repos/overview';
 import { Card } from '../../calm/Card';
 import { FilterBar } from '../../calm/FilterBar';
 import { OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
+import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import { BUTTON } from '../members/ActionDialog';
 import { usePulls, useSummary } from './hooks';
@@ -94,9 +97,18 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
           title={repo}
           testId="repos.repo"
           tools={
-            <Link className={BUTTON} to={repoPath(org)} data-testid="repos.repo.back">
-              {t('repos.repo.back')}
-            </Link>
+            <>
+              <Link
+                className={BUTTON}
+                to={addressWith(repoPullsPath(org, repo), values)}
+                data-testid="repos.repo.search.open"
+              >
+                {t('repos.repo.search')}
+              </Link>
+              <Link className={BUTTON} to={repoPath(org)} data-testid="repos.repo.back">
+                {t('repos.repo.back')}
+              </Link>
+            </>
           }
         />
       }
@@ -148,5 +160,9 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
 
 export function RepoScreen() {
   const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
-  return <Repo org={org} repo={`${owner}/${name}`} />;
+  const repo = `${owner}/${name}`;
+  const { search, hash } = useLocation();
+  const [text] = useQueryParam(SEARCH_KEY);
+  if (text !== '') return <Navigate to={{ pathname: repoPullsPath(org, repo), search, hash }} replace />;
+  return <Repo org={org} repo={repo} />;
 }

@@ -13,10 +13,12 @@ export const SESSIONS_FIRST = 10;
 export const SESSIONS_READ = 100;
 /** The hub counts a task's sessions up to here; a higher number says "more than that". */
 export const TASK_SESSIONS_COUNTED = 10_000;
+/** The hub counts the sessions one session started up to here; a higher number says "more than that". */
+export const STARTED_COUNTED = 100;
 
 export interface SessionsPage {
   readonly rows: readonly SessionRow[];
-  /** How many sessions each one started itself. */
+  /** How many sessions each one started itself; above `STARTED_COUNTED` it says "more than" that bound. */
   readonly started: ReadonlyMap<string, number>;
   readonly next: string | null;
   /** All sessions of the task; null when there are more than the hub counts. */

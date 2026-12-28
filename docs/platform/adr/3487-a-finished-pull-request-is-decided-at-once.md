@@ -38,7 +38,7 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    - the inputs from the hub's own tables, the setting for ignored test runs among them, the proven tips of the base and of the default branch, and the standing answers about the repository and the rules of the base are the same;
    - both tips were first seen at least 10 seconds before the build's answers about their files were asked, because GitHub may answer files from an older copy until then.
      The builds of one pass share answers for 30 seconds, so the oldest answer the build used counts, and a missing file is as old as the listing that says so;
-   - no change of a repository or a rule was said since the build's answers about them were asked;
+   - the answers about the repository and its rules that the build used are the ones that stand, compared by their content, both when the build is remembered and right before the facts are kept: one may expire or be replaced without a delivery that says so;
    - the build asked for nobody's right to write, because it may come or go and no delivery says so: nobody approves the head, and while the comments decide no visual review of a comment counts;
    - the build is at most `REBUILD_S` old, no read of it failed, and it judged no ignored row, because the task such a row names may close;
    - nobody holds the draft, the rows of its heavy runs are judged, and the head is neither a fork's nor a release's;
@@ -48,6 +48,7 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    A Ready could keep a green result that a whole build would have turned red.
    Amended again on that day after the reviews of #3649: the age of the shared answers, a renamed default branch and an approval that does not count yet.
    A build also reads the setting for ignored test runs only once, so the one it judged by is the one compared.
+   Amended a third time on that day after Review 2 of #3676: the answers a build used are compared by their content, no longer by the count of the changes said meanwhile.
 
    The facts keep the time of their build, so they age as before.
    A pull request that goes back to draft is always built.

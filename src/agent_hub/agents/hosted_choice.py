@@ -11,7 +11,9 @@ task, the same for both:
   with the program it has a subscription for.
 - The free subscription with the highest selection figure wins (`access.choose`: the figure, then the fewest placements,
   then the smallest ID). One that is used up, deferred, refused by its provider or in need of a login does not count.
-- While none is free, the one released first wins; an unknown release comes last, a tie goes to the first program.
+- While none is free, the one released first wins; an unknown release comes after every known one, and one that waits
+  for no release (refused, in need of a login) last.
+- A tie favours no program: it goes to the fewest placements, then to the smallest ID of the record, as for a new task.
 
 `program` reads and writes nothing else: the decision about the session's access stays the walk's."""
 
@@ -136,18 +138,18 @@ def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: 
 
 
 def _best(judged: Sequence[tuple[str, access.Candidate]], now: datetime) -> str:
-    """The program of the free candidate the access decision's order puts first, else of the one released first."""
+    """The program of the free candidate the access decision's order puts first, else of the one released first; equal
+    ones go by the rest of that order (`access.order_key`), which names no program. `judged` holds one of each."""
     of = {item.key: name for name, item in judged}
     chosen = access.choose(item for _name, item in judged)
     if chosen is not None:
         return of[chosen.key]
     never = datetime.max.replace(tzinfo=now.tzinfo)
     waiting = [
-        (item.until or never, name != FIRST, item.key, name)
+        (item.reason not in (limits.EXHAUSTED, limits.DEFERRED), item.until or never, item.placements, item.key, name)
         for name, item in judged
-        if item.reason in (limits.EXHAUSTED, limits.DEFERRED)
     ]
-    return min(waiting)[3] if waiting else FIRST
+    return min(waiting)[-1]
 
 
 def _devices(connection: Connection, wg: UUID, now: datetime) -> list[Device]:

@@ -110,11 +110,11 @@ Until then this overview counted `claude_subscription` records only.
   An assignment takes a plan of the record's provider or none; a plan of the other provider is `400 request_invalid` with the pointer `/assignments/<i>/tier`, for either kind.
   `offered_tiers` of each entry of `subscriptions` lists the plans of its record's provider, so a client offers only what the hub takes.
 - **What the organization owns.**
-  A record of an organization counts by its ownership, for either kind, with `counted_by` `use`: the use mirror the rule of the shared subscriptions reads exists for `claude_subscription` records only.
+  A record of an organization counts by its ownership, for either kind, with `counted_by` `use`, also while its use mirror names nobody.
   Its `owner_id` is the organization's own ID, and both clients name the organization as the owner.
-- **What still counts for one kind only.**
-  The rule of the shared subscriptions (`released_in`) names `claude_subscription` records only, so a further `openai_subscription` record of a person and one in the operator's pool count only for the spans in which they served a session of the organization, until that rule covers both kinds.
-  The overview then counts them without a change of its own.
+- **What the rule releases.**
+  The rule of the shared subscriptions (`released_in`) covers both kinds since the amendment of ADR-1882 of 2026-12-27 (PR-3378), and the overview asks it for every kind of `PLANS`.
+  So a further `openai_subscription` record of a person that names the organization, and one in the operator's pool, count like a `claude_subscription` record.
 - **The schema.**
   Hub migration `20261227164258_ai_value_second_program_tiers` widens the CHECK of `tier` (text) in both settings tables; it changes no row, and older hub code runs on it unchanged.
 - **Mixed versions.**
@@ -174,7 +174,8 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
   Each names `subscription_id`, `provider` (since 2026-12-27, [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), `tier`, `created_at` of the record, `active_days`, `cost_micro_usd`, `counted_by`, `owner_id` and `pool`.
   `counted_by` is `use` when the organization owns the record (section 3a) or the rule of section 3 releases it, `served` when it served a session of the organization in the span, and `both` when it is counted for both reasons.
   The web client names the ownership as a reason of its own: where `owner_id` is the organization's ID it says that the subscription belongs to the organization, also when it served its sessions, and only for a released record that it is assigned.
-  The ownership is named alone, whether or not a use of the record also names the organization: an owned record counts without a use, and an owned `claude_subscription` record can have one, which changes no value of the answer.
+  The ownership is named alone, whether or not a use of the record also names the organization: an owned record of either kind counts without a use, with an empty one and with one that names the organization, which changes no value of the answer.
+  Such a use comes from the database for the second provider, and from the client or the login that seals it for a new or moved record of the first (ADR-1882).
   The two fields already tell the ownership and the assignment apart, so `counted_by` gets no further value, which an older client would not know.
   `owner_id` is the organization's ID when the organization itself holds the record (section 3a), and the record's owner while the owner is an active member of the organization.
   It is null whenever the owner is neither, and in the settings answers also for a record that no longer exists.
