@@ -28,6 +28,8 @@ OUTSIDE = "dfxswiss/example"
 IDS = {**GITHUB, OUTSIDE: 4713}
 FORK = 9999
 LEAD = "d" * 40
+HOOK = "app:1"
+"""The webhook the hub should compare (`conftest.estate`)."""
 """The head of develop, staging and main."""
 SUITE = "platform-web.yml"
 ON = store.Switches(records=True, mirror=True)
@@ -278,19 +280,22 @@ class Estate:
 
 
 def compared(
-    estate: Estate, hook: str = "app:1", *, ago: float = 0, floor: float = 86_400, unlisted: float | None = None
+    estate: Estate, hook: str = HOOK, *, ago: float | None = 0, floor: float = 86_400, unlisted: float | None = None
 ) -> None:
     """GitHub's list of `hook` was compared `ago` seconds ago and from `floor` seconds ago on; what was sent before
-    `unlisted` seconds ago can be missing without a gap."""
+    `unlisted` seconds ago can be missing without a gap. `ago` None: the hub took the webhook up and has not compared
+    it yet; a second call replaces the row."""
     now = estate.hub.clock()
     estate.desk.execute(
         "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at, first_floor, unlisted_until)"
-        " VALUES (%s, 'app', %s, %s, %s, %s, %s)",
+        " VALUES (%s, 'app', %s, %s, %s, %s, %s) ON CONFLICT (hook) DO UPDATE SET updated_at = EXCLUDED.updated_at,"
+        " compared_at = EXCLUDED.compared_at, first_floor = EXCLUDED.first_floor,"
+        " unlisted_until = EXCLUDED.unlisted_until",
         hook,
         now,
         now,
-        now - timedelta(seconds=ago),
-        now - timedelta(seconds=floor),
+        None if ago is None else now - timedelta(seconds=ago),
+        None if ago is None else now - timedelta(seconds=floor),
         None if unlisted is None else now - timedelta(seconds=unlisted),
     )
 

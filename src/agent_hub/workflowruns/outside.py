@@ -30,6 +30,7 @@ rules hold there now, and the request was never judged by them.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -63,15 +64,18 @@ COMPARED_FOR = timedelta(seconds=90)
 EVER = datetime.min.replace(tzinfo=UTC)
 """A time before every delivery."""
 WHOLE = (
-    "SELECT COALESCE((SELECT bool_and(COALESCE(h.compared_at >= %(compared)s"
-    " AND COALESCE(h.unlisted_until < %(since)s, true), false)) FROM hub.gh_hook_health h WHERE h.compared_at >"
-    " (SELECT max(m.compared_at) - interval '1 day' FROM hub.gh_hook_health m)), false) AND COALESCE("
+    "SELECT "
+    + losses.every_hook(
+        "h.compared_at >= %(compared)s AND COALESCE(h.unlisted_until < %(since)s, true)",
+        "%(compared)s - interval '1 day'",
+    )
+    + " AND COALESCE("
     + losses.newest("%(github)s", "'workflow_run'")
     + " < %(since)s, true)"
 )
-"""Whether every webhook was compared with GitHub's list a moment ago and none has missed a run's delivery of the
-repository since a time: no gap (`ghmirror.losses.newest`, four entries of the index `gh_delivery_gap_lost`) and no time
-GitHub no longer listed. A former webhook, a day behind the others, does not count (`losses.COMPARED`)."""
+"""Whether every webhook the hub should compare was compared with GitHub's list a moment ago (`losses.every_hook`) and
+none has missed a run's delivery of the repository since a time: no gap (`losses.newest`, four entries of the index
+`gh_delivery_gap_lost`) and no time GitHub no longer listed. A former webhook counts for another day."""
 TABLE = "hub.workflow_run_outside"
 COLUMNS = (
     "id, org_id, repo, 'rerun'::text, workflow, branch, NULL::integer, head_sha, false, run_id, run_attempt,"
@@ -159,10 +163,14 @@ def judged(connection: Connection, row: tuple[Any, ...], *, attempt: int | None)
     return Rerun(org, repo, int(run_id), bool(failed_only), newest if attempt is None else attempt)
 
 
-def whole(connection: Connection, found: target.Mirrored, *, since: datetime, now: datetime) -> bool:
+def whole(
+    connection: Connection, found: target.Mirrored, *, since: datetime, now: datetime, hooks: Collection[str]
+) -> bool:
     """Whether the ledger proves that the hub missed no delivery of a run of the repository that GitHub sent after
-    `since` (`EVER`: ever), by its last comparison (`WHOLE`). A delivery lost since that one shows in the next, about 30
-    seconds later; what GitHub sent before the ledger began, or while the hub did not serve the owner, no gap tells."""
-    values = {"github": found.github_id, "since": since, "compared": now - COMPARED_FOR}
+    `since` (`EVER`: ever), by its last comparison of each of `hooks`, the webhooks the hub should compare (`WHOLE`). A
+    delivery lost since that one shows in the next, about 30 seconds later, one GitHub lists more than a minute late up
+    to about five minutes after that, and one it never lists, or lists in a form the hub cannot read, never. What GitHub
+    sent before the ledger began, or while the hub did not serve the owner, no gap tells."""
+    values = {"github": found.github_id, "since": since, "compared": now - COMPARED_FOR, "hooks": list(hooks)}
     [(complete,)] = connection.execute(WHOLE, values).fetchall()
     return bool(complete)

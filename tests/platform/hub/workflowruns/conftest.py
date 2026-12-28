@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from agent_hub.deliveryledger import ledger
 from tests.platform.hub.contexts.conftest import (
     checkpoints,
     desk,
@@ -18,7 +19,7 @@ from tests.platform.hub.contexts.conftest import (
 )
 from tests.platform.hub.contexts.support import Checkpoints
 
-from .support import Estate
+from .support import HOOK, Estate
 
 __all__ = [
     "checkpoints",
@@ -34,5 +35,7 @@ __all__ = [
 
 
 @pytest.fixture
-def estate(checkpoints: Checkpoints) -> Estate:
+def estate(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Estate:
+    """The hub should compare the one webhook `HOOK`."""
+    monkeypatch.setattr(ledger, "expected_hooks", lambda _config: frozenset({HOOK}))
     return Estate(checkpoints)

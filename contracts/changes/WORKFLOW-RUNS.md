@@ -48,12 +48,13 @@ The same three routes serve a repository the hub does not coordinate, once the o
 - `GET …/workflow-runs`: the runs GitHub's deliveries named, `workflows` empty, for an admin of the organization.
   The hub reads nothing at GitHub for it (KONZEPT E-93), so an older run may be missing; the re-run takes its ID all the same.
   `current` is true only while the hub's comparison with GitHub's list of deliveries proves that no delivery of a run is missing: since the oldest shown run with `cut` true, else since that comparison began.
+  It cannot tell of a delivery GitHub itself lists late (it shows up to about five minutes later), never or in a form the hub cannot read (it never shows).
 - A stored request also ends `refused` with `repository_kept` (the hub coordinates the repository by then), `rights_lost` or `run_changed` (the mirror holds a newer attempt than at the request).
 - Every answer names the new required field `outside`; of a request with `outside` true `workflow`, `branch` and `head_sha` are null while the hub's mirror holds none of the run.
   Its `run` is always null: no fact the hub keeps says which attempt the request made, since the next one can be somebody else's.
   `GET …/workflow-runs` shows the run at its newest attempt.
-- `idempotency_key` names one request of a user over all repositories of the organization, coordinated or not.
   An older client ignores the field and prints an empty workflow; no older client could ask for such a request.
+- `idempotency_key` names one request of a user over all repositories of the organization, coordinated or not.
 
 ## Audit
 

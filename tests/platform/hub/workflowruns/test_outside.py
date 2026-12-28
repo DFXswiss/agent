@@ -27,6 +27,7 @@ from tests.platform.hub.merging.support import hosted_client, local_client, repo
 from .support import (
     AGENT,
     FORK,
+    HOOK,
     IDS,
     LEAD,
     OUTSIDE,
@@ -379,6 +380,31 @@ def test_a_comparison_that_proves_nothing_is_not_current(reached: Estate, health
     """The last one is too long ago, or GitHub's list had a hole."""
     compared(reached, **health)
     assert not current(reached)
+
+
+def test_every_webhook_the_hub_should_compare_must_be_fresh(reached: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red on the old state: a webhook never compared, or a day behind the others, was left out, so the list said
+    `current` though its deliveries were never compared."""
+    compared(reached)
+    assert current(reached)
+    monkeypatch.setattr(ledger, "expected_hooks", lambda _config: frozenset({HOOK, "app:2"}))
+    assert not current(reached)  # no row yet
+    looks: list[dict[str, Any]] = [{"ago": None}, {"ago": 2 * 86_400, "floor": 3 * 86_400}, {"ago": 95}]
+    for looked in looks:
+        compared(reached, "app:2", **looked)
+        assert not current(reached), looked
+    compared(reached, "app:2")
+    assert current(reached)
+    monkeypatch.setattr(ledger, "expected_hooks", lambda _config: frozenset())
+    assert not current(reached)  # the hub compares none now, whatever rows it still has
+
+
+def test_a_former_webhook_counts_for_another_day(reached: Estate) -> None:
+    compared(reached)
+    compared(reached, "app:2", ago=3600)
+    assert not current(reached)
+    compared(reached, "app:2", ago=2 * 86_400, floor=3 * 86_400)
+    assert current(reached)
 
 
 def test_the_ledger_calls_a_webhook_compared_as_long() -> None:

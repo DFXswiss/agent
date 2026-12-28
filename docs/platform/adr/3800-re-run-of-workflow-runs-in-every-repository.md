@@ -50,12 +50,14 @@ The reason is section 4: a hub rolled back to the code before this decision must
 `GET /v1/orgs/{org}/workflow-runs` answers what the hub's mirror holds of the repository from GitHub's deliveries (`hub.gh_workflow_run`), with `outside` true and no permitted workflow.
 `current` is true only while the ledger of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proves that the hub missed no delivery of a run:
 
-- every webhook was compared with GitHub's list within the last 90 seconds;
+- every webhook the hub should compare was compared with GitHub's list within the last 90 seconds: one never compared, or without a row yet, proves nothing, however fresh the others are, and one the hub no longer compares counts for another day;
 - no gap names a run's delivery, or no event, of this repository or of none, that is not stored since;
 - there was no pause longer than GitHub keeps its list.
 
 It asks for the time since the oldest shown run when older ones were left out, else for all the time the ledger covers, because any missing run would be shown then.
 A delivery lost after the last comparison shows in the next one, about 30 seconds later.
+What remains is a delivery GitHub itself lists late, never or unreadably: until the hub finds it in the list, `current` can be true although its run is missing.
+One listed more than a minute after it was sent shows only with the next walk that reaches further back, up to about five minutes later; one GitHub never lists, or lists in a form the hub cannot read, never shows.
 What GitHub sent before the ledger began, or while the hub did not serve the owner, no gap tells: such a run is one of the older ones that may be missing.
 The hub reads nothing at GitHub for it: rule [E-93](../KONZEPT.md#e-93) leaves reads to the background synchronizer, and the mirror takes the deliveries of every repository the App sends.
 An older run may therefore be missing; the tool says so, and a re-run takes the ID all the same.
@@ -108,13 +110,13 @@ A push run is `unknown` when such a gap lies in the time above and names a push 
 
 - a push refused for its size, its signature or its owner has a gap;
 - a push that came only with a redelivery after the ledger had compared it keeps its gap, closed `stored`, however late it came;
-- a push the ledger could not see yet has none, so the list must have been compared once more 65 seconds after GitHub made the run, and from before the pushes on without a pause longer than GitHub keeps its list.
+- a push the ledger could not see yet has none, so the list of every webhook the hub should compare must have been compared once more 65 seconds after GitHub made the run, and from before the pushes on without a pause longer than GitHub keeps its list.
   A session therefore re-runs a push run at the earliest one to two minutes after it was made.
 
 What remains is a push that no gap in that time names although the list was compared:
 
 - GitHub never listed it, listed it more than 10 minutes after it was sent, or listed it in a form the hub does not read;
-- it went to a webhook whose list the hub never compared, or stopped comparing a day before the others;
+- it went to a webhook the hub is not configured for, and whose list it last compared before that time or never;
 - somebody redelivered it by hand before the ledger first compared it: it was stored more than 5 minutes after the run and so has no gap, or it failed again and its gap has the time of that later attempt;
 - GitHub sent it for the first time only after that comparison: the hub sees it once it is stored or has a gap, but only when it was sent within 5 minutes of the run;
 - GitHub listed it only after that comparison, though within the 10 minutes, until a later comparison finds it;

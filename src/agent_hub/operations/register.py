@@ -249,7 +249,7 @@ child, its `session`/`task` frames and the `session.start` hint).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -837,6 +837,7 @@ def _replay(
     *,
     switches: Switches = OFF,
     origin: str | None = None,
+    hooks: Collection[str] = (),
 ) -> Outcome:
     """The original decision of a repeated registration, or `409 id_conflict` for other content; an accepted
     `milestone.link_pr` or `milestone.link_task` answers the answer kept with its decision and writes nothing, an
@@ -940,7 +941,9 @@ def _replay(
     )
     body.update(dispatch.refused_field(refused))
     outcome = (str(decision[0]), decision[1])
-    body.update(rerun.replayed(connection, request.type, request.rerun_target, outcome, org=session.org_id))
+    body.update(
+        rerun.replayed(connection, request.type, request.rerun_target, outcome, org=session.org_id, hooks=hooks)
+    )
     if decision[0] == "accepted":
         body.update(readying.answer(request.type, request.ready_target))
         # PR-2279: the page address as the facts give it now
@@ -2406,6 +2409,7 @@ def register(
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
     switches: Switches = OFF,
     origin: str | None = None,
+    hooks: Collection[str] = (),
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
     presence window of a central executor (routing, step 4); a moving task refuses a registration and a child may
@@ -2413,7 +2417,8 @@ def register(
     of a feature that is off are unknown (H3), and with `work_management` on, the task an accepted
     `task.capture` captures gets its watchers
     (`agent_hub.tasks.requests.create`). `origin` is the hub's public address, the host of the page address an accepted
-    pull request write answers (`pullpage.answer`, PR-2279; None answers none).
+    pull request write answers (`pullpage.answer`, PR-2279; None answers none). `hooks` are the webhooks the hub should
+    compare (`agent_hub.deliveryledger.ledger.expected_hooks`), without which H4d proves no branch.
 
     The statements of a `subagent.request` go out in pipeline mode, as those of `tasks.completion.report`: a write or
     a lock whose answer the registration does not read costs no wait of its own (ADR-1191: it runs about a hundred
@@ -2431,6 +2436,7 @@ def register(
             online_seconds=online_seconds,
             switches=switches,
             origin=origin,
+            hooks=hooks,
         )
 
 
@@ -2479,6 +2485,7 @@ def _register(
     online_seconds: int,
     switches: Switches,
     origin: str | None,
+    hooks: Collection[str],
 ) -> Outcome:
     """`register`, in the pipeline it opened for the type."""
     request.check_form()
@@ -2514,7 +2521,9 @@ def _register(
         ),
     ).fetchone()
     if inserted is None:
-        replayed = _replay(connection, request, params_event_id, session, now, switches=switches, origin=origin)
+        replayed = _replay(
+            connection, request, params_event_id, session, now, switches=switches, origin=origin, hooks=hooks
+        )
         store_params()
         return replayed
     if isinstance(chosen, HubError):
@@ -2527,7 +2536,7 @@ def _register(
     dispatched = dispatch.decide(
         connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
     )
-    rerun_refused = rerun.decide(connection, request.type, request.rerun_target, org=task.org_id)
+    rerun_refused = rerun.decide(connection, request.type, request.rerun_target, org=task.org_id, hooks=hooks)
     # ADR-2778: one read of the entry, reused for the refusal and the assignment - its target may close in between
     entry = repairs.read(connection, request.task_capture, task)
     # one statement for every feature flag and the runner version (H3e and the answer)

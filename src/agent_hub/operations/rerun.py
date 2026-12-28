@@ -36,6 +36,7 @@ stored refusal stands. At most five statements, each by an index (ADR-1191): the
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Annotated, Any
 
 import psycopg
@@ -91,8 +92,11 @@ def _by_facts(facts: RerunFacts) -> str | None:
     return next((reason for held, reason in checks if held), None)
 
 
-def decide(connection: Connection, operation_type: str, facts: RerunFacts | None, *, org: object) -> str | None:
-    """The reason of the refusal of check H4d (module docstring), None when the registration passes it."""
+def decide(
+    connection: Connection, operation_type: str, facts: RerunFacts | None, *, org: object, hooks: Collection[str]
+) -> str | None:
+    """The reason of the refusal of check H4d (module docstring), None when the registration passes it; `hooks` are the
+    webhooks the hub should compare (`origin.kind`)."""
     if operation_type != TYPE or facts is None or facts.own:
         return None
     reason = _by_facts(facts)
@@ -100,7 +104,9 @@ def decide(connection: Connection, operation_type: str, facts: RerunFacts | None
         return reason or UNKNOWN
     if pullpage.coordinated(connection, org, facts.repo) is not None:
         return COORDINATED
-    kind = origin.kind(connection, repo=facts.repo, run_id=facts.run_id, event=facts.event, branch=facts.branch)
+    kind = origin.kind(
+        connection, repo=facts.repo, run_id=facts.run_id, event=facts.event, branch=facts.branch, hooks=hooks
+    )
     if kind == origin.BRANCH:
         return None
     return TAG if kind == origin.TAG else UNKNOWN
@@ -119,8 +125,9 @@ def replayed(
     decision: tuple[str, str | None],
     *,
     org: object,
+    hooks: Collection[str],
 ) -> dict[str, Any]:
     """`answered` for a repeated registration, whose reason is decided again (module docstring)."""
     if decision != ("rejected", CODE):
         return {}
-    return answered(decide(connection, operation_type, facts, org=org), decision)
+    return answered(decide(connection, operation_type, facts, org=org, hooks=hooks), decision)

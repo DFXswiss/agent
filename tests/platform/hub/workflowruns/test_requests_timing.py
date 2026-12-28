@@ -51,7 +51,7 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.merging.support import HEAD, repo_id
 from tests.platform.hub.quiet import quiet
 
-from .support import AGENT, APP, FORK, GITHUB, IDS, LEAD, OUTSIDE, SUITE, Estate
+from .support import AGENT, APP, FORK, GITHUB, HOOK, IDS, LEAD, OUTSIDE, SUITE, Estate
 
 RUNS, STALE, FORKS, OTHERS, REQUESTS, RECENT = 300_000, 5_000, 5_000, 100_000, 100_000, 500
 REASONS, REPOSITORIES, PULLS, LINKS, TAKEN, WAITING = 20_000, 2_000, 10_000, 50, 50_000, target.AHEAD - 1
@@ -314,6 +314,7 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     beyond = {"org": estate.org, "repo": OUTSIDE, "owner": "dfxswiss", "github": IDS[OUTSIDE], "run": 5_000_040}
     settle = {"now": now, "before": now - jobs.STUCK, "limit": jobs.LIMIT, "rerun": "rerun"}
     page = {"after": jobs.FIRST[0], "last": jobs.FIRST[1], "open": now - store.OPEN_FOR, "limit": jobs.LIMIT}
+    whole = {"compared": now, "hooks": [HOOK]}
     return {
         "POSITION": (ci.POSITION, None),
         "REPOSITORY": (target.REPOSITORY, (estate.org, AGENT)),
@@ -340,8 +341,8 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
         "NEWEST_OF_BRANCH": (store.NEWEST_OF_BRANCH, {**of, "limit": store.SHOWN + 1}),
         "REACHED": (outside.REACHED, beyond),
         "RUN outside": (outside.RUN, beyond),
-        "WHOLE": (outside.WHOLE, {"github": IDS[OUTSIDE], "since": now - timedelta(hours=1), "compared": now}),
-        "WHOLE, ever": (outside.WHOLE, {"github": IDS[OUTSIDE], "since": outside.EVER, "compared": now}),
+        "WHOLE": (outside.WHOLE, {"github": IDS[OUTSIDE], "since": now - timedelta(hours=1), **whole}),
+        "WHOLE, ever": (outside.WHOLE, {"github": IDS[OUTSIDE], "since": outside.EVER, **whole}),
         "REPEATED": (store.REPEATED, {"org": estate.org, "user": estate.scene.admin.id, "key": "volume-77"}),
         "ONE": (store.ONE, {"id": queued, "org": estate.org}),
         "QUEUED": (jobs.QUEUED, {**page, "orgs": [], "repos": []}),
