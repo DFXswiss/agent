@@ -158,10 +158,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   // the agent vault (ADR-904 S1e); its items are the WindowedList `settings.vault`
   'src/ui/settings/sections/vault/VaultPolicy.tsx': {
-    count: 2,
-    reason:
-      'the first ten workgroups of one policy in words (OVERVIEW_LIMIT; the rest on the list page of the item) and the ' +
-      'nine tools (closed list, TOOLS)',
+    count: 1,
+    reason: 'the nine tools (closed list, TOOLS)',
   },
   'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven item kinds (closed list, KINDS)' },
   'src/ui/settings/sections/vault/VaultReveal.tsx': {
@@ -663,10 +661,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
       'NOTES_SHOWN = 5, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
-  },
-  'src/ui/release/ReleaseReviews.tsx': {
-    count: 1,
-    reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
   'src/ui/release/ReleaseSection.tsx': {
     count: 1,

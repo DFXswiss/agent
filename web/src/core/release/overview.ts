@@ -190,19 +190,18 @@ export function overviewOf(value: unknown, number: number): ReleaseOverview {
 
 /** The totals of an answer with `limit`: none is below what the answer lists. */
 function totalsOf(answer: Record<string, unknown>, overview: ReleaseOverview): Totals {
-  const { checks_total: checks, checks_not_passed: notPassed, open_total: open, switches_total: switches } = answer;
+  const { checks_total: checks, checks_not_passed: notPassed, open_total: open } = answer;
+  const { migrations_total: migrations, switches_total: switches } = answer;
   const { brings, exception } = overview;
   if (!count(checks, overview.checks.length) || !count(open, overview.open.length)) return invalid();
   if (!count(notPassed, 0) || notPassed > checks) return invalid();
   const required = exception === null ? 0 : (answer.exception as Record<string, unknown>).checks_total;
   if (!count(required, exception?.checks.length ?? 0)) return invalid();
   const known = { checks, notPassed, open, required };
-  if (brings === null) return switches === null ? { ...known, migrations: 0, switches: 0 } : invalid();
-  if (!count(switches, brings.switches.length)) return invalid();
-  const migrations = (answer.migrations as { names: unknown[]; total?: unknown }[]).reduce(
-    (sum, { names, total }) => (count(total, names.length) ? sum + total : invalid()),
-    0,
-  );
+  if (brings === null) {
+    return migrations === null && switches === null ? { ...known, migrations: 0, switches: 0 } : invalid();
+  }
+  if (!count(migrations, brings.migrations.length) || !count(switches, brings.switches.length)) return invalid();
   return { ...known, migrations, switches };
 }
 

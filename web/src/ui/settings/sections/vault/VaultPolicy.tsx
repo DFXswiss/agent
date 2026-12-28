@@ -4,8 +4,6 @@
 // organization where the user alone writes and no write release to support exists; a tool that reaches a work or test
 // VM needs the release for one task as well (`VaultVm`). A refusal is shown with its reason.
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { addressWith } from '../../../../core/calm/query';
 import { ORG, WG } from '../../../../core/log/state';
 import { requestErrorCode } from '../../../../core/requests/client';
 import {
@@ -19,9 +17,10 @@ import {
 } from '../../../../core/vault/items';
 import { CopyButton } from '../../../calm/CopyButton';
 import { Info } from '../../../calm/Info';
-import { OVERVIEW_LIMIT } from '../../../calm/Overview';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
 import { CheckPicker } from '../../../lists/CheckPicker';
+import type { RowProps } from '../../../lists/WindowedList';
 import { useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import {
@@ -100,6 +99,20 @@ export function policyChoices(
   return [...new Set([...allowed, ...meta.policy.wgs])];
 }
 
+/** A workgroup of a policy with what its label needs. */
+interface PolicyWorkgroupItem {
+  readonly wg: string;
+  readonly org: string | undefined;
+  readonly format: WorkgroupFormat;
+  readonly unknown: UnknownNames;
+}
+
+const workgroupKey = (item: PolicyWorkgroupItem): string => item.wg;
+
+function PolicyWorkgroup({ item }: RowProps<PolicyWorkgroupItem>) {
+  return <WorkgroupLabel org={item.org} wg={item.wg} format={item.format} unknown={item.unknown} />;
+}
+
 /** The policy in words (the first ten workgroups by name with a link to all of them, the named tasks by their IDs on
  *  demand, the tools by name). An empty list is no list to show: the hub lets no workgroup, no task or no tool use the
  *  item (03-api), and the summary says so. */
@@ -113,25 +126,24 @@ export function PolicySummary({ meta }: { readonly meta: Pick<Meta, 'id' | 'org'
       {policy.wgs.length === 0 ? (
         <p>{t('vault-view.policy.nowhere')}</p>
       ) : (
-        <>
-          <p>{t('vault-view.policy.wgs')}</p>
-          <ul className="ml-4 list-disc">
-            {policy.wgs.slice(0, OVERVIEW_LIMIT).map((wg) => (
-              <li key={wg}>
-                <WorkgroupLabel org={orgOf(wg)} wg={wg} format={texts.format} unknown={texts.unknown} />
-              </li>
-            ))}
-          </ul>
-          {policy.wgs.length > OVERVIEW_LIMIT && (
-            <Link
-              className="inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline"
-              to={addressWith(WORKGROUPS_PATH, { item: meta.id })}
-              data-testid="vault.policy.show-all"
-            >
-              {t('calm.overview.show-all.more')}
-            </Link>
-          )}
-        </>
+        <Overview
+          more={policy.wgs.length > OVERVIEW_LIMIT}
+          allTo={WORKGROUPS_PATH}
+          filters={{ item: meta.id }}
+          testId="vault.policy.workgroups"
+        >
+          <div>
+            <p>{t('vault-view.policy.wgs')}</p>
+            <OverviewList
+              items={policy.wgs.map((wg) => ({ wg, org: orgOf(wg), ...texts }))}
+              getKey={workgroupKey}
+              Row={PolicyWorkgroup}
+              label={t('vault-view.policy.wgs')}
+              framed={false}
+              testId="vault.policy.workgroups.list"
+            />
+          </div>
+        </Overview>
       )}
       {policy.tasks === null ? (
         <p>{t('vault-view.policy.every-task')}</p>

@@ -2,7 +2,7 @@
 // person's main agents, page by page (targets, cursors, malformed answers and other orgs' or people's tasks refused,
 // failures recorded, the refresh after a reconnect, nothing after a sign-out), the order of the view and the
 // attention record of an agent.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { agentsTarget, loadMainAgents, selectAgentAttention, selectAgentIds } from '../../../src/core/agents/ofPerson';
 import { isPersonRow, loadPeople, orderPeople, PAGE_SIZE, peopleTarget } from '../../../src/core/agents/people';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -150,6 +150,39 @@ describe('main agents', () => {
     expect(t.client.calls).toHaveLength(2);
     // another person's list is its own
     expect(agents(t, 'someone-else').status).toBe('idle');
+  });
+
+  it('read every page the list holds again after a reconnect, and drop a page asked for before that', async () => {
+    const t = await taskWorld();
+    const names = Array.from({ length: 7 }, (_, at) => `a${at}`);
+    const waiting: (() => void)[] = [];
+    let hold = false;
+    t.client.on(`GET /v1/orgs/${t.org}/main-agents`, async (_body, target) => {
+      const start = Number(new URLSearchParams(target.split('?')[1]).get('before') ?? 0);
+      const answer = {
+        items: names.slice(start, start + 2).map((name) => agentItem(t, name, 1)),
+        next_before: start + 2 < names.length ? String(start + 2) : null,
+      };
+      if (hold && start === 4) await new Promise<void>((done) => waiting.push(done));
+      return answer;
+    });
+    const read = (more: boolean, refresh = false) => loadMainAgents(t.context, t.org, OWNER, 2, more, refresh);
+    await read(false);
+    await read(true);
+    expect(agents(t)).toMatchObject({ ids: ['a0', 'a1', 'a2', 'a3'], nextBefore: '4' });
+    // both pages again, not the first one alone
+    names.unshift('new');
+    expect(await read(false, true)).toBe(4);
+    expect(agents(t)).toMatchObject({ ids: ['new', 'a0', 'a1', 'a2'], nextBefore: '4', status: 'ready' });
+    // a page of the old list never joins a list that was read again meanwhile: the pages between would be missing
+    hold = true;
+    const late = read(true);
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    names.splice(0, names.length, 'x', 'y');
+    await read(false, true);
+    waiting[0]!();
+    expect(await late).toBe(0);
+    expect(agents(t)).toMatchObject({ ids: ['x', 'y'], nextBefore: null, status: 'ready' });
   });
 
   it('leave a loading list alone, record failures, refuse malformed answers, refresh quietly', async () => {

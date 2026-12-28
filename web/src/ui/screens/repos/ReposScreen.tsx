@@ -27,7 +27,8 @@ import {
 } from '../../../core/repos/overview';
 import { Card } from '../../calm/Card';
 import type { FilterDef } from '../../calm/FilterBar';
-import { FullListPage } from '../../calm/FullListPage';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { asGiven, byText } from '../../calm/orders';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
@@ -210,7 +211,7 @@ function Landing({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const [showing] = useQueryParam(SHOW_KEY);
   const [sort, setSort] = useState<TableSort>();
-  const status = useSummary(org, { show: showOf(showing), sort: sortOf(sort), limit: OVERVIEW_LIMIT });
+  const { status, reload } = useSummary(org, { show: showOf(showing), sort: sortOf(sort), limit: OVERVIEW_LIMIT });
   const summary = status.kind === 'ready' ? status.summary : null;
   return (
     <Page
@@ -237,7 +238,7 @@ function Landing({ org }: { readonly org: string }) {
       }
       testId="repos.screen"
     >
-      <Status status={status} />
+      <Status status={status} reload={reload} />
       {summary !== null && (
         <>
           <ReaderNote reader={summary.reader} />
@@ -284,10 +285,10 @@ function RepoLine({ item }: RowProps<RepoRow & { readonly org: string }>) {
 }
 
 function All({ org }: { readonly org: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [showing] = useQueryParam(SHOW_KEY);
   // every repository the filter holds: the hub's list of core repositories, which its one statement reads whole
-  const status = useSummary(org, { show: showOf(showing) });
+  const { status, reload } = useSummary(org, { show: showOf(showing) });
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -297,6 +298,15 @@ function All({ org }: { readonly org: string }) {
       },
     ],
     [t],
+  );
+  // the whole list is here, so the page orders it; the hub's order first
+  const sorts = useMemo(
+    (): readonly SortDef<RepoRow>[] => [
+      { id: 'hub', label: t('repos.all.sort.hub'), compare: asGiven },
+      { id: 'name', label: t('repos.all.sort.name'), compare: byText(repoLabel, locale) },
+      { id: 'open', label: t('repos.all.sort.open'), compare: (a, b) => b.counts.open - a.counts.open },
+    ],
+    [t, locale],
   );
   const items = status.kind === 'ready' ? status.summary.repos.map((row) => ({ ...row, org })) : [];
   return (
@@ -309,12 +319,17 @@ function All({ org }: { readonly org: string }) {
       Row={RepoLine}
       text={(item) => repoLabel(item)}
       searchLabel={t('repos.all.search')}
+      sorts={sorts}
       filters={filters}
       filteredByHub
       ready={status.kind === 'ready'}
       intro={
         // no note of the blocked ones here: each row names its red branch, and the filter shows them alone
-        status.kind === 'ready' ? <ReaderNote reader={status.summary.reader} /> : <Status status={status} />
+        status.kind === 'ready' ? (
+          <ReaderNote reader={status.summary.reader} />
+        ) : (
+          <Status status={status} reload={reload} />
+        )
       }
       empty={
         status.kind === 'ready' ? (

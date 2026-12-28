@@ -30,7 +30,7 @@ import {
 } from '../../core/release/reviews';
 import { type ReviewFailed, type ReviewTarget, startReview, startTarget } from '../../core/release/reviewStart';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
-import { OverviewList } from '../calm/Overview';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import type { RingKind } from '../calm/ring';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -41,6 +41,7 @@ import type { RowProps } from '../lists/WindowedList';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
+import '../../core/i18n/lazy/lists';
 import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/release';
 
@@ -186,18 +187,8 @@ export function ReleaseReviews({ pull, release }: { readonly pull: PullRef; read
   return (
     <section className={CARD_SECTION} aria-label={t('release.reviews.title')} data-testid="release.reviews">
       <h2 className={CARD_TITLE}>{t('release.reviews.title')}</h2>
-      {shown.map(({ org, rows }) => (
-        <div key={org} className="flex min-w-0 flex-col gap-2" data-testid="release.reviews.org" data-org={org}>
-          {shown.length > 1 && <OrgName org={org} />}
-          <OverviewList
-            items={rows}
-            getKey={rowKey}
-            Row={ReviewRow}
-            label={t('release.reviews.title')}
-            testId="release.reviews.list"
-          />
-        </div>
-      ))}
+      {shown.length === 1 && <OrgReviews {...shown[0]!} />}
+      {shown.length > 1 && <Orgs items={shown} />}
       {unread && (
         <p role="alert" className="m-0 text-sm text-red-800" data-testid="release.reviews.unread">
           {t('release.reviews.unread')}
@@ -214,6 +205,65 @@ export function ReleaseReviews({ pull, release }: { readonly pull: PullRef; read
         </p>
       )}
     </section>
+  );
+}
+
+/** One organization that keeps the release, with its two reviews. */
+interface OrgRows {
+  readonly org: string;
+  readonly rows: readonly Row[];
+}
+
+const orgKey = (item: OrgRows): string => item.org;
+
+function OrgReviews({ org, rows }: OrgRows) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid="release.reviews.org" data-org={org}>
+      <OverviewList
+        items={rows}
+        getKey={rowKey}
+        Row={ReviewRow}
+        label={t('release.reviews.title')}
+        testId="release.reviews.list"
+      />
+    </div>
+  );
+}
+
+function OrgItem({ item }: RowProps<OrgRows>) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <OrgName org={item.org} />
+      <OrgReviews {...item} />
+    </div>
+  );
+}
+
+/** Several organizations told apart by their name, the first ten; the others open below them, ten at a time: each is
+ *  one of the reader's own organizations with a start of its own, so there is no other page to lead to. */
+function Orgs({ items }: { readonly items: readonly OrgRows[] }) {
+  const { t, locale } = useI18n();
+  const rest = items.slice(OVERVIEW_LIMIT);
+  return (
+    <Overview
+      testId="release.reviews.orgs"
+      {...(rest.length > 0 && {
+        remainder: {
+          label: t('lists.older', { count: formatNumber(rest.length, locale) }),
+          content: <Orgs items={rest} />,
+        },
+      })}
+    >
+      <OverviewList
+        items={items}
+        getKey={orgKey}
+        Row={OrgItem}
+        label={t('release.reviews.title')}
+        framed={false}
+        testId="release.reviews.orgs.list"
+      />
+    </Overview>
   );
 }
 

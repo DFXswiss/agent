@@ -316,6 +316,22 @@ describe('the reviews of a release', () => {
     expect(screen.getAllByTestId('release.reviews.gate')).toHaveLength(1);
   });
 
+  it('shows ten of eleven organizations and opens the last one below them', async () => {
+    const others = Array.from({ length: 10 }, (_, n) => `0190f000-0000-7000-8000-00000000f${100 + n}`);
+    const { t } = await section((w) => answer(w.wg));
+    await screen.findByTestId('release.reviews.org');
+    cleanup();
+    for (const org of others) t.client.on(route(org), () => answer(t.wg));
+    profile(t, [...others, t.org]);
+    mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} release={false} /> }], '/');
+    const fold = await screen.findByTestId('release.reviews.orgs.remainder.toggle');
+    const shown = () => screen.getAllByTestId('release.reviews.org').map((item) => item.getAttribute('data-org'));
+    expect(shown()).toEqual(others);
+    expect(fold).toHaveTextContent('1');
+    fireEvent.click(fold);
+    expect(shown()).toEqual([...others, t.org]);
+  });
+
   it('links the report once its record opens, and not after a read that failed', async () => {
     const result = (t: TaskWorld) =>
       ({ state: 'failed', findings: 2, at: AT, record_id: R1, task: { id: TASK, wg_id: t.wg } }) as const;

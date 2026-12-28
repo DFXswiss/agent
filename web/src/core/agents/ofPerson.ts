@@ -1,7 +1,9 @@
 // The open main agents of one person (06-web.md section 4.0a, ADR-095 section 5; 03-api.md section 4.6):
 //
 // - `loadMainAgents`: `GET /v1/orgs/{org}/main-agents?owner=…&limit=…` (ten for the preview in the person's row, a page
-//   of the person's own list), then `before` = the previous page's `next_before`. The task rows enter the `tasks` slice
+//   of the person's own list), then `before` = the previous page's `next_before`. After a reconnect (`refresh`) every
+//   page the list holds is read again and replaces it at once, so the reader keeps the place; a further page that was
+//   asked for before such a read ended belongs to the old list and is dropped. The task rows enter the `tasks` slice
 //   like the rows of a task list (a hub must not slip another org's task or another person's task into the list), the
 //   attention records the slice `mainAgents`;
 // - the order the view shows: newest activity first, closed ones left out (a `task` frame may close one while the list
@@ -36,9 +38,35 @@ const isItem = (value: unknown): value is Item =>
   isTaskRow(value.task) &&
   (value.attention === null || (isAttentionRow(value.attention) && value.attention.task_id === value.task.task_id));
 
+interface Page {
+  readonly items: readonly Item[];
+  readonly next: string | null;
+}
+
+/** One page of the main agents of `owner` behind `before`; `unavailable` for a malformed answer. */
+async function readPage(
+  context: TasksContext,
+  org: string,
+  owner: string,
+  before: string | null,
+  limit: number,
+): Promise<Page> {
+  const body = await context.client.request('GET', agentsTarget(org, owner, before, limit));
+  const valid =
+    isRecord(body) &&
+    Array.isArray(body.items) &&
+    body.items.every(isItem) &&
+    (body.next_before === null || typeof body.next_before === 'string');
+  if (!valid) throw new HubError('unavailable', 200);
+  return {
+    items: (body.items as Item[]).filter((item) => item.task.org_id === org && item.task.owner_id === owner),
+    next: body.next_before as string | null,
+  };
+}
+
 /**
- * Loads the first page (`more` false) or the next page of the main agents of `owner`, `limit` per page; returns the
- * number of agents the page brought.
+ * Loads the first page (`more` false) or the next page of the main agents of `owner`, `limit` per page, or with
+ * `refresh` every page the list holds again; returns the number of agents the read brought.
  */
 export async function loadMainAgents(
   context: TasksContext,
@@ -49,20 +77,21 @@ export async function loadMainAgents(
   refresh = false,
 ): Promise<number> {
   const { store } = context;
-  const list = agentList(store.getState().mainAgents, org, owner);
+  const held = () => agentList(store.getState().mainAgents, org, owner);
+  const list = held();
   if (!refresh && (list.status === 'loading' || (more && list.nextBefore === null))) return 0;
   const generation = store.generation;
   if (!refresh) agentsLoading(store, org, owner);
   try {
-    const body = await context.client.request('GET', agentsTarget(org, owner, more ? list.nextBefore : null, limit));
-    const valid =
-      isRecord(body) &&
-      Array.isArray(body.items) &&
-      body.items.every(isItem) &&
-      (body.next_before === null || typeof body.next_before === 'string');
-    if (!valid) throw new HubError('unavailable', 200);
+    const before = more ? list.nextBefore : null;
+    let { items, next } = await readPage(context, org, owner, before, limit);
+    for (let pages = 1; refresh && next !== null && pages * limit < held().ids.length; pages += 1) {
+      const page = await readPage(context, org, owner, next, limit);
+      items = [...items, ...page.items];
+      next = page.next;
+    }
     if (store.generation !== generation) return 0;
-    const items = (body.items as Item[]).filter((item) => item.task.org_id === org && item.task.owner_id === owner);
+    if (more && held().nextBefore !== before) return 0;
     putTasks(
       store,
       items.map((item) => item.task),
@@ -72,7 +101,7 @@ export async function loadMainAgents(
       owner,
       ids: items.map((item) => item.task.task_id),
       attention: items.flatMap((item) => (item.attention === null ? [] : [item.attention])),
-      nextBefore: body.next_before as string | null,
+      nextBefore: next,
       first: !more,
     });
     return items.length;

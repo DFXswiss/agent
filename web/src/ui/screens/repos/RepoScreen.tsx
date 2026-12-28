@@ -77,8 +77,8 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
   const { t, locale } = useI18n();
   const { values, query, filters, custom, set, reset } = useRepoFilters(repo);
   // only this repository's row of the summary
-  const summary = useSummary(org, { repo, limit: 1 });
-  const { status } = usePulls(org, { ...query, limit: PULLS_SHOWN, total: true });
+  const { status: summary } = useSummary(org, { repo, limit: 1 });
+  const { status, reload } = usePulls(org, { ...query, limit: PULLS_SHOWN, total: true });
   const row =
     summary.kind === 'ready'
       ? (summary.summary.repos.find((item) => item.repo?.toLowerCase() === repo.toLowerCase()) ?? null)
@@ -105,7 +105,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
       {row !== null && <Facts org={org} repo={repo} row={row} counted={query.countedAs !== undefined} />}
       <Switches query={query} set={set} />
       <FilterBar filters={filters} values={values} onChange={set} onReset={reset} custom={custom} />
-      <Status status={status} />
+      <Status status={status} reload={reload} />
       {status.kind === 'ready' && items.length === 0 && (
         <p className="text-sm text-gray-600" data-testid="repos.repo.empty">
           {t('repos.repo.empty')}
