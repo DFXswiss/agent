@@ -76,7 +76,11 @@ def verified(checkpoints: Checkpoints, before: str | None, after: str | None, wh
 
 
 def requests_of(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
-    rows = checkpoints.outbox.desk.rows("SELECT state, reason FROM hub.merge_request ORDER BY created_at, id")
+    """`(state, reason)` of the link's requests, the ended ones first by their end (the test's clock stands still, so
+    two requests may share their creation)."""
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT state, reason FROM hub.merge_request ORDER BY ended_at NULLS LAST, created_at, id"
+    )
     return [tuple(row) for row in rows]
 
 
