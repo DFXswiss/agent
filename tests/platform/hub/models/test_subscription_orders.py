@@ -660,6 +660,66 @@ def test_a_waiting_row_holds_no_answer_and_their_number_is_bounded(
     assert orders.find(hub_context, USER, beyond.id) is None
 
 
+def _dropped_later(context: _Hub) -> tuple[weakref.ref[Any], weakref.ref[Any]]:
+    """An order with its answer whose read is recorded and which is then no longer kept: only its waiting row knows
+    it. The weak references to its answer and to itself."""
+    order = orders.place(context, USER, "dropped", lambda: b"dropped" * 1000, leaving=True)
+    order.answer.result(WAIT)
+    orders.recording(order, frozenset({200})).recorded(readlog.Stored(seq=1, hash="dropped"))
+    orders.forget(order)  # no longer kept, as by `KEPT` or `KEPT_SECONDS`
+    return weakref.ref(order.answer), weakref.ref(order)
+
+
+def _freed(references: tuple[weakref.ref[Any], ...], when: str) -> None:
+    until = time.monotonic() + WAIT
+    while any(reference() is not None for reference in references):
+        assert time.monotonic() < until, f"a dropped order or its answer is held {when}"
+        gc.collect()
+        time.sleep(0.001)
+
+
+def test_an_order_dropped_after_a_failed_confirmation_is_freed_at_once(
+    hub_context: _Hub, monkeypatch: pytest.MonkeyPatch, gate: threading.Event
+) -> None:
+    """PR-4096 (to-do of Review 2 of PR-3797): a failed transaction whose rows and those recorded meanwhile exceed
+    `PENDING_MOST` drops the orders of the oldest (`_confirm_all`); no local of the flushing thread keeps such an order,
+    nor its answer, alive through the pause before the next try or while that next transaction stalls."""
+    monkeypatch.setattr(orders, "PENDING_MOST", 2)
+    paused, pause_ends, confirming, confirm_ends = (threading.Event() for _ in range(4))
+    calls: list[int] = []
+
+    def confirm(context: Any, rows: Any) -> set[Any]:
+        calls.append(len(rows))
+        if len(calls) == 1:
+            for seq in (2, 3):  # recorded meanwhile: with the failed row one more than `PENDING_MOST`
+                orders.unordered(context, frozenset({200})).recorded(readlog.Stored(seq=seq, hash=str(seq)))
+            raise RuntimeError("the database is away")
+        confirming.set()
+        assert confirm_ends.wait(WAIT)
+        return set(rows)
+
+    def pause(_seconds: float) -> None:
+        paused.set()
+        assert pause_ends.wait(WAIT)
+
+    monkeypatch.setattr(orders, "_confirm", confirm)
+    monkeypatch.setattr(orders, "sleep", pause)
+    freed = _dropped_later(hub_context)
+    try:
+        gate.set()
+        assert paused.wait(WAIT)
+        _freed(freed, "through the pause before the next try")
+        pause_ends.set()
+        assert confirming.wait(WAIT)
+        _freed(freed, "while the next confirmation stalls")
+    finally:
+        pause_ends.set()
+        confirm_ends.set()
+    _settled_flush()
+    # the failed row was dropped, not tried again; the two recorded meanwhile were confirmed
+    assert calls == [1, 2]
+
+
 # --- the route ---
 
 
