@@ -367,8 +367,8 @@ def parent_starts(
     names the program only to a device that announced `child.program`, and without a name the runner starts the first
     program. A child whose program the hub chose (`own`) also needs what any device of its program needs (`runtime`,
     `needs`, `devices`), and never starts in a test workgroup (`_one_vm`); the task's own program runs on the parent's
-    device already. Never for a reviewer with its own combination (`runtime` without `own`: ADR-1882, amendment "the reviewer
-    never starts on its parent's device" of 2026-12-21)."""
+    device already. Never for a reviewer with its own combination (`runtime` without `own`: ADR-1882, amendment "the
+    reviewer never starts on its parent's device" of 2026-12-21)."""
     if own:
         if (devices is not None and str(parent_device) not in devices) or _one_vm(connection, task):
             return False
@@ -463,9 +463,7 @@ def _by_order(
     old = below_minimum(connection, parent_device)
     # the parent's device only while its runner starts the child on the child's program (`parent_starts`); another
     # device starts it from its entry of the device state, which names its program and model
-    parent_runs = parent_starts(
-        connection, task, parent_device, runtime=runtime, needs=needs, own=own, devices=devices
-    )
+    parent_runs = parent_starts(connection, task, parent_device, runtime=runtime, needs=needs, own=own, devices=devices)
     if _bound(connection, task):
         # a child in its task's one shared VM, or of a task whose dedicated Mac the parent's device steers: no
         # independent VM placed by load (module docstring, ADR-1774 gap V5 (b), open); refused below the minimum
@@ -548,9 +546,9 @@ def other_mover(
     named by a central certificate, not self-joined without platform access, of a class that offers the workgroup's
     session VM size) and that runs the program the task `task_id` is pinned to (`agent_hub.scheduler.load.runtime_of`,
     the announcement `load.with_runtime` asks; none for a task without a pin) and, for a child of its own program,
-    that program's `runtime`, what its access `needs` and one of its `devices` (`device_for`) - online or not, closed for new sessions or not,
-    fresh or not, with room or not: the sweep places the child once it can. With none (a workgroup of one device, no
-    other current runner, only devices the sweep's candidates never hold, such as an M5 for a session VM of 12 cores,
+    that program's `runtime`, what its access `needs` and one of its `devices` (`device_for`) - online or not, closed
+    for new sessions or not, fresh or not, with room or not: the sweep places the child once it can. With none (a
+    workgroup of one device, no other current runner, only devices the sweep's candidates never hold, such as an M5 for a session VM of 12 cores,
     or only devices the sweep removes for the program) the child would wait for good while its parent's
     `subagent.request` waits for it, so the request is denied instead (Review 2 of #1845, and of #2046 at 99402563 and
     at 76f27565), or a reviewer of its own program falls back (`startable`)."""
@@ -720,9 +718,7 @@ def _beside_parent(
     old = below_minimum(connection, parent_device)
     # the parent's device only while its runner starts the child on the child's program (`parent_starts`); another
     # device starts it from its entry of the device state, which names its program and model
-    parent_runs = parent_starts(
-        connection, task, parent_device, runtime=runtime, needs=needs, own=own, devices=devices
-    )
+    parent_runs = parent_starts(connection, task, parent_device, runtime=runtime, needs=needs, own=own, devices=devices)
     if _bound(connection, task) or not announced(connection, parent_device, CAPACITY_MOVE):
         # an older parent's runner refuses `child_elsewhere` (ADR-1284 decision 6): the child stays with its parent,
         # or, on a parent below the minimum runner version or whose runner does not start its program, is refused

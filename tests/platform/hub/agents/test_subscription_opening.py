@@ -14,9 +14,11 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import choice, combinations
+from agent_hub.agents import choice, combinations, programs
+from agent_hub.db import kept
 from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
-from agent_hub.scheduler import reach
+from agent_hub.handling import settings as handling_settings
+from agent_hub.scheduler import reach, settings
 from agent_hub.subscription_kinds import BY_KIND
 from agent_hub.subscriptions import opening, shared, verdict
 from agent_hub.subscriptions.opening import Machine, Opening
@@ -46,7 +48,7 @@ def _scene(
         return {device: keys[device] & set(asked) for device in devices}
 
     judged = verdict.VERIFIED if verified else verdict.UNVERIFIABLE
-    monkeypatch.setattr(opening.kept, "rows", lambda *_: [] if held is None else [(RECORD, *held)])
+    monkeypatch.setattr(kept, "rows", lambda *_: [] if held is None else [(RECORD, *held)])
     monkeypatch.setattr(verdict, "of_records", lambda *_args, **_kinds: {RECORD: judged})
     monkeypatch.setattr(opening, "owners_by_device", owners)
     monkeypatch.setattr(opening, "named", lambda _c, devices: [item for item in machines if item.id in set(devices)])
@@ -118,11 +120,11 @@ def test_a_new_child_goes_to_a_device_that_opens_its_access(monkeypatch: pytest.
     _scene(monkeypatch, {A: {member}, B: set(), PLATFORM: {member}}, announced={B: EVERY, PLATFORM: EVERY, A: EVERY})
     machines = opening.of_org(NONE, ORG, None)
     pooled = Opening(member, PROGRAM_PERSONAL, pooled=True)
-    assert opening.serving(NONE, machines, {pooled}) == {PLATFORM}
-    assert opening.serving(NONE, machines, {Opening(member)}) == {A, PLATFORM}
-    assert opening.serving(NONE, machines, {pooled, Opening(member)}) == {A, PLATFORM}
+    assert opening.serving(NONE, machines, {pooled}) == frozenset({PLATFORM})
+    assert opening.serving(NONE, machines, {Opening(member)}) == frozenset({A, PLATFORM})
+    assert opening.serving(NONE, machines, {pooled, Opening(member)}) == frozenset({A, PLATFORM})
     stranger = str(UUID(int=9))
-    assert opening.serving(NONE, machines, {Opening(stranger, pooled=True)}) == {PLATFORM}
+    assert opening.serving(NONE, machines, {Opening(stranger, pooled=True)}) == frozenset({PLATFORM})
     assert opening.serving(NONE, machines[:2], {pooled}) is None
 
 
@@ -152,9 +154,9 @@ def test_the_choice_judges_a_model_for_a_subscription(monkeypatch: pytest.Monkey
         kinds.append(kind)
         return None
 
-    monkeypatch.setattr(choice.settings, "access", lambda: None)
-    monkeypatch.setattr(choice.programs, "session_model", session_model)
-    monkeypatch.setattr(choice.handling_settings, "fits", lambda *_: None)
+    monkeypatch.setattr(settings, "access", lambda: None)
+    monkeypatch.setattr(programs, "session_model", session_model)
+    monkeypatch.setattr(handling_settings, "fits", lambda *_: None)
     facts: Any = SimpleNamespace(model=None)
     choice._models(NONE, asked, facts)
     assert kinds == [combinations.SUBSCRIPTION]

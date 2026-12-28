@@ -335,10 +335,10 @@ def device_for(
     takes one placed later (`taking`) - for a child that took the subagent setting (`setting`) only one that announced
     `model.access_order`, as `agent_hub.operations.placement.device_for`, and for a child of its own program
     (`runtime`, a review child of ADR-1882) only one that announced that program's runtime and that opens its `access`
-    (`Plan.access`: its `needs` and `devices`), as the child's own placement; `avoid` (`Plan.avoid`) only when no other one has room. `read`: the
-    candidates the caller read already in this transaction for the same `now` (`of_task`); absent: read here. Their
-    occupancy and disk reservations are read here in either case, after the placement lock (`load.refreshed`). None:
-    none now, the attempt waits."""
+    (`Plan.access`: its `needs` and `devices`), as the child's own placement; `avoid` (`Plan.avoid`) only when no other
+    one has room. `read`: the candidates the caller read already in this transaction for the same `now` (`of_task`);
+    absent: read here. Their occupancy and disk reservations are read here in either case, after the placement lock
+    (`load.refreshed`). None: none now, the attempt waits."""
     found = _decided(
         connection,
         task,
@@ -490,8 +490,8 @@ def _fallback(
 def startable(connection: Connection, task: TaskRow, plan: Plan) -> bool:
     """Whether another device of the workgroup could ever start the attempt of a child with its own combination: one
     that announced `subagent.retry`, the runtime of the child's own program and what its access needs
-    (`Plan.access`), is one of those that open it, and that the scheduler's conditions that do not depend on the moment let through
-    (`agent_hub.scheduler.load.other_structural`) - closed for new sessions, offline or full now or not, as
+    (`Plan.access`), is one of those that open it, and that the scheduler's conditions that do not depend on the moment
+    let through (`agent_hub.scheduler.load.other_structural`) - closed for new sessions, offline or full now or not, as
     `agent_hub.operations.placement.other_mover` asks it for a first child. For a subagent whose program the hub chose
     also the parent's own device, once it takes a child placed later (`subagent.beside`, ADR-2928) and runs that
     program: its entry of the device state names it."""

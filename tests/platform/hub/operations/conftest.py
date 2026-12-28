@@ -149,8 +149,6 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
         task: Any = type("Task", (), {"wg_id": "wg", "owner_id": "owner", "id": "task"})()
         runtime = None if runs is None else RUNTIME
         connection: Any = None  # every reader of the database is replaced above
-        return placement.device_for(
-            connection, task, UUID(parent), NOW, 30, runtime=runtime, own=own, devices=opens
-        )
+        return placement.device_for(connection, task, UUID(parent), NOW, 30, runtime=runtime, own=own, devices=opens)
 
     return run

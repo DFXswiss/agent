@@ -103,8 +103,8 @@ SUBSTITUTES = (
     f"{_HOLDING.format(ref='p.account_ref', user='p.owner_id')}) s"
     " WHERE p.account_ref IS NOT NULL AND p.owner_id = %(owner)s ORDER BY s.id"
 )
-"""The records that make the owner's primary one a duplicate (`DUPLICATES`), each with its owner, that one's kind and its
-primary mark (`substitutes`)."""
+"""The records that make the owner's primary one a duplicate (`DUPLICATES`), each with its owner, that one's kind and
+its primary mark (`substitutes`)."""
 NAME = (
     "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
     " SELECT c.id, c.owner_id, %(ref)s,"

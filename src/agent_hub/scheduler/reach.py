@@ -30,7 +30,8 @@ The placement now asks the same facts the access decision reads, per candidate d
   lets the session cross (`_crosses`), so a device that opens only those lacks one. An own subscription its provider
   refused, or one that needs a login, serves no session and bars nothing (`_own_yields`); a used-up one bars, as the
   session waits for it. One whose account is an organization's subscription for the owner as well gives way on the
-  devices that open that record, and only there (`Subscriptions.given_up`, `agent_hub.subscriptions.opening`). The order in which the decision takes them plays no part otherwise.
+  devices that open that record, and only there (`Subscriptions.given_up`, `agent_hub.subscriptions.opening`). The
+  order in which the decision takes them plays no part otherwise.
   For `auto` the owner's own API key is such an own access as well (the primary `anthropic_api_key` record; `auto`
   exists only without a pin of the second program), alone and beside an own subscription that serves no session: a
   device that opens it serves the session, and one whose runner refused it lacks one, whatever it opens of the

@@ -302,7 +302,7 @@ class Choice:
     """The feature of `OPENS` a session needs of its device because no login every device opens is free for it: the
     first of `OPENS` one of the free ones needs."""
     devices: frozenset[str] | None = None
-    """The devices a session can run on one of the free ones on; None when nothing was compared or no device is known."""
+    """The devices that open one of the free ones; None when nothing was compared or no device is known."""
     key: str | None = None
     """The key the limits of the access that won are kept under (`_pending`); None when nothing was compared."""
 
@@ -685,9 +685,7 @@ def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID], seen: Se
         yields = opening.yields_on(
             connection, asked.user, family, runs, lambda: platform_state(connection, asked.root_key)
         )
-        item = Access(
-            program, limits.own_key(asked.user, family), asked.user, record, None, own=True, yields=yields
-        )
+        item = Access(program, limits.own_key(asked.user, family), asked.user, record, None, own=True, yields=yields)
         if not yields or seen.on(item):
             held.append(item)
     asks = [(item.record, asked.user, SUBSCRIPTIONS[item.program], True) for item in held]

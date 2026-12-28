@@ -1503,7 +1503,7 @@ def test_a_subagent_on_the_operators_pool_goes_to_the_platform_device_alone(keys
         assert waiting is not None
         needed = child_retry.needed(connection, waiting.reviewer, now)
         assert needed is not None
-        assert needed.devices == {keys.issuer.id}
+        assert needed.devices == frozenset({keys.issuer.id})
         for found in (
             child_retry.candidates(connection, attempt, read.candidates, now),
             child_retry.waiting_candidates(connection, waiting, read.candidates, now),

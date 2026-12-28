@@ -115,9 +115,7 @@ def places(
     }
 
 
-def serving(
-    connection: Connection, devices: Sequence[Machine], accesses: Collection[Opening]
-) -> frozenset[str] | None:
+def serving(connection: Connection, devices: Sequence[Machine], accesses: Collection[Opening]) -> frozenset[str] | None:
     """Those of `devices` a new session on one of `accesses` may go to: the ones that open one. While none holds the key
     of an owner, the ones whose runner takes one of the records - the key may still come, and the access decision judges
     it on the device -; None, no condition, while there is none of these either."""
@@ -162,9 +160,7 @@ def yields_on(
     return opened_on(connection, devices, found) if found else frozenset()
 
 
-def opened_on(
-    connection: Connection, devices: Iterable[UUID | str], accesses: Collection[Opening]
-) -> frozenset[str]:
+def opened_on(connection: Connection, devices: Iterable[UUID | str], accesses: Collection[Opening]) -> frozenset[str]:
     """Those of `devices` that open one of `accesses`."""
     on = places(connection, named(connection, devices), accesses)
     return frozenset(device for found in on.values() for device in found)
@@ -179,9 +175,7 @@ class Yields:
     """On every one of them that opens it, so no session of the organization runs on it."""
 
 
-def yields_in(
-    connection: Connection, owner: UUID, family: str | None, org: UUID | str, platform: Platform
-) -> Yields:
+def yields_in(connection: Connection, owner: UUID, family: str | None, org: UUID | str, platform: Platform) -> Yields:
     """Where the owner's own login of `family` gives way in the organization `org` (module docstring)."""
     found = substitutes(connection, owner, family, platform)
     if not found:
