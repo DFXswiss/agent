@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import re
 import time
 from collections.abc import Callable, Mapping
@@ -137,6 +138,8 @@ class FurtherPoller:
     """Record ID -> (version, the platform can sign in with a mailbox, when that was read)."""
     logins: dict[str, tuple[int, asyncio.Task[Ended]]] = field(default_factory=dict)
     """Record ID -> (version, the platform's own login running for it)."""
+    broken: dict[str, Ended] = field(default_factory=dict)
+    """Record ID -> the end of its login in `logins` that gave no result (`login_ended`)."""
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
     """Record ID -> (version, blocker of the platform's last own login, when it may be tried again); kept through a
     restart in `runner.login_refusal` (`refusals.Known.failed`)."""
@@ -254,6 +257,7 @@ class FurtherPoller:
             self.facts,
             self.mailboxes,
             self.logins,
+            self.broken,
             self.failed,
             self.restored,
             self.sent,
@@ -321,6 +325,15 @@ class FurtherPoller:
             return Ended(outcome, retry_at, kept=False)
         return Ended(outcome, retry_at, kept=True)
 
+    def login_ended(self, record_id: str, now: float, began: float, task: asyncio.Task[Ended]) -> None:
+        """The end of an own login that gave no result, because it was cancelled or broke: it counts as failed, and its
+        next try from now, whenever a round takes the outcome and however often the write of it fails."""
+        running = self.logins.get(record_id)
+        if running is None or running[1] is not task or not (task.cancelled() or task.exception() is not None):
+            return
+        failed = unattended.LOGIN_FAILED
+        self.broken[record_id] = Ended(failed, now + self.clock() - began + RETRY_S[failed], kept=False)
+
     async def harvest(self, item: subscriptions.Subscription, now: float) -> None:
         """The outcome of the record's own login once it ended: renewed (measured with the new version) or the
         blocker of the version it started for; either way the record is measured again at once, or once the wait after
@@ -331,9 +344,10 @@ class FurtherPoller:
             return
         version, task = running
         state = self.records.setdefault(item.id, OwnerState())
-        if task.cancelled() or task.exception() is not None:  # it ended without setting its next try
-            failed = unattended.LOGIN_FAILED
-            ended = Ended(failed, now + RETRY_S[failed], kept=False)
+        if task.cancelled() or task.exception() is not None:
+            if item.id not in self.broken:
+                return  # it ended this very moment: `login_ended` runs before the next round
+            ended = self.broken[item.id]
         else:
             ended = task.result()
         if ended.outcome == unattended.RENEWED:
@@ -346,6 +360,7 @@ class FurtherPoller:
             self.failed[item.id] = (version, ended.outcome, ended.retry_at)
             self.line(f"own_login_failed id={item.id} blocker={ended.outcome}")
         del self.logins[item.id]
+        self.broken.pop(item.id, None)
         # measured again at once, but never within the wait after a `429`
         state.unavailable_version, state.next_at = None, max(now, self.limited.get(item.id, float("-inf")))
 
@@ -378,16 +393,18 @@ class FurtherPoller:
             if known is None or known[0] != item.version or now >= known[2]:
                 task = asyncio.create_task(self.own_login(item, now, self.began))
                 self.logins[item.id] = (item.version, task)
+                task.add_done_callback(functools.partial(self.login_ended, item.id, now, self.began))
         if found.token:
             return
         need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=False)
         if self.sent.get(item.id) == (item.version, wanted):
             return
-        self.sent[item.id] = (item.version, wanted)
         if wanted is not None:
             base = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
-            if await self.enqueue(item, {**base, "fetched_at": time_text(now), "need": wanted.body()}):
-                self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
+            if not await self.enqueue(item, {**base, "fetched_at": time_text(now), "need": wanted.body()}):
+                return  # judged of a login that was replaced meanwhile: the new one is judged at the next tick
+            self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
+        self.sent[item.id] = (item.version, wanted)  # only now: one that could not be stored is reported again
 
     async def stop(self) -> None:
         """Cancel every running own login (daemon shutdown)."""
@@ -543,12 +560,13 @@ class FurtherPoller:
         refused = status == 401 or known.refused == item.version  # a `403` keeps the need of a `401` for this version
         state.refused_version = item.version if refused else None
         await refusals.settled(self.context, item.id, item.version, now, refused=refused)
-        state.unavailable_version = item.version
-        state.unavailable_until = now + UNAVAILABLE_S
         state.settled_at = now
         self.line(f"quota_unavailable id={item.id} status={status}")
         reading = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
         await self.enqueue(item, await self.with_need(item, reading, now, refused=refused, read=False))
+        # only now: an item that could not be stored is made again with the next round, not after a day
+        state.unavailable_version = item.version
+        state.unavailable_until = now + UNAVAILABLE_S
 
     async def with_need(
         self, item: subscriptions.Subscription, reading: dict[str, Any], now: float, *, refused: bool, read: bool

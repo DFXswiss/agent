@@ -416,11 +416,12 @@ class SubscriptionPoller:
             await self.unavailable(owner, state, now, version, refused=False)
 
     async def unavailable(self, owner: str, state: OwnerState, now: float, version: int, *, refused: bool) -> None:
-        state.unavailable_version = version
-        state.unavailable_until = now + UNAVAILABLE_S
         state.settled_at, state.tries = now, 0
         item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
         await self.enqueue(await self.with_need(owner, version, item, now, refused=refused, read=False), version)
+        # only now: an item that could not be stored is made again with the next round, not after a day
+        state.unavailable_version = version
+        state.unavailable_until = now + UNAVAILABLE_S
 
     async def report(
         self,
@@ -479,7 +480,8 @@ class SubscriptionPoller:
 
     async def enqueue(self, item: dict[str, Any], version: int | None = None) -> bool:
         """One `quota` outbox item; False without a sync runtime (not enrolled). The item names the owner alone, so the
-        hub counts it for the login it holds: nothing is sent of a `version` whose login was replaced meanwhile."""
+        hub counts it for the login it holds: nothing is sent of a `version` whose login was replaced meanwhile, and no
+        login takes its place between the comparison and the end of the transaction that stores the item."""
         sync = runtime(self.context)
         if sync is None:
             return False
@@ -487,7 +489,7 @@ class SubscriptionPoller:
         state = self.owners.get(owner)
         read = None if version is None or state is None or state.record_id is None else (state.record_id, version)
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if read is not None and await cache.login_of(conn, owner, KIND) != read:
+            if read is not None and await cache.login_of(conn, owner, KIND, hold=True) != read:
                 self.line(f"item_dropped owner={owner}")
                 return False
             await sync.enqueue(conn, "quota", item)

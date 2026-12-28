@@ -169,18 +169,23 @@ def _target(owner: str, kind: str) -> str:
     return f"/v1/device/credentials/{owner}/{kind}"
 
 
-async def cached(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:
-    """`(version, record)` of the cached record."""
+async def cached(
+    conn: AsyncConnection[Any], owner: str, kind: str, *, hold: bool = False
+) -> tuple[int, dict[str, Any]] | None:
+    """`(version, record)` of the cached record; `hold`: no writer changes it before the caller's transaction ends."""
     cur = await conn.execute(
-        "SELECT version, record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind)
+        "SELECT version, record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
+        + (" FOR SHARE" if hold else ""),
+        (owner, kind),
     )
     row = await cur.fetchone()
     return None if row is None else (int(row[0]), cast(dict[str, Any], row[1]))
 
 
-async def login_of(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[str, int] | None:
-    """`(record ID, version)` of the cached record: another record may take its place at the same version."""
-    current = await cached(conn, owner, kind)
+async def login_of(conn: AsyncConnection[Any], owner: str, kind: str, *, hold: bool = False) -> tuple[str, int] | None:
+    """`(record ID, version)` of the cached record: another record may take its place at the same version, with `hold`
+    only after the end of the caller's transaction."""
+    current = await cached(conn, owner, kind, hold=hold)
     return None if current is None else (str(current[1]["header"]["id"]), current[0])
 
 
