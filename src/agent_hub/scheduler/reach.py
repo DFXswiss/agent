@@ -21,7 +21,12 @@ The placement now asks the same facts the access decision reads, per candidate d
   (`agent_hub.subscriptions.shared.released_in`, named by the organization), for the second program the
   organization's own records of the pinned kind - the primary one on every device, each further one only on a device
   whose runner opens further records (`model.program_records`, ADR-1882), as the access decision there.
-  The order in which the decision takes them plays no part. For `auto` the owner's own API key counts as well (the
+  The crossing rules of the decision hold (`agent_hub.models.access.walk`): while the own subscription may serve, the
+  organizations' records count only where the owner's setting `fallback_own_to_dfx` or the task's consent lets the
+  session cross (`_own_rules`), so a device that opens only those lacks one. An own subscription its provider
+  refused, or one that needs a login, serves no session and bars nothing; a used-up one bars, as the session waits
+  for it. The order in which the decision takes them plays no part otherwise.
+  For `auto` the owner's own API key counts as well (the
   primary `anthropic_api_key` record; `auto` exists only without a pin of the second program): the walk of `auto`
   takes the own API key before the organization's subscriptions, so a device that opens it serves the session whatever
   it opens of the rest.
@@ -111,6 +116,18 @@ _PREFERENCE = (
 decision reads them (`agent_hub.models.access.PINNED_JOIN`); four probes of primary keys."""
 _OWNER_PREFERENCE = "SELECT COALESCE((SELECT model_access FROM hub.user_settings WHERE user_id = %s), 'auto')"
 _OWN = "SELECT kind FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s) AND is_primary"
+_CROSSING = (
+    "SELECT COALESCE(u.fallback_own_to_dfx, false) OR COALESCE(t.model_consent, false)"
+    " OR COALESCE(t.agent_profile->>'name' = %(orchestrator)s, false) OR COALESCE(a.crossed, false)"
+    " FROM (SELECT %(owner)s::uuid AS owner, %(task)s::uuid AS task, %(session)s::uuid AS session) x"
+    " LEFT JOIN hub.user_settings u ON u.user_id = x.owner LEFT JOIN hub.task t ON t.id = x.task"
+    " LEFT JOIN hub.session_access a ON a.session_id = x.session"
+)
+"""Whether a session of the owner may run on an organization's subscription beside an own one that may serve, as the
+access decision lets it: by the owner's setting or the task's consent (`agent_hub.models.access.Settings.crossing`), as
+a hosted orchestrator, which runs on an organization's subscriptions alone (`agent_hub.models.access.pool_org`), or as
+a session that keeps such a subscription (`hub.session_access.crossed`). Before the task or the session is stored its
+part is no: three probes of primary keys."""
 _ORDERED = (
     "SELECT DISTINCT l.device_id::text, l.access_key FROM hub.access_limit l"
     " JOIN hub.credential c ON c.id::text = l.access_key"
@@ -271,6 +288,37 @@ class Subscriptions:
         return found
 
 
+def _own_rules(
+    connection: Connection,
+    owner: UUID | str,
+    walk: Walk,
+    *,
+    now: datetime,
+    task: UUID | str | None,
+    session: UUID | str | None,
+) -> tuple[bool, bool]:
+    """Whether the own subscription `owner` holds may serve a session, and whether it bars the organizations' from it -
+    the rules of the access decision (`agent_hub.models.access`), the same for both agent programs: one its provider
+    refused or that needs a login serves no session (`own_refusal`), one of the first program whose account already is
+    a subscription of an organization of the owner serves from there alone (`duplicate_owners`; the hub compares no
+    accounts of the second program's), and any other bars the organizations' unless the session may cross
+    (`_CROSSING`)."""
+    from agent_hub.models import access, limits  # noqa: PLC0415 - the models area imports the scheduler
+    from agent_hub.profiles.model import ORCHESTRATOR  # noqa: PLC0415 - kept beside the other lazy imports
+    from agent_hub.subscriptions.accounts import duplicate_owners  # noqa: PLC0415 - its imports reach the scheduler
+
+    person = UUID(str(owner))
+    key = limits.own_key(str(owner), None if walk.program is None else walk.program.family)
+    held = limits.active(connection, [key], now).get(key, [])
+    if access.own_refusal(connection, person, held, walk.own_kind) is not None:
+        return False, False
+    if walk.program is None and duplicate_owners(connection, [person]):
+        return False, False
+    names = {"owner": person, "task": task, "session": session, "orchestrator": ORCHESTRATOR}
+    row = connection.execute(_CROSSING, names).fetchone()
+    return True, not (row is not None and row[0])
+
+
 @dataclass(frozen=True)
 class _Record:
     """A record sessions of the organizations `orgs` may run on (`_records`)."""
@@ -357,7 +405,10 @@ def subscriptions(
     walk: Walk,
     devices: Sequence[str] | None = None,
     *,
+    now: datetime,
     private: bool = False,
+    task: UUID | str | None = None,
+    session: UUID | str | None = None,
 ) -> Subscriptions:
     """What a session of `owner` in `org` that walks `walk` may run on (module docstring), by device of `devices`
     where they differ (`_by_device`): one path for both agent programs. `private`: `org` is private and the switch
@@ -365,12 +416,26 @@ def subscriptions(
     decision reads it, never the configuration of the route or job that places), so the organizations the one rule
     serves on each device count as well (`agent_hub.subscriptions.shared.admin_orgs_by_device`).
 
+    While an own subscription that may serve at `now` bars the organizations' (`_own_rules`, by the setting of
+    `owner`, the consent of `task` and the order of `session`, each None before it is stored), the own accesses are
+    all the session may run on. An own subscription that serves no session counts only for a placement that has
+    nothing else to judge a device by.
+
     Without `devices` (None, a view that knows no device: `agent_hub.release.canary.access`) a record counts when some
     device could open it: a further one of the second program while a device of its organization opens those
     (`shared.taking_further`). `private` is then the switch of the view's configuration alone: the rule itself reads
     whether `org` is private, and serves the organizations some device of it acts in (`shared.serving`)."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
+    kinds = {str(row[0]) for row in connection.execute(_OWN, (owner, [walk.own_kind, OWN_API_KEY])).fetchall()}
+    own = str(owner) if walk.own_kind in kinds else None
+    api_key = str(owner) if walk.kind == AUTO and OWN_API_KEY in kinds else None
+    family = None if walk.program is None else walk.program.family
+    serves = bars = False
+    if own is not None:
+        serves, bars = _own_rules(connection, owner, walk, now=now, task=task, session=session)
+    if bars:
+        return Subscriptions((), own, api_key, family=family, own_kind=walk.own_kind)
     asked = str(org)
     wanted = [str(device) for device in devices or ()]
     served: dict[str, tuple[str, ...]] = {}
@@ -383,13 +448,14 @@ def subscriptions(
     if devices is None:
         opening = shared.taking_further(connection, {record.owner for record in records if record.further})
         records = [record for record in records if not record.further or record.owner in opening]
-    kinds = {str(row[0]) for row in connection.execute(_OWN, (owner, [walk.own_kind, OWN_API_KEY])).fetchall()}
+    if not serves and (devices is None or records or api_key is not None):
+        own = None
     return Subscriptions(
         tuple((record.id, record.owner) for record in records),
-        str(owner) if walk.own_kind in kinds else None,
-        str(owner) if walk.kind == AUTO and OWN_API_KEY in kinds else None,
+        own,
+        api_key,
         served=None if devices is None else _by_device(connection, asked, records, wanted, served),
-        family=None if walk.program is None else walk.program.family,
+        family=family,
         own_kind=walk.own_kind,
         fetched={record.id: record.fetched for record in records if record.fetched is not None},
     )
