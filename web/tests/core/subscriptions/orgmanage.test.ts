@@ -451,10 +451,12 @@ describe('changing a managed subscription', () => {
       expect(await w.opened(id)).toEqual(before);
     }
     const writes = w.hub.puts.length;
-    // it is a subscription like any other from then on (ADR-1882, amendment of 2026-12-28)
-    const use = { pool: true, orgs: [] };
-    await expect(setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, use)).resolves.toEqual(use);
-    expect((await w.opened(MINE)).use).toEqual(use);
+    // it is a subscription like any other from then on (ADR-1882, amendment of 2026-12-28), beside the own sessions it
+    // served before
+    const use = setSubscriptionUse(w.t.context, MINE, { pool: false, orgs: [] }, { pool: true, orgs: [] });
+    const both = { pool: true, orgs: [w.t.me.id] };
+    await expect(use).resolves.toEqual(both);
+    expect((await w.opened(MINE)).use).toEqual(both);
     expect(w.hub.puts).toHaveLength(writes + 1);
   });
 

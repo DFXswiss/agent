@@ -218,6 +218,8 @@ export function SubscriptionCard({
   // there, also below a subscription of the own sessions, which had no use to read before its first save
   const [lastRead, setLastRead] = useState(item);
   if (item !== lastRead && isOpened(item)) setLastRead(item);
+  // the mark of the own sessions counts as the use that names them, as a save writes it (`setSubscriptionUse`)
+  const marked = owned === undefined && lastRead.primary && user !== null ? { pool: false, orgs: [user] } : null;
   const edit = () => {
     setForm(form + 1);
     setFrom(writes.startLabels(item));
@@ -459,7 +461,7 @@ export function SubscriptionCard({
         <>
           <UseEditor
             id={item.id}
-            from={writes.useNow(lastRead.use ?? { pool: false, orgs: [] }, lastRead.readAt ?? 0)}
+            from={writes.useNow(marked ?? lastRead.use ?? { pool: false, orgs: [] }, lastRead.readAt ?? 0)}
             own={ownSessions}
             writes={writes}
           />

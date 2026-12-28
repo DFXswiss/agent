@@ -10,9 +10,10 @@
 - `PUT /v1/me/credentials/{kind}`: as `HubFake` runs it, each body in `kind_puts`; an `older` hub refuses the field
   `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
 - `GET /v1/subscriptions/{id}`: an own record, else `404`;
-- `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
-  the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`), a new one only with its
-  `address` (`400 request_invalid`, reason `address_required`; ADR-1892 section 6e);
+- `PUT /v1/subscriptions/{id}`: an own record (the primary one only with its `use`, which ends its mark; `403 forbidden`
+  without it) signed by the caller under the current `CK` epoch (`409 epoch_stale`), at the stored version
+  (`409 version_conflict`), a new one only with its `address` (`400 request_invalid`, reason `address_required`;
+  ADR-1892 section 6e);
 - `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
 - `GET /v1/me/subscriptions/summary`: the answer in `summary` as it is (SUB-SUMMARY: an answer of the real hub, e.g.

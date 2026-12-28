@@ -2652,6 +2652,7 @@ agent-platform subscriptions login --id <subscription_id>        # log it in aga
 agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
 agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it, either program
+agent-platform subscriptions use --id <subscription_id> --own          # your own sessions, in every organization
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, log it out

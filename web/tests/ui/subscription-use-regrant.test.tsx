@@ -165,14 +165,15 @@ async function scene(one: One, before: (A: string, me: string) => Use | null, ca
     arrive();
     await settle();
   };
-  /** The use the hub holds, sealed and as the mirror it grants by. */
+  /** The use the hub holds, sealed and as the mirror it grants by (`own` of a write says that it adds the person). */
   const held = async () => {
     const { use } = (await w.opened(one.id)) as { use?: Use };
     const sorted = { pool: use?.pool ?? false, orgs: [...(use?.orgs ?? [])].sort() };
-    expect(hub.puts.at(-1), 'the mirror the hub grants by').toEqual(sorted);
+    const { own: _, ...mirror } = hub.puts.at(-1) as Use & { readonly own?: true };
+    expect(mirror, 'the mirror the hub grants by').toEqual(sorted);
     return sorted;
   };
-  return { w, A, hub, router, again, held, formOf, ...formOf(0) };
+  return { w, A, me: w.t.me.id, hub, router, again, held, formOf, ...formOf(0) };
 }
 
 /** Saves `change` as `how` says, closes the form and opens it again. */
@@ -316,6 +317,8 @@ const CHOICES = FURTHER.flatMap((one) =>
   })),
 );
 const only = (use: Use): Use => ({ ...use, orgs: use.orgs.filter((org) => org !== B) });
+/** `use` with the own sessions of the person `me` beside it. */
+const withOwn = (use: Use, me: string): Use => ({ ...use, orgs: [...use.orgs, me].sort() });
 
 describe('two saves of the use that overlap', () => {
   /** A first save that toggles the choice from `given` runs, its form is closed and opened again. */
@@ -623,26 +626,26 @@ describe('the form of a subscription without a chosen use while another form sav
     /** A release without a place: not to be saved while the record on the screen says "own sessions", and the form says
      *  why. */
     const placeless = () => {
+      // why it cannot be saved is said, whatever another save may have changed
       expect(second.card.queryByTestId('subuse.place') === null).toBe(known);
       if (known) expect(second.card.getByTestId('subuse.save')).toBeEnabled();
       else expect(second.card.getByTestId('subuse.save')).toBeDisabled();
     };
     return { ...s, first, second, saved, pick, end, known, placeless };
   };
-  const unchosen = ({ card }: Awaited<ReturnType<typeof beside>>['second']) => {
+  /** The form shows the own sessions as chosen, as it opened. */
+  const ownChosen = ({ card }: Awaited<ReturnType<typeof beside>>['second']) => {
     expect(card.getByTestId('subuse.measure')).not.toBeChecked();
-    expect(card.getByTestId('subuse.shared')).not.toBeChecked();
-    expect(card.getByTestId('subuse.save')).toBeDisabled();
-    // why it cannot be saved is said, whatever another save may have changed
-    expect(card.getByTestId('subuse.place')).toBeVisible();
+    expect(card.getByTestId('subuse.shared')).toBeChecked();
+    expect(card.getByTestId('subuse.own-sessions')).toBeChecked();
   };
 
   it.each(UNCHOSEN)(
-    'stays unchosen, and "For sessions of…" alone changes nothing ($provider, $kind, the other $save, the list $list)',
+    'keeps the own sessions chosen, and changes nothing without another choice ($provider, $kind, the other $save, the list $list)',
     async ({ name, use, save, list, ...one }) => {
       const s = await beside(one as unknown as One, { save, list } as Other, name);
-      const { A, hub, second, saved, pick, held, end, known, placeless } = s;
-      unchosen(second);
+      const { A, me, hub, second, saved, pick, held, end, known, placeless } = s;
+      ownChosen(second);
       const unsent = save === 'ended unsent';
       expect(second.card.queryByTestId('subuse.doubt') === null).toBe(unsent);
       // the own sessions use it now: only while no other save may have ended that
@@ -655,7 +658,7 @@ describe('the form of a subscription without a chosen use while another form sav
       end();
       await settle();
       if (unsent) expect(hub.puts).toHaveLength(0);
-      else expect(await held()).toEqual(only(use(A, true)));
+      else expect(await held()).toEqual(withOwn(only(use(A, true)), me));
     },
   );
 
@@ -663,20 +666,20 @@ describe('the form of a subscription without a chosen use while another form sav
     'writes a toggled choice as it is shown ($provider, $kind, the other $save, the list $list)',
     async ({ name, use, save, list, ...one }) => {
       const s = await beside(one as unknown as One, { save, list } as Other, name);
-      const { A, second, saved, pick, held, known, placeless } = s;
+      const { A, me, second, saved, pick, held, known, placeless } = s;
       pick('shared');
       second.toggle(name(A), name(A));
       expect(second.box(name(A))).not.toBeChecked();
       placeless();
       if (known) {
         await saved();
-        expect(await held()).toEqual(NOTHING);
-        pick('shared');
+        expect(await held()).toEqual(withOwn(NOTHING, me));
       }
       second.toggle(name(A));
       expect(second.box(name(A))).toBeChecked();
       await saved();
-      expect(await held()).toEqual(only(use(A, true)));
+      // nobody toggled the own sessions, so they go on using it
+      expect(await held()).toEqual(withOwn(only(use(A, true)), me));
     },
   );
 
@@ -695,7 +698,8 @@ describe('the form of a subscription without a chosen use while another form sav
     'refuses "Only measure" for a release another device made while the other save ran ($provider, $kind)',
     async ({ name, use, ...one }) => {
       const row = one as unknown as One;
-      const { w, A, hub, first, second, pick, end, held } = await beside(row, { save: 'runs', list: 'fails' }, name);
+      const s = await beside(row, { save: 'runs', list: 'fails' }, name);
+      const { w, A, me, hub, first, second, pick, end, held } = s;
       await store(w, row, use(A, false));
       pick('measure');
       second.send();
@@ -703,7 +707,8 @@ describe('the form of a subscription without a chosen use while another form sav
       expect(await second.card.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'use_changed');
       expect(first.card.getByTestId('subuse.saved')).toBeVisible();
       // the first save alone was sent, refused once for the version and then stored beside the other release
-      expect(hub.puts).toEqual([only(use(A, true)), use(A, true)]);
+      // (its second try gives the own sessions no use again, which the other device ended)
+      expect(hub.puts).toEqual([{ ...withOwn(only(use(A, true)), me), own: true }, use(A, true)]);
       expect(await held()).toEqual(use(A, true));
       // the form shows what the hub holds
       expect(second.box(name(A))).toBeChecked();
@@ -735,14 +740,22 @@ describe('the form of a subscription without a chosen use while another form sav
     ),
   )('says "own sessions" no longer once "Only measure" may be stored ($provider, the other $save)', async (row) => {
     const { save, ...one } = row;
-    const { second } = await beside(one as One, { save, list: 'fails' }, 'measure');
+    const { second, placeless } = await beside(one as One, { save, list: 'fails' }, 'measure');
     const said = save === 'ended unsent';
-    unchosen(second);
+    ownChosen(second);
+    placeless();
     expect(second.card.queryByTestId('subuse.own') !== null).toBe(said);
-    // the same in a form that opens only now, below the list read before that save
+    // a form that opens only now, below the list read before that save, shows what is known to be stored
     second.close();
     second.open();
-    unchosen(second);
+    if (save === 'is stored') expect(second.card.getByTestId('subuse.measure')).toBeChecked();
+    else {
+      ownChosen(second);
+      placeless();
+      const doubt = second.card.queryByTestId('subuse.doubt');
+      if (said) expect(doubt).toBeNull();
+      else expect(doubt).toHaveTextContent('In doubt: Your own sessions.');
+    }
     expect(second.card.queryByTestId('subuse.own') !== null).toBe(said);
   });
 });
@@ -799,12 +812,13 @@ describe('the form of the first subscription once its use was saved', () => {
       await settle();
       expect(card.getByTestId('subuse.saved')).toBeVisible();
       expect(box(A)).toBeChecked();
-      expect(await s.held()).toEqual({ pool: false, orgs: [A] });
+      expect(card.getByTestId('subuse.own-sessions')).toBeChecked();
+      expect(await s.held()).toEqual(withOwn({ pool: false, orgs: [A] }, s.me));
       // and it can be saved again once the record is there
       hub.record = null;
       s.toggle(A);
       s.send();
-      await waitFor(async () => expect(await s.held()).toEqual(NOTHING));
+      await waitFor(async () => expect(await s.held()).toEqual(withOwn(NOTHING, s.me)));
     },
   );
 });
