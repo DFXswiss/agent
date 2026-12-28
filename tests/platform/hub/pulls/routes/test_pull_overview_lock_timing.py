@@ -27,7 +27,7 @@ Every figure is printed before it is checked, so a run of the code before the fi
 
 The test of every run (ADR-3753) walks the same phases with `PLANNED_CALLS` saves each and judges no time: each lock is
 held from before the first save of its phase until after the last (`HELD_SECONDS`), so a save that waited for it would
-end after the hold, which the count of the holds shows."""
+end after the hold. The holder says when a hold ends, and none has when the last save of the phase is answered."""
 
 from __future__ import annotations
 
@@ -63,8 +63,6 @@ CALLS = 20
 HELD_SECONDS = 60.0
 PLANNED_CALLS = 2
 """`HOLD_SECONDS` and `CALLS` in the test of every run: one hold for a whole phase, one save to nine and one back."""
-CHAIN_SECONDS = 10.0
-"""How long the waiting rows may take to reach the chain once the locks are free."""
 ROUTE = "/v1/orgs/{org}/pull-overview"
 OWNER = f"PUT {ROUTE}"
 BACKGROUND = ("job pulls.sync_overview", "task read_log")
@@ -77,15 +75,17 @@ NINE = [*EIGHT, "example-org/repo-9"]
 
 class Holder:
     """A transaction outside the hub's pool that holds the advisory lock `key` `HOLD_SECONDS`, lets go `GAP_SECONDS`,
-    again and again until the block ends; the holds it got."""
+    again and again until the block ends; the holds it got and those that ended (counted before the lock is free, so a
+    hold that has not ended still has the lock)."""
 
     def __init__(self, database: HubDatabase, key: int) -> None:
         self.database = database
         self.key = key
         self.running = threading.Event()
         self.holding = threading.Event()
-        self.ended = threading.Event()
+        self.stopped = threading.Event()
         self.holds = 0
+        self.ends = 0
         self.thread = threading.Thread(target=self._run, name=f"lock-holder-{key}")
 
     def _run(self) -> None:
@@ -95,7 +95,8 @@ class Holder:
                     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (self.key,))
                     self.holds += 1
                     self.holding.set()
-                    self.ended.wait(HOLD_SECONDS)
+                    self.stopped.wait(HOLD_SECONDS)
+                    self.ends += 1
                 time.sleep(GAP_SECONDS)
 
     @contextmanager
@@ -107,17 +108,17 @@ class Holder:
             yield
         finally:
             self.running.clear()
-            self.ended.set()
+            self.stopped.set()
             self.thread.join(30)
 
 
 @dataclass
 class Report:
-    """The lines of every phase, the holds of each lock, the requests and statements over the bound and the slowest of
-    them in ms."""
+    """The lines of every phase, the holds of each lock and those that had ended after the last save under it, the
+    requests and statements over the bound and the slowest of them in ms."""
 
     lines: list[str] = field(default_factory=list)
-    holds: list[int] = field(default_factory=list)
+    holds: list[tuple[int, int]] = field(default_factory=list)
     over: int = 0
     slowest: float = 0.0
 
@@ -186,8 +187,8 @@ def _audit_lock_held(desk: Desk, database: HubDatabase, monkeypatch: pytest.Monk
         report.add(found, "audit lock held, unchanged, first of its write-log window")
         found = _measured(monkeypatch)
         _saves(desk, lambda _index: REFUSED, before=lambda: hub.read_log.flush(all_windows=True), status=400)
+        report.holds.append((holder.holds, holder.ends))
         report.add(found, "audit lock held, refused, first of its write-log window")
-    report.holds.append(holder.holds)
     report.lines.append(f"audit lock: {holder.holds} holds of {HOLD_SECONDS * 1000:.0f} ms")
 
 
@@ -215,20 +216,23 @@ def _list_lock_held(desk: Desk, database: HubDatabase, monkeypatch: pytest.Monke
         assert still_listed == (1,)
         assert "example-org/repo-9" not in authorized
         assert "example-org/repo-1" in authorized
-    report.holds.append(holder.holds)
+        report.holds.append((holder.holds, holder.ends))
     report.lines.append(f"list lock: {holder.holds} holds of {HOLD_SECONDS * 1000:.0f} ms")
 
 
 def _beside_the_background(desk: Desk, monkeypatch: pytest.MonkeyPatch, report: Report) -> None:
-    """Phase 3 (module docstring)."""
+    """Phase 3 (module docstring). Each save is sent while a pass of the background work runs, so also a few saves have
+    it beside them, and no pass has to be made up for after the last of them."""
     hub: Any = desk.hub.app.state.hub
     found = _measured(monkeypatch)
     done = threading.Event()
+    in_pass = threading.Event()
     failures: list[BaseException] = []
     passes = [0]
 
     def background() -> None:
-        while passes[0] == 0 or not done.is_set():
+        while not done.is_set():
+            in_pass.set()
             try:
                 with timing.attributed("pulls.sync_overview", "job"):
                     sync.sync_overview(hub)
@@ -237,12 +241,17 @@ def _beside_the_background(desk: Desk, monkeypatch: pytest.MonkeyPatch, report: 
             except Exception as exc:  # reported below
                 failures.append(exc)
                 return
+            finally:
+                in_pass.clear()
             passes[0] += 1
+
+    def beside_a_pass() -> None:
+        assert in_pass.wait(10), f"no pass of the background work runs beside the save: {failures}"
 
     worker = threading.Thread(target=background, name="overview-background")
     worker.start()
     try:
-        _saves(desk, _changing)
+        _saves(desk, _changing, before=beside_a_pass)
     finally:
         done.set()
         worker.join(60)
@@ -265,19 +274,13 @@ def _caught_up(desk: Desk, start: int) -> None:
     pool = desk.hub.pool
     hub: Any = desk.hub.app.state.hub
     sync.sync_overview(hub)
-    # the sweeps: the windows end, the waiting rows are appended. The hub's own sweeper takes the free lock too, and a
-    # pass that meets it held appends nothing and waits for nothing, so the passes go on until nothing waits
-    deadline = time.monotonic() + CHAIN_SECONDS
-    while True:
-        hub.read_log.flush(all_windows=True)
-        readwait.chain_all(pool)
-        with pool.connection() as connection:
-            waiting = readwait.status(connection)["waiting"]
-        if waiting == 0 or time.monotonic() > deadline:
-            break
-        time.sleep(0.01)
+    # the sweeps: the windows end and the waiting rows are appended, then the repeat rows the first of them stored. Both
+    # run through the hub's own read log, which first lets a sweep that runs at this moment end: a pass beside it would
+    # find the audit lock held and leave rows waiting
+    desk.hub.flush_read_log()
+    desk.hub.flush_read_log()
     with pool.connection() as connection:
-        assert waiting == 0
+        assert readwait.status(connection)["waiting"] == 0
         assert verify_chain(connection, from_seq=start + 1).ok
         write_log = dict(
             connection.execute(
@@ -320,6 +323,7 @@ def _phases(desk: Desk, database: HubDatabase, monkeypatch: pytest.MonkeyPatch) 
     try:
         admin = desk.scene.admin.browser
         assert admin.put(f"/v1/orgs/{desk.scene.org}/pull-overview", json={"repos": EIGHT}).status_code == 200
+        desk.hub.flush_read_log()  # the row of this save too has its place before the start
         start = _head(desk)
         _audit_lock_held(desk, database, monkeypatch, report)
         _list_lock_held(desk, database, monkeypatch, report)
@@ -336,8 +340,8 @@ def test_a_save_of_the_overview_is_answered_under_the_locks_of_others_and_audite
     module = sys.modules[__name__]
     monkeypatch.setattr(module, "HOLD_SECONDS", HELD_SECONDS)
     monkeypatch.setattr(module, "CALLS", PLANNED_CALLS)
-    # each lock was held once, for its whole phase: no save waited for its end
-    assert _phases(desk, migrated_db, monkeypatch).holds == [1, 1]
+    # one hold of each lock, not ended when the last save under it was answered: no save waited for its end
+    assert _phases(desk, migrated_db, monkeypatch).holds == [(1, 0), (1, 0)]
 
 
 @pytest.mark.timing
