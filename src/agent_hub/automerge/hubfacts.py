@@ -1943,7 +1943,6 @@ async def build(
     facts.update(await release_hold.fact(read, repo, number, pull, head, base=base_ref, facts=facts, now=now))
     wording, facts[SUMMARY_BOTH] = await rules["text"].wording(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
-    facts[WORKFLOWS] = changes_workflows(changed)
     facts["head_at"] = await head_time(read, repo, head, _obj(pull.get("head")).get("ref"), now)
     migration_files = await rules["migrations"].files(read, repo, base_ref, changed)
     facts.update(
@@ -1953,6 +1952,7 @@ async def build(
     )
     facts.update(
         {
+            WORKFLOWS: changes_workflows(changed),  # the merge writer's token (ADR-1759 section 3)
             "head_release": _head_release(pull, repo),
             "review1": guarded.review1,
             "guard_source": guard_source,

@@ -219,7 +219,8 @@ _WORKFLOWS_AT_HEAD = (
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND f.number = %(number)s AND f.head_sha = %(head)s"
 )
 """The kept fact whether exactly the pinned head changes a workflow file (`hubfacts.WORKFLOWS`) of a pull request of the
-core repositories: by the unique name of `hub.core_repo` and the primary key of `hub.core_pull_facts`, at most one row."""
+core repositories: by the unique name of `hub.core_repo` and the primary key of `hub.core_pull_facts`, at most one
+row."""
 _WORKFLOWS_OUTSIDE = (
     "SELECT p.merge_facts -> 'changes_workflows' FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.repo = %(repo)s AND p.number = %(number)s AND p.merge_head = %(head)s"
@@ -975,8 +976,8 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
 def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer, written: Written) -> str:
     """Record the writer's answer: `merged`; for a refusal first the read whether an earlier unclear write of this
     request merged it after all (GitHub refuses a second write of a merged pull request), else `refused`
-    (`github_refused`, or `policy.WORKFLOWS_REFUSED` when the permission `workflows` is missing); back to `queued` after an unclear one (one more attempt) and after an enqueue (`ENQUEUED`,
-    none)."""
+    (`github_refused`, or `policy.WORKFLOWS_REFUSED` when the permission `workflows` is missing); back to `queued`
+    after an unclear one (one more attempt) and after an enqueue (`ENQUEUED`, none)."""
     if written.outcome == "merged" and written.merge_sha is not None:
         return _merged(pool, clock, row, written.merge_sha)
     out_of_scope = written.outcome == "refused" and written.code == SCOPE_REFUSED

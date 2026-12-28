@@ -14,7 +14,8 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   `TokenUnavailable`, which is `WriterError` with its code: nothing is written; only a `merge.workflows` the
   organization's installation does not grant while it grants `merge` (`WORKFLOWS_TOKEN_REFUSALS`, `_granted`) is the
   merge's refusal `refused` with `policy.WORKFLOWS_REFUSED` instead, since no later attempt gets that token either.
-  A `401` drops that token at the provider and asks once more. No token reaches a device, a session, a work VM, a log line or an answer.
+  A `401` drops that token at the provider and asks once more. No token reaches a device, a session, a work VM, a log
+  line or an answer.
 - **The merge.** `PUT /repos/{repo}/pulls/{number}/merge` with `sha` the pinned head and the assessment's method:
   GitHub merges only that head (`409` for a moved head), so the hub never merges what it did not assess. `200` with a
   merge commit is `merged`; a refusal (`403`, `404`, `405`, `409`, `422`) is `refused` with `http_<status>`, one that
@@ -371,12 +372,9 @@ class AppWriter:
 
     def _merge(self, request: Pinned, method: str) -> Written:
         scope = scope_of(request)
-        try:
-            self._token(request, scope)  # a token not given raises before anything is written (module docstring)
-        except WriterError as refused:
-            if scope is WORKFLOWS and refused.code in WORKFLOWS_TOKEN_REFUSALS and self._granted(request, WRITE):
-                return Written("refused", code=WORKFLOWS_REFUSED)  # the installation lacks it: no attempt gets it
-            raise
+        refused = self._untokened(request, scope)  # a token not given raises before anything is written
+        if refused is not None:
+            return refused
         try:
             answer = self._call(
                 "PUT",
@@ -387,6 +385,22 @@ class AppWriter:
             )
         except (httpx.TimeoutException, httpx.TransportError):
             return Written("unclear", code="timeout")
+        return self._answered(request, answer)
+
+    def _untokened(self, request: Pinned, scope: Mapping[str, str]) -> Written | None:
+        """None when the token source gives a token of `scope`; the merge's refusal `policy.WORKFLOWS_REFUSED` when it
+        refuses `WORKFLOWS` for good while it gives `WRITE` (the installation lacks `workflows`: no attempt gets it);
+        every other refusal raises its `WriterError` (module docstring, "Tokens")."""
+        try:
+            self._token(request, scope)
+        except WriterError as refused:
+            if scope is WORKFLOWS and refused.code in WORKFLOWS_TOKEN_REFUSALS and self._granted(request, WRITE):
+                return Written("refused", code=WORKFLOWS_REFUSED)
+            raise
+        return None
+
+    def _answered(self, request: Pinned, answer: httpx.Response) -> Written:
+        """GitHub's answer to the merge call as the writer's answer (module docstring, "The merge")."""
         status = answer.status_code
         if status == 200:
             sha = _json_or_empty(answer).get("sha")
