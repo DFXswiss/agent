@@ -1,0 +1,11 @@
+{
+  "event": "difference",
+  "repository": "invented-org/invented-core",
+  "day": "2026-11-20",
+  "number": 7,
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "kind": "ci_dispatch",
+  "cause": "write_failed",
+  "happened_at": "2026-11-20T10:00:00.000Z",
+  "outcome": "refused: an invented answer"
+}
