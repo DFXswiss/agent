@@ -3605,6 +3605,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   finishes that answer instead of stopping it).
   The request keeps its model-request slot until the answer ended,
   also while the rest is read on, and its `usage` record is taken also when the session stopped meanwhile.
+  An answer on a person's own subscription or key is not read on when the session stops reading it, for the first and the second program alike: the budget is not charged for it, and reading on would use up the quota or the money of a person who just stopped it, for a count alone.
   An
   error
   answer of the provider whose message says the subscription does not cover the requested model ("Usage credits are
@@ -3685,6 +3686,7 @@ For a stream the end is its last `message_delta`, and its `message_stop` has to 
 An error answer uses none, and neither does the route that counts tokens (`/v1/messages/count_tokens`).
 A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
 Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage`.
+The list price is taken for each request at its end, before the requests of an item are summed (§10.4); an item that could not be written keeps the summed price for the next try.
 Before it serves a grant it books the whole limit as used in its store (`run_grant.used_tokens`), so no request waits for a write.
 When it stops in order it refuses new requests of runs (`429`), writes the usage and puts the real count in the place of the booking for each run without a request under way.
 After a crash, or for a request that still ran, the limit stays used up (`403`).
@@ -3870,8 +3872,22 @@ Otherwise the runner provisions the direct form:
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
   (`agent_guest.responses_usage`): `input_tokens` without the cached part, `cache_read_tokens`, `output_tokens`,
   `thinking_tokens` (reasoning), `status`, `refusal`, `retry_after`.
+  Whether the answer is an event stream or JSON is read from the answer itself, never from its `Content-Type`; a UTF-8 byte order mark and white space before it are passed over.
+  A line of an event stream ends at CR LF, CR or LF, and the `data` lines of one event are joined, wherever the answer is split.
+  What the meter keeps is bounded before it is kept (`responses_usage.MAX_ANSWER_BYTES`): a JSON answer by all its bytes, an event by its data and the line being read, without line ends; what is above it is not read.
+  Reading the usage never interrupts an answer of either program (`gateway.guarded`): should the meter fail, every byte still reaches the program and the record is still written with what was read before, else with zero tokens, and a line on the guest API's error output names the kind of the failure and nothing of the answer.
+  An answer in the compaction window whose reading fails is refused as one that cannot be read (§10.2).
+  That the provider's endpoint for a subscription login streams without naming one is inferred from reports of other projects, not captured in the platform's own traffic.
+  The program then gets `text/event-stream` for an answered request, the form it asked for.
+  An answered request whose usage the gateway could not read counts with zero tokens and leaves a line on the guest API's error output, with the answer's media type or that it named none (`content_type=absent`), and nothing else of the answer.
+  The first answered request that came without a `Content-Type` since the API process started leaves a line of its own, also when its usage was read.
+  Decided difference to the first program: an answer broken off before its last event, by the program or by the provider's connection, counts with zero tokens, because the Responses wire names the usage only in that event.
+  The first program's record keeps the input tokens, which its wire names in the first event.
+  The missing tokens are never estimated.
+  Neither the record nor the hub's `usage` item has a field for a usage that is not known, so the figures do not tell such a request from one that used nothing (a refused one).
+  The session's context fill keeps its last figures (`model.usage`).
   An answer the direct path gives itself - `400 model_not_allowed`, `403 turn_unconfirmed`, `429 budget_exceeded`,
-  `502 unavailable` for a provider it could not reach - is journaled with `gateway_refusal: true`
+  `502 unavailable` for a provider it could not reach, `503 combination_unavailable` without a credential this route can use - is journaled with `gateway_refusal: true`
   (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
   (`gateway.Gateway._refuse`): the runner sends no `access_observation` for it and starts no quota read
   (`model.orders.observation`, `model.usage.handle`).
@@ -3994,6 +4010,8 @@ For `platform`: `ANTHROPIC_MODEL`,
 Per request (journal `usage` → outbox `usage` delta): tokens from the stream; cost: OpenRouter `usage.cost`
 (`cost_basis:provider`); API key: catalog list price × tokens (`list_price`); subscription: list price as
 equivalent (`subscription_equivalent`).
+This holds alike for the first and the second agent program; a model the catalog names no price for costs 0.
+A model with `long_context_price` is priced by it as a whole for each request whose input (`input + cache_read + cache_write`) is above its `above_input_tokens`.
 Claude Code's own cost fields are never used (Spike C).
 Context:
 `input + cache_read + cache_write` of the latest request ÷ catalog `context_window`.
@@ -4015,6 +4033,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 ### 10.5 Model catalog (`model-catalog.json`, schema `contracts/model-catalog.json`)
 
 `{"version":1,"access":{"platform":{"default":"deepseek/deepseek-v4.1-flash-1017","allowed":[…],"providers_allowed":[…]},"api_key":{"default":null,"allowed":[…]},"subscription":{"default":null,"allowed":[…]}},"models":{"<id>":{"context_window":…,"max_output":…,"price_per_mtok":{"input","output","cache_read","cache_write"}}}}`.
+A model entry may also carry `long_context_price` (`above_input_tokens` and the four prices, §10.4).
+An entry under `models` opens no access: the second program's models are listed there with their prices only, and no access allows them (`decisions/CTR-02.md` decision 31a).
 
 ### 10.6 Quotas
 

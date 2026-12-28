@@ -204,6 +204,7 @@ FEATURES = (
     "start.confirmed",
     "subagent.beside",
     "log.capacity",
+    "work.placed",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -297,7 +298,11 @@ first one announced it: the start it withdrew never runs there; `subagent.beside
 its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2928), so the hub gives a waiting child
 back to its parent's device only when it announced it;
 `log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
-(contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it."""
+(contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
+`work.placed` - as a session's device it takes the answer `placed` of a work start and sends the VM's calls over the
+device sockets (`workvm.placed_source`), as the VM's device it carries out `work_placements` of its desired state
+(`workvm.placed_target`; ML-18, contracts/changes/ML-18-ANNOUNCED.md), so the hub places a work VM only from and to
+devices that announced it."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

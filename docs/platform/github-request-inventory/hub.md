@@ -76,7 +76,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - **E1 and E2, the reader client:**
   - Job `pulls.read` → `reader.read_pulls` → `Reader._pass` → `reconcile` and `read_pull`.
   - Job `pulls.ready` (every 5 s and at once by an event, #2939) → `ready.run` → `hubfacts.build_told`, with a client of its own under the same rate guard.
-    While less than half of one of the installation's two REST budgets or of its GraphQL quota is left (`ready.RESERVE`), it builds only the pulls whose merge or Ready waits for these facts alone (`hubfacts._AWAITED`, #3336).
+    While less than half of one of the installation's two REST budgets or of its GraphQL quota is left (`ready.RESERVE`), it builds only the pulls with a live merge request, or with the clean reviews their base needs, no failed check and no conflict, also while their checks still run (`hubfacts._AWAITED`, #3336).
     It sends the rows of a build of the facts, no new exit and no new request row.
   - The same pass → `hubfacts.build_due` → `build` and the rule modules, `mergepolicy.inputs.with_inputs`, `coordinator.basemerge.with_overlap`.
   - The same pass → `coordinator.carry.judge_due` and `coordinator.scope.judge_due`.

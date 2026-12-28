@@ -1879,9 +1879,9 @@ _AWAITED = (
     f"({_REQUESTED} OR ({_CLEAN} AND p.ci <> 'failure'"
     " AND NOT coalesce(p.mergeable = 'conflict' AND p.mergeable_current, false)))"
 )
-"""A merge or a Ready waits for nothing but these facts, by the hub's own rows: a live merge request, or clean reviews
-(`_CLEAN`) without a failed check or a conflict. The few pull requests `build_told` still builds while the budget is
-scarce."""
+"""A merge or a Ready may wait for these facts, by the hub's own rows: a live merge request, or clean reviews (`_CLEAN`)
+without a failed check or a conflict, also while the checks still run. The few pull requests `build_told` still builds
+while the budget is scarce."""
 _RENEWABLE = f"({_CLEAN} AND f.built_at < %(renew)s)"
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`): both, or
 Review 1 alone where the setting of the repository and the base names it (`mergerules.NAMED`, whoever's pull request
@@ -2746,7 +2746,8 @@ class _Lane(_Pass):
     asked: set[tuple[UUID, int]] = field(default_factory=set)
     """The ones built once more because their facts stayed missing (`agent_hub.pulls.told`, `asked`)."""
     scarce: bool = False
-    """Only what a merge or a Ready waits for alone is built (`_AWAITED`): the budget is below the job's reserve."""
+    """Only live merge requests and reviewed pull requests without a failed check or a conflict are built (`_AWAITED`),
+    also while their checks still run: the budget is below the job's reserve."""
 
     def skip(self, known: Mapping[tuple[UUID, int], int]) -> set[tuple[UUID, int]]:
         """The pull requests not to take: in flight, or built in this call and not announced again since."""
@@ -2819,11 +2820,11 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
     up to `READY_RANK`, the ones an event named first (`agent_hub.pulls.told`), `CONCURRENT` beside each other - one
     while the guard is `slow` -, each after its reads were asked beside each other (`warm`), kept in a transaction of
     its own and decided at once (`hubdecide.decide_finished`). A pull request that changes again while it is built is
-    built once more. `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only what a merge
-    or a Ready waits for alone (`_AWAITED`), its renewals included. No other job renews these in time then: the reader
-    builds one at a time, the changes first, and renews nothing while slow, so on 2026-12-27 the facts of finished pull
-    requests passed `MAX_AGE_S` and every decision on them was `unknown`. Failures as in `build_due`. The number of
-    builds kept."""
+    built once more. `scarce` (the budget is below the job's reserve), and while the guard is `slow`: only live merge
+    requests and reviewed pull requests without a failed check or a conflict, also while their checks still run
+    (`_AWAITED`), their renewals included. No other job renews these in time then: the reader builds one at a time, the
+    changes first, and renews nothing while slow, so on 2026-12-27 the facts of finished pull requests passed
+    `MAX_AGE_S` and every decision on them was `unknown`. Failures as in `build_due`. The number of builds kept."""
     if not org_of:
         return 0
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module

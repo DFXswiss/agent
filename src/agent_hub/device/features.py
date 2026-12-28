@@ -162,6 +162,10 @@ store as before.
 capacity has the three counters alone (`LOG_CAPACITY`). The hub refuses to append one while an active device of any
 kind has not announced it (`agent_hub.platform.log`, `409 peer_outdated`): an older runner would stop at that entry
 and miss every later decertification.
+
+`work.placed` (ML-18, contracts/changes/ML-18-ANNOUNCED.md): the runner holds a work VM the hub placed on another device
+and serves one placed on itself (`WORK_PLACED`). While the switch `work_vm_anywhere` is on, the hub places a work start
+only of such a caller and only on such a device; every other runner keeps today's answers.
 """
 
 from __future__ import annotations
@@ -345,8 +349,8 @@ SELF_PULL = "wait.self_pull"
 """The runner asks for its own pull wherever it waits for one (`agent_runner.subagents.remote`, `_settled` and `_late`),
 so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub leaves those hints out only for a
 connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
-`agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
-older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
+`agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token but
+`work.placed`, so a hub of an older, smaller `MAX_FEATURES` cuts these two before any other."""
 LOKI_PENDING = "loki.pending"
 """The runner takes `{outcome: "pending"}` as the answer of `POST /v1/device/loki/query` and asks again with the same
 body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request
@@ -447,8 +451,13 @@ cuts only `wait.self_pull`, which it reads: until that hub is updated it sends a
 hint. A hub of 56, 52 or 48 cuts one more token each, `terminal.files`, `subscriptions.parallel` and `start.confirmed`,
 only of a fully configured central executor.
 
-Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 45, so the
-largest valid announcement is 62 tokens and 64 still leaves room for two. The token sorts early and stays; a hub of 60,
+Since `work.placed` (ML-18, contracts/changes/ML-18-ANNOUNCED.md) `agent_runner.sync.ws.FEATURES` holds 45, so the
+largest valid announcement is 62 tokens and 64 still leaves room for two. The token sorts last, so a hub of 60, 56, 52
+or 48 cuts it beside the tokens it cut before, only of a fully configured central executor: until that hub is updated it
+places no work VM from or to that device.
+
+Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 46, so the
+largest valid announcement is 63 tokens and 64 still leaves room for one. The token sorts early and stays; a hub of 60,
 56, 52 or 48 cuts one more token each, `vnc`, `terminal`, `subscriptions` and `run.placed`, only of a fully configured
 central executor (`tests/platform/hub/device/test_features.py` names them)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")

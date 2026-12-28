@@ -366,15 +366,18 @@ def test_a_placed_run_is_sent_its_kept_workspace_that_could_not_be_read_for_a_mo
 ) -> None:
     """Red before: one read that failed took the workspace for another one, and the attempt failed for want of it."""
     hub = FakeHub(choose=lambda refused: None)
-    read, failures = sync.read_export, [OSError("away")]
+    read, failures = sync._read_exact, [OSError("away")]
 
-    def fails(path: Any) -> sync.Export:
-        if failures:
-            raise failures.pop()
-        return read(path)
+    def away(_size: int) -> bytes:
+        raise failures.pop()
+
+    def fails(reader: Any, size: int, write: Callable[[bytes], object]) -> str:
+        """The disk fails in the middle of the content: `sync` makes its own error from it."""
+        given: Any = SimpleNamespace(read=away) if failures else reader
+        return read(given, size, write)
 
     async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
-        monkeypatch.setattr(sync, "read_export", fails)
+        monkeypatch.setattr(sync, "_read_exact", fails)
         hub.choose = lambda refused: DEVICE_B
         await new.reconcile()
         return await new.execute(again())

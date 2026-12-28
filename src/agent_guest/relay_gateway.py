@@ -30,7 +30,8 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    form, and the relay form of the second program (``_gated``), take a model-request slot, pass the turn gate and the
    budget and journal one ``usage`` record per request, as the first program's gateway does in both of its forms
    (ADR-538 section 3a, steps 5 and 7); one it answered itself (``400 model_not_allowed``, ``403
-   turn_unconfirmed``, ``429 budget_exceeded``, ``502 unavailable``) carries ``gateway_refusal: true``, as every answer
+   turn_unconfirmed``, ``429 budget_exceeded``, ``502 unavailable``,
+   ``503 combination_unavailable``) carries ``gateway_refusal: true``, as every answer
    the first program's gateway gives itself. Known gap, issue #1398: the relay form of the relay-only program skips
    the slot, the turn gate and the budget and journals no usage, and the relay reports no usage either.
 
@@ -41,18 +42,21 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import ssl
 import sys
+import threading
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from email.message import Message
+from functools import partial
 from typing import Any
 from urllib.parse import urlencode
 
 from agent_guest import peer
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
-from agent_guest.gateway import GATEWAY_REFUSAL, RESPONSE_DROPPED, Gateway, gateway_for
+from agent_guest.gateway import GATEWAY_REFUSAL, RESPONSE_DROPPED, Gateway, gateway_for, guarded, provider_wait
 from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER, Credential
 from agent_guest.relay import DETAIL_RELAY, DIRECT_WIRES, UNAVAILABLE
 from agent_guest.responses_usage import ResponsesMeter
@@ -140,9 +144,13 @@ class _Body:
 
 
 class _Metered(_Body):
-    """The provider's answer on the direct path, streamed unchanged while ``responses_usage.ResponsesMeter`` reads it;
-    at its end - read through, broken off or closed - one ``usage`` record of the request is journaled (``journal``),
-    as the first program's gateway journals one per forwarded request (``gateway.Gateway._finish``)."""
+    """The provider's answer on the direct path, streamed unchanged while ``responses_usage.ResponsesMeter`` reads it,
+    which never interrupts it (``gateway.guarded``); at its end - read through, broken off or closed - one ``usage``
+    record of the request is journaled (``journal``), as the first program's gateway journals one per forwarded
+    request (``gateway.Gateway._finish``). An answer the program leaves is closed and not read on, the first program's
+    rule for the same access (``gateway._drain``; this program has no ``platform`` access). The Responses wire
+    names the usage only in its last event, so the record of an answer broken off before it has zero tokens, where the
+    first program's keeps the input its first event named."""
 
     def __init__(
         self,
@@ -161,7 +169,7 @@ class _Metered(_Body):
     def __iter__(self) -> Iterator[bytes]:
         try:
             for chunk in super().__iter__():
-                self._meter.feed(chunk)
+                guarded(self._meter, partial(self._meter.feed, chunk))
                 yield chunk
         finally:
             self.close()
@@ -171,15 +179,15 @@ class _Metered(_Body):
         journal, self._journal = self._journal, None
         if journal is not None:
             try:
-                self._meter.finish()
-                journal(self._meter)
+                guarded(self._meter, self._meter.finish)
+                guarded(self._meter, partial(journal, self._meter), "journaling")
             finally:
                 self._slot.give_back()
 
 
 def usage_body(
     call: RelayCall,
-    credential: Credential,
+    credential: Credential | None,
     status: int,
     meter: ResponsesMeter,
     *,
@@ -189,12 +197,15 @@ def usage_body(
     """The ``usage`` record of a request on the direct path (``guest/journal/usage.json``): the fields the first
     program's gateway writes (``gateway.Gateway._usage``) from what the Responses answer names. ``own``: the direct path
     answered the request itself (``_own_refusal``), so the record carries ``GATEWAY_REFUSAL``: its status is no answer
-    of the provider. ``named``: the subscription record the relay's answer names (``Credential.served_by``)."""
+    of the provider. ``named``: the subscription record the relay's answer names (``Credential.served_by``).
+    ``credential`` None: the session has none this route can use, so the record names no context window and no
+    subscription, as the first program's (``gateway.Gateway._admit``)."""
+    window = None if credential is None else credential.policy.context_window(call.checked.model)
     body: dict[str, Any] = {
         "request_id": f"gw_{uuid.uuid4().hex}",
         "model": call.checked.model,
         **meter.tokens(),
-        "context_window_tokens": credential.policy.context_window(call.checked.model) or 0,
+        "context_window_tokens": window or 0,
         "request_bytes": len(call.raw),
         "response_bytes": meter.size,
         "status": status,
@@ -203,36 +214,66 @@ def usage_body(
         body[GATEWAY_REFUSAL] = True
     if meter.refusal is not None and status >= 400:
         body["refusal"] = meter.refusal
-    body.update(credential.served_by(named))
+    if credential is not None:
+        body.update(credential.served_by(named))
     return body
 
 
-def _own_refusal(gateway: Gateway, call: RelayCall, credential: Credential, refused: Response) -> Response:
+def _own_refusal(gateway: Gateway, call: RelayCall, credential: Credential | None, refused: Response) -> Response:
     """``refused``, an answer the direct path gave itself, journaled as ``usage`` with ``GATEWAY_REFUSAL`` - as the
     first program's gateway journals every answer it gives itself (``gateway.Gateway._refuse``,
     ``_usage(..., own=True)``). The runner takes such a status for no answer of the provider about the access: it
     sends no ``access_observation`` (``agent_runner.model.orders.observation``) and starts no quota read
     (``agent_runner.model.usage.handle``)."""
-    meter = ResponsesMeter(streaming=False, status=refused.status)
+    meter = ResponsesMeter(status=refused.status)
     assert isinstance(refused.body, bytes)
     meter.size = len(refused.body)
     gateway.journal("usage", usage_body(call, credential, refused.status, meter, own=True), call.session_id)
     return refused
 
 
+MEDIA_TYPE_RE = re.compile(r"[a-z0-9.+-]{1,40}/[a-z0-9.+-]{1,60}")
+_UNTYPED = threading.Event()
+"""Set once this process wrote that an answer came without a ``Content-Type`` (``_note``)."""
+
+
+def _media_type(upstream: http.client.HTTPResponse) -> str:
+    """The media type an answer names, for a log line: ``absent`` when it names none, ``malformed`` for a value that is
+    no media type, which is never repeated."""
+    named = upstream.getheader("Content-Type")
+    if named is None:
+        return "absent"
+    kind = named.partition(";")[0].strip().lower()
+    return kind if MEDIA_TYPE_RE.fullmatch(kind) else "malformed"
+
+
+def _note(meter: ResponsesMeter, kind: str) -> None:
+    """The lines of an answered request on the error output, with no content, key or account: that its usage was not
+    read (broken off before its last event, or in a form the meter does not read: counted with zero tokens), and once
+    per process that an answer came without a ``Content-Type`` - also when its usage was read, so the inferred cause
+    (``responses_usage``) can be seen."""
+    if meter.usage is None:
+        sys.stderr.write(f"agent-guest-api: an answered model request named no usage content_type={kind}\n")
+    if kind == "absent" and not _UNTYPED.is_set():
+        _UNTYPED.set()
+        sys.stderr.write("agent-guest-api: an answered model request came without a Content-Type\n")
+
+
 def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse) -> Callable[..., None]:
     status = upstream.status
-    wait = (upstream.getheader("Retry-After") or "").strip()
+    wait = provider_wait(upstream.getheader("Retry-After"))
     named = upstream.getheader(SUBSCRIPTION_HEADER)
 
     def journal(meter: ResponsesMeter) -> None:
         body = usage_body(call, credential, status, meter, named=named)
-        if status >= 400 and wait.isdigit() and len(wait) <= 9:
-            body["retry_after"] = int(wait)
+        if status >= 400 and wait is not None:
+            body["retry_after"] = wait
         try:
             call.control.append("usage", body, call.session_id)
         except ApiSockError as error:
             sys.stderr.write(f"agent-guest-api: journal usage failed: {error.code}\n")
+        if 200 <= status < 300:  # after the record: a line that cannot be written loses none
+            _note(meter, _media_type(upstream))
 
     return journal
 
@@ -314,12 +355,15 @@ def through_relay(call: RelayCall) -> Response:
     of the VM's model-request slots of the first program's gateway from its checks until its answer ended
     (``gateway.Gateway.model_slot``; none free: ``529 overloaded``), passes the turn and budget checks
     (``_direct_refusal``) and journals one ``usage`` record per request (``_Metered``), as the first program's requests
-    do; its own ``400 model_not_allowed`` and ``502 unavailable`` are journaled with ``gateway_refusal``
+    do; its own ``400 model_not_allowed`` and ``502 unavailable``, and the ``503`` of the second program's route
+    without a usable provisioning, are journaled with ``gateway_refusal``
     (``_own_refusal``). Known gap, issue #1398: the relay form of a relay-only program gets none of this."""
     gateway = gateway_for(call.control, call.peer_table)
     found = gateway.provisioned(call.session_id)
     if found is None or not (found[0].relay or _direct(found[0], call)):
-        return not_connected(call)
+        refused = not_connected(call)
+        metered = call.wire.name in DIRECT_WIRES.values()
+        return _own_refusal(gateway, call, None, refused) if metered else refused
     credential, observed = found
     gated = _gated(credential, call)
     if credential.policy.context_window(call.checked.model) is None:
@@ -337,6 +381,14 @@ def through_relay(call: RelayCall) -> Response:
     finally:
         if answer is None or not isinstance(answer.body, _Metered):
             slot.give_back()  # a metered answer gives it back when it ended
+
+
+def _content_type(call: RelayCall, upstream: http.client.HTTPResponse) -> str:
+    """The ``Content-Type`` the program gets: the upstream's; for an upstream that names none (inferred of the
+    provider's endpoint for a subscription login, ``responses_usage``) the form a Responses request asks for
+    (``stream`` true, ``wires``) when it was answered, else JSON."""
+    streamed = call.wire.name == "openai-responses" and 200 <= upstream.status < 300
+    return upstream.getheader("Content-Type") or ("text/event-stream" if streamed else "application/json")
 
 
 def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: Any) -> Response:
@@ -368,15 +420,13 @@ def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: An
     for name, value in upstream.getheaders():
         if name.lower() not in RESPONSE_DROPPED:
             headers[name] = f"{headers[name]}, {value}" if name in headers else value
-    content_type = upstream.getheader("Content-Type") or "application/json"
     body: _Body
     if slot is None:
         body = _Body(connection, upstream)  # a relay-only program: unmetered, known gap (issue #1398)
     else:
-        streaming = content_type.lower().startswith("text/event-stream")
-        meter = ResponsesMeter(streaming=streaming, status=upstream.status)
+        meter = ResponsesMeter(status=upstream.status)
         body = _Metered(connection, upstream, meter, _journal(call, credential, upstream), slot)
-    return Response(status=upstream.status, body=body, content_type=content_type, headers=headers)
+    return Response(status=upstream.status, body=body, content_type=_content_type(call, upstream), headers=headers)
 
 
 FORWARD: list[Forward] = [through_relay]
