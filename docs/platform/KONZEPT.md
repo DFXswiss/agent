@@ -5273,6 +5273,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [ADR-048](adr/048-outbox-push-pacing-start-to-start.md) wählt seinen Abstand der Pushes so, dass PERF-03 als p95 höchstens 240 ms bleibt.
     Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/contexts/test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
     Ebenso `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
+    Ebenso `tests/platform/hub/tasks/test_query_cost_timing.py` (5 s je Seite von `GET /v1/workgroups/{wg}/tasks`).
     Ebenso `tests/platform/hub/pulls/routes/test_pulls_read_timing.py` und `tests/platform/hub/pulls/test_pulls_read_timing.py` (100 ms als p95 von 200 Aufrufen je Leseroute der Core-Pull-Requests oder je Lesung dahinter).
     Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`).
     `tests/platform/hub/stream/test_terminal_e2e.py` hielt den Median von der Taste bis zum Echo über das Terminal-WebSocket bis ADR-3753 unter 1000 ms; seither gibt er diese Zeit nur aus und beurteilt keine Grenze.

@@ -256,6 +256,7 @@ Settings of the hub without a text of the specification:
 Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; the Python tests are marked `timing`, and the end-to-end specs of `e2e/platform/perf` are Playwright specs:
 
 - `tests/platform/hub/tasks/test_query_cost.py` held a request of the worst task-query trees to 5 s until ADR-3753; since then it judges no time.
+- `tests/platform/hub/tasks/test_query_cost_timing.py`: a page of `GET /v1/workgroups/{wg}/tasks` with each of these trees within 5 s (`BUDGET`).
 - `tests/platform/hub/contexts/test_pr_who_timing.py` and `tests/platform/hub/contexts/test_pr_who.py`: `GET /v1/me/pr-involvement` within 100 ms at the 95th percentile and at the median (`BOUND_S`), not for every request.
 - `tests/platform/hub/mainagents/test_volume.py`: `GET /v1/orgs/{org}/people/agents` and `GET /v1/orgs/{org}/main-agents` within 5 s (`PAGE_SECONDS`).
 - `tests/platform/hub/starts/test_volume.py`: `GET /v1/orgs/{org}/session-starts` within 5 s (`SECONDS`).
