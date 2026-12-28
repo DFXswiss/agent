@@ -606,7 +606,7 @@ def test_the_person_alone_reads_what_came_of_their_act(checkpoints: Checkpoints)
     acts = Acts(checkpoints)
     request = acts.ordered("rerun", store.RUN_UNREAD, repo=OTHER, run_id=99)
     [(ident,)] = acts.desk.rows("SELECT id FROM hub.person_act")
-    path = f"{acts.path}/{ident}"
+    path = f"/v1/orgs/{acts.org}/person-acts/{ident}"
     shown = acts.writer.browser.get(path).json()["act"]
     assert (shown["id"], shown["act"], shown["state"], shown["role"]) == (str(ident), "rerun", "waiting", None)
     acts.may(request)
