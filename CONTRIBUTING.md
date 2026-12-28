@@ -428,7 +428,7 @@ The review does not change files.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
   The light checks are the ones the trusted `.github/pr-guard.json` of the default branch names in `lifecycle`: here `check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges, and each needs a run that passed on the head ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
-  The gate `ci after review 1` dispatches both for every pull request, whatever it changes.
+  The hub dispatches both for every ordinary pull request, whatever it changes (the CI start rule above).
   `tests/platform/test_develop_merge_gate.py` fails when the light jobs the develop merge gate requires and dispatches differ from those the release gate judges.
   Per workflow and check name the newest run on the head decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled or failed is.
   A skipped check run is no success; a skipped workflow run checked nothing, so an older run of that workflow on the head that did work decides, and a workflow whose only runs are skipped did not pass.

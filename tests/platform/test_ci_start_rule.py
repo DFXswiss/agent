@@ -1029,23 +1029,27 @@ TESTING_SENTENCES = (
     "([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).",
     "The heavy suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`, "
     "`platform-hub-volume`) run only on an explicit manual start",
-    "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
-    "repository into `develop` (inputs",
-    "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
-    "repository into `develop`, whatever it changes (ADR-1921;",
-    "then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches",
+    # the reviews of this repository are records: the hub dispatches on the record, the gate on a comment
+    "dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 "
+    "comment, only for an open PR of this repository into `develop` (inputs",
+    "dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 "
+    "comment, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921;",
+    "on that record the hub itself (its job `prflow.dispatch`) then dispatches `platform-pr-check` and "
+    "`platform-static` for that head, whatever the change touches, on a draft as well",
+    "The gate `ci after review 1` (`ci-after-review-1.yml`) starts only on a Review 1 comment that names the current "
+    "head and dispatches the same two workflows, on a draft only with the label `ci`, set before the comment.",
     "`check` of `platform-pr-check` and `static` of `platform-static`; the release gate judges every job of the runs "
     "of both light workflows (ADR-1921).",
-    "The gate dispatches both for every ordinary pull request, and a release pull request takes both from the push "
+    "The hub dispatches both for every ordinary pull request, and a release pull request takes both from the push "
     "run of its head on every commit.",
-    "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
-    "defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label "
-    "`ci`, defect-free Review 1 comment, light checks, Ready).",
+    "A draft gets no run of `platform-pr-check` until the hub dispatches it, which needs the defect-free Review 1 "
+    "record of its head and no label, so its author marks it ready only after both (the flow: defect-free Review 1 "
+    "record, light checks, Ready).",
     # ADR-871 phase 3: no guard or lifecycle runs here; auto-merge requires platform-pr-check
     "Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, and the "
     "approval gate's `agent/approval` judges A38.",
     "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
-    "`platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it "
+    "`platform-static`, which the hub dispatches for every ordinary pull request (a release pull request takes it "
     "from the push run of its head on every commit), and `platform-pr-check`, two parts on runners of their own and "
     "the required job `check` after them, which runs no test and is green only when every part is green.",
     "Its part `platform tests` runs the fast consistency tests of `tests/platform/light-consistency.json`, and its "
