@@ -168,25 +168,6 @@ def _reset(keys: Keys, owner: psycopg.Connection[Any], task: str, now: datetime)
             moves._row(connection, row, moves.Session(UUID(session_id), device, model, model), detail, now)
 
 
-def _why(keys: Keys, caplog: pytest.LogCaptureFixture) -> str:
-    """What the scheduler saw of the scene devices when an attempt stayed unplaced: their live sessions, presence,
-    capacity, newest refusal, and the hub's last log lines other than the request lines."""
-    devices = [keys.device.id, keys.issuer.id]
-    live = keys.rows(
-        "SELECT device_id::text, state, count(*) FROM hub.session WHERE device_id = ANY(%s::uuid[])"
-        " AND state NOT IN ('stopped', 'failed') GROUP BY 1, 2",
-        devices,
-    )
-    seen = keys.rows(
-        "SELECT p.device_id::text, p.connected_at, p.last_heartbeat_at, d.capacity, d.features,"
-        " (SELECT max(r.ended_at) FROM hub.session r WHERE r.device_id = d.id"
-        " AND r.state_reason = 'capacity_exhausted') FROM hub.device_presence p JOIN hub.device d ON d.id = p.device_id WHERE p.device_id = ANY(%s::uuid[])",
-        devices,
-    )
-    lines = [r.getMessage()[:200] for r in caplog.records if r.name != timing.LOGGER][-12:]
-    return f"live={live} presence={seen} clock={keys.hub.clock()} log={lines}"
-
-
 def _unavailable(keys: Keys, session: str) -> int:
     [(count,)] = keys.rows(
         "SELECT count(*) FROM hub.audit WHERE action = %s AND session_id = %s AND detail->>'cause' = %s",
@@ -198,22 +179,22 @@ def _unavailable(keys: Keys, session: str) -> int:
 
 
 def _devices(keys: Keys) -> None:
-    """Both scene devices run the second program, carry the access orders out and are online with room; the refusing
-    one is not counted free until its next heartbeat, so the attempt goes to the other one
-    (`agent_hub.sessions.retry`)."""
+    """Both scene devices run the second program and carry the access orders out."""
     features = [MODEL_ACCESS_ORDER, AGENT_CODEX, CAPACITY_MOVE, PROGRAM_RECORDS]
     for device in (keys.device, keys.issuer):
         keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", features, device.id)
-    _heartbeats(keys)
 
 
 def _heartbeats(keys: Keys) -> None:
-    """A heartbeat of both scene devices, with room: a device that refused a session counts as free again after it
-    (`agent_hub.scheduler.load`)."""
+    """A heartbeat of both scene devices with room, then one second on the hub's clock, which stands still otherwise: a
+    device that refused a session counts as free again after its next heartbeat (`agent_hub.scheduler.load`), so the
+    refused device of the request that follows is the only one it does not count, and the attempt goes to the other
+    one (`agent_hub.sessions.retry`)."""
     desk = keys.bill.meter.desk
     for device in (keys.device, keys.issuer):
         desk.online(device, ROOM)
         desk.set_capacity(device, ROOM)
+    keys.hub.clock.advance(1)
 
 
 @pytest.mark.usefixtures("estate")
@@ -228,7 +209,7 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
     for lack of capacity, while that subscription refuses the session's model (a `refused_model` limit the session's
     own decision did not read). The attempt is placed in the request and waits on the refused subscription as its
     first order, so the request writes the task's event `model_unavailable` (`access._first_wait`)."""
-    caplog.set_level(logging.INFO, logger="agent_hub")
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk = keys.bill.meter.desk
     writer = keys.bill.scene.writer.id
     key = limits.own_key(writer, "openai")
@@ -244,6 +225,7 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
     attempts: list[tuple[str, str | None, str, str, bool, int]] = []
     for number in range(TRIES):
         # one task at a time: its sessions end after its request, so no device fills up with waiting sessions
+        _heartbeats(keys)
         task, session = (str(value) for value in desk.started(program=CODEX))
         monkeypatch.setattr(timing, "TIMINGS", cold if number == 0 else statements)
         [(device,)] = keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session)
@@ -268,10 +250,9 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
             session,
         )
         waits = placed is not None and _current(keys, attempt)[4] is not None
-        seen = state if placed is not None else f"{state} {_why(keys, caplog)}"
-        attempts.append((attempt, placed, device, seen, waits, _unavailable(keys, attempt)))
+        attempts.append((attempt, placed, device, state, waits, _unavailable(keys, attempt)))
         # the next task's session is placed while no refusal holds: its own placement writes nothing; the task's
-        # sessions end and both devices report again, so each is free for the next attempt (`agent_hub.scheduler.load`)
+        # sessions end, and both devices report after the refusal, before the next one (`_heartbeats`)
         keys.execute("UPDATE hub.access_limit SET ended_at = at WHERE access_key = %s AND ended_at IS NULL", key)
         keys.execute(
             "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE task_id = %s"
@@ -279,7 +260,6 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
             now,
             task,
         )
-        _heartbeats(keys)
     for attempt, placed, refuser, state, waits, rows in attempts:
         assert placed is not None, (attempt, state)
         assert placed != refuser, attempt
