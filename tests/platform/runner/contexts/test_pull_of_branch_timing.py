@@ -15,10 +15,10 @@ the `READS` rows.
 Measured, `ROUNDS` times each: the statement of `pull_of_branch` with `open_only` that names #9002, the task's newest
 and open one, and the one with `others`, whose only candidate is the closed #9001 and which therefore names none, each
 call at most `BOUND_MS`. The plan of both reads the newest observation of a candidate number by the two indexes of
-runner migration `20261224091000_operation_pull_state`, for the four operation types above. Not judged is how it finds
-the candidates and how it reads the outcome of a pull request (`runner.pr_outcome`, empty here). The test marked
-`timing` holds the bound. The test of every run (ADR-3753) judges the same answers and plans on the smaller volume
-`PLANNED`, no time."""
+runner migration `20261224091000_operation_pull_state`, for the four operation types above, and by the second one the
+creation whose outcome counts. Not judged is how it finds the candidates and how it reads that outcome itself
+(`runner.pr_outcome`, empty here). The test marked `timing` holds the bound. The test of every run (ADR-3753) judges
+the same answers and plans on the smaller volume `PLANNED`, no time."""
 
 from __future__ import annotations
 
@@ -131,18 +131,26 @@ def _newest_by_number(plan: str) -> None:
     """The newest observation of a candidate, one read for each of the four operation types that observe a state: each
     walks its index backward from the instant asked for, entered by the candidate's repository and number
     (`Index Cond`), not by the repository alone, which reads every operation of it. The fifth observation, the outcome
-    of a pull request (`runner.pr_outcome`), is none of them and not judged."""
+    merged or closed, looks up the creation of the candidate (`o` in `store.OBSERVED`) by a forward scan, entered by
+    repository and number: its time is the outcome's, no column of the index."""
     lines = plan.splitlines()
-    found = []
+    found, outcomes = [], 0
     for number, line in enumerate(lines[:-1]):
-        scan = re.search(r"Index Scan Backward using (\w+) on ", line)
-        if scan is not None:
-            found.append(scan[1])
-            key = lines[number + 1]
-            assert key.strip().startswith("Index Cond: "), plan
-            assert "(lower((params ->> 'repo'::text)) = " in key, plan
-            assert [condition for condition in NEWEST[scan[1]] if condition not in key] == [], plan
+        backward = re.search(r"Index Scan Backward using (\w+) on ", line)
+        forward = re.search(r"Index Scan using operation_pull_created on operation o(?:_\d+)? ", line)
+        if backward is None and forward is None:
+            continue
+        key = lines[number + 1]
+        assert key.strip().startswith("Index Cond: "), plan
+        assert "(lower((params ->> 'repo'::text)) = " in key, plan
+        if backward is not None:
+            found.append(backward[1])
+            assert [condition for condition in NEWEST[backward[1]] if condition not in key] == [], plan
+        else:
+            outcomes += 1
+            assert NEWEST["operation_pull_created"][0] in key, plan
     assert sorted(found) == ["operation_pull_created", *["operation_pull_state"] * 3], plan
+    assert outcomes == 1, plan
 
 
 async def plans(ck: Any, now: datetime) -> list[str]:
