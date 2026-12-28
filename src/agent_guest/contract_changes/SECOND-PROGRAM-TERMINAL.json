@@ -1,0 +1,4 @@
+{
+  "summary": "The second agent program has the person's terminal on the session's pane like the first one: its own terminal client in a unit of its own, attached to the session's app server; a new conversation without a prompt waits in prompt_delivering; the runner starts a window of the second program and offers terminal.attach for its sessions only on a guest with it (ADR-544, \"Both agent programs\").",
+  "parts": []
+}

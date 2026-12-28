@@ -397,6 +397,7 @@ its content moves to a volume without one, with supported commands only (`agent_
 - Symptom: `runner.workvm slot_unavailable`
   - Meaning: a VM of a slot beyond the daemon's slot number that `install` did not retire (an account lookup failed at the start, or the reserve grew without a new install); it may still run and stays counted
   - Action: restart the runner once the accounts are readable, or run `workvm install` again; the VM is then deleted.
+    One the hub placed here is taken up again with its disk instead, unless the hub ended its placement (13-work-vm.md §12.2d)
     A warm pool entry of such a slot (`pool_slot_unavailable`) leaves the pool without Lima: its VM is no longer counted and is deleted as an orphan by the next daemon that has the slot
 - Symptom: `runner.workvm volume_missing`, `doctor` `workvm_volume not_mounted`, `workvm status` `ok=no`
   - Meaning: after a restart the volume of the slot homes hangs elsewhere (an installation without the `/etc/fstab` entry)

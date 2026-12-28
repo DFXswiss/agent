@@ -13,8 +13,8 @@ Each workgroup has a default combination of agent program, provider family, acce
   decision 6 holds per task); a DFX access user's task is `claude-code`/`openrouter`/`platform`.
 - `for_creator(...)`: the combination and model a new task of the creator takes (`of`, else the creator's current
   access); `within(..., programs)` the same for a task that runs only some programs (ADR-1027 section 13 and the
-  owner's decision of 2026-12-14: a captured task and an analysis the first and the second program, a window of the
-  agent tool only the first): an admin-set default of one of them as it is, else the creator's current access chosen
+  owner's decision of 2026-12-14: a captured task, an analysis and a window of the agent tool the first and the
+  second program): an admin-set default of one of them as it is, else the creator's current access chosen
   among them. A model the request names decides the program by its family (`choice.programs_for`).
 - `view(connection, wg)`: `agent_default` (the combination with `model_id`, `set_by` and `set_at`; for the migrated
   default `agent_program` `auto` - the hub chooses it for each task -, `provider_family` and `access_kind` null - "the
@@ -100,8 +100,8 @@ def within(
 ) -> tuple[Combination, str | None]:
     """The combination and model of a new task that runs only `programs` (None: every program, `for_creator`): an
     admin-set default of one of them as it is, else the creator's current access (`agent_hub.agents.choice`) with the
-    program's default model (module docstring) - a captured task and an analysis run the first and the second program
-    (`combinations.FULL_PROGRAMS`), a window of the agent tool only the first (`pinning.WINDOW_PROGRAMS`). `model`: the
+    program's default model (module docstring) - a captured task, an analysis, a window of the agent tool and a task
+    handled by an orchestrator session run the first and the second program (`combinations.FULL_PROGRAMS`). `model`: the
     model the request names, which decides the program; `now`: the hub's time of the request; `admin_on`: the switch
     `admin_private_accesses` of the caller's configuration (ADR-1907)."""
     from agent_hub.agents import choice  # noqa: PLC0415 - the choice reads the access decision, which imports this one

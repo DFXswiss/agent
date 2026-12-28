@@ -52,7 +52,9 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/monitors/all': 'the full list of the monitors, below the page "Monitors"',
   '/github/:owner/:repo/pull/:number':
     'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
-  '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
+  '/github/:owner/:repo/pull/:number/all':
+    'every link of that pull request, below its overview: "Show all {n}"; with `?list=release` every workgroup of its ' +
+    'release action (ADR-1821), below that action on the overview: "Show all"',
   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
   '/github/:owner/:repo/pull/:number/notes/:org':
@@ -1106,7 +1108,8 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/milestones/:milestone',
     module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
   },
-  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten
+  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten;
+  // with `?list=release` every workgroup of its release action (ADR-1821 section 15), a second list of the same module
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',

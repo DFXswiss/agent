@@ -219,7 +219,7 @@ describe('the field "Agent" of a new task', () => {
     await waitFor(() => expect(router.state.location.search).toBe('?tab=terminal'));
   });
 
-  it('sends another combination with a model of its family only, and opens the chat of its task', async () => {
+  it('sends another combination with a model of its family only, and opens its terminal tab', async () => {
     const { t, router } = await composer({
       answer: (world, body) => created(world, body, { ...CODEX, model_id: 'gpt-5.2-codex' }),
     });
@@ -233,6 +233,17 @@ describe('the field "Agent" of a new task', () => {
     fireEvent.change(model, { target: { value: 'gpt-5.2-codex' } });
     const body = await send(t);
     expect(body).toMatchObject({ ...CODEX, model_id: 'gpt-5.2-codex' });
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=terminal'));
+  });
+
+  it('opens the chat of a task of the third program, which has no terminal tab', async () => {
+    const { t, router } = await composer({
+      answer: (world, body) => created(world, body, { ...AGY, model_id: null }),
+    });
+    fireEvent.change(await screen.findByTestId('composer.agent'), {
+      target: { value: 'antigravity-cli/google/api_key' },
+    });
+    expect(await send(t)).toMatchObject(AGY);
     await waitFor(() => expect(router.state.location.search).toBe('?tab=chat'));
   });
 
@@ -524,7 +535,7 @@ describe('the agent on the task page', () => {
     return { t, router };
   }
 
-  it('names program, family, access kind and model, and has no Claude Code terminal for another program', async () => {
+  it('names program, family and access kind, and the terminal tab by the program', async () => {
     await page({ combination: { ...CODEX, model_id: 'gpt-5.2-codex' } });
     const line = screen.getByTestId('task.combination');
     // the model has its one place on the tab "Details" (E-61): not repeated in this line
@@ -532,6 +543,7 @@ describe('the agent on the task page', () => {
     expect(line).toHaveAttribute('data-program', 'codex-app-server');
     expect(line).toHaveAttribute('data-family', 'openai');
     expect(line).toHaveAttribute('data-kind', 'api_key');
+    expect(screen.getByTestId('task.tabs.terminal')).toHaveTextContent(/^Codex$/);
     expect(screen.getByTestId('task.tabs')).not.toHaveTextContent('Claude Code');
     expect(screen.queryByTestId('task.combination.unavailable')).toBeNull();
   });
@@ -545,7 +557,7 @@ describe('the agent on the task page', () => {
     expect(screen.queryByTestId('task.combination.unavailable')).toBeNull();
   });
 
-  it('opens the shared chat where the address asks for the terminal of another program', async () => {
+  it('opens the shared chat where the address asks for the terminal of the third program', async () => {
     await page({ combination: { ...AGY, model_id: null }, tab: 'terminal' });
     expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout', 'terminal');
     // the bar marks the chat it shows, not the first tab
@@ -554,10 +566,17 @@ describe('the agent on the task page', () => {
     expect(screen.queryByTestId('task.tabs.terminal')).toBeNull();
   });
 
-  it('keeps the terminal of a Claude Code task, and shows nothing of the agent while the switch is off', async () => {
-    await page({ combination: { ...CLAUDE, model_id: null }, tab: 'terminal' });
+  it.each([
+    [CLAUDE, 'Claude Code'],
+    [CODEX, 'Codex'],
+  ])('opens the terminal tab of the first and the second program under its name (%#)', async (triple, name) => {
+    await page({ combination: { ...triple, model_id: null }, tab: 'terminal' });
     expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal');
-    cleanup();
+    expect(screen.getByTestId('task.tabs.terminal')).toHaveTextContent(name);
+    expect(screen.getByTestId('task.terminal')).toHaveAccessibleName(name);
+  });
+
+  it('shows nothing of the agent of a Claude Code task while the switch is off', async () => {
     await page({ combination: { ...CLAUDE, model_id: null }, on: false });
     expect(screen.queryByTestId('task.combination')).toBeNull();
     expect(screen.getByTestId('task.tabs')).toHaveTextContent('Claude Code');

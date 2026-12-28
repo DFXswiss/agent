@@ -143,6 +143,7 @@ def test_a_repeat_replays_after_the_setting_changed_but_not_after_the_person_cho
 # ------------------------------------------------------- with the agent programs of ADR-1027 (decisions of 2026-12-13)
 
 CODEX: dict[str, Any] = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
+GOOGLE: dict[str, Any] = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
 CLAUDE_KEY: dict[str, Any] = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
 DFX_ACCESS: dict[str, Any] = {
     "agent_program": "claude-code",
@@ -181,21 +182,35 @@ def test_a_workgroup_default_that_names_a_model_precedes_the_role_model(desk: De
     assert _by_role(desk, body["task_id"]) == ("session", FABLE, False)
 
 
-def test_an_orchestrator_session_runs_only_the_first_agent_program(desk: Desk) -> None:
-    """Decision (b): like a captured task, an analysis and the hosted orchestrator (ADR-1027 section 13), a task handled
-    by an orchestrator session runs only the first agent program - another program it names is refused at
-    `/agent_program`, a workgroup default of another program gives it the first program, and a task pinned to another
-    program never becomes an orchestrator task (`409 combination_unavailable`, reason `profile`); `session` and
-    `todo` work with any program."""
+@pytest.mark.parametrize("program", ["first", "second"])
+def test_an_orchestrator_session_runs_on_the_first_and_the_second_agent_program(desk: Desk, program: str) -> None:
+    """Decision (b) as amended: like every session type (ADR-1027 section 13), a task handled by an orchestrator session
+    runs on either program - named or the workgroup's default -, and a task pinned to it becomes one. The third
+    program is refused at `/agent_program`, its default gives the first program, and a task pinned to it never becomes
+    an orchestrator task (`409 combination_unavailable`, reason `profile`); `session` and `todo` work with any."""
+    named = CLAUDE_KEY if program == "first" else CODEX
     _announce(desk)
-    refused, _body = _create(desk, handling="orchestrator", **CODEX)
+    response, body = _create(desk, handling="orchestrator", **named)
+    assert response.status_code == 200, response.text
+    # the role model only where the combination allows it (decision (c))
+    model = FABLE if program == "first" else None
+    assert response.json()["task"]["combination"] == {**named, "model_id": model}
+    _agent_default(desk, named)
+    response, body = _create(desk, handling="orchestrator")
+    assert response.json()["task"]["combination"] == {**named, "model_id": model}
+    captured, body = _create(desk, captured=True, handling="todo")
+    assert captured.json()["task"]["combination"] == {**named, "model_id": None}
+    changed = _put(desk.scene.writer, body["task_id"], "orchestrator")
+    assert changed.status_code == 200, changed.text
+    assert _stored(desk, body["task_id"])[0] == "orchestrator"
+    refused, _body = _create(desk, handling="orchestrator", **GOOGLE)
     assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/agent_program"]})
-    _agent_default(desk, CODEX)
+    _agent_default(desk, GOOGLE)
     response, body = _create(desk, handling="orchestrator")
     assert response.status_code == 200, response.text
     assert response.json()["task"]["combination"]["agent_program"] == "claude-code"
     session, body = _create(desk, handling="session")
-    assert session.json()["task"]["combination"] == {**CODEX, "model_id": None}
+    assert session.json()["task"]["combination"] == {**GOOGLE, "model_id": None}
     changed = _put(desk.scene.writer, body["task_id"], "orchestrator")
     assert (changed.status_code, changed.json()) == (
         409,

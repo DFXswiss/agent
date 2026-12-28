@@ -21,6 +21,7 @@ from typing import Any, cast
 import pytest
 
 from agent_guest import contexts, files, harness, orchestrator, relay, sessions
+from agent_guest.codex_terminal import Typed
 from agent_guest.control import ControlContext
 from agent_guest.orchestrator import Orchestrator
 from agent_guest.prompts import PromptRegistry
@@ -224,9 +225,12 @@ def test_a_resume_continues_the_thread_and_the_first_prompt_carries_the_notice(
     wait_for(lambda: len(records(context, "session.output")) == 1)
     [resume] = [value for value in launcher.requests() if value.get("method") == "thread/resume"]
     assert resume["params"]["threadId"] == THREAD
-    assert "path" not in resume["params"]  # the pinned version refuses it without an experimental API (Review 2)
+    assert "path" not in resume["params"]  # the program finds the thread by its ID alone
     [initialize] = [value for value in launcher.requests() if value.get("method") == "initialize"]
-    assert initialize["params"] == {"clientInfo": {"name": "agent-guest", "version": "1"}}  # no capabilities
+    assert initialize["params"] == {
+        "clientInfo": {"name": "agent-guest", "version": "1"},
+        "capabilities": {"experimentalApi": True},  # what the session's terminal client needs
+    }
     assert not [value for value in launcher.requests() if value.get("method") == "thread/start"]
     [first] = turns(launcher)
     assert sessions.CONTINUED_SENTENCE in first  # the notice of a resume into a new sandbox, once
@@ -654,14 +658,14 @@ class SteppedLock:
         self.release()
 
 
-class SteppedQueue(queue.Queue[tuple[str, str] | None]):
+class SteppedQueue(queue.Queue[tuple[str, str] | Typed | None]):
     """A queue whose first release of its mutex once ``armed`` lets the old worker's ``get`` take what is at the head
     then (``taken``): the moment between two steps of a drain that would take the prompts one at a time."""
 
     def __init__(self) -> None:
         super().__init__()
         self.armed = False
-        self.taken: list[tuple[str, str] | None] = []
+        self.taken: list[tuple[str, str] | Typed | None] = []
         self.mutex = cast(Any, SteppedLock(self._step))
         self.not_empty = threading.Condition(self.mutex)
         self.not_full = threading.Condition(self.mutex)
@@ -701,7 +705,7 @@ def test_the_old_workers_get_during_the_drain_takes_the_end_mark_and_the_order_s
 
     def hand_back_then_stop(name: str) -> None:
         # the old worker hands back a prompt it took (`_codex_turn` sees its stop), as its loop would
-        for taken in [prompt for prompt in steps.taken if prompt is not None]:
+        for taken in [prompt for prompt in steps.taken if isinstance(prompt, tuple)]:
             manager._codex_turn(SESSION, spy, taken, old)  # type: ignore[arg-type]
         real_stop_unit(name)
 
@@ -827,8 +831,8 @@ def test_a_worker_told_to_stop_leaves_the_unit_to_the_one_that_stopped_it(
 
 @dataclass
 class Moved:
-    """A moved orchestrator: its session resumed without its prompt, so it is ``idle`` on a thread that has had no turn;
-    the real orchestrator over the real session manager with a fake agent tool, its background kept in ``pending``."""
+    """A moved orchestrator: its session started without its prompt, so it waits on a thread that has had no turn; the
+    real orchestrator over the real session manager with a fake agent tool, its background kept in ``pending``."""
 
     manager: sessions.SessionManager
     context: ControlContext
@@ -842,7 +846,7 @@ class Moved:
         body.pop("initial_prompt")
         self.manager.create(body)
         assert self.manager.start(SESSION) is True
-        wait_for(lambda: state_of(self.context) == "idle")
+        wait_for(lambda: state_of(self.context) == "prompt_delivering")
         self.orch = orchestrator.install(
             self.context,
             Orchestrator(
@@ -888,7 +892,7 @@ def test_a_moved_orchestrator_without_a_turn_runs_again_on_a_new_thread_and_keep
     moved.submit(QUEUED, "Queued.")
     old = moved.held(waiting=1)
     assert turns(launcher) == []
-    moved.pending.pop()()  # the reload between turns: the held prompt keeps the session `idle`
+    moved.pending.pop()()  # the reload before the first turn: the held prompt keeps the session waiting
     assert old.thread is not None
     assert not old.thread.is_alive()
     wait_for(lambda: moved.session().claude_session_id == RENEWED)

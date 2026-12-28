@@ -200,6 +200,7 @@ FEATURES = (
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
+    "program.sessions",
     "start.confirmed",
     "subagent.beside",
     "log.capacity",
@@ -298,6 +299,11 @@ back to its parent's device only when it announced it;
 `child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
 agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
 of another program than the first one with its parent only on such a device;
+`program.sessions` - it runs every session type on the second agent program as on the first one: it starts a session
+whose entry names `guest_change` only in a VM whose guest holds that change (`sessions.start`), a window of the second
+program needs its terminal (ADR-544), and it opens the record of the second program of an organization of its owner for
+the hosted orchestrator (`model.ordered._served_opened`, ADR-320), so the hub places those sessions only on such a
+device;
 `work.placed` - as a session's device it takes the answer `placed` of a work start and sends the VM's calls over the
 device sockets (`workvm.placed_source`), as the VM's device it carries out `work_placements` of its desired state
 (`workvm.placed_target`; ML-18, contracts/changes/ML-18-ANNOUNCED.md), so the hub places a work VM only from and to

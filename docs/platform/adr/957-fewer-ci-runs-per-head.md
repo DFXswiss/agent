@@ -330,9 +330,10 @@ A run cancelled while it waits lists no check on its commit, so the release pull
    Every other run keeps the group of its ref: a feature branch, `staging` and `main`.
 2. `auto-release-pr.yaml` posts the commit status `light checks of develop` as `pending` on every pushed head of `develop`.
    A status of a light run stays on top: the step posts nothing where one is there, reads again after its post, and posts a result again that came in between.
+   Such a repeated status carries `#shown-again` at the end of its link, so the step knows it as its own also when GitHub's answer to the post was lost.
    It opens the tip of `develop` in the same way, since a re-run for an older commit can replace the waiting run of the tip in the group of that workflow.
 3. The part `platform` of `platform-pr-check` posts `pending` when a run starts, and the job `check` posts the result over it: `success`, `failure`, or `error` for a cancelled part.
-   So the run that started last decides, and a re-run that is cut off leaves the head open and never the result of the run before it.
+   So the run that posted last decides, and a re-run that is cut off after that `pending` leaves the head open and never the result of the run before it.
    A dispatch by hand on `develop` counts as well when its input `head` is the commit it ran on.
 4. So a run that is missing, waiting or cancelled shows on the release pull request as not passed.
 5. No ruleset requires the status, and GitHub never holds the owner's merge by hand for it.
@@ -347,7 +348,7 @@ With one merge a minute that is about seven of the 20 concurrent jobs of the org
 ### Limits
 
 - An older head whose release automation was replaced while it waited has no `pending` status until its light run starts; the tip of `develop` gets one from every run of that workflow on `develop`.
-- A run counts once its part `platform` has started: a re-run that is cancelled while it waits, or a re-run of the parts `web` or `check` alone that is cut off, leaves the result of the run before it.
+- A run counts once its part `platform` has posted `pending`: a re-run that is cancelled while it waits or force-cancelled before that post, or a re-run of the parts `web` or `check` alone that is cut off, leaves the result of the run before it.
 - A head whose commit message holds a skip instruction (`[skip ci]`, `skip-checks: true`) starts neither that workflow nor the light run, so it shows no status at all until a person starts the light checks on it by hand.
-- A run that is force-cancelled posts no result, and its status stays `pending`.
+- A run that is force-cancelled after that post brings no result, and its status stays `pending`.
 - Heads pushed before this addendum carry no such status.

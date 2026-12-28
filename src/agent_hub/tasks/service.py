@@ -503,7 +503,7 @@ def _org_handling(
     connection: Connection, wg_id: UUID, named: str | None, *, captured: bool, special: bool, switches: Switches
 ) -> tuple[UUID, str]:
     """The organization of a new task and the handling it is stored with (`handling_task.for_new_task`), known before
-    its combination: an `orchestrator` task runs only the first agent program (ADR-1012 section 7)."""
+    its combination: an `orchestrator` task does not run the third agent program (ADR-1012 section 7)."""
     org_id = cast(UUID, rights.wg_org(connection, wg_id))
     return org_id, handling_task.for_new_task(
         connection, org_id, named, captured=captured, special=special, switches=switches
@@ -671,8 +671,8 @@ def create_task(
     `events` holds the `task.meta` and the `prompt`, or only the
     `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `start` (KONZEPT
     E-56, ADR-544: the window of the agent tool) takes only the `task.meta` and starts the main session all the same,
-    without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
-    an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
+    without a first prompt: the agent program waits in its terminal for the person, who attaches to it and types (never
+    with an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
     (KONZEPT E-65, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
     (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`); its main session goes only to a device
     that announced `task.model`, else the task waits `device_outdated` (`agent_hub.scheduler.load.with_model`, ADR-641
@@ -753,13 +753,10 @@ def create_task(
             combination=combination,
             model_id=model_id,
             orchestrator=orchestrator,
-            # a captured task and an analysis run the first and the second program (the owner's decision of
-            # 2026-12-14, ADR-1027); a window of the agent tool (E-56, ADR-544: the person types into the first
-            # program's terminal) only the first, and so does a task handled by an orchestrator session (the owner's
-            # decision of 2026-12-13: its computed profile and its subagents run only there)
-            limited=captured or analysis is not None,
+            # a captured task, an analysis, a task handled by an orchestrator session and a window of the agent tool
+            # (E-56, ADR-544) run the first and the second program, never the third (ADR-1027 section 13)
+            limited=captured or analysis is not None or stored_handling == handling_settings.ORCHESTRATOR,
             window=start,
-            first_only=stored_handling == handling_settings.ORCHESTRATOR,
             now=now,
         )
         _require_named(connection, user, wg_id, given, context.config.platform_root_key)
@@ -956,7 +953,6 @@ def _pin_for_new_task(
     orchestrator: bool,
     limited: bool,
     window: bool,
-    first_only: bool,
     now: datetime,
 ) -> tuple[Combination | None, str | None]:
     """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
@@ -980,7 +976,6 @@ def _pin_for_new_task(
             orchestrator=orchestrator,
             limited=limited,
             window=window,
-            first_only=first_only,
         )
     if found[0] is None or not found[0].further:
         check_catalog_model(context.config.model_catalog, found[1])

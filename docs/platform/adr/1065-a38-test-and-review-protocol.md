@@ -332,6 +332,7 @@ The owner's words: «Wiederholte Release-Prüfung soll es nicht geben, die soll 
 
 So the release gate of `DFXswiss/agent`, `DFXswiss/app` and `DFXswiss/wallet-api` runs when the release pull request `staging` -> `main` is opened or reopened, when a commit is pushed to it, and through GitHub's own re-run button.
 Nothing else starts it: no schedule, no comment, no run of another workflow, no dispatch and no poller in their place.
+Amended on 2026-12-28 for `DFXswiss/agent` by a newer order of the owner ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15): the release automation starts the gate once, by a dispatch on `staging` with the number of the pull request it just opened.
 
 - What relied on the other starts now needs a person's re-run of the check: the release review and the Cloudflare security review, which are recorded after the push;
   a light check that ends after the gate's run or runs again; a run of the gate that broke or that GitHub dropped; and a result, a measurement or an ignored row whose time ended while the status was green.
@@ -344,6 +345,7 @@ Nothing else starts it: no schedule, no comment, no run of another workflow, no 
   A run that breaks sets the status of that commit to `pending`, which replaces the sentence of section 8 on every open release pull request.
   When GitHub drops the run of a newer commit, that commit has no status, which holds the merge until the pull request is closed and reopened or gets a commit.
 - GitHub holds the first run of a release pull request the release automation opened until a person approves it or closes and reopens the pull request.
+  In `DFXswiss/agent` the dispatch of 2026-12-28 judges that head instead; the held run, approved later, judges by the same rules or ends as superseded when it is the older run.
 - The gate of `DFXswiss/agent` runs the file and the scripts of the merge ref of the release pull request, whose tree is that of `staging`.
   Every commit there came through a reviewed pull request, the gate judges no other head branch, and `release source branch` fails every pull request into `main` from another one.
   So no pull request brings a gate of its own that lets it into `main`; what stays is the forged status of section 8.

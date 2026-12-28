@@ -81,8 +81,9 @@ refusal attempt, the successor after a device failure, a move, a subagent elsewh
 session (`inputs`, `decide`, `elsewhere` with `task`, and `agent_hub.scheduler.reschedule`). When the workgroup has
 candidates but none announces the runtime, the session waits with `combination_unavailable` (`no_runtime`, detail
 `device_runtime` in the placement log) until a device that runs the program is there: it never runs on another
-program. A task without a pin, and one pinned to the first program, places as before; so does every task while the
-switch `multi_agent` is off (`runtime_of`).
+program. A window of the agent tool and the hosted orchestrator on the second program need besides the feature
+`program.sessions` (`with_type`, `agent_hub.agents.session_types`). A task without a pin, and one pinned to the first
+program, places as before; so does every task while the switch `multi_agent` is off (`runtime_of`).
 
 The task's model (KONZEPT E-65, ADR-641 section 2 as amended 2026-12-12): for a task whose model is chosen
 (`hub.task.model_id`, `task_model`) a device that has not announced `task.model` (`agent_hub.device.features`) counts
@@ -115,13 +116,14 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import vm_size
+from agent_hub.agents import session_types
 from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAVAILABLE
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db import kept as kept_reads
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
-from agent_hub.device.features import TASK_MODEL, outdated_devices
+from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS, TASK_MODEL, outdated_devices
 from agent_hub.features import (
     ADMIN_PRIVATE_ACCESSES,
     CHILD_ANYWHERE,
@@ -352,7 +354,7 @@ class Inputs:
     candidates: list[Candidate]
     preferred: str | None = None
     runtime: str | None = None
-    """The device feature of the task's program that left no candidate (`with_runtime`), None otherwise."""
+    """The device feature of the task's program that left no candidate (`with_type`), None otherwise."""
 
 
 def online_after(now: datetime, online_seconds: int) -> datetime:
@@ -865,6 +867,22 @@ def with_runtime(connection: Connection, found: list[Candidate], runtime: str | 
     return kept if program is None else [replace(item, program=program) for item in kept]
 
 
+def with_type(
+    connection: Connection, found: list[Candidate], runtime: str | None, task: UUID | str | None
+) -> tuple[list[Candidate], str | None]:
+    """The candidates for a main session of `task` whose program needs `runtime` (`with_runtime`), and the feature that
+    left none of `found` (None while one is left, or `found` had none). A session of the second program of a type that
+    needs `PROGRAM_SESSIONS` (`agent_hub.agents.session_types`) goes only to a device that announced it as well; no
+    other task is read for it."""
+    kept = with_runtime(connection, found, runtime)
+    if not kept:
+        return kept, runtime if found else None
+    if runtime != AGENT_CODEX or task is None or not session_types.types(connection, [task]):
+        return kept, None
+    typed = with_runtime(connection, kept, PROGRAM_SESSIONS)
+    return typed, None if typed else PROGRAM_SESSIONS
+
+
 def no_runtime(runtime: str) -> NoPlacement:
     """The decision for a session whose workgroup has candidates of which none runs the task's program."""
     return NoPlacement(UNAVAILABLE, f"detail={DEVICE_RUNTIME} runtime={runtime}")
@@ -938,9 +956,9 @@ def inputs(
     )
     found = held(connection, found, task, now, online_seconds)
     needed = runtime if runtime is not None or own else runtime_of(connection, task)
-    kept = with_runtime(connection, found, needed)
-    if found and not kept:
-        return Inputs([], None, needed)
+    kept, missing = with_type(connection, found, needed, None if own else task)
+    if missing is not None:
+        return Inputs([], None, missing)
     if task is not None:
         pin = preference(connection, task, pin, owner, now)
     kept, preferred = pinned(kept, mac_preference(connection, wg_id, pin, now, switches))
@@ -1033,8 +1051,9 @@ def elsewhere(
     if session:
         # task 01a29cae: a session only where it can open a subscription it may run on, while a device can
         rest = with_reach(connection, rest, wg_id, owner, task=task_id, now=now)
-    # a task whose program not every runner runs and that has no candidate left: no other device runs the program
-    runtime = runtime_of(connection, task_id) if session and not rest else None
+    # a task whose program not every runner runs and that has no candidate left: no other device runs the program, or
+    # the session's type on it (`with_type`)
+    runtime = (found.runtime or runtime_of(connection, task_id)) if session and not rest else None
     return Inputs(rest, preferred if any(item.device_id == preferred for item in rest) else None, runtime)
 
 

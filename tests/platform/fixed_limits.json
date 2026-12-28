@@ -2698,6 +2698,14 @@
    "MAX_PROMPT": "size",
    "MAX_REQUEST_ID": "integer"
   },
+  "src/agent_guest/codex_terminal.py": {
+   "MAX_CLIENTS": "rate",
+   "MAX_CLIENT_LINE": "size",
+   "MAX_GUEST_PENDING": "size",
+   "MAX_HANDSHAKE": "size",
+   "MAX_PENDING": "size",
+   "MAX_TYPED": "size"
+  },
   "src/agent_hub/agents/combinations.py": {
    "LIMITED": "integer"
   },
