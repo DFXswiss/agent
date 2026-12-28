@@ -4548,7 +4548,9 @@ all still shown, in these places:
   A label that is nothing but hardware, and the hardware name of a device without a label, stay whole, and a name that more than one listed device shows gets its number as before.
   Since ADR-3033 a platform device whose label is missing or nothing but hardware is named by the host name the hub serves (`host_name`), so devices of one model read apart without a number; a hardware-only label then stays the title of the link and the value "Label" on the device's page, and the hardware name the value "Hardware" there.
   A hardware name that is only the host name is no hardware: it stands neither below the name nor as the hardware on the device's page.
-  The search and the order by name use the shown name; "· no. n" remains only for names that are truly equal.
+  The search and the order by name on the full list use the shown name; "· no. n" remains only for names that are truly equal.
+  The number of a device whose host name or hardware name is shown is the hub's `name_number`, counted over all listed devices, so a page that reads a few devices names each as the full list does.
+  The hub cannot open the labels, so a device keeps that number when others of its hardware name have a label; devices of one label are numbered by the client among those the page read.
   **One state**: a row shows exactly one state label, the hub's `status.state` in words: "Online", "Restricted", "Paused" or "Offline" ("Online", "Eingeschränkt", "Pausiert", "Offline").
   No second label stands beside it: what made the state - offline, paused, low capacity, the runner below the minimum version, a device state other than active, not reachable by its newest sample - are the hub's `status.reasons`.
   The reasons are the hint of the label in words, each with since when where the hub names it (its title, read by a screen reader after the label); the page of one device lists them.
@@ -4577,7 +4579,10 @@ all still shown, in these places:
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped"; a device without VMs reads "0".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
   Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
-  **The filters** below the head of the devices card: a search by name, the order, the state with exactly the four states and the kind; each applies on change to the loaded rows, without a count of them.
+  **The filters** below the head of the devices card: a search by name, the order, the state with exactly the four states and the kind.
+  The page reads `GET /v1/platform/fleet?part=overview&limit=10` with the chosen `state`, `kind`, `sort` and `dir` (contracts/changes/LISTS-ADMIN.md): the figures of the platform and at most ten devices of each of its two lists, never a VM.
+  The hub applies the order, the state and the kind on change to all its devices, and until its answer comes the rows of the choice before stay.
+  The labels are sealed, so the hub cannot search or order by them: the search opens the full list with its text, the filters and the order, typing reads nothing, and the head "Device" orders nothing here.
   A click on the head of a sortable column orders the rows, a number with the most first, a second click turns it; the order "State" follows the precedence of the hub, offline first, then paused, restricted and online.
   There is no total row: the number of devices stands below the first state tile.
   The installed hardware of the listed devices stands in the i symbol beside the heading of the devices (`platform-fleet.devices.info`), below where the values come from.
@@ -4586,18 +4591,17 @@ all still shown, in these places:
   These sums stand there only: the i symbol of the full list names the source of the rows alone, and no row or tile holds them (one place per figure, rule E-61).
   "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
   While the state alone narrows the rows (an order alone changes no count), the link names the hub's count of that state, "Show all {n} matches" / "Alle {n} Treffer anzeigen" ({n} from `summary.states`), whether the hub cut the list or not.
-  With a search or a kind, or from an older hub without `summary.states`, it reads "Show all matches" / "Alle Treffer anzeigen" without a number: the page counts no rows of its own (CONTRIBUTING.md, the client computes no count).
-  The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
-  The landing page shows the first five rows of the chosen order at every size (`LANDING_ROWS`, the shared table's `limit`, so no further row is rendered), as stacked cards below `md`, and "Show all {n}" appears once there are more than five rows or the hub has more devices (or matches) than the page holds, so every device stays reachable.
+  With a kind it names the hub's number of the listed devices under the filters (`total`); while the hub cut its list it reads "Show all matches" / "Alle Treffer anzeigen" without a number: the page counts no rows of its own (CONTRIBUTING.md, the client computes no count).
+  The card of the rows names no number beside its title.
+  The landing page shows the first five rows of the chosen order at every size (`LANDING_ROWS`, the shared table's `limit`, so no further row is rendered), as stacked cards below `md`, and "Show all {n}" appears once the hub has more devices (or matches) than the page shows, so every device stays reachable.
   Otherwise the same place holds "Open the full list" / "Vollständige Liste öffnen" (`platform-fleet.full-list`), so a small fleet keeps its way to the filter "needs attention" and the orders by hardware of the full list; it takes the chosen filters along in the same way.
-  "Show all {n}" takes the chosen search, state, kind and order along to the full list (`showAllAddress`: `#q=`, `?state=`, `?kind=`, `?sort=` with the column), so each filtered match the five rows do not show is reached there; the full list orders a column in its one direction, a number with the most first.
-  The search, the filters and an order chosen work on all the rows the page holds.
+  "Show all {n}" takes the chosen state, kind and order along to the full list, and the search its text as well (`showAllAddress`: `#q=`, `?state=`, `?kind=`, `?sort=` with the column), so each filtered match the five rows do not show is reached there; the full list orders a column in its one direction, a number with the most first.
   What the hub cut stands above the rows.
   The i symbol of the card of the rows names their source: each row is a physical host with its one state and its load, and the details and the values of its VMs are on the page of its device (`platform-fleet.devices.info`, C15).
   No sentence about memory alarms stands on the page.
-  The page holds the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of its own.
-  After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (rows of the hub's `work_starts`, no total of the page's own).
-  Opened, it lists at most ten devices with waits, the oldest first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
+  The page holds the first ten of the hub's order, the newest enrolment first until an order is chosen – the page picks none by a rule of its own.
+  After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (the hub's `waiting_total`, no total of the page's own).
+  Opened, it lists the at most ten devices of the hub's `waiting`, the oldest wait first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
   With more devices "Show all {n}" leads to `/platform/fleet/work-starts` (`FullListPage`, list `platform.fleet.work-starts`): every device with waits in the same row, the oldest wait first, with a search by name, hardware name or ID and the orders "most central waits" and name.
   An older hub without `work_starts` reads "not reported", never zero, and a wait sets no notice, figure, tone, order, filter or "needs attention" of a device.
 - **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device - name with its model, one state, one load figure, active work and VMs - in the hub's order, the newest enrolment first (the default, "newest first").
@@ -4624,7 +4628,9 @@ all still shown, in these places:
   Its values (a disclosure closed while the device is calm, open by itself while it needs attention) show kind, the age of its values, version, uptime, the last contact as a relative time with the exact time on demand, network and the organizations.
   The values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the whole label where the title shows it shortened, and for a paused device since when and the reason the operator wrote (never the operator's ID).
   The VMs stand in the seven groups, each a disclosure with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory raised an alarm – or the address names it (`?pool=1`).
-  A search (kind, state, organization, workgroup) and a filter by state apply to all groups, and a group with a match opens.
+  The page reads `GET /v1/platform/fleet?part=device&device=&limit=3` with the chosen `state`: the device, the first three VMs of each group and the hub's word on each group (`groups`: how many VMs it holds in that state, and whether one of them needs attention, also one the page did not read).
+  A filter by state applies to all groups, and a group with a match opens; it offers every state a VM can have.
+  The search over the VMs (kind, state, organization, workgroup) matches names only the client reads, so it stands on their list page: "Search VMs" / "VMs suchen" leads there with the state.
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's state nor its load.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its queue has one place, "VMs waiting (reserved)" of the room for VMs: the queued VMs and their memory, and below them the hub's fresh `vm_queue` as "waiting for a VM - work: n, CI: n, sessions: n" with "reasons - memory: n, …" while any is named, then "oldest waiting since" and "queue reported" with their times; a queue older than 60 s is no line.
@@ -4641,8 +4647,8 @@ all still shown, in these places:
   After the values of the host, a block "Scheduling: central work starts waiting" of its own shows the device's central waits, the oldest wait and the reasons in words in one line that wraps, each label beside its value (a device with every reason keeps its page within the calm height).
   The block shows the device's own queue in a sentence apart (`08-monitoring.md` §4.3).
   The block reads "not reported" for an older hub or runner, never zero.
-  A group shows its first three VMs, and "Show all {n}" leads to their list page `/platform/fleet/:device/vms` (list `platform.fleet.vms`, §12.3c C3) with the group, the state and the search taken along.
-  `n` is the hub's count of the group; under a search or a state the link names no number.
+  A group shows its first three VMs, and "Show all {n}" leads to their list page `/platform/fleet/:device/vms` (list `platform.fleet.vms`, §12.3c C3) with the group and the state taken along.
+  `n` is the hub's number of the group's VMs, under a state of those in it.
   The list page reads the VMs page by page (`GET /v1/platform/fleet?part=vms&device=`), the hub filters them by group and state, and the search matches the names the admin's client reads, over the rows read so far while it reads on.
   A VM is one line – what it is in words ("Agent
   VM") with the copy control of its ID, its state in the words of the monitoring (`monitoring.vm-state.*`, never the

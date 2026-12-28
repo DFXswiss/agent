@@ -16,6 +16,7 @@ import {
   hardwareOf,
   hardwareTotals,
   hostValues,
+  LANDING_SORTS,
   NOT_MEASURED,
   NUMERIC_SORTS,
   shortLabel,
@@ -103,6 +104,9 @@ describe('what needs attention', () => {
     // the hub counts VMs set aside it did not list (a cut answer): the group still needs attention
     expect(groupNeedsAttention(groupsOf(fleet, second).at(-1)!)).toBe(true);
     expect(groupsOf(fleet, third).some(groupNeedsAttention)).toBe(false);
+    // the hub says that a VM of the group needs attention which the page did not read
+    const entry = groupsOf(fleet, third)[0]!;
+    expect(groupNeedsAttention({ ...entry, attention: true })).toBe(true);
   });
 
   it('a device only for its host: offline, not active, unreachable, low on capacity or its runner outdated', () => {
@@ -322,7 +326,10 @@ describe('the orders of the devices', () => {
   });
 
   it('names the columns of the rows, the further orders of the full list and those that hold a number', () => {
-    // the landing page's table: its columns only, no hardware, CPU, memory or disk column
+    // the landing page's table: its columns only, no hardware, CPU, memory or disk column, and not the name, which the
+    // hub cannot order by
+    expect(LANDING_SORTS).toEqual(['state', 'load', 'active', 'vms']);
+    // the rows of the full list, whose labels the client opened
     expect(DEVICE_SORTS).toEqual(['name', 'state', 'load', 'active', 'vms']);
     // the full list: those, then the orders it had before the one state, under their old address values
     expect(FULL_LIST_SORTS).toEqual([
@@ -482,6 +489,23 @@ describe('the name of a device', () => {
     expect([renamed.get(THIRD)!.number, renamed.get(ids[3]!)]).toEqual([
       null,
       { base: 'Rack B', source: 'label', number: null },
+    ]);
+  });
+
+  it('takes the number the hub gives a name it knows, and numbers the labels itself', () => {
+    // a page that read two of many devices: the hub's numbers tell them apart from the ones it did not read
+    const devices = listed([
+      { name_hint: 'Mac mini M4', name_number: 12 },
+      { name_hint: 'Mac mini M4', name_number: 11 },
+      { name_hint: 'Mac mini M4', name_number: 10 },
+      { host_name: 'runner-07', name_number: null },
+    ]);
+    const shown = deviceNames(devices, new Map([[THIRD, 'Rack A']]));
+    expect([...shown.values()].map((name) => [name.source, name.number])).toEqual([
+      ['hint', 12],
+      ['hint', 11],
+      ['label', null],
+      ['host', null],
     ]);
   });
 

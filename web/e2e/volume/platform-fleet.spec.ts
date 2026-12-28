@@ -89,7 +89,7 @@ test('route:/platform/fleet/:device', async ({ volume }, info) => {
     id: 'route:/platform/fleet/:device',
     path,
     ready: (page) => page.getByTestId('platform-fleet.groups'),
-    primary: (page) => page.getByTestId('platform-fleet.vms.filter.search'),
+    primary: (page) => page.getByTestId('platform-fleet.vms.search-all'),
   });
   // the VMs of a group: closed until asked for, unless the group needs attention
   const page = volume.page;
