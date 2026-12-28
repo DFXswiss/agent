@@ -60,6 +60,7 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
    When the hub had recorded that `taken`, it confirms it again also after the hour of the expiry, and the checks start if the pull request is still open at that head.
    Members' starts stay as they are, and an open order of the hub makes none of them a duplicate.
    They come first in the device's page of 20 entries, and the hub's orders fill the places that are left, two entries each.
+   When more of the hub's orders wait than fit, they take turns every five minutes, so orders no controller takes never hide another one until it expires.
 7. It is repeated for as long as the checks have not begun: an order nobody takes ends after an hour, and the next pass orders again.
    The job `cistart.ended` runs every 60 s and ends every open start that no controller can take any more, a member's as well.
    The state names why: `not_open` when the pull request closed, `not_the_head` when its head was pushed over, `expired` after the hour.
@@ -84,7 +85,7 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
   The runner of that device has to be updated.
 - The check names in `light.PLATFORM` are what the Agent API shows of an order and what such an older controller starts.
   A light check of the base that is renamed or becomes heavy is therefore changed there as well while such a controller may run.
-- No start stays open for ever: one that no controller can take ends within about a minute, with its reason.
+- No start stays open for ever: one that no controller can take ends with its reason in one of the next runs of `cistart.ended`, which ends at most 100 per minute.
 - `hub.ci_start.actor_id` (uuid) may be null.
 
 ## Alternatives

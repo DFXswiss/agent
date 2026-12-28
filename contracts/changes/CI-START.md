@@ -56,6 +56,7 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   A controller from before the list `automatic` reads only `starts`, so it takes the hub's starts again, under those names.
   A controller that reads `automatic` starts the light checks of the base's definition for it, once, whatever `starts` names.
   Both lists together still hold at most 20 entries, so such a start takes two of them.
+  When more of the hub's own wait than fit, they take turns every five minutes, so none is hidden by others that no controller takes.
 - `api/workgroup-ci-starts.response.json`: the states `not_open`, `not_the_head` and `expired` are read at once as before, and the hub then ends the start with that state.
   `ended_at` names the time of that end and `device_id` stays `null`; no field and no value is new.
 - `audit/pr.ci_start.json`: the new event `ended` with the actor kind `hub`, whose `state` is `not_open`, `not_the_head` or `expired` and whose `reason` is `null`.
