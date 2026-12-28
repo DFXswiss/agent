@@ -492,7 +492,7 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
             walk = reach.walked(connection, started[0][0], writer.id)
             found = reach.subscriptions(connection, keys.org, writer.id, walk, trio.beside, private=True)
             assert reach.lacking(connection, trio.beside, found, now) == set(), found
-            released = dataclasses.replace(found, api_key=None)
+            released = dataclasses.replace(found, own=(), owner=None)
             assert reach.lacking(connection, trio.beside, released, now) == {trio.private_only.id}, released
 
 

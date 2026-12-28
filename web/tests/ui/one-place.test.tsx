@@ -664,9 +664,6 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/settings/sections/model-quotas/index.tsx',
     // the way back of the refusals and limits of one subscription
     'src/ui/screens/subscriptions/SubscriptionLimitsScreen.tsx',
-    // the login of a row, on the list itself (`loginPath`)
-    'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
-    'src/ui/subscriptions/ProviderList.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -1236,7 +1233,6 @@ const code = (text: string): string =>
 /** Helpers outside `src/ui` that return a link path: a module that calls one links to every path its body names, and
  *  to every path of a helper its body calls in turn. */
 const LINK_HELPERS: Readonly<Record<string, string>> = {
-  loginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
   approvalPath: 'src/core/deploy/openRequest.ts',

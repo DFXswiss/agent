@@ -1,14 +1,13 @@
 // U-WEB-core-subscriptions (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): the hub's `need` of a
 // subscription becomes what is to be done – a login, a check for humans, or the platform at work – never "not
-// readable"; the subscriptions that ask their owner are listed for "Needs your decision", the longest waiting first, and
-// one click leads to their login; the notification `subscription.attention` names what is to be done and leads there.
+// readable"; one rule says which subscriptions ask their owner (`ownerAsks`); the notification `subscription.attention`
+// names what is to be done and leads to the login.
 import { describe, expect, it } from 'vitest';
 import { KIND } from '../../../src/core/credentials/subscriptions';
 import {
   asksOwner,
   listedItems,
   loadSubscriptions,
-  loginPath,
   need,
   needStatus,
   ownerAsks,
@@ -118,7 +117,7 @@ describe('the need of a subscription', () => {
     expect(rows.filter((row) => asksOwner(row.status))).toHaveLength(1);
   });
 
-  it('lists who asks the owner, the longest waiting first, and where one click leads', () => {
+  it('names who asks the owner', () => {
     const row = (key: string, status: SubscriptionRow['status'], since: number, extra: Partial<SubscriptionRow> = {}) =>
       ({
         key,
@@ -144,9 +143,6 @@ describe('the need of a subscription', () => {
     // else exactly the rows the hub names (`owner_requests`), whatever their status
     expect(rows.filter(ownerAsks(['b', 'c', 'gone'])).map((found) => found.key)).toEqual(['b', 'c']);
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
-    // every record's login by its ID on the list, whatever its provider and its use
-    expect(loginPath({ key: 'a b', source: 'record' })).toBe('/subscriptions/all?login=a%20b');
-    expect(loginPath({ key: 'operator:x', source: 'operator' })).toBe('/subscriptions/all');
   });
 });
 

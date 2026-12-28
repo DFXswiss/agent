@@ -115,7 +115,10 @@ export async function manageWorld(options: ManageOptions = {}) {
       ...(extra.author !== undefined && { author: extra.author }),
       ...(extra.ts !== undefined && { ts: extra.ts }),
     });
-    hub.rows.set(id, { primary: extra.primary === true, record, version, reading: extra.reading ?? null, owner });
+    // the hub holds the mirror of the use the record was stored with
+    const uses = (content as { use?: { orgs?: string[] } } | null)?.use?.orgs;
+    const row = { primary: extra.primary === true, record, version, reading: extra.reading ?? null, owner };
+    hub.rows.set(id, { ...row, ...(uses && { uses }) });
   };
 
   // a write keeps the owner and the place of the record, and names the stored version

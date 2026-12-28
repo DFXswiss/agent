@@ -340,7 +340,7 @@ Every check
 reads every `.ts` and `.tsx` module of `web/src/ui`; the link check skips the navigation's own (the `routes.tsx` and
 `nav.ts` modules and `settings/pages.ts` with the redirects of section 5), which name every place.
 A link counts also
-when a module takes it from a helper that returns the path (`LINK_HELPERS`: `loginPath`, `notificationTarget`): the
+when a module takes it from a helper that returns the path (`LINK_HELPERS`: `notificationTarget`): the
 check reads the paths the helper's body names.
 A new view, link or link helper is added to the check in the same
 change.

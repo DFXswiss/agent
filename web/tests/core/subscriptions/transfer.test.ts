@@ -101,12 +101,9 @@ describe('a move to an organization', () => {
     expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['org', nobody]);
     await moveBack(w.t.context, w.t.org, provider, FURTHER);
     expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['me', nobody]);
-    // the change and both moves send it as the mirror
-    expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([
-      nobody,
-      nobody,
-      { ...nobody, own: false },
-    ]);
+    // the change, written by the record's ID, and both moves send it as the mirror
+    expect(w.hub.puts.map((put) => put.body.use)).toEqual([nobody]);
+    expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([nobody, { ...nobody, own: false }]);
   });
 
   it('writes the item once more without the use for a hub that does not know it', async () => {

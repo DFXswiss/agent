@@ -852,13 +852,6 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
 /** The search parameter of the list `/subscriptions/all` that starts the login of one subscription at once. */
 export const LOGIN_PARAM = 'login';
 
-/** Where one click leads to log a subscription in (or to its check for humans): a record's login on the list of the
- *  subscriptions (started at once), whatever its provider and its use, a token file's place in the list. */
-export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source'>): string {
-  if (row.source === 'operator') return '/subscriptions/all';
-  return `/subscriptions/all?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
-}
-
 /** The search parameter of the page "Model access" that opens its login of the first program at once ("Log in again"):
  *  links written before keep working. */
 export const RENEW_PARAM = 'renew';

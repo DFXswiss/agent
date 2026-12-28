@@ -672,6 +672,8 @@ describe('changes', () => {
     const { t, hub } = await world();
     const none = { pool: false, orgs: [] };
     const mirror = () => hub.puts.at(-1)!.body.use;
+    // the forms without an ID mean another one, so every write here goes by the record's ID
+    await hub.add('0190f000-0000-7000-8000-0000000000c4', login(), { kind, primary: true });
     // a body from before the field that holds no name, note or use serves them, and every edit seals what it finds
     await hub.add(A, login(), { kind, own: true });
     await logoutSubscription(t.context, A);

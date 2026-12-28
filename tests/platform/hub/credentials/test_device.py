@@ -274,6 +274,19 @@ def test_with_multi_agent_off_a_rotated_record_of_the_second_program_leaves_the_
     assert _changed(other) == [writer.id]
 
 
+def _logged_in(desk: Desk, owner: Actor, device: Actor, kind: str) -> tuple[str, str]:
+    """The device stored a login of `kind` for the owner's request: the IDs of the record and of the request."""
+    first = desk.record(owner, kind, author=device, body=PROGRAM_LOGIN)
+    program_device(desk, device)
+    if kind == "openai_subscription":
+        request_id = _request(desk, owner, device, "program.login", body=LOGIN_BODY)
+    else:
+        root = _request(desk, owner, device, "claude.login")
+        request_id = _request(desk, owner, device, "claude.login", follows=root)
+    assert _device_put(desk.client(device), owner, first, 0, request_id).json() == {"version": 1}
+    return first["header"]["id"], request_id
+
+
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
 def test_a_subscription_is_renewed_without_a_request_for_both_programs(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str
@@ -288,15 +301,7 @@ def test_a_subscription_is_renewed_without_a_request_for_both_programs(
     # no device of the writer is online: the election names none
     online(desk, device, ago=WINDOW)
     online(desk, other, ago=WINDOW)
-    first = desk.record(writer, kind, author=device, body=PROGRAM_LOGIN)
-    program_device(desk, device)
-    if kind == "openai_subscription":
-        request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
-    else:
-        root = _request(desk, writer, device, "claude.login")
-        request_id = _request(desk, writer, device, "claude.login", follows=root)
-    assert _device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
-    record_id = first["header"]["id"]
+    record_id, request_id = _logged_in(desk, writer, device, kind)
     renewed = {**PROGRAM_LOGIN, "token": "t2", "refresh_token": "r2"}
     # exactly one of `request_id` and `renewal`
     both = desk.record(writer, kind, author=device, version=2, record_id=record_id, body=renewed)
