@@ -377,18 +377,6 @@ describe('the lists of the one page with more than ten entries', () => {
     expect(await screen.findByTestId('calm.filter.search')).toHaveValue('lib');
   });
 
-  it('leads an address with a search in the merged ones to their list page', async () => {
-    const t = await taskWorld();
-    await scene(t);
-    switches(t, true);
-    const from = `/o/${t.org}/pulls?wg=${t.wg}&person=all&state=untold&sort=newest#obligations&q=lib`;
-    const { router } = mount(t, ROUTES, from);
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls/obligations`));
-    // the filters and the order are those of the open list only
-    expect([router.state.location.search, router.state.location.hash]).toEqual(['?person=all', '#q=lib']);
-    expect(await screen.findByTestId('calm.filter.search')).toHaveValue('lib');
-  });
-
   it('asks for no more than ten persons with every order and filter of the linked list', async () => {
     const t = await taskWorld();
     await many(t, 12);

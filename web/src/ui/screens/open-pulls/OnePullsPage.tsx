@@ -151,9 +151,8 @@ function Complete() {
   const [wg] = useQueryParam(WG_KEY);
   const [searched] = useQueryParam(SEARCH_KEY);
   const section = sectionOf(useLocation().hash);
-  // a search is the linked list's, or the merged ones' where the address leads to them: one that leads to another
-  // section stays on the page
-  const searchPage = section === 'obligations' ? 'obligations' : section === null || section === 'list' ? 'all' : null;
+  // a search is the linked list's: an address that leads to another section stays on the page
+  const search = section === null || section === 'list' ? searched : '';
   // until the signed-in user is known "Mine" names nobody, and no part of the page reads anything (`ready`)
   const { choice, person, ready } = usePersonChoice();
   const aged = useStore(pullsAgeFilterActive, app.store);
@@ -194,8 +193,8 @@ function Complete() {
           <PersonCounts key={found.scope.wg} scope={found.scope} age={age} />
         </div>
       )}
-      {found.kind === 'ready' && ready && searched !== '' && searchPage !== null ? (
-        <SearchedList scope={found.scope} page={searchPage} text={searched} />
+      {found.kind === 'ready' && ready && search !== '' ? (
+        <SearchedList scope={found.scope} text={search} />
       ) : found.kind === 'ready' ? (
         <Workgroup
           key={found.scope.wg}
@@ -223,27 +222,13 @@ function Complete() {
 }
 
 /** The way on of an address with a search text (`#q=`, a link from before the list pages): the search stands on the list
- *  page of the workgroup's linked pull requests, with the address's filters, order, person and age, or on that of the
- *  merged ones, which has the person and the age only (as the links of the two previews). */
-function SearchedList({
-  scope,
-  page,
-  text,
-}: {
-  readonly scope: PullsScope;
-  readonly page: 'all' | 'obligations';
-  readonly text: string;
-}) {
+ *  page of the workgroup's linked pull requests, with the address's filters, order, person and age. */
+function SearchedList({ scope, text }: { readonly scope: PullsScope; readonly text: string }) {
   const { values } = useUrlFilters(LINK_FILTER_KEYS);
   const [sort] = useQueryParam(SORT_KEY);
   const named = useNamedChoices();
-  const kept = {
-    ...(page === 'all' && { ...values, [SORT_KEY]: sort }),
-    [PERSON_KEY]: named.person,
-    [AGE_KEY]: named.age,
-    [SEARCH_KEY]: text,
-  };
-  return <Navigate to={addressWith(scope.list(scope.wg, page), kept)} replace />;
+  const kept = { ...values, [SORT_KEY]: sort, [PERSON_KEY]: named.person, [AGE_KEY]: named.age, [SEARCH_KEY]: text };
+  return <Navigate to={addressWith(scope.list(scope.wg, 'all'), kept)} replace />;
 }
 
 /** The list of `query` in the store, as another part of the page reads it. */
