@@ -1,6 +1,6 @@
 # ADR-3419: The hub starts the light checks a CI controller owes a reviewed head
 
-Status: Accepted (2026-12-27), on the owner's order of 2026-12-27 that no open pull request may rest; points 2 to 7 made exact on the same day (DFXswiss/agent#3539), point 6 on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607), and points 5 and 6 once more on that day.
+Status: Accepted (2026-12-27), on the owner's order of 2026-12-27 that no open pull request may rest; points 2 to 7 made exact on the same day (DFXswiss/agent#3539), point 6 on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607), and points 5 and 6 once more on that day (DFXswiss/agent#3688, DFXswiss/agent#3706).
 It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-66](../KONZEPT.md#e-66)
@@ -55,6 +55,12 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
    It then becomes one for the light checks as well, whatever names it was saved with.
    While the answer does not say it, because the hub or the runner is older, such a start starts nothing and its end is asked again.
    When the hub had recorded that `taken`, it confirms it again also after the hour of the expiry, and the checks start if the pull request is still open at that head.
+   A controller from before that answer does not read it and would run the saved names, heavy ones too, and the CI controller is updated apart from the hub and the runner.
+   So the end says with `light_only` that the controller runs such an order as the light checks alone, and the hub refuses every end without it (`409 conflict`, `light_only`), also a repeated one.
+   The older controller then drops the order.
+   An order that is still open stays open for a newer controller, and one that was taken without any check beginning is ordered again after ten minutes.
+   A check name the definition does not hold refuses a start only once the hub's list says that a member asked for it.
+   Until then the start waits, at most until the hub no longer lists it, because the names an older hub gave its own order may have been renamed since.
    Members' starts stay as they are, and an open order of the hub makes none of them a duplicate.
    They come first in the device's page of 20 starts, and the hub's orders fill the places that are left.
 7. It is repeated for as long as the checks have not begun: an order nobody takes ends after an hour, and the next pass orders again.
@@ -71,7 +77,8 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
 - A controller that stops right after it took an order for a head with a final status from before the review is not noticed.
   The hub cannot tell that case from checks that had all ended before.
 - While no controller runs at all, the order waits, and it is taken when one returns.
-- A runner or a controller from before the list `automatic` starts nothing for the hub's orders, so those heads wait for the device's update as before this decision.
+- A runner or a controller from before the list `automatic` or from before `light_only` starts nothing for the hub's orders, so those heads wait for the device's update as before this decision.
+  The controller needs its own update for that, by hand on each device ([ci-controller.md](../runbooks/ci-controller.md), "Check the running commit").
 - The check names in `light.PLATFORM` are only what the Agent API shows of an order.
   A check that is renamed or becomes heavy on the base needs no change there.
 - `hub.ci_start.actor_id` (uuid) may be null.

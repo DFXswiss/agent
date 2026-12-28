@@ -38,7 +38,10 @@ ADR-3419): such a start has no actor (`actor_id` null) and is ended like any oth
 its own (`automatic`) without names. It orders the light checks of the base's definition, which only the controller
 knows, so it never starts a heavy check; a runner or controller from before this list starts nothing for it. The answer
 to an end says with `automatic` whose start it was, so a controller that saved one with names before that list, and
-lost the answer to its end, still learns that it orders the light checks alone.
+lost the answer to its end, still learns that it orders the light checks alone. A controller that does not read this
+answer would run the saved names, heavy ones too, so the hub ends such a start only for one that says it runs the light
+checks alone (`EndRequest.light_only`); to every other the end, also a repeated one, is `409 conflict` `light_only`,
+which changes nothing: the start stays open for a newer controller, or is ordered again (`jobs`).
 """
 
 from __future__ import annotations
@@ -155,11 +158,13 @@ END = (
     "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
     " WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
+    " AND (s.actor_id IS NOT NULL OR %s)"
     " AND r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL AND r.coordinated"
     " AND p.number = s.number AND p.state = 'open' AND p.head_sha = s.head_sha"
     f" RETURNING {S_COLUMNS}"
 )
-"""The one end of an open start of a current head in one of the device's workgroups (module docstring)."""
+"""The one end of an open start of a current head in one of the device's workgroups (module docstring); one the hub
+ordered itself only for a controller that runs it as the light checks alone (`EndRequest.light_only`)."""
 ONE = (
     f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS} WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[])"
 )
@@ -468,12 +473,14 @@ def end(
     connection: Connection, found: DeviceView, device: UUID, start: UUID, body: EndRequest, *, now: datetime
 ) -> dict[str, Any]:
     """`POST /v1/device/ci-starts/{start}` (module docstring): `{state, automatic}` after the end; `automatic` says
-    whether the hub ordered the start itself, on the repeat of an end as well. A start of a workgroup the device is not
-    assigned to is `404 not_found`, as one that does not exist."""
+    whether the hub ordered the start itself, on the repeat of an end as well; without `EndRequest.light_only` such a
+    start is `409 conflict` `light_only`. A start of a workgroup the device is not assigned to is `404 not_found`, as
+    one that does not exist."""
     wgs = _wgs(found)
     since = now - timedelta(seconds=OPEN_FOR_S)
     state = "taken" if body.outcome == "taken" else "refused"
-    row = connection.execute(END, (state, body.reason, now, device, start, wgs, since)).fetchone()
+    ended = (state, body.reason, now, device, start, wgs, since, body.light_only)
+    row = connection.execute(END, ended).fetchone()
     if row is not None:
         append_audit(
             connection,
@@ -497,6 +504,8 @@ def end(
     current = state_of(known, now)
     if current in DERIVED:
         raise HubError("conflict", detail={"reason": current})
+    if known[7] is None and not body.light_only:
+        raise HubError("conflict", detail={"reason": "light_only"})
     if (known[8], known[9], known[12]) == (state, body.reason, device):
         unchanged()  # the same end again by the same device (a lost answer): nothing changes, nothing is audited
         return {"state": state, "automatic": known[7] is None}

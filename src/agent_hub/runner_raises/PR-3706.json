@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not relay light_only, so the hub refuses its controller every end of a start of light checks the hub ordered itself"}

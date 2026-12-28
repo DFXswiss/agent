@@ -17,7 +17,9 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
   `LinkRefused("ended")`; `404`: `LinkRefused("not_found")`). The answer says with `automatic` whether the hub ordered
-  the start itself; from a hub that does not say so yet it is None.
+  the start itself; from a hub that does not say so yet it is None. `light_only`, relayed from a controller that runs
+  such a start as the light checks alone, is what lets it end one: to every other controller the hub refuses it
+  (`ended`). A hub from before that field takes no body with it (`400 request_invalid`) and is asked once without it.
 
 Any other refusal or a transport failure is `LinkRefused("hub_unavailable")`: the controller asks again on its next
 poll. Log lines carry IDs and codes only, never the repository.
@@ -141,12 +143,24 @@ class HubStarts:
         self.automatic = _starts(own, automatic=True)[: STARTS_MAX - len(starts)] if isinstance(own, list) else None
         return starts
 
-    async def end(self, start_id: str, outcome: str, reason: str | None) -> tuple[str, bool | None]:
+    async def _end(self, target: str, body: Mapping[str, object], light_only: bool) -> dict[str, object]:
+        """The hub's answer to an end, with `light_only` where the controller sends it and the hub knows the field."""
+        if light_only:
+            try:
+                return await self.hub.request("POST", target, {**body, "light_only": True})
+            except HubRefusal as refused:
+                if refused.code != "request_invalid":
+                    raise
+        return await self.hub.request("POST", target, body)
+
+    async def end(
+        self, start_id: str, outcome: str, reason: str | None, *, light_only: bool = False
+    ) -> tuple[str, bool | None]:
         """End one start at the hub (module docstring): its state after the end, and whether the hub ordered it
         itself."""
         try:
             body = {"outcome": outcome, "reason": reason}
-            answer = await self.hub.request("POST", f"/v1/device/ci-starts/{start_id}", body)
+            answer = await self._end(f"/v1/device/ci-starts/{start_id}", body, light_only)
         except HubRefusal as refused:
             if refused.code in ("conflict", "not_found"):
                 self.log(f"runner.ci start_end_refused start_id={start_id} code={refused.code}")

@@ -55,3 +55,11 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - `api/device-ci-start-post.response.json`: new required field `automatic` (boolean), true when the hub ordered the start itself, also on the repeat of an end.
   An older runner does not read it.
   From an older hub it is missing, and a newer controller then holds only a start with names whose list did not tell the hub's own starts apart: one it saved before it knew the list `automatic`, or one of a hub from before that list.
+
+## Addendum 2026-12-28: only a controller that runs the light checks alone ends the hub's own start (ADR-3419 point 6)
+
+- `api/device-ci-start-post.request.json`: new optional field `light_only` (boolean), true from a controller that runs a start the hub ordered itself as the light checks alone.
+- `common.json`: new `conflict` reason `light_only`: an end of such a start without the field, also a repeated one; it changes nothing.
+  An older runner relays it to its controller like every other `409 conflict` (`ended`), and the controller drops the start.
+- An older hub refuses a body with the field (`400 request_invalid`), and the runner then asks once without it.
+- A member's start is ended with or without the field, as before.

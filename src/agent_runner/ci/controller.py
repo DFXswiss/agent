@@ -113,7 +113,10 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    owes (ADR-3419, the runner's list `automatic`) names none and orders every light check of that definition, never a
    heavy one (`ALL_LIGHT`). While the read of the starts fails, no intent's end is asked for the first time: only the
    next read says whether the hub still lists the start and whether the hub ordered it itself. The hub's answer to an
-   end says the latter again (`automatic`), for a start an older controller saved with names. Only a `taken` the hub
+   end says the latter again (`automatic`), for a start an older controller saved with names. The end says with
+   `light_only` that this controller runs such a start as the light checks alone; the hub lets no other controller end
+   one, since that would run its names. A name no check holds refuses a start only once it is known to be a member's:
+   the hub's own, listed with names by an older hub, may name a check the base renamed since. Only a `taken` the hub
    confirmed becomes a pending command exactly as a comment's, from where it starts like a comment (`_take_orders`,
    `_grow`); an unknown outcome keeps the intent and asks the same end again, also after a restart, and the hub
    answers the repeat of its own end with the same state. The hub's end is conditional, so a start applies at
@@ -2551,13 +2554,25 @@ class Controller:
         while len(self.start_intents) > ORDERS_SEEN_MAX:
             del self.start_intents[next(iter(self.start_intents))]
 
+    def _start_judged(self, intent: StartIntent) -> str | None:
+        """The end of an intent by the definition its head is followed with (`_start_end`), None while it waits. A
+        refusal is final, so a name no check holds waits while the start may be one the hub ordered itself."""
+        head = self.heads.get((intent.repo, intent.number))
+        if head is None or head.sha != intent.sha:
+            return None
+        if all(any(orders_check(check, {name}) for check in head.checks) for name in intent.names):
+            return "taken"
+        return None if intent.unsure else UNKNOWN_CHECK
+
     async def _start_end(self, ident: str, intent: StartIntent, pulls: Sequence[Pull]) -> None:
         """Settle one intent (step 2b of the module docstring). While its head is not followed under the base's
         definition, it waits (`_pull` follows such a head, as for a pending command; the hub's expiry bounds the wait).
         Then its names are judged with the definition the controller follows that head with and the comment command's
         rule (`orders_check`, `Head.checks`): a name no check holds - or a start of the hub's own under a definition
-        without a light check - ends it `refused` `unknown_check`, else `taken`. The
-        end is written into the intent and the ledger before it is asked, so a restart asks the same end again. Only an
+        without a light check - ends it `refused` `unknown_check`, else `taken`. While nothing says whether a named start
+        is a member's (`StartIntent.unsure`), such a name refuses nothing, because the hub's own start runs the light
+        checks whatever they are called by now: the intent waits for a list that tells the two apart, or until the hub
+        no longer lists it. The end is written into the intent and the ledger before it is asked, so a restart asks the same end again. Only an
         end the hub confirmed counts: a confirmed `taken` - also the hub's answer to the repeat of this device's own
         end, after a lost answer - becomes a pending command exactly as a comment's (none: every heavy check), from
         where it starts like a comment (`_take_orders`, `_grow`), but only while this poll's list of the open pull
@@ -2571,15 +2586,13 @@ class Controller:
         refusal of the hub (another controller ended it, it expired, its head was pushed over, its pull request closed),
         drops the intent; an unknown outcome keeps it, and the end is asked again on the next poll."""
         if intent.end is None:
-            head = self.heads.get((intent.repo, intent.number))
-            if head is None or head.sha != intent.sha:
+            intent.end = self._start_judged(intent)
+            if intent.end is None:
                 return
-            unknown = [name for name in intent.names if not any(orders_check(check, {name}) for check in head.checks)]
-            intent.end = UNKNOWN_CHECK if unknown else "taken"
             self._save_ledger()
         outcome, reason = ("taken", None) if intent.end == "taken" else ("refused", intent.end)
         try:
-            answer = await self._call("start_end", start_id=ident, outcome=outcome, reason=reason)
+            answer = await self._call("start_end", start_id=ident, outcome=outcome, reason=reason, light_only=True)
         except LinkRefused as refused:
             self.log(f"ci.start_refused number={intent.number} outcome={outcome} code={refused.code}")
             if refused.code in ("ended", "not_found", "request_invalid"):

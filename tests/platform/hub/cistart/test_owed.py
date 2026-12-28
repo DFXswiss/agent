@@ -142,6 +142,27 @@ def test_a_reviewed_head_without_its_light_checks_gets_their_start(checkpoints: 
     assert (status, page["starts"][0]["actor_id"], page["starts"][0]["state"]) == (200, None, "taken")
 
 
+def test_a_controller_that_does_not_run_the_light_checks_alone_ends_no_start_of_the_hub(
+    checkpoints: Checkpoints,
+) -> None:
+    """A controller from before `light_only` would run the names an earlier one saved, heavy ones too: the hub refuses
+    it every end, also the repeat of a `taken` whose answer was lost, and changes nothing. A newer controller then takes
+    the start, and one taken without any check beginning is ordered again. Red on the old state: every end was
+    confirmed, so the older controller ran the names."""
+    desk = checkpoints.outbox.desk
+    _scene(checkpoints)
+    assert _pass(checkpoints) == 1
+    ident = device_open(checkpoints)[1]["automatic"][0]["id"]
+    refused = (409, {"error": "conflict", "detail": {"reason": "light_only"}})
+    assert device_end(checkpoints, ident, "taken", light_only=False) == refused
+    assert device_end(checkpoints, ident, "refused", "unknown_check", light_only=False) == refused
+    assert desk.rows("SELECT state, ended_at FROM hub.ci_start") == [("open", None)]
+    assert device_end(checkpoints, ident, "taken") == (200, {"state": "taken", "automatic": True})
+    assert device_end(checkpoints, ident, "taken", light_only=False) == refused
+    assert [row[3]["event"] for row in audit_rows(desk, store.AUDIT)] == ["requested", "taken"]
+    assert _pass(checkpoints, jobs.AGAIN_AFTER_S + 60) == 1
+
+
 def test_the_start_is_ordered_again_until_the_checks_are_there(checkpoints: Checkpoints) -> None:
     """One order at a time: a start nobody takes is ordered again after it expired, a taken one that brought no status
     after `AGAIN_AFTER_S`, a refused one after an hour; the final status `agent/ci` ends it for good."""

@@ -147,7 +147,7 @@ def test_the_controller_takes_a_start_once(checkpoints: Checkpoints) -> None:
     assert [(item["id"], item["repo"], item["number"], item["checks"]) for item in page["starts"]] == [
         (made["id"], "dfxswiss/agent", 48, ["e2e"])
     ]
-    assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
+    assert device_end(checkpoints, made["id"], "taken", light_only=False) == (200, TAKEN)  # an older controller too
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("ended")
     assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})

@@ -93,6 +93,9 @@ class StartsLink(FakeLink):
                 "starts": [item for item in listed if "checks" in item],
                 "automatic": [item for item in listed if "checks" not in item],
             }
+        own = "checks" not in self.hub.starts.get(body["start_id"], {"checks": []})
+        if own and body.get("light_only") is not True:
+            raise LinkRefused("ended")  # `409 conflict` `light_only`: the hub's own start is not this controller's to end
         state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
         if self.lose:
             self.lose -= 1
@@ -100,7 +103,7 @@ class StartsLink(FakeLink):
         if self.silent:
             self.silent -= 1
             return {"state": state, "automatic": None}
-        return {"state": state, "automatic": "checks" not in self.hub.starts[body["start_id"]]}
+        return {"state": state, "automatic": own}
 
 
 def start(ident: str = START, number: int = 7, sha: str = SHA, checks: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -156,7 +159,8 @@ def _ledger(tmp_path: Path) -> dict[str, Any]:
     return dict(json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8")))
 
 
-TAKEN = {"start_id": START, "outcome": "taken", "reason": None}
+TAKEN = {"start_id": START, "outcome": "taken", "reason": None, "light_only": True}
+UNKNOWN = {"start_id": START, "outcome": "refused", "reason": "unknown_check", "light_only": True}
 
 
 def test_a_start_becomes_an_intent_first_and_is_taken_once_its_head_is_followed(tmp_path: Path) -> None:
@@ -186,7 +190,7 @@ def test_a_named_light_check_starts_as_with_the_comment_also_on_a_draft_without_
     github.open = [Pull(7, SHA, "develop", draft=True)]
     link.hub.starts[START] = start(checks=("lint",))
     _ticks(control, clock, 3)
-    assert link.ops("start_end") == [{"start_id": START, "outcome": "taken", "reason": None}]
+    assert link.ops("start_end") == [TAKEN]
     assert _started(link) == [(7, SHA, "lint")]
 
 
@@ -201,7 +205,7 @@ def test_a_name_the_definition_does_not_hold_is_refused_unknown_check(tmp_path: 
     control, link, _github, clock, logs = _setup(tmp_path)
     link.hub.starts[START] = start(checks=("lint", "nonexistent"))
     _ticks(control, clock, 3)
-    assert link.ops("start_end") == [{"start_id": START, "outcome": "refused", "reason": "unknown_check"}]
+    assert link.ops("start_end") == [UNKNOWN]
     assert _started(link) == []
     assert (REPO.lower(), 7) not in control.pending
     assert "ci.start_ended number=7 reason=unknown_check" in logs
@@ -232,7 +236,7 @@ def test_the_hub_s_own_start_is_refused_where_the_base_has_no_light_check(tmp_pa
     control, link, _github, clock, _logs = _setup(tmp_path, definition=HEAVY_DEFINITION)
     link.hub.starts[START] = own_start()
     _ticks(control, clock, 3)
-    assert link.ops("start_end") == [{"start_id": START, "outcome": "refused", "reason": "unknown_check"}]
+    assert link.ops("start_end") == [UNKNOWN]
     assert _started(link) == []
 
 
@@ -362,6 +366,42 @@ def test_a_list_that_does_not_tell_the_hub_s_own_starts_apart_makes_nobody_a_mem
         _ticks(control, clock, 2)
         link.finish(f"ck-{number:012d}")
     assert sorted(name for _number, _sha, name in _started(link)) == started
+
+
+@pytest.mark.parametrize(
+    ("own", "end", "started"), [(True, TAKEN, ["unit"]), (False, UNKNOWN, [])], ids=["the hub's own", "a member's"]
+)
+def test_a_renamed_check_refuses_nothing_until_it_is_known_whose_start_it_is(
+    tmp_path: Path, own: bool, end: dict[str, Any], started: list[str]
+) -> None:
+    """A hub from before the list `automatic` lists a start with the names `old-lint` and `unit`; the base renamed the
+    first since. While nothing says whose start it is, no end is asked, because a refusal would be final. After the
+    hub's update its own start runs the light check alone, and a member's is refused. Red on the old state: both were
+    refused at once, so the hub's own light checks did not start."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    names = ("old-lint", "unit")
+    link.hub.starts[START] = own_start() if own else start(checks=names)
+    link.mixed = names
+    _ticks(control, clock, 3)
+    assert (link.ops("start_end"), set(control.start_intents), _started(link)) == ([], {START}, [])
+    link.mixed = None
+    _ticks(control, clock, 3)
+    assert link.ops("start_end") == [end]
+    assert [name for _number, _sha, name in _started(link)] == started
+    assert control.start_intents == {}
+
+
+def test_a_renamed_check_of_a_start_the_hub_lists_no_more_is_dropped(tmp_path: Path) -> None:
+    """The wait for the word whose start it is ends with the hub's expiry."""
+    control, link, _github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    link.hub.starts[START] = own_start()
+    link.mixed = ("old-lint",)
+    _ticks(control, clock, 2)
+    assert set(control.start_intents) == {START}
+    link.hub.hidden = {START}
+    _ticks(control, clock, 1)
+    assert (control.start_intents, link.ops("start_end")) == ({}, [])
 
 
 def test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again(tmp_path: Path) -> None:
@@ -620,7 +660,7 @@ def test_the_ledger_keeps_the_intents_that_fit(tmp_path: Path, monkeypatch: pyte
     control, link, _github, clock, _logs = _setup(tmp_path)
     link.hub.starts[START] = start(checks=("lint",))
     _ticks(control, clock, 2)
-    assert link.ops("start_end") == [{"start_id": START, "outcome": "taken", "reason": None}]
+    assert link.ops("start_end") == [TAKEN]
     assert _started(link) == [(7, SHA, "lint")]
     assert control.start_intents == {}
     monkeypatch.setattr(controller_module, "ORDERS_SEEN_MAX", 0)

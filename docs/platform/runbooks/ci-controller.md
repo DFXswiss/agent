@@ -385,6 +385,9 @@ The first prints `agent_ci_build_info{commit="<sha>"} 1`, the second the first l
 `ci.started commit=<sha>`.
 Both must name `<release commit>`; another commit means the device still runs an older
 controller: run the update above.
+A controller from before `light_only` starts none of the light checks the hub orders itself
+([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md) point 6): the hub refuses its end of
+such a start, and the checks wait for this update.
 `commit="unknown"` (and `commit=unknown`) means pip did not build the program
 environment from a git commit: a checkout, an editable install, or a `--program` whose environment was built another
 way: update with `--source <release commit>`.

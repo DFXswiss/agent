@@ -178,7 +178,7 @@ def test_the_largest_batch_fits_one_line_of_the_socket(short_dir: Path) -> None:
 
 def test_the_area_relays_an_end_and_refuses_one_that_does_not_fit(short_dir: Path) -> None:
     hub = FakeHub()
-    hub.answers = [{"state": "taken", "automatic": True}, {"state": "refused"}]
+    hub.answers = [{"state": "taken", "automatic": True}, {"state": "refused"}, HubRefusal(409, "conflict")]
     area = _area(hub)
     refused: list[str] = []
 
@@ -197,22 +197,42 @@ def test_the_area_relays_an_end_and_refuses_one_that_does_not_fit(short_dir: Pat
                 with pytest.raises(LinkRefused) as caught:
                     await link.call("start_end", **body)
                 refused.append(caught.value.code)
-            return [
-                await link.call("start_end", start_id=START, outcome="taken", reason=None),
+            answers = [
+                await link.call("start_end", start_id=START, outcome="taken", reason=None, light_only=True),
                 await link.call("start_end", start_id=START, outcome="refused", reason="unknown_check"),
             ]
+            # a controller from before `light_only`: the hub refuses it the start it ordered itself (`light_only`)
+            with pytest.raises(LinkRefused) as caught:
+                await link.call("start_end", start_id=START, outcome="taken", reason=None)
+            refused.append(caught.value.code)
+            return answers
         finally:
             server.close()
             await server.wait_closed()
 
     answers = asyncio.run(main())
-    assert refused == ["request_invalid"] * 5
+    assert refused == ["request_invalid"] * 5 + ["ended"]
     # an older hub does not say whose start it is
     assert [(answer["state"], answer["automatic"]) for answer in answers] == [("taken", True), ("refused", None)]
     assert [call[2] for call in hub.calls] == [
-        {"outcome": "taken", "reason": None},
+        {"outcome": "taken", "reason": None, "light_only": True},
         {"outcome": "refused", "reason": "unknown_check"},
+        {"outcome": "taken", "reason": None},
     ]
+
+
+def test_a_hub_from_before_light_only_is_asked_once_without_it() -> None:
+    """Its body is strict, so it refuses the unknown field; without it, it ends a start as before."""
+    hub, clock = FakeHub(), [0.0]
+    hub.answers = [HubRefusal(400, "request_invalid"), {"state": "taken", "automatic": True}]
+    starts = _starts(hub, clock)
+    assert asyncio.run(starts.end(START, "taken", None, light_only=True)) == ("taken", True)
+    body = {"outcome": "taken", "reason": None}
+    assert [call[2] for call in hub.calls] == [{**body, "light_only": True}, body]
+    hub.answers = [HubRefusal(409, "conflict")]  # any other refusal is the hub's word
+    with pytest.raises(LinkRefused) as refused:
+        asyncio.run(starts.end(START, "taken", None, light_only=True))
+    assert (refused.value.code, len(hub.calls)) == ("ended", 3)
 
 
 def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
