@@ -2490,6 +2490,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Exception of 2026-12-26 – token use per hour on the start page:**
   - **Scope:** The charts "Net free over time" and "Token use per hour" stand on "My subscriptions" and on the start page `/o/:org`, at every width one below the other, each over the full width, with one range switch and one time axis.
     On the start page both stand in the card "Model availability", whatever the switch `start_net_free`, from the same answers of the hub and the same component; nothing is computed a second time.
+    There the range is the one period of the page and the charts have no switch of their own ([ADR-3861](adr/3861-start-page-overview-only.md)).
   - **Implementation:** [ADR-1189](adr/1189-start-page-net-free.md) §11; the check `web/tests/ui/one-place.test.tsx` names the two modules with this exception as the reason.
 - **Ausnahme (2026-12-15) – Gerätekapazität auf der Startseite:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): Das Diagramm „Netto frei im Verlauf“ der Gerätekapazität soll zusätzlich auf die Startseite, direkt unter das Diagramm „Netto frei“ der Abos: „das sind die 2 wichtigsten Kernmarken“.

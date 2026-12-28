@@ -1,9 +1,9 @@
 // U-WEB-ui-start-net-free (06-web.md section 4.0, ADR-1189): the start page `/o/:org` while the hub has the switch
-// `start_net_free` on – the prototype's Home (owner, 2026-12-17): the head, the organization card, the compact card
-// "Model availability" (the workspace's share with its bar, the usable ones, and the two charts of "My
+// `start_net_free` on – the prototype's Home (owner, 2026-12-17) as an overview without a single entry (ADR-3861): the
+// head, the one period of the page, the tile of the deploy requests, the organization card, the reader's own numbers,
+// the compact card "Model availability" (the workspace's share with its bar, the usable ones, and the two charts of "My
 // subscriptions" one below the other: the course of net free and the token use per hour) from the hub answers "My
-// subscriptions" reads, "Waiting for you" and "My tasks", the one link to the situations ("Situations"), then the
-// devices' part; a user without a subscription, a failed read with "Reload", the loading state and a locked session
+// subscriptions" reads, the one link to the situations ("Situations"), then the devices' part; a user without a subscription, a failed read with "Reload", the loading state and a locked session
 // as on "My subscriptions"; off, the route shows the situation view of before. The tests set the switch themselves
 // (never the shipped value). uPlot is replaced here as in `subscription-history.test.tsx`.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -28,7 +28,6 @@ import { StartScreen } from '../../src/ui/screens/home/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
-import { taskRow } from '../core/tasks/world';
 import {
   account,
   asked,
@@ -286,6 +285,8 @@ async function world(options: { headline?: boolean; on?: boolean } = {}): Promis
   switchTo(t, options.on ?? true);
   // no open step waits (ADR-2911)
   t.client.on('GET /v1/me/open-steps', () => ({ items: [], next_before: null, total: 0 }));
+  // no deploy request waits for the reader (ADR-849 section 7)
+  t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({ items: [], next_before: null, total: 0 }));
   const withHeadline = options.headline ?? true;
   const state = withHeadline ? USABLE : null;
   t.client.on(LIST, () => ({
@@ -346,6 +347,7 @@ const PAGES = [
   { path: '/login', element: <p data-testid="login">login</p> },
   { path: '/o/:org/situation', element: <p data-testid="situation">situation</p> },
   { path: '/o/:org/people', element: <p data-testid="people">people</p> },
+  { path: '/o/:org/tasks/all', element: <p data-testid="tasks">tasks</p> },
   { path: '/o/:org/w/:wg', element: <p data-testid="workgroup">workgroup</p> },
 ];
 
@@ -383,43 +385,52 @@ describe('the start page of net free', () => {
     expect(screen.queryByTestId('subscriptions.rows')).toBeNull();
     for (const gone of ['overview', 'attention.compose', 'agents.switch', 'home.subscriptions'])
       expect(screen.queryByTestId(gone)).toBeNull();
-    // the links of the page: "Capture task" and "New task with agent" of the head, the members of the organization
-    // card, the subscriptions of the card "Model availability", the reader's waiting and own tasks of the two cards,
-    // and "Situations" - nothing else (the rows of the cards link their tasks)
-    const links = () =>
-      [...page.querySelectorAll('a')].map((link) => link.getAttribute('href')!).filter((href) => !href.includes('/t/'));
-    const head = [
+    // every link of the page, in its order: "Capture task" and "New task with agent" of the head, the tile of the
+    // deploy requests first, the members and the five states of the organization card, the reader's own numbers, the
+    // subscriptions of the card "Model availability" and "Situations" - and none to a single task or request
+    expect([...page.querySelectorAll('a')].map((link) => link.getAttribute('href')!)).toEqual([
       `/o/${t.org}/tasks?capture=1`,
       `/o/${t.org}?new=1`,
+      `/o/${t.org}/deploys`,
       `/o/${t.org}/members`,
+      // each of this organization alone, as its number counts it
+      `/o/${t.org}/tasks/all?org=${t.org}&work_state=merge`,
+      `/o/${t.org}/tasks/all?org=${t.org}&work_state=waiting`,
+      `/o/${t.org}/tasks/all?org=${t.org}&work_state=working`,
+      `/o/${t.org}/tasks/all?org=${t.org}&work_state=noagent`,
+      `/o/${t.org}/tasks/all?org=${t.org}&done_today=1`,
+      `/o/${t.org}/situation?show=steps`,
+      // "Waiting for you": the reader's tasks that wait or wait for the merge
+      `/o/${t.org}/tasks?org=${t.org}&mine=1&overview=waiting`,
+      `/o/${t.org}/tasks?org=${t.org}&mine=1`,
       // "AI subscriptions" in the head of the card "Model availability" (the prototype's Home)
       '/subscriptions',
-      // "Waiting for you": the reader's tasks that wait or wait for the merge
-      `/o/${t.org}/tasks?mine=1&overview=waiting`,
-      `/o/${t.org}/tasks?mine=1`,
       // the one way to the situations, at their sub-page
       `/o/${t.org}/situation`,
-    ];
-    expect(links()).toEqual(head);
+    ]);
     // "My subscriptions" shows the same share of the same answer
     await act(() => router.navigate('/subscriptions'));
     expect(await screen.findByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/8,1\s%/);
     // the reads: those of "My subscriptions", the counters of the situation view of before and the hub's counters of
-    // the organization card and the two cards of tasks, and the reader's open deploy requests (ADR-849 section 7), no
-    // other route of the organization (the reader's open steps are `/v1/me/open-steps`, ADR-2911) but the one list of
-    // its tasks: each of the two cards of tasks reads its first ten there
+    // the organization card and the reader's own tasks, and the reader's open deploy requests (ADR-849 section 7), no
+    // other route of the organization (the reader's open steps are `/v1/me/open-steps`, ADR-2911): the page reads no
+    // list of tasks, and of the requests and the steps the smallest page, which names their number
     const reads = t.client.calls.map((call) => call.target.split('?')[0]!);
     const counts = `/v1/orgs/${t.org}/tasks/counts`;
     const deploys = `/v1/orgs/${t.org}/deploy-attention`;
-    const tasks = `/v1/orgs/${t.org}/tasks`;
     expect(reads.filter((read) => read.startsWith('/v1/orgs/') || read.includes('/attention'))).toEqual(
-      reads.filter((read) => read === ACROSS_PATH || read === counts || read === deploys || read === tasks),
+      reads.filter((read) => read === ACROSS_PATH || read === counts || read === deploys),
     );
     expect(reads).toContain(ACROSS_PATH);
     expect(reads).toContain(counts);
-    const lists = t.client.calls.filter((call) => call.target.split('?')[0] === tasks);
-    expect(lists).toHaveLength(2);
-    for (const call of lists) expect(new URLSearchParams(call.target.split('?')[1]).get('limit')).toBe('10');
+    expect(reads.filter((read) => read.endsWith('/tasks'))).toEqual([]);
+    // no title of a task either (they are events of a workgroup): the one read of events is that of the names
+    expect(new Set(reads.filter((read) => read.endsWith('/events')))).toEqual(new Set([`/v1/scopes/${t.org}/events`]));
+    for (const path of [deploys, '/v1/me/open-steps']) {
+      const pages = t.client.calls.filter((call) => call.target.split('?')[0] === path);
+      const limits = pages.map((call) => new URLSearchParams(call.target.split('?')[1]).get('limit'));
+      expect(new Set(limits), path).toEqual(new Set(['1']));
+    }
   });
 
   it('names the course incomplete until its last page is read (SUB-COURSE-PAGED)', async () => {
@@ -517,14 +528,18 @@ describe('the start page of net free', () => {
       'No subscription yet. Add one and the platform logs it in and measures it for you.',
     );
     expect(screen.queryByTestId('home.availability.summary')).toBeNull();
-    // no course of net free, the token use of other people's subscriptions with a range switch of its own, as there
+    // no course of net free, the token use of other people's subscriptions in the one period of the page, named by the
+    // (i) as the person's own use
     expect(screen.queryByTestId('subscriptions.history')).toBeNull();
     const charts = screen.getByTestId('home.availability.charts');
     expect(charts).toHaveAccessibleName('Token use per hour');
     expect(await within(charts).findByTestId('uplot')).toHaveTextContent(
       'Token use per hour: Other subscriptions (your use) · Claude',
     );
-    fireEvent.click(within(charts).getByTestId('subscriptions.hours.range.7d'));
+    expect(within(charts).queryByRole('radiogroup')).toBeNull();
+    fireEvent.click(within(charts).getByTestId('subscriptions.hours.note'));
+    expect(await screen.findByText(/your own use of other people's subscriptions/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('home.period.7d'));
     await waitFor(() => expect(within(charts).getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '7d'));
     // the card keeps its head with the way to the subscriptions
     expect(screen.getByTestId('home.availability.subscriptions')).toHaveAttribute('href', '/subscriptions');
@@ -628,37 +643,7 @@ describe('the start page of net free', () => {
 });
 
 describe('the organization card of the start page', () => {
-  it('opens under a tile exactly the tasks the hub counts for it, "Finished today" with the hub filter done_today', async () => {
-    const t = await world();
-    start(t);
-    const listed = (query: string) =>
-      t.client.calls.some((call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks?${query}`));
-    fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
-    expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'true');
-    await waitFor(() => expect(listed('work_state=waiting')).toBe(true));
-    // the counters are read without `tz`: the list of "Finished today" takes the hub's UTC day, as `done_today` counts
-    fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
-    await waitFor(() => expect(listed('done_today=UTC')).toBe(true));
-    // the first ten rows of the organization in one read are all the card asks for, no list of a workgroup
-    expect(t.client.calls.some((call) => /^\/v1\/workgroups\/[^/]+\/tasks\?/.test(call.target))).toBe(false);
-    const asked = t.client.calls
-      .map((call) => call.target)
-      .filter((target) => /\/tasks\?(?:work_state=waiting|done_today=UTC)/.test(target));
-    expect(asked.length).toBeGreaterThanOrEqual(2);
-    for (const target of asked) expect(new URLSearchParams(target.split('?')[1]).get('limit')).toBe('10');
-    expect(screen.getByTestId('home.org-card.result')).toBeInTheDocument();
-    expect(t.client.calls.some((call) => call.target.includes('situation=closed'))).toBe(false);
-    fireEvent.click(screen.getByTestId('home.org-card.clear'));
-    expect(screen.queryByTestId('home.org-card.result')).toBeNull();
-    // the chosen tile closes its list again
-    fireEvent.click(screen.getByTestId('home.org-card.tile.waiting'));
-    expect(screen.getByTestId('home.org-card.result')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('home.org-card.tile.waiting'));
-    expect(screen.queryByTestId('home.org-card.result')).toBeNull();
-    expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'false');
-  });
-
-  it("shows ten of the tasks under a tile and leads to all of them, with the hub's number and the same filter", async () => {
+  it("leads from a tile with the hub's number to the list of exactly the tasks it counts, and lists none itself", async () => {
     const t = await world();
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
       by_status: { todo: 12, inProgress: 0, completed: 1200 },
@@ -680,31 +665,28 @@ describe('the organization card of the start page', () => {
       done_today: 1100,
       total: 1212,
     }));
-    t.client.on(`GET /v1/orgs/${t.org}/tasks`, (_body, target) => ({
-      tasks: Array.from({ length: Number(new URLSearchParams(target.split('?')[1]).get('limit')) }, (_, index) =>
-        taskRow(t, { task_id: `0190f000-0000-7000-8000-${String(700 + index).padStart(12, '0')}`, number: index + 1 }),
-      ),
-      next_before: 'c1',
-      total: 12,
-    }));
-    start(t);
-    fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
-    const result = within(await screen.findByTestId('home.org-card.result'));
-    await waitFor(() => expect(result.getAllByTestId('tasks.row')).toHaveLength(10));
-    const all = result.getByTestId('home.org-card.show-all');
-    expect(all).toHaveTextContent('Show all 12');
-    expect(all).toHaveAttribute('href', `/o/${t.org}/tasks/all?work_state=waiting`);
-    // "Finished today" is a filter of its own on the Tasks page
-    fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
-    expect(screen.getByTestId('home.org-card.show-all')).toHaveTextContent('Show all 1,100');
-    expect(screen.getByTestId('home.org-card.show-all')).toHaveAttribute('href', `/o/${t.org}/tasks/all?done_today=1`);
-    // ten tasks are all of them: no link
-    fireEvent.click(screen.getByTestId('home.org-card.tile.merge'));
-    expect(screen.queryByTestId('home.org-card.show-all')).toBeNull();
+    const { router } = start(t);
+    const tile = await screen.findByTestId('home.org-card.tile.waiting');
+    await waitFor(() => expect(tile).toHaveAttribute('data-count', '12'));
+    expect(tile).toHaveAccessibleName('Waiting 12');
+    expect(tile).toHaveAttribute('href', `/o/${t.org}/tasks/all?org=${t.org}&work_state=waiting`);
+    // "Finished today" is a filter of its own on the Tasks page: the tasks `done_today` counts, not all finished ones
+    const done = screen.getByTestId('home.org-card.tile.done');
+    expect(done).toHaveTextContent(/1,100$/);
+    expect(done).toHaveAttribute('href', `/o/${t.org}/tasks/all?org=${t.org}&done_today=1`);
+    // a state without a task keeps its tile and its link
+    expect(screen.getByTestId('home.org-card.tile.working')).toHaveTextContent(/0$/);
+    // "Members" of the card: the outlined small button of a card's head
+    expect(screen.getByTestId('home.org-card.members')).toHaveClass('border', 'border-gray-300', 'rounded', 'px-3');
+    fireEvent.click(tile);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/tasks/all`));
+    expect(router.state.location.search).toBe(`?org=${t.org}&work_state=waiting`);
+    // no list of tasks was read for it, of the organization or of a workgroup
+    expect(t.client.calls.some((call) => /^\/v1\/(orgs|workgroups)\/[^/]+\/tasks\?/.test(call.target))).toBe(false);
   });
 });
 
-describe('the card "My tasks" of the start page', () => {
+describe("the reader's own numbers on the start page", () => {
   /** The hub's counters of the organization: 7 tasks, 3 of them the reader's open ones. */
   const counts = (total: number) => ({
     by_status: { todo: 2, inProgress: 1, completed: 4 },
@@ -727,7 +709,7 @@ describe('the card "My tasks" of the start page', () => {
     total,
   });
 
-  it('lists only the open tasks of the reader with the hub\'s "N open", while the hub can filter them', async () => {
+  it('counts only the open tasks of the reader while the hub can filter them', async () => {
     const t = await world();
     t.store.update('config', (config) => ({
       ...config,
@@ -739,22 +721,15 @@ describe('the card "My tasks" of the start page', () => {
       return counts(target.includes('mine=1') ? 3 : 7);
     });
     start(t);
-    const count = await screen.findByTestId('home.card.mine.count');
-    expect(count).toHaveTextContent(/^3 open$/);
-    expect(count).toHaveAttribute('data-count', '3');
-    // the hub counts and lists the reader's open tasks (`mine=1` with the open statuses): the client adds nothing up
+    const tile = await screen.findByTestId('home.card.mine');
+    await waitFor(() => expect(tile).toHaveAttribute('data-count', '3'));
+    expect(tile).toHaveAccessibleName('My open tasks 3');
+    // the hub counts the reader's open tasks (`mine=1` with the open statuses): the client adds nothing up
     expect(asked.some((target) => target.includes('mine=1') && target.includes('query='))).toBe(true);
-    await waitFor(() =>
-      expect(
-        t.client.calls.some(
-          (call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks?`) && /mine=1.*query=/.test(call.target),
-        ),
-      ).toBe(true),
-    );
-    expect(screen.getByTestId('home.card.mine.all')).toHaveAttribute('href', `/o/${t.org}/tasks?mine=1&open=1`);
+    expect(tile).toHaveAttribute('href', `/o/${t.org}/tasks?org=${t.org}&mine=1&open=1`);
   });
 
-  it('shows in "Waiting for you" the reader\'s tasks that wait or wait for the merge, with "Since"', async () => {
+  it('counts in "Waiting for you" the reader\'s tasks that wait or wait for the merge', async () => {
     const t = await world();
     const asked: string[] = [];
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
@@ -762,60 +737,77 @@ describe('the card "My tasks" of the start page', () => {
       return counts(target.includes('overview=waiting') ? 2 : 7);
     });
     start(t);
-    const card = await screen.findByTestId('home.card.waiting');
-    // the hub's number of exactly those tasks, and the list of them: "My tasks" under the overview `waiting` (the
-    // states "Waiting" and "Waiting for merge"), not the attention list of the records waiting for the reader by name
-    await waitFor(() => expect(within(card).getByTestId('home.card.waiting.count')).toHaveTextContent(/^2$/));
+    const tile = await screen.findByTestId('home.card.waiting');
+    // the hub's number of exactly the tasks the link lists: "My tasks" under the overview `waiting` (the states
+    // "Waiting" and "Waiting for merge"), not the attention list of the records waiting for the reader by name
+    await waitFor(() => expect(tile).toHaveAccessibleName('Waiting for you 2'));
     expect(asked.some((target) => target.includes('mine=1') && target.includes('overview=waiting'))).toBe(true);
-    await waitFor(() =>
-      expect(
-        t.client.calls.some(
-          (call) =>
-            call.target.startsWith(`/v1/orgs/${t.org}/tasks?`) &&
-            call.target.includes('mine=1') &&
-            call.target.includes('overview=waiting'),
-        ),
-      ).toBe(true),
-    );
     expect(t.client.calls.some((call) => call.target.startsWith(`/v1/orgs/${t.org}/attention?`))).toBe(false);
-    expect(within(card).getByTestId('home.card.waiting.all')).toHaveAttribute(
-      'href',
-      `/o/${t.org}/tasks?mine=1&overview=waiting`,
-    );
-    // the page asks for the ten rows it shows, of the tasks as of the open deploy requests (ADR-796)
-    const limits = (path: string) =>
-      t.client.calls
-        .filter((call) => call.target.startsWith(`${path}?`))
-        .map((call) => new URLSearchParams(call.target.split('?')[1]).get('limit'));
-    expect(new Set(limits(`/v1/orgs/${t.org}/tasks`))).toEqual(new Set(['10']));
-    expect(new Set(limits(`/v1/orgs/${t.org}/deploy-attention`))).toEqual(new Set(['10']));
-    // every row of the card on a phone as well: the rows scroll inside the card only from `md` (at most 480 px)
-    const frame = card.querySelector<HTMLElement>('[data-scroll-ok]')!;
-    expect(frame).toHaveClass('md:max-h-[480px]', 'md:overflow-y-auto');
-    expect(frame).not.toHaveClass('max-h-[480px]');
-    // "Members" of the organization card: the outlined small button of a card's head
-    expect(screen.getByTestId('home.org-card.members')).toHaveClass('border', 'border-gray-300', 'rounded', 'px-3');
+    expect(tile).toHaveAttribute('href', `/o/${t.org}/tasks?org=${t.org}&mine=1&overview=waiting`);
+    // the three tiles are one named group, in the order of who must act first
+    const tiles = within(screen.getByRole('group', { name: 'Your tasks' })).getAllByRole('link');
+    expect(tiles.map((link) => link.dataset.testid)).toEqual(['home.steps', 'home.card.waiting', 'home.card.mine']);
   });
 
-  it("lists every own task with the hub's number while the hub has work management off", async () => {
+  it("counts every own task with the hub's number while the hub has work management off", async () => {
     const t = await world();
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => counts(5));
-    start(t);
-    const count = await screen.findByTestId('home.card.mine.count');
-    expect(count).toHaveTextContent(/^5$/);
+    start(t, 'de');
+    const tile = await screen.findByTestId('home.card.mine');
+    await waitFor(() => expect(tile).toHaveAccessibleName('Meine Tasks 5'));
     expect(t.client.calls.some((call) => call.target.includes('mine=1') && call.target.includes('query='))).toBe(false);
-    expect(screen.getByTestId('home.card.mine.all')).toHaveAttribute('href', `/o/${t.org}/tasks?mine=1`);
+    expect(tile).toHaveAttribute('href', `/o/${t.org}/tasks?org=${t.org}&mine=1`);
   });
+
+  it('says below the five task states that their numbers could not be read when that read alone fails', async () => {
+    const t = await world();
+    const path = `/v1/orgs/${t.org}/tasks/counts`;
+    t.client.on(`GET ${path}`, (_body, target) => {
+      // the card's counters are the ones without a filter
+      if (target === path) throw new HubError('unavailable', 200);
+      return counts(5);
+    });
+    start(t);
+    const card = await screen.findByTestId('home.org-card');
+    const failed = await within(card).findByTestId('home.org-card.failed');
+    expect(failed).toHaveAttribute('role', 'alert');
+    expect(failed).toHaveTextContent(/^The counts could not be loaded\.$/);
+    for (const tile of within(card).getAllByTestId(/^home\.org-card\.tile\.[a-z]+$/)) {
+      expect(tile).toHaveTextContent(/–$/);
+      expect(tile).toHaveAttribute('data-count', '');
+    }
+    // the reader's own numbers are there, with no word of a failure
+    for (const own of ['waiting', 'mine'])
+      await waitFor(() => expect(screen.getByTestId(`home.card.${own}`)).toHaveAttribute('data-count', '5'));
+    expect(screen.queryByTestId('home.work.failed')).toBeNull();
+  });
+
+  it.each(['overview=waiting', 'mine=1&'])(
+    'says once that the numbers could not be read when the read of one fails (%s)',
+    async (failing) => {
+      const t = await world();
+      t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
+        // an answer the page cannot use: a failure, never a zero
+        const waiting = target.includes('overview=waiting');
+        if (target.includes('mine=1') && waiting === (failing === 'overview=waiting')) {
+          throw new HubError('unavailable', 200);
+        }
+        return counts(5);
+      });
+      start(t);
+      expect(await screen.findByTestId('home.work.failed')).toHaveAttribute('role', 'alert');
+      expect(screen.queryByTestId('home.org-card.failed')).toBeNull();
+      const [bad, good] = failing === 'overview=waiting' ? ['waiting', 'mine'] : ['mine', 'waiting'];
+      expect(screen.getByTestId(`home.card.${bad}`)).toHaveTextContent(/–$/);
+      expect(screen.getByTestId(`home.card.${bad}`)).toHaveAttribute('data-count', '');
+      await waitFor(() => expect(screen.getByTestId(`home.card.${good}`)).toHaveAttribute('data-count', '5'));
+    },
+  );
 
   // KEPT-COUNTS: while the hub counts the tasks again it answers `counting` and no figure; neither a failure nor zero.
   // The counters ask again after `COUNTING_RETRY_MS` (5 s), on real timers here, as the page's other timers run.
-  /** Every alert of the page but the cards' own task lists (`tasks.error`): this world serves no list of a workgroup,
-   *  so those fail with figures as well; a failure of the counters would be any other alert. */
-  const otherAlerts = () =>
-    screen
-      .queryAllByRole('alert')
-      .filter((node) => node.dataset.testid !== 'tasks.error')
-      .map((node) => `${node.dataset.testid}: ${node.textContent}`);
+  /** Every alert of the page. */
+  const alerts = () => screen.queryAllByRole('alert').map((node) => `${node.dataset.testid}: ${node.textContent}`);
   it('says in "Waiting for you" and "My tasks" that the tasks are being counted, no figure, then its figures', async () => {
     const t = await world();
     let counting = true;
@@ -829,31 +821,25 @@ describe('the card "My tasks" of the start page', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    // the head without a number says that the tasks are being counted (the one note of the counters, `CountingNote`),
-    // the way to the tasks stays, no failure anywhere on the page
-    expect(within(waiting).queryByTestId('home.card.waiting.count')).toBeNull();
-    expect(within(mine).queryByTestId('home.card.mine.count')).toBeNull();
-    for (const [card, name] of [
-      [waiting, 'waiting'],
-      [mine, 'mine'],
-    ] as const) {
-      const note = within(card).getByTestId(`home.card.${name}.counting`);
-      expect(note).toHaveAttribute('role', 'status');
-      expect(note).toHaveTextContent(/^The tasks are being counted\. The figures appear shortly\.$/);
+    // both tiles a dash, still the way to their tasks, and one note that the tasks are being counted (`CountingNote`),
+    // no failure anywhere on the page
+    for (const tile of [waiting, mine]) {
+      expect(tile).toHaveTextContent(/–$/);
+      expect(tile).toHaveAttribute('data-count', '');
+      expect(tile).toHaveAttribute('href');
     }
-    expect(within(waiting).getByTestId('home.card.waiting.all')).toBeInTheDocument();
-    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
-    expect(otherAlerts()).toEqual([]);
+    const note = screen.getByTestId('home.work.counting');
+    expect(note).toHaveAttribute('role', 'status');
+    expect(note).toHaveTextContent(/^The tasks are being counted\. The figures appear shortly\.$/);
+    expect(screen.queryByTestId('home.work.failed')).toBeNull();
+    expect(alerts()).toEqual([]);
     const before = t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length;
     counting = false;
-    await waitFor(() => expect(within(waiting).getByTestId('home.card.waiting.count')).toHaveTextContent(/^2$/), {
-      timeout: 8_000,
-    });
-    expect(within(mine).getByTestId('home.card.mine.count')).toHaveTextContent(/^5$/);
-    expect(screen.queryByTestId('home.card.waiting.counting')).toBeNull();
-    expect(screen.queryByTestId('home.card.mine.counting')).toBeNull();
+    await waitFor(() => expect(waiting).toHaveAttribute('data-count', '2'), { timeout: 8_000 });
+    await waitFor(() => expect(mine).toHaveAttribute('data-count', '5'));
+    expect(screen.queryByTestId('home.work.counting')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(before);
-    expect(otherAlerts()).toEqual([]);
+    expect(alerts()).toEqual([]);
   }, 15_000);
 
   it('shows dashes on the tiles of the organization card and says the tasks are being counted, then its figures', async () => {
@@ -868,7 +854,7 @@ describe('the card "My tasks" of the start page', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    // every tile a dash without a number, the tiles still switches, and the card says that the tasks are being
+    // every tile a dash without a number, the tiles still links, and the card says that the tasks are being
     // counted (the one note of the counters, `CountingNote`); no failure
     const tiles = within(card).getAllByTestId(/^home\.org-card\.tile\.[a-z]+$/);
     expect(tiles).toHaveLength(5);
@@ -879,8 +865,8 @@ describe('the card "My tasks" of the start page', () => {
     const note = within(card).getByTestId('home.org-card.counting');
     expect(note).toHaveAttribute('role', 'status');
     expect(note).toHaveTextContent(/^The tasks are being counted\. The figures appear shortly\.$/);
-    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
-    expect(otherAlerts()).toEqual([]);
+    expect(screen.queryByTestId('home.org-card.failed')).toBeNull();
+    expect(alerts()).toEqual([]);
     const before = t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length;
     counting = false;
     await waitFor(
@@ -896,19 +882,25 @@ describe('the card "My tasks" of the start page', () => {
     ).toEqual(['1', '1', '1', '0']);
     expect(within(card).queryByTestId('home.org-card.counting')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(before);
-    expect(otherAlerts()).toEqual([]);
+    expect(alerts()).toEqual([]);
   }, 15_000);
 });
 
 describe('the start page of net free as the owner tidied it up (2026-12-15)', () => {
-  it('opens with the five task states as its one summary and leads to the situations once, showing none of them', async () => {
+  it('opens with the period, the deploy requests and the five task states, and leads to the situations once, showing none', async () => {
     const t = await world();
     start(t);
     const card = await screen.findByTestId('home.org-card');
-    // the summary of the page: the five task states of the organization card (C14: at most six figures), first after
-    // the head; no other figures and no situation on the page (rule E-61: the situations have their sub-page)
+    // the summary of the page (C14: at most six figures): the tile of the deploy requests, always the first one, and
+    // the five task states of the organization card, directly after the head and its filter line; no situation on the
+    // page (rule E-61: the situations have their sub-page)
     expect(within(card).getAllByTestId(/^home\.org-card\.tile\.[a-z]+$/)).toHaveLength(5);
-    expect(screen.getByTestId('home.head').nextElementSibling).toBe(card);
+    const filters = screen.getByTestId('home.head').nextElementSibling!;
+    expect(filters).toBe(screen.getByTestId('home.filters'));
+    expect(filters.nextElementSibling).toContainElement(screen.getByTestId('home.deploys'));
+    expect(filters.nextElementSibling!.nextElementSibling).toBe(card);
+    // with no request waiting the tile stands with the hub's 0
+    await waitFor(() => expect(screen.getByTestId('home.deploys')).toHaveAttribute('data-count', '0'));
     expect(screen.getByTestId('home.netfree').querySelectorAll('dl > [data-testid*=".figure."]')).toHaveLength(0);
     for (const gone of ['overview', 'home.netfree.tasks', 'attention.item', 'attention.list', 'agents.person'])
       expect(screen.queryAllByTestId(gone)).toHaveLength(0);
@@ -969,10 +961,19 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     const devices = await screen.findByTestId('home.devices');
     const card = screen.getByTestId('home.availability');
     expect(card).toHaveAccessibleName('Model availability');
-    // the order of the prototype's Home, then the devices: organization, model availability, the two cards of tasks
-    const order = ['home.org-card', 'home.availability', 'home.card.waiting', 'home.card.mine', 'home.devices'].map(
-      (id) => screen.getByTestId(id),
-    );
+    // the numbers first, then the charts: deploy requests, organization, the reader's own ones, model availability, the
+    // devices
+    const order = [
+      'home.filters',
+      'home.deploys',
+      'home.org-card',
+      'home.steps',
+      'home.card.waiting',
+      'home.card.mine',
+      'home.availability',
+      'home.links',
+      'home.devices',
+    ].map((id) => screen.getByTestId(id));
     for (const [before, after] of order.slice(1).map((node, index) => [order[index]!, node] as const))
       expect(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card).not.toContainElement(devices);
@@ -1102,9 +1103,9 @@ describe('the two charts of the subscriptions (ADR-1189 §11)', () => {
     },
   );
 
-  it('follow the one range switch of the start page and stand on one time axis', async () => {
+  it('follow the one period at the top of the start page and stand on one time axis', async () => {
     const t = await world();
-    start(t);
+    const { router } = start(t);
     const charts = await screen.findByTestId('home.availability.charts');
     await waitFor(() => expect(within(charts).getAllByTestId('uplot')).toHaveLength(2));
     const axes = () =>
@@ -1114,10 +1115,16 @@ describe('the two charts of the subscriptions (ADR-1189 §11)', () => {
     const [day, below] = axes();
     expect(day).toMatch(/^\d+ \d+$/);
     expect(below).toBe(day);
-    // one switch of the range and one of the preview for both
-    expect(within(charts).getAllByRole('radiogroup', { name: 'Time range' })).toHaveLength(1);
+    // one switch of the period on the whole page, in its filter line; the charts have none, but the one of the preview
+    const switches = screen.getAllByRole('radiogroup', { name: 'Time range' });
+    expect(switches).toHaveLength(1);
+    expect(screen.getByTestId('home.filters')).toContainElement(switches[0]!);
+    expect(within(switches[0]!).getAllByRole('radio')).toHaveLength(6);
+    expect(within(switches[0]!).getByRole('radio', { checked: true })).toBe(screen.getByTestId('home.period.24h'));
     const read = t.client.of(HOURS).length;
-    fireEvent.click(within(charts).getByTestId('subscriptions.history.range.7d'));
+    fireEvent.click(screen.getByTestId('home.period.7d'));
+    // the choice is in the address, so a reload and a link keep it
+    await waitFor(() => expect(router.state.location.search).toBe('?range=7d'));
     for (const chart of ['subscriptions.history', 'subscriptions.hours'])
       await waitFor(() => expect(within(charts).getByTestId(chart)).toHaveAttribute('data-range', '7d'));
     await waitFor(() => expect(within(charts).getAllByTestId('uplot')).toHaveLength(2));
@@ -1129,6 +1136,32 @@ describe('the two charts of the subscriptions (ADR-1189 §11)', () => {
     fireEvent.click(within(charts).getByTestId('subscriptions.preview.switch'));
     await waitFor(() => expect(axes()[0]).not.toBe(week));
     expect(axes()[1]).toBe(axes()[0]);
+    // the default leaves the address as it is without a choice
+    fireEvent.click(screen.getByTestId('home.period.24h'));
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+  });
+
+  it.each([
+    ['?range=30d', '30d'],
+    ['?range=2w', '24h'],
+  ])('open the period an address names, and the default for one the page does not know (%s)', async (search, id) => {
+    const t = await world();
+    mount(t, PAGES, `/o/${t.org}${search}`);
+    expect(await screen.findByTestId('subscriptions.hours')).toHaveAttribute('data-range', id);
+    expect(screen.getByTestId(`home.period.${id}`)).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('keep the opened composer in the address when the period of Home changes', async () => {
+    const t = await world({ on: false });
+    const { router } = mount(t, PAGES, `/o/${t.org}?new=1`);
+    expect(await screen.findByTestId('home.screen')).toBeInTheDocument();
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
+    fireEvent.click(screen.getByTestId('home.period.7d'));
+    await waitFor(() =>
+      expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({ new: '1', range: '7d' }),
+    );
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
+    expect(await screen.findByTestId('subscriptions.hours')).toHaveAttribute('data-range', '7d');
   });
 
   it('stay without figures: the course and the bars say "No data"', async () => {
@@ -1229,7 +1262,7 @@ describe('the switch of the start page', () => {
     expect(screen.queryByTestId('home.screen')).toBeNull();
   });
 
-  it('shows the open deploy requests of the reader in both states of the switch (ADR-849 section 7)', async () => {
+  it('counts the open deploy requests of the reader in its first tile in both states of the switch', async () => {
     const request = 'ab'.repeat(32);
     const target = '0190f000-0000-7000-8000-0000000000d1';
     const link = `/deploy/${target}/${request}`;
@@ -1247,13 +1280,18 @@ describe('the switch of the start page', () => {
       const t = await world({ on });
       t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
         items: [{ ...item, wg: t.wg }],
-        next_before: null,
-        total: 1,
+        next_before: 'c1',
+        total: 3,
       }));
       start(t);
-      expect(await screen.findByTestId(on ? 'home.netfree' : 'home.screen')).toBeInTheDocument();
-      const row = await screen.findByTestId('home.deploys.list.item');
-      expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', link);
+      const page = await screen.findByTestId(on ? 'home.netfree' : 'home.screen');
+      const tile = within(page).getByTestId('home.deploys');
+      await waitFor(() => expect(tile).toHaveAttribute('data-count', '3'));
+      expect(tile).toHaveAttribute('href', `/o/${t.org}/deploys`);
+      // the first tile of the page, directly after the filter line, and no row of a request
+      expect(screen.getByTestId('home.filters').nextElementSibling).toContainElement(tile);
+      expect(page.querySelector(`a[href="${link}"]`)).toBeNull();
+      expect(within(page).queryByTestId('home.deploys.open')).toBeNull();
       cleanup();
     }
   });
@@ -1332,7 +1370,7 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
       /^Im Zeitraum zurückgehaltene Anfragen: 1.234$/,
     );
     expect(t.client.of(QUOTA).map((call) => call.target)).toEqual(['/v1/platform/github-quota?range=24h']);
-    fireEvent.click(screen.getByTestId('subscriptions.history.range.90d'));
+    fireEvent.click(screen.getByTestId('home.period.90d'));
     await waitFor(() => expect(screen.getByTestId('subscriptions.github')).toHaveAttribute('data-range', '90d'));
     await waitFor(() => expect(t.client.of(QUOTA).at(-1)?.target).toBe('/v1/platform/github-quota?range=90d'));
   });
@@ -1531,7 +1569,7 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
       return quotaOf([], null);
     });
     start(t);
-    fireEvent.click(await screen.findByTestId('subscriptions.history.range.7d'));
+    fireEvent.click(await screen.findByTestId('home.period.7d'));
     await waitFor(() => expect(releases).toHaveLength(2));
     cleanup();
     await act(async () => releases.forEach((release) => release()));
