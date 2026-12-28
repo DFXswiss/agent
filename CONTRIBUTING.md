@@ -542,6 +542,11 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   This applies to every view, including live dashboards.
   Never call GitHub, other external services, a local proxy or an alternative data source from the frontend.
   The hub performs external synchronization in the background and serves the results through the Agent API.
+- agent.dfx.swiss shows only data that lies in the central database of the hub exactly as it is shown ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101)).
+  Nothing a page shows is computed when the page asks for it, neither by the client nor by the hub.
+  Nothing a page shows is fetched from another system when the page asks for it, neither by the client nor by the hub.
+  The hub computes and fetches in the background, stores the result, and the Agent API answers with the stored result alone.
+  A place that does not hold this is a priority 1 defect; no exception exists that the owner did not decide.
 - Every Agent API endpoint must always respond within 100 ms on every individual request.
   Every underlying database statement must also stay within 100 ms.
   Measure at the hub per ADR-1191.
@@ -565,6 +570,13 @@ Where it does not today, that is a bug.
   The loopback handover of the agent pairing is the open deviation named there.
 - Every value a page shows comes from the hub's answer, and the hub reads it from the database at request time.
   The hub answers from no in-memory copy that can differ from the database.
+- The value lies in the database exactly as the page shows it, before the page asks for it ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101)).
+  The hub computes no figure, total, count, order or state while it answers a request.
+  A value derived from other data is computed by the hub in the background when that data changes and stored; the request reads the stored result.
+- The hub asks no other system while it answers a request: not GitHub, not a log store, not any other service.
+  It fetches such data in the background and stores it with the time and the outcome of the fetch.
+  A page shows that stored state, also when the last fetch failed or none has run yet; it never waits for a fetch and never starts one to have something to show.
+- What stays in the client is only the display of a stored value: layout, the format of a number or a time, and the language.
 - The client computes no figure, total, count or state of its own, keeps no copy of a hub answer across loads (no module-level or `WeakMap` cache, no "kept answer" reused by version), and reloads everything it shows with the data, also what it loaded once before.
 - The client never changes what the hub counts: no query parameter carries a verdict, a count or what the client could open or load.
   The hub decides such states itself from stored data.

@@ -4625,6 +4625,33 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   The check fails only on a place the branch itself added against its merge base with develop; one that develop already has is a hint, so two pull requests that pass one by one never turn develop red together.
   What is still to be repaired stands in `tests/platform/subscription_kinds/`; the rule is built when that list is empty and the check on develop prints no hint, because a place that reached develop without an entry is only a hint.
 
+<a id="e-101"></a>
+
+### E-101 – agent.dfx.swiss shows only data that lies in the hub database exactly as shown
+
+- **Datum:** 2026-12-28
+- **Rule:**
+  1. **Only stored data.**
+     Every value a page of agent.dfx.swiss shows lies in the central database of the hub exactly as the page shows it, before the page asks for it.
+  2. **Nothing is computed for the display.**
+     Neither the client nor the hub computes a shown figure, total, count, order or state when a page asks for it.
+     A value derived from other data is computed by the hub in the background when that data changes, and stored; the request reads the stored result.
+  3. **Nothing is fetched for the display.**
+     Neither the client nor the hub asks GitHub or any other system when a page asks for data.
+     The hub fetches such data in the background and stores it with the time and the outcome of the fetch.
+     A page shows that stored state, also when the last fetch failed or none has run yet.
+  4. **No exception.**
+     What the built state does differently is a defect of priority 1 and stands under [Offene Abweichungen](#d-offen), never as an exception and never as a permission.
+     An older text that lets the hub compute a shown value per request is superseded as far as it contradicts this rule.
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-28: „die website agent.dfx.swiss darf ausschliesslich daten anzeigen welche zentral im agent hub in der datenbank exakt so vorliegen.
+  dass etwas zuerst noch berechnet werden muss oder dass es extern abgefragt werden muss, darf niemals der fall sein.“
+- **Bezug:** Sharpens [E-58](#e-58): the hub no longer computes a shown value while it answers, it computes it beforehand and stores it.
+  Extends [E-93](#e-93) from GitHub data to every piece of data a page shows.
+  Keeps [E-87](#e-87) (every call within 100 ms) and [E-50](#e-50) (everything is stored centrally).
+  What E-58 leaves in the client stays there: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
+- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds") and `REVIEW.md` ("A page shows only what the database holds").
+  No list of the places that still compute or fetch at request time exists yet; it comes first, then one pull request per area.
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -5240,6 +5267,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md));
     Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e)
   - Schließt: Die Pull Requests je Bereich in frontend-logic-inventory.md
+- Regel / Stelle: [E-101](#e-101) Berechnen und Abfragen beim Abruf
+  - Gebauter Stand heute: The hub still computes shown values while it answers a request, for example the figures of the AI value overview ([ADR-1164](adr/1164-ai-value-overview.md)) and of the cost monitoring ([ADR-1010](adr/1010-cost-monitoring.md)), which their records describe as computed or summed in SQL from one snapshot of the request.
+    No complete list of such places exists yet.
+  - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
     Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;

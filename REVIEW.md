@@ -609,6 +609,23 @@ Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZ
 Not a defect either: the owner's own exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
 Anything wider is a defect.
 
+## A page shows only what the database holds (E-101)
+
+This is a rule of the owner ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101), [CONTRIBUTING.md](CONTRIBUTING.md#the-frontend-shows-what-the-database-holds)): agent.dfx.swiss shows only data that lies in the central database of the hub exactly as it is shown.
+Nothing a page shows is computed or fetched from another system when the page asks for it.
+Each of these is a defect of a change:
+
+- The change lets the client compute a figure, total, count, order or state it shows, or take a value from anything but the Agent API.
+- The change adds or changes a hub route a page reads so that the hub computes a shown figure, total, count, order or state while it answers, instead of reading a result stored before.
+- The change lets the hub ask GitHub, a log store or any other system while it answers a request a page reads.
+- The change shows a value that is stored nowhere in the hub database in the form the page shows.
+- The change lets a page wait for a computation or a fetch, or start one, in order to have something to show.
+- The change hides a failed or missing background fetch instead of showing the stored state with its time and outcome.
+- The change adds an exception the owner did not decide, or cites an older text as a permission to compute or fetch at request time.
+
+Not a defect of a change: the display of a stored value (layout, the format of a number or a time, the language), the decryption of a stored end-to-end-encrypted field, and the client's own check of the verified log (E-58).
+Not a defect either: a place listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as it is.
+
 ## No work below the minimum runner version (E-89)
 
 This is a rule of the owner ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.
