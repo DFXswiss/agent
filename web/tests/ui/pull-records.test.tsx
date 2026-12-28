@@ -201,7 +201,7 @@ describe('the records of the head', () => {
   });
 
   it.each([
-    ['not_admin', 'person', 'A person merges it', 'not from an admin: the hub merges only the pull requests'],
+    ['not_admin', 'person', 'A person merges it', 'the hub could not confirm that a task of an admin created it'],
     ['no_checks', 'hub', 'The hub merges it once nothing is missing', 'this head has no checks'],
     ['review2', 'hub', 'The hub merges it once nothing is missing', 'the second review is missing or found defects'],
     ['new_code', 'hub', 'The hub merges it once nothing is missing', 'a reason this page does not know yet: new_code'],
@@ -856,6 +856,57 @@ describe('a calm page', () => {
       fireEvent.click(screen.getByTestId('records.fresh.show'));
       await waitFor(() => expect(screen.getByTestId('records.decision')).toHaveAttribute('data-verdict', 'merge'));
       expect(screen.queryByTestId('records.decision.blocker')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('withdraws an offer once the hub is back at what the page shows', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const t = await taskWorld();
+      const first = pullAnswer({ head_records: [], decision: decision('blocked', ['checks_not_green']) });
+      let answer = first;
+      t.client.on(PULL_ROUTE(t), () => answer);
+      features(t, { pull_records: true });
+      show(t);
+      await screen.findByTestId('records.decision');
+      answer = pullAnswer({ head_records: [], decision: decision('merge', []) });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS);
+      });
+      expect(await screen.findByTestId('records.fresh')).toBeVisible();
+      answer = first;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS);
+      });
+      expect(screen.queryByTestId('records.fresh')).toBeNull();
+      expect(screen.getByTestId('records.decision')).toHaveAttribute('data-verdict', 'blocked');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops an answer that comes after the one of a later read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const t = await taskWorld();
+      const first = pullAnswer({ head_records: [], decision: decision('blocked', ['checks_not_green']) });
+      const slow = held<unknown>();
+      let reads = 0;
+      t.client.on(PULL_ROUTE(t), () => {
+        reads += 1;
+        return reads === 2 ? slow.promise : first;
+      });
+      features(t, { pull_records: true });
+      show(t);
+      await screen.findByTestId('records.decision');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FRESH_MS * 2);
+      });
+      expect(reads).toBe(3);
+      await act(async () => slow.resolve(pullAnswer({ head_records: [], decision: decision('merge', []) })));
+      expect(screen.queryByTestId('records.fresh')).toBeNull();
     } finally {
       vi.useRealTimers();
     }

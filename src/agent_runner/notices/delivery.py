@@ -45,7 +45,8 @@ lost report (a `503` of the hub's audit lock, a transport error) would never rea
 lack the delivery, and the hub's bound of two answers in a row would hold a next case for `DELIVERY_HOLD_MAX` before it
 counts the answer anyway (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). The hub's continuation of an early
 stop (#2194) is listed the same way, so its delivery reaches the session's audit as well. So are the notes of other
-tasks (ADR-2925): with a further note the hub lists another notice that covers the reported ones too (`_overlaps`).
+tasks (ADR-2925): with a further note the hub lists another notice that covers the reported ones too (`_overlaps`),
+as it does once the oldest job of a coordinator's prompt is gone or a further one came.
 So are the jobs of the coordinator (ADR-1417 section 5): the hub does not list every job while its session's turn runs,
 and a pull request gets no further job before its last one is delivered. Every other kind is forgotten with its listing,
 as before; one the hub lists again is reported `delivered` from the runner's store (`accepted`)."""
@@ -661,10 +662,10 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
 
 
 def _overlaps(kept: Memory, notice: Notice) -> bool:
-    """The notice of other tasks' notes covers one the session already got in a notice whose `delivered` the hub has
-    not taken yet: it waits, since once the hub took that report it lists only the notes the session did not get, and
-    a report given up (`UNREPORTED_TRIES`) holds it no longer."""
-    return notice.kind == "note" and any(
+    """The notice of other tasks' notes, or the prompt of the coordinator's jobs (ADR-3486), covers one the session
+    already got in a notice whose `delivered` the hub has not taken yet: it waits, since once the hub took that report
+    it lists only what the session did not get, and a report given up (`UNREPORTED_TRIES`) holds it no longer."""
+    return notice.kind in ("note", "coordinator") and any(
         earlier.kind == notice.kind
         and earlier.session_id == notice.session_id
         and not set(earlier.covers).isdisjoint(notice.covers)

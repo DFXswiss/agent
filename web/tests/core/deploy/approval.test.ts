@@ -278,26 +278,38 @@ describe('the request of the page', () => {
     expect(offered(found)).toBe(true);
   });
 
-  it('has read enough once it holds the proposal, a status and every entry since the request can be proposed', () => {
-    const id = 'c'.repeat(64);
+  const STATUS = `dfx-deploy-status-v1\ntarget host-a/api/service\ntime 2026-12-19T09:30:00Z\ndeployed ${BASE}\nrequest none\n`;
+
+  it('has read enough once it holds the proposal, a status and every entry since the request can be proposed', async () => {
+    const made = await world();
+    const stranger = await device('stranger');
     const at = (minutes: number) =>
       new Date(Date.parse('2026-12-20T09:00:00Z') - PROPOSAL_AHEAD_MS + minutes * 60_000).toISOString();
-    const entry = (kind: string, meta: object, received: string, seq: number): Listed => ({
-      seq,
-      received,
-      entry: { header: { kind, meta } },
-    });
-    const own = entry('proposal', { request: id, not_after: '2026-12-20T09:00:00Z' }, at(5), 9);
-    const status = entry('status', { deployed: '' }, at(1), 8);
-    const older = entry('signature', { request: 'd'.repeat(64) }, at(-1), 7);
-    expect(covers(id)([own, status, older])).toBe(true);
+    await made.put(made.text);
+    await made.put(made.text, { sig: await stranger.sign(made.text) });
+    await made.put(approvalText({ commit: 'f'.repeat(40) }), { meta: { request: made.id } });
+    await made.status(STATUS);
+    await made.status(STATUS, stranger);
+    const [own, forged, other, status, foreign] = made.box.entries.map((item) => ({ ...item, received: at(1) }));
+    const older = { seq: 0, received: at(-1), entry: { header: { kind: 'signature', meta: {} } } };
+    const enough = (list: readonly (Listed | undefined)[], id = made.id) =>
+      covers(id, Promise.resolve(made.target))(list as Listed[]);
+    expect(await enough([own, status, older])).toBe(true);
     // the oldest entry read is one of the time the request can have been proposed in
-    expect(covers(id)([own, status])).toBe(false);
-    expect(covers(id)([own, older])).toBe(false);
-    expect(covers(id)([status, older])).toBe(false);
-    expect(covers('e'.repeat(64))([own, status, older])).toBe(false);
-    const timeless = entry('proposal', { request: id, not_after: 'x' }, at(5), 9);
-    expect(covers(id)([timeless, status, older])).toBe(false);
+    expect(await enough([own, status])).toBe(false);
+    expect(await enough([own, older])).toBe(false);
+    expect(await enough([status, older])).toBe(false);
+    expect(await enough([own, status, older], 'e'.repeat(64))).toBe(false);
+    // a proposal or a status that does not verify, or a text of another request, hides an older one that does
+    expect(await enough([own, foreign, older])).toBe(false);
+    expect(await enough([forged, status, older])).toBe(false);
+    expect(await enough([other, status, older])).toBe(false);
+    // page by page: what was found on one page counts on the next
+    const paged = covers(made.id, Promise.resolve(made.target));
+    expect(await paged([foreign!, forged!])).toBe(false);
+    expect(await paged([foreign!, forged!, own!])).toBe(false);
+    expect(await paged([foreign!, forged!, own!, status!])).toBe(false);
+    expect(await paged([foreign!, forged!, own!, status!, older])).toBe(true);
   });
 
   it('refuses while the read of the mailbox stopped before it had everything of the request', async () => {
@@ -549,8 +561,39 @@ describe('loading the page from the hub and the verified log', () => {
     const id = await requestIdOf(text);
     const route = `GET /v1/deploy-targets/${target.id}`;
     const load = (address = target.id) => loadApproval(t.context, address, id, ORIGIN);
-    return { t, hub, target, id, route, load };
+    return { t, hub, by, target, id, route, load };
   }
+
+  it('reads on behind a newer status that does not verify, to the status of the device', async () => {
+    const made = await stored();
+    const [own] = made.hub.entries.get(made.target.id)!;
+    const text =
+      'dfx-deploy-status-v1\ntarget host-a/api/service\ntime 2026-12-18T09:00:00Z\n' +
+      `deployed ${BASE}\nrequest none\n`;
+    const status = async (signer: Device) =>
+      sealEntry(
+        header('status', { deployed: '' }, made.target.id),
+        { sig: await signer.sign(text, NS_STATUS), text, v: 1 },
+        { reader: made.target.readerKem } as never,
+      );
+    const old = '2026-12-18T09:00:05.000Z';
+    const filler = { header: { kind: 'signature', meta: { request: 'd'.repeat(64) } } };
+    // the eleventh entry from the newest is the device's status: the first page holds the proposal, a forged status and
+    // an entry from before the request
+    const list = [{ entry: await status(made.by), received: old }];
+    for (let index = 0; index < 8; index += 1) list.push({ entry: filler as never, received: old });
+    list.push({ ...own!, entry: own!.entry as never });
+    list.push({ entry: await status(await device('stranger')), received: own!.received });
+    made.hub.entries.set(
+      made.target.id,
+      list.map((item, index) => ({ ...item, seq: index + 1 })),
+    );
+    const { view, mailbox: read } = await made.load();
+    expect(view.status).toMatchObject({ seq: 1, status: { deployed: BASE } });
+    expect(view.refusals).toEqual([]);
+    expect(read.cut).toBe(false);
+    expect(made.t.client.of(`${made.route}/entries`)).toHaveLength(2);
+  });
 
   it('opens the target in the organization whose log holds its workgroup, loading a log it does not know yet', async () => {
     const made = await stored();

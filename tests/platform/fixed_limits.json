@@ -3548,6 +3548,9 @@
   "src/agent_hub/prflow/facts.py": {
    "LIMIT 2": "integer"
   },
+  "src/agent_hub/coordinator/store.py": {
+   "LIMIT 20": "answer"
+  },
   "src/agent_hub/device/rehearsal.py": {
    "LIMIT 21": "answer",
    "LIMIT 50": "answer"
@@ -6185,6 +6188,7 @@
    "/properties/models/maxItems": "answer",
    "/properties/people/maxItems": "page",
    "/properties/series/properties/buckets/maxItems": "answer",
+   "/properties/subscriptions/items/properties/offered_tiers/maxItems": "answer",
    "/properties/subscriptions/maxItems": "page",
    "/properties/tasks/maxItems": "page",
    "/properties/tiers/items/properties/share/maximum": "integer",

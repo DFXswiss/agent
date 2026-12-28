@@ -690,6 +690,41 @@ def test_a_lost_delivery_of_a_moved_target_answer_reaches_the_hub_after_its_list
     assert (kept.reported, kept.delivered, kept.unreported, kept.not_before) == ({}, {}, {}, {})
 
 
+def test_a_job_of_a_prompt_whose_delivery_was_lost_is_not_handed_again_alone(
+    monkeypatch: pytest.MonkeyPatch, handed: list[Any]
+) -> None:
+    """ADR-3486: the report of a prompt with two jobs is lost, then the job that names it is gone: the hub lists the
+    other one under its own ID. It waits until the hub took the report with both jobs, and is never handed twice."""
+    both = {**ITEM, "kind": "coordinator", "covers": [KEY, OLDER]}
+    alone = {**both, "id": OLDER, "prompt_id": OLDER, "covers": [OLDER]}
+    listed = [[both], [alone], []]
+    lost: list[Exception] = [HubRefusal(503, "unavailable")]
+    posts: list[tuple[str, Any]] = []
+
+    class Jobs:
+        async def request(self, method: str, target: str, body: Any = None) -> Any:
+            if method == "GET":
+                return {"notices": listed.pop(0)}
+            posts.append((target.rsplit("/", 1)[-1], body["covers"]))
+            if lost:
+                raise lost.pop(0)
+            return {"state": "delivered"}
+
+    monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=Jobs()))
+    monkeypatch.setattr(delivery, "bound", Bound().read)
+    monkeypatch.setattr(delivery, "accepted", untaken)
+    RESULTS[:] = [True, True]
+    ctx = context()
+
+    async def body() -> None:
+        for _ in range(3):
+            await delivery.run_once(ctx)
+
+    asyncio.run(body())
+    assert len(handed) == 1
+    assert posts == [(KEY, [KEY, OLDER])] * 2
+
+
 @pytest.mark.parametrize("second", ["0193000c-0000-7000-8000-0000000000f9", OLDER], ids=["newer-id", "older-id"])
 def test_a_note_whose_delivery_was_lost_is_not_handed_again_with_a_further_note(
     monkeypatch: pytest.MonkeyPatch, handed: list[Any], second: str

@@ -737,20 +737,106 @@ describe('a client behind another page', () => {
     expect(state(reader).messages.at(-1)).toMatchObject({ name: 'Anna B.' });
   });
 
-  it('reads the page after a start that read none, and none after a failed start', async () => {
+  it('reads the page with a start that runs already, and none after a failed start', async () => {
     const { hub, a } = await withHolder();
     const late = connect(hub, hub.signIn(a), true, false);
-    // the start of the background job read no page: the visit that waits for it reads the page itself
+    // the background job started the client: its start reads the page of the screen opened meanwhile, once
     hub.calls.length = 0;
-    await late.engine.visit();
+    const starting = late.engine.start();
+    late.engine.watch();
+    await Promise.all([starting, late.engine.visit()]);
     expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
     expect(state(late).loaded).toBe(true);
-    const failed = connect(hub, hub.signIn(a), true, false);
+    const failed = connect(hub, hub.signIn(a));
     hub.failWith('POST /v1/community/join', new HubError('unavailable', 503));
     hub.calls.length = 0;
     await failed.engine.visit();
     expect(state(failed)).toMatchObject({ phase: 'error', code: 'unavailable', loaded: false });
     expect(messageReads(hub)).toEqual([]);
+  });
+
+  it('reads no message for a screen left before the start or the read before it ended', async () => {
+    const { hub, a, raw } = await withHolder();
+    const reader = connect(hub, hub.signIn(a), true, false);
+    const left = reader.engine.watch();
+    hub.calls.length = 0;
+    const visit = reader.engine.visit();
+    // the join is still on its way
+    left();
+    await visit;
+    expect(state(reader)).toMatchObject({ phase: 'ready', loaded: false, messages: [] });
+    expect(messageReads(hub)).toEqual([]);
+    // a pull ends with the page during which the screen was left, and the reads that wait behind it read nothing
+    for (let i = 0; i < 101; i += 1) await hub.sealed(a, raw, body('Anna', `m${i}`));
+    const leave = reader.engine.watch();
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      leave();
+      return result;
+    });
+    await Promise.all([reader.engine.pullNew(), reader.engine.readLatest(), reader.engine.pullNew()]);
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    // the next visit reads the newest page
+    hub.calls.length = 0;
+    reader.engine.watch();
+    await reader.engine.visit();
+    expect(messageReads(hub)).toEqual(['GET /v1/community/messages?limit=50']);
+    expect(state(reader).messages.at(-1)).toMatchObject({ seq: 101, text: 'm100' });
+  });
+
+  it('brings the unread count of a frame whose pull waited until the screen was left', async () => {
+    const { hub, a, raw } = await withHolder();
+    const first = await hub.sealed(a, raw, body('Anna', 'one'));
+    const B = connect(hub, await hub.user(), true, false);
+    const leave = B.engine.watch();
+    await B.engine.visit();
+    expect(state(B).unread).toBe(1);
+    // while a visit's page is on its way, a message arrives, its frame queues a pull, and the screen is left
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      hub.answer.clear();
+      hub.insert(a.id, first.message);
+      frame(B, 'message');
+      leave();
+      return result;
+    });
+    hub.calls.length = 0;
+    await B.engine.readLatest();
+    await until(() => state(B).unread === 2);
+    await settle();
+    expect(hub.calls).toEqual(['GET /v1/community/messages?limit=50', 'GET /v1/community']);
+  });
+
+  it('reads the rows of a changed role again at the next visit when the screen was left during the reading', async () => {
+    const { hub, a, raw } = await withHolder();
+    await hub.sealed(a, raw, body('Anna', 'one'));
+    const b = await hub.user();
+    const B = connect(hub, b, true, false);
+    const leave = B.engine.watch();
+    await B.engine.visit();
+    hub.moderators.add(b.id);
+    hub.answer.set('GET /v1/community', (result) => {
+      leave();
+      hub.answer.clear();
+      return result;
+    });
+    await B.engine.refresh();
+    expect(state(B)).toMatchObject({ moderator: true });
+    expect(state(B).messages[0]!.actions).toEqual([]);
+    const again = B.engine.watch();
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      again();
+      hub.answer.clear();
+      return result;
+    });
+    const reload = 'GET /v1/community/messages?after=0&limit=100';
+    hub.calls.length = 0;
+    await B.engine.refresh();
+    expect(messageReads(hub)).toEqual([reload]);
+    B.engine.watch();
+    await B.engine.refresh();
+    expect(messageReads(hub)).toEqual([reload, reload]);
+    await B.engine.refresh();
+    expect(messageReads(hub)).toEqual([reload, reload]);
+    expect(state(B).messages[0]!.actions).toEqual(['remove', 'mute']);
   });
 });
 

@@ -38,6 +38,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
    - A build that failed, and one that could not read who holds the draft, is built again at once, then after 4, 15 and 60 seconds, and no more until the pull request changes.
      Before, a failed build waited 60 seconds and an unread hold up to five minutes.
      The job is woken when such a build is due, not when it is noted (amended on 2026-12-27, #3536).
+     That holds for every head with a clean Review 1, also one with a failed check (amended on 2026-12-28).
    - The facts of a reviewed pull request are renewed three minutes before they are too old to decide on, also while the budget is low (amended on 2026-12-27, #3336).
    - Facts built over a read that failed for a moment (`timeout`, `unreachable`, `unavailable`) are built again at the same times (#3336).
      Such a read leaves a failing value, for example `checks` `failure` or no merge method, and it stood until the facts aged.

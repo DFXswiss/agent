@@ -234,7 +234,10 @@ export function SessionText({ item }: { readonly item: SessionItem }) {
         cpu: cpuText(t, locale, row.cpu),
         memory: memoryText(t, locale, row.memory),
       })}{' '}
-      <span data-testid="consumption.session.subscriptions" data-current={row.subscriptions?.current ?? ''}>
+      <span
+        data-testid="consumption.session.subscriptions"
+        data-current={row.subscriptions?.current?.subscriptionId ?? ''}
+      >
         {servedText(t, locale, row.subscriptions, item.name, item.now)}
       </span>
     </span>

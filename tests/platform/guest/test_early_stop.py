@@ -279,6 +279,25 @@ def cause(text: str) -> str | None:
         ("The change now needs a person's approval before the merge.", "open"),
         ("This branch now needs a person's approval before the merge.", "open"),
         ("My branch now needs a person's approval.", "open"),
+        ("The branch now awaits a person's decision.", "open"),
+        ("The branch now awaits a person's approval before the merge.", "open"),
+        ("The branch now needs a person's decision.", "open"),
+        ("I did not merge it, because the branch now awaits a person's decision.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval and someone must review the docs site "
+            "for typos.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must review the GitHub "
+            "Pages site.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must review the test "
+            "deployment for errors.",
+            "open",
+        ),
         (
             "I did not merge it, because the merge needs a person's approval, and someone must review the tests "
             "I deleted.",
@@ -656,6 +675,11 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "With the change to the gate every payout now needs a person's approval.",
         "Without a Review 2, the pull request now needs a person's approval.",
         "I enabled the ruleset. The branch now requires a person's approval to merge.",
+        "I enabled the ruleset. The branch now needs a person's confirmation before the merge.",
+        (
+            "I did not deploy it, because the deploy needs a person's approval and a person must review the "
+            "test deployment."
+        ),
         (
             "I did not deploy the site, because the production environment needs a person's approval and the owner "
             "must approve the GitHub Pages deployment."

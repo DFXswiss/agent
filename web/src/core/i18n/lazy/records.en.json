@@ -39,7 +39,7 @@
   "hold.title": "Merge",
   "hold.person": "A person merges it",
   "hold.hub": "The hub merges it once nothing is missing",
-  "hold.reason.not_admin": "not from an admin: the hub merges only the pull requests of an admin by itself",
+  "hold.reason.not_admin": "the hub could not confirm that a task of an admin created it, and it merges only those by itself",
   "hold.reason.person": "the hub may not merge this change by itself",
   "hold.reason.asked": "the hub asked for the merge of this head once, and that request ended without a merge",
   "hold.reason.no_checks": "this head has no checks, and nothing counts as green without a check",

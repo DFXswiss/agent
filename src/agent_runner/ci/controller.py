@@ -111,11 +111,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    ended `taken` at the hub (`start_end`), or `refused` `unknown_check` when a name is no check of it
    (`ci.start_ended number=<n> reason=unknown_check`). A start the hub ordered itself for light checks this controller
    owes (ADR-3419, the runner's list `automatic`) names none and orders every light check of that definition, never a
-   heavy one (`ALL_LIGHT`). Only a `taken` the hub confirmed becomes a pending command
-   exactly as a comment's, from where it starts like a comment (`_take_orders`, `_grow`); an unknown outcome keeps the
-   intent and asks the same end again, also after a restart, and the hub answers the repeat of its own end with the
-   same state. The hub's end is conditional, so a start applies at most once, also across restarts and between two
-   controllers. The hub alone decides the head and the open pull request: it no longer lists a start whose head was
+   heavy one (`ALL_LIGHT`). While the read of the starts fails, no intent's end is asked for the first time: only the
+   next read says whether the hub still lists the start and whether the hub ordered it itself. Only a `taken` the hub
+   confirmed becomes a pending command exactly as a comment's, from where it starts like a comment (`_take_orders`,
+   `_grow`); an unknown outcome keeps the intent and asks the same end again, also after a restart, and the hub
+   answers the repeat of its own end with the same state. The hub's end is conditional, so a start applies at
+   most once, also across restarts and between two controllers. The hub alone decides the
+   head and the open pull request: it no longer lists a start whose head was
    pushed over or whose pull request closed, and refuses its end. The comment command works unchanged beside it
    until the hub offers the action (the runner's `starts` answers `action` true, the hub's switch `ci_start_action`,
    turned on in the one activation): from then on no command starts anything, so the comments are not read at all and
@@ -2498,7 +2500,9 @@ class Controller:
         hub no longer lists is dropped - another controller ended it, it expired, its head was pushed over or its pull
         request closed, all of which the hub decides from its own records. Then each intent of the repository is
         settled (`_start_end`) against this poll's open pull requests `pulls`. `starts` is None when the read failed:
-        the intents are settled as they are."""
+        then only an intent whose end was asked goes on. One whose end was not asked waits for the next read that
+        succeeds, which says whether the hub still lists it and whether the hub ordered it itself (`_intend`); a start
+        that expired meanwhile is no longer listed then, so the hub's expiry bounds this wait too."""
         if starts is not None:
             listed = {str(start.get("id")) for start in starts}
             for ident, intent in list(self.start_intents.items()):
@@ -2508,7 +2512,7 @@ class Controller:
                 if start.get("repo") == repository.key:
                     self._intend(start)
         for ident, intent in list(self.start_intents.items()):
-            if intent.repo == repository.key:
+            if intent.repo == repository.key and (starts is not None or intent.end is not None):
                 await self._start_end(ident, intent, pulls)
         self._save_ledger()
 

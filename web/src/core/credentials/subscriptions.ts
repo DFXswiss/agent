@@ -25,7 +25,8 @@
 //   login alone (`same_login`), so a new name or note never counts as a new login. `renameSubscription`,
 //   `noteSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (`null` = measure only) build
 //   on it. The primary record of the first provider is never changed here (`invalid_argument`).
-// - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done).
+// - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done; the user's own login of the second
+//   provider is refused at a hub that cannot remove it by its ID, `removeById`).
 // - KOR-73 (ADR-100): a further subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
 //   sealed like the rest; only its address leaves this module). A device that announced `subscriptions.parallel`
 //   (`subscriptionDevices().parallel`) gets the new path: `createSubscription` writes the record before its login
@@ -276,6 +277,8 @@ export interface Meta {
   readonly reading: unknown;
   /** The hub's `need` of the record (`GET /v1/me/subscriptions`), absent from an older hub. */
   readonly need?: unknown;
+  /** Why the need could not be read (`ownList`, an older hub alone). */
+  readonly need_code?: unknown;
 }
 
 const isMeta = (value: unknown): boolean =>
@@ -421,7 +424,9 @@ export async function entryFrom(
   // whether a login is needed is the hub's `need` (a blocker asks the owner), never a guess from the reading (owner
   // rule 2026-12-10; the hub names the need of an unreadable reading itself, `store.need_of`)
   const found = listedNeed(meta.need);
-  let status: SubscriptionStatus = 'logged_in';
+  // what an older hub says of it could not be read: no verdict, never "logged in"
+  const unread = body.token !== undefined && typeof meta.need_code === 'string' ? meta.need_code : null;
+  let status: SubscriptionStatus = unread === null ? 'logged_in' : 'unchecked';
   if (body.token === undefined) status = 'not_logged_in';
   else if (found !== null && found.blocker !== null) status = 'login_needed';
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
@@ -430,7 +435,7 @@ export async function entryFrom(
     // the signed kind of an opened record names its provider
     provider: opened.provider,
     status,
-    code: null,
+    code: unread,
     name: textOr(body.name),
     note: textOr(body.note),
     email: emailOf(opened.provider, body),
