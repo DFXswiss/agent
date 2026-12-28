@@ -438,7 +438,7 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
     writer = keys.bill.scene.writer
     realistic, heavy = _groups(started, CREDENTIAL_HEAVY)
     found_record = keys.rows(
-        "SELECT id::text, version FROM hub.credential WHERE id = hub.subscription_unnamed(%s, %s)",
+        "SELECT id::text, version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary",
         writer.id,
         MODEL_KIND,
     )
@@ -492,7 +492,8 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
             walk = reach.walked(connection, started[0][0], writer.id)
             found = reach.subscriptions(connection, keys.org, writer.id, walk, trio.beside, private=True)
             assert reach.lacking(connection, trio.beside, found, now) == set(), found
-            released = dataclasses.replace(found, api_key=None)
+            assert record in [access.record for access in found.own], found
+            released = dataclasses.replace(found, own=tuple(item for item in found.own if item.record != record))
             assert reach.lacking(connection, trio.beside, released, now) == {trio.private_only.id}, released
 
 

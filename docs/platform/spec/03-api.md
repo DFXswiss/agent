@@ -3994,8 +3994,9 @@ The same requests, and `task.attention` to the task owner with the reason `credi
 A stored model credential of a user, of either agent program, lets the
 user's tasks continue that failed for want of the access it gives (`model_access_unavailable`, or
 `combination_unavailable` with the detail `credential` of a pinned task; ADR-079 §4): the hub creates the next attempt of each, which takes
-over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`); the
-attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most two
+over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}` without
+`renewal`, and for a subscription that serves its owner's own sessions `PUT /v1/subscriptions/{id}` and
+`PUT /v1/device/subscriptions/{id}` with a `request_id`); the attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most two
 itself, oldest failure first, and the hub creates the others right after the answer by the same rules, or within 15 s
 when its process ended before (the job `scheduler.reschedule`).
 
