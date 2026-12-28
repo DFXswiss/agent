@@ -66,8 +66,8 @@ test('the admin writes the org board; a member reads it live without controls @R
   await expect(versions.nth(0).getByTestId('whiteboard.history.action')).toHaveText('Edited');
   await expect(versions.nth(1).getByTestId('whiteboard.history.action')).toHaveText('Created');
   await expect(versions.nth(0).getByTestId('whiteboard.history.author')).toHaveText('Ada Admin');
-  // every page of versions is read: nothing further to read
-  await expect(history.getByTestId('whiteboard.history.list.older')).toHaveCount(0);
+  // the dialog shows every version: no link to the page of the history
+  await expect(history.getByTestId('whiteboard.history.overview.show-all')).toHaveCount(0);
   const toggle = versions.nth(0).getByTestId('whiteboard.history.diff.toggle');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(history.getByTestId('whiteboard.diff')).toHaveCount(0);
@@ -156,9 +156,13 @@ test('workgroup boards follow wg write and read; no project level @R-12.1 @R-12.
   // a workgroup Bob cannot read is not found
   await navigateInApp(bob.page, `/o/${org}/w/0190f000-0000-7000-8000-00000000abcd/whiteboard`);
   await expect(bob.page.getByTestId('whiteboard.not-found')).toBeVisible();
-  // an org this browser never verified stays loading
-  await navigateInApp(bob.page, `/o/0190f000-0000-7000-8000-00000000abcd/whiteboard`);
-  await expect(bob.page.getByTestId('whiteboard.loading')).toBeVisible();
+  // an org Bob is not in is not found (ADR-2813): no board of it, and the address stays
+  const foreign = '/o/0190f000-0000-7000-8000-00000000abcd/whiteboard';
+  await navigateInApp(bob.page, foreign);
+  await expect(bob.page.getByTestId('notfound.page')).toBeVisible();
+  await expect(bob.page.getByTestId('whiteboard.title')).toHaveCount(0);
+  await expect(bob.page.getByTestId('whiteboard.create')).toHaveCount(0);
+  await expect(bob.page).toHaveURL(`${baseURL!}${foreign}`);
 });
 
 test.describe('on a phone', () => {

@@ -1,7 +1,8 @@
 // Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the AI value overview of the org (ADR-1164, 06-web.md section
 // 9.3a) over 30 days - the overview, its full lists of every task, every person and every model of the period, the
-// assumptions with the prices per tier, and the counted subscriptions with their tiers (the founder is an admin of the
-// volume org; an org without subscriptions answers an empty list, so the page stands also where the data set has none).
+// assumptions with the prices per tier (every plan of both providers priced), and the counted subscriptions with their
+// tiers (the founder is an admin of the volume org; an org without subscriptions answers an empty list, so the page
+// stands also where the data set has none).
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 

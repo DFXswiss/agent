@@ -2,22 +2,13 @@
 // /v1/orgs/{org}/quotas`), on the page "Model access" of the category "AI subscriptions" (ADR-642): first the link to
 // the overview of the user's subscriptions (the own one included; until ADR-642 this section repeated the card "My
 // subscriptions" and the own subscription's windows), the last observed limit of the own subscription (shown here
-// only), then the operator's subscriptions when the organization may use
-// them (state, what is left of the binding window and the time named – both the hub's `free_percent` and `release_at`
-// – or "quota not readable"), the last observed limit time of each, and whether DFX access over OpenRouter is
-// available. Read when the organization changes, on "Reload" and again while the page is open (`useFreshReload`). The
-// organization is named and can be chosen in place (`ActiveOrg`, KOR-68).
+// only), then whether the organization may use the operator's pool - the permission alone: it says nothing of the
+// subscriptions released, through the pool or for the organization itself, which are rows of that list - and whether
+// DFX access over OpenRouter is available. Read when the organization changes, on "Reload" and again while the page is
+// open (`useFreshReload`). The organization is named and can be chosen in place (`ActiveOrg`, KOR-68).
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  type Limited,
-  loadOrgQuotas,
-  type OperatorSubscription,
-  type OrgQuotas,
-  SUBSCRIPTION_STATES,
-  subscriptionShare,
-} from '../../../../core/credentials/orgQuotas';
-import { formatPercent } from '../../../../core/monitoring/units';
+import { type Limited, loadOrgQuotas, type OrgQuotas } from '../../../../core/credentials/orgQuotas';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
@@ -39,55 +30,6 @@ function LimitLine({ limited, testId }: { readonly limited: Limited; readonly te
         ? t('model.org.limited', { time: clock(limited.at) })
         : t('model.org.limited.until', { time: clock(limited.at), until: clock(limited.until) })}
     </span>
-  );
-}
-
-function Subscription({ row }: { readonly row: OperatorSubscription }) {
-  const { t, locale } = useI18n();
-  const clock = useClock();
-  // what is left and the time named are the hub's (owner rule 2026-12-10), never computed on the browser's clock
-  const share = subscriptionShare(row);
-  const known = (SUBSCRIPTION_STATES as readonly string[]).includes(row.state);
-  const release = row.releaseAt;
-  return (
-    <li className="flex flex-col gap-1" data-testid="model-quotas.subscription" data-state={row.state}>
-      <div className="flex flex-wrap justify-between gap-2">
-        <span className="font-medium">{row.label}</span>
-        <span data-testid="model-quotas.subscription.state">
-          {t(known ? `model.org.state.${row.state}` : 'model.org.state.unknown')}
-        </span>
-      </div>
-      {share === null ? (
-        <span className="text-sm text-gray-600" data-testid="model-quotas.subscription.unreadable">
-          {t('model.org.unreadable')}
-        </span>
-      ) : (
-        <meter
-          className="h-3 w-full"
-          min={0}
-          max={1}
-          low={0.1}
-          high={0.3}
-          optimum={1}
-          value={share}
-          aria-label={t('model.org.free', { percent: formatPercent(share, locale) })}
-          data-testid="model-quotas.subscription.meter"
-        />
-      )}
-      {release !== null && (
-        <span className="text-sm text-gray-600" data-testid="model-quotas.subscription.release">
-          {row.state === 'exhausted'
-            ? t('model.org.until', { time: clock(release) })
-            : t('model.org.reset', { time: clock(release) })}
-        </span>
-      )}
-      {row.limitedAt !== null && (
-        <LimitLine
-          limited={{ at: row.limitedAt, until: row.until, readable: row.readable }}
-          testId="model-quotas.subscription.limited"
-        />
-      )}
-    </li>
   );
 }
 
@@ -114,23 +56,12 @@ function Details({ quotas }: { readonly quotas: OrgQuotas }) {
       )}
       <section className="flex flex-col gap-1" data-testid="model-quotas.operator">
         <h3 className="font-semibold">{t('model.org.operator')}</h3>
-        {!operator.granted && (
-          <p className="text-sm text-gray-600" data-testid="model-quotas.operator.not-granted">
-            {t('model.org.operator.not-granted')}
-          </p>
-        )}
-        {operator.granted && operator.subscriptions.length === 0 && (
-          <p className="text-sm text-gray-600" data-testid="model-quotas.operator.empty">
-            {t('model.org.operator.empty')}
-          </p>
-        )}
-        {operator.subscriptions.length > 0 && (
-          <ul className="flex flex-col gap-4">
-            {operator.subscriptions.map((row) => (
-              <Subscription key={row.label} row={row} />
-            ))}
-          </ul>
-        )}
+        <p
+          className="text-sm text-gray-600"
+          data-testid={`model-quotas.operator.${operator.granted ? '' : 'not-'}granted`}
+        >
+          {t(operator.granted ? 'model.org.operator.granted' : 'model.org.operator.not-granted')}
+        </p>
       </section>
       <p data-testid="model-quotas.platform" data-available={quotas.platformAvailable ? 'yes' : 'no'}>
         {t(quotas.platformAvailable ? 'model.org.platform.available' : 'model.org.platform.unavailable')}

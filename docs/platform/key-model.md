@@ -168,9 +168,9 @@ identity (its prompt is an event signed by itself); the session reads with the r
     Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (E-62): the central executor while in use; from P3 the guest holds a session grant, no model credential
   - At rest: `CK`-encrypted records at the hub; never on disk in clear
   - Never at: hub, VM disk
-- Key: Operator subscriptions and operator GitHub token ([ADR-052](adr/052-operator-subscriptions.md), [ADR-053](adr/053-operator-github-account.md))
-  - Holder: platform device only (target of [ADR-538](adr/538-a-runner-is-only-hardware.md), E-62: records sealed to the central platform key, used by the central executor only; the files end with the strip, P6)
-  - At rest: 0600 files of the runner account; this row describes the state built today
+- Key: Operator GitHub token ([ADR-053](adr/053-operator-github-account.md); the operator's subscriptions are records of the row above since 2026-12-27, [ADR-538](adr/538-a-runner-is-only-hardware.md) section 5a)
+  - Holder: platform device only (target of [ADR-538](adr/538-a-runner-is-only-hardware.md), E-62: a record sealed to the central platform key, used by the central executor only; the file ends with the strip, P6)
+  - At rest: 0600 file of the runner account; this row describes the state built today
   - Never at: hub, org devices, browsers
 
 ## 3. Scopes
@@ -1007,8 +1007,8 @@ bearing on keys).
   - Status: carried
   - Section: [§2](#2-keys-per-principal)
 - Concept: [E-07](KONZEPT.md#e-07)
-  - Bearing on the key model: Operator subscriptions on platform devices, outside the scope keys.
-    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): records used by the central executor only, behind the central model relay; no token file on a runner device from P6.
+  - Bearing on the key model: The operator's subscriptions are records of the operator's account under its `CK`, with `use: pool`.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): used by the central executor only, behind the central model relay; a token file on a runner device is none since 2026-12-27.
   - Status: carried
   - Section: [§2](#2-keys-per-principal)
 - Concept: [E-08](KONZEPT.md#e-08)
@@ -1449,7 +1449,7 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-98](KONZEPT.md#e-98)
-  - Bearing on the key model: Sessions work their task through and ask nothing; what only a person can do is an open step ([ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), [ADR-2911](adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)): a rule on how a session works, not on keys.
+  - Bearing on the key model: Sessions work their task through and ask nothing; they hand nothing to a person ([ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), [ADR-2911](adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)): a rule on how a session works, not on keys.
     The early-stop check reads a session's final text and a person's instruction only in the guest of the session's VM, as the moved-target check does; the hub receives the rule's version and the kind of an early stop, never the text, so no sealed content is opened.
     No new key, no new key holder.
   - Status: none
@@ -1458,6 +1458,17 @@ bearing on keys).
   - Bearing on the key model: The default model of a session without a chosen model is the 5.6 Opus model, and the hub's rule keeps a model away from a VM whose golden lacks the guest change it needs: a rule on models, not on keys.
     The release that brings the rule ships with the former default, the 5.5 Opus model, and a later change sets the 5.6 Opus model once every runner device is updated.
     The rollout was carried out on 2026-12-24 (#2367), and the 5.6 Opus model is the default.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-100](KONZEPT.md#e-100)
+  - Bearing on the key model: The subscriptions of all agent programs are treated the same: a rule on how the platform treats a record, not on who holds its key.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-101](KONZEPT.md#e-101)
+  - Bearing on the key model: A page shows only what the hub database holds, computed and fetched beforehand: a rule on where a shown value comes from, not on keys.
+    End-to-end sealed content and the hub-independent check of the verified log stay in the client with the keys they already need, as [E-58](KONZEPT.md#e-58) says.
     No new key, no new key holder.
   - Status: none
   - Section: –

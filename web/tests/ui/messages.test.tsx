@@ -403,6 +403,10 @@ describe('a conversation', () => {
     // a hidden page marks nothing read
     expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(0);
     expect(first.id).toBeTruthy();
+    // the page asks for the five messages it shows, no more
+    const asked = w.client.of('GET /v1/direct-messages');
+    const limits = asked.map((call) => new URL(call.target, 'https://hub').searchParams.get('limit'));
+    expect(new Set(limits)).toEqual(new Set(['5']));
   });
 
   it('marks the newest unread message of the other person read while the page is visible', async () => {
@@ -788,6 +792,22 @@ describe('a conversation', () => {
     expect(screen.queryByTestId('direct.not-member')).toBeNull();
   });
 
+  it('waits while the signed-in user is not known yet and reads the conversation once they are', async () => {
+    const w = await setup();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    conversations(w, []);
+    await bobThread(w);
+    act(() => w.store.update('me', (me) => ({ ...me, userId: null })));
+    open(w, `/o/${w.org}/messages/${w.bob.id}/all`);
+    expect(screen.getByTestId('direct.loading')).toBeInTheDocument();
+    expect(w.client.of('GET /v1/direct-messages')).toHaveLength(0);
+    act(() => w.store.update('me', (me) => ({ ...me, userId: w.ada.id })));
+    // whose own message is then "You"
+    const senders = (await screen.findAllByTestId('direct.message.from')).map((node) => node.textContent);
+    expect(senders).toContain('You');
+    expect(screen.queryByTestId('direct.loading')).toBeNull();
+  });
+
   it('shows a failure of the conversation with "Try again"', async () => {
     const w = await setup();
     conversations(w, []);
@@ -823,14 +843,16 @@ describe('the full list of a conversation', () => {
     expect(screen.queryByTestId('direct.message.reply')).toBeNull();
     readOn('direct.thread.all.rows');
     await waitFor(async () => expect(await texts()).toHaveLength(6));
-    expect(w.client.of('GET /v1/direct-messages')[1]!.target).toContain('before=page-2');
+    expect(w.client.of('GET /v1/direct-messages')[1]!.target).toContain('limit=50&before=page-2');
     fireEvent.change(screen.getByTestId('direct.thread.all.sort'), { target: { value: 'oldest' } });
     // a message without a readable time counts as the oldest
     await waitFor(async () => expect((await texts()).slice(0, 2)).toEqual(['answer to an old one', 'very old']));
     expect(screen.getByTestId('direct.thread.all.back')).toHaveAttribute('href', `/o/${w.org}/messages/${w.bob.id}`);
-    // a new frame reads the newest page again and drops the older pages
+    // a new frame reads both loaded pages again, and the older one stays
     act(() => pulse(w.store, w.org, w.bob.id));
-    await waitFor(async () => expect(await texts()).toHaveLength(5));
+    await waitFor(() => expect(w.client.of('GET /v1/direct-messages')).toHaveLength(4));
+    expect(w.client.of('GET /v1/direct-messages')[3]!.target).toContain('before=page-2');
+    expect(await texts()).toHaveLength(6);
   });
 
   it('says when "Load more" of the messages failed, until the newest page is read again', async () => {
@@ -961,6 +983,120 @@ describe('the reads of the screens', () => {
     act(() => hook.result.current.more());
     await waitFor(() => expect(hook.result.current.busy).toBe(false));
     expect(hook.result.current.load.status).toBe('ready');
+  });
+});
+
+describe('a new read of a paged list', () => {
+  const ids = (load: { readonly status: string; readonly data?: { readonly conversations: readonly unknown[] } }) =>
+    load.data?.conversations.map((row) => (row as { readonly with: string }).with) ?? load.status;
+
+  /** The conversations of `w` in pages of one row, each answer held until the test lets it go. */
+  async function held() {
+    const w = await setup();
+    const rows = [w.bob.id, w.carol.id, w.ada.id];
+    const waiting: { readonly before: string | null; readonly answer: (error?: Error) => Promise<void> }[] = [];
+    w.client.on('GET /v1/direct-messages/conversations', (_body, target) => {
+      const before = new URLSearchParams(target.split('?')[1]).get('before');
+      const at = before === null ? 0 : rows.indexOf(before) + 1;
+      return new Promise((resolve, reject) => {
+        waiting.push({
+          before,
+          answer: (error) =>
+            act(async () => {
+              if (error !== undefined) reject(error);
+              else
+                resolve({
+                  ...page(w.org, [conversation(rows[at]!)], { total: 3 }),
+                  complete: at === rows.length - 1,
+                  next_before: at === rows.length - 1 ? null : rows[at],
+                });
+            }),
+        });
+      });
+    });
+    const app = { store: w.store, tasks: w.context, client: w.client };
+    const { result } = renderHook(() => useConversations(w.org, true), {
+      wrapper: ({ children }: { readonly children: ReactNode }) => (
+        <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
+          <I18nProvider value={createI18n('en')}>{children}</I18nProvider>
+        </AppEnvProvider>
+      ),
+    });
+    const next = async () => {
+      await waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+      return waiting.shift()!;
+    };
+    const again = () => act(() => pulse(w.store, w.org, w.bob.id));
+    await (await next()).answer();
+    return { w, rows, result, next, again, waiting };
+  }
+
+  it('reads every loaded page again and shows them at once', async () => {
+    const { rows, result, next, again, waiting } = await held();
+    act(() => result.current.more());
+    await (await next()).answer();
+    expect(ids(result.current.load)).toEqual([rows[0], rows[1]]);
+    again();
+    await (await next()).answer();
+    // the first page alone changes nothing yet
+    expect(ids(result.current.load)).toEqual([rows[0], rows[1]]);
+    const second = await next();
+    expect(second.before).toBe(rows[0]);
+    await second.answer();
+    expect(ids(result.current.load)).toEqual([rows[0], rows[1]]);
+    expect(result.current.load).toMatchObject({ data: { nextBefore: rows[1], complete: false, total: 3 } });
+    // never more than what was loaded
+    expect(waiting).toHaveLength(0);
+  });
+
+  it('counts a page that was read meanwhile, and drops one that answers after the new read', async () => {
+    const { rows, result, next, again } = await held();
+    // a further page answers while the list is read again: the new read holds it too
+    act(() => result.current.more());
+    const further = await next();
+    again();
+    const first = await next();
+    await further.answer();
+    expect(ids(result.current.load)).toEqual([rows[0], rows[1]]);
+    await first.answer();
+    await (await next()).answer();
+    expect(ids(result.current.load)).toEqual([rows[0], rows[1]]);
+    // a further page answers after the new read: dropped, whether it is there or failed
+    for (const error of [undefined, new HubError('unavailable', 503)]) {
+      act(() => result.current.more());
+      const late = await next();
+      again();
+      await (await next()).answer();
+      await (await next()).answer();
+      await late.answer(error);
+      expect(ids(result.current.load)).toEqual([rows[0], rows[1]]);
+      expect(result.current).toMatchObject({ busy: false, moreError: null });
+    }
+  });
+
+  it('keeps the newest page when a further one fails, and reads all of them after a failed newest page', async () => {
+    const { rows, result, next, again, waiting } = await held();
+    act(() => result.current.more());
+    await (await next()).answer();
+    again();
+    await (await next()).answer(new HubError('unavailable', 503));
+    expect(result.current.load).toEqual({ status: 'error', code: 'unavailable' });
+    // nothing to page from below a failure
+    act(() => result.current.more());
+    expect(waiting).toHaveLength(0);
+    act(() => result.current.reload());
+    await (await next()).answer();
+    await (await next()).answer();
+    expect(ids(result.current.load)).toEqual([rows[0], rows[1]]);
+    again();
+    await (await next()).answer();
+    await (await next()).answer(new HubError('unavailable', 503));
+    expect(ids(result.current.load)).toEqual([rows[0]]);
+    expect(result.current.moreError).toBe('unavailable');
+    act(() => result.current.more());
+    expect(result.current.moreError).toBeNull();
+    await (await next()).answer();
+    expect(ids(result.current.load)).toEqual([rows[0], rows[1]]);
   });
 });
 

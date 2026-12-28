@@ -16,6 +16,7 @@ import { usableIdentities } from '../../core/github/identities';
 import { Info, InfoRow } from '../calm/Info';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { useAppEnv } from '../shell/context';
 import { useIdentities, useIdentityText } from '../settings/sections/github/identities';
 import { useOrgView } from '../screens/tasks/hooks';
@@ -88,22 +89,19 @@ export function IdentityChoice({
           {t('identities.task.label')}
         </label>
       </InfoRow>
-      <select
+      <PickerSelect
         id={id}
         className="min-h-11 rounded border border-gray-400 px-4"
+        options={[
+          { value: AUTOMATIC, label: t('identities.task.automatic') },
+          ...(stored ? [{ value, label: known === undefined ? t('identities.other') : text(known) }] : []),
+          ...usable.map((item) => ({ value: item.id, label: text(item) })),
+        ]}
         value={value}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-        data-testid={testId}
-      >
-        <option value={AUTOMATIC}>{t('identities.task.automatic')}</option>
-        {stored && <option value={value}>{known === undefined ? t('identities.other') : text(known)}</option>}
-        {usable.map((item) => (
-          <option key={item.id} value={item.id}>
-            {text(item)}
-          </option>
-        ))}
-      </select>
+        onChange={onChange}
+        testId={testId}
+      />
       {/* whose name the choice shows at GitHub is a consent: it stays in the open (C15) */}
       {company && (
         <p className="text-xs text-gray-600" data-testid={`${testId}.co-author`}>

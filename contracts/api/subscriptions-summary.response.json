@@ -31,7 +31,7 @@
       "additionalProperties": false
     },
     "owner_requests": {
-      "description": "the subscriptions that ask the caller to act, once for both variants (SUB-REFUSED): an own record the hub verifies whose `need` names a blocker, a token file that cannot be read; `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows, `count` their number - the figure \"Action needed\" of the page and its list \"Waiting for your login or check\"; an older hub sends none",
+      "description": "the subscriptions that ask the caller to act, once for both variants (SUB-REFUSED): an own record the hub verifies whose `need` names a blocker; `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows, `count` their number - the figure \"Action needed\" of the page and its list \"Waiting for your login or check\"; an older hub sends none; with `limit` the longest waiting ones first and at most that many, `count` stays the whole number",
       "type": "object",
       "properties": {
         "count": {
@@ -44,7 +44,7 @@
             "type": "string",
             "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|operator:[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"
           },
-          "maxItems": 6201,
+          "maxItems": 6400,
           "uniqueItems": true
         }
       },
@@ -55,7 +55,7 @@
       "additionalProperties": false
     },
     "general": {
-      "description": "Null only when the request asked for `variant=fable` (SUB-VARIANT) or the figures are not made yet (`order`).",
+      "description": "Null only when the request asked for `variant=fable` (SUB-VARIANT) or the figures are not made yet (`order`), and in a page of one list (`part`).",
       "anyOf": [
         {
           "$ref": "#/$defs/variant"
@@ -66,7 +66,7 @@
       ]
     },
     "fable": {
-      "description": "Null only when the request asked for `variant=general` (SUB-VARIANT) or the figures are not made yet (`order`).",
+      "description": "Null only when the request asked for `variant=general` (SUB-VARIANT) or the figures are not made yet (`order`), and in a page of one list (`part`).",
       "anyOf": [
         {
           "$ref": "#/$defs/variant"
@@ -118,6 +118,47 @@
         "restarted"
       ],
       "additionalProperties": false
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "owner_requests",
+        "urgency_holds",
+        "parts",
+        "subscriptions"
+      ],
+      "description": "the list this page is of; only in an answer to `part` that holds its page (not in one with `order`)"
+    },
+    "entries": {
+      "type": "array",
+      "description": "only in an answer to `part`: the rows of the page, each in the form its list has in the summary - the key of a subscription that asks the caller to act, an organization with its held tasks, a part of a total or a subscription with its figure",
+      "items": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|operator:[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"
+          },
+          {
+            "$ref": "#/$defs/held_org"
+          },
+          {
+            "$ref": "#/$defs/part"
+          },
+          {
+            "$ref": "#/$defs/subscription"
+          }
+        ]
+      },
+      "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to `part`"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only in an answer to `part`: every row of the list, exact"
     }
   },
   "required": [
@@ -154,30 +195,13 @@
         "orgs": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "org_id": {
-                "$ref": "../common.json#/$defs/uuid"
-              },
-              "held": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "general": {
-                "$ref": "#/$defs/percent_or_null"
-              },
-              "fable": {
-                "$ref": "#/$defs/percent_or_null"
-              }
-            },
-            "required": [
-              "org_id",
-              "held",
-              "general",
-              "fable"
-            ],
-            "additionalProperties": false
+            "$ref": "#/$defs/held_org"
           }
+        },
+        "orgs_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "only for a page: every such organization, exact"
         }
       },
       "required": [
@@ -280,7 +304,7 @@
       "additionalProperties": false
     },
     "subscription": {
-      "description": "one subscription: an own record (`key` its ID), a token file (`key` `operator:<label>`, with its `entry`) or, while the switch multi_agent is on, the caller's own subscription login of the second agent program (source `program`, `key` its record ID, `provider` its family, with `program`), its category, the client's verdict, its reading's time, the hub's state and release, its one figure (`free_percent` the product of its binding factors, 0 while not usable; `usable`; `at` its release or the reset of its tightest counted window) or null, its counted windows (`factors`) and the windows that are no factor (`uncounted`)",
+      "description": "one subscription: an own record (`key` its ID; with the query list=one of either provider, PR-3381) or, while the switch multi_agent is on and without the query list=one, the caller's own subscription login of the second agent program (source `program`, `key` its record ID, `provider` its family, with `program`), its category, the client's verdict, its reading's time, the hub's state and release, its one figure (`free_percent` the product of its binding factors, 0 while not usable; `usable`; `at` its release or the reset of its tightest counted window) or null, its counted windows (`factors`) and the windows that are no factor (`uncounted`)",
       "type": "object",
       "properties": {
         "key": {
@@ -313,7 +337,7 @@
           "$ref": "#/$defs/time_or_null"
         },
         "by_file": {
-          "description": "its reading is a token file's: a token file, or a record named like one without a reading of its own (its one window is the file's fullest, also when the file names none)",
+          "description": "always false: no reading is a token file's any more (2026-12-27); an older hub sends true for a token file and for a record named like one",
           "type": "boolean"
         },
         "unreadable": {
@@ -382,37 +406,13 @@
           "$ref": "objects.json#/$defs/operator_subscription"
         },
         "program": {
-          "description": "only with source `program` (the caller's own subscription login of the second agent program, while the switch multi_agent is on; `provider` its family): what it needs before it can be measured or used again, as `need` of `GET /v1/me/subscriptions` names it for a record, or null",
+          "description": "only with source `program`, never in an answer to list=one (the caller's own subscription login of the second agent program, while the switch multi_agent is on; `provider` its family): what it needs before it can be measured or used again, as `need` of `GET /v1/me/subscriptions` names it for a record, or null",
           "type": "object",
           "properties": {
             "need": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "cause": {
-                      "type": "string",
-                      "enum": [
-                        "provider_refused",
-                        "unreadable"
-                      ]
-                    },
-                    "blocker": {
-                      "type": "string",
-                      "enum": [
-                        "manual"
-                      ]
-                    },
-                    "since": {
-                      "$ref": "../common.json#/$defs/time"
-                    }
-                  },
-                  "required": [
-                    "cause",
-                    "blocker",
-                    "since"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "objects.json#/$defs/subscription_need"
                 },
                 {
                   "type": "null"
@@ -531,7 +531,7 @@
           "$ref": "#/$defs/time_or_null"
         },
         "total": {
-          "description": "SUB-OVERVIEW-COUNTS: how many subscriptions it holds, the number of `subscriptions`; an older hub sends none",
+          "description": "SUB-OVERVIEW-COUNTS: how many subscriptions it holds, the number of `subscriptions`, also when a page or `limit` names only some of them there; an older hub sends none",
           "type": "integer",
           "minimum": 0
         },
@@ -546,39 +546,9 @@
         "subscriptions": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "free_percent": {
-                "$ref": "#/$defs/percent_or_null"
-              },
-              "left": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "unverifiable",
-                      "unmeasured",
-                      "unreadable",
-                      "no-figure"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "key",
-              "free_percent",
-              "left"
-            ],
-            "additionalProperties": false
+            "$ref": "#/$defs/part"
           },
-          "maxItems": 6201
+          "maxItems": 6400
         }
       },
       "required": [
@@ -653,7 +623,7 @@
           "$ref": "#/$defs/time_or_null"
         },
         "total": {
-          "description": "SUB-OVERVIEW-COUNTS: how many subscriptions it holds, the number of `subscriptions`; an older hub sends none",
+          "description": "SUB-OVERVIEW-COUNTS: how many subscriptions it holds, the number of `subscriptions`, also when a page or `limit` names only some of them there; an older hub sends none",
           "type": "integer",
           "minimum": 0
         },
@@ -668,39 +638,9 @@
         "subscriptions": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "free_percent": {
-                "$ref": "#/$defs/percent_or_null"
-              },
-              "left": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "unverifiable",
-                      "unmeasured",
-                      "unreadable",
-                      "no-figure"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "key",
-              "free_percent",
-              "left"
-            ],
-            "additionalProperties": false
+            "$ref": "#/$defs/part"
           },
-          "maxItems": 6201
+          "maxItems": 6400
         },
         "groups": {
           "type": "array",
@@ -726,11 +666,11 @@
       "additionalProperties": false
     },
     "variant": {
-      "description": "every figure with the switch \"Fable\" off or on: the subscriptions, the categories (`sections`, `workspace` first) with their providers, the preview of the next 7 days and, when asked for, the course",
+      "description": "every figure with the switch \"Fable\" off or on: the subscriptions, the categories (`sections`, `workspace` first) with their providers, the preview of the next 7 days and, when asked for, the course; for a page (`limit`, `sort` or `before`) `subscriptions` and `orders` hold only the entries of the listed subscriptions, with the ranks and figures of all; `sections` does not follow the listed subscriptions: each of its totals, of a category and of a provider, holds its own first `limit` parts, the least free first and what is left out last, whatever `sort` and `before` say, with the figures of all",
       "type": "object",
       "properties": {
         "total": {
-          "description": "SUB-OVERVIEW-COUNTS: how many subscriptions it holds, the number of `subscriptions`; an older hub sends none",
+          "description": "SUB-OVERVIEW-COUNTS: how many subscriptions it holds, the number of `subscriptions`, also when a page or `limit` names only some of them there; an older hub sends none",
           "type": "integer",
           "minimum": 0
         },
@@ -739,7 +679,7 @@
           "items": {
             "$ref": "#/$defs/subscription"
           },
-          "maxItems": 6201
+          "maxItems": 6400
         },
         "orders": {
           "type": "object",
@@ -756,7 +696,7 @@
                   "rank": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 6200
+                    "maximum": 6399
                   }
                 },
                 "required": [
@@ -765,7 +705,7 @@
                 ],
                 "additionalProperties": false
               },
-              "maxItems": 6201
+              "maxItems": 6400
             },
             "usable_again": {
               "type": "array",
@@ -778,7 +718,7 @@
                   "rank": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 6200
+                    "maximum": 6399
                   }
                 },
                 "required": [
@@ -787,7 +727,7 @@
                 ],
                 "additionalProperties": false
               },
-              "maxItems": 6201
+              "maxItems": 6400
             }
           },
           "required": [
@@ -883,6 +823,10 @@
               "type": "null"
             }
           ]
+        },
+        "next_before": {
+          "$ref": "../common.json#/$defs/next_before",
+          "description": "the `before` of the next page, null at the end; only in an answer to a page"
         }
       },
       "required": [
@@ -965,7 +909,7 @@
                 ]
               },
               "held": {
-                "description": "the subscriptions of the line that do not recover without further use, per reason (`blocked`: the provider refused it, until a new login or until its current version is shown to work after the block by a reading or an answered request (a block of a session placed since such an end within 24 hours before it: only a new login); `unknown_release`: not usable without any known end): `count` their number, `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows; they count at `from`, as on the page, and are left out of every later point; an older hub sends no `held`, or items without `subscriptions`",
+                "description": "the subscriptions of the line that do not recover without further use, per reason (`blocked`: the provider refused it, until a new login or until its current version is shown to work after the block by a reading or an answered request (a block of a session placed since such an end within 24 hours before it: only a new login); `unknown_release`: not usable without any known end): `count` their number, `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows, with `limit` at most that many of them, while `count` stays the number of all; they count at `from`, as on the page, and are left out of every later point; an older hub sends no `held`, or items without `subscriptions`",
                 "type": "array",
                 "items": {
                   "type": "object",
@@ -988,7 +932,7 @@
                         "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|operator:[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"
                       },
                       "minItems": 1,
-                      "maxItems": 6201,
+                      "maxItems": 6400,
                       "uniqueItems": true
                     }
                   },
@@ -1017,6 +961,72 @@
         "to",
         "x",
         "lines"
+      ],
+      "additionalProperties": false
+    },
+    "part": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "provider": {
+          "description": "SUB-PROVIDER: the provider family of this subscription, as `provider` of its item in `subscriptions`; an older hub sends none",
+          "$ref": "#/$defs/provider"
+        },
+        "free_percent": {
+          "$ref": "#/$defs/percent_or_null"
+        },
+        "left": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "unverifiable",
+                "unmeasured",
+                "unreadable",
+                "no-figure"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "free_percent",
+        "left"
+      ],
+      "additionalProperties": false
+    },
+    "held_org": {
+      "type": "object",
+      "properties": {
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "held": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "general": {
+          "$ref": "#/$defs/percent_or_null"
+        },
+        "fable": {
+          "$ref": "#/$defs/percent_or_null"
+        },
+        "openai": {
+          "$ref": "#/$defs/percent_or_null",
+          "description": "the figure of the organization's subscriptions of the second agent program, which its sessions are held by; absent from an older hub"
+        }
+      },
+      "required": [
+        "org_id",
+        "held",
+        "general",
+        "fable"
       ],
       "additionalProperties": false
     }

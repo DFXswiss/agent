@@ -49,19 +49,24 @@ from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from agent_hub import features
+from agent_hub.audit.chain import StoredAudit
+from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import metrics
+from agent_hub.automerge import hubdecide, metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
-from agent_hub.contexts import involvement, same, store, watch, who
+from agent_hub.contexts import ci_runs, involvement, same, store, took_part, watch, who
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
 from agent_hub.db.whole import whole_results
 from agent_hub.device.access import DeviceView, device_view, device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.events.routes import parse_count
+from agent_hub.http import writelog
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
@@ -519,10 +524,19 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     # `later`, ADR-2431), with this hub's context as `PUT /v1/tasks/{task}/placement` binds it
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
-    answer = await _device_work(
-        context,
+    row = writelog.guard_row(
         principal,
-        lambda connection, view, device: watch.report(
+        method="POST",
+        route="/v1/device/pr-watch",
+        status=200,
+        code="ok",
+        path_params={},
+        query={},
+        at=now,
+    )
+
+    def work(connection: Any, view: DeviceView, device: UUID) -> tuple[dict[str, Any], StoredAudit | Waiting | None]:
+        found = watch.report(
             connection,
             view,
             device,
@@ -532,11 +546,16 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             effects=effects,
             counted=counted,
             core_org=core_org,
-        ),
-    )
+        )
+        return found, writelog.append_first(connection, context.read_log, row)
+
+    answer, first = await _device_work(context, principal, work)
+    if first is not None:
+        context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
     effects.flush()
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
+    hubdecide.wake_writers(counted)
     return answer
 
 
@@ -562,6 +581,51 @@ def _task_contexts(context: HubContext, user: UUID, task: UUID) -> dict[str, Any
 async def get_task_contexts(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_task_contexts, context, user, path_id(task))
+
+
+def _named_count(text: str | None, name: str, default: int, maximum: int) -> int:
+    """The number of the parameter `name`, 1 to `maximum` (`_count`), else `400 request_invalid` at its pointer."""
+    try:
+        return _count(text, default, maximum)
+    except HubError:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
+
+
+def _task_ci_runs(
+    context: HubContext, user: UUID, task: UUID, before: UUID | None, *, limit: int, events: int
+) -> dict[str, Any]:
+    def work(connection: Any) -> dict[str, Any]:
+        found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
+        if found is None:
+            raise HubError("not_found")
+        rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
+        return ci_runs.task_runs(connection, task, found[0], before=before, limit=limit, events=events)
+
+    return snapshot.read(context.pool, work)
+
+
+@router.get("/v1/tasks/{task}/ci-runs", auth="browser", right="task:read", read_resource="task.ci_runs")
+async def get_task_ci_runs(
+    context: Context,
+    principal: CurrentPrincipal,
+    task: str,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    events: str | None = None,
+) -> dict[str, Any]:
+    """One page of the runs of the platform's own CI of a task (`agent_hub.contexts.ci_runs`)."""
+    if before is not None and UUID7_RE.fullmatch(before) is None:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
+    return await asyncio.to_thread(
+        _task_ci_runs,
+        context,
+        cast(UUID, principal.principal_id),
+        path_id(task),
+        None if before is None else UUID(before),
+        limit=_named_count(limit, "limit", ci_runs.PAGE_DEFAULT, ci_runs.PAGE_MAX),
+        events=_named_count(events, "events", ci_runs.EVENTS_DEFAULT, ci_runs.EVENTS_MAX),
+    )
 
 
 def _task_log(context: HubContext, user: UUID, task: UUID, read: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
@@ -695,10 +759,7 @@ def _people(value: str | None) -> int | None:
     """The query `people`, from 1 to `store.PEOPLE_MAX`, else `400 request_invalid` at `/people`; None without it."""
     if value is None:
         return None
-    try:
-        return _count(value, store.PEOPLE_MAX, store.PEOPLE_MAX)
-    except HubError:
-        raise HubError("request_invalid", detail={"pointers": ["/people"]}) from None
+    return _named_count(value, "people", store.PEOPLE_MAX, store.PEOPLE_MAX)
 
 
 def _by_person(context: HubContext) -> bool:
@@ -1033,13 +1094,15 @@ async def get_core_reviews(
     head: str,
     number: str | None = None,
     follows: str | None = None,
+    base: str | None = None,
 ) -> dict[str, Any]:
     """The review facts of the head `head` of a pull request of a core repository as the hub counts them - while
     `pull_records_all_repositories` is on also of one outside the core list the hub keeps a row of -, the one read
     of every place of a device that waits for Review 1 or Review 2 (`pulls.device_reviews`, switch `records_decide`):
     a malformed owner, name or head names nothing (`404 not_found`), as for the device's pull route; a malformed
     `number` is `400 request_invalid`; without `number` the pull request whose current head is `head`. `follows=1` asks
-    for `review2_follows` as well, any other value is `400 request_invalid`."""
+    for `review2_follows` as well, any other value is `400 request_invalid`; `base` beside it is the base the device
+    judges, 1 to 255 characters."""
     if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
         raise HubError("not_found")
     if device_reviews.SHA_RE.fullmatch(head) is None:
@@ -1051,22 +1114,35 @@ async def get_core_reviews(
         asked = int(number)
     if follows not in (None, "1"):
         raise HubError("request_invalid", detail={"pointers": ["/follows"]})
+    if base is not None and not 1 <= len(base) <= device_reviews.BASE_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/base"]})
+    after = None if follows is None else device_reviews.Follows(base)
     core_org, switches = context.config.core_repos_org, context.config.features
     return await _device_read(
         context,
         principal,
         lambda connection, view, _device: device_reviews.device_reviews(
-            connection, view, core_org, (f"{owner}/{name}", head, asked), switches=switches, follows=follows is not None
+            connection, view, core_org, (f"{owner}/{name}", head, asked), switches=switches, follows=after
         ),
     )
 
 
-def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+def _involvement(
+    context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str, *, page: paging.Window | None
+) -> dict[str, Any]:
+    def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return involvement.read(
-            connection, wg, epoch, tag, now=context.clock(), online_seconds=context.config.device_online_seconds
-        )
+        now, online_seconds = context.clock(), context.config.device_online_seconds
+        if page is None:
+            return involvement.read(connection, wg, epoch, tag, now=now, online_seconds=online_seconds)
+        place = (wg, epoch, tag)
+        part = took_part.read(connection, [place], page, now=now, online_seconds=online_seconds)
+        return {**part.answers.get(place, involvement.EMPTY), **part.extra()}
+
+    if page is not None:  # one snapshot for the page and its total
+        return snapshot.read(context.pool, work)
+    with context.pool.connection() as connection:
+        return work(connection)
 
 
 @router.get(
@@ -1076,10 +1152,18 @@ def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str
     read_resource="workgroup.pr_involvement",
 )
 async def get_pr_involvement(
-    context: Context, principal: CurrentPrincipal, wg: str, epoch: str, tag: str
+    context: Context,
+    principal: CurrentPrincipal,
+    wg: str,
+    epoch: str,
+    tag: str,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_involvement, context, user, *_link_path(wg, epoch, tag))
+    page = took_part.window(before, limit)
+    return await asyncio.to_thread(_involvement, context, user, *_link_path(wg, epoch, tag), page=page)
 
 
 def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datetime) -> tuple[bool, dict[str, Any]]:
@@ -1130,16 +1214,31 @@ def _places(at: list[str] | None) -> list[who.Place]:
     return found
 
 
-def _who(context: HubContext, user: UUID, places: list[who.Place]) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+def _who(context: HubContext, user: UUID, places: list[who.Place], page: paging.Window | None) -> dict[str, Any]:
+    def work(connection: Any) -> dict[str, Any]:
         return who.lookup(
-            connection, user, places, now=context.clock(), online_seconds=context.config.device_online_seconds
+            connection,
+            user,
+            places,
+            now=context.clock(),
+            online_seconds=context.config.device_online_seconds,
+            page=page,
         )
+
+    if page is not None:  # one snapshot for the page and its total
+        return snapshot.read(context.pool, work)
+    with context.pool.connection() as connection:
+        return work(connection)
 
 
 @router.get("/v1/me/pr-involvement", auth="browser", right="user", read_resource="me.pr_involvement")
 async def get_my_pr_involvement(
-    context: Context, principal: CurrentPrincipal, *, at: Annotated[list[str] | None, Query()] = None
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    at: Annotated[list[str] | None, Query()] = None,
+    before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_who, context, user, _places(at))
+    return await asyncio.to_thread(_who, context, user, _places(at), took_part.window(before, limit))

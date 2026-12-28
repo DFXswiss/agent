@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-24), option 2 of section 1, the orchestrator's decision of 2026-12-24 for part 3 of the subscription step table (#2469), reversible by the owner; the storing of the name keys (section 2.6) stays open as the owner's decision.
 It amends [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) section 2 l and its consequences (every usable subscription is still shown, but across pages, not in one answer) and [ADR-091](091-subscriptions-at-a-glance.md) section 3e (the totals, the preview and the course are prepared or paged by the hub, the rows come page by page).
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): sections 2.4 and 2.6 - a token file is no subscription any more, so no row is one, nothing is folded by a name, and no key of a name needs to be stored.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -98,7 +99,7 @@ A job of the hub, `subscriptions.prepare_summary`, keeps per caller and variant 
 
 - `sections` and `groups` with their totals, `usable`, `counted`, `unreadable`, `view_only`, `unverifiable` and `next_release`;
 - `preview` (the outlook per line for 7 days, its `changes`, `milestones` and `held`) and the lines of `ahead` for the ranges of the web;
-- `owner_requests` (its count and keys; only own records and token files ask, so at most 1,200 keys);
+- `owner_requests` (its count and keys; only own records ask, so at most 200 keys);
 - the rank of every row in each order of "Sorted by" (`least_free`, `usable_again`, `name` as far as the hub knows names, section 2.4), as rows of a table keyed by caller, variant, order and rank.
 
 The course lines of `history` are not prepared in a second format: the course is paged from the step table of #2448, every point kept, as ADR-2469 decides (#2469); each page's answer holds the course of the subscriptions of the pages so far, summed by the hub.
@@ -135,8 +136,8 @@ Every statement of the job reads and writes in batches that stay within 100 ms, 
 - The client loads the pages one after the other and shows what it has; until the last page it names the list and the course incomplete and never shows a part of them as all of them.
 - Nothing is capped: every subscription the caller's sessions may use is reachable through the pages.
 - The order by name: the names of the caller's own records are sealed, so the hub cannot rank them by name.
-  - In the order `name` the first page holds every own record (at most 200, `MAX_SUBSCRIPTIONS`), which the client orders by name as today; the token files follow by their label and the subscriptions of other owners by their label `shared-<last eight characters of the ID>`, both of which the hub knows, `PAGE` per page.
-  - The search of `/subscriptions/all` over names stays in the client for the own records; for token files and subscriptions of other owners the request takes `match`, a part of the label, and pages the matching rows.
+  - In the order `name` the first page holds every own record (at most 200, `MAX_SUBSCRIPTIONS`), which the client orders by name as today; the subscriptions of other owners follow by their label `shared-<last eight characters of the ID>`, which the hub knows, `PAGE` per page.
+  - The search of `/subscriptions/all` over names stays in the client for the own records; for subscriptions of other owners the request takes `match`, a part of the label, and pages the matching rows.
 - `orders` of today (the ranks of every row) leaves the answer: the page is already in the order.
 
 #### 2.5 Which fields move
@@ -155,10 +156,11 @@ Every statement of the job reads and writes in batches that stay within 100 ms, 
 
 #### 2.6 The fold of names and the verdicts
 
-- Today the request folds a record named like a token file with that file by the keys the client sends in `names`, and reads each record's verdict at the request.
-- The job cannot see a request's `names`, so the fold moves into the job: the client stores the keys of its records' names (`PUT /v1/me/subscriptions/name-keys`, the same keys it sends today) when a record or a name changes, and the job folds by the stored keys.
-  - The hub keeps a key it already receives with every request today; whether it may keep it is the open case of PR 898 ("it needs a change of what is stored sealed"); the decision of 2026-12-24 does not settle it, and it stays open as the owner's decision.
-- If the keys may not be stored, the fold leaves the totals and the course: a record named like a token file counts twice there until the token files end ([ADR-538](538-a-runner-is-only-hardware.md), P6), and only the page folds, by the keys of the request.
+- Settled 2026-12-27: there is no fold of names any more, because no token file is a subscription ([ADR-538](538-a-runner-is-only-hardware.md) section 5a).
+  Until then the request folded a record named like a token file with that file, by the keys the client sent in `names`.
+- So the client stores no keys of its records' names, and the route `PUT /v1/me/subscriptions/name-keys` proposed for them is not needed.
+  The question whether the hub may keep such a key (PR 898) ends with it.
+- `names` of the request is accepted and ignored; clients from before 2026-12-27 still send it.
 - The verdict comes from the database (`agent_hub.subscriptions.verdict`), so the job reads it as the request does today; a change of it triggers a pass (section 2.3).
 
 #### 2.7 The web and the agent tool

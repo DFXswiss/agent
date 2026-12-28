@@ -51,12 +51,16 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import combinations, defaults
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.auth.approval_keys import OF_APPROVAL
 from agent_hub.billing import credit
+from agent_hub.config import HubConfig
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
 from agent_hub.merging.policy import TokenSource
+from agent_hub.orgs.logs import platform_state
 from agent_hub.release import approvals, facts, gate, review, rollout
 from agent_hub.release.rollout import Outcome
 from agent_hub.release.text import MAX_VALIDITY
@@ -255,19 +259,28 @@ def request_of(connection: Connection, task: UUID) -> str | None:
     return None if row is None else str(row[0])
 
 
-def access(connection: Connection, user: UUID, org: UUID, now: datetime) -> bool:
-    """Whether a task of `user` in `org` has a model access to run on, by the person's access setting: an own record,
-    a subscription released for the organization, or DFX access while the organization has credit. It says nothing of a
-    limit that is used up right now, and nothing of one device: that the access decision answers at the start."""
-    walked = reach.preference(connection, None, user)
-    if walked is not None:
-        found = reach.subscriptions(connection, org, user, auto=walked == reach.AUTO)
-        return bool(found.owners()) or (walked == reach.AUTO and not credit.exhausted(connection, org, now))
-    if connection.execute(
-        "SELECT 1 FROM hub.user_settings WHERE user_id = %s AND model_access = 'api_key'", (user,)
-    ).fetchone():
-        return connection.execute(OWN_KEY, (user, reach.OWN_API_KEY)).fetchone() is not None
-    return not credit.exhausted(connection, org, now)
+def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, wg: UUID, now: datetime) -> bool:
+    """Whether the canary `user` would create in the workgroup `wg` of `org` now has a model access to run on. It runs
+    what every new task without a choice of its own runs (`agents.defaults.within`: the workgroup's default, else the
+    person's current access), of either agent program: a subscription the placement counts for that program
+    (`reach.subscriptions`; for the first one the released ones of the operator's pool too - the grant of the pool alone
+    is none), the person's own API key of that program, or DFX access while the organization has credit. While the
+    feature `multi_agent` is off the person's access setting decides, as for every task then. It says nothing of a limit
+    that is used up right now, and nothing of one device: that the access decision answers at the start."""
+    admin_on = config.features.enabled(ADMIN_PRIVATE_ACCESSES)
+    if config.features.enabled(MULTI_AGENT):
+        pinned, _model = defaults.within(connection, wg, user, config.platform_root_key, None, admin_on=admin_on)
+        walk = reach.Walk(pinned.kind, pinned)
+    else:
+        walk = reach.walked(connection, None, user)
+    if walk.reaches():
+        platform = platform_state(connection, config.platform_root_key) if walk.program is None else None
+        if reach.subscriptions(connection, org, user, walk, private=admin_on, platform=platform).owners():
+            return True
+    elif walk.kind == combinations.API_KEY:
+        kind = reach.OWN_API_KEY if walk.program is None else walk.program.credential_kind
+        return connection.execute(OWN_KEY, (user, kind)).fetchone() is not None
+    return walk.kind in (reach.AUTO, combinations.PLATFORM) and not credit.exhausted(connection, org, now)
 
 
 def created(connection: Connection, wg: UUID, requests: list[str]) -> list[str]:

@@ -4,6 +4,8 @@
 // organization where the user alone writes and no write release to support exists; a tool that reaches a work or test
 // VM needs the release for one task as well (`VaultVm`). A refusal is shown with its reason.
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { addressWith } from '../../../../core/calm/query';
 import { ORG, WG } from '../../../../core/log/state';
 import { requestErrorCode } from '../../../../core/requests/client';
 import {
@@ -17,12 +19,21 @@ import {
 } from '../../../../core/vault/items';
 import { CopyButton } from '../../../calm/CopyButton';
 import { Info } from '../../../calm/Info';
+import { OVERVIEW_LIMIT } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
+import { CheckPicker } from '../../../lists/CheckPicker';
 import { useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
-import { type UnknownNames, useReleasable, type WorkgroupFormat, WorkgroupLabel } from '../../ReleaseChoice';
+import {
+  type UnknownNames,
+  useReleasable,
+  useWorkgroupNames,
+  type WorkgroupFormat,
+  WorkgroupLabel,
+} from '../../ReleaseChoice';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
+import { WORKGROUPS_PATH } from './paths';
 
 /** The task IDs of their text: one per line (or separated by spaces or commas). */
 export const idsOf = (text: string): string[] => text.split(/[\s,]+/).filter((id) => id !== '');
@@ -60,7 +71,7 @@ export function CopyIds({
 /** The organization whose directory names a workgroup of the item's policy: the item's own for a workgroup or
  *  organization collection (the hub takes only workgroups of it, `agent_hub.vault.store.check_policy`), for a personal
  *  item (which has none) the one the user can release the workgroup in (undefined outside it). */
-function useOrgOf(meta: Pick<Meta, 'org'>): (wg: string) => string | undefined {
+export function useOrgOf(meta: Pick<Meta, 'org'>): (wg: string) => string | undefined {
   const releasable = useReleasable();
   return (wg) => meta.org ?? releasable.get(wg);
 }
@@ -68,7 +79,7 @@ function useOrgOf(meta: Pick<Meta, 'org'>): (wg: string) => string | undefined {
 /** The texts of the shared `WorkgroupLabel` for a policy's workgroups: named from the directory of their organization
  *  (`useOrgOf`) - also a workgroup the user has no explicit access to (an organization's admin, an archived workgroup) -
  *  and in words until the names are read or when the organization is not known, never a part of an ID (ADR-796 C9). */
-function useWorkgroupTexts(): { readonly format: WorkgroupFormat; readonly unknown: UnknownNames } {
+export function useWorkgroupTexts(): { readonly format: WorkgroupFormat; readonly unknown: UnknownNames } {
   const { t } = useI18n();
   return {
     format: (workgroup, org) => t('vault-view.workgroup', { workgroup, org }),
@@ -89,10 +100,10 @@ export function policyChoices(
   return [...new Set([...allowed, ...meta.policy.wgs])];
 }
 
-/** The policy in words (the workgroups by name, the named tasks by their IDs on demand, the tools by name). An empty
- *  list is no list to show: the hub lets no workgroup, no task or no tool use the item (03-api), and the summary says
- *  so. */
-export function PolicySummary({ meta }: { readonly meta: Pick<Meta, 'org' | 'policy'> }) {
+/** The policy in words (the first ten workgroups by name with a link to all of them, the named tasks by their IDs on
+ *  demand, the tools by name). An empty list is no list to show: the hub lets no workgroup, no task or no tool use the
+ *  item (03-api), and the summary says so. */
+export function PolicySummary({ meta }: { readonly meta: Pick<Meta, 'id' | 'org' | 'policy'> }) {
   const { t } = useI18n();
   const orgOf = useOrgOf(meta);
   const texts = useWorkgroupTexts();
@@ -105,12 +116,21 @@ export function PolicySummary({ meta }: { readonly meta: Pick<Meta, 'org' | 'pol
         <>
           <p>{t('vault-view.policy.wgs')}</p>
           <ul className="ml-4 list-disc">
-            {policy.wgs.map((wg) => (
+            {policy.wgs.slice(0, OVERVIEW_LIMIT).map((wg) => (
               <li key={wg}>
                 <WorkgroupLabel org={orgOf(wg)} wg={wg} format={texts.format} unknown={texts.unknown} />
               </li>
             ))}
           </ul>
+          {policy.wgs.length > OVERVIEW_LIMIT && (
+            <Link
+              className="inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+              to={addressWith(WORKGROUPS_PATH, { item: meta.id })}
+              data-testid="vault.policy.show-all"
+            >
+              {t('calm.overview.show-all.more')}
+            </Link>
+          )}
         </>
       )}
       {policy.tasks === null ? (
@@ -157,6 +177,7 @@ export function VaultPolicy({
   const orgWorkgroups = orgState === null ? [] : [...orgState.workgroups.keys()].filter((wg) => orgState.writable(wg));
   const { policy } = item.meta;
   const shown = policyChoices(item.meta, [...releasable.keys()], orgWorkgroups);
+  const name = useWorkgroupNames(shown, orgOf, texts.format, texts.unknown);
   const [wgs, setWgs] = useState<readonly string[]>(policy.wgs);
   const [anyTask, setAnyTask] = useState(policy.tasks === null);
   const [tasks, setTasks] = useState((policy.tasks ?? []).join('\n'));
@@ -190,17 +211,14 @@ export function VaultPolicy({
           )}
         </legend>
         {shown.length === 0 && <p data-testid="vault.policy.no-wgs">{t('vault-view.policy.no-wgs')}</p>}
-        {shown.map((wg) => (
-          <label key={wg} className="flex min-h-11 items-center gap-2">
-            <input
-              type="checkbox"
-              checked={wgs.includes(wg)}
-              onChange={() => setWgs(toggle(wgs, wg))}
-              data-testid={`vault.policy.wg.${wg}`}
-            />
-            <WorkgroupLabel org={orgOf(wg)} wg={wg} format={texts.format} unknown={texts.unknown} />
-          </label>
-        ))}
+        <CheckPicker
+          options={shown.map((wg) => ({ id: wg, name: name(wg) }))}
+          chosen={wgs}
+          onToggle={(wg) => setWgs(toggle(wgs, wg))}
+          attributes={(wg) => ({ 'data-testid': `vault.policy.wg.${wg}` })}
+          testId="vault.policy.wgs"
+          label={t('lists.picker.workgroups')}
+        />
       </fieldset>
       <fieldset className="flex flex-col gap-1">
         <legend className="font-medium">{t('vault-view.policy.tasks.label')}</legend>

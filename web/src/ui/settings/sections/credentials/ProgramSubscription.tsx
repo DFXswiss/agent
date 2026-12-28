@@ -4,31 +4,41 @@
 // with `expected_version`), opened by the devices that hold the user's `CK`. Two ways in: the login on a device
 // (`ProgramLogin.tsx`, the request `program.login`, like the first program's login: the device stores the record
 // itself), or a password field for a login's token and an optional expiry; the field is cleared after saving and the
-// token is never shown again. An active admin of an organization moves the stored login there (`MoveToOrg`, ADR-1882 as
-// amended on 2026-12-25).
+// token is never shown again. Its name, its note and a move to an organization are on "Manage subscriptions", as for
+// every subscription (PR-3381).
 import { type FormEvent, useState } from 'react';
 import { programSubscriptionBody, putCredential } from '../../../../core/credentials/records';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { MoveToOrg } from '../../../subscriptions/MoveSubscription';
-import { useAdminOrgs } from '../../../subscriptions/orgNames';
 import { useReason } from '../github/reason';
-import { BUTTON, PRIMARY } from './DevicePicker';
+import { PRIMARY } from './DevicePicker';
 import { ProgramLogin } from './ProgramLogin';
-import '../../../../core/i18n/lazy/subscription-login';
 
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 const TEST_ID = 'openai-subscription';
+const NOTHING = () => undefined;
 
-export function ProgramSubscription({ stored, onSaved }: { readonly stored: boolean; readonly onSaved: () => void }) {
+export function ProgramSubscription({
+  stored,
+  ended = false,
+  onSaved,
+  asked = false,
+  onAsked = NOTHING,
+}: {
+  readonly stored: boolean;
+  /** Whether the stored login has ended (`LoginState`). */
+  readonly ended?: boolean;
+  readonly onSaved: () => void;
+  /** Whether a link asks for the login, and what clears that request once it is answered (`ProgramLogin`). */
+  readonly asked?: boolean;
+  readonly onAsked?: () => void;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
   const [token, setToken] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
-  const [moving, setMoving] = useState(false);
-  const adminOf = useAdminOrgs();
   const [status, setStatus] = useState<Status>('idle');
   const body = programSubscriptionBody(token, expiresAt);
   const save = async (event: FormEvent) => {
@@ -48,7 +58,7 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
   return (
     <div className="flex flex-col gap-2" data-testid={TEST_ID}>
       <h3 className="font-semibold">{t('credentials.program-subscription.title')}</h3>
-      <ProgramLogin stored={stored} onDone={onSaved} />
+      <ProgramLogin login={{ stored, ended }} onDone={onSaved} asked={asked} onAsked={onAsked} />
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
         <label htmlFor={`${TEST_ID}-input`}>
           {stored ? t('credentials.program-subscription.replace') : t('credentials.program-subscription.label')}
@@ -83,27 +93,6 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
           {t('credentials.program-subscription.save')}
         </button>
       </form>
-      {stored && adminOf.length > 0 && !moving && (
-        <button
-          type="button"
-          className={`${BUTTON} self-start`}
-          onClick={() => setMoving(true)}
-          data-testid={`${TEST_ID}.move`}
-        >
-          {t('subscription-login.move.to-org')}
-        </button>
-      )}
-      {/* also once the login is gone from the own ones: the form still says what the move could not compare */}
-      {moving && (
-        <MoveToOrg
-          target={{ program: 'openai' }}
-          onMoved={() => {
-            setMoving(false);
-            onSaved();
-          }}
-          onClose={() => setMoving(false)}
-        />
-      )}
       {status === 'saved' && (
         <p role="status" data-testid={`${TEST_ID}.saved`}>
           {t('credentials.program-subscription.saved')}

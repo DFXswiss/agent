@@ -113,12 +113,16 @@ def test_the_owner_answers_in_any_case_and_an_unknown_one_not_at_all(desk: Desk,
         assert get(desk, path, status=404, name="-out-of-form") == unknown
 
 
-@pytest.mark.parametrize(("path", "params"), [("", {}), ("/entries", {}), ("/entries", {"repo": "secret"})])
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [("", {}), ("/entries", {}), ("/entries", {"repo": "secret"}), ("/entries", {"state": "skipped"})],
+)
 def test_a_non_member_reads_neither_a_name_nor_a_number(desk: Desk, seed: Seed, path: str, params: Json) -> None:
     """ADR-1137 section 8: whoever is no member gets the answer of an unknown owner, asking for the private repository
     itself included, through this organization and through an own one."""
     held(seed, (secret := repo(seed, "invented/secret", private=True)))
-    entry(seed, secret, "a private run")
+    entry(seed, secret, "a private run", ignored_until=seed.now + DAY)
+    marked(seed, secret, 1, path="tests/hidden.test.ts")
     stranger = desk.scene.stranger
     other = desk.world.public_org(stranger)
     unknown = get(desk, path, status=404, name="nobody", **params)
@@ -127,6 +131,7 @@ def test_a_non_member_reads_neither_a_name_nor_a_number(desk: Desk, seed: Seed, 
     assert (foreign.status_code, foreign.json()) == (404, unknown)
     assert "secret" not in foreign.text
     assert "private run" not in foreign.text
+    assert "hidden" not in foreign.text
     assert get(desk, path, **params)["repos"][0]["repo"] == "invented/secret"  # a member reads it
 
 
@@ -556,13 +561,15 @@ def test_a_passed_gate_and_a_repository_without_one_hold_nothing(desk: Desk, see
 
 
 @pytest.mark.parametrize(("conclusion", "state"), [(None, "missing"), ("failure", "failed")])
-def test_a_declared_gate_without_items_is_named_beside_every_other_reason(
+def test_a_named_gate_without_items_is_named_beside_every_other_reason(
     desk: Desk, seed: Seed, conclusion: str | None, state: str
 ) -> None:
     """This repository posts the gate as one status: only the gate knows all it waits for, so a red row of a list does
     not stand for it."""
     one = repo(seed, "dfxswiss/agent")
     release(seed, one)
+    rule = {"repo": "dfxswiss/agent", "base": "main", "merge_after": "release_gate", "pulls": "all"}
+    seed.insert("core_merge_rule", {**rule, "org_id": seed.org, "set_at": seed.now})
     for name in lists.LISTS:
         held(seed, one, name, "staging")
     if conclusion is not None:
@@ -578,6 +585,30 @@ def test_a_declared_gate_without_items_is_named_beside_every_other_reason(
     assert of()[1] == gate
 
 
+def test_a_gate_the_setting_names_is_missing_without_its_status(desk: Desk, seed: Seed) -> None:
+    """The merge waits for the gate the organization's setting names for `main` (`agent_hub.automerge.mergerules`), so
+    the page says so; a rule taken back, of another repository or of another organization names none."""
+    one = repo(seed)
+    release(seed, one)
+    for name in lists.LISTS:
+        held(seed, one, name, "staging")
+    rule = {"base": "main", "pulls": "all", "set_at": seed.now}
+    for org, full_name, after in (
+        (seed.org, "invented/two", "release_gate"),
+        (seed.id(), "invented/one", "release_gate"),
+        (seed.org, "invented/one", "both"),
+    ):
+        seed.insert("core_merge_rule", {**rule, "org_id": org, "repo": full_name, "merge_after": after})
+    assert holds(desk) == []
+    seed.run(
+        "UPDATE hub.core_merge_rule SET merge_after = 'release_gate' WHERE org_id = %(org)s AND repo = 'invented/one'",
+        {"org": seed.org},
+    )
+    assert holds(desk) == [{"kind": "gate", "item": owner.GATE, "state": "missing"}]
+    check(seed, one, owner.GATE, "success")
+    assert holds(desk) == []
+
+
 @pytest.mark.parametrize("conclusion", [None, "failure"])
 def test_the_own_job_of_the_gate_is_no_item_of_it(desk: Desk, seed: Seed, conclusion: str | None) -> None:
     """The job that posts the gate is a check run of the workflow of that name: while it runs or after it broke, the
@@ -590,6 +621,215 @@ def test_the_own_job_of_the_gate_is_no_item_of_it(desk: Desk, seed: Seed, conclu
     assert [item for item in found if item["kind"] in ("checks", "gate")] == [
         {"kind": "gate", "item": owner.GATE, "state": "failed"}
     ]
+
+
+# --- the table of the ignored ---------------------------------------------------------------------------------------
+
+
+def marked(seed: Seed, repo_id: str, *lines: int, path: str = "tests/a.test.ts", **values: Any) -> None:
+    """The hub's read of the markers of a repository, with one marker for each line."""
+    read = {"head_sha": SHA_A, "read_at": seed.now, **values}
+    read["markers"] = None if read["head_sha"] is None else len(lines)
+    seed.insert(
+        "core_skip_read",
+        {"org_id": seed.org, "repo_id": repo_id, "branch": "develop", "started_at": seed.now - HOUR, **read},
+    )
+    for line in lines:
+        row = {"org_id": seed.org, "repo_id": repo_id, "path": path, "line": line, "kind": "skip"}
+        seed.insert("core_skip", row)
+
+
+def cell(state: str, count: int | None, at: datetime | None) -> Json:
+    return {"state": state, "count": count, "read_at": None if at is None else format_time(at)}
+
+
+def test_the_table_of_the_ignored_has_the_most_ignored_first(desk: Desk, seed: Seed) -> None:
+    now = seed.now
+    bare, few, most, alike = (repo(seed, f"invented/{name}") for name in ("bare", "few", "most", "alike"))
+    for name in lists.LISTS:
+        held(seed, bare, name, seen_sha=None, blob_sha=None, written_at=None)
+        held(seed, few, name)
+        held(seed, most, name)
+        held(seed, alike, name)
+        for index in range(3):
+            entry(seed, most, f"ignored {index}", name, ignored_until=now + DAY)
+        entry(seed, most, "counts", name)
+        entry(seed, most, "elsewhere", name, branch="staging", ignored_until=now + DAY)
+    marked(seed, bare)
+    marked(seed, few, 4)
+    marked(seed, most, 1)
+    marked(seed, alike, 4)
+    table = get(desk)["ignored_by_repo"]
+    assert [row["repo"] for row in table] == [f"invented/{name}" for name in ("most", "alike", "few", "bare")]
+    assert table[0] == {
+        "repo": "invented/most",
+        "measurements": cell("current", 3, now),
+        "tests": {**cell("current", 4, now), "runs": 3, "markers": 1},
+    }
+    # a repository with a list and nothing ignored has a real zero, one that keeps neither has none
+    assert table[2]["measurements"] == cell("current", 0, now)
+    assert table[3]["measurements"] == cell("none", None, None)
+    assert table[3]["tests"] == {**cell("none", None, now), "runs": None, "markers": 0}
+
+
+@pytest.mark.parametrize(
+    ("values", "state", "count"),
+    [
+        ({}, "current", 1),
+        ({"started_at": 0}, "current", 1),
+        ({"head_sha": SHA_B}, "waiting", 1),  # the branch has a newer head
+        ({"read_at": -2, "started_at": 0}, "running", 1),
+        ({"read_at": None, "head_sha": None, "started_at": 0}, "running", None),
+        ({"read_at": None, "head_sha": None, "started_at": -1}, "failed", None),  # it broke off with its process
+        ({"failed_at": 0, "failure": "timeout", "read_at": -9}, "failed", 1),
+        ({"failed_at": 0, "failure": "timeout", "read_at": None, "head_sha": None}, "failed", None),
+    ],
+    ids=str,
+)
+def test_the_table_says_how_the_read_of_the_markers_stands(
+    desk: Desk, seed: Seed, values: Json, state: str, count: int | None
+) -> None:
+    facts = {
+        name: seed.now + value * HOUR if name.endswith("_at") and value is not None else value
+        for name, value in values.items()
+    }
+    marked(seed, repo(seed), *([7] if count else []), **facts)
+    [row] = get(desk)["ignored_by_repo"]
+    read_at = facts.get("read_at", seed.now)
+    unread = cell(state, count, read_at)
+    # the list of the runs was never asked for: that matters less than a read that runs or failed
+    shown = "unread" if state in ("current", "waiting") else state
+    assert row["tests"] == {**unread, "state": shown, "runs": None, "markers": count}
+
+
+@pytest.mark.parametrize(
+    ("values", "facts", "expected"),
+    [
+        ({}, {}, ("current", 0)),
+        ({}, {"read_at": -1}, ("waiting", 0)),
+        ({}, {"read_failure": "forbidden", "read_failure_at": 0}, ("failed", 0)),
+        ({"seen_sha": SHA_B}, {}, ("waiting", 0)),
+        ({"seen_sha": SHA_B, "refused_sha": SHA_B, "refused": "unreadable"}, {}, ("failed", 0)),
+        ({"failed_at": 0}, {}, ("failed", 0)),
+        ({"blob_sha": None, "written_at": None}, {}, ("unread", None)),
+        ({"seen_sha": None}, {}, ("none", None)),  # the file was removed
+    ],
+    ids=str,
+)
+def test_the_table_says_how_the_read_of_a_list_stands(
+    desk: Desk, seed: Seed, values: Json, facts: Json, expected: tuple[str, int | None]
+) -> None:
+    def times(found: Json) -> Json:
+        return {
+            name: seed.now + value * HOUR if name.endswith("_at") and value is not None else value
+            for name, value in found.items()
+        }
+
+    held(seed, repo(seed, **times(facts)), lists.TIMES, **times(values))
+    [row] = get(desk)["ignored_by_repo"]
+    assert (row["measurements"]["state"], row["measurements"]["count"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("values", "facts", "read"),
+    [
+        ({}, {}, 0),  # GitHub named this file again when it was asked last
+        ({}, {"read_at": -1}, -1),
+        # the read error moved the time of the repository, not the one of its last complete reconciliation
+        ({}, {"read_error": "not_installed", "reconciled_at": -2}, -2),
+        ({"seen_at": -1}, {"read_error": "not_installed", "reconciled_at": -2}, -1),
+        ({}, {"read_error": "not_installed", "reconciled_at": None}, -5),
+        # another failure leaves the time of the last good read, which confirmed a file GitHub named long before
+        ({}, {"read_failure": "forbidden", "read_failure_at": 0, "read_at": -1}, -1),
+        ({}, {"read_error": "forbidden", "read_failure": "timeout", "read_failure_at": 0, "reconciled_at": -2}, -2),
+        ({"seen_sha": SHA_B}, {}, -7),
+        ({"failed_at": 0}, {}, -7),
+    ],
+    ids=str,
+)
+def test_a_number_never_has_the_time_of_a_read_that_failed(
+    desk: Desk, seed: Seed, values: Json, facts: Json, read: int
+) -> None:
+    def times(found: Json) -> Json:
+        return {name: seed.now + value * HOUR if isinstance(value, int) else value for name, value in found.items()}
+
+    held(seed, repo(seed, **times(facts)), lists.TIMES, **times({"seen_at": -5, "written_at": -7, **values}))
+    [row] = get(desk)["ignored_by_repo"]
+    assert (row["measurements"]["count"], row["measurements"]["read_at"]) == (0, format_time(seed.now + read * HOUR))
+
+
+def test_the_ignored_tests_of_a_repository_are_the_rows_behind_its_figure(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one, two = repo(seed), repo(seed, "invented/two")
+    entry(seed, one, "run", ignored_until=seed.now + DAY)
+    entry(seed, one, "GET /x", lists.TIMES, ignored_until=seed.now + DAY)
+    entry(seed, one, "fresh")
+    marked(seed, one, 9, 3)
+    marked(seed, two, 1)
+    found = get(desk, "/entries", state="skipped", repo="one", list=lists.TESTS)
+    shown = next(row for row in get(desk)["ignored_by_repo"] if row["repo"] == "invented/one")
+    assert found["total"] == shown["tests"]["count"] == 3
+    names = [(row["entry"], row["marker"], row["ignored_until"]) for row in found["entries"]]
+    path = "tests/a.test.ts"
+    assert names == [
+        ("run", None, format_time(seed.now + DAY)),
+        (path, {"line": 3, "kind": "skip"}, None),
+        (path, {"line": 9, "kind": "skip"}, None),
+    ]
+    assert found["repos"][0]["markers"] == cell("current", 2, seed.now)
+    assert get(desk, "/entries", repo="one")["repos"][0]["markers"] is None  # asked for no marker
+    assert get(desk, "/entries", state="skipped")["total"] == 4
+    monkeypatch.setattr(owner, "PAGE", 2)
+    first = get(desk, "/entries", state="skipped", repo="one")
+    rest = get(desk, "/entries", state="skipped", repo="one", after=str(first["next"]))
+    assert [*first["entries"], *rest["entries"]] == found["entries"]
+    assert (first["total"], rest["next"]) == (3, None)
+
+
+def test_the_markers_of_an_older_commit_wait_for_the_next_read(desk: Desk, seed: Seed) -> None:
+    """The number stays until the next read, but is never called current, also where the read before found no marker:
+    its first one may stand in the newer commit. Beside no list such a repository has no number, never a 0."""
+    one, listed, bare = repo(seed), repo(seed, "invented/listed"), repo(seed, "invented/bare")
+    for made in (one, bare):
+        held(seed, made, seen_sha=None, blob_sha=None, written_at=None)
+    held(seed, listed)
+    marked(seed, one, 7, head_sha=SHA_B)
+    marked(seed, listed, head_sha=SHA_B)
+    marked(seed, bare, head_sha=SHA_B)
+    shown = {row["repo"]: row["tests"] for row in get(desk)["ignored_by_repo"]}
+    assert shown == {
+        "invented/one": {**cell("waiting", 1, seed.now), "runs": None, "markers": 1},
+        "invented/listed": {**cell("waiting", 0, seed.now), "runs": 0, "markers": None},
+        "invented/bare": {**cell("waiting", None, None), "runs": None, "markers": None},
+    }
+
+
+def test_no_request_counts_the_markers(desk: Desk, seed: Seed) -> None:
+    """The number is the one the read of the code kept, on the page and behind it."""
+    one = repo(seed)
+    marked(seed, one, 1, 2)
+    seed.run("UPDATE hub.core_skip_read SET markers = 40", {})
+    assert get(desk)["ignored_by_repo"][0]["tests"]["markers"] == 40
+    assert get(desk, "/entries", state="skipped")["total"] == 40
+
+
+def test_the_ignored_rows_of_a_removed_list_are_neither_counted_nor_shown(desk: Desk, seed: Seed) -> None:
+    one = repo(seed)
+    held(seed, one, seen_sha=None)
+    entry(seed, one, "old", ignored_until=seed.now + DAY)
+    marked(seed, one, 3)
+    shown = get(desk)["ignored_by_repo"][0]["tests"]
+    found = get(desk, "/entries", state="skipped")
+    assert (shown["count"], shown["runs"], found["total"]) == (1, None, 1)
+    assert [row["marker"]["line"] for row in found["entries"]] == [3]
+
+
+def test_without_a_read_the_number_of_ignored_tests_is_null(desk: Desk, seed: Seed) -> None:
+    one = repo(seed)
+    assert get(desk, "/entries", state="skipped")["total"] is None
+    marked(seed, one)
+    assert get(desk, "/entries", state="skipped")["total"] == 0
 
 
 # --- the lists behind the figures -----------------------------------------------------------------------------------
@@ -697,7 +937,16 @@ def test_one_answer_is_one_state_of_the_database(desk: Desk, seed: Seed, monkeyp
 
 @pytest.mark.parametrize(
     "params",
-    [{"list": "x"}, {"repo": "a/b"}, {"branch": "main"}, {"state": "red "}, {"after": "0"}, {"after": "x"}],
+    [
+        {"list": "x"},
+        {"repo": "a/b"},
+        {"branch": "main"},
+        {"state": "red "},
+        {"after": "0"},
+        {"after": "x"},
+        {"state": "skipped", "list": lists.TIMES},
+        {"state": "skipped", "branch": "staging"},
+    ],
     ids=str,
 )
 def test_a_malformed_filter_is_refused(desk: Desk, params: Json) -> None:

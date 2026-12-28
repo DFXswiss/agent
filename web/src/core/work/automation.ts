@@ -389,7 +389,9 @@ const seg = encodeURIComponent;
 export interface RulesQuery {
   readonly topic?: string | undefined;
   readonly archived?: boolean;
-  readonly before?: string;
+  readonly before?: string | undefined;
+  /** The rules of the page (`PAGE_MAX` when absent): a landing page reads no more than it shows. */
+  readonly limit?: number;
 }
 
 /** One page of the rules of `org` (newest ID first, at most `PAGE_MAX`). */
@@ -398,7 +400,7 @@ export async function readRulesPage(
   org: string,
   query: RulesQuery = {},
 ): Promise<RulesPage> {
-  const params = new URLSearchParams({ limit: String(PAGE_MAX) });
+  const params = new URLSearchParams({ limit: String(query.limit ?? PAGE_MAX) });
   if (query.topic !== undefined) params.set('topic', query.topic);
   if (query.archived === true) params.set('archived', 'true');
   if (query.before !== undefined) params.set('before', query.before);
@@ -447,7 +449,7 @@ export interface Creation {
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, item: unknown) =>
     item !== null && typeof item === 'object' && !Array.isArray(item)
-      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
       : item,
   );
 
@@ -595,13 +597,7 @@ export async function writeRuleProfile(
   allowed: () => boolean = () => true,
 ): Promise<void> {
   // the shared writer as it is, with a client that refuses each request once the access is gone
-  const guarded: TasksContext = {
-    store: context.store,
-    client: guardedClient(context.client, allowed),
-    refreshLog: (owner) => context.refreshLog(owner),
-    ingest: (owner, scopeId, items) => context.ingest(owner, scopeId, items),
-    now: () => context.now(),
-  };
+  const guarded: TasksContext = { ...context, client: guardedClient(context.client, allowed) };
   try {
     await changeOrgEvent(guarded, org, RULE_KIND, ref, () => ({ name, ...(description !== '' && { description }) }));
   } catch (error) {

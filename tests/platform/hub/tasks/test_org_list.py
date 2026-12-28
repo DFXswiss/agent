@@ -11,8 +11,10 @@ from uuid import UUID
 import pytest
 
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES, overview_of, situation_of, work_state_of
+from agent_hub.attention.read import readable_workgroups
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device.tasks import TASK_STATES, encode_cursor
+from agent_hub.sessions import rows
 from agent_hub.tasks import query, read, routes
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -317,6 +319,8 @@ def test_every_filter_keeps_the_tasks_of_the_workgroup_s_list_and_of_the_counter
     assert sizes >= {0, 1, 2, 4}
     # "Finished today" of the reader's day
     assert _listed(desk, reader, done_today="UTC") == ([found["done"]], 1)
+    # two days later, past the 12 hours of the test's browser sessions
+    desk.execute("UPDATE hub.browser_session SET expires_at = expires_at + interval '2 days'")
     desk.hub.clock.advance(2 * 86400)
     assert _listed(desk, reader, done_today="UTC") == ([], 0)
     assert _listed(desk, reader, work_state="done") == ([found["done"]], 1)
@@ -445,6 +449,54 @@ def test_a_query_answers_from_one_snapshot(desk: Desk, monkeypatch: pytest.Monke
     assert _listed(desk, writer, query=merge) == ([first], 1)
     assert changes == []
     assert _listed(desk, writer, query=merge) == ([second], 1)
+
+
+def test_a_later_page_and_its_total_are_of_one_snapshot(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a total at its bound a later page is a statement of its own, also without a query: while the last task
+    ceases to match between the two, the answer is that of the time before, not its total beside an empty page."""
+    writer = desk.scene.writer
+    tasks = [_capture(desk, writer) for _ in range(3)][::-1]
+    desk.execute("UPDATE hub.task SET urgency = 'urgent' WHERE id = ANY(%s::uuid[])", tasks)
+    monkeypatch.setattr(read, "ORG_TOTAL_MAX", 2)
+    first = _asked(desk, writer, urgency="urgent", limit="2")
+    assert ([row["task_id"] for row in first["tasks"]], first["total"]) == (tasks[:2], 3)
+    columns = rows.task_columns
+    statements: list[Any] = []
+
+    def overtaken(*given: Any) -> str:
+        statements.append(given)
+        if len(statements) == 2:  # the total is read, the page is not
+            desk.execute("UPDATE hub.task SET urgency = 'normal' WHERE id = %s", tasks[2])
+        return columns(*given)
+
+    monkeypatch.setattr(rows, "task_columns", overtaken)
+    later = {"urgency": "urgent", "limit": "2", "before": first["next_before"]}
+    assert _listed(desk, writer, **later) == ([tasks[2]], 3)
+    assert len(statements) == 2
+    assert _listed(desk, writer, **later) == ([], 2)
+
+
+def test_the_plain_first_page_reads_rights_and_tasks_from_one_snapshot(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The workgroups the caller reads are read before the tasks: while the caller's access ends between the two and a
+    task comes to the list only after that, the answer is that of the time before and does not hold the task."""
+    reader, writer = desk.scene.reader, desk.scene.writer
+    before, after = _capture(desk, writer, urgency="urgent"), _capture(desk, writer)
+    ended: list[bool] = []
+
+    def overtaken(*given: Any) -> Any:
+        found = readable_workgroups(*given)
+        if not ended:
+            ended.append(True)
+            desk.execute("UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE user_id = %s", reader.id)
+            desk.execute("UPDATE hub.task SET urgency = 'urgent' WHERE id = %s", after)
+        return found
+
+    monkeypatch.setattr(routes, "readable_workgroups", overtaken)
+    assert _listed(desk, reader, urgency="urgent") == ([before], 1)
+    assert ended == [True]
+    assert _listed(desk, reader, urgency="urgent") == ([], 0)
 
 
 def test_the_list_takes_every_clause_of_a_joined_condition(desk: Desk) -> None:

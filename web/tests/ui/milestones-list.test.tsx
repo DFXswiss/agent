@@ -83,6 +83,37 @@ describe('the overview', () => {
     expect(screen.queryByTestId('milestones.tiles.clear')).toBeNull();
   });
 
+  it('orders by title, reads one workgroup from the hub, and takes each choice back', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t, { id: M2 }), milestoneRow(t)]);
+    t.client.on(`GET ${listPath(t)}`, () => answer);
+    const { router } = open(t, `/o/${t.org}/milestones`);
+    const titles = () => screen.getAllByTestId('milestones.row.link').map((link) => link.textContent);
+    const choose = (field: string, value: string) =>
+      fireEvent.change(screen.getByTestId(`milestones.filter.${field}`), { target: { value } });
+    // the hub's order by target until the order by title is chosen, and again once it is taken back
+    await waitFor(() => expect(titles()).toEqual(['Title e2', 'Title e1']));
+    choose('sort', 'title');
+    await waitFor(() => expect(titles()).toEqual(['Title e1', 'Title e2']));
+    choose('sort', '');
+    await waitFor(() => expect(titles()).toEqual(['Title e2', 'Title e1']));
+    expect(router.state.location.search).toBe('');
+    choose('wg', t.wg);
+    await waitFor(() => expect(lastList(t)).toBe(`${listPath(t)}?state=open&wg=${t.wg}&limit=10`));
+    await waitFor(() => expect(screen.getByTestId('milestones.filter.wg')).toHaveValue(t.wg));
+    choose('wg', '');
+    await waitFor(() => expect(lastList(t)).toBe(`${listPath(t)}?state=open&limit=10`));
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    choose('search', 'e1');
+    await waitFor(() => expect(titles()).toEqual(['Title e1']));
+    // it applies while typing: Enter neither leaves the page nor drops it
+    expect(fireEvent.submit(screen.getByTestId('milestones.filters'))).toBe(false);
+    expect(titles()).toEqual(['Title e1']);
+    choose('search', '');
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    expect(router.state.location.search).toBe('');
+  });
+
   it('names the hub\'s number of the open list in "Show all {n}" and of the ended ones on their line', async () => {
     const t = await milestoneWorld();
     const answer = await listAnswer(t, [milestoneRow(t)]);
@@ -97,6 +128,64 @@ describe('the overview', () => {
     const ended = screen.getByTestId('milestones.open.remainder');
     expect(ended).toHaveTextContent('Reached or cancelled: 4');
     expect(ended).toHaveAttribute('href', `/o/${t.org}/milestones/all?state=ended`);
+  });
+
+  it('names the number of the state a tile chose while the rows read hold fewer of them', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t), milestoneRow(t, { id: M2, state: 'at_risk' })]);
+    t.client.on(`GET ${listPath(t)}`, () => ({
+      ...answer,
+      counts: { open: 9, at_risk: 1, overdue: 2, live: 12, ended: 0, all: 12 },
+    }));
+    open(t, `/o/${t.org}/milestones?state=overdue`);
+    // none of the first ten is overdue, two stand behind them
+    expect(await screen.findByTestId('milestones.empty')).toBeInTheDocument();
+    const all = screen.getByTestId('milestones.open.show-all');
+    expect(all).toHaveTextContent('Show all 2');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/milestones/all?state=overdue`);
+    // the one at risk is shown: nothing more to show
+    fireEvent.click(screen.getByTestId('milestones.overview.figure.at_risk'));
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(1));
+    expect(screen.queryByTestId('milestones.open.show-all')).toBeNull();
+    // the tile "Open" shows every open one, and so does its list
+    fireEvent.click(screen.getByTestId('milestones.overview.figure.open'));
+    const live = await screen.findByTestId('milestones.open.show-all');
+    expect(live).toHaveTextContent('Show all 12');
+    expect(live).toHaveAttribute('href', `/o/${t.org}/milestones/all?state=open`);
+  });
+
+  it('opens the full list with the search, the workgroup, the order and the state of the page', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t)]);
+    // the hub counts within the chosen workgroup
+    const counts = (target: string) =>
+      new URL(target, 'https://hub').searchParams.get('wg') === t.wg
+        ? { open: 9, at_risk: 2, overdue: 1, live: 12, ended: 3, all: 15 }
+        : { open: 20, at_risk: 2, overdue: 1, live: 23, ended: 8, all: 31 };
+    t.client.on(`GET ${listPath(t)}`, (_body, target) => ({ ...answer, counts: counts(target) }));
+    // the state of a tile goes along, and the link names the hub's number of it
+    open(t, `/o/${t.org}/milestones?wg=${t.wg}&sort=title&state=at_risk#q=pay`);
+    const all = await screen.findByTestId('milestones.open.show-all');
+    expect(all).toHaveTextContent('Show all 2');
+    const href = all.getAttribute('href')!;
+    const to = new URL(href, 'https://hub');
+    expect(to.pathname).toBe(`/o/${t.org}/milestones/all`);
+    expect(Object.fromEntries(to.searchParams)).toEqual({ wg: t.wg, sort: 'title', state: 'at_risk' });
+    expect(to.hash).toBe('#q=pay');
+    // "Every milestone" of the head keeps the same filters
+    expect(screen.getByTestId('milestones.every')).toHaveAttribute('href', href);
+    // the ended ones: their number in the workgroup, and the list the hub is asked for is that workgroup's
+    const link = screen.getByTestId('milestones.open.remainder');
+    expect(link).toHaveTextContent('Reached or cancelled: 3');
+    const ended = new URL(link.getAttribute('href')!, 'https://hub');
+    expect(ended.pathname).toBe(`/o/${t.org}/milestones/all`);
+    expect(Object.fromEntries(ended.searchParams)).toEqual({ wg: t.wg, sort: 'title', state: 'ended' });
+    expect(ended.hash).toBe('#q=pay');
+    const before = t.client.of(`GET ${listPath(t)}`).length;
+    fireEvent.click(link);
+    await waitFor(() => expect(t.client.of(`GET ${listPath(t)}`).length).toBeGreaterThan(before));
+    const asked = new URL(t.client.of(`GET ${listPath(t)}`)[before]!.target, 'https://hub').searchParams;
+    expect([asked.get('state'), asked.get('wg')]).toEqual(['ended', t.wg]);
   });
 
   it('says when no milestone is open, without tones for zero', async () => {
@@ -163,6 +252,8 @@ describe('every milestone', () => {
     expect([...(before as HTMLSelectElement).options].map((option) => option.textContent)).toEqual([
       'All',
       'Open',
+      'At risk',
+      'Overdue',
       'Reached or cancelled',
     ]);
     await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
@@ -174,6 +265,8 @@ describe('every milestone', () => {
     expect([...(state as HTMLSelectElement).options].map((option) => option.textContent)).toEqual([
       'All',
       'Open (3)',
+      `At risk (${answer.counts.at_risk})`,
+      `Overdue (${answer.counts.overdue})`,
       'Reached or cancelled (1)',
     ]);
     fireEvent.change(screen.getByTestId('milestones.all.sort'), { target: { value: 'title' } });
@@ -199,6 +292,21 @@ describe('every milestone', () => {
     expect(lastList(t)).toBe(`${listPath(t)}?state=open&wg=${t.wg}&limit=50`);
   });
 
+  it('reads the open ones of one state, and shows only these of a hub that lists every open one', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t), milestoneRow(t, { id: M2, state: 'at_risk' })]);
+    t.client.on(`GET ${listPath(t)}`, () => answer);
+    open(t, `/o/${t.org}/milestones/all?state=at_risk&wg=${t.wg}`);
+    const row = await screen.findByTestId('milestones.row');
+    expect(row).toHaveAttribute('data-milestone', M2);
+    expect(lastList(t)).toBe(`${listPath(t)}?state=open&status=at_risk&wg=${t.wg}&limit=50`);
+    const state = screen.getAllByTestId('calm.filter.select').find((select) => select.dataset.key === 'state')!;
+    expect(state).toHaveValue('at_risk');
+    fireEvent.change(state, { target: { value: 'overdue' } });
+    expect(await screen.findByText('No entry matches this selection.')).toBeInTheDocument();
+    expect(lastList(t)).toBe(`${listPath(t)}?state=open&status=overdue&wg=${t.wg}&limit=50`);
+  });
+
   it("adds the hub's next page on request and keeps the rows when a further page fails", async () => {
     const t = await milestoneWorld();
     const first = await listAnswer(t, [milestoneRow(t)], { next_cursor: 'c1' });
@@ -217,6 +325,47 @@ describe('every milestone', () => {
     expect(lastList(t)).toContain('cursor=c1');
     readOn('milestones.all.rows');
     expect(await screen.findByTestId('milestones.all.more-error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('milestones.row')).toHaveLength(2);
+  });
+
+  it('reads every loaded page again after a reconnect, and keeps the rows when that fails', async () => {
+    const t = await milestoneWorld();
+    const pages = [
+      await listAnswer(t, [milestoneRow(t)], { next_cursor: 'c1' }),
+      await listAnswer(t, [milestoneRow(t, { id: M2 })], { next_cursor: 'c2' }),
+      await listAnswer(t, [], { next_cursor: null }),
+    ];
+    const asked: (string | null)[] = [];
+    let fail = false;
+    let gate: Promise<void> | null = null;
+    t.client.on(`GET ${listPath(t)}`, async (_body, target) => {
+      const cursor = new URLSearchParams(target.split('?')[1]).get('cursor');
+      asked.push(cursor);
+      if (cursor === 'c2') await gate;
+      if (fail) throw new HubError('unavailable', 503);
+      return pages[['c1', 'c2'].indexOf(cursor ?? '') + 1];
+    });
+    const reconnect = () => act(() => t.store.update('connection', (state) => ({ ...state, round: state.round + 1 })));
+    open(t, `/o/${t.org}/milestones/all`);
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(1));
+    readOn('milestones.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    reconnect();
+    await waitFor(() => expect(asked).toEqual([null, 'c1', null, 'c1']));
+    expect(screen.getAllByTestId('milestones.row')).toHaveLength(2);
+    // a further page that answers after the list was read again is dropped
+    let release = () => {};
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    readOn('milestones.all.rows');
+    await waitFor(() => expect(asked.at(-1)).toBe('c2'));
+    fail = true;
+    reconnect();
+    expect(await screen.findByTestId('milestones.all.more-error')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    await act(async () => release());
+    expect(screen.getByTestId('milestones.all.more-error')).toBeInTheDocument();
     expect(screen.getAllByTestId('milestones.row')).toHaveLength(2);
   });
 

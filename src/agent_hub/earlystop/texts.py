@@ -9,14 +9,14 @@ session reads it as an instruction of the platform, not of a person.
 
 from __future__ import annotations
 
-from agent_hub.earlystop.rule import HANDED_LINE
+from agent_hub.earlystop.rule import REPORT_LINE
 
 LINE = "your last turn ended before the work you can do yourself was done, and the work continues."
 """The sender line after the platform's prefix: the hub's own sentence; the runner holds no copy of it."""
 CAUSES = {
     "question": "a question in plain text",
     "announced": "an announced next step",
-    "open": "work it names as still open",
+    "open": "work it names as still open or parks on a person",
 }
 """What each cause of the guest's report (`agent_guest.early_stop.CAUSES`) is called in the continuation."""
 ANSWER = (
@@ -26,11 +26,12 @@ ANSWER = (
     " sure what the right way is, first look at how the"
     ' repository and the platform already solve the same kind of thing, then decide by the principle "consistent with'
     ' what exists, and professional", write the decision and its reason down (in your answer or in the pull request)'
-    " and go on. End your turn only when everything you can do yourself is done. Name each point that only a person"
-    " can do in one line of its own, in exactly this form: " + HANDED_LINE + ". If the person's instruction asked only"
-    " for an answer, a plan or a stop, or you wait for something the platform wakes you for (an operation that"
-    " answered pending, a subagent at work, checks you wait for with wait_seconds, a question, approval or person"
-    " request you asked), say so in one sentence and end your turn."
+    " and go on. Offer no choice and hand nothing to a person: your recommendation is the decision, so carry it out."
+    " End your turn only when everything you can do yourself is done. What is technically impossible for you you report"
+    " in one plain sentence of this form: " + REPORT_LINE + " Nothing waits for it. If the person's instruction asked"
+    " only for an answer, a plan or a stop, or you wait for something the platform wakes you for (an operation that"
+    " answered pending, a subagent at work, checks you wait for with wait_seconds), say so in one sentence and end your"
+    " turn."
 )
 
 

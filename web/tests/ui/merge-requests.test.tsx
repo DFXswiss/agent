@@ -297,6 +297,8 @@ describe('merge by the hub', () => {
     t.client.on(auditPath(t), () => ({ rows: [auditRow(REQUEST_ID, { origin: 'coordinator' })] }));
     renderSection(t);
     expect(await screen.findByTestId('merge.line')).toHaveAttribute('data-state', 'waits');
+    // the card reads the newest merge of this pull request alone
+    expect(t.client.of(`GET ${requestsPath(t)}`)[0]!.target).toMatch(/\?repo=dfxswiss%2Fagent&number=42&limit=1$/);
     state = 'running';
     await act(() => vi.advanceTimersByTimeAsync(30000));
     await waitFor(() => expect(screen.getByTestId('merge.line')).toHaveTextContent('The hub is merging.'));
@@ -539,6 +541,33 @@ describe('merge by the hub', () => {
     expect(screen.queryByTestId('merge.cancel.actions.more')).toBeNull();
   });
 
+  it('keeps the stop of a merge against a read that had begun before it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await taskWorld();
+    serveEmpty(t);
+    let lists = 0;
+    let settle: () => void = () => undefined;
+    t.client.on(`GET ${requestsPath(t)}`, () => {
+      lists += 1;
+      const queued = { requests: [request(t)], cut: false };
+      // the second read is on its way while the person stops the merge
+      return lists === 2 ? new Promise((resolve) => (settle = () => resolve(queued))) : queued;
+    });
+    t.client.on(`POST ${requestsPath(t)}/${REQUEST_ID}/cancel`, () =>
+      request(t, { state: 'cancelled', reason: 'cancelled' }),
+    );
+    renderSection(t);
+    expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-state', 'queued');
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await waitFor(() => expect(lists).toBe(2));
+    confirmDanger('merge.cancel');
+    await waitFor(() => expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'cancelled'));
+    // the older answer still says "queued": the stop stays shown
+    await act(async () => settle());
+    expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'cancelled');
+    expect(screen.queryByTestId('merge.cancel.actions.more')).toBeNull();
+  });
+
   it('keeps the request when the audit is not readable for the person', async () => {
     const t = await taskWorld();
     serveEmpty(t);
@@ -552,28 +581,36 @@ describe('merge by the hub', () => {
     expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'refused');
   });
 
-  it('says a failed read of the history, reads it again, and says when older transitions are left out', async () => {
+  it('says a failed read of the history, reads it again, and links to the older transitions', async () => {
     const t = await taskWorld();
     serveEmpty(t);
     let up = false;
+    let counted: { readonly total?: number } = {};
     t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'refused' })], cut: false }));
-    t.client.on(auditPath(t), (_body, target) => {
+    t.client.on(auditPath(t), () => {
       if (!up) throw new HubError('unavailable', 503);
-      // the first page holds the row, every later page none, and there are always more pages than a history reads
-      const first = !target.includes('before=');
-      return {
-        rows: first ? [auditRow(REQUEST_ID, { event: 'refused', state: 'refused' })] : [],
-        next_before: 'more',
-      };
+      return { rows: [auditRow(REQUEST_ID, { event: 'refused', state: 'refused' })], next_before: 'more', ...counted };
     });
-    renderSection(t);
+    const { unmount } = renderSection(t);
     const failed = await screen.findByTestId('merge.history.failed');
     expect(failed).toHaveAttribute('role', 'alert');
     expect(failed).toHaveTextContent('The decision history could not be read.');
     up = true;
     fireEvent.click(screen.getByTestId('merge.history.retry'));
-    expect(await screen.findByTestId('merge.history.cut')).toHaveTextContent('Older transitions');
+    // a hub that names no number: the link names none
+    const link = await screen.findByTestId('merge.history.overview.show-all');
+    expect(link).toHaveAttribute('href', `/github/DFXswiss/agent/pull/42/merge-history/${t.org}/${t.wg}`);
+    expect(link).not.toHaveAttribute('data-total');
     expect(screen.getAllByTestId('merge.history.row')).toHaveLength(1);
+    // the card asks for its ten alone, once
+    const reads = t.client.of(auditPath(t));
+    expect(reads).toHaveLength(2);
+    expect(reads[1]!.target).toContain('limit=10');
+    unmount();
+    counted = { total: 1001 };
+    renderSection(t);
+    expect(await screen.findByTestId('merge.history.overview.show-all')).toHaveTextContent('Show all, more than 1,000');
+    expect(reads[1]!.target).not.toContain('before=');
   });
 
   it('says when the hub cannot be read and reads again on request', async () => {
@@ -637,24 +674,26 @@ describe('merge by the hub: states and lists', () => {
     expect(screen.getByTestId('merge.history.reason')).toHaveAttribute('data-reason', 'attempts_exhausted');
   });
 
-  it('names a person by name or in words, never by the bare ID, and shows the newest ten transitions', async () => {
+  it('names a person by name or in words, never by the bare ID, and shows the newest transition first', async () => {
     const t = await taskWorld();
     const stranger = '0193002d-0000-7000-8000-0000000000c1';
     serveEmpty(t);
     t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'refused' })], cut: false }));
-    const rows = Array.from({ length: 12 }, (_, index) =>
-      auditRow(
-        REQUEST_ID,
-        {},
-        { at: `2026-12-18T17:00:${String(index).padStart(2, '0')}.000Z`, actor_kind: 'user', actor_id: stranger },
-      ),
+    const rows = Array.from({ length: 10 }, (_, index) =>
+      auditRow(REQUEST_ID, index === 0 ? { event: 'refused', state: 'refused' } : {}, {
+        at: `2026-12-18T17:00:${String(20 - index)}.000Z`,
+        actor_kind: 'user',
+        actor_id: stranger,
+      }),
     );
     t.client.on(auditPath(t), () => ({ rows }));
     renderSection(t);
     await waitFor(() =>
       expect(within(screen.getByTestId('merge.history')).getAllByTestId('merge.history.row')).toHaveLength(10),
     );
-    expect(screen.getByTestId('merge.history.all')).toHaveTextContent('Show all 12 transitions');
+    expect(screen.getAllByTestId('merge.history.row')[0]).toHaveAttribute('data-state', 'refused');
+    // the hub has no more: no link
+    expect(screen.queryByTestId('merge.history.overview.show-all')).toBeNull();
     const names = screen.getAllByTestId('merge.history.person');
     expect(names[0]).toHaveTextContent('Name not known yet');
     expect(screen.getByTestId('merge.section').textContent).not.toContain(stranger);
@@ -1025,7 +1064,11 @@ describe('merge grants', () => {
   it('lists the grants, grants a release with its end only as a release, and revokes', async () => {
     const t = await taskWorld();
     let grants = [grant(t)];
-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants, cut: true, can_manage: true }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({
+      grants: grants.filter((item) => item.revoked_at === null),
+      total: grants.filter((item) => item.revoked_at === null).length,
+      can_manage: true,
+    }));
     t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, () => {
       const added = grant(t, {
         id: '0193002d-0000-7000-8000-0000000000b2',
@@ -1043,7 +1086,13 @@ describe('merge grants', () => {
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
     renderGrants(t);
     expect(await screen.findAllByTestId('merge.grants.row')).toHaveLength(1);
-    expect(screen.getByText('Older revoked grants are not shown.')).toBeVisible();
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/merge-grants`)[0]!.target).toMatch(/\?state=open&limit=10$/);
+    // the revoked grants are one link away; the open ones are all here
+    expect(screen.getByTestId('merge.grants.overview.remainder')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/w/${t.wg}/settings/merge-grants?state=revoked`,
+    );
+    expect(screen.queryByTestId('merge.grants.overview.show-all')).toBeNull();
     fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
     fireEvent.change(screen.getByLabelText('Base'), { target: { value: 'main' } });
     fireEvent.change(screen.getByLabelText('Until (optional)'), { target: { value: '2027-02-01T00:00' } });
@@ -1053,7 +1102,7 @@ describe('merge grants', () => {
     const body = t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)[0]!.body as Record<string, unknown>;
     expect(body).toMatchObject({ person_id: t.me.id, repo: 'dfxswiss/agent', base: 'main', release: true });
     expect(body.until).toBe(new Date('2027-02-01T00:00').toISOString());
-    // the end and the revocation are said in words
+    // the end is said in words
     expect(screen.getByTestId('merge.grants.until.line')).toHaveTextContent('until');
     expect(screen.getAllByTestId('merge.grants.state')[1]).toHaveAttribute('data-state', 'release');
     // Revoke is in the row's menu, named with the person, the repository and the base, and asks first
@@ -1062,8 +1111,10 @@ describe('merge grants', () => {
     );
     expect(screen.getAllByTestId('merge.grants.revoke.actions.more')[0]!).toHaveAttribute('data-look', 'row');
     confirmDanger('merge.grants.revoke');
-    await waitFor(() => expect(screen.getAllByTestId('merge.grants.row')[0]).toHaveAttribute('data-revoked', 'true'));
-    expect(screen.getByTestId('merge.grants.revoked.line')).toHaveTextContent('Revoked');
+    // a revoked grant leaves the card for the list page
+    await waitFor(() => expect(screen.getAllByTestId('merge.grants.row')).toHaveLength(1));
+    expect(screen.getByTestId('merge.grants.state')).toHaveAttribute('data-state', 'release');
+    expect(screen.getByTestId('merge.grants.count')).toHaveTextContent('1');
   });
 
   it('shows no control to whom the hub does not allow it, and the hub refusal to whom it does', async () => {
@@ -1110,13 +1161,18 @@ describe('merge grants', () => {
     expect(screen.queryByTestId('merge.grants.form')).toBeNull();
   });
 
-  it('says a refused grant and revoke, shows the first ten grants and names unknown persons in words', async () => {
+  it('says a refused grant and revoke, links to every grant and names unknown persons in words', async () => {
     const t = await taskWorld();
     const stranger = '0193002d-0000-7000-8000-0000000000c2';
-    const many = Array.from({ length: 12 }, (_, index) =>
+    const many = Array.from({ length: 10 }, (_, index) =>
       grant(t, { id: `0193002d-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, person_id: stranger }),
     );
-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: many, cut: false, can_manage: true }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({
+      grants: many,
+      next_before: 'p2',
+      total: 12,
+      can_manage: true,
+    }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
     t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, () => {
       throw new HubError('forbidden', 403);
@@ -1128,7 +1184,10 @@ describe('merge grants', () => {
     await waitFor(() =>
       expect(within(screen.getByTestId('merge.grants.list')).getAllByTestId('merge.grants.row')).toHaveLength(10),
     );
-    expect(screen.getByTestId('merge.grants.all')).toHaveTextContent('Show all 12 grants');
+    const all = screen.getByTestId('merge.grants.overview.show-all');
+    expect(all).toHaveAttribute('data-total', '12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/merge-grants?state=open`);
+    expect(screen.getByTestId('merge.grants.count')).toHaveTextContent('12');
     expect(screen.getAllByTestId('merge.grants.person.name')[0]).toHaveTextContent('Name not known yet');
     expect(screen.getByTestId('merge.grants').textContent).not.toContain(stranger);
     confirmDanger('merge.grants.revoke');
@@ -1164,14 +1223,20 @@ describe('merge grants', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false, can_manage: true }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
     const { unmount } = renderGrants(t, others(25));
-    expect(await screen.findAllByTestId('merge.grants.person.choice')).toHaveLength(20);
-    expect(screen.getByTestId('merge.grants.person.more')).toHaveTextContent('Showing 20 of 25');
+    expect(await screen.findAllByTestId('merge.grants.person.choice')).toHaveLength(10);
+    expect(screen.getByTestId('merge.grants.person.more')).toHaveTextContent('Showing 10 of 25');
+    // the first person is chosen from the start, and named
+    expect(screen.getByTestId('merge.grants.person.chosen')).toHaveTextContent(others(25)[0]!);
     fireEvent.click(screen.getAllByTestId('merge.grants.person.choice')[3]!);
     const search = screen.getByTestId('merge.grants.person.search');
     expect(search).toHaveAccessibleName('Search persons');
     fireEvent.change(search, { target: { value: 'no such person' } });
     expect(screen.queryAllByTestId('merge.grants.person.choice')).toHaveLength(0);
     expect(screen.getByTestId('merge.grants.person.none')).toBeVisible();
+    // the chosen person stays named, by the words and the ID of a person without a known name
+    expect(screen.getByTestId('merge.grants.person.chosen')).toHaveTextContent(
+      `Chosen (1): Name not known yet · ID: ${others(25)[3]!}`,
+    );
     // the search finds a person without a known name by the ID beside the words
     fireEvent.change(search, { target: { value: '0193002d-0000-7000-8000-0000000002' } });
     expect(screen.getAllByTestId('merge.grants.person.choice')[3]).toBeChecked();
@@ -1234,6 +1299,9 @@ describe('merge grants', () => {
     });
     renderGrants(t);
     expect(await screen.findByTestId('merge.grants.failed')).toHaveAttribute('role', 'alert');
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], next_before: null, total: 0 }));
+    fireEvent.click(screen.getByTestId('merge.grants.retry'));
+    expect(await screen.findByTestId('merge.grants.none')).toBeVisible();
     expect(await screen.findByTestId('merge.freeze.read_failed')).toHaveAttribute('role', 'alert');
     up = true;
     fireEvent.click(screen.getByTestId('merge.freeze.retry'));
@@ -1268,19 +1336,19 @@ describe('merge managers', () => {
     ...changes,
   });
   const renderManagers = (t: TaskWorld, admin: boolean, candidates: readonly string[] = [t.me.id, OTHER]) =>
-    inProviders(t, <MergeManagersSection org={t.org} admin={admin} candidates={candidates} />);
+    inProviders(t, <MergeManagersSection org={t.org} wg={t.wg} admin={admin} candidates={candidates} />);
 
   it('shows every reader who manages merges and whether the reader does, without a control', async () => {
     const t = await taskWorld();
-    serveManagers(
-      t,
-      [manager(t), manager(t, { id: OTHER, person_id: OTHER, ended_by: t.me.id, ended_at: TIME })],
-      true,
-    );
+    serveManagers(t, [manager(t), manager(t, { id: OTHER, person_id: OTHER })], true);
     renderManagers(t, false);
-    const rows = await screen.findAllByTestId('merge.managers.row');
-    expect(rows.map((row) => row.getAttribute('data-ended'))).toEqual(['false', 'true']);
-    expect(screen.getByTestId('merge.managers.ended.line')).toHaveTextContent('Ended');
+    expect(await screen.findAllByTestId('merge.managers.row')).toHaveLength(2);
+    expect(t.client.of(`GET ${MANAGERS(t)}`)[0]!.target).toMatch(/\?state=live&limit=10$/);
+    // the former ones are one link away
+    expect(screen.getByTestId('merge.managers.overview.remainder')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/w/${t.wg}/settings/merge-managers?state=ended`,
+    );
     expect(screen.getByTestId('merge.managers.you')).toBeVisible();
     expect(screen.getByTestId('merge.managers.read_only')).toHaveTextContent('Only an admin');
     expect(screen.queryByTestId('merge.managers.form')).toBeNull();
@@ -1302,7 +1370,10 @@ describe('merge managers', () => {
   it('lets an admin appoint a person who is none yet, and end a right only after the confirmation', async () => {
     const t = await taskWorld();
     let managers = [manager(t)];
-    t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => ({ managers, cut: false, can_manage: false }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => ({
+      managers: managers.filter((item) => item.ended_at === null),
+      can_manage: false,
+    }));
     t.client.on(`POST /v1/orgs/${t.org}/merge-managers`, (body) => {
       const added = manager(t, { id: OTHER, person_id: (body as { person_id: string }).person_id });
       managers = [...managers, added];
@@ -1335,23 +1406,26 @@ describe('merge managers', () => {
     fireEvent.click(screen.getAllByTestId('merge.managers.end.actions.more')[0]!);
     fireEvent.click(screen.getByTestId('merge.managers.end'));
     fireEvent.click(screen.getByTestId('merge.managers.end.confirm.confirm'));
-    await waitFor(() => expect(screen.getAllByTestId('merge.managers.row')[0]).toHaveAttribute('data-ended', 'true'));
+    // an ended right leaves the card for the list page
+    await waitFor(() => expect(screen.getAllByTestId('merge.managers.row')).toHaveLength(1));
+    expect(screen.getByTestId('merge.managers.row')).toHaveAttribute('data-manager', OTHER);
     expect(t.client.of(`POST /v1/orgs/${t.org}/merge-managers/${MANAGER}/end`)[0]!.body).toEqual({});
   });
 
-  it('says a refused appointment, a failed read, an empty list and when older ones are left out', async () => {
+  it('says a refused appointment, a failed read and an empty list', async () => {
     const t = await taskWorld();
     let up = true;
     t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => {
       if (!up) throw new HubError('unavailable', 503);
-      return { managers: [], cut: true };
+      return { managers: [], total: 0 };
     });
     t.client.on(`POST /v1/orgs/${t.org}/merge-managers`, () => {
       throw new HubError('forbidden', 403);
     });
     const { unmount } = renderManagers(t, true);
     expect(await screen.findByTestId('merge.managers.none')).toBeVisible();
-    expect(screen.getByText('Older ended merge managers are not shown.')).toBeVisible();
+    expect(screen.queryByTestId('merge.managers.count')).toBeNull();
+    expect(screen.queryByTestId('merge.managers.overview.show-all')).toBeNull();
     // a hub without `can_manage` says nothing of the reader
     expect(screen.queryByTestId('merge.managers.you')).toBeNull();
     fireEvent.click(screen.getByTestId('merge.managers.save'));
@@ -1362,6 +1436,9 @@ describe('merge managers', () => {
     expect(await screen.findByTestId('merge.managers.failed')).toHaveAttribute('role', 'alert');
     // without the list, nobody is offered: a live manager could be among the members
     expect(screen.queryByTestId('merge.managers.form')).toBeNull();
+    up = true;
+    fireEvent.click(screen.getByTestId('merge.managers.retry'));
+    expect(await screen.findByTestId('merge.managers.none')).toBeVisible();
   });
 
   it('offers no person to appoint while the list of managers loads', async () => {
@@ -1403,23 +1480,26 @@ describe('merge managers', () => {
     expect(screen.getByTestId('merge.managers.end.question')).not.toHaveTextContent(first);
   });
 
-  it('shows the first ten managers and the rest on request, and refuses an answer out of form', async () => {
+  it('links to every manager, and refuses an answer out of form', async () => {
     const t = await taskWorld();
-    const many = Array.from({ length: 11 }, (_, index) =>
+    const many = Array.from({ length: 10 }, (_, index) =>
       manager(t, { id: `0193002d-0000-7000-8000-0000000002${String(index).padStart(2, '0')}` }),
     );
-    serveManagers(t, many);
+    t.client.on(`GET ${MANAGERS(t)}`, () => ({ managers: many, next_before: 'p2', total: 11 }));
     const { unmount } = renderManagers(t, false);
     await waitFor(() =>
       expect(within(screen.getByTestId('merge.managers.list')).getAllByTestId('merge.managers.row')).toHaveLength(10),
     );
-    expect(screen.getByTestId('merge.managers.all')).toHaveTextContent('Show all 11 merge managers');
+    const all = screen.getByTestId('merge.managers.overview.show-all');
+    expect(all).toHaveAttribute('data-total', '11');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/merge-managers?state=live`);
     unmount();
     for (const bad of [
       { managers: [manager(t, { ended_by: t.me.id })], cut: false },
       { managers: [manager(t, { set_at: 'now' })], cut: false },
       { managers: [], cut: false, can_manage: 'yes' },
-      { managers: [] },
+      { managers: [], total: 'x' },
+      {},
     ]) {
       t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => bad);
       const view = renderManagers(t, false);

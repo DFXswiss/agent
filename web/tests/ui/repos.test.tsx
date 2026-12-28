@@ -5,19 +5,20 @@
 // tasks and the user's own ignore list; the live reload on the frame `pulls`; failures as readable texts.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { Link, matchRoutes, MemoryRouter, Route, Routes } from 'react-router-dom';
+import { matchRoutes, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { frames } from '../../src/core/store/slices/repos';
 import { I18nProvider } from '../../src/ui/i18n';
+import { RepoListScreen } from '../../src/ui/screens/repos/RepoListScreen';
 import { RepoScreen } from '../../src/ui/screens/repos/RepoScreen';
 import { AllReposScreen, ReposScreen } from '../../src/ui/screens/repos/ReposScreen';
 import { routes } from '../../src/ui/screens/repos/routes';
 import { nav } from '../../src/ui/screens/repos/nav';
 import { ReaderLabel, repoLabel } from '../../src/ui/screens/repos/parts';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { AT, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
+import { AT, COUNTS, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { readOn } from './reach';
@@ -31,29 +32,64 @@ function wrap(t: TaskWorld, children: ReactNode) {
   );
 }
 
-/** The pages at `path`, with a link to `next` beside them. */
-function mount(t: TaskWorld, path: string, next?: string) {
+/** The address the page stands at. */
+function Address() {
+  const { pathname, search, hash } = useLocation();
+  return <output data-testid="address">{`${pathname}${search}${hash}`}</output>;
+}
+
+function mount(t: TaskWorld, path: string) {
   return render(
     wrap(
       t,
       <MemoryRouter initialEntries={[path]}>
-        {next !== undefined && <Link to={next}>next page</Link>}
         <Routes>
           <Route path="/o/:org/repos" element={<ReposScreen />} />
           <Route path="/o/:org/repos/all" element={<AllReposScreen />} />
           <Route path="/o/:org/repos/:owner/:name" element={<RepoScreen />} />
+          <Route path="/o/:org/repos/:owner/:name/pulls" element={<RepoListScreen />} />
         </Routes>
+        <Address />
       </MemoryRouter>,
     ),
   );
 }
 
+interface Answer {
+  readonly repos: readonly {
+    readonly repo: string | null;
+    readonly alias: string | null;
+    readonly blocked: boolean;
+    readonly counts: Readonly<Record<string, number | null>>;
+  }[];
+}
+
+/** The repositories the query of the summary asks for, as the hub chooses them (`agent_hub.pulls.read.Choice`). */
+function chosen(answer: Answer, query: URLSearchParams): Answer & { readonly repos_total: number } {
+  const show = query.get('show');
+  const repo = query.get('repo')?.toLowerCase();
+  const [, name, way] = /^(.+)_(asc|desc)$/.exec(query.get('sort') ?? '') ?? [];
+  const found = answer.repos.filter(
+    (row) =>
+      (repo === undefined || row.repo === repo) &&
+      (show !== 'blocked' || row.blocked) &&
+      (show !== 'superseded' || row.counts.superseded! > 0),
+  );
+  if (name !== undefined && name !== 'name') {
+    const sign = way === 'desc' ? -1 : 1;
+    found.sort((a, b) => sign * (a.counts[name]! - b.counts[name]!));
+  }
+  return { ...answer, repos: found.slice(0, Number(query.get('limit') ?? found.length)), repos_total: found.length };
+}
+
 function serveSummary(t: TaskWorld, answer: () => unknown = () => summary([summaryRepo()])) {
-  const state = { reads: 0, fail: false };
-  t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => {
+  const state = { reads: 0, fail: false, queries: [] as URLSearchParams[] };
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, (_body, target) => {
     state.reads += 1;
+    const query = new URLSearchParams(target.split('?')[1] ?? '');
+    state.queries.push(query);
     if (state.fail) throw new HubError('unavailable', 503);
-    return answer();
+    return chosen(answer() as Answer, query);
   });
   return state;
 }
@@ -77,6 +113,7 @@ function servePulls(t: TaskWorld) {
       ],
       more: true,
       next: '0190f000-0000-7000-8000-0000000b0002',
+      ...(query.get('total') === 'true' && { total: 3 }),
     };
   });
   return queries;
@@ -111,7 +148,7 @@ describe('the repository overview', () => {
       .getAllByTestId('repos.ci')
       .find((cell) => cell.dataset.branch === 'develop')!;
     expect(within(develop).getByTestId('calm.state')).toHaveAttribute('data-tone', 'bad');
-    // the tile of the blocked repositories filters the table, the search card too
+    // the tile of the blocked repositories filters the table
     const repos = () =>
       within(table)
         .queryAllByTestId('repos.table.row')
@@ -124,13 +161,11 @@ describe('the repository overview', () => {
     // no repository has a superseded pull request
     fireEvent.click(screen.getByTestId('repos.filter.superseded'));
     expect(screen.getByTestId('repos.filter.blocked')).toHaveAttribute('aria-pressed', 'false');
-    expect(repos()).toEqual([]);
+    await waitFor(() => expect(repos()).toEqual([]));
+    // the figures stay those of every repository
+    expect(screen.getByTestId('repos.overview.figure.blocked')).toHaveTextContent('1');
     fireEvent.click(screen.getByTestId('repos.filter.clear'));
-    expect(repos()).toEqual(every);
-    fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: 'nothing-matches' } });
-    expect(repos()).toEqual([]);
-    expect(screen.getByTestId('repos.table.empty')).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: '' } });
+    await waitFor(() => expect(repos()).toEqual(every));
     const before = state.reads;
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await waitFor(() => expect(state.reads).toBe(before + 1));
@@ -139,6 +174,104 @@ describe('the repository overview', () => {
     const failed = await screen.findByTestId('repos.error');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(failed).toHaveTextContent('The overview could not be read: Service unavailable');
+  });
+
+  it('reads ten repositories in the order of the hub and leads to all of them with its tile', async () => {
+    const t = await taskWorld();
+    const many = Array.from({ length: 14 }, (_, index) =>
+      summaryRepo({
+        id: `0190f000-0000-7000-8000-0000000a1${String(index).padStart(3, '0')}`,
+        repo: `dfxswiss/r${index}`,
+        blocked: index < 12,
+        counts: { ...COUNTS, open: index },
+      }),
+    );
+    const names = many.slice(0, 10).map((row) => row.repo);
+    const state = serveSummary(t, () => summary(many, { blocked: 12, blocked_repos: names }));
+    mount(t, `/o/${t.org}/repos`);
+    const rows = () => screen.queryAllByTestId('repos.row.link').map((row) => row.textContent);
+    await waitFor(() => expect(rows()).toHaveLength(10));
+    expect(state.queries.map(String)).toEqual(['limit=10']);
+    const all = screen.getByTestId('repos.overview.show-all');
+    expect(all).toHaveTextContent('Show all 14');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/repos/all`);
+    // the note names ten of the twelve blocked repositories and leads to the rest
+    expect(screen.getByTestId('repos.blocked')).toHaveTextContent('dfxswiss/r9');
+    expect(screen.getByTestId('repos.blocked')).not.toHaveTextContent('dfxswiss/r10');
+    const blocked = screen.getByTestId('repos.blocked.show-all');
+    expect(blocked).toHaveTextContent('Show all 12');
+    expect(blocked).toHaveAttribute('href', `/o/${t.org}/repos/all?show=blocked`);
+    // the order is the hub's, over all fourteen
+    const header = within(screen.getByTestId('repos.table')).getAllByRole('columnheader');
+    fireEvent.click(within(header.find((cell) => cell.dataset.column === 'open')!).getByRole('button'));
+    await waitFor(() => expect(rows()[0]).toBe('dfxswiss/r13'));
+    expect(state.queries.at(-1)!.toString()).toBe('sort=open_desc&limit=10');
+    fireEvent.click(screen.getByTestId('repos.filter.blocked'));
+    await waitFor(() => expect(screen.getByTestId('repos.overview.show-all')).toHaveTextContent('Show all 12'));
+    expect(state.queries.at(-1)!.toString()).toBe('show=blocked&sort=open_desc&limit=10');
+    expect(screen.getByTestId('repos.overview.show-all')).toHaveAttribute('href', `/o/${t.org}/repos/all?show=blocked`);
+    // the search looks through all of them: it opens the list page with its text and the tile
+    const reads = state.reads;
+    fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: ' r1 ' } });
+    expect(state.reads).toBe(reads);
+    fireEvent.submit(screen.getByRole('search'));
+    expect(screen.getByTestId('address')).toHaveTextContent(`/o/${t.org}/repos/all?show=blocked#q=r1`);
+    const found = await screen.findAllByTestId('repos.all.row');
+    expect(found.map((row) => within(row).getByRole('link').textContent)).toEqual([
+      'dfxswiss/r1',
+      'dfxswiss/r10',
+      'dfxswiss/r11',
+    ]);
+  });
+
+  it('names no number of the filter before while the hub answers another one, on both pages', async () => {
+    const t = await taskWorld();
+    const rows = Array.from({ length: 14 }, (_, n) =>
+      summaryRepo({ id: `0190f000-0000-7000-8000-00000000b0${10 + n}`, repo: `dfxswiss/r${n}`, blocked: n < 12 }),
+    );
+    let answer = () => {};
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, async (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1] ?? '');
+      if (query.has('show')) await new Promise<void>((resolve) => (answer = resolve));
+      return chosen(summary(rows) as unknown as Answer, query);
+    });
+    const landing = mount(t, `/o/${t.org}/repos`);
+    const all = () => screen.getByTestId('repos.overview.show-all');
+    await waitFor(() => expect(all()).toHaveTextContent('Show all 14'));
+    fireEvent.click(screen.getByTestId('repos.filter.blocked'));
+    // the link leads to the blocked ones already: the number of all of them is not theirs
+    expect(all()).toHaveAttribute('href', `/o/${t.org}/repos/all?show=blocked`);
+    expect(all()).toHaveTextContent(/^Show all$/);
+    expect(all()).not.toHaveAttribute('data-total');
+    act(() => answer());
+    await waitFor(() => expect(all()).toHaveTextContent('Show all 12'));
+    landing.unmount();
+    mount(t, `/o/${t.org}/repos/all`);
+    await waitFor(() => expect(screen.getByTestId('repos.all.count')).toHaveTextContent(/^14 entries$/));
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'blocked' } });
+    expect(screen.queryByTestId('repos.all.count')).toBeNull();
+    expect(screen.queryAllByTestId('repos.all.row')).toHaveLength(0);
+    act(() => answer());
+    await waitFor(() => expect(screen.getByTestId('repos.all.count')).toHaveTextContent(/^12 entries$/));
+  });
+
+  it('keeps the tile of the landing page on the list page as a filter of the hub', async () => {
+    const t = await taskWorld();
+    const state = serveSummary(t, () =>
+      summary([
+        summaryRepo(),
+        summaryRepo({ id: '0190f000-0000-7000-8000-00000000a002', repo: 'dfxswiss/web', blocked: false }),
+      ]),
+    );
+    mount(t, `/o/${t.org}/repos/all?show=blocked`);
+    await waitFor(() => expect(screen.getAllByTestId('repos.all.row')).toHaveLength(1));
+    expect(state.queries.map(String)).toEqual(['show=blocked']);
+    // the hub filtered: the number of these alone
+    expect(screen.getByTestId('repos.all.count')).toHaveTextContent(/^1 entry$/);
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'superseded' } });
+    expect(await screen.findByTestId('repos.empty')).toHaveTextContent('No repository matches');
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: '' } });
+    await waitFor(() => expect(screen.getAllByTestId('repos.all.row')).toHaveLength(2));
   });
 
   it('says in plain words that the reader is not configured', async () => {
@@ -182,7 +315,7 @@ describe('the repository overview', () => {
     expect(screen.queryByTestId('repos.reader.reset')).toBeNull();
   });
 
-  it('names why a read failed, a repository named only by its alias, one not read yet and the ignored ones', async () => {
+  it('names why a read failed, a repository known only by its alias, one not read yet and ignored ones', async () => {
     const t = await taskWorld();
     serveSummary(t, () =>
       summary(
@@ -221,6 +354,47 @@ describe('the repository overview', () => {
     expect(screen.getByTestId('repos.blocked')).toHaveTextContent('dfxswiss/x');
   });
 
+  it('narrows the table by a tile until it is pressed again, asks the hub for the order of a column and leads to every repository', async () => {
+    const t = await taskWorld();
+    const id = (n: number) => `0190f000-0000-7000-8000-00000000a0${String(n).padStart(2, '0')}`;
+    // eleven repositories: one is known only by its alias, one was never read (no open issues), one has a superseded one
+    const state = serveSummary(t, () =>
+      summary(
+        Array.from({ length: 11 }, (_, index) =>
+          summaryRepo({
+            id: id(index),
+            ...(index === 3 ? { repo: null, alias: 'aaa' } : { repo: `dfxswiss/r${index}` }),
+            blocked: false,
+            counts: { ...ZERO, open: index === 7 ? 40 : index, superseded: index === 5 ? 2 : 0, open_issues: null },
+          }),
+        ),
+      ),
+    );
+    mount(t, `/o/${t.org}/repos`);
+    const rows = () => screen.queryAllByTestId('repos.table.row').map((row) => row.dataset.repo);
+    await waitFor(() => expect(rows()).toHaveLength(10));
+    // the table holds ten rows: the way to all of them with their number
+    const all = screen.getByTestId('repos.overview.show-all');
+    expect(all).toHaveTextContent('Show all 11');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/repos/all`);
+    const tile = screen.getByTestId('repos.filter.superseded');
+    fireEvent.click(tile);
+    await waitFor(() => expect(rows()).toEqual([id(5)]));
+    fireEvent.click(tile);
+    expect(tile).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(rows()).toHaveLength(10));
+    // a column orders over all eleven, so the hub does it
+    const sortBy = (column: string) =>
+      fireEvent.click(screen.getAllByTestId('repos.table.sort').find((button) => button.dataset.column === column)!);
+    sortBy('repo');
+    await waitFor(() => expect(state.queries.at(-1)!.get('sort')).toMatch(/^name_/));
+    sortBy('open');
+    await waitFor(() => expect(rows().slice(0, 3)).toEqual([id(7), id(10), id(9)]));
+    sortBy('open');
+    await waitFor(() => expect(rows().slice(0, 3)).toEqual([id(0), id(1), id(2)]));
+    expect(state.queries.at(-1)!.toString()).toBe('sort=open_asc&limit=10');
+  });
+
   it('shows the empty landing page', async () => {
     const t = await taskWorld();
     serveSummary(t, () => summary([]));
@@ -253,14 +427,14 @@ describe('the repository overview', () => {
 });
 
 describe('a repository', () => {
-  it('shows its pull requests with tasks and links, its facts, and the next page of the hub', async () => {
+  it('shows its pull requests with tasks and links, and its facts', async () => {
     const t = await taskWorld();
-    serveSummary(t);
+    const state = serveSummary(t);
     const queries = servePulls(t);
     mount(t, `/o/${t.org}/repos/DFXswiss/Backend`);
     const rows = await screen.findAllByTestId('repos.pull');
     expect(rows.map((row) => row.getAttribute('data-number'))).toEqual(['1', '2']);
-    expect(queries[0]!.toString()).toBe('repo=DFXswiss%2FBackend');
+    expect(queries[0]!.toString()).toBe('repo=DFXswiss%2FBackend&limit=5&total=true');
     expect(within(rows[0]!).getByRole('link', { name: /#1 Change 1/ })).toHaveAttribute(
       'href',
       'https://github.com/dfxswiss/backend/pull/1',
@@ -271,14 +445,171 @@ describe('a repository', () => {
     expect(tasks[1]).toHaveTextContent('no task');
     expect(rows[0]).toHaveTextContent('ready to merge');
     expect(rows[1]).toHaveTextContent('changes requested');
+    expect(state.queries.map(String)).toEqual(['repo=DFXswiss%2FBackend&limit=1']);
     const facts = screen.getByTestId('repos.repo.facts');
     expect(facts).toHaveTextContent('Issues 3');
     expect(facts).toHaveTextContent('develop red');
     expect(screen.getByTestId('repos.repo.github')).toHaveAttribute('href', 'https://github.com/DFXswiss/Backend');
     expect(screen.getByTestId('repos.blocked')).toBeInTheDocument();
-    readOn('repos.repo.rows');
+    // three are no more than ten: no link to a list page, and no further page is read
+    expect(screen.queryByTestId('repos.repo.show-all')).toBeNull();
+    expect(queries).toHaveLength(1);
+  });
+
+  it('shows five pull requests and leads with the number of the hub and the filters to all of them', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const queries: string[] = [];
+    let total: number | undefined = 1000;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, (_body, target) => {
+      queries.push(target.split('?')[1] ?? '');
+      const pulls = Array.from({ length: 5 }, (_, index) => pullRow(index + 1));
+      return { pulls, more: true, next: pulls[4]!.id, total };
+    });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend?class=draft&author=other&release=1`);
+    expect(await screen.findAllByTestId('repos.pull')).toHaveLength(5);
+    const all = screen.getByTestId('repos.repo.show-all');
+    expect(all).toHaveTextContent('Show all 1,000');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/repos/dfxswiss/backend/pulls?class=draft&author=other&release=1`);
+    // the hub counts up to 1,000: one more says that there are more, never a number that is not true
+    total = 1001;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() =>
+      expect(screen.getByTestId('repos.repo.show-all')).toHaveTextContent('Show all, more than 1,000'),
+    );
+    // a hub that names no number: five of more are never shown as all of them
+    total = undefined;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(screen.getByTestId('repos.repo.show-all')).toHaveTextContent(/^Show all$/));
+    expect(queries).toEqual(
+      Array(3).fill('repo=dfxswiss%2Fbackend&class=draft&author=other&release=1&limit=5&total=true'),
+    );
+  });
+
+  it('leads to the search of the list page however few there are, and an old address with a search goes on there', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const queries = servePulls(t);
+    const page = `/o/${t.org}/repos/dfxswiss/backend`;
+    const view = mount(t, `${page}?class=draft`);
+    expect(await screen.findAllByTestId('repos.pull')).toHaveLength(2);
+    expect(screen.queryByTestId('repos.repo.show-all')).toBeNull();
+    const open = screen.getByTestId('repos.repo.search.open');
+    expect(open).toHaveTextContent('Search a pull request');
+    expect(open).toHaveAttribute('href', `${page}/pulls?class=draft`);
+    view.unmount();
+    queries.length = 0;
+    mount(t, `${page}?class=draft#q=%232`);
+    await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['2']));
+    expect(screen.getByTestId('address')).toHaveTextContent(`${page}/pulls?class=draft#q=%232`);
+    expect(screen.getByTestId('calm.filter.search')).toHaveValue('#2');
+    // the landing page read nothing on the way
+    expect(queries.every((query) => !query.has('total') && query.get('class') === 'draft')).toBe(true);
+    // the way back leads to the page itself, not to the search again
+    fireEvent.click(screen.getByTestId('repos.repo.all.back'));
+    expect(screen.getByTestId('address')).toHaveTextContent(new RegExp(`${page}\\?class=draft$`));
+    expect(await screen.findByTestId('repos.repo.search.open')).toBeVisible();
+  });
+
+  it('filters by an author typed by name on both pages and clears it with its chip', async () => {
+    for (const page of ['', '/pulls']) {
+      const t = await taskWorld();
+      serveSummary(t);
+      const queries = servePulls(t);
+      const view = mount(t, `/o/${t.org}/repos/dfxswiss/backend${page}?task=none`);
+      await screen.findAllByTestId('repos.pull');
+      fireEvent.click(screen.getByTestId('calm.filter.more'));
+      const field = screen.getByTestId('repos.repo.author');
+      fireEvent.change(field, { target: { value: ' other ' } });
+      expect(queries.at(-1)!.get('author')).toBeNull();
+      // the button, as a person presses it: the browser checks the form first, which a dispatched event would skip
+      fireEvent.click(screen.getByTestId('repos.repo.author.set'));
+      await waitFor(() => expect(queries.at(-1)!.get('author')).toBe('other'));
+      expect(screen.getByTestId('repos.repo.author')).toHaveValue('other');
+      // a name the hub does not take never reaches it
+      fireEvent.change(screen.getByTestId('repos.repo.author'), { target: { value: 'not one name' } });
+      expect(screen.getByTestId('repos.repo.author')).toBeInvalid();
+      fireEvent.click(screen.getByTestId('repos.repo.author.set'));
+      expect(screen.getByTestId('address')).toHaveTextContent('author=other');
+      const chip = screen.getAllByTestId('calm.filter.chip').find((found) => found.dataset.key === 'author')!;
+      fireEvent.click(chip);
+      await waitFor(() => expect(queries.at(-1)!.get('author')).toBeNull());
+      // the field follows the address
+      expect(screen.getByTestId('repos.repo.author')).toHaveValue('');
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      await waitFor(() => expect(queries.at(-1)!.get('task')).toBeNull());
+      view.unmount();
+    }
+  });
+
+  it('lists every pull request on its list page while scrolling and leads back with the filters', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const queries = servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls?class=draft`);
+    await screen.findAllByTestId('repos.pull');
+    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&class=draft&limit=50');
+    expect(screen.getByTestId('repos.repo.all.back')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/repos/dfxswiss/backend?class=draft`,
+    );
+    readOn('repos.repo.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
     expect(queries[1]!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
+    expect(queries[1]!.get('limit')).toBe('50');
+  });
+
+  it('names the number of a filter of the hub alone, and "x of y" once the search narrows its rows', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, () => ({
+      pulls: [pullRow(1), pullRow(2)],
+      more: false,
+      next: null,
+    }));
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls?class=draft&author=other`);
+    expect(await screen.findByTestId('repos.repo.all.count')).toHaveTextContent(/^2 entries$/);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Change 2' } });
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['2']);
+    expect(screen.getByTestId('repos.repo.all.count')).toHaveTextContent(/^1 of 2 entries$/);
+  });
+
+  it('reads the first page of the list page again on request after it failed', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    let fail = true;
+    let reads = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, () => {
+      reads += 1;
+      if (fail) throw new HubError('unavailable', 503);
+      return { pulls: [pullRow(1)], more: false, next: null };
+    });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
+    const failed = await screen.findByTestId('repos.repo.all.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('repos.repo.all.empty')).toBeNull();
+    expect(reads).toBe(1);
+    fireEvent.click(screen.getByTestId('repos.repo.all.reload'));
+    expect(screen.getByTestId('repos.repo.all.empty')).toHaveTextContent('Reading the pull requests…');
+    // a second failure offers it again
+    expect(await screen.findByTestId('repos.repo.all.failed')).toBeInTheDocument();
+    expect(reads).toBe(2);
+    fail = false;
+    fireEvent.click(screen.getByTestId('repos.repo.all.reload'));
+    expect((await screen.findAllByTestId('repos.pull')).map((row) => row.dataset.number)).toEqual(['1']);
+    expect(screen.queryByTestId('repos.repo.all.failed')).toBeNull();
+  });
+
+  it('orders the whole list by age, and reads the further pages for it', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const queries = servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(2));
+    const numbers = () => screen.getAllByTestId('repos.pull').map((node) => /#(\d+)/.exec(node.textContent)![1]);
+    fireEvent.change(screen.getByTestId('repos.repo.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(numbers()).toEqual(['1', '2', '4']));
+    expect(queries).toHaveLength(2);
   });
 
   it('sends the filters of the address and the switches for release and ignored pull requests to the hub', async () => {
@@ -287,7 +618,9 @@ describe('a repository', () => {
     const queries = servePulls(t);
     mount(t, `/o/${t.org}/repos/dfxswiss/backend?class=draft&author=other&task=none`);
     await screen.findAllByTestId('repos.pull');
-    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&class=draft&author=other&task=none');
+    expect(queries[0]!.toString()).toBe(
+      'repo=dfxswiss%2Fbackend&class=draft&author=other&task=none&limit=5&total=true',
+    );
     fireEvent.click(screen.getByTestId('repos.repo.release'));
     await waitFor(() =>
       expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.class)).toEqual(['release']),
@@ -324,7 +657,7 @@ describe('a repository', () => {
     const queries = servePulls(t);
     mount(t, `/o/${t.org}/repos/dfxswiss/backend?counted=review&release=1`);
     await screen.findAllByTestId('repos.pull');
-    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&counted_as=review');
+    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&counted_as=review&limit=5&total=true');
     const filter = screen.getByTestId('calm.filter.chip');
     expect(filter).toHaveTextContent('Counts on the GitHub overview as: in review');
     for (const id of ['release', 'ignored']) expect(screen.queryByTestId(`repos.repo.${id}`)).toBeNull();
@@ -372,7 +705,7 @@ describe('a repository', () => {
     expect(facts).toHaveTextContent('Issues –');
   });
 
-  it('keeps the pull requests when a further page fails, and drops the failure of a further page a new first page replaced', async () => {
+  it('keeps the pull requests when a further page fails, and drops that failure with a new first page', async () => {
     const t = await taskWorld();
     serveSummary(t);
     const held: { reject?: () => void } = {};
@@ -386,17 +719,17 @@ describe('a repository', () => {
       }
       return { pulls: [pullRow(1)], more: true, next: '0190f000-0000-7000-8000-0000000b0001' };
     });
-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
     await screen.findAllByTestId('repos.pull');
-    readOn('repos.repo.rows');
-    expect(await screen.findByTestId('repos.repo.rows.retry')).toBeInTheDocument();
+    readOn('repos.repo.all.rows');
+    expect(await screen.findByTestId('repos.repo.all.rows.retry')).toBeInTheDocument();
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
-    expect(screen.queryByTestId('repos.error')).toBeNull();
+    expect(screen.queryByTestId('repos.repo.all.failed')).toBeNull();
     // a live frame reads the first page again; a further page that fails after a newer first page arrived is dropped
     mode = 'hold';
     act(() => frames.pulls(t.store, { org_id: t.org }));
-    await waitFor(() => expect(screen.queryByTestId('repos.repo.rows.retry')).toBeNull());
-    readOn('repos.repo.rows');
+    await waitFor(() => expect(screen.queryByTestId('repos.repo.all.rows.retry')).toBeNull());
+    readOn('repos.repo.all.rows');
     await waitFor(() => expect(held.reject).toBeDefined());
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await act(async () => {
@@ -406,8 +739,8 @@ describe('a repository', () => {
       held.reject!();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(screen.queryByTestId('repos.error')).toBeNull();
-    expect(screen.queryByTestId('repos.repo.rows.retry')).toBeNull();
+    expect(screen.queryByTestId('repos.repo.all.failed')).toBeNull();
+    expect(screen.queryByTestId('repos.repo.all.rows.retry')).toBeNull();
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
   });
 
@@ -424,9 +757,9 @@ describe('a repository', () => {
       if (query.get('ignored') === '1') return { pulls: [pullRow(5, { ignored: true })], more: false, next: null };
       return { pulls: [pullRow(1)], more: true, next: '0190f000-0000-7000-8000-0000000b0001' };
     });
-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
     await screen.findAllByTestId('repos.pull');
-    readOn('repos.repo.rows');
+    readOn('repos.repo.all.rows');
     await waitFor(() => expect(held.release).toBeDefined());
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']));
@@ -458,15 +791,15 @@ describe('a repository', () => {
         next: '0190f000-0000-7000-8000-0000000b0002',
       };
     });
-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
     await screen.findAllByTestId('repos.pull');
     // while the new filter's first page is on its way, neither the old rows nor the end that reads more of them stand
     // under it
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(held.first).toBeDefined());
     expect(screen.queryAllByTestId('repos.pull')).toEqual([]);
-    expect(screen.queryByTestId('repos.repo.rows.older')).toBeNull();
-    expect(screen.getByTestId('repos.repo.empty')).toHaveTextContent('Reading the pull requests…');
+    expect(screen.queryByTestId('repos.repo.all.rows.older')).toBeNull();
+    expect(screen.getByTestId('repos.repo.all.empty')).toHaveTextContent('Reading the pull requests…');
     await act(async () => {
       held.first!();
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -475,7 +808,7 @@ describe('a repository', () => {
     expect(further).toHaveLength(0);
   });
 
-  it('brings the rows of a filter back only with a new answer, and keeps the authors to choose from', async () => {
+  it('brings the rows of a filter back only with a new answer', async () => {
     const t = await taskWorld();
     serveSummary(t);
     const held: Record<string, () => void> = {};
@@ -489,52 +822,21 @@ describe('a repository', () => {
       await new Promise<void>((resolve) => (held[ignored ? 'between' : 'back'] = resolve));
       return { pulls: [pullRow(ignored ? 50 : 7, { ignored })], more: false, next: null };
     });
-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
     await screen.findByTestId('repos.pull');
-    const { author } = pullRow(1);
-    fireEvent.click(screen.getByTestId('calm.filter.more')); // the authors stand behind "More filters"
-    const names = () => screen.queryAllByRole('option', { hidden: true }).map((option) => option.textContent);
-    expect(names()).toContain(author);
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(held.between).toBeDefined());
-    expect(names()).toContain(author);
     // back at the first filter before the one between is answered: its old rows stay away until it is read again
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(held.back).toBeDefined());
     expect(screen.queryAllByTestId('repos.pull')).toEqual([]);
-    expect(screen.getByTestId('repos.repo.empty')).toHaveTextContent('Reading the pull requests…');
+    expect(screen.getByTestId('repos.repo.all.empty')).toHaveTextContent('Reading the pull requests…');
     await act(async () => {
       held.between!();
       held.back!();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['7']);
-  });
-
-  it('offers no author of the repository before while another one is read', async () => {
-    const t = await taskWorld();
-    serveSummary(t);
-    const held: { other?: () => void } = {};
-    t.client.on(`GET /v1/orgs/${t.org}/pulls`, async (_body, target) => {
-      const other = new URLSearchParams(target.split('?')[1] ?? '').get('repo') === 'other/repo';
-      if (other) await new Promise<void>((resolve) => (held.other = resolve));
-      return { pulls: [pullRow(1, { author: other ? 'second' : 'first' })], more: false, next: null };
-    });
-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`, `/o/${t.org}/repos/other/repo`);
-    await screen.findByTestId('repos.pull');
-    fireEvent.click(screen.getByTestId('calm.filter.more')); // the authors stand behind "More filters"
-    const names = () => screen.queryAllByRole('option', { hidden: true }).map((option) => option.textContent);
-    expect(names()).toContain('first');
-    fireEvent.click(screen.getByText('next page'));
-    await waitFor(() => expect(held.other).toBeDefined());
-    expect(names()).toContain('without task'); // the filters are still open
-    expect(names()).not.toContain('first');
-    await act(async () => {
-      held.other!();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(names()).toContain('second');
-    expect(names()).not.toContain('first');
   });
 
   it('keeps the rows while a live frame reads them again, and reads no further page after their old end', async () => {
@@ -560,10 +862,10 @@ describe('a repository', () => {
     const numbers = () => screen.getAllByTestId('repos.pull').map((row) => row.dataset.number);
     const more = () =>
       act(async () => {
-        readOn('repos.repo.rows');
+        readOn('repos.repo.all.rows');
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
     await screen.findAllByTestId('repos.pull');
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await waitFor(() => expect(held.frame).toBeDefined());
@@ -585,7 +887,7 @@ describe('a repository', () => {
     const t = await taskWorld();
     serveSummary(t);
     const queries = servePulls(t);
-    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
     await screen.findAllByTestId('repos.pull');
     const before = queries.length;
     act(() => frames.pulls(t.store, { org_id: t.org }));
@@ -593,7 +895,7 @@ describe('a repository', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    readOn('repos.repo.rows');
+    readOn('repos.repo.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
     expect(queries.at(-1)!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
   });
@@ -698,6 +1000,7 @@ describe('the routes and navigation', () => {
       '/o/:org/repos/measuring',
       '/o/:org/repos/measuring/runs/all',
       '/o/:org/repos/:owner/:name',
+      '/o/:org/repos/:owner/:name/pulls',
       '/o/:org/repos/:former',
     ]);
     expect(routes.every((route) => route.handle === undefined)).toBe(true);

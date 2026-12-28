@@ -620,20 +620,26 @@ _PARAMETER = re.compile(r"%\((\w+)\)s")
 _HUB_TABLE = re.compile(r"\bhub\.(\w+)")
 
 
-_SUBQUERY = re.compile(r"(\w+) IN \(SELECT id FROM hub\.(\w+) WHERE ((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)")
+_SUBQUERY = re.compile(
+    r"(\w+|\(\w+(?:, \w+)+\)) IN \(SELECT (\w+(?:, \w+)*) FROM hub\.(\w+)"
+    r" WHERE ((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)"
+)
 """`<column> IN (SELECT id FROM hub.<table> WHERE <condition>)`, the condition with up to two levels of parentheses
-(`ANY(%(users)s)`)."""
+(`ANY(%(users)s)`); a key of several columns as `(<column>, <column>) IN (SELECT <column>, <column> FROM ...)`."""
 SUBSET = "pg_temp.restore_subset"
-"""Per subquery of a compared rule: the IDs it selects for each file (`restore_file`, `id`), filled once."""
+"""Per subquery of a compared rule: the keys it selects for each file (`restore_file` and the columns the subquery
+selects, mostly `id`), filled once."""
 
 
 @dataclass(frozen=True)
 class _Selected:
     """A rule's condition for the file of the selection row `f` (`where`), and the subqueries it reads from `SUBSET`
-    tables: per table index, the staged table and its condition for `f`."""
+    tables: per table index, the staged table and its condition for `f` (`subsets`) and the columns it selects
+    (`keys`)."""
 
     where: str
     subsets: tuple[tuple[str, str], ...]
+    keys: tuple[tuple[str, ...], ...]
 
 
 def _for_file(condition: str) -> str:
@@ -645,26 +651,32 @@ def _for_file(condition: str) -> str:
 def _selected_by(rule: TableRule) -> _Selected:
     """The rule's condition for the file of the selection row `f`. A subquery `<column> IN (SELECT id FROM hub.<t>
     WHERE ...)` becomes a test of `(file, column)` against a `SUBSET` table filled once for all files, so no part of
-    the condition is run again per row and file. A subquery inside a subquery's condition (a ceremony's pairing of an
-    org's session) becomes such a table first, so the outer table's fill reads it instead of running it."""
+    the condition is run again per row and file; a key of several columns (a step gap's sample) alike, with all of
+    them. A subquery inside a subquery's condition (a ceremony's pairing of an org's session) becomes such a table
+    first, so the outer table's fill reads it instead of running it."""
     subsets: list[tuple[str, str]] = []
+    keys: list[tuple[str, ...]] = []
 
     def subset(found: re.Match[str]) -> str:
-        inner = _SUBQUERY.sub(subset, found.group(3))
+        inner = _SUBQUERY.sub(subset, found.group(4))
         name = f"{SUBSET}_{len(subsets)}"
-        subsets.append((found.group(2), _for_file(inner)))
-        return f"(f.restore_file, {_quoted(found.group(1))}) IN (SELECT restore_file, id FROM {name})"
+        subsets.append((found.group(3), _for_file(inner)))
+        keys.append(tuple(found.group(2).split(", ")))
+        tested = ", ".join(_quoted(column) for column in found.group(1).strip("()").split(", "))
+        return f"(f.restore_file, {tested}) IN (SELECT restore_file, {found.group(2)} FROM {name})"
 
-    return _Selected(where=_for_file(_SUBQUERY.sub(subset, rule.where)), subsets=tuple(subsets))
+    where = _for_file(_SUBQUERY.sub(subset, rule.where))
+    return _Selected(where=where, subsets=tuple(subsets), keys=tuple(keys))
 
 
 def _fill_subsets(connection: Connection, selected: _Selected) -> None:
     """Fill the `SUBSET` tables of one rule: one join of the staged table with all selection rows, analysed."""
-    for index, (table, condition) in enumerate(selected.subsets):
+    for index, ((table, condition), key) in enumerate(zip(selected.subsets, selected.keys, strict=True)):
         name = f"restore_subset_{index}"
+        columns = ", ".join(f"s.{column}" for column in key)
         connection.execute(f"DROP TABLE IF EXISTS pg_temp.{name}")
         connection.execute(
-            f"CREATE TEMPORARY TABLE {name} ON COMMIT DROP AS SELECT DISTINCT f.restore_file, s.id"
+            f"CREATE TEMPORARY TABLE {name} ON COMMIT DROP AS SELECT DISTINCT f.restore_file, {columns}"
             f" FROM {staging_name(table)} s JOIN {SELECTIONS} f ON ({condition})"
         )
         connection.execute(f"ANALYZE pg_temp.{name}")

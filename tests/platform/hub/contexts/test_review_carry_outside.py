@@ -65,6 +65,7 @@ class Outside(App):
 
     repo = REPO.lower()
     number = NUMBER
+    base = BASE
 
     def __init__(self) -> None:
         super().__init__()
@@ -80,10 +81,6 @@ class Outside(App):
             "head": {"ref": "feature/own", "sha": NEWER, **head},
             "base": {"ref": base, "repo": {"default_branch": default}},
         }
-
-    def compared(self, sha: str, merge_base: str, *files: dict[str, Any], status: str = "diverged") -> None:
-        super().compared(sha, merge_base, *files, status=status)
-        self.answers[f"compare/{BASE}...{sha}"] = self.answers.pop(f"compare/develop...{sha}")
 
 
 class Scope:
@@ -209,11 +206,28 @@ def test_a_carried_review1_starts_the_light_checks_only_where_the_hub_acts(ops: 
     assert len(carried(ops)) == 4
 
 
+def test_a_head_that_only_adds_a_csv_file_keeps_both_reviews_and_its_light_checks_start(ops: Ops) -> None:
+    """ADR-3588: the row of a measurement is a commit of the branch's own and no change."""
+    _task, session = kept(ops)
+    moved(ops, session)
+    app = Outside()
+    added = file("docs/new.csv", "@@ -0,0 +1 @@\n+a", "added")
+    app.commit(NEWER, HEAD, files=(added,))
+    app.compared(NEWER, OLD_BASE, file(), added)
+    app.entries |= {("docs/new.csv", ref): None for ref in (OLD_BASE, HEAD)}
+    assert judge(ops, app, Pace(), switches=features.Switches("local", frozenset(features.FEATURES))) == 2
+    assert comparisons(ops) == [(1, HEAD, "lists", None, True, True), (2, HEAD, "lists", None, True, True)]
+    assert words(ops) == (0, 0)
+    assert ops.desk.rows("SELECT light_head FROM hub.pull_record_pull") == [(NEWER,)]
+
+
 def test_another_own_change_lapses_and_names_why(ops: Ops) -> None:
     _task, session = kept(ops)
     moved(ops, session)
     app = Outside()
     app.compared(NEWER, MAIN, file(patch="@@ -1 +1 @@\n-b\n+a conflict resolved"))
+    for ref, text in ((OLD_BASE, "a\nb\n"), (HEAD, "a\nc\n"), (MAIN, "a\nb\n"), (NEWER, "a\na conflict resolved\n")):
+        app.content("src/a.py", ref, text)
     assert judge(ops, app, Pace()) == 0
     assert comparisons(ops) == [(1, HEAD, None, "own_change", True, True), (2, HEAD, None, "own_change", True, True)]
     assert (carried(ops), words(ops)) == ([], (None, None))

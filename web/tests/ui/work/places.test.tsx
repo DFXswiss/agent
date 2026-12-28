@@ -13,7 +13,7 @@ import { ResponsibleAnswer } from '../../../src/ui/pulls/Responsible';
 import { TaskModes } from '../../../src/ui/screens/task/TaskModes';
 import { UnresolvedOpeners } from '../../../src/ui/screens/tasks/Grouping';
 import { EMPTY_DIRECTORY } from '../../../src/core/tasks/directory';
-import { RepoTaskName } from '../../../src/ui/screens/repos/RepoScreen';
+import { RepoTaskName } from '../../../src/ui/screens/repos/repoPulls';
 import { TaskName as CostTaskName } from '../../../src/ui/screens/costs/parts';
 import { TaskFields } from '../../../src/ui/screens/task/TaskFields';
 import { TaskOrg } from '../../../src/ui/task-org';

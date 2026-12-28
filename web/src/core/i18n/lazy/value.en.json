@@ -76,6 +76,14 @@
   "tier.team_standard": "Team Standard",
   "tier.team_premium": "Team Premium",
   "tier.enterprise": "Enterprise",
+  "tier.openai_plus": "ChatGPT Plus",
+  "tier.openai_pro_100": "ChatGPT Pro 100",
+  "tier.openai_pro_200": "ChatGPT Pro 200",
+  "tier.openai_pro_500": "ChatGPT Pro 500",
+  "tier.openai_business_standard": "ChatGPT Business Standard",
+  "tier.openai_business_premium": "ChatGPT Business Premium",
+  "tier.openai_enterprise": "ChatGPT Enterprise",
+  "tier.openai_edu": "ChatGPT Edu",
   "col.tier": "Tier",
   "col.subscriptions": "Subscriptions",
   "col.days": "Active days",
@@ -131,8 +139,11 @@
   "subscriptions.search": "Search by owner",
   "subscriptions.none": "The organization counts no subscription in this period.",
   "subscriptions.admin-only": "The single subscriptions are shown to an organization admin only. The sums per tier are on the assumptions page.",
+  "subscription.provider.unknown": "Provider not reported",
   "subscription.created": "Since {time}",
   "counted.use": "Assigned to the organization",
   "counted.served": "Served its sessions",
-  "counted.both": "Assigned and served its sessions"
+  "counted.both": "Assigned and served its sessions",
+  "counted.owned": "Belongs to the organization",
+  "counted.owned.served": "Belongs to the organization and served its sessions"
 }

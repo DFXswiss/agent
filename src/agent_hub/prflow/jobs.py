@@ -16,7 +16,8 @@ environment's own organizations and fixtures hold. A pass:
    (`assessor_failed`), so the planner plans only what needs none -
    the cancellation of a head the pull request left or of a closed one, and the explaining status
    (`assessment_pending`, or the route's explanation for a pull request off its chain; none for a closed one);
-   the pull request with the results of a measuring run needs no review and gets its light checks alone (`measured`);
+   the pull request with the results of a measuring run needs no review and gets its light checks alone (`measured`),
+   and one no task leads gets them without Review 1 (`unled`);
 4. reads what the hub recorded (`store.read_done`), plans (`plan.plan`) with the pass's write budget `WRITE_BUDGET`, and
    records the planned intents; deferred intents are planned again by a later pass.
 
@@ -58,17 +59,11 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import (
-    HUB_LEADS_PULLS,
-    HUB_PR_LIVE,
-    HUB_PR_MERGE_HANDOFF,
-    HUB_PR_ORCHESTRATION,
-    RECORDS_DECIDE,
-)
+from agent_hub.features import HUB_PR_LIVE, HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHESTRATION, RECORDS_DECIDE
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import cistatus, dispatch, handoff, live, measured, parity_store, plan, ready, routes, start, store
+from . import cistatus, dispatch, handoff, live, measured, parity_store, plan, ready, routes, start, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
 
@@ -120,7 +115,6 @@ def decide(
     writable: Callable[[UUID], bool] | None = None,
     waits: Callable[[UUID], bool] | None = None,
     records: bool = False,
-    leads: bool = False,
 ) -> tuple[str, int, int]:
     """One pull request (module docstring, steps 1 to 4): its outcome, the intents recorded in `mode` and the writes
     planned. With `handed` (step 4 of ADR-1661, the switch `hub_pr_merge_handoff`), the merge requests just recorded go
@@ -129,8 +123,9 @@ def decide(
     writer carries its intents out (`live.OrgWriters.registered`); with `waits`, the new writes of an organization
     whose writer is not ready are left to a later pass (`_waiting`). `records` is the switch `records_decide`: the start
     of the light checks is planned with its mark, which the hub carries out itself (`store.read_done`,
-    `plan.hub_starts`, `prflow.dispatch`). `leads` is the switch `hub_leads_pulls`: a light run that only its time limit
-    ended is started once more (`plan.TIME_LIMIT`)."""
+    `plan.hub_starts`, `prflow.dispatch`). While the hub leads the pull requests of the workgroup of the pull request's
+    responsible task (`store.Pull.leads`, read with the pull request; none without a responsible task), a light run that
+    only its time limit ended is started once more (`plan.TIME_LIMIT`)."""
     pull = store.read_pull(connection, repo_id, number)
     if pull is None:
         return "gone", 0, 0
@@ -151,14 +146,20 @@ def decide(
         assessment, outcome = None, "stale_assessment"
     if pull.measured and assessment is not None:
         assessment = measured.assessed(assessment)
+    # the light checks of a pull request no task leads go on without its Review 1 (`unled`)
+    waived = pull.unled and assessment is not None and unled.waives(pull.view, assessment)
+    if waived and assessment is not None:
+        assessment = unled.assessed(pull.view, assessment)
     writing = mode == store.LIVE
-    done = store.read_done(connection, pull, now, records=records, leads=leads, live=writing)
+    done = store.read_done(connection, pull, now, records=records, leads=pull.leads, live=writing)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
     intents = planned.intents
     if records:
         intents = (*intents, *_start(connection, pull, chain, assessment, planned=intents, done=done, now=now))
     if pull.measured:
         intents = measured.kept(intents)
+    elif waived:
+        intents = unled.kept(intents)
     if writing and waits is not None and waits(pull.org_id):
         intents = tuple(intent for intent in intents if not _waiting(intent))
     added = store.record_new(connection, pull, intents, now, mode)
@@ -185,8 +186,9 @@ def _start(
 ) -> list[plan.Intent]:
     """What a pass adds for the start of the light checks while the records decide (`start`): the start on the kept
     facts, whatever their age, while the head has no fresh assessment (with one the planner plans it, in `planned`), or
-    the question of a head whose clean Review 1 record brought no start in time, logged as an error. Each only once per
-    key, and never the question in the pass that plans the start."""
+    the question `ci_lost` once every attempt of that start was lost; else the question of a head whose clean Review 1
+    record brought no start in time, logged as an error. Each only once per key, and never that last question in the
+    pass that adds one of the others."""
     if any(plan.hub_starts(intent) for intent in planned):
         return []
     try:
@@ -197,9 +199,9 @@ def _start(
                 if deciding is not None and deciding.review1 == "clean" and done.dispatched_at is None:
                     view = pull.view
                     begun = plan.record_dispatch(
-                        view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen
+                        view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen, done=done
                     )
-                    if begun is not None and begun.key not in done.keys:
+                    if begun is not None:
                         return [begun]
             else:
                 deciding = start.settled(pull, assessment)
@@ -316,7 +318,6 @@ def sweep(context: Any) -> dict[str, int]:
                     writable=writer.registered,
                     waits=writer.waits,
                     records=records,
-                    leads=switches.enabled(HUB_LEADS_PULLS),
                 )
         except Exception:  # one pull request's failure is logged and never stops the others' decisions
             LOG.exception("prflow.shadow repo=%s number=%d failed", repo_id, number)

@@ -33,8 +33,6 @@ import { orgWorld, type OrgWorld } from './world';
 const CAPACITY = {
   vm_memory_budget_mib: 8192,
   vm_memory_used_mib: 0,
-  vm_slots_total: 8,
-  vm_slots_free: 6,
   pool_ready: 1,
 };
 
@@ -50,7 +48,6 @@ const hubRow = (id: string, extra: Record<string, unknown> = {}) => ({
   capacity_reasons: [],
   memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
   load: null,
-  session_limit: null,
   assigned_wgs: [],
   ...extra,
 });
@@ -309,12 +306,42 @@ describe('labelling devices without a label', () => {
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(0);
   });
 
+  it('labels nothing when a fresh profile event names no device, so no label can be ruled out', async () => {
+    const { w, a } = await setup();
+    let reads = 0;
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
+      reads += 1;
+      const nameless = { scope_seq: 61, received_at: null, event: { header: { kind: 'device.profile', ref: '' } } };
+      return { events: reads === 1 ? [] : [nameless], next_before: null, head: 61 };
+    });
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubRow(a.dev1!.id, { name_hint: 'Mac mini' })] }));
+    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
+    expect(reads).toBe(2);
+    expect(w.hub.events).toEqual([]);
+  });
+
+  it('labels nothing when a sign-out comes while the fresh profiles are entered', async () => {
+    const { w, a } = await setup();
+    let entered = 0;
+    w.context.ingest.mockImplementation(async () => {
+      entered += 1;
+      if (entered === 2) w.store.reset();
+    });
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubRow(a.dev1!.id, { name_hint: 'Mac mini' })] }));
+    await expect(labelUnnamedDevices(w.context, w.org)).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(entered).toBe(2);
+    expect(w.hub.events).toEqual([]);
+  });
+
   it('names nothing for an org whose log is not known', async () => {
     const { w, a } = await setup();
     const rows = [hubRow(a.dev1!.id, { name_hint: 'Mac' }) as unknown as HubDevice];
     expect(unnamed(w.store.getState(), 'unknown-org', rows, new Set())).toEqual([]);
     expect(unnamed(w.store.getState(), w.org, rows, new Set())).toEqual([{ device: a.dev1!.id, name: 'Mac' }]);
     expect(unnamed(w.store.getState(), w.org, rows, new Set([a.dev1!.id]))).toEqual([]);
+    // a device that proposes no name gets none
+    const silent = [hubRow(a.dev1!.id, { name_hint: undefined, host_name: undefined }) as unknown as HubDevice];
+    expect(unnamed(w.store.getState(), w.org, silent, new Set())).toEqual([]);
     // the store's entries count by their unchecked header, whatever their status; other kinds do not
     putEvents(w.store, w.org, [
       {

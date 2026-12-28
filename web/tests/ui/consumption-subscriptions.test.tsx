@@ -1,5 +1,5 @@
 // U-WEB-consumption (ADR-103 section 5, the owner's bug of 2026-12-04): every session row of the tab "Consumption"
-// names the Claude subscriptions that served it by their e-mail address (owner order of 2026-12-23) - an own record as
+// names the subscriptions that served it by their e-mail address (owner order of 2026-12-23) - an own record as
 // "My subscriptions" names it (opened in the browser, only when an own record served a session), another owner's one
 // by the address the hub returns with the entry sealed for the members, never by its owner, one without an address by
 // why with its ID - with its tokens, its
@@ -13,7 +13,7 @@ import { eventDay, localTimeZone } from '../../src/core/i18n';
 import { putEvents } from '../../src/core/store/slices/events';
 import { setPhase } from '../../src/core/store/slices/session';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { ConsumptionTab } from '../../src/ui/task-tabs/consumption/ConsumptionTab';
 import { CHILD, consumptionBody, MAIN } from '../core/consumption/world';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -117,7 +117,10 @@ describe('the subscriptions of every session', () => {
         {
           access: 'subscription',
           current: { subscription_id: SUB, owner_id: w.me.id, primary: false },
-          served: [served(SUB, w.me.id, 4_000, 0.615), served(OTHER, STRANGER, 2_000, 0.3)],
+          served: [
+            { ...served(SUB, w.me.id, 4_000, 0.615), provider: 'claude' },
+            { ...served(OTHER, STRANGER, 2_000, 0.3), provider: 'openai' },
+          ],
           unattributed_tokens: 500,
         },
         { access: 'platform', current: null, served: [], unattributed_tokens: 6_500 },
@@ -133,6 +136,8 @@ describe('the subscriptions of every session', () => {
     expect(line(MAIN)).toHaveAttribute('data-current', SUB);
     // another owner's further subscription: by its sealed address, never by its owner (owner order of 2026-12-23)
     expect(line(MAIN)).toHaveTextContent('other-team@example.com: 2,000 tokens (30%;');
+    // each with its provider
+    expect(line(MAIN)).toHaveTextContent(/\(Team\).*provider: Claude,.*other-team@example\.com.*provider: ChatGPT,/);
     expect(line(MAIN)).toHaveTextContent('500 tokens without a subscription');
     expect(line(MAIN)).not.toHaveTextContent('now on no subscription');
     expect(line(CHILD)).toHaveTextContent(
@@ -153,6 +158,9 @@ describe('the subscriptions of every session', () => {
     expect(line(CHILD)).toHaveTextContent('Subscriptions: not reported by the hub');
     // the address came sealed with the entry and is opened after the answer
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com'));
+    // a provider the hub did not name is said to be missing, never guessed
+    expect(line(MAIN)).toHaveTextContent('provider: not reported,');
+    expect(line(MAIN)).not.toHaveTextContent('provider: Claude');
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
   });
 
@@ -206,6 +214,34 @@ describe('the subscriptions of every session', () => {
     expect(line(MAIN)).not.toHaveTextContent('Subscription of');
     expect(line(MAIN)).not.toHaveTextContent('Name not known yet');
   });
+
+  it.each(['claude', 'openai'])(
+    'names a subscription of %s the reader gave away by the address its entry carries, or why there is none',
+    async (provider) => {
+      const UNSTORED = '0190f000-0000-7000-8000-000000000604';
+      const SILENT = '0190f000-0000-7000-8000-000000000605';
+      await world((w) =>
+        body(
+          {
+            access: 'subscription',
+            current: null,
+            served: [
+              { ...served(OTHER, w.me.id, 10, 0.4), provider },
+              { ...served(UNSTORED, w.me.id, 10, 0.3), provider },
+              // an older hub sends no address with the entry
+              { ...served(SILENT, w.me.id, 10, 0.3), provider, address: undefined },
+            ],
+            unattributed_tokens: 0,
+          },
+          undefined,
+        ),
+      );
+      await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com: 10 tokens'));
+      expect(line(MAIN)).toHaveTextContent(`Address not stored yet (subscription ${UNSTORED})`);
+      expect(line(MAIN)).toHaveTextContent(`Subscription ${SILENT} is no longer in your list`);
+      expect(line(MAIN).textContent.match(/no longer in your list/g)).toHaveLength(1);
+    },
+  );
 
   it('names an own record it cannot read by that fact and a session that never started', async () => {
     const t = await credWorld();
@@ -341,8 +377,11 @@ describe('reading the answer', () => {
     expect(sessionSubscriptions(undefined)).toBeNull();
     expect(sessionSubscriptions(good)).toMatchObject({ access: 'subscription', current: null, unattributedTokens: 1 });
     const current = { subscription_id: SUB, owner_id: STRANGER, primary: false };
-    expect(sessionSubscriptions({ ...good, current })?.current).toBe(SUB);
+    expect(sessionSubscriptions({ ...good, current })?.current).toEqual({ subscriptionId: SUB, ownerId: STRANGER });
     expect(sessionSubscriptions(good)?.served[0]).toMatchObject({ subscriptionId: SUB, ownerId: STRANGER, tokens: 1 });
+    // the provider as the hub names it; an older hub names none
+    const named = { ...good, served: [{ ...good.served[0], provider: 'openai' }] };
+    expect([good, named].map((block) => sessionSubscriptions(block)?.served[0]?.provider)).toEqual([null, 'openai']);
   });
 
   it.each([

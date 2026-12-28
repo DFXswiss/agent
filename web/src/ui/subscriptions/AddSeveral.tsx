@@ -2,8 +2,8 @@
 // the data of a new account; at most `MAX_BATCH` rows), one choice of the organizations that may use them, and one
 // button that starts every login, paced, on a device that runs logins side by side (`addSubscriptions`, each in its
 // own sandbox and slot; no further one once the dialog is closed). The progress of each subscription is shown in its
-// row as soon as its login started (`LoginRequest`: stages, the check for humans, link and code, done or failed);
-// "again" restarts the login of that row alone (its record exists by then).
+// row, which names its provider (SUB-PROVIDER), as soon as its login started (`LoginRequest`: stages, the check for
+// humans, link and code, done or failed); "again" restarts the login of that row alone (its record exists by then).
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   type BatchEntry,
@@ -18,6 +18,7 @@ import {
 } from '../../core/credentials/subscriptions';
 import { EMAIL_RE, isLabel } from '../../core/requests/bodies';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
+import { providerName } from '../../core/subscriptions/subscriptions';
 import { Info, InfoRow } from '../calm/Info';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
@@ -66,11 +67,14 @@ export function entryOf(row: Row, orgs: readonly string[]): BatchEntry | null {
 
 function Started({
   device,
+  screen,
   entry,
   started,
   onDone,
 }: {
   readonly device: string;
+  /** The device can offer the login's screen (`LoginInput.screen`). */
+  readonly screen: boolean;
   readonly entry: BatchEntry;
   readonly started: BatchStarted;
   readonly onDone: () => void;
@@ -96,6 +100,7 @@ function Started({
         mode: own ? ('automatic' as const) : ('manual' as const),
         // the record again: written when the first attempt did not, left alone when it did
         create: entry.record,
+        screen,
         ...(entry.account !== undefined && { account: entry.account }),
       };
       setPrepared(await startSubscriptionLogin(app.tasks, device, input, true));
@@ -109,6 +114,10 @@ function Started({
       data-testid={`subbatch.row.${started.subscriptionId}`}
     >
       <h4 className="font-semibold">{entry.record.name}</h4>
+      {/* every login of a batch is one of the first program (`startSubscriptionLogin`) */}
+      <p className="text-sm text-gray-700" data-testid="subbatch.provider" data-provider="claude">
+        {providerName('claude')}
+      </p>
       {error !== null && (
         <>
           <p role="alert" data-testid="subbatch.start-failed" data-code={error}>
@@ -140,7 +149,12 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
     | { readonly kind: 'starting' }
     | { readonly kind: 'none'; readonly cause: NoDeviceCause }
     | { readonly kind: 'error'; readonly code: string }
-    | { readonly kind: 'started'; readonly device: string; readonly entries: readonly BatchEntry[] }
+    | {
+        readonly kind: 'started';
+        readonly device: string;
+        readonly screen: boolean;
+        readonly entries: readonly BatchEntry[];
+      }
   >({ kind: 'form' });
   const [startedRows, setStartedRows] = useState<readonly BatchStarted[]>([]);
   const entries = rows.map((row) => entryOf(row, orgs));
@@ -180,9 +194,10 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
       if (device === null || !found.parallel)
         return setPhase({ kind: 'none', cause: await noDeviceCause(app.tasks, PARALLEL) });
       // each row shows its progress as soon as its login started (the starts are paced, `START_SPACING_MS`)
-      setPhase({ kind: 'started', device, entries: ready });
+      const { screen } = found;
+      setPhase({ kind: 'started', device, screen, entries: ready });
       const onStarted = (started: BatchStarted) => setStartedRows((rows) => [...rows, started]);
-      await addSubscriptions(app.tasks, device, ready, { onStarted, active: () => mounted.current });
+      await addSubscriptions(app.tasks, device, ready, { onStarted, active: () => mounted.current, screen });
     } catch (error) {
       setPhase({ kind: 'error', code: requestErrorCode(error) });
     }
@@ -290,6 +305,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
               <Started
                 key={started.subscriptionId}
                 device={phase.device}
+                screen={phase.screen}
                 entry={phase.entries[index] as BatchEntry}
                 started={started}
                 onDone={added}

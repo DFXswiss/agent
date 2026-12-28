@@ -203,20 +203,32 @@ export function throttled(context: TasksContext, key: string, load: () => Promis
 export const refreshSummary = (context: TasksContext, org: string): void =>
   throttled(context, org, () => loadSummary(context, org));
 
-/** Loads the counters over every org of the user now; failures leave the old ones, marked (`acrossFailed`). */
+/** The reads of the counters over every org per store: how many began, and the newest one that answered or failed. */
+const acrossReads = new WeakMap<object, { begun: number; ended: number }>();
+
+/** Loads the counters over every org of the user now; failures leave the old ones, marked (`acrossFailed`). A read that
+ *  ends after a later one says nothing any more, neither its answer nor its failure. */
 export async function loadAcross(context: TasksContext): Promise<void> {
   const { store } = context;
   const generation = store.generation;
+  const reads = acrossReads.get(store) ?? { begun: 0, ended: 0 };
+  acrossReads.set(store, reads);
+  reads.begun += 1;
+  const read = reads.begun;
   const params = new URLSearchParams({ since: formatTime(localMidnight(context.now())) });
   let body: unknown = null;
+  // an answer of another form is no answer
+  let code = 'unavailable';
   try {
     body = await context.client.request('GET', `/v1/me/attention/summary?${params.toString()}`);
-  } catch {
+  } catch (failure) {
+    code = sendErrorCode(failure);
     // the counters stay as they were; the next change, reconnect or round asks again
   }
-  if (store.generation !== generation) return;
+  if (store.generation !== generation || read < reads.ended) return;
+  reads.ended = read;
   if (isAcross(body)) putAcross(store, body);
-  else failAcross(store);
+  else failAcross(store, code);
 }
 
 /** The throttle key of the counters over every org (no org ID is empty). */

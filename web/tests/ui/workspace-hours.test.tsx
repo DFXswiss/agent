@@ -154,7 +154,7 @@ describe('the token use per hour of the workspace', () => {
       /the tokens of every session of this workspace, on any subscription or access/,
     );
     expect(screen.getByTestId('subscriptions.hours.note.text')).toHaveTextContent(
-      /“Who used how much” counts subscriptions only, in every workspace: API keys, the DFX model access and token files appear only here/,
+      /“Who used how much” counts subscriptions only, in every workspace: API keys and the DFX model access appear only here, as does earlier use of a device's token file/,
     );
     cleanup();
   });
@@ -195,6 +195,26 @@ describe('the token use per hour of the workspace', () => {
     fireEvent.click(within(section).getByTestId('subscriptions.hours.range.7d'));
     expect(await within(section).findByTestId('uplot')).toBeInTheDocument();
     await waitFor(() => expect(within(section).queryByTestId('subscriptions.hours.incomplete')).toBeNull());
+    cleanup();
+  });
+
+  it('shows its loading state while the hub makes the figures, and then the bars', async () => {
+    const t = await world(true);
+    let made = false;
+    const none = { total: null, hours: null, people: null, categories: null };
+    t.client.on(ROUTE(t.org), () =>
+      made ? answer(t.me.id) : { ...answer(t.me.id), ...none, order: { id: 'a'.repeat(22), state: 'waiting' } },
+    );
+    page(t);
+    const section = await screen.findByTestId('subscriptions.hours');
+    await waitFor(() => expect(t.client.of(ROUTE(t.org)).length).toBeGreaterThan(1));
+    expect(t.client.of(ROUTE(t.org))[1]!.target).toBe(`${workspaceHoursTarget(t.org, DAY)}&order=${'a'.repeat(22)}`);
+    expect(within(section).getByTestId('subscriptions.hours.loading')).toBeInTheDocument();
+    expect(within(section).queryByTestId('uplot')).toBeNull();
+    made = true;
+    expect(await within(section).findByTestId('uplot')).toBeInTheDocument();
+    expect(within(section).queryByTestId('subscriptions.hours.loading')).toBeNull();
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
     cleanup();
   });
 
@@ -300,6 +320,36 @@ describe('the token use per hour of the workspace', () => {
     act(() => vi.advanceTimersByTime(3 * REFRESH_MS));
     expect(answers).toHaveLength(3);
     expect(t.client.of(ROUTE(t.org))).toHaveLength(3);
+  });
+
+  it.each(['result', 'failure'])('keeps the newer bars when the %s of the read before comes later', async (late) => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await world(true);
+    const open: { resolve: (value: unknown) => void; reject: (failure: unknown) => void }[] = [];
+    t.client.on(ROUTE(t.org), () => new Promise((resolve, reject) => open.push({ resolve, reject })));
+    page(t);
+    const section = await screen.findByTestId('subscriptions.hours');
+    await waitFor(() => expect(open).toHaveLength(1));
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    await waitFor(() => expect(open).toHaveLength(2));
+    await act(async () => open[1]!.resolve({ ...answer(t.me.id), total: 5_000_000 }));
+    expect(await within(section).findByTestId('subscriptions.hours.total')).toHaveTextContent('5M');
+    await act(async () =>
+      late === 'result' ? open[0]!.resolve(answer(t.me.id)) : open[0]!.reject(new HubError('unavailable', 503)),
+    );
+    expect(within(section).getByTestId('subscriptions.hours.total')).toHaveTextContent('5M');
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+    // the next refresh fails and the one after it recovers
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    await waitFor(() => expect(open).toHaveLength(3));
+    await act(async () => open[2]!.reject(new HubError('unavailable', 503)));
+    expect(within(section).getByTestId('subscriptions.hours.failed')).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    await waitFor(() => expect(open).toHaveLength(4));
+    await act(async () => open[3]!.resolve(answer(t.me.id)));
+    expect(within(section).getByTestId('subscriptions.hours.total')).toHaveTextContent('1.3K');
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+    cleanup();
   });
 
   it('shows the empty state of a range without use, the failure and the reload', async () => {

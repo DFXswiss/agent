@@ -6,28 +6,40 @@ without a known end names no release at all - nothing waits until a time that ha
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import timedelta
+
+import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
-from agent_hub.models.access import FILE, FREE, USED_UP, Order, Step
+from agent_hub.models.access import FREE, SHARED, USED_UP, Order, Step
+from agent_hub.scheduler import settings
+from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     LATER,
     T0,
     _current,
     _decide,
-    _file,
-    _files,
+    _further,
     _limit,
     _log,
     _session,
     _settings,
+    _task,
 )
 from tests.platform.hub.models.test_choice import _record
-from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 
 SECOND = timedelta(seconds=1)
+
+
+@pytest.fixture
+def bound(keys: Keys) -> Iterator[None]:
+    """The decision reads the configuration it is bound to: without one a pinned session's program is off."""
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
 
 
 def test_the_time_of_the_next_try_stands_while_the_session_waits_for_it() -> None:
@@ -46,14 +58,15 @@ def test_the_time_of_the_next_try_stands_while_the_session_waits_for_it() -> Non
     assert access.deferral({"until": format_time(LATER)}, T0, T0 + SECOND) == LATER
 
 
-def test_two_passes_inside_the_recheck_time_record_nothing(keys: Keys) -> None:
+@programs.both
+def test_two_passes_inside_the_recheck_time_record_nothing(keys: Keys, bound: None, program: programs.Program) -> None:
     """A session without an access whose owner's own record the device cannot open: its order waits for the next
     try. Every look inside that time gives the same order - no new `seq`, no new row of the log."""
     writer = keys.bill.scene.writer.id
-    _record(keys, writer, "claude_subscription")
+    program.own(keys)
     _settings(keys, "subscription")
     keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", writer)
-    session = _session(keys)
+    session = program.session(keys)
     first = Order(wait_until=T0 + access.RECHECK, reason=access.UNAVAILABLE)
     assert _decide(keys, session, T0, applied=True) == first
     for seconds in (1, 150, 299):
@@ -67,15 +80,37 @@ def test_two_passes_inside_the_recheck_time_record_nothing(keys: Keys) -> None:
     assert (_current(keys, session)[0], len(_log(keys, session))) == (2, 2)
 
 
-def test_two_passes_inside_a_deferral_without_an_end_record_nothing(keys: Keys) -> None:
-    """The only candidate of a session is a token file its device reports deferred without an end: the session waits
-    on it until the longest a deferral lasts, and a look inside that time keeps that end."""
-    device = keys.bill.platform(keys.device)
-    _grant_operator_subscriptions(keys)
+@programs.both
+def test_an_own_subscription_no_device_opens_still_asks_for_the_consent(
+    keys: Keys, bound: None, program: programs.Program
+) -> None:
+    """An own subscription no device can open serves nothing, but its owner still has one: a free subscription of the
+    organization serves only with the setting `fallback_own_to_dfx` or the task's consent. Until then the session waits
+    for the next try and is offered the choice."""
+    program.own(keys)
+    shared = program.shared(keys)
     _settings(keys, "subscription")
-    _files(keys, device, _file("deferred", 5, "deferred"))
-    session = _session(keys, device)
-    first = Order("subscription", FILE, "operator:deferred", T0 + limits.DEFER, False)
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", keys.bill.scene.writer.id)
+    session, now = program.session(keys), keys.hub.clock()
+    waits = Order(wait_until=now + access.RECHECK, dfx_choice=True, reason=access.UNAVAILABLE)
+    crossed = Order("subscription", SHARED, shared)
+    assert _decide(keys, session, now) == waits
+    _task(keys, session, model_consent=True)
+    assert _decide(keys, session, now) == crossed
+    _task(keys, session, model_consent=False)
+    assert _decide(keys, session, now) == waits
+    _settings(keys, "subscription", own_to_dfx=True)
+    assert _decide(keys, session, now) == crossed
+
+
+def test_two_passes_inside_a_deferral_record_nothing(keys: Keys) -> None:
+    """The only candidate of a session is a deferred subscription of the organization: the session waits on it until
+    the deferral ends, and a look inside that time keeps that end."""
+    _settings(keys, "subscription")
+    record = _further(keys, keys.bill.scene.reader.id, 5)
+    session = _session(keys)
+    _limit(keys, record, "deferred", session, at=T0, until=T0 + limits.DEFER)
+    first = Order("subscription", SHARED, record, T0 + limits.DEFER, False)
     assert _decide(keys, session, T0, applied=True) == first
     for seconds in (1, 60):
         assert _decide(keys, session, T0 + timedelta(seconds=seconds), applied=True, again=True) == first

@@ -7,6 +7,7 @@ On every desired state of the hub:
 
 - **closed tasks**: a session listed with `task_closed: true` names a closed task; every VM of that task (task,
   session, run and browser VMs) is deleted at once with the reason `task_closed`, and its test runs end `cancelled`.
+  A VM the hub placed on this device goes with its placement, which the hub ends with the task.
 - **credit**: on a platform device every running work VM of an organization whose credit is used up is stopped at
   once (`credit_exhausted`: no RAM, no runtime billed); running test runs end `cancelled` within one poll
   (`testrun.TestRuns`). The VM is deleted after the idle time unless the resumed session uses it again.
@@ -21,7 +22,8 @@ The hub is untrusted (00-overview.md section 3): it can only make the device giv
 
 Reconcile step `work_placements` (order 77, after the sessions and the placed test runs): the device carries out the
 work VMs the hub placed on it and ends those it no longer lists (`agent_runner.workvm.placed_target`, ML-18, rule E-92).
-A desired state without the section ends the placements that live here; on a device without any it changes nothing.
+An empty list ends the placements that live here, also one whose stopped VM a restart left (`WorkVms.placed_left`); on
+a device without any it changes nothing. A desired state without the section says nothing about them and ends none.
 """
 
 from __future__ import annotations
@@ -84,10 +86,12 @@ async def step(run: Run) -> None:
 
 
 async def placements_step(run: Run) -> None:
-    if run.desired is None:
+    orders = None if run.desired is None else run.desired.get(SECTION)
+    if orders is None:
         return
-    orders = run.desired.get(SECTION) or []
-    target = placed_target_for(run.context) if orders else existing_placed_target(run.context)
+    workvms = existing(run.context)
+    judged = orders or (workvms is not None and workvms.placed_left)
+    target = placed_target_for(run.context) if judged else existing_placed_target(run.context)
     if target is not None:
         target.follow(orders)
 

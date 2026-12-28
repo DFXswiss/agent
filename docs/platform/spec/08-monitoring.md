@@ -312,7 +312,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_outbox_held` / `agent_runner_device_outbox_held_scopes` (items and scopes waiting in the scope queues of the outbox, outside the backlog; KOR-08, KOR-10)
   - Type: gauge
   - Labels: –
-- Metric: `agent_runner_device_vm_slots_total` / `_free` / `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready`
+- Metric: `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready`
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_device_capacity_low`
@@ -359,12 +359,19 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_github_requests_total` (every request of the hub to GitHub, by exit of `github-request-inventory/hub.md`, the job or other work it belongs to, the limit it is counted against, the endpoint with every name replaced, the outcome and the status of the answer;
   kept in the hub process, hub textfile, ADR-2032 S0) / `agent_hub_github_request_count_failures_total` (requests that counter could not count)
   - Identity: the credential the request spends, as its client names it on the request (`installation:<id>`, `app:<id>` for a request with the App's JWT, `none` where a client names none; ADR-1914 section 2a); the one count of the hub's requests, from which the job `github_budgets.hub_meter` takes the counted requests per credential for the capacity view (`counted_by_budget`)
+  - Caller: a build of merge facts adds why it ran to its job, for example `job pulls.ready.changed` (ADR-2939 "What a build cost and why it ran"); `job pulls.ready` and `job pulls.read` are the requests of these jobs outside a build
   - Resource: `app` (a request with the App's own JWT or below `/app`: the token exchange, `GET /app`, `GET /app/installations...`, `GET /repos/{r}/installation`), `graphql` (`POST /graphql`), `core` (every other request)
   - Outcome: `counted` (every answer but a `304` and a rate-limit refusal, a `404` included; what the hub spent of a limit), `not_modified` (a `304`, not counted by GitHub),
     `refused` (an answer of GitHub's rate limit, status `rate_limited`, which GitHub does not deduct), `no_answer` (a timeout, a cancellation such as the caller's `asyncio.timeout`, a failed connection or another error before an answer; the exception goes on unchanged)
   - Status: `ok`, `not_modified`, `unauthorized`, `not_found`, `rate_limited`, `refused`, `server_error`, `timeout` (httpx's timeout or a cancellation), `unreachable`, `failed` (any other exception, a `KeyboardInterrupt` or `SystemExit` included)
   - Type: counter
   - Labels: `exit`, `identity`, `caller`, `resource`, `endpoint`, `outcome`, `status` / –
+- Metric: `agent_hub_github_etag_answers` (answers the ETag cache of a GitHub client of the hub keeps now) / `agent_hub_github_etag_bytes` (their bytes) / `agent_hub_github_etag_dropped_total` (answers it dropped) / `agent_hub_github_etag_misses_total` (answered requests without an ETag because the answer of their address had been dropped; a lower bound);
+  kept in the hub process since its start, hub textfile, ADR-2939 "What the ETag cache drops"; every client and reason is written from 0 on
+  - Client: the job that owns the client, `pulls.read`, `pulls.read.outside` (its reads outside the core repositories), `pulls.ready`, `pulls.linked`, `glance.stages`, `release.overview`, `centralbuilds.loop`, `centralbuilds.loop.heads` (its head read installation) or `other` (a client no job named)
+  - Reason: the limit that dropped the answer, `count` (addresses), `bytes` or `answer` (longer than one answer may be)
+  - Type: gauge / gauge / counter / counter
+  - Labels: `client` / `client` / `client`, `reason` / `client`, `reason`
 - Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
@@ -435,8 +442,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
-- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `installation`, `replay`; hub textfile) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
-  The counters of ADR-798 addendum 1; the reason `installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation.
+- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, or refused, by reason: `headers`, `signature`, `body`, `owner`, `owner_unread`, `installation`, `replay`; hub textfile) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (from the time the payload names to the receipt, last hour)
+  The counters of ADR-798 addendum 1; the reason `installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation; the reason `owner_unread` since 2026-12-27: a delivery whose owner cannot be read, refused `400`.
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
 - Metric: `agent_hub_github_handoff_failures_total` (stored GitHub webhook deliveries whose hand-off to the pull reader failed and was rolled back alone, by event; a line per event the hand-off takes, 0 without a failure;
@@ -451,6 +458,15 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
+- Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that stored the most parts one push may run, `agent_hub.outbox.process.PARTS`, and still had items left, which the runner sends with its next push);
+  kept in the hub process since its start, no statement; hub textfile, `agent_hub.outbox.parts`; every bucket and the counter are written from 0 on
+  - Counted: every push that stored an item, once, after its last commit, with the parts that stored one; a push of nothing but resends is one part
+  - Not counted: a push that stored nothing, because its first part failed, was refused, or ended before its first new item (another push holds the item's work VM, or the event asks for a reseal)
+  - A push that a later part ended, by a failure or without storing an item, counts with the parts before it and not as limited
+  - Reading: the mean parts of a push are `increase(agent_hub_outbox_push_parts_sum[1d]) / increase(agent_hub_outbox_push_parts_count[1d])`, the share that ended at the limit is `increase(agent_hub_outbox_pushes_limited_total[1d]) / increase(agent_hub_outbox_push_parts_count[1d])`
+  - No alert: the figures measure the limit, and items left behind a push are its intended behaviour
+  - Type: histogram / counter
+  - Labels: `le` / –
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, or a new VM that failed because the network boundary did not hold;
@@ -527,7 +543,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `reason`
 - Metric: `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `disk` - its guest's free disk is below `VM_DISK_FREE_MIN_MIB`, ADR-539 -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session -, `golden` - an older golden while a newer one is ready, takes no new task;
-  a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10 -, `withheld` - the hub withheld it from new sessions of the workgroup by its soft target of open sessions, `session_vm_order`, 05-runner.md §3.3.3, ADR-1872)
+  a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10 -, `program` - it holds a session of another agent program, ADR-3028 -,
+  `withheld` - an older hub withheld it from new sessions in `session_vm_order`, 05-runner.md §3.3.3; a hub since ADR-3028 withholds none)
   - Type: counter
   - Labels: `result`
 - Metric: `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053; target of ADR-538, rule E-62: the token file ends with the strip, P6, and the operator's GitHub identity record is used by the central executor)
@@ -560,17 +577,6 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform)
   - Type: gauge
   - Labels: `window`
-- Metric: `agent_runner_operator_subscription_files` (token files of the operator's subscriptions by state `usable`, `ignored`; only while `OPERATOR_SUBSCRIPTION_DIR` is set; ADR-052; the states `exhausted`, `blocked` and `deferred` ended with ADR-818 §10, because the hub keeps the limits of an access).
-  Token files only: the further subscriptions the pool uses (`sub-<record ID>`, ADR-090 §3) are not counted here, nor by `doctor` `operator_subscriptions` or the snapshot `operator_quota`; this is a device figure, never the count of the subscriptions (that is the provider line of "My subscriptions", ADR-091 §3b).
-  Target of ADR-538 (rule E-62): the token files end with the strip (P6), and the operator pool's figures come from the central executor; this and the next two rows describe the state built today
-  - Type: gauge
-  - Labels: `state`
-- Metric: `agent_runner_operator_subscription_sessions` (sessions bound to a token file)
-  - Type: gauge
-  - Labels: `file` (file name without `.token`, chosen by the operator)
-- Metric: `agent_runner_operator_subscription_newest_change_age_seconds` (since the newest change of a token file)
-  - Type: gauge
-  - Labels: –
 - Metric: `agent_runner_subscription_unmeasurable_seconds` (since a subscription this device measures could last not be measured; only while it cannot, 05-runner.md section 10.6a; target of ADR-538, rule E-62: measured and reported by the central executor from step P2, not by a runner device of the platform)
   - Type: gauge
   - Labels: `subscription` (record ID), `cause`, `blocker` (`none` while the platform logs it in itself)
@@ -845,7 +851,8 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
   A device that
   never reported one has no queue: the display says "not available", never "nobody waiting".
 - The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
-  longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs;
+  longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs
+  (`GET /v1/platform/fleet?part=queue`, `03-api.md` §4.11);
   the web component is `web/src/ui/vm-queue/VmQueue.tsx`.
 - The queue is display only: the scheduler no longer reads it (ADR-819 §4, `03-api.md` §4.6.2).
   A device whose work
@@ -874,7 +881,7 @@ never pushed there; `PROJECT.md`):
 
 - Asset: `dashboards/agent-platform-devices.json`
   - Target path in the infrastructure repo: `grafana/provisioning/dashboards/json/Agent platform/`
-  - Content: per `server`: slots total/free, pool, VM memory budget, VMs by state, outbox backlog, hub connected, sync fatal; uid `agent-platform-devices`
+  - Content: per `server`: free RAM (the VM memory budget less what the host uses), idle CPU cores and free disk (both from node_exporter), pool, VM memory budget, VMs by state, outbox backlog, hub connected, sync fatal; uid `agent-platform-devices`
 - Asset: `dashboards/agent-platform-vms.json`
   - Target path in the infrastructure repo: same folder
   - Content: variable `vm` from `label_values(agent_runner_vm_state, vm)`; CPU, memory vs limit, disk, network, uptime, sessions by state, probe
@@ -1288,6 +1295,32 @@ Per device the overview names the starts waiting on it for a VM with their reaso
 A report, sample or queue older than 60 s is shown as not known, never as idle or zero.
 The head and pull request of a CI check reach only a reader who is an active member of its organization (`ci_pulls`), from the hub's own record of that organization's pull requests (E-93); nothing is read from a device or GitHub within the request.
 
+**One state, one load figure, the charts** (ADR-3035, contracts/changes/FLEET-STATE.md).
+Every device has exactly one state (`status.state`): `offline` before `paused` before `restricted` before `online`; `restricted` names an online, open device the hub limits (capacity warning, runner below the minimum version, a device state other than `active`, a newest sample that says it is not reachable).
+Failed starts are no reason of a state (§1.2, "VM lifecycle failures are no host health"): the hub's count of them (`start_failures`) is a detail of the scheduling, shown apart from the state, and changes neither `status` nor `summary.states`.
+`status.reasons` names every reason that applies, also what a state of higher precedence hides, and `summary.states` counts the devices per state, adding up to `summary.devices`.
+Every device has one load figure (`load_use.pct`): 100 less the free figure the hub stores with each load measurement, the smallest of the CPU, memory and disk shares (ADR-2020 D-2020-15), rounded up; null without a figure, never a fallback to the CPU and memory alone.
+The CPU, memory and disk figures of a device, its hardware sizes, the charts of its CPU, memory, disk and load and its VMs in their groups belong to its own page.
+The overview shows per device its state, its one load figure, its last contact, its active work and the count of its VMs per group, and above the devices the charts of the whole platform.
+The charts read only stored steps: the job `monitoring.fleet_steps` (every 300 s, `agent_hub.platform.fleet_steps`) sums each runner device's load measurements per step of 300, 1800, 7200 and 21600 s (`hub.fleet_device_step`) and the platform's per step (`hub.fleet_platform_step`).
+A platform step holds the load figure averaged per device and weighted by its CPU cores, how many devices were measured, and the CPU core-hours the sessions and work VMs measured (the runner usage's term, ADR-477).
+Each measurement's load figure is rounded up to a whole percent before it is added, as the device table rounds it (`agent_hub.scheduler.load.use_pct`), and the step averages those exactly, so table and chart agree.
+Each pass recomputes the last hour, catches up at most six hours after a standstill and back-fills one 21600-s step backwards, down to the oldest measurement or the start of the rollups' 90 days; a step it has not computed is served as such, never as zero.
+Work a 5-minute rollup takes in later reaches its steps too.
+The rollup pass marks every 21600-s step but the current one whose rollups of sessions and work VMs it wrote (`hub.fleet_work_mark`), last in the transaction in which it writes them and prunes their raw samples, so the mark lasts when the samples are gone.
+It records up to which cursor it marked (`metric_rollup_cursor.fleet_marked_through`); a pass that finds it NULL or other than the cursor it locked follows a pass without marks (the release before) and marks every 21600-s step of the rollups' 90 days once more.
+Each pass takes at most eight open marks: first those whose step reaches the retention edge within 24 hours, oldest first (at most five that still overlap it), then the others, newest first; a mark completely behind the edge is taken in by the pass that reads it.
+It recomputes the platform steps of each marked step it computed before that ends after the rollups' retention; the rest stay open for the next passes.
+It takes a mark in only up to the count of marks it read, right before it moves its cursor, so a mark set again while it computes stays open; no mark is deleted.
+The pass recomputes the current step with the last hour anyway; `hub.fleet_step_cursor.received_through` is no longer used.
+A step recomputed once more (`redo_before`, set by hub migration `20261227221157_fleet_step_late_and_redo` for the rounded figure) goes one 21600-s step per pass backwards and stays computed meanwhile.
+That redo recomputes the load alone, from the measurements, which are kept without a bound; a stored step keeps its work and, at every length, exactly the cores it was computed with, also none.
+No pass replaces the work of a step that starts less than 300 s after the start of the rollups' 90 days: its rollups may be pruned completely or in part.
+The central executors' hosts count for neither, also one removed since.
+`GET /v1/platform/fleet/series` and `GET /v1/platform/fleet/{device}/series` (`03-api.md` §4.11) take the ranges of §6.3 and read at most 360 stored rows by their primary key.
+Measured on an estate of 50 devices (`tests/platform/hub/monitoring/test_fleet_series_timing.py`): 1,619,200 device steps and 32,384 platform steps over 92 days, 156,000 load measurements and 576,000 rollups of 8 days.
+There every request of every range took at most 5.7 ms, every statement of a request at most 3.9 ms and every statement of a pass with its back-fill step at most 21.9 ms; the figures hold for this estate only.
+
 Operational data only: no name, no title, no text, and a task only by its ID.
 Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6).
@@ -1383,7 +1416,7 @@ Nothing measured is null, never 0: a person without a measured CPU value is not 
 
 ### 6.3a Used device capacity per hour (feature `start_device_capacity`, ADR-1291)
 
-Below the chart "Net free over time" of the devices, on the start page and on the monitoring page, two hourly bar charts show the used device capacity: per UTC hour the measured CPU in core hours, one stacked by person and one by kind - Claude sessions (`session`), Ubuntu VMs (`workvm`) and CI runs (`ci`).
+Below the chart "Net free over time" of the devices, on the start page and on the monitoring page, two hourly bar charts show the used device capacity: per UTC hour the measured CPU in core hours, one stacked by person and one by kind - agent sessions (`session`), Ubuntu VMs (`workvm`) and CI runs (`ci`).
 They belong to the hub switch `start_device_capacity` of `src/agent_hub/features.json`; while it is off, the hub is built without the route `GET /v1/monitoring/runner-hours` (`03-api.md` §4.11), and the web client shows neither chart.
 The ranges are those of §6.3; the bars are the UTC hours the range's window touches, from the hour holding its start to the hour holding its end.
 

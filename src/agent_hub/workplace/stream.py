@@ -15,7 +15,8 @@ as is a run's attempt (another table) - the answer never tells which.
 
 **The target joins on demand.** The source opens its end when its session makes a call; the hub then hints the target
 (`work.call {placement_id}`, content-free) so its end joins within the pairing time (`PAIR_SECONDS`). A target holds no
-end while nobody calls, so a device's socket keeps its places (`ENDS_PER_SOCKET`) for the transfers that run.
+end while nobody calls, so a device's socket keeps its places for calls (`CALL_ENDS_PER_SOCKET`) for the streams in
+use; the places of the runs (`ENDS_PER_SOCKET`) are never taken by calls.
 
 **The switch.** The phase `calls` exists only while the switch `work_vm_anywhere` is on (`agent_hub.runplace.stream`,
 `calls`): off, a frame that names it breaks the form as before the phase existed - the socket closes, no statement runs

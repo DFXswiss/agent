@@ -20,6 +20,8 @@ Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-
 §11 names the occupancy (`occupied=`) and the decision's round (`round=`).
 Where §4, §7 and §11 below say otherwise, ADR-1452 applies.
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26): section 5, a device has room when its really free CPU, RAM and disk hold the VM, and no slot decides.
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): `vm_slots_free` of §8 is no longer reported, and no device list serves `session_limit`.
+Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): a device where the session joins a running session VM of its workgroup and program comes before every device that would need a new VM.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no
@@ -225,10 +227,8 @@ Removed from the order, each with everything that only served it:
 - Key of ADR-626 / ADR-471 / ADR-075: most free slots, most free VM memory
   - Code: both sort keys
 
-A workgroup's running VM on one device is therefore no reason to prefer that device: when another eligible device has
-a lower score the session goes there, and a new VM starts there if the workgroup has none.
-That is the rule taken
-literally.
+A workgroup's running VM is no key of this order.
+It decides before the order: while a running session VM of the session's workgroup and program can take the session, only the devices with such a VM are compared ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
 
 The decision still follows from its inputs alone: the candidates, their stored scores and the hub's clock for the
 freshness.
@@ -543,6 +543,12 @@ One figure, the score in percent, wherever a device is shown - and each view in 
   device card holds it (one place, [E-61](../KONZEPT.md#e-61)).
   The check `web/tests/ui/one-place.test.tsx` names
   `LoadFigure` with exactly these two renderings (`KEPT`), so a third one fails.
+  **Replaced by [ADR-3035](3035-the-fleet-page-shows-one-state-and-one-load-figure.md):** the fleet pages show no
+  score any more and no longer render `LoadFigure`; each device row and the device's page show its one load figure
+  (`load_use`, 100 less the free figure, the use of the resource that binds it) instead, and the landing page has a
+  load column.
+  The device card stays the score's one place, so `KEPT` no longer names `LoadFigure`; the rest of this section, the
+  device card and the monitoring page, stands.
 - **Agent tool** (`src/agent_platform/devices.py`, `device list`): the tool prints JSON, not a table, so there is no
   column.
   Each device's `hub` part carries the hub's `load` object as it came - `score_pct`, `cpu_pct`,

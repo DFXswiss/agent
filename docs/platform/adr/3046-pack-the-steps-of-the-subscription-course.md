@@ -2,10 +2,12 @@
 
 Status: Accepted (2026-12-26), the orchestrator's decision of 2026-12-26 for the open point of V11 (the owner ordered that the orchestrator decides), reversible by the owner.
 Amends [ADR-2721](2721-read-the-course-from-prepared-rows-only.md) decision 1 (the place of the step rows); its other decisions stay.
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): a token file is no subscription any more, so the course holds records alone; `hub.operator_course` is empty and stays only for a rollback.
+What the points below say of token files and devices describes the time before.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: The step rows of the course of `GET /v1/me/subscriptions/summary` are stored packed: one row per record and owner (`hub.subscription_course`), per device and token file (`hub.operator_course`), and step length, whose arrays hold every kept step of that length.
+- Summary: The step rows of the course of `GET /v1/me/subscriptions/summary` are stored packed: one row per record and owner (`hub.subscription_course`) and step length, whose arrays hold every kept step of that length.
   A page of the course reads one row per subscription and length by the primary key and its TOAST chunks, instead of up to 362 index entries spread over the index.
   The writers keep their rule element by element (`hub.course_merge`).
 

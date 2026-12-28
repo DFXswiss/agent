@@ -40,6 +40,9 @@ from tests.platform.hub.merging.support import (
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
+TAKEN = {"state": "taken", "automatic": False}
+"""The answer to the end of a member's start."""
+
 
 def _refusal(reason: str) -> tuple[int, dict[str, object]]:
     return 409, {"error": "conflict", "detail": {"reason": reason}}
@@ -144,10 +147,10 @@ def test_the_controller_takes_a_start_once(checkpoints: Checkpoints) -> None:
     assert [(item["id"], item["repo"], item["number"], item["checks"]) for item in page["starts"]] == [
         (made["id"], "dfxswiss/agent", 48, ["e2e"])
     ]
-    assert device_end(checkpoints, made["id"], "taken") == (200, {"state": "taken"})
-    assert device_end(checkpoints, made["id"], "taken") == (200, {"state": "taken"})
+    assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
+    assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("ended")
-    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     events = [row[3]["event"] for row in audit_rows(desk, store.AUDIT)]
     assert events == ["requested", "taken"]
     assert listed(checkpoints, writer, 48)[1]["starts"][0]["state"] == "taken"
@@ -160,7 +163,8 @@ def test_the_controller_refuses_with_its_own_reason(checkpoints: Checkpoints) ->
     reviewed(checkpoints, 49)
     status, made = ask(checkpoints, writer, 49, checks=["nonexistent"])
     assert status == 200, made
-    assert device_end(checkpoints, made["id"], "refused", "unknown_check") == (200, {"state": "refused"})
+    answer = {"state": "refused", "automatic": False}
+    assert device_end(checkpoints, made["id"], "refused", "unknown_check") == (200, answer)
     shown = listed(checkpoints, writer, 49)[1]["starts"][0]
     assert (shown["state"], shown["reason"]) == ("refused", "unknown_check")
     rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
@@ -182,7 +186,7 @@ def test_an_open_start_no_controller_took_expires(checkpoints: Checkpoints) -> N
     assert status == 200, made
     older = timedelta(seconds=store.OPEN_FOR_S + 1)  # the start made that long ago, as the hub's clock reads it
     desk.execute("UPDATE hub.ci_start SET created_at = created_at - %s WHERE id = %s", older, made["id"])
-    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     assert device_end(checkpoints, made["id"], "taken") == _refusal("expired")
     assert listed(checkpoints, writer, 50)[1]["starts"][0]["state"] == "expired"
     assert ask(checkpoints, writer, 50)[0] == 200
@@ -201,7 +205,7 @@ def test_a_start_whose_head_was_pushed_over_reads_not_the_head(checkpoints: Chec
     status, made = ask(checkpoints, writer, 52)
     assert status == 200, made
     set_pull(checkpoints, 52, head_sha="e" * 40)
-    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_the_head")
     assert listed(checkpoints, writer, 52)[1]["starts"][0]["state"] == "not_the_head"
     assert desk.rows("SELECT state, reason, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [
@@ -218,7 +222,7 @@ def test_a_start_whose_pull_request_closed_reads_not_open(checkpoints: Checkpoin
     status, made = ask(checkpoints, writer, 53)
     assert status == 200, made
     set_pull(checkpoints, 53, state="closed")
-    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("not_open")
     assert listed(checkpoints, writer, 53)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state FROM hub.ci_start WHERE id = %s", made["id"]) == [("open",)]
@@ -234,7 +238,7 @@ def test_a_start_of_a_repository_read_only_for_the_overview_reads_not_open(check
     assert status == 200, made
     coordinated, kept = "UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", repo_id(checkpoints)
     desk.execute(coordinated, False, kept)
-    assert device_open(checkpoints) == (200, {"starts": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_open")
     assert listed(checkpoints, writer, 59)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
@@ -260,7 +264,7 @@ def test_a_device_neither_reads_nor_ends_a_start_of_another_workgroup(checkpoint
     assert status == 200, made
     other_workgroup(checkpoints, made["id"])
     for device in (None, checkpoints.scene.other_device):
-        assert device_open(checkpoints, device) == (200, {"starts": [], "cut": False})
+        assert device_open(checkpoints, device) == (200, {"starts": [], "automatic": [], "cut": False})
         assert device_end(checkpoints, made["id"], "taken", device=device) == (404, {"error": "not_found"})
     assert desk.rows("SELECT state, device_id FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
     assert [row[3]["event"] for row in audit_rows(desk, store.AUDIT)] == ["requested"]
@@ -275,9 +279,9 @@ def test_of_two_devices_of_the_workgroup_only_the_first_end_counts(checkpoints: 
     assert status == 200, made
     for device in (None, other):
         assert [item["id"] for item in device_open(checkpoints, device)[1]["starts"]] == [made["id"]]
-    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, {"state": "taken"})
+    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "taken") == _refusal("ended")
-    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, {"state": "taken"})
+    assert device_end(checkpoints, made["id"], "taken", device=other) == (200, TAKEN)
     rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
     assert [row[3]["event"] for row in rows] == ["requested", "taken"]
 
@@ -294,6 +298,25 @@ def test_the_device_reads_at_most_its_page_of_open_starts(checkpoints: Checkpoin
     status, page = device_open(checkpoints)
     assert status == 200, page
     assert ([item["id"] for item in page["starts"]], page["cut"]) == (made[: store.DEVICE_SHOWN], True)
+
+
+def test_the_hub_s_own_starts_take_only_the_places_the_members_leave(checkpoints: Checkpoints) -> None:
+    """Members' starts are listed first, however many older ones the hub ordered itself. Red on the old state: the
+    oldest came first whoever asked, so a full page of the hub's own starts hid every member's."""
+    writer, desk = checkpoints.scene.writer, checkpoints.outbox.desk
+    made = []
+    for number in range(60, 60 + store.DEVICE_SHOWN + 1):
+        reviewed(checkpoints, number)
+        status, body = ask(checkpoints, writer, number)
+        assert status == 200, body
+        made.append(body["id"])
+    own, members = made[: store.DEVICE_SHOWN], made[store.DEVICE_SHOWN :]
+    desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = ANY(%s::uuid[])", own)
+    status, page = device_open(checkpoints)
+    assert status == 200, page
+    assert [item["id"] for item in page["starts"]] == members
+    assert [item["id"] for item in page["automatic"]] == own[: store.DEVICE_SHOWN - len(members)]
+    assert page["cut"] is True
 
 
 def test_the_starts_of_a_pull_request_are_paged_newest_first(checkpoints: Checkpoints) -> None:

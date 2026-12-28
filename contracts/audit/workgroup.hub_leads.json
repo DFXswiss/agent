@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/workgroup.hub_leads.json",
+  "title": "audit detail workgroup.hub_leads",
+  "description": "detail of audit rows with action workgroup.hub_leads: an admin of the organization switched on or off whether the hub leads the pull requests of a workgroup (ADR-1417 addendum The hub leads every pull request, the owner's order of 2026-12-28); the workgroup is target_id (target_kind workgroup). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "enabled"
+  ],
+  "additionalProperties": false
+}

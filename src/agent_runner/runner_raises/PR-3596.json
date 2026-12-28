@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner's controller asks the end of a saved ci start also while it cannot read the hub's list, so an order of the hub saved with check names can start under those names"}

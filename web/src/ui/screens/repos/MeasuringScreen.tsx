@@ -274,6 +274,8 @@ function Measuring({ org }: { readonly org: string }) {
   // that a run began or is under way is said until the runs show its end; why none began stays
   const ended = new Set(page?.runs.filter((run) => !UNDER_WAY.has(run.state)).map((run) => run.id));
   const said = starts.filter((start) => start.id === null || !ended.has(start.id));
+  // dropped for good: once newer runs push the ended one out of the page, it would be said again
+  if (said.length < starts.length) setStarts(said);
   const close = () => setAsked(null);
   const done = () => {
     close();

@@ -18,9 +18,9 @@ HUB_KINDS: Final = ("closing", "notice")
 session, with its sealed half (migration `20261223201000_pull_record_codes`)."""
 
 CARRIED: Final = "carried_review"
-"""The stored kind of a review record carried over to a head that only takes the base branch in (ADR-2930, migration
-`20261226150000_review_carry`): written by `agent_hub.records.store.carry_record` alone, answered as a `review` that
-names the review it comes from (`Record.carried`)."""
+"""The stored kind of a review record carried over to a head that only takes the base branch in (ADR-2930) or changes
+only CSV files (ADR-3588), migration `20261226150000_review_carry`: written by `agent_hub.records.store.carry_record`
+alone, answered as a `review` that names the review it comes from (`Record.carried`)."""
 STORED_KINDS: Final = (*RECORD_KINDS, CARRIED)
 """`hub.pull_record.kind`: every stored kind, the order of the CHECK `pull_record_kind_check`."""
 DECIDING: Final[LiteralString] = (
@@ -38,8 +38,8 @@ DECIDING_OUTSIDE: Final[LiteralString] = DECIDING.replace(
 """`DECIDING` of a pull request outside the core repositories (`pull_record_outside_review`,
 `pull_record_outside_carried`)."""
 CARRY_PROOFS: Final = ("patch", "lists")
-"""`hub.pull_record.carried_proof` and `hub.pull_record_comparison.proof`: every file has the same patch, or a list of
-test runs or response times holds both sides as well."""
+"""`hub.pull_record.carried_proof` and `hub.pull_record_comparison.proof`: every file has the same change (`patch`), or
+all but CSV files and the Markdown files that were in conflict in the merge (`lists`, ADR-3588)."""
 CARRY_REASONS: Final = (
     "own_commit",
     "other_branch",
@@ -57,8 +57,8 @@ passed), then the review carried over from an older head, if any (ADR-1468)."""
 HUB_NOTICE_CODES: Final = ("told", "started", "gave_up", "waits_for_person", "review2_model")
 """The codes of a notice the hub gives (the guard of open pull requests, ADR-1517): one of `told` (a notice to the
 session whose turn ended), `started` (a new main session), `gave_up` (a started session ended without a new head),
-`waits_for_person` (the label `waits-for:<login>` leaves the pull request alone), then `review2_model` when the notice
-asks for a new Review 2 of another model (ADR-1882)."""
+`waits_for_person` (the wait for a person the hub keeps leaves the pull request alone), then `review2_model` when the
+notice asks for a new Review 2 of another model (ADR-1882)."""
 SESSION_NOTICE_CODES: Final = ("closed", "waits_for")
 """The codes of a session's notice: `closed` (it closed the pull request) and/or `waits_for` (it waits for the person
 of `login`)."""

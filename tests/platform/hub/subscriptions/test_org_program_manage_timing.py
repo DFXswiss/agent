@@ -39,6 +39,7 @@ from tests.platform.hub.credentials.login_timing import BOUND, TRIES, status
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
@@ -173,7 +174,7 @@ def _further(studio: Studio, kind: str, count: int) -> list[str]:
     """`count` further records of the kind sealed by the admin under epoch 1, inserted as the hub stores them."""
     now, ids = studio.hub.clock(), []
     made = [_record(studio, kind, str(uuid7())) for _ in range(count)]
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         for record in made:
             ids.append(str(record["header"]["id"]))
             connection.execute(
@@ -189,7 +190,7 @@ def _addresses(studio: Studio) -> None:
     held = studio.rows(
         "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)", studio.org, [KIND, FIRST]
     )
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         for (record_id,) in held:
             connection.execute(
                 "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at,"
@@ -222,7 +223,7 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
     _addresses(studio)
     tables = (
         "credential", "access_limit", "subscription_quota", "subscription_need", "subscription_address",
-        "subscription_address_head",
+        "subscription_address_head", "subscription_use",
     )  # fmt: skip
     quiet(migrated_db, *(f"hub.{table}" for table in tables))
 
@@ -237,10 +238,11 @@ def _restart(studio: Studio) -> None:
 
 
 def _lists(studio: Studio, routes: Routes) -> None:
-    """The organization's list, plain and with every sealed record, in the two cases of ADR-1882 ("Built: a limit per
-    program" point 7), every call on its own: without any kept signature check, as after a changed signing key or
-    beyond the kept number - and once more while the background thread makes the checks -, and right after a restart.
-    The request makes none of the checks in any of them; the thread makes each one, outside every request."""
+    """The organization's list in the form of before and as the one list of both providers (`list=one`, PR-3381), each
+    plain and with every sealed record, in the two cases of ADR-1882 ("Built: a limit per program" point 7), every call
+    on its own: without any kept signature check, as after a changed signing key or beyond the kept number - and once
+    more while the background thread makes the checks -, and right after a restart. The request makes none of the checks
+    in any of them; the thread makes each one, outside every request."""
     admin, held = studio.scene.admin, 2 * FURTHER + 1
     base = f"/v1/orgs/{studio.org}/subscriptions"
     context = studio.desk.hub.app.state.hub
@@ -253,7 +255,7 @@ def _lists(studio: Studio, routes: Routes) -> None:
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(verdict, "verify_stored", named)
-        for query in ("", "?records=sealed"):
+        for query in ("", "?records=sealed", "?list=one", "?records=sealed&list=one"):
             name = f"GET /v1/orgs/{{org}}/subscriptions{query}"
 
             def call(q: str = query) -> None:
@@ -299,6 +301,10 @@ def _reads(studio: Studio, routes: Routes, ids: dict[str, str]) -> None:
     assert [row["kind"] for row in rows] == [*[KIND] * (FURTHER + 1), kas.KAS]
     assert (len(found["subscriptions"]), len(found["addresses"])) == (FURTHER, 2 * FURTHER + 1)
     assert all(row["need"] is not None and row["reading"] is not None for row in rows[:-1])
+    one = _list(studio, query="?records=sealed&list=one")
+    assert [len(one[name]) for name in ("subscriptions", "records", "addresses")] == [2 * FURTHER + 1] * 3
+    assert all(row["need"] is not None and row["reading"] is not None for row in one["subscriptions"])
+    assert one["kas"]["kind"] == kas.KAS
     for name, record_id in ids.items():
         path = f"/v1/subscriptions/{record_id}"
         routes.tries(f"GET /v1/subscriptions/{{id}} ({name})", lambda p=path: status(admin.browser.get(p), 200))
@@ -357,8 +363,11 @@ def _writes(studio: Studio, routes: Routes, primary: str, further: str) -> None:
 
 def _changes(studio: Studio, routes: Routes, second: list[str], first: list[str]) -> None:
     """A removal and a creation in turn at the limit of each program, by an admin and by a login, and a creation and a
-    login beyond it."""
+    login beyond it. The primary record of the second program takes one of its places (owner order of 2026-12-27), so
+    the scene, which holds what an organization filled before that order, gives one further record up for these
+    calls."""
     admin, device = studio.scene.admin, studio.scene.device
+    studio.execute("DELETE FROM hub.credential WHERE id = %s", second[-1])
     for step, removed in enumerate(second[1 : 1 + TRIES]):
         routes.once(
             "DELETE /v1/subscriptions/{id} (second program)",
@@ -387,6 +396,7 @@ def _changes(studio: Studio, routes: Routes, second: list[str], first: list[str]
             "POST /v1/device-requests (beyond the limit)",
             lambda: _full(_ask(studio, admin, str(uuid7()))[1], "second"),
         )
+    _further(studio, KIND, 1)  # the rotations carry the most records an organization can hold
     for removed in first[1 : 1 + TRIES]:
         routes.once(
             "DELETE /v1/subscriptions/{id} (first program)",
@@ -475,11 +485,17 @@ def _rotations(studio: Studio, routes: Routes) -> None:
 
 
 def _rotations_at_once(studio: Studio, routes: Routes, owner: Any) -> None:
-    """Rotations in one request with the most records it takes (`MAX_ROTATED`): every record the scene holds once those
-    of the first program are gone; `ROTATIONS` of them with the scene's small records and `ROTATIONS` with the most
-    ciphertext it takes (`MAX_ROTATED_CHARS`). A body near the bytes the route takes (`EVENT_BATCH_BYTES`) is refused
-    for its ciphertext, names the parts and changes nothing."""
+    """Rotations in one request with the most records it takes (`MAX_ROTATED`): the records the scene holds once those
+    of the first program and the further ones of the second beyond that number are gone; `ROTATIONS` of them with the
+    scene's small records and `ROTATIONS` with the most ciphertext it takes (`MAX_ROTATED_CHARS`). A body near the
+    bytes the route takes (`EVENT_BATCH_BYTES`) is refused for its ciphertext, names the parts and changes nothing."""
     owner.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", (studio.org, FIRST))
+    [(held,)] = studio.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", studio.org)
+    owner.execute(
+        "DELETE FROM hub.credential WHERE id IN (SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s"
+        " AND NOT is_primary ORDER BY id LIMIT %s)",
+        (studio.org, KIND, held - MAX_ROTATED),
+    )
     readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
     first = 2 + 2 * ROTATIONS
     route = "POST /v1/orgs/{org}/credentials/rotate"

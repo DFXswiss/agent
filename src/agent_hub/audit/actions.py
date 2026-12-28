@@ -146,6 +146,7 @@ AUDIT_ACTIONS = frozenset(
         "host.release",
         "read.me.host",
         "workgroup.auto_merge",
+        "workgroup.hub_leads",  # ADR-1417, the owner's order of 2026-12-28
         "workgroup.merge_order",  # ADR-1433
         "workgroup.merge_order_end",  # ADR-1433
         "workgroup.merge_grant",  # ADR-1660
@@ -454,6 +455,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.unattended",
         "pr.note",  # ADR-2925
         "pr.linked",
+        "pr.merge_held",  # `agent_hub.records.outside_merge`
         "pr.outcome",
         "pr.involved",
         "pr.named",
@@ -516,6 +518,9 @@ AUDIT_ACTIONS = frozenset(
         "read.me.devices",
         "read.me.invitees",
         "read.me.open_steps",
+        "read.me.passkeys",
+        "read.org.members_count",
+        "read.org.access_entries",
         "read.me.pr_involvement",
         "read.me.quotas",
         "read.me.tasks.counts",
@@ -565,6 +570,8 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.waiting",
         "read.platform.ui_health",
         "read.platform.fleet",
+        "read.platform.fleet_series",
+        "read.platform.fleet_device_series",
         "read.scope.events",
         "read.scope.removed_events",
         "read.session",
@@ -595,10 +602,16 @@ AUDIT_ACTIONS = frozenset(
         "read.stream.terminal",
         "read.task",
         "read.task.charges",
+        "read.task.charges.people",
         "read.task.consumption",
+        "read.task.consumption.sessions",
+        "read.task.consumption.workvms",
+        "read.task.ci_runs",
         "read.task.contexts",
+        "read.task.history",
         "read.task.log",
         "read.task.log.chunk",
+        "read.task.people",
         "read.task.queue",
         "read.task.operations",
         "read.user.identity",
@@ -611,6 +624,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.placement",
         "read.workgroup.logs",
         "read.workgroup.auto_merge",
+        "read.workgroup.hub_leads",  # ADR-1417, the owner's order of 2026-12-28
         "read.workgroup.merge_orders",  # ADR-1433
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660

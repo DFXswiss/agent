@@ -9,13 +9,16 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import pytest
+
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_runner.central import renewals as handed
 from agent_runner.crypto import central as crypto
 from agent_runner.crypto.log import vectors as v
 from agent_runner.orgs.book import book_for
-from agent_runner.quota import renewal
+from agent_runner.orgs.db import session as store_session
+from agent_runner.quota import refusals, renewal
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.sessions.records import time_text
 
@@ -205,6 +208,40 @@ def test_a_hand_over_that_fails_keeps_the_row_and_is_never_written_here(store_ds
         broken = renewal.Pending("not-an-id", ALICE, 1, {}, {})
         assert await handed.hand(rig.env.context, desired, broken) is True
         assert rig.lines()[-1] == "runner.central handover_failed id=not-an-id code=header_invalid"
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(("outcome", "mark"), [("written", 2), ("superseded", None), ("gone", None), ("refused", None)])
+def test_only_a_written_hand_over_keeps_what_was_noted_of_its_version(
+    store_dsn: str, outcome: str, mark: int | None
+) -> None:
+    """Otherwise the version belongs to another login, whose first `401` must get a renewal of its own."""
+
+    async def body(rig: Rig) -> None:
+        record = await rig.pending()
+        async with store_session(rig.env.context.pool) as conn:
+            await refusals.note_renewed(conn, record, 2, DUE)
+        rig.hub.answer = {"handed": True, "confirmed": True, "outcome": outcome}
+        await rig.poller().tick(central(rig.env, OTHER), DUE + renewal.RETRY_S)
+        assert await rig.rows() == []
+        known = await refusals.known(rig.env.context, record)
+        assert (known.renewed, known.settles(2, DUE)) == (mark, mark is not None)
+
+    run(store_dsn, body)
+
+
+def test_a_renewal_that_is_handed_over_is_never_written_here_after_a_401(store_dsn: str) -> None:
+    """The desired state still names this device for the owner while the hub already hands the renewal over."""
+
+    async def body(rig: Rig) -> None:
+        record = await rig.pending()
+        rig.double.queue(USAGE_PATH, 401, {})
+        desired = {**central(rig.env, OTHER), "quota_poll_owners": [ALICE]}
+        await rig.poller().tick(desired, DUE + renewal.RETRY_S)
+        assert (len(rig.hub.posts), rig.records.puts, await rig.rows()) == (1, [], [(record, 1)])
+        assert rig.auth.run.counters["refresh"] == 1
+        assert rig.lines("runner.quota renewal_waits") == [f"runner.quota renewal_waits id={record}"]
 
     run(store_dsn, body)
 

@@ -5,6 +5,8 @@ Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work pa
 only the watch's is left; the keeper's migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused.
 Amended on 2026-12-24 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addenda "The hub leads every pull request" and "A draft without a change stands still for nobody"):
 while the switch `hub_leads_pulls` is on, a conflict the coordinator orders, or ordered on this head before, gets no order here; every other conflict is ordered as below, and the coordinator waits for an order that stands here instead of giving its own.
+Amended on 2026-12-28 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addendum "Whether the hub leads is a setting of the workgroup"):
+the point above holds where the setting `hub_leads` of the workgroup of the pull request's responsible task is on; a pull request without a responsible task is not led, so its conflict is ordered as below; the switch `hub_leads_pulls` is gone.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -240,7 +242,7 @@ The text, version 2, lives three times, because no package may import another's 
 `pr fix-conflicts` and the web's "Fix conflicts" send v2 without the last line; the hub's order carries the last line.
 
 ```text
-Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {repo}#{number}:
+Platform instruction "fix merge conflicts" (v2, priority 1) for pull request {repo}#{number}:
 0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until step 9.
 1. Call github.merge_base with {"repo": "{repo}", "number": {number}}.
 2. If the result says up_to_date, say so and go on with step 9.
@@ -248,8 +250,8 @@ Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {re
 4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.
 5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.
 6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.
-7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.
-8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; only what would change the core the person decided is an open step of that person (person.request, reason order_conflict).
+7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.
+8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; where the sides exclude each other, keep what the newest order of a person decided. Ask nothing and leave no conflict to a person.
 9. Then go back to the work you were doing before this instruction.
 Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
 ```
@@ -258,10 +260,31 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
 
 Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): step 8 reads "Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; ask with
 human.question and the reason order_conflict only when it would change the core the person decided." in all copies (`tests/platform/test_fix_instruction_twins.py`); the version stays 2, since only the meaning of step 8 narrows and the protocol between hub, tool and web is unchanged.
-Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): step 8 names an open step in place of the question, in all copies; the version stays 2 for the same reason.
-Changed by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) (amended on 2026-12-27): step 7 orders no new review for a merge that conflicted in nothing but CSV files; the text is version 3 in all copies.
-`body_pr_fix_instruction` and its readers take 2 and 3, because older lines of a chat and a device before the change name 2.
-The text block above carries the current steps 7 and 8, so the block, which `web/tests/core/pulls/address.test.ts` compares with the web's copy, states the text every copy sends.
+Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26, amended 2026-12-27): step 8 names neither a question nor an open step, the session decides itself, in all copies; the version stays 2 for the same reason.
+The text block above carries the current step 8 (since #2542).
+
+**Version 3** (2026-12-27, [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)): step 7 orders no new review for a merge that conflicted in nothing but CSV files.
+`INSTRUCTION_VERSION` becomes 3, and `body_pr_fix_instruction` and its readers take 2 and 3, because older lines of a chat and a device before the change name 2.
+Wherever this decision names version 2 (v2), version 3 is sent now.
+Every copy sends this text, and `web/tests/core/pulls/address.test.ts` compares the web's copy with it:
+
+```text
+Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {repo}#{number}:
+0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until step 9.
+1. Call github.merge_base with {"repo": "{repo}", "number": {number}} yourself, at once; never leave the merge to a subagent whose turn still runs, because an instruction reaches it only when that turn ends.
+2. If the result says up_to_date, say so and go on with step 9.
+3. If it is refused with workspace_dirty, neither wait nor discard anything: commit and push files that are finished work of this pull request and call it again; for any other files start a new subagent (subagent.request) at once, whose empty workspace takes steps 1 to 5 under the rules of step 8 and which then ends its turn with the pushed SHA as its answer. If it is refused with merge_unsupported, branch_protected or repo_not_allowed, say so with the refusal's message and go on with step 9.
+4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.
+5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch, both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on this branch that the branch moved (subagent.instruct); for the new subagent of step 3 the session that started it does this.
+6. After the push run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and repair what the merge broke in a further commit; the subagent of step 3 does this only as the next instruction of the session that started it.
+7. The merge commit is a new head. When nothing conflicted, or only Markdown and CSV files did, and nothing else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.
+8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; where the sides exclude each other, keep what the newest order of a person decided. Ask nothing and leave no conflict to a person.
+9. Then go back to the work you were doing before this instruction.
+Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
+```
+
+Changed by [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) (2026-12-27): step 7 names Markdown files beside CSV files, in all copies; the version stays 3, since only the meaning of the step widens.
+Changed by the amendment of 2026-12-27 below: steps 1, 3, 5 and 6 make the repair start at once and push the merge before the tests, in all copies; the version stays 3, since only the meaning of these steps changes.
 
 ### 10. Visible (point 8)
 
@@ -357,6 +380,35 @@ The main session of the task decided the points the draft left open; the section
 7. **The instruction text v2** replaces v1 for every sender (a person's "Fix conflicts", `pr fix-conflicts`, the hub's order); the hub's order adds the reason line (pull request, head, base).
 8. **GitHub's answer decides**: a consistent `conflict` of the central state counts without a merge of a device (a device's confirmation would need a device that reads GitHub); a wrong conflict costs one turn that ends with `up_to_date` (instruction step 2).
 9. **In the clear**: the order's `text`, `head_sha`, `base_sha` and `base_ref` are stored in the clear, decided by the owner's decision of 2026-12-14 that the hub keeps the pull requests of the core repositories in the clear (ADR-1137); 04-crypto.md section 7 lists them.
+
+## Amendment of 2026-12-27: the repair starts at once
+
+The case is DFXswiss/agent#3035 on 2026-12-27 (times in UTC):
+
+- 17:44:42: the order is recorded, and 25 seconds later the main session ends its turn for it.
+- The session leaves the merge to the subagent that wrote the branch.
+  That subagent's turn waits for test runs, and an instruction of a parent reaches a subagent only when its turn ends (`agent_runner.subagents.turns`, `HANDABLE`).
+- 17:51:00: the session's own `github.merge_base` is refused `workspace_dirty`, because old uncommitted files lie in its workspace.
+- 17:52:55: a new subagent with an empty workspace starts, and at 17:58:33 it pushes the merge.
+- By 17:59 `develop` has moved, and the pull request conflicts again.
+
+So eight of the fourteen minutes passed before the merge began.
+The text of the order changes in these points, in all copies of section 9:
+
+1. The session that gets the order calls `github.merge_base` itself at once and never leaves the merge to a subagent whose turn still runs (step 1).
+2. On `workspace_dirty` it neither waits nor discards (step 3).
+   Finished work of the pull request it commits and pushes, as the refusal says; for any other files a new subagent with an empty workspace takes the merge at once.
+   That subagent works under the rules of step 8 as well: it never merges, closes or force-pushes the pull request.
+   Uncommitted files stay where they are: `discard: true` is no way to start the merge sooner, and the condition for it stands in ADR-084, as ADR-2911 changed it.
+3. The resolved merge is committed and pushed before any test, and a subagent that works on the branch is told that the branch moved (step 5).
+   A new subagent of step 3 cannot instruct that one, so it ends its turn with the pushed SHA as its answer, and the session that started both tells it.
+   The base moves while a test run waits, and then the merge is stale before it is pushed.
+4. The targeted tests run after the push, and a repair is a further commit (step 6).
+   A new subagent of step 3 runs them only as the next instruction of the session that started it, because its answer reaches that session only when its turn ends.
+
+No rule of the repository asks for tests before the merge commit: `images/harness/topics/tests.md` asks for them before Review 1, and a pull request is merged only with its reviews and green checks of exactly its head.
+`github.commit` still refuses conflict markers, an undecided conflict and a secret, and `github.push` still moves the branch fast-forward only.
+The conflict jobs of the coordinator (`agent_hub.coordinator.texts`) say the same.
 
 ## Consequences
 

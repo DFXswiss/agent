@@ -70,6 +70,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
 from agent_runner.crypto.identity import account_code, format_account_code
+from agent_runner.quota import program_account
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # `claude connect` and `claude sync`: summary, example, search words, next step.
@@ -364,13 +365,27 @@ def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context
 
 def cmd_set_program_subscription(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`credentials set-subscription --family openai`: the token of the second agent program's login (stdin), with
-    `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`."""
+    `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`. The account
+    the token names goes with it (`account_ref`, `agent_runner.quota.program_account.ref_of`), so the hub refuses one
+    that already is a subscription of the user's organization, as for the first program; a hub from before 2026-12-27
+    takes the field for the first program alone, and the token is then stored without it."""
+    kind = "openai_subscription"
     body: dict[str, Any] = {"token": _printable(context.read_stdin())}
     if args.expires_at is not None:
         body["expires_at"] = args.expires_at
-    if not valid_body("openai_subscription", body):
+    if not valid_body(kind, body):
         raise PlatformError("invalid_argument")
-    return {**put_record(account, "openai_subscription", body), "kind": "openai_subscription"}
+    ref = program_account.ref_of(body)
+    named = {} if ref is None else {"account_ref": ref}
+    try:
+        stored = put_record(account, kind, body, plain=lambda: named)
+    except PlatformError as error:
+        if error.fields.get("hub_error") == claude.DUPLICATE:
+            raise PlatformError(claude.DUPLICATE) from None
+        if ref is None or error.fields.get("hub_error") != "params_invalid":
+            raise
+        stored = put_record(account, kind, body)
+    return {**stored, "kind": kind}
 
 
 def cmd_org_list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -520,12 +535,13 @@ def _mode_arguments(sub: argparse.ArgumentParser) -> None:
         "--mode",
         action="append",
         help="a working mode to switch on with the task (`modes list`), repeatable; none by default, except"
-        " coordinator while the hub has coordinator_default on (--no-coordinator leaves it out)",
+        " coordinator while the organization's setting names it (`org task-handling`, default_modes;"
+        " --no-coordinator leaves it out)",
     )
     sub.add_argument(
         "--no-coordinator",
         action="store_true",
-        help="leave out the mode coordinator that task create names while the hub has coordinator_default on"
+        help="leave out the mode coordinator that task create names while the organization's default_modes has it"
         " (ADR-1417)",
     )
 
@@ -547,7 +563,7 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
     chosen = handling.chosen(account, args.handling, handling.STARTED)
     given = automerge.with_auto_merge(modes, args.auto_merge)
     try:
-        named = coordinatordefault.with_coordinator(account, given, args.no_coordinator)
+        named = coordinatordefault.with_coordinator(account, args.wg, given, args.no_coordinator)
         created = tasks.task_create(
             account,
             args.wg,
@@ -784,7 +800,7 @@ def _account_commands(tree: Tree) -> None:
         words=(
             "zustand konto überblick lage entscheidung offene tasks anzahl in arbeit wartet frage kein agent account"
             " overview whoami state situation attention decision open count in progress waiting no agent"
-            " offene schritte was muss ich tun open steps what must i do"
+            " mir zugewiesene tasks offene schritte tasks assigned to me open steps"
         ),
         then="agent-platform org list",
     )
@@ -797,7 +813,7 @@ def _account_commands(tree: Tree) -> None:
     sub.add_argument(
         "--steps",
         action="store_true",
-        help="your user's open steps: what only they can do, the most urgent and longest waiting first",
+        help="the tasks assigned to your user, the most urgent and longest waiting first",
     )
     sub.add_argument("--org", help="with --attention or --overview: only this organization")
     sub = tree.add(

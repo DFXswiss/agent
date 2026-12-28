@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import logging
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -333,8 +334,9 @@ def test_a_measurement_in_a_folder_of_entries_counts(listed: Listed, capsys: pyt
         assert ("- GET /one: measured again, 150.0 ms, over 100 ms\n" in out) == (code == 0)
 
 
-def test_a_slow_value_ignored_before_its_commit_stays_the_one_of_the_branch(listed: Listed) -> None:
-    """Whatever was fast before and after it: the entry is judged by the list it was made in."""
+@pytest.mark.parametrize("committed", [True, False])
+def test_a_slow_value_ignored_before_its_commit_stays_the_one_of_the_branch(listed: Listed, committed: bool) -> None:
+    """Whatever was fast before and after it, and also before the entry is committed."""
     times, (root, file, enter, commit) = touched.times, listed
     enter(NEW, "2.0")
     commit()
@@ -344,10 +346,155 @@ def test_a_slow_value_ignored_before_its_commit_stays_the_one_of_the_branch(list
     commit()
     enter("2026-12-24T10:00:00.000Z", "150.0")
     times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T10:02:00Z"))
-    commit()
+    if committed:
+        commit()
     git(root, "merge", "-q", "-m", "take the base in", "base")
     assert times.held_in(file)["GET /one"].duration_ms == "2.0"
     assert touched.entered(root, "base", ["GET /one"])["GET /one"].duration_ms == "150.0"
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_a_slow_value_of_the_base_the_branch_only_ignored_is_none_of_the_branch(
+    listed: Listed, committed: bool
+) -> None:
+    """Also when the base measured again since and removed the entry of its slow value."""
+    times, (root, file, enter, commit) = touched.times, listed
+    folder = times.entries.folder(file)
+    enter("2026-12-24T09:00:00.000Z", "150.0")
+    commit()
+    old = set(folder.glob("*.csv"))
+    enter(NEW, "2.0")
+    assert not old & set(folder.glob("*.csv"))
+    commit()
+    git(root, "checkout", "-q", "-b", "own", "base~1")
+    times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T10:02:00Z"))
+    git(root, "merge", "-q", "-m", "take the base in", "base")
+    if committed:
+        commit()
+    assert touched.entered(root, "base", ["GET /one"]) == {}
+
+
+@pytest.mark.parametrize("in_file", [False, True])
+def test_a_value_of_the_base_whose_clock_was_ahead_is_none_of_the_branch(
+    listed: Listed, monkeypatch: pytest.MonkeyPatch, in_file: bool
+) -> None:
+    """Its commit is older than the measurement, by less than the clocks may lie apart (`CLOCKS`)."""
+    times, (root, file, enter, commit) = touched.times, listed
+    at, text = "2026-12-24T10:01:00.500Z", file.read_text("utf-8")
+    row = text.replace(f"GET /one,1.0,{OLD}", f"GET /one,150.0,{at}")
+    git(root, "branch", "own")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-24T10:00:00+00:00")
+    if in_file:
+        file.write_text(row, "utf-8")
+    else:
+        enter(at, "150.0")
+    commit()
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    if in_file:
+        git(root, "checkout", "-q", "own")
+        file.write_text(row, "utf-8")
+        commit()
+    else:
+        git(root, "checkout", "-q", "-B", "own", "base")
+        times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T10:02:00Z"))
+    assert touched.renewed(root, "base", ["GET /one"]) == {}
+
+
+@pytest.mark.parametrize("place", ["folder", "entry"])
+def test_an_entry_whose_place_something_else_took_is_read_from_its_commit(listed: Listed, place: str) -> None:
+    """A file in place of the folder holds no entries, and those the branch had count as removed ones."""
+    times, (root, file, enter, commit) = touched.times, listed
+    enter("2026-12-24T09:00:00.000Z", "3.0")
+    commit()
+    folder = times.entries.folder(file)
+    [entry] = folder.glob("*.csv")
+    text = entry.read_text("utf-8")
+    if place == "folder":
+        shutil.rmtree(folder)
+        folder.write_text("no folder\n", "utf-8")
+        assert times.held_in(file)["GET /one"].duration_ms == "1.0"
+        assert touched.entered(root, "base~1", ["GET /one"])["GET /one"].duration_ms == "3.0"
+    else:
+        entry.unlink()
+        entry.mkdir()
+    ask, name = touched.asked(root), file.relative_to(root)
+    assert times.entries_at(ask, root, name, "HEAD", times.with_entries) == {entry.name: text}
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_an_entry_changed_in_place_is_read_from_its_commit(listed: Listed, *, committed: bool) -> None:
+    """Red on the old state: the entry of the base was read from the branch, so what the branch wrote into it, such as
+    a longer `ignored_until`, was compared with itself and looked like the base's own."""
+    times, (root, file, enter, commit) = touched.times, listed
+    enter("2026-12-24T09:00:00.000Z", "150.0")
+    times.ignore(file, "GET /one", "2026-12-26T00:00:00Z", datetime.fromisoformat("2026-12-24T09:01:00Z"))
+    commit()
+    before, held = times.entries.held(file), times.held_in(file)
+    for entry in times.entries.folder(file).glob("*.csv"):
+        text = entry.read_text("utf-8")
+        entry.write_text(text.replace("2026-12-26T00:00:00Z", "2027-01-20T00:00:00Z"), "utf-8")
+    assert times.held_in(file) != held
+    if committed:
+        git(root, "checkout", "-q", "-b", "own")
+        commit()
+    assert times.entries_at(touched.asked(root), root, file.relative_to(root), "base", times.with_entries) == before
+
+
+@pytest.mark.parametrize("call", ["removes", "replaces"])
+def test_an_entry_a_call_changes_while_it_is_read_is_the_one_of_its_commit(
+    listed: Listed, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    """Replaced it is red on the old state: the content was compared in one read and its text came from a second."""
+    times, (root, file, enter, commit) = touched.times, listed
+    enter("2026-12-24T09:00:00.000Z", "3.0")
+    commit()
+    [entry] = times.entries.folder(file).glob("*.csv")
+    text, read = entry.read_text("utf-8"), Path.read_bytes
+
+    def changed(path: Path) -> bytes:
+        if path == entry and call == "removes":
+            path.unlink(missing_ok=True)
+        data = read(path)
+        if path == entry:
+            path.write_text(text.replace("3.0", "4.0"), "utf-8")
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", changed)
+    ask, name = touched.asked(root), file.relative_to(root)
+    assert times.entries_at(ask, root, name, "HEAD", times.with_entries) == {entry.name: text}
+
+
+@pytest.mark.parametrize("name", ["20261224T100000Z-0011aabb.csv", "results.csv"])
+def test_a_wrong_file_of_the_base_holds_the_branch_only_until_it_is_removed(listed: Listed, name: str) -> None:
+    """One that is no text, also in the list the branch is compared with."""
+    times, (root, file, _enter, commit) = touched.times, listed
+    wrong = times.entries.folder(file) / name
+    wrong.write_bytes(b"\xff\xfe\n")
+    commit()
+    git(root, "checkout", "-q", "-b", "own")
+    with pytest.raises(ValueError, match="utf-8"):
+        touched.rows_of_base(root, "base", file.read_text("utf-8"))
+    wrong.unlink()
+    commit()
+    assert touched.rows_of_base(root, "base", file.read_text("utf-8")) == times.held_in(file)
+
+
+def test_an_entry_with_an_unreadable_value_holds_the_branch_only_until_it_is_removed(listed: Listed) -> None:
+    """Also when the commit that removes it ignores a row, which is compared with the list before that commit."""
+    times, (root, file, enter, commit) = touched.times, listed
+    git(root, "checkout", "-q", "-b", "own")
+    (root / ROUTES).write_text(TREE[ROUTES].replace("read(1)", "read(2)"), "utf-8")
+    enter("2026-12-24T09:00:00.000Z", "3.0")
+    commit()
+    wrong = times.entries.folder(file) / "20261224T100000Z-0011aabb.csv"
+    wrong.write_text("0011aabb,2026-12-24T10:00:00.000Z,slow,,GET /one\n", "utf-8")
+    commit()
+    with pytest.raises(ValueError, match="an entry holds a value of another form"):
+        times.held_in(file)
+    wrong.unlink()
+    times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T10:02:00Z"))
+    commit()
+    assert touched.renewed(root, "base", ["GET /one"])["GET /one"].duration_ms == "3.0"
 
 
 def test_an_ignored_row_is_named_and_holds_nothing_back(

@@ -5,15 +5,16 @@ The hub places a work start of kind `work` on any eligible device with room (`ag
 runs on the target, while the session, its workspace and the records of its VM stay on the session's device (the
 source). Every call the manager makes through `shell(...)` (`Deps.shell_for`) - `jobs.start_argv` of `workvm_exec`,
 `wait`, `kill` and `list`, the `HELPER apply` of `push`, the `HELPER pack` of `workvm_sync` and `pack_into`, `packfile`
-of `fetch_file`, the helper's `version`, `memory`, `disk` and `crypt`, and the browser helper's `call` and `selftest` -
-goes through `RemoteShell` instead of `limactl shell` and returns the same `jobs.ShellResult`; the manager does not see
-the difference (one device or two makes none, rule E-92).
+of `fetch_file`, the helper's `version`, `memory`, `disk` and `crypt`, the browser helper's `call` and `selftest`, the
+copy of `browser_upload`, and the start and stop of the screen's server (`agent_runner.vnc.screen`) - goes through
+`RemoteShell` instead of `limactl shell` and returns the same `jobs.ShellResult`; the manager does not see the
+difference (one device or two makes none, rule E-92).
 
 **Transport.** The module is independent of the transport: one paired stream of the placement, an abstract `Link`
 that sends and receives whole records, carries the calls of both directions, multiplexed by a call ID. The stream
 between two devices that implements it is `agent_runner.workvm.calls`: the phase `calls` of the frames `run.*` on the
 device sockets, opened on demand and closed `IDLE_SECONDS` after the last answer. The runner's wiring is
-`placed_source` and `placed_target`; both stay idle until a runner announces `work.placed`.
+`placed_source` and `placed_target`; both stay idle while the hub's switch `work_vm_anywhere` is off.
 
 **Records.** A record is sealed for the placement (`RecordSeal`) and, inside, one kind byte, a JSON header line and a
 body:
@@ -29,8 +30,9 @@ body:
   number of its call.out records.
 - `x` call refused (target to source): `{call, error}`, `call_refused` for a call outside the closed list,
   `call_expired` for a call ID whose kept result was given up, or `call_failed` with `detail`, the name of the error's
-  type, for a call whose run raised in the target's shell (the source raises `CallFailed` at once; a repetition under
-  the same ID gets the same answer, the failure is kept like a result).
+  type, for a call whose run raised in the target's shell, whose input the target could not store or whose kept output
+  it cannot read (the source raises `CallFailed` at once; a repetition under the same ID gets the same answer, the
+  failure is kept like a result). Only `call_failed` may also come after call.out records, when the output broke off.
 
 **Numbered records.** Each record of a call carries its number in its direction on one stream: the source's `o` is 0
 and its call.data records 1, 2, ...; the target's call.out records are 0, 1, ... and its `c` or `x` the next. The call
@@ -42,19 +44,20 @@ as broken - the target ends it, the source fails every open call on it and repea
 IDs (below). The hub that hands the records on sees ciphertext, lengths, call IDs and numbers, never a kind, a command,
 an input or an output.
 
-**Long-lived processes.** Two processes of a work VM run as long as someone uses them and talk both ways meanwhile
-(`PROCESSES`): the browser's screencast (`browser_helper.stream_argv`) and the relay of a job's SSH agent
-(`jobs.agent_argv`). `RemoteShell.spawn` starts one and returns a `RemoteProcess` with the part of
-`asyncio.subprocess.Process` their users read (`stdin`, `stdout`, `kill`, `wait`, `returncode`), so `browser_live` and
-`sshagent` do not see the difference. Its records carry its call ID and are sealed and numbered like those of a call;
-the source's records of all kinds share one count, and so do the target's:
+**Long-lived processes.** Three processes of a work VM run as long as someone uses them and talk both ways meanwhile
+(`PROCESSES`): the browser's screencast (`browser_helper.stream_argv`), the relay of a job's SSH agent
+(`jobs.agent_argv`) and the connection of a person to the browser's screen (`workvm-vnc connect`,
+`agent_runner.vnc.screen`). `RemoteShell.spawn` starts one and returns a `RemoteProcess` with the part of
+`asyncio.subprocess.Process` their users read (`stdin`, `stdout`, `kill`, `wait`, `returncode`), so `browser_live`,
+`sshagent` and `agent_runner.vnc` do not see the difference. Its records carry its call ID and are sealed and numbered
+like those of a call; the source's records of all kinds share one count, and so do the target's:
 
 - `o` call.open: `{call, kind, argv}`; the target starts the process at once, without waiting for any input.
 - `s` call.started (target to source, always number 0): the process runs. `x` in its place: it does not.
 - `i` call.data: `{call, more}`, up to `PIECE_BYTES` of its stdin while `more` is true; `more` false closes its stdin.
 - `u` call.out: `{call, more}`, up to `PIECE_BYTES` of its stdout while `more` is true; `more` false is its end.
 - `g` call.grant (both ways): `{call, n}`, the sender took `n` bytes and the other end may send as many more.
-- `k` call.end (source to target, its last record): kill the process.
+- `k` call.end (source to target, its last record): kill the process, or give up its start.
 - `c` call.close (target to source, its last record): `{call, returncode}`, the process ended.
 
 *Bounds.* Each direction of each process has a window of `WINDOW_BYTES`: a sender never has more than that on its way
@@ -68,7 +71,8 @@ screencast are dropped where that is whole and safe: the helper in the VM sends 
 *A broken stream* ends its processes, and none is repeated, because what it had said and heard is gone: the target kills
 it, and at the source `stdout` raises `ConnectionResetError`, `stdin.drain()` too, and `wait` answers `LOST`. An end of
 the process itself is the end of `stdout` instead, so a cut frame of a screencast is never taken for a helper that broke
-its protocol. The screencast is started again by the next hint of its watcher. The relay of a job is not: its
+its protocol. The screencast is started again by the next hint of its watcher. The connection of a person to the screen
+ends like one the server closed, and the person opens the next one. The relay of a job is not started again: its
 forwarding ends as when the relay's channel to the VM breaks on one device (`sshagent`: `stopped`, every key dropped),
 the job runs on, its open agent connections are closed and later ones find no agent. A request the source answered is
 never answered again. The target runs each call ID of a process once as long as it serves the placement, so a stream
@@ -85,16 +89,30 @@ in the memory of the source, which answers them (`vaultuse.ssh.Agent`). A target
 the source opened and has not ended, so it opens no agent connection for a job the source did not open one for.
 
 **Zero trust on the target (ADR-820 section 3).** `RemoteServer` runs a `call.open` only when its argv has one of the
-shapes of `KINDS` (the helper's commands through `sudo -n` and nothing else) and its timeout and limit stay within
-`TIMEOUT_MAX` and `LIMIT_MAX`; anything else is refused `call_refused` before the VM is touched. The argv goes to the
-target's own `jobs.Shell` of the VM (`limactl shell` there), never to a host shell. A process is started only for one of
-the two shapes of `PROCESSES`, through `RemoteServer.spawn` (`browser_live.spawn_process` of the same shell).
+shapes of `KINDS` (the helpers' commands and the one upload script through `sudo -n`) and its timeout and limit stay
+within `TIMEOUT_MAX` and `LIMIT_MAX`; anything else is refused `call_refused` before the VM is touched. The argv goes to
+the target's own `jobs.Shell` of the VM (`limactl shell` there), never to a host shell. A process is started only for
+one of the shapes of `PROCESSES`, through `RemoteServer.spawn` (`browser_live.spawn_process` of the same shell).
 
 **Each call once.** The target runs a call ID once for the life of the placement: it keeps the result of the last
-`KEPT_CALLS` calls (returncode, truncation and output in a scratch file) and answers a repeated `call.open` of a known
-ID from it, so a lost answer or a broken stream never runs a command twice; the IDs of every call it ever ran stay
-known, and a repeated ID whose result was given up is refused `call_expired`, never run again. The source, on a broken
-stream, opens the stream again and repeats the call under the same ID (`RemoteShell`, at most `ATTEMPTS` times).
+`KEPT_CALLS` calls (returncode, truncation and output in a scratch file), fewer when their outputs pass `KEPT_BYTES`,
+and answers a repeated `call.open` of a known ID from it, so a lost answer or a broken stream never runs a command
+twice; the IDs of every call it ever ran stay known, and a repeated ID whose result was given up is refused
+`call_expired`, never run again. The source, on a broken stream, opens the stream again and repeats the call under the
+same ID (`RemoteShell`, at most `ATTEMPTS` times).
+The IDs are in the memory of the target's runner only, so after its restart it takes no placement up again
+(`placed_target`) and a repetition finds nobody: no call runs twice. What the source still knows of such a call is in
+`Sent`: it did not run (its last record was never begun), it ran (a record of its result came), or neither is known.
+`call_expired` proves nothing: an input that could not be stored uses up its call ID as well, and nothing ran then.
+
+**The target's scratch files** - the input of a call until it ran, its kept output - are sealed with the key of the
+placement's task (`agent_runner.sealfile`, ADR-776 section 2b): the target binds the scratch directory to the task,
+opens each file it writes with the seal itself, and the VM's shell reads the input through the same seal. A crash
+leaves ciphertext only, and none of it opens once the task's wipe destroyed the key. While the directory is bound to no
+task - the wipe dropped the binding before the placement ended - every call is refused `call_refused`, so
+nothing is ever written in plaintext; a call taken before the wipe is refused too, once its input came or its kept
+output would be read. Kept outputs beyond `KEPT_BYTES` go, the oldest first, but never the newest nor one that is being
+sent: that one goes once its answer is over. A call cancelled with its placement leaves no file.
 
 **Sealed end to end (rule E-67).** Each record is AES-256-GCM sealed with the placement's call key (`RecordSeal`, a
 fresh random nonce per record, the placement, the direction, the call ID and the number in the associated data). The
@@ -117,15 +135,17 @@ import secrets
 import struct
 import tempfile
 import time
-from collections import OrderedDict
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
+from collections import Counter, OrderedDict
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
-from agent_runner import spawner
+from agent_runner import bulkio, sealfile, spawner
 from agent_runner.crypto import aead
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.vnc import screen
 from agent_runner.workvm import browser_helper, jobs
 from agent_runner.workvm.jobs import ShellResult
 
@@ -146,9 +166,11 @@ REGRANT_BYTES = WINDOW_BYTES // 2
 """The bytes a reader took before its end grants them again: a sender always has at least the other half."""
 OPEN_PROCESSES = 16
 """The processes of one placement that run at once on the target, a bound of the device's own processes like
-`shell.LINGER_LIMIT`: the relays of one VM (`sshagent.MAX_PER_VM`, 8), its one screencast, and those just ending."""
+`shell.LINGER_LIMIT`: the relays of one VM (`sshagent.MAX_PER_VM`, 8), its one screencast, the connections of a person
+to its screen, and those just ending."""
 START_SECONDS = 30.0
-"""How long `RemoteShell.spawn` waits for the stream and the process's `call.started`."""
+"""How long `RemoteShell.spawn` waits for the stream and the process's `call.started`. A stopped VM that takes longer to
+start goes on starting on its device (`placed_target.PlacedTarget._running`), so a later try finds it running."""
 END_SECONDS = 5.0
 """How long a killed process of the source waits for its `call.close` before it counts as ended here."""
 KILLED = -9
@@ -157,6 +179,9 @@ LOST = 255
 """The return code of a process whose stream broke, as `ssh` answers a connection that broke."""
 KEPT_CALLS = 1024
 """The results the target keeps for repeated call IDs (the newest; module docstring, "Each call once")."""
+KEPT_BYTES = 1024 * 1024 * 1024
+"""The bytes the kept results of one placement may take on the target's disk; the newest one and one being answered stay
+beyond it (module docstring, "The target's scratch files")."""
 ATTEMPTS = 3
 """How often the source repeats one call over a new stream after the stream broke."""
 TIMEOUT_MAX = 3600.0
@@ -183,8 +208,9 @@ class CallRefused(Exception):
 
 
 class CallFailed(RuntimeError):
-    """The target's shell of the VM raised while it ran the call (`call_failed`): the source raises it at once, as the
-    VM's own shell would raise on one device; its text is the name of the error's type, never its content."""
+    """The target's shell of the VM raised while it ran the call, or a scratch file of the call failed there
+    (`call_failed`): the source raises it at once, as the VM's own shell would raise on one device; its text is the name
+    of the error's type, never its content."""
 
 
 class SpawnFailed(OSError):
@@ -262,12 +288,18 @@ KINDS = (
     "collect",
     "browser.call",
     "browser.selftest",
+    "browser.upload",
+    "vnc.start",
+    "vnc.stop",
 )
-"""The closed list of call kinds (module docstring, "Zero trust"): the commands of the job helper and of the browser
-helper the manager runs in a work VM through `shell(...)`. The long-lived processes of `spawn` are not in it: they are
-the second closed list, `PROCESSES`."""
-PROCESSES = ("agent", "browser.stream")
-"""The closed list of long-lived processes (module docstring): the relay of a job's SSH agent and the screencast."""
+"""The closed list of call kinds (module docstring, "Zero trust"): the commands of the job helper, of the browser helper
+and of the screen's helper (`agent_runner.vnc.screen`) the runner runs in a work VM through `shell(...)`, and the one
+script that unpacks the files of `browser_upload`, only as it is and only into a directory of its own below
+`browser_helper.UPLOADS`. The long-lived processes of `spawn` are not in it: they are the second closed list,
+`PROCESSES`."""
+PROCESSES = ("agent", "browser.stream", "vnc.connect")
+"""The closed list of long-lived processes (module docstring): the relay of a job's SSH agent, the screencast and the
+connection of a person to the browser's screen."""
 
 
 def classify_process(argv: Sequence[str]) -> str:
@@ -277,6 +309,8 @@ def classify_process(argv: Sequence[str]) -> str:
         return "browser.stream"
     if items[:4] == [*_PREFIX, jobs.HELPER, "agent"] and len(items) == 5 and JOB_ID.fullmatch(items[4]):
         return "agent"
+    if items == screen.argv("connect"):
+        return "vnc.connect"
     raise CallRefused("shape")
 
 
@@ -292,6 +326,10 @@ def classify(argv: Sequence[str]) -> str:
             return found
     if helper == browser_helper.HELPER and args in (["call"], ["selftest"]):
         return f"browser.{args[0]}"
+    if browser_helper.is_upload(items):
+        return "browser.upload"
+    if items in (screen.argv("start"), screen.argv("stop")):
+        return f"vnc.{args[0]}"
     raise CallRefused("shape")
 
 
@@ -399,9 +437,34 @@ class _Sink(Protocol):
 
 
 @dataclass
+class Sent:
+    """What the source knows of one call over all its attempts, for a caller that has to say what became of a call
+    without an answer (module docstring, "Each call once")."""
+
+    linked: bool = False
+    """The current attempt has a stream that did not break yet."""
+    whole: bool = False
+    """The call's last record was begun once: the target may have all of it, and only then it runs the call."""
+    heard: bool = False
+    """A record of the call's result came: it ran."""
+    refused: str | None = None
+    """The word of the target's `x` record that refused the call. None of them says whether it ran: `call_expired` is
+    also the word for a call whose input could not be stored, the others also for one whose kept answer the target may
+    not read any more (module docstring, "Each call once" and "The target's scratch files")."""
+
+    @property
+    def ran(self) -> bool | None:
+        """Whether the target ran the call; None: that is not known."""
+        if self.heard:
+            return True
+        return None if self.whole else False
+
+
+@dataclass
 class _Pending:
     out: Path | BinaryIO | None
     limit: int
+    sent: Sent = field(default_factory=Sent)
     kept: bytearray = field(default_factory=bytearray)
     size: int = 0
     truncated: bool = False
@@ -677,11 +740,14 @@ class RemoteShell:
         timeout: float,
         limit: int,
         out: Path | BinaryIO | None = None,
+        sent: Sent | None = None,
     ) -> ShellResult:
+        """`sent`: filled with what is known of the call while it goes on, for a caller that gets no answer."""
         try:
             kind = classify(argv)
         except CallRefused:
             return ShellResult(self.refused, b"", False)
+        known = Sent() if sent is None else sent
         call = secrets.token_hex(16)
         header = {
             "call": call,
@@ -699,15 +765,17 @@ class RemoteShell:
             if attempt > 1 and start is not None and out is not None and not isinstance(out, Path):
                 out.seek(start)  # the repetition answers the whole output again: what the broken one wrote goes
                 out.truncate()
-            pending = self._pending[call] = _Pending(out, limit, last=0 if stdin is None else None)
+            pending = self._pending[call] = _Pending(out, limit, known, last=0 if stdin is None else None)
             pending.done = asyncio.get_running_loop().create_future()
             link: Link | None = None
             try:
                 link = pending.link = await self._connected()
+                known.linked = True
                 await self._put(link, call, 0, record(OPEN, header))
                 await self._input(link, call, stdin)
                 return await self._answer_of(pending, pending.done, timeout + MARGIN)
             except (LinkBroken, TimeoutError):
+                known.linked = False
                 if link is not None:
                     # only the stream this attempt was sent on; an opener that failed opened none, so the current
                     # stream (another call's, reopened meanwhile) is left as it is
@@ -865,6 +933,7 @@ class RemoteShell:
         pending = self._pending.get(call)
         if pending is not None:
             pending.begun = number + 1
+            pending.sent.whole |= number == pending.last
         sending = self._sending = asyncio.ensure_future(link.send(sealed))
         sending.add_done_callback(self._sent)
         try:
@@ -928,6 +997,7 @@ class RemoteShell:
 
     def _answer(self, pending: _Pending, kind: bytes, header: dict[str, Any], body: bytes, number: int) -> None:
         assert pending.done is not None
+        pending.sent.heard |= kind in (OUT, CLOSE)
         if kind == OUT:
             pending.outs += 1
             self._take(pending, body)
@@ -941,10 +1011,12 @@ class RemoteShell:
             if pending.sink is not None:
                 pending.sink.flush()
             pending.done.set_result(ShellResult(code, stdout, truncated or pending.truncated))
-        elif kind == REFUSED and number == 0 and header.get("error") == FAILED:
-            # the target's shell raised: the same error here at once, not after the call's timeout (module docstring)
+        elif kind == REFUSED and header.get("error") == FAILED:
+            # the call failed on the target: an error here at once, not after the call's timeout; after call.out records
+            # when the kept output could not be read to its end (module docstring)
             pending.done.set_exception(CallFailed(str(header.get("detail") or "")))
         elif kind == REFUSED and number == 0:
+            pending.sent.refused = str(header.get("error"))
             pending.done.set_result(ShellResult(self.refused, b"", False))
         else:
             raise LinkBroken("record_invalid")
@@ -1007,6 +1079,9 @@ Put = Callable[[str, int, bytes], Awaitable[None]]
 Spawn = Callable[[Sequence[str]], Awaitable[Any]]
 """Starts a long-lived process in the VM on the target: `browser_live.spawn_process` of the VM's own shell, a process of
 `agent_runner.spawner` with stdin and stdout pipes."""
+
+Hold = Callable[[], contextlib.AbstractAsyncContextManager[None]]
+"""Entered before a long-lived process starts on the target and left once it ended: the VM is in use meanwhile."""
 
 
 Input = asyncio.Queue[tuple[bytes, bool] | None]
@@ -1106,7 +1181,8 @@ class _Served:
             self.server.ran.add(self.call)
             self.server.processes += 1
             try:
-                code = await self._process()
+                async with self.server.hold():
+                    code = await self._process()
             finally:
                 self.server.processes -= 1
                 self._drop_input()
@@ -1118,13 +1194,38 @@ class _Served:
         self._over = True
         self._input = asyncio.Queue()
 
+    async def _start(self) -> Any:
+        """The started process; None once `stop` came first: nothing is started then, and a start in progress is
+        cancelled. One that starts all the same is ended (`_unwanted`), also when this task is cancelled meanwhile."""
+        assert self.server.spawn is not None  # `RemoteServer.refusal`
+        if self._stopped.is_set():
+            return None
+        starting = asyncio.ensure_future(self.server.spawn(self.header["argv"]))
+        stopped = asyncio.ensure_future(self._stopped.wait())
+        try:
+            await asyncio.wait({starting, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            if starting.done():
+                return starting.result()
+        except asyncio.CancelledError:
+            starting.add_done_callback(_unwanted)
+            starting.cancel()
+            raise
+        finally:
+            stopped.cancel()
+        starting.add_done_callback(_unwanted)
+        starting.cancel()
+        await asyncio.wait({starting})
+        return None
+
     async def _process(self) -> int | None:
         """Run the process to its end; its return code, None when it did not start (the source has its refusal)."""
-        assert self.server.spawn is not None  # `RemoteServer.refusal`
         try:
-            process = await self.server.spawn(self.header["argv"])
+            process = await self._start()
         except Exception as error:
             await self._send(REFUSED, {"error": FAILED, "detail": type(error).__name__})
+            return None
+        if process is None:
+            await self._send(REFUSED, {"error": FAILED, "detail": "stopped"})
             return None
         over = asyncio.Event()
         tasks: list[asyncio.Future[Any]] = [
@@ -1184,6 +1285,12 @@ class _Served:
             await self.put(self.call, number, record(kind, {"call": self.call, **header}, body))
 
 
+def _unwanted(starting: asyncio.Future[Any]) -> None:
+    """A start given up (`_Served._start`) is over: a process it started all the same ends."""
+    if not starting.cancelled() and starting.exception() is None:
+        spawner.end(starting.result())
+
+
 def _forget(inputs: dict[str, Any], call: str, _done: object) -> None:
     """The input queue of a call goes with the call's answer task (a repeated `call.data` then finds none)."""
     inputs.pop(call, None)
@@ -1217,7 +1324,81 @@ class _Kept:
     truncated: bool
     output: Path
     failed: str | None = None
-    """The name of the error's type when the call raised in the target's shell (answered `call_failed`)."""
+    """The name of the error's type when the call raised in the target's shell or one of its scratch files failed
+    (answered `call_failed`)."""
+    size: int = 0
+    """The bytes of the output's file (`KEPT_BYTES`)."""
+
+
+class _Unreadable(Exception):
+    """A kept output cannot be opened or read to its end; its text is the name of the error's type."""
+
+
+async def _pieces(output: Path, seal: sealfile.Seal) -> AsyncGenerator[tuple[bytes, bool]]:
+    """A kept output in pieces of `CHUNK` with `more` while it goes on, none for an empty one; `_Unreadable` for any
+    error of the file. File work: in the pool. `seal` is dropped once the file is open (as in `RemoteServer._run`): a
+    source that takes its answer slowly keeps no key of a wiped task here."""
+    try:
+        handle = await bulkio.run(sealfile.open_read, output, seal)
+        del seal
+        try:
+            piece = await bulkio.run(handle.read, CHUNK)
+            while piece:
+                following = await bulkio.run(handle.read, CHUNK)
+                yield piece, bool(following)
+                piece = following
+        finally:
+            await bulkio.run(handle.close)
+    except Exception as error:
+        raise _Unreadable(type(error).__name__) from None
+
+
+def _remove(*paths: Path) -> None:
+    """Remove scratch files and the directory of each, unless that holds another one. What cannot be removed stays until
+    the placement's directory goes: a cleanup that fails never takes a call its answer. File work: in the pool."""
+    for path in paths:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+            path.parent.rmdir()
+
+
+def _input_file(scratch: Path, seal: sealfile.Seal) -> tuple[Path, BinaryIO]:
+    """A new sealed file for a call's input in a directory of its own; none of it stays when it cannot be opened. File
+    work: in the pool."""
+    return _sealed_file(Path(tempfile.mkdtemp(dir=scratch)) / "in", seal)
+
+
+def _output_file(scratch: Path, stdin: Path | None, seal: sealfile.Seal) -> tuple[Path, BinaryIO]:
+    """A new sealed file for a call's output beside its input, without one in a directory of its own; as `_input_file`.
+    File work: in the pool."""
+    directory = Path(tempfile.mkdtemp(dir=scratch)) if stdin is None else stdin.parent
+    return _sealed_file(directory / "out", seal)
+
+
+def _sealed_file(path: Path, seal: sealfile.Seal) -> tuple[Path, BinaryIO]:
+    try:
+        return path, sealfile.open_write(path, seal)
+    except BaseException:
+        _remove(path)
+        raise
+
+
+def _drop(path: Path, file: BinaryIO) -> None:
+    """Close a scratch file that is given up, after a write of it that still runs, and remove it. File work."""
+    with contextlib.suppress(Exception):  # a full disk: the file goes anyway
+        file.close()
+    _remove(path)
+
+
+async def _new_file(make: Callable[..., tuple[Path, BinaryIO]], *args: Any) -> tuple[Path, BinaryIO]:
+    """`make` in the pool. Cancelled, it waits for the step, which goes on in its thread, and removes what it made."""
+    opening = asyncio.ensure_future(bulkio.run(make, *args))
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        with contextlib.suppress(Exception):
+            await bulkio.run(_drop, *await opening)
+        raise
 
 
 class RemoteServer:
@@ -1231,7 +1412,13 @@ class RemoteServer:
     leaves it running - the repetition under the same ID waits for it and gets its kept answer.
 
     A long-lived process (`PROCESSES`) is started through `spawn` (None: each is refused) and belongs to its stream
-    (`_Served`): it ends with it."""
+    (`_Served`): it ends with it. `hold` surrounds each of them from before its start to its end.
+
+    The shell of a call finds in `jobs.CAME` when its `call.open` came, by `now`: opening the call's scratch files may
+    take long, and a start of a job must not take effect once its source has forgotten it (`placed_target`).
+
+    `scratch` is a directory bound to the placement's task (`bulkio.make_scratch`); bound to none, no call runs
+    (module docstring, "The target's scratch files")."""
 
     def __init__(
         self,
@@ -1240,13 +1427,17 @@ class RemoteServer:
         *,
         scratch: Path,
         clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], datetime] = jobs.utc_now,
         spawn: Spawn | None = None,
+        hold: Hold = contextlib.nullcontext,
     ) -> None:
         self.shell = shell
         self.seal = seal
         self.scratch = scratch
         self.clock = clock
+        self.now = now
         self.spawn = spawn
+        self.hold = hold
         self.processes = 0
         """The long-lived processes that run now (`OPEN_PROCESSES`)."""
         self._served_tasks: set[asyncio.Task[None]] = set()
@@ -1255,6 +1446,8 @@ class RemoteServer:
         """Every call ID this placement ever ran (module docstring: a known ID is never run again)."""
         self.kept: OrderedDict[str, _Kept] = OrderedDict()
         self.running: dict[str, asyncio.Task[_Kept]] = {}
+        self.answering: Counter[str] = Counter()
+        """The streams that take each call now (`_call`): `KEPT_BYTES` leaves its kept answer alone meanwhile."""
         self.executions = 0
         """How many calls reached the VM (a measure of "each call once" for the device's own checks and tests)."""
 
@@ -1302,6 +1495,7 @@ class RemoteServer:
                     continue
                 expected[call] = 1 if header.get("input") is True else None
                 queue = inputs[call] = asyncio.Queue()
+                jobs.CAME.set(self.now())  # the task of the call, and the one that runs it, keep this value
                 task = asyncio.ensure_future(self._answered(header, queue, put))
                 tasks.add(task)
                 task.add_done_callback(tasks.discard)
@@ -1352,12 +1546,22 @@ class RemoteServer:
         queue: Input,
         put: Put,
     ) -> None:
+        """Answer one call. `CallRefused` comes before the first record of an answer, also when the wipe came after the
+        call was taken (`_files`), so its record is always number 0."""
         call = str(header["call"])
+        self.answering[call] += 1
         try:
-            argv, timeout, limit, has_input = self._checked(header)
+            await self._taken(call, header, queue, put)
         except CallRefused:
             await put(call, 0, record(REFUSED, {"call": call, "error": "call_refused"}))
-            return
+        finally:
+            self.answering -= Counter({call: 1})  # drops the entry at zero
+            if dropped := self._beyond_bytes():  # what this answer held back
+                await bulkio.run(_remove, *dropped)
+
+    async def _taken(self, call: str, header: dict[str, Any], queue: Input, put: Put) -> None:
+        argv, timeout, limit, has_input = self._checked(header)
+        self._files()
         self.served = self.clock()
         found = self.kept.get(call)
         task = self.running.get(call)
@@ -1366,41 +1570,67 @@ class RemoteServer:
                 await put(call, 0, record(REFUSED, {"call": call, "error": "call_expired"}))
                 return
             # the whole input first, per stream: a stream that breaks now ran nothing (class docstring)
-            stdin = await self._collect(queue) if has_input else None
-            found, task = self.kept.get(call), self.running.get(call)  # another stream may have run it meanwhile
-            if found is None and task is None:
-                if call in self.ran:
-                    await put(call, 0, record(REFUSED, {"call": call, "error": "call_expired"}))
-                    return
-                self.ran.add(call)
-                task = self.running[call] = asyncio.ensure_future(self._run(call, argv, timeout, limit, stdin))
-            elif stdin is not None:
-                stdin.unlink(missing_ok=True)
+            stdin, failure = await self._stored(queue) if has_input else (None, None)
+            try:
+                found, task = self.kept.get(call), self.running.get(call)  # another stream may have run it meanwhile
+                if found is None and task is None:
+                    if call in self.ran:
+                        await put(call, 0, record(REFUSED, {"call": call, "error": "call_expired"}))
+                        return
+                    if failure is not None:
+                        # kept as if it had run, so a repetition gets this answer too; the output's name is never made
+                        self.ran.add(call)
+                        found = await self._keep(call, _Kept(-1, False, self.scratch / call / "out", failure))
+                    else:
+                        run = self._run(call, argv, timeout, limit, stdin, seal=self._files())
+                        self.ran.add(call)
+                        task = self.running[call] = asyncio.ensure_future(run)
+                        stdin = None  # the run removes it
+            finally:
+                if stdin is not None:
+                    await bulkio.run(_remove, stdin)
         if found is None:
             assert task is not None
             found = await asyncio.shield(task)
         await self._answer(call, found, put)
 
-    async def _collect(self, queue: Input) -> Path:
-        """The call's whole input in a scratch file of its own. A stream that ends while the input comes cancels this,
-        and a call the source gave up raises `EOFError`: the partial input and its scratch directory go with it, so a
-        repetition that never comes leaves nothing."""
-        self.scratch.mkdir(parents=True, exist_ok=True)
-        directory = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=self.scratch))
-        path = directory / "in"
+    def _files(self) -> sealfile.Seal:
+        """The seal of the scratch files, read anew at each use and never kept here, so the task's wipe ends it."""
+        seal = sealfile.seal_for(self.scratch)
+        if seal is None:
+            raise CallRefused("scratch")
+        return seal
+
+    async def _stored(self, queue: Input) -> tuple[Path | None, str | None]:
+        """The file of the call's whole input, or the name of the error's type when it cannot be stored (a full disk):
+        the call is answered at once then, and the rest of its input is dropped as it comes (`_fed`)."""
         try:
-            with path.open("wb") as handle:
-                while (found := await queue.get()) is not None:
+            return await self._collect(queue), None
+        except (CallRefused, EOFError):
+            raise  # refused, or given up by the source, which waits for no answer
+        except Exception as error:
+            return None, type(error).__name__
+
+    async def _collect(self, queue: Input) -> Path:
+        """The call's whole input in a sealed scratch file of its own. A stream that ends while the input comes cancels
+        this, and a call the source gave up raises `EOFError`: the partial input and its scratch directory go with it,
+        so a repetition that never comes leaves nothing."""
+        # opened with the seal itself, not by the path: a wipe between the two never makes it a plain file
+        path, file = await _new_file(_input_file, self.scratch, self._files())
+        try:
+            async with bulkio.FileSink(file) as sink:
+                more = True
+                while more:
+                    found = await queue.get()
+                    if found is None:
+                        raise EOFError("call_end")
                     piece, more = found
-                    handle.write(piece)
-                    if not more:
-                        return path
-            raise EOFError("call_end")
+                    await sink.write(piece)
+            await bulkio.run(file.close)
         except BaseException:
-            path.unlink(missing_ok=True)
-            with contextlib.suppress(OSError):
-                directory.rmdir()
+            await bulkio.run(_drop, path, file)
             raise
+        return path
 
     def _checked(self, header: dict[str, Any]) -> tuple[list[str], float, int, bool]:
         argv, timeout, limit, has_input = (
@@ -1419,61 +1649,109 @@ class RemoteServer:
             raise CallRefused("limit")
         return argv, float(timeout), limit, has_input
 
-    async def _run(self, call: str, argv: list[str], timeout: float, limit: int, stdin: Path | None) -> _Kept:
-        """Run the call in the VM once and keep its answer (`KEPT_CALLS`)."""
-        self.scratch.mkdir(parents=True, exist_ok=True)
-        directory = (
-            stdin.parent if stdin is not None else Path(await asyncio.to_thread(tempfile.mkdtemp, dir=self.scratch))
-        )
-        output = directory / "out"
+    async def _run(
+        self, call: str, argv: list[str], timeout: float, limit: int, stdin: Path | None, *, seal: sealfile.Seal
+    ) -> _Kept:
+        """Run the call in the VM once and keep its answer (`_keep`). `seal` seals its output and is dropped before
+        the VM runs, so no key of a wiped task stays here for the length of a call. Cancelled (the placement ends), it
+        leaves no file."""
+        # beside the input; without one this name is never made, and stands for the output whose directory failed
+        output = (self.scratch / call if stdin is None else stdin.parent) / "out"
         try:
             self.executions += 1
             try:
-                result = await self.shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=output)
+                # opened here with the seal, as the input (`_collect`), not later by the shell by its path
+                output, file = await _new_file(_output_file, self.scratch, stdin, seal)
+                del seal
+                try:
+                    result = await self.shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=file)
+                    if result.stdout:  # a shell that returns its output instead
+                        await bulkio.run(file.write, result.stdout)
+                finally:
+                    # after a time-out a write may still run in its thread: the close waits for it (`sealfile._Writer`)
+                    await bulkio.run(file.close)
+                size = (await bulkio.run(output.stat)).st_size
             except Exception as error:
                 # kept like a result: this answer and every repetition under the ID say `call_failed` at once
-                output.unlink(missing_ok=True)
+                await bulkio.run(_remove, output)
                 kept = _Kept(-1, False, output, type(error).__name__)
+            except BaseException:
+                await bulkio.run(_remove, output)
+                raise
             else:
-                if not output.exists():
-                    output.write_bytes(result.stdout)
-                kept = _Kept(result.returncode, result.truncated, output)
-            self.kept[call] = kept
-            while len(self.kept) > KEPT_CALLS:
-                _old, dropped = self.kept.popitem(last=False)
-                dropped.output.unlink(missing_ok=True)
-                with contextlib.suppress(OSError):
-                    dropped.output.parent.rmdir()
-            return kept
+                kept = _Kept(result.returncode, result.truncated, output, size=size)
+            return await self._keep(call, kept)
         finally:
-            if stdin is not None:
-                stdin.unlink(missing_ok=True)
-            self.running.pop(call, None)
+            # running until its files are gone: the end of the placement waits for it, and a repetition finds it kept
+            try:
+                if stdin is not None:
+                    await bulkio.run(_remove, stdin)  # its directory stays while it holds the output
+            finally:
+                self.running.pop(call, None)
+
+    async def _keep(self, call: str, kept: _Kept) -> _Kept:
+        """Keep the answer of a call; beyond `KEPT_CALLS` and `KEPT_BYTES` the oldest go. The table is changed before
+        the first wait, so no other call sees an answer whose file is being removed."""
+        self.kept[call] = kept
+        dropped: list[Path] = []
+        while len(self.kept) > KEPT_CALLS:
+            dropped.append(self.kept.popitem(last=False)[1].output)
+        dropped += self._beyond_bytes()
+        if dropped:
+            await bulkio.run(_remove, *dropped)
+        return kept
+
+    def _beyond_bytes(self) -> list[Path]:
+        """Take the oldest answers beyond `KEPT_BYTES` out of the table, never the newest nor one being answered
+        (`answering`); their files, which the caller removes."""
+        total = sum(kept.size for kept in self.kept.values())
+        dropped: list[Path] = []
+        for call in list(self.kept)[:-1]:
+            if total <= KEPT_BYTES:
+                break
+            if self.kept[call].size and call not in self.answering:
+                total -= self.kept[call].size
+                dropped.append(self.kept.pop(call).output)
+        return dropped
 
     async def _answer(self, call: str, kept: _Kept, put: Put) -> None:
         """The kept answer as call.out records 0, 1, ... and the `call.close` with their count as the next number; a
-        call that raised is the one record `call_failed` (number 0)."""
-        if kept.failed is not None:
-            await put(call, 0, record(REFUSED, {"call": call, "error": FAILED, "detail": kept.failed}))
+        call that failed is the one record `call_failed` (number 0). An output that cannot be read ends with
+        `call_failed` as the next number, and is kept as failed from then on."""
+        number, failed = 0, kept.failed
+        if failed is None:
+            try:
+                async with contextlib.aclosing(_pieces(kept.output, self._files())) as pieces:
+                    async for piece, more in pieces:
+                        await put(call, number, record(OUT, {"call": call, "more": more}, piece))
+                        number += 1
+            except _Unreadable as error:
+                failed = str(error)
+                if self.kept.get(call) is kept:  # not given up meanwhile (`_keep`)
+                    self.kept[call] = _Kept(-1, False, kept.output, failed)
+                    await bulkio.run(_remove, kept.output)
+        if failed is not None:
+            await put(call, number, record(REFUSED, {"call": call, "error": FAILED, "detail": failed}))
             return
-        number = 0
-        handle = await asyncio.to_thread(kept.output.open, "rb")
-        try:
-            piece = await asyncio.to_thread(handle.read, CHUNK)
-            while piece:
-                following = await asyncio.to_thread(handle.read, CHUNK)
-                await put(call, number, record(OUT, {"call": call, "more": bool(following)}, piece))
-                number += 1
-                piece = following
-        finally:
-            handle.close()
         closing = {"call": call, "returncode": kept.returncode, "truncated": kept.truncated, "count": number}
         await put(call, number, record(CLOSE, closing))
 
-    def forget(self) -> None:
-        """The placement ended: every kept output goes (the VM is deleted with it)."""
-        for kept in self.kept.values():
-            kept.output.unlink(missing_ok=True)
-            with contextlib.suppress(OSError):
-                kept.output.parent.rmdir()
+    async def close(self) -> None:
+        """The placement ended and no stream serves it any more: the calls that still run in the VM end, as do its
+        long-lived processes, which the end of their stream already told so (`_leave`) and which get `END_SECONDS` for
+        it. Then every kept answer goes."""
+        running, processes = list(self.running.values()), list(self._served_tasks)
+        for task in running:
+            task.cancel()
+        if processes:
+            _ended, late = await asyncio.wait(processes, timeout=END_SECONDS)
+            for process in late:
+                process.cancel()
+        await asyncio.gather(*running, *processes, return_exceptions=True)
+        await self.forget()
+
+    async def forget(self) -> None:
+        """Every kept output goes (the VM is deleted with its placement)."""
+        dropped = [kept.output for kept in self.kept.values()]
         self.kept.clear()
+        await bulkio.run(_remove, *dropped)

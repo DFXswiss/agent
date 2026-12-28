@@ -14,7 +14,9 @@ section 12).
   as they are now, the ones that did not pass (`open`), `lock`, the one reason why the release takes no approval, and
   whether the asking person may except those checks (`exception`, `exception.withheld`). With `limit` its lists are
   short and name their totals, with `part` it is one page of one list (`release.parts`); a page of the checks names
-  every open one, since the approval and its exception are confirmed there. The hub's own tables only (ADR-1191).
+  every open one, since the approval and its exception are confirmed there. The caller reads it in one snapshot
+  (`agent_hub.db.snapshot`), so the checks and the lock belong to the head it names. The hub's own tables only
+  (ADR-1191).
 - **Refused** (`admit`): `POST .../release-approvals` asks the same reasons in the same order before it verifies the
   passkey's signature, so nothing the page locks passes the hub. Both ask the merge constraints of the workgroup that
   releases by the merge executor's own judgement (`exception.read` with the workgroup, `mergepolicy.constraints`), so no
@@ -45,8 +47,9 @@ from agent_hub.features import MERGE_REQUESTS
 from agent_hub.merging import freeze
 from agent_hub.merging.github_writer import SHA
 from agent_hub.orgs import rights
+from agent_hub.pulls import etag_figures
 from agent_hub.pulls.derive import RELEASE_HEADS
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer, named
 from agent_hub.pulls.reader import app_of as reader_app_of
 from agent_hub.release import exception, facts, merge_word, parts, rules
 from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release
@@ -188,6 +191,7 @@ def _brings(connection: Connection, row: tuple[Any, ...], ask: parts.Asked | Non
         "switches": switches,
     }
     if ask is not None:
+        found["migrations_total"] = sum(len(listed) for listed in names)
         for item, listed in zip(found["migrations"], parts.short(names, ask.limit), strict=True):
             item["total"], item["names"] = len(item["names"]), listed
         found["switches_total"], found["switches"] = len(switches), switches[: ask.limit]
@@ -290,7 +294,7 @@ def view(
         return {**pair, **_checks_page(found, ask), **confirmed}
     unread = dict.fromkeys(("pulls", "pulls_total", "migrations", "switches"))
     if ask is not None:
-        unread["switches_total"] = None
+        unread |= {"migrations_total": None, "switches_total": None}
     answer = {
         **pair,
         **(_brings(connection, row, ask) if current else unread),
@@ -490,7 +494,7 @@ PROCESS = _Process()
 def app_of(context: Any) -> GitHubApp | None:
     """The reader App client of this process; asked again while the one App's key has not arrived."""
     if not PROCESS.made or (PROCESS.app is None and getattr(context.config, "dfx_app", None) is not None):
-        PROCESS.app = reader_app_of(context.config)
+        PROCESS.app = named(reader_app_of(context.config), etag_figures.OVERVIEW)
         PROCESS.scope = github_access.scope_of(context)
         PROCESS.made = True
     return PROCESS.app

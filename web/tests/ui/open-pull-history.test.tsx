@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { historyChartData, historyTarget, loadOpenHistory, type OpenHistory } from '../../src/core/repos/openHistory';
 import { isolatedIndices } from '../../src/ui/charts/Sparkline';
-import { personOf, wholeCounts } from '../../src/ui/screens/open-pulls/OpenPullHistory';
+import { OpenPullHistory, personOf, wholeCounts } from '../../src/ui/screens/open-pulls/OpenPullHistory';
 import { OpenPullsScreen } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -52,7 +52,7 @@ const SERIES = answer([
 
 function serve(t: TaskWorld, history: (query: URLSearchParams) => unknown) {
   const queries: URLSearchParams[] = [];
-  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => COUNTS);
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({ ...COUNTS, repos_total: COUNTS.repos.length }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, (_body: unknown, target: string) => {
     const query = new URLSearchParams(target.split('?')[1] ?? '');
     queries.push(query);
@@ -213,7 +213,7 @@ describe('the chart of the open pull requests over time', () => {
   it('drops an older answer or failure, and every answer after the page closed', async () => {
     const t = await taskWorld();
     const pending: { resolve: (value: unknown) => void; reject: (error: unknown) => void }[] = [];
-    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => COUNTS);
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({ ...COUNTS, repos_total: COUNTS.repos.length }));
     t.client.on(
       `GET /v1/orgs/${t.org}/pulls/open-history`,
       () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
@@ -261,6 +261,36 @@ describe('the chart of the open pull requests over time', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('open-pulls.history.reload'));
     await screen.findByTestId('monitoring.chart');
+  });
+
+  it('says that every slot is a gap while the hub keeps no count by age yet', async () => {
+    const t = await taskWorld();
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: { ...config.config, features: { pulls_one_page: true, pulls_age_filter: true } } as never,
+      })),
+    );
+    const queries = serve(t, () =>
+      answer(
+        [
+          [0, null, 'absent'],
+          [1, null, 'absent'],
+        ],
+        { age: '3d', age_since: null },
+      ),
+    );
+    mount(
+      t,
+      [{ path: '/o/:org/pulls', element: <OpenPullHistory org={t.org} /> }],
+      `/o/${t.org}/pulls?age=3d&person=all`,
+    );
+    expect(await screen.findByTestId('open-pulls.history.age-gap')).toHaveTextContent(
+      'The hub keeps no count by age yet: every slot is a gap until its next snapshot.',
+    );
+    expect(queries.at(-1)!.get('age')).toBe('3d');
+    // no line and no zero for slots without a count
+    expect(screen.queryByTestId('monitoring.chart')).toBeNull();
   });
 
   it('marks a newest snapshot older than an hour as stale', async () => {

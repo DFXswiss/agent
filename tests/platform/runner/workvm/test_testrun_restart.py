@@ -18,8 +18,9 @@ import psycopg
 import pytest
 
 from agent_runner import bulkio, sealfile
+from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.workvm import lifetime, runkeep, testrun
+from agent_runner.workvm import lifetime, resultfiles, runkeep, sync, testrun
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -524,7 +525,9 @@ def test_a_run_that_goes_on_in_a_silent_vm_ends_with_the_output_from_before_the_
 def test_the_end_of_the_output_is_kept_twice_a_minute_and_when_the_runner_stops(world: World) -> None:
     async def body(vms: WorkVms) -> list[str | None]:
         _, runs = runner(world, vms.deps.db)
-        run: Any = SimpleNamespace(run_id="tr-a", begun={}, identity=SimpleNamespace(task_id=TASK), operation_id=OP)
+        run: Any = SimpleNamespace(
+            run_id="tr-a", begun={}, attempt=None, identity=SimpleNamespace(task_id=TASK), operation_id=OP
+        )
         now = [0.0]
         runs.clock = lambda: now[0]
         spool = testrun.Spool(world.tmp / "output", 1024)
@@ -637,7 +640,7 @@ def test_a_runner_that_stops_never_writes_the_end_of_the_output_twice_at_once(
     beside: list[bool] = []
 
     def slow(target: Path, task_id: str, data: bytes) -> None:
-        if not target.name.endswith(runkeep.TAIL):
+        if not target.name.endswith(runkeep.TAIL + runkeep.PART):
             write(target, task_id, data)
             return
         beside.append(bool(writing))
@@ -719,7 +722,9 @@ def test_the_end_of_the_output_is_never_read_from_a_file_on_the_event_loop(
 
     async def body(vms: WorkVms) -> tuple[int, str | None, str]:
         _, runs = runner(world, vms.deps.db)
-        run: Any = SimpleNamespace(run_id="tr-a", begun={}, identity=SimpleNamespace(task_id=TASK), operation_id=OP)
+        run: Any = SimpleNamespace(
+            run_id="tr-a", begun={}, attempt=None, identity=SimpleNamespace(task_id=TASK), operation_id=OP
+        )
         spool = testrun.Spool(world.tmp / "output", 1024)
         outcome = testrun.Outcome(spool=spool)
         spool.add(0, b"abcd")
@@ -805,14 +810,196 @@ def test_a_run_started_again_without_its_workspace_says_so_when_it_runs_on_anoth
 
     first, answered = world.run(body)
     assert first["state"] == "passed"
-    # without the digest nothing says that it is the requested state
-    assert (testrun.ANEW in first["tail"]) == (changed or missing == "both")
+    assert (testrun.ANEW in first["tail"]) == changed  # without the record the lost run's row names the digest
     assert first["tail"].startswith("[platform] Run tr-")
     assert first["tail"].endswith(PASSED.decode())
     assert answered["state"] == "passed"
 
 
+def test_a_run_started_again_keeps_the_files_of_earlier_runs_also_without_the_record_of_its_workspace(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the kept workspace was merged again, and an archive that had expired meanwhile left the run without
+    the files the lost one had, which nothing said. So did a list that could not be read for a moment."""
+    run_id = "tr-0123456789ab"
+    params = {**COMMAND, "files_from": [run_id]}
+    archives: list[Path] = []
+
+    async def take(_task: str, _run: str, target: Path) -> Path | None:
+        for archive in archives:
+            sealfile.write_bytes(target, archive.read_bytes())
+            return target
+        return None
+
+    async def body(vms: WorkVms) -> None:
+        _, runs = runner(world, vms.deps.db)
+        assert runs.keep is not None
+        files: Any = SimpleNamespace(take=take)
+        runs.files = files
+        plain = world.tmp / "plain.tar"
+        async with bulkio.scratch_dir(world.tmp, TASK) as scratch:
+            made = scratch / "files.tar"
+            ask = resultfiles.Ask(("out",), 10, 1000)
+            resultfiles.build(made, ask, state="passed", exit_code=0, packed=scratch / "none", reason="not_collected")
+            plain.write_bytes(sealfile.read_bytes(made))
+        archives.append(plain)
+
+        async def workspace() -> tuple[str, Any]:
+            async with bulkio.scratch_dir(world.tmp, TASK) as scratch:
+                return await runs._workspace(ctx(params), scratch / "export.tar")
+
+        digest, given = await workspace()
+        assert (given or [])[0]["present"] is True
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, kind, command,"
+                " cwd, cpus, timeout_seconds, digest, state, started_at) VALUES ('tr-aaaaaaaaaaaa', %s, %s, %s, %s, %s,"
+                " 'unit', 'pytest', '/workspace', 4, 60, %s, 'error', %s)",
+                (OP, SESSION, TASK, WG, WG, digest, START),
+            )
+        archives.clear()  # its time passed
+        runs.keep.path(TASK, OP, runkeep.SNAPSHOT).unlink()
+        listed, failures = sync.read_files, [OSError("away")]
+
+        def fails(*args: Any) -> dict[str, bytes]:
+            if failures:
+                raise failures.pop()
+            return listed(*args)
+
+        monkeypatch.setattr(sync, "read_files", fails)
+        assert await workspace() == (digest, given)
+        assert failures == []
+        assert (await runs.keep.get(runkeep.SNAPSHOT, TASK, OP) or {})["anew"] is False
+        for kind in (runkeep.SNAPSHOT, runkeep.WORKSPACE):  # and without the workspace the files are really gone
+            runs.keep.path(TASK, OP, kind).unlink()
+        changed, given = await workspace()
+        assert (changed != digest, (given or [])[0]["present"]) == (True, False)
+        assert (await runs.keep.get(runkeep.SNAPSHOT, TASK, OP) or {})["anew"] is True
+
+    world.run(body)
+
+
+def test_no_kept_file_goes_before_the_runs_before_the_restart_were_judged(world: World) -> None:
+    """Red before: while the volume of the slot homes was away, the sweep took the end of the output of a run whose
+    operation had ended, and the run ended without its last lines."""
+
+    async def body(vms: WorkVms) -> None:
+        await started(world, vms)
+        operation(world, state="expired")
+        _, runs = runner(world, vms.deps.db)
+        assert runs.keep is not None
+        real = runs.workvms.volume_away
+
+        async def away() -> bool:
+            return True
+
+        runs.workvms.volume_away = away  # type: ignore[method-assign]
+        assert await runs.reconcile() is None
+        kept = await runs.keep.names()
+        await runs.files_pass()
+        assert await runs.keep.names() == kept
+        runs.workvms.volume_away = real  # type: ignore[method-assign]
+        world.instances.clear()
+        world.helper_fail["wait"] = world.helper_fail["list"] = ShellResult(255, b"", False)
+        await runs.reconcile()
+        await runs.files_pass()
+        assert await runs.keep.names() == []
+
+    world.run(body)
+    assert run_rows(world)[0]["result"]["log"] == {"bytes": len(PYTEST_FAIL), "kept": "nowhere"}
+
+
+@pytest.mark.parametrize("began", [True, False])
+def test_a_lost_run_that_is_the_answer_says_that_it_ran_on_another_state(world: World, began: bool) -> None:
+    """Red before: with no attempt left the sentence was missing. `began` False: the attempt on the other state never
+    started a run, so the answer is the run before it, which had the requested one."""
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await started(world, vms)
+        _, runs = runner(world, vms.deps.db)
+        world.instances.clear()
+        await runs.reconcile()
+        assert runs.keep is not None
+        ((digest,),) = [(row["digest"],) for row in run_rows(world)]
+        kept = {"digest": digest if began else "0" * 64, "given": None, "anew": True}
+        await runs.keep.put(runkeep.SNAPSHOT, TASK, OP, kept)
+        return await runs.execute(again(attempt=4, last=True))
+
+    result = world.run(body)
+    assert result["reason"] == "restart"
+    assert result["tail"].startswith(testrun.ANEW) == began
+    assert result["tail"].endswith(PYTEST_FAIL.decode())
+
+
+ASKED, OTHER_STATE = "a" * 64, "b" * 64
+
+
+@pytest.mark.parametrize(
+    ("own", "snapshot", "anew"),
+    [
+        (2, {"digest": OTHER_STATE, "anew": True, "requested": ASKED}, True),
+        (1, {"digest": OTHER_STATE, "anew": True, "requested": ASKED}, False),
+        (2, None, True),  # its record was never written, or went
+        (1, None, False),
+        (1, {"digest": ASKED, "anew": True, "requested": None}, True),  # nobody knows the requested state
+        (3, {"digest": OTHER_STATE, "anew": True, "requested": ASKED}, True),  # it joined another operation's run
+        (3, None, True),  # the same without its record
+        (4, None, False),
+        (0, {"digest": OTHER_STATE, "anew": True, "requested": ASKED}, True),  # a run without a row
+        (0, None, False),
+    ],
+)
+def test_the_answer_says_on_which_state_its_own_run_ran(
+    world: World, own: int, snapshot: dict[str, Any] | None, anew: bool
+) -> None:
+    """Red before: only the record of the kept workspace spoke, so a result on another state said nothing once that
+    record was gone or had never been written."""
+
+    async def body(vms: WorkVms) -> bool:
+        _, runs = runner(world, vms.deps.db)
+        assert runs.keep is not None
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            ran = ((OP, ASKED), (OP, OTHER_STATE), (OP_B, OTHER_STATE), (OP_B, ASKED))
+            for number, (operation_id, digest) in enumerate(ran, 1):
+                conn.execute(
+                    "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, kind,"
+                    " command, cwd, cpus, timeout_seconds, digest, state, started_at) VALUES (%s, %s, %s, %s, %s, %s,"
+                    " 'unit', 'pytest', '/workspace', 4, 60, %s, 'error', %s)",
+                    (
+                        f"tr-{number:012}",
+                        operation_id,
+                        SESSION,
+                        TASK,
+                        WG,
+                        WG,
+                        digest,
+                        START + timedelta(seconds=number),
+                    ),
+                )
+        if snapshot is not None:
+            await runs.keep.put(runkeep.SNAPSHOT, TASK, OP, snapshot)
+        return await runs._ran_anew(again(), {"run_id": f"tr-{own:012}"})
+
+    assert world.run(body) == anew
+
+
 # -- a disk that keeps nothing -----------------------------------------------------------------------------------------
+
+
+def test_a_folder_that_cannot_be_listed_holds_no_run_of_the_device(world: World) -> None:
+    """Red before: the look for the attempts of other devices raised, and no run of this one was judged."""
+
+    async def body(vms: WorkVms) -> int | None:
+        await started(world, vms)
+        _, runs = runner(world, vms.deps.db)
+        blocked = world.tmp / "file"
+        blocked.write_bytes(b"")
+        runs.keep = runkeep.Folder(directory=blocked, log=world.logs.append)
+        return await runs.reconcile()
+
+    assert world.run(body) == 1
+    assert [row["result"]["reason"] for row in run_rows(world)] == ["restart"]
+    assert any("keep_failed kind=placed" in line for line in world.logs)
 
 
 def test_a_folder_that_cannot_be_used_is_logged_and_never_an_error(world: World) -> None:
@@ -833,6 +1020,98 @@ def test_a_folder_that_cannot_be_used_is_logged_and_never_an_error(world: World)
     world.run(body)
     kinds = [line.split("kind=")[1].split(" ")[0] for line in world.logs if "keep_failed" in line]
     assert kinds == ["result", "result", "workspace", "workspace", "result"]
+
+
+@pytest.mark.parametrize("disk", [False, True])
+def test_only_a_failing_disk_is_read_again_and_not_a_file_of_another_form(
+    world: World, monkeypatch: pytest.MonkeyPatch, disk: bool
+) -> None:
+    """A kept file whose content is wrong is wrong at every read, so it costs no pause and breaks no later read."""
+    monkeypatch.setattr(runkeep, "AGAIN_SECONDS", (0.0, 0.0, 0.0))
+    tries: list[bool] = []
+
+    def refused() -> None:
+        tries.append(disk)
+        try:
+            if disk:
+                raise OSError("away")
+        except OSError:
+            raise RunnerError("archive_invalid") from None
+        raise RunnerError("archive_invalid")
+
+    async def body(_vms: WorkVms) -> bool:
+        folder = runkeep.Folder(directory=world.tmp / "kept-runs", log=world.logs.append)
+        with pytest.raises(RunnerError):
+            await folder.again(refused)
+        return folder.broken
+
+    assert world.run(body) == disk
+    assert len(tries) == (4 if disk else 1)
+
+
+def test_a_disk_that_stays_broken_is_waited_for_once_and_not_for_every_run(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: every file that could not be read had its own two seconds, and so did every run of the device, also
+    when the disk still gave some files in between."""
+    monkeypatch.setattr(runkeep, "AGAIN_SECONDS", (0.0, 0.0, 0.0))
+    read = runkeep._read
+    tries: list[str] = []
+
+    def broken(source: Path, task_id: str) -> bytes | None:
+        tries.append(source.suffix)
+        if source.suffix == f".{runkeep.BEGUN}":
+            raise OSError("broken")
+        return read(source, task_id)
+
+    monkeypatch.setattr(runkeep, "_read", broken)
+
+    async def body(_vms: WorkVms) -> None:
+        folder = runkeep.Folder(directory=world.tmp / "kept-runs", log=world.logs.append)
+        assert await folder.put(runkeep.TAIL, TASK, OP, {"tail": "x"})
+        for operation_id in (OP, OP_B):
+            assert await folder.get(runkeep.BEGUN, TASK, operation_id) is None
+            assert await folder.get(runkeep.TAIL, TASK, OP) == {"tail": "x"}
+
+    world.run(body)
+    assert tries == [".begun"] * 4 + [".tail", ".begun", ".tail"]
+    assert sum("keep_failed kind=begun" in line for line in world.logs) == 2
+
+
+@pytest.mark.parametrize("failing", ["link", "content"])
+@pytest.mark.parametrize("times", [2, 4])
+def test_a_kept_workspace_that_cannot_be_read_for_a_moment_is_used_all_the_same(
+    world: World, monkeypatch: pytest.MonkeyPatch, failing: str, times: int
+) -> None:
+    """Red before: it was linked and read once, so a passing failure exported the workspace of now, and the run that was
+    started again ran on another state. One that stays unreadable is still exported anew."""
+    monkeypatch.setattr(runkeep, "AGAIN_SECONDS", (0.0, 0.0, 0.0))
+    owner, name = (runkeep, "_link_kept") if failing == "link" else (sync, "_read_exact")
+    real, failures = getattr(owner, name), [OSError("away")] * times
+
+    def away(*_args: Any) -> Any:
+        raise failures.pop()
+
+    def fails(*args: Any) -> Any:
+        if failures and failing == "link":
+            away()
+        # the disk fails in the middle of the content: `sync` makes its own error from it
+        return real(SimpleNamespace(read=away), *args[1:]) if failures else real(*args)
+
+    async def body(vms: WorkVms) -> bool:
+        _, runs = runner(world, vms.deps.db)
+
+        async def workspace() -> str:
+            async with bulkio.scratch_dir(world.tmp, TASK) as scratch:
+                return (await runs._workspace(ctx(COMMAND), scratch / "export.tar"))[0]
+
+        first = await workspace()
+        world.workspace["repos/o/r/later.py"] = b"changed since\n"
+        monkeypatch.setattr(owner, name, fails)
+        return await workspace() == first
+
+    assert world.run(body) == (times == 2)
+    assert (len(world.exports), failures) == (1 if times == 2 else 2, [])
 
 
 def test_a_run_on_a_disk_that_keeps_nothing_runs_and_ends_with_a_restart(

@@ -1,0 +1,109 @@
+# ADR-3478: Review 1 comes first, then the light checks, then the heavy test runs
+
+Status: Accepted (2026-12-27), on the owner's order of that day.
+It amends [ADR-902](902-no-ci-before-review-1.md), [ADR-863](863-heavy-suites-only-by-manual-start.md), [ADR-889](889-one-ci-start-rule.md) and [ADR-655](655-full-suite-after-review-1.md): a heavy run of a pull request waits for green light checks, not only for Review 1.
+It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md), [ADR-2663](2663-one-row-per-heavy-test-run.md) and [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md): the heavy runs a pull request touches come after Review 1 and the light checks, no longer before Review 1.
+It amends [ADR-1065](1065-a38-test-and-review-protocol.md) stage 1 in the same way, and [ADR-1478](1478-coordinator-light-checks-on-push.md) where it names the start of heavy suites.
+It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), point 6 of its amendment of 2026-12-27: a start of the light checks by hand needs Review 1 as well.
+It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 3: Review 2 waits for the light checks.
+It amends [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) point 23: the rows of the heavy runs and the repair of a red run come after a clean Review 1.
+Amended on 2026-12-28 by the owner's words quoted in point 6: a commit that changes nothing but CSV files keeps Review 1 and Review 2, and so does a conflict in nothing but Markdown and CSV files (points 5 and 6).
+The same day the check of the rows is read from the run that judged them and holds as long as it has no result (points 9 and 10).
+
+- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
+- Deviates from DESIGN.md: no
+- Summary: On every pull request Review 1 of the current head comes first, only without a defect do its light checks start, and only when all of them are green may a heavy run start.
+  Nobody goes around that order by a start by hand.
+  The rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md) alone.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- A session started the heavy test runs of a pull request first and entered their rows.
+  Then it started both light checks with `gh workflow run`, and only after that it asked for Review 1.
+- The texts allowed most of that.
+  They asked for the touched runs and their rows before Review 1, and one named a start of the light checks by hand "without a review".
+  No text said that a heavy run waits for the light checks.
+- The owner's order, in the owner's words: «das ist vollständig falsch und muss zwingend verboten sein! die reihenfolge ist klar einzuhalten: review 1, nur wenn das mängelfrei darf der leichte ci lauf starten. nur wenn der leichte ci lauf vollständig grün, dann dürfen schwere tests starten / stelle sicher dass das als regel definiert ist»
+
+## Decision
+
+1. The order is Review 1, light checks, heavy runs, for every pull request of every repository that works by these rules.
+   Its text stands in the topic `run-order` of the session rules alone; every other text links to it.
+   It is a topic of its own because every session reads it, also one that runs no tests and so does not get the topic `tests`.
+2. A heavy run is what that topic calls one: a run of the list of test runs, however it is started, `due-tests.yml`, a heavy suite and a heavy check of `.agent/ci.json`.
+3. A red, cancelled, missing or still running light check holds every heavy run, without an exception.
+   So no light check of a pull request asks for the row of a heavy run.
+   The whole chain is: Review 1, light checks fully green, heavy runs, their rows, the check of the rows.
+4. A start by hand is no way around the order, whoever gives it and by whichever means.
+5. A new head starts again with Review 1.
+   Review 1 is carried over in four cases, and in each the light checks must be green again at the new head before a heavy run starts:
+   - the head only takes the base branch in, also with a conflict in nothing but Markdown and CSV files ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md));
+   - its own commits since the reviewed head change nothing but CSV files (point 6);
+   - it changes only screenshot baselines that a visual review approved ([ADR-1525](1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md));
+   - the hub recorded the carry in the working mode `coordinator` ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)).
+6. A commit that only enters rows is the second of these cases, in the owner's words: «messzeilen sind csv dateien, csv datein zählen nicht als änderung. auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
+   Its head needs the light checks again, the reviews are carried; the heavy runs do not run again for it.
+7. The three kinds of pull request whose light checks start without a Review 1 stay as they are: a release pull request a bot opened, that of a measuring run ([ADR-2852](2852-the-hub-measures-develop-every-night.md)) and one no task leads (ADR-1921).
+   A heavy run waits for green light checks there too.
+8. Before Review 1 a session still checks its own files with lint, format, types and light tests, and measures single endpoints and pages.
+   These are neither the light checks of the head nor a heavy run.
+9. The demand for the rows is a check of its own, `heavy test rows`, and no light check.
+   - It is red while a heavy run the pull request touches has no renewed row that passed or is ignored ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)), and while the change brings a run without a row or with a row that does not pass.
+   - The part `platform tests` of `platform-pr-check` computes it with `scripts/list_checks.py --rows`, names the result in an annotation of its job and posts it as a commit status, so it needs no runner of its own and none before Review 1.
+     A red one leaves that part green; one that could not be judged, that the script did not write or that could not be posted fails it, so green light checks always come with a result.
+   - The hub reads the result from that annotation and never from the commit status, which only shows it (`agent_hub.automerge.heavyrows`).
+     A status names no run and no creator, so whoever may post one could turn it green; a check run and its annotations belong to one workflow run at exactly one commit.
+     The hub takes them only from the job `platform tests` that started last among the runs of `platform-pr-check.yml` at the head it judges, once all of them ended.
+     A re-run of only the failed jobs lists a job that passed as a copy that can lack its annotations.
+     The hub then reads them from the original: the same job, with the same start, in an earlier attempt of the same workflow run.
+     Such a copy has the highest ID but did not run last, so it never overrules what another run said later.
+     GitHub does not document that a copy keeps the start: a green job with an earlier attempt that started at another time does not count while another run since that attempt was red.
+     The other way, to compute the result again in the hub, needs the history of the branch, which the hub does not keep, and would be a second copy of the rule.
+   - No result is no proof that nothing is missing.
+     While the job has not ended or its result cannot be read, the head is not judged: the hub sets no Ready, refuses one a session asks for, orders no Review 2, gives no job for the rows and merges nothing.
+     A release pull request, a head of a fork, another repository and a branch whose workflow file does not have the check yet owe no result.
+     A commit status `heavy test rows` still counts there as it stands.
+     `DFXswiss/front-api` posts one and names no annotation, so the hub cannot verify it before that repository names its result in one too.
+   - It holds every Ready and every merge through the hub.
+     A Ready a session asks for is refused with `checks_not_green` while the check is red or has no result, after Review 1 and before Review 2 is judged.
+     No other check holds that Ready, as before.
+     No rule file names it: GitHub shows it on the head and holds nobody's Ready or merge by hand on it, so whoever does either by hand reads it.
+   - It stands in no list of the light checks: neither in `.github/pr-guard.json` nor in the lists of the release gate and of the gate that starts the light checks, and the hub judges the light state of a head without it.
+     Once Review 1 has no defect, the light checks are green and only this check is red, the hub gives the job `fix_checks` once, which says to start the runs and to correct an `ignored_until` that may not stand there without a run, and orders neither Review 2 nor Ready for that head.
+     A head without that Review 1 gets Review 1, or the fix of its findings, first.
+   - What an edit cures, such as a test in no run or a row without a run, stays part of the light checks, and so do the measured response times, which come before Review 1.
+10. Review 2 waits for the light checks in the working mode `coordinator` too ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
+    After a clean Review 1 the hub orders no Review 2 while the light checks are queued, run, have not started or cannot be read, at most `CHECKS_WAIT`; a red one gives the fix first.
+    A gate that holds the head until those checks are green says so already while they run, so the facts name a running check of their own (`checks_running`), and only a head without one counts as held.
+    Three heads do not wait, because nothing would end the wait: that of a fork whose light checks nobody started, one whose checks are held without a red or running one, and, by review comments, a draft whose label `ci` comes only with the job of Review 2.
+11. The light checks of a push to `develop`, `staging` and `main` read the rows as before.
+    No Review 1 and no heavy run of a pull request waits for them.
+
+## Consequences
+
+- A pull request that touches a heavy run gets the light checks twice: at the head with the change and at the head with the rows.
+  All its heavy runs therefore run at one head, and their rows go into one commit.
+- Review 2 is given at the head with the rows; one the hub ordered before a light check ran again or a row was missing keeps its job.
+- A heavy run that fails for the change itself is repaired in a new head, which starts again with Review 1.
+- The head with the rows is a new head: by point 6 it needs the light checks again, the reviews are carried, and its `heavy test rows` turns green with them.
+- A branch whose workflow file is older than this decision still has the rows inside its light checks and names no `heavy test rows`; it takes `develop` in once.
+  Its light checks hold it, and a missing result holds nothing there.
+- Nothing refuses a `test.run` of a heavy run or a workflow started with a person's own access while the light checks are not green.
+  Enforcing that is a change of its own.
+- Whoever may only post commit statuses can no longer turn the check green.
+  Whoever may write to the branch still can, because the workflow file and the script that judge the rows are those of the branch, as with every light check; a review sees such a change, and the release reads the rows themselves (ADR-2559).
+- A posted `heavy test rows` that is not green still holds the merge, though the annotation is green: GitHub then calls the head `unstable`, and the hub merges no such head.
+  That errs on the safe side, and a new run of the light checks posts the status again.
+- When a re-run turns the red light check of a delivered `fix_checks` green and only the rows are open, that job stays the head's and no new one names the heavy runs.
+  Its step 1c says what to do then; a session that pushes nothing gets the job again while the hub leads, and else the question `no_push` comes after `FIX_WAIT`.
+- The build of the facts reads the annotations of one ended job more per head, once and in the background, never in a request.
+
+## Alternatives considered
+
+- **Rows before Review 1, as until now**: one head less, but the most expensive runs then test a change no one has reviewed.
+- **An exception for a light check that is red only for a missing row**: the owner did not accept it, since each session would then decide which red counts and "fully green" would hold no more.
+- **A workflow or job of its own for the rows**: it needs another runner and another start, and a red job of `platform-pr-check` would make that light workflow red.
+- **A new Review 1 for a commit that only enters rows**, as this decision first said: the owner did not accept it, since a CSV file is no change.
+- **Trust the commit status by its creator**: the hub's copy of a status names the login alone, the login of every workflow of the repository is the same, and it says nothing of the run or the commit it judged.

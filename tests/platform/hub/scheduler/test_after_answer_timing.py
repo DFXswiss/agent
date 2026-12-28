@@ -5,8 +5,9 @@ worker that places them afterwards stays within 100 ms.
 - `PUT /v1/tasks/{task}/placement`: `SINGLE` waiting session per request (`TRIES` requests) and `PLACEMENT_HEAVY`
   waiting sessions of the workgroup (`HEAVY_TRIES` requests). Before ADR-2431 the request re-placed them inside itself:
   #2397 measured 293.3 ms for 20 on `develop` 6b89102 (V-PR2431 of `docs/platform/hub-call-inventory`).
-- `PUT /v1/me/credentials/{kind}` with a model credential: `SINGLE` failed task per request and `CREDENTIAL_HEAVY`
-  (`HEAVY_TRIES` requests). Before ADR-2431 each attempt was placed inside the request: 259.4 ms for 20 (V48).
+- `PUT /v1/me/credentials/{kind}` with a model credential of either agent program: `SINGLE` failed task per
+  request and `CREDENTIAL_HEAVY` (`HEAVY_TRIES` requests). Before ADR-2431 each attempt was placed inside the
+  request: 259.4 ms for 20 (V48).
   `PUT /v1/device/credentials/{owner}/{kind}` runs the same function (`model_retry.after_credential`) and is not driven.
 
 Each request is judged by the hub's own measure (`_hub_each`, the line `hub.request ... ms=` of
@@ -31,7 +32,9 @@ from agent_hub.sessions import model_retry
 from tests.platform.hub.conftest import real_decisions
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.test_admin_private_access_timing import ANY_LINE, BOUND, TRIES, _hub_each, _ms
-from tests.platform.hub.scheduler.test_after_answer import MODEL_KIND, all_offline, model_record
+from tests.platform.hub.scheduler import access_cases
+from tests.platform.hub.scheduler.access_cases import PROGRAMS, Case
+from tests.platform.hub.scheduler.test_after_answer import all_offline, model_record
 from tests.platform.hub.tasks.support import Desk
 
 pytestmark = pytest.mark.timing
@@ -44,7 +47,7 @@ PLACEMENT_HEAVY = 20
 """Waiting sessions of one workgroup: a backlog of a workgroup whose devices were away (chosen, as #2397 chose it)."""
 CREDENTIAL_HEAVY = 20
 """Failed tasks of one owner continued by one credential write (chosen, as #2397 chose it)."""
-ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "vm_slots_total": 1000, "vm_slots_free": 1000, "pool_ready": 100}
+ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "pool_ready": 100}
 """Room for every session the scenes place, so each request's group is placed whole."""
 HIDDEN = timedelta(days=3650)
 """How far `not_before` holds a waiting session back until its request (`scheduler.reschedule` skips it until then)."""
@@ -178,25 +181,28 @@ def test_placement_choices_answer_within_100_ms_and_leave_the_placements_to_the_
 
 
 @pytest.mark.timeout(900)
+@pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
 def test_model_credentials_answer_within_100_ms_and_leave_the_attempts_to_the_worker(
-    desk: Desk, caplog: pytest.LogCaptureFixture, statements: timing.Timings
+    desk: Desk, caplog: pytest.LogCaptureFixture, statements: timing.Timings, case: Case
 ) -> None:
-    """`PUT /v1/me/credentials/anthropic_api_key`: the tasks' main sessions failed for want of model access before they
-    delivered their prompt (written as test data, the task left out of `model_retry.FAILED_SQL` until its request);
+    """`PUT /v1/me/credentials/{kind}` with a credential of either agent program: the tasks' main sessions
+    failed for want of model access before they delivered their prompt (written as test data, the
+    task left out of `model_retry.FAILED_SQL` until its request);
     before each request its group's tasks become `failed` and the record is sealed. The request creates the group's
     attempts waiting and answers; the worker places each afterwards."""
     # the first sessions on the scene's device, which reports their transitions; the attempts go to either device
     desk.online(desk.scene.device, ROOM)
     desk.offline(desk.scene.other_device)
-    started = [desk.started() for _ in range(_count(CREDENTIAL_HEAVY))]
+    started = [access_cases.started(desk, case) for _ in range(_count(CREDENTIAL_HEAVY))]
     for _task, session in started:
         desk.walk(session, "vm_assigning")
     desk.online(desk.scene.other_device, ROOM)
     desk.execute(
         "UPDATE hub.session SET state = 'failed', state_reason = %s WHERE id = ANY(%s::uuid[])",
-        model_retry.REASON,
+        case.reason,
         [session for _, session in started],
     )
+    access_cases.lacking(desk, case, *(session for _, session in started))
     writer = desk.scene.writer
     record = uuid7()
     stored = [0]
@@ -216,14 +222,14 @@ def test_model_credentials_answer_within_100_ms_and_leave_the_attempts_to_the_wo
         desk.hub.clock.advance(1)
         desk.execute(
             "UPDATE hub.task SET state = 'failed', state_reason = %s WHERE id = ANY(%s::uuid[])",
-            model_retry.REASON,
+            case.reason,
             [task for task, _ in group],
         )
-        prepared[:] = [model_record(desk, record, stored[0] + 1)]
+        prepared[:] = [model_record(desk, record, stored[0] + 1, case.kind)]
 
     def put(_group: list[tuple[str, str]]) -> None:
         body = {"record": prepared[0], "expected_version": stored[0]}
-        response = writer.browser.put(f"/v1/me/credentials/{MODEL_KIND}", json=body)
+        response = writer.browser.put(f"/v1/me/credentials/{case.kind}", json=body)
         assert response.status_code == 200, response.text
         stored[0] += 1
 
@@ -232,5 +238,5 @@ def test_model_credentials_answer_within_100_ms_and_leave_the_attempts_to_the_wo
         assert attempts(group, placed=False) == 0
 
     groups = _groups(started, CREDENTIAL_HEAVY)
-    route = "PUT /v1/me/credentials/{kind}"
+    route = f"PUT /v1/me/credentials/{case.kind}"
     _measured(desk.hub.app.state.hub, route, groups, caplog, statements, before=failed, call=put, after=continued)

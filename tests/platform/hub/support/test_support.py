@@ -19,6 +19,7 @@ from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.support.conftest import Roots
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.walking import refused, walk
 
 Json = dict[str, Any]
 
@@ -318,6 +319,54 @@ def test_the_workgroups_of_a_list_are_read_together(desk: Desk, roots: Roots, wo
     assert read(scene.reader.id) == ([], 1)
     roots.leave(person)
     assert read(person.id) == ([], 1)
+
+
+SNAPSHOT_READS = (
+    "/v1/scopes/{wg}/events",
+    "/v1/tasks/{task}/operations",
+    "/v1/tasks/{task}/sessions",
+    "/v1/tasks/{task}/glance",
+    "/v1/tasks/{task}/history",
+    "/v1/tasks/{task}/people",
+    "/v1/tasks/{task}/charges",
+    "/v1/tasks/{task}/charges/people",
+    "/v1/tasks/{task}/consumption",
+    "/v1/tasks/{task}/consumption/sessions",
+    "/v1/tasks/{task}/consumption/workvms",
+    "/v1/tasks/{task}/ci-runs",
+    "/v1/whiteboards?level=workgroup&wg={wg}&limit=10",
+    "/v1/workgroups/{wg}/deploy-targets?total=true",
+)
+"""The routes that check a right a support release gives inside one snapshot (`agent_hub.db.snapshot.read`)."""
+
+
+@pytest.mark.parametrize("route", SNAPSHOT_READS)
+def test_two_first_accesses_at_once_are_both_answered(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """Another request of the same support person commits the first access after this request's snapshot and before its
+    own record: the snapshot cannot see that row, so the record is refused as not serializable and the request reads
+    once more (`agent_hub.db.snapshot`). It answers, and the first access is recorded and noticed once."""
+    person, scene = world.user(), desk.scene
+    roots.support(person, "Sam")
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    task, _session = scene.start_session()
+    original, calls = store.note_access, []
+
+    def overtaken(connection: Any, wgs: Any, user: Any) -> None:
+        calls.append(connection.execute("SHOW transaction_isolation").fetchall()[0][0])
+        if len(calls) == 1:
+            with desk.hub.pool.connection() as other, other.transaction():
+                original(other, wgs, user)
+        original(connection, wgs, user)
+
+    monkeypatch.setattr(store, "note_access", overtaken)
+    answer = person.browser.get(route.format(wg=desk.wg, task=task))
+    assert answer.status_code == 200, answer.text
+    assert calls[0] == "repeatable read"
+    noted = desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", person.id)
+    assert noted == [(uuid.UUID(desk.wg),)]
+    assert told(desk, scene.admin) == [(person.id, uuid.UUID(desk.wg))]
 
 
 def test_an_own_access_under_a_release_is_no_first_access(desk: Desk, roots: Roots) -> None:
@@ -624,3 +673,50 @@ def test_the_todos_of_a_task_are_for_members_only(desk: Desk, roots: Roots, worl
     assert desk.rows("SELECT open_todos FROM hub.task WHERE id = %s", task) == [(1,)]
     # the release itself still lets the person read the task's workgroup
     assert person.browser.get(f"/v1/workgroups/{desk.wg}/tasks").status_code == 200
+
+
+def test_the_support_of_an_organization_is_read_by_pages(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reader, path = desk.scene.writer.browser, f"/v1/orgs/{desk.org}/support"
+    empty = {"releases": [], "releases_total": 0, "people": [], "people_total": 0}
+    assert reader.get(path, params={"limit": "2"}).json() == empty
+    for name in ("cy", "Ann", "Bo", "Ann", "nameless"):
+        roots.support(world.user(), name)
+    desk.execute("UPDATE hub.support_person SET name = NULL WHERE name = 'nameless'")
+    for age in (3, 0, 2, 0, 1):  # two of one time: the order of their workgroups decides
+        desk.execute(
+            "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+            " VALUES (%s, %s, 'read', 1, %s::timestamptz - make_interval(days => %s))",
+            new_id(),
+            desk.org,
+            desk.hub.clock(),
+            age,
+        )
+    whole = reader.get(path).json()
+    assert (len(whole["releases"]), len(whole["people"]), sorted(whole)) == (5, 5, ["people", "releases"])
+    # the whole lists stay in the order of their IDs; a page has the latest grant first and the people by name
+    releases = sorted(whole["releases"], key=lambda row: str(row["granted_at"]), reverse=True)
+    people = sorted(whole["people"], key=lambda row: (row["name"] is None, str(row["name"]).lower()))
+    assert [row["name"] for row in people] == ["Ann", "Ann", "Bo", "cy", None]
+    assert reader.get(path, params={"limit": "2"}).json() == {
+        "releases": releases[:2],
+        "releases_total": 5,
+        "people": people[:2],
+        "people_total": 5,
+    }
+    for limit in (1, 2, 5):
+        assert walk(reader, path, "releases", limit=limit, part="releases") == (releases, {5})
+        assert walk(reader, path, "people", limit=limit, part="people") == (people, {5})
+    one = reader.get(path, params={"part": "releases", "wg": releases[3]["wg_id"]}).json()
+    assert (one["releases"], one["total"], one["next_before"]) == ([releases[3]], 1, None)
+    assert reader.get(path, params={"part": "releases", "wg": new_id()}).json()["total"] == 0
+    monkeypatch.setattr(support_routes, "RELEASES_TOTAL_MAX", 3)
+    assert reader.get(path, params={"limit": "1"}).json()["releases_total"] == 4  # more than 3
+    assert refused(reader, path, part="nobody") == ["/part"]
+    assert refused(reader, path, before="x") == ["/before"]
+    assert refused(reader, path, part="people", before="x") == ["/before"]
+    assert refused(reader, path, part="releases", wg="x") == ["/wg"]
+    for params in ({"wg": new_id()}, {"wg": new_id(), "part": "people"}, {"wg": new_id(), "limit": "2"}):
+        assert refused(reader, path, **params) == ["/wg"]
+    assert desk.scene.stranger.browser.get(path, params={"limit": "2"}).status_code == 404

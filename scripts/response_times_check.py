@@ -6,7 +6,8 @@ It reads a checkout and measures nothing: `docs/platform/measurements/response-t
 (`scripts/list_entries.py`) and the counts beside it, and the routes of the hub (the route files of the hub call
 inventory, `scripts/response_times.py`). `--root` names another checkout to judge than the one this script lies in,
 `--commit` a commit of the repository `--url`, whose files it fetches; the files are read as data and none of their code
-runs. The release gate (`platform-release-gate.yml`) runs it on the head of `staging` -> `main`.
+runs. The release gate (`platform-release-gate.yml`) runs it on the head of `staging` -> `main`; the light check of a
+pull request into `develop` and of `develop` itself judges the same rows earlier (`platform-pr-check`).
 
 It passes only when every route has a row whose measurement has a time that is not in the future and at most
 `MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`).

@@ -3,7 +3,8 @@
 pinned to the replaced refresh token, never a rotation without the write path).
 
 Built like `test_renewal.py` of the first program: the runner's store (`runner.credential_renewal` for primary records,
-`runner.program_renewal` for an organization's further ones, ADR-1882 as amended on 2026-12-24), its credential cache,
+`runner.program_renewal` for the further ones of an organization or a person, ADR-1882 as amended on 2026-12-24 and
+2026-12-27), its credential cache,
 keys and seal are real. Replaced is only what lies outside
 the runner: the program's token endpoint (an `httpx.MockTransport` that answers what the pinned program's token
 endpoint answers, openai/codex tag `rust-v0.166.0`, `codex-rs/login/src/auth/manager.rs` lines 1705-1792) and the hub
@@ -25,11 +26,12 @@ import httpx
 import pytest
 
 from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
-from agent_runner.credentials import cache, program_records
+from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
-from agent_runner.quota import program_renewal, renewal
+from agent_runner.quota import need, program_renewal, renewal
+from agent_runner.quota.renewal import Outcome
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.outbox import open_item
@@ -605,6 +607,9 @@ def test_the_renewer_is_one_per_daemon() -> None:
 # --- an organization's records by ID (ADR-1882 as amended on 2026-12-24) ---
 
 BY_ID = desired(ORG_A, api=program_records.API)
+FURTHER_API = {ORG_A: program_records.API, ALICE: program_records.PERSONAL_API}
+"""The hub's level from which it lists the owner's further records: an organization's, and a person's."""
+BOTH_OWNERS = pytest.mark.parametrize("owner", [ORG_A, ALICE])
 
 
 def run_org(dsn: str, body: Callable[[Env, Endpoint, SubscriptionHub], Awaitable[None]]) -> None:
@@ -621,12 +626,18 @@ def org_login(label: str, expires: float = NOW + 60, **changes: Any) -> dict[str
     return login(expires, token=f"access-{label}", refresh_token=f"refresh-{label}", **changes)
 
 
-async def needs(env: Env) -> list[tuple[str, dict[str, Any] | None]]:
-    """`(record ID, need)` of every reading sent to the hub, in order."""
+async def personal(env: Env) -> None:
+    """A person's key and renewals beside the organization's (`run_org`)."""
+    await env.add_ck()
+    env.hub.renewers.add(ALICE)
+
+
+async def needs(env: Env, owner: str = ORG_A) -> list[tuple[str, dict[str, Any] | None]]:
+    """`(record ID, need)` of every report sent to the hub, all of `owner`'s records, in order."""
     found = await env.rows("SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY origin_seq")
     items = [open_item(env.sync.storage_key, seq, kind, bytes(blob)) for seq, kind, blob in found if kind == "quota"]
     for item in items:
-        assert (item["owner_id"], item["unavailable"], "five_hour" in item) == (ORG_A, True, False)
+        assert (item["owner_id"], item["unavailable"], "five_hour" in item) == (owner, True, False)
     return [(item["subscription_id"], item.get("need")) for item in items]
 
 
@@ -670,15 +681,18 @@ def test_two_pending_renewals_of_an_organization_stand_side_by_side(store_dsn: s
     run_org(store_dsn, body)
 
 
-def test_a_further_record_is_renewed_by_its_id_only_towards_a_hub_that_takes_it(store_dsn: str) -> None:
+@BOTH_OWNERS
+def test_a_further_record_is_renewed_by_its_id_only_towards_a_hub_that_takes_it(store_dsn: str, owner: str) -> None:
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
-        primary = hub.add(org_login("a", NOW + renewal.RENEW_BEFORE_S + 9_000), owner=ORG_A, kind=KIND, primary=True)
-        second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+        await personal(env)
+        primary = hub.add(org_login("a", NOW + renewal.RENEW_BEFORE_S + 9_000), owner=owner, kind=KIND, primary=True)
+        second = hub.add(org_login("b"), owner=owner, kind=KIND)
         found = renewer(env, endpoint)
-        await found.tick(desired(ORG_A, api=program_records.API - 1), NOW)
-        assert (endpoint.seen, hub.puts, await needs(env)) == ([], [], [])
+        await found.tick(desired(owner, api=FURTHER_API[owner] - 1), NOW)
+        assert (endpoint.seen, hub.puts) == ([], [])
+        assert second not in [record_id for record_id, _need in await needs(env, owner)]
         endpoint.answers.append(tokens())
-        await found.tick(BY_ID, NOW)
+        await found.tick(desired(owner, api=FURTHER_API[owner]), NOW)
         [put] = hub.puts
         assert (put["expected_version"], "request_id" in put) == (1, False)
         assert hub.opened(second)["refresh_token"] == NEW_REFRESH
@@ -702,7 +716,7 @@ class Due:
 
     @property
     def state(self) -> dict[str, Any]:
-        return desired(self.owner, api=program_records.API)
+        return desired(self.owner, api=program_records.API if self.primary else FURTHER_API[self.owner])
 
     @property
     def listing(self) -> str:
@@ -723,15 +737,13 @@ class Due:
 
 
 async def due(env: Env, hub: SubscriptionHub, which: str) -> Due:
-    """An organization's further or primary record, or a person's own one."""
-    owner, primary = ALICE if which == "person" else ORG_A, which != "further"
-    if which == "person":
-        await env.add_ck()
-        env.hub.renewers.add(ALICE)
+    """A further or the primary record of an organization or of a person."""
+    owner, primary = ALICE if which.startswith("person") else ORG_A, not which.endswith("further")
+    await personal(env)
     return Due(owner, hub.add(org_login("b"), owner=owner, kind=KIND, primary=primary), primary)
 
 
-EVERY_RECORD = pytest.mark.parametrize("which", ["further", "primary", "person"])
+EVERY_RECORD = pytest.mark.parametrize("which", ["further", "primary", "person", "person_further"])
 
 
 @EVERY_RECORD
@@ -864,7 +876,7 @@ def test_a_forbidden_write_keeps_the_row_unless_the_record_is_gone(store_dsn: st
         before = len(env.hub.requests)
         await found.tick(record.state, NOW)
         asked = [item.target for item in env.hub.requests[before:]]
-        # once after the refusal, and the regular one of an organization
+        # once after the refusal, and the regular one of an owner whose further records the hub lists
         assert asked.count(record.listing) == (1 if which == "person" else 2)
         assert STATE not in asked
         assert [row[1] for row in await rows(env)] == [record.id]
@@ -930,20 +942,24 @@ def test_a_pending_renewal_wins_over_a_refusal_of_another_device(store_dsn: str,
     run_org(store_dsn, body)
 
 
-def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(store_dsn: str) -> None:
-    """The provider refuses one record's refresh token: that record alone is reported as needing a login, once; a new
-    login clears it. No reading carries a quota window."""
+@pytest.mark.parametrize(("owner", "beside"), [(ALICE, False), (ALICE, True), (ORG_A, True)])
+def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(store_dsn: str, owner: str, beside: bool) -> None:
+    """The provider refuses one record's refresh token, a person's or an organization's: that record alone is reported
+    as needing a login, once; a new login clears it. No reading carries a quota window. `beside`: it is a further one
+    beside a primary one that needs nothing."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
-        later = NOW + renewal.RENEW_BEFORE_S + 90_000
-        primary = hub.add(org_login("a", later), owner=ORG_A, kind=KIND, primary=True)
-        second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+        await personal(env)
+        level = FURTHER_API[owner] if beside else program_records.API
+        state, later = desired(owner, api=level), NOW + renewal.RENEW_BEFORE_S + 90_000
+        others = [hub.add(org_login("a", later), owner=owner, kind=KIND, primary=True)] if beside else []
+        second = hub.add(org_login("b"), owner=owner, kind=KIND, primary=not others)
         endpoint.answers.append(httpx.Response(400, json={"error": "invalid_grant"}))
         found = renewer(env, endpoint)
         for at in (NOW, NOW + 1, NOW + 2):
-            await found.tick(BY_ID, at)
-        sent = await needs(env)
-        assert [need for record_id, need in sent if record_id == primary] == [None]
+            await found.tick(state, at)
+        sent = await needs(env, owner)
+        assert [record_id for record_id, need in sent if record_id != second and need is None] == others
         assert [need for record_id, need in sent if record_id == second][-1] == {
             "cause": "renewal_failed",
             "blocker": "manual",
@@ -951,14 +967,212 @@ def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(store_dsn: st
         assert len([need for _record_id, need in sent if need is not None]) == 1
         assert "refresh_token" not in hub.opened(second)
         version = int(hub.served[second].record["header"]["version"])
-        hub.add(org_login("again", later), owner=ORG_A, kind=KIND, version=version + 1, record_id=second)
-        found.listed.clear()  # the next list of the organization
-        await found.tick(BY_ID, NOW + 3)
-        await found.tick(BY_ID, NOW + 4)
-        assert (await needs(env))[len(sent) :] == [(second, None)]
+        again = org_login("again", later)
+        hub.add(again, owner=owner, kind=KIND, primary=not others, version=version + 1, record_id=second)
+        found.listed.clear()  # the next list of the owner
+        await found.tick(state, NOW + 3)
+        await found.tick(state, NOW + 4)
+        assert (await needs(env, owner))[len(sent) :] == [(second, None)]
         assert len(endpoint.seen) == 1
 
     run_org(store_dsn, body)
+
+
+# --- the readings of the usage endpoint (ADR-1882, "Built: the need of every login") ---
+
+LATER = NOW + renewal.RENEW_BEFORE_S + 90_000
+RENEWAL_FAILED = {"cause": "renewal_failed", "blocker": "manual"}
+
+
+@dataclass
+class Measured:
+    """One record a central executor reads: a primary or a further one of a person or of an organization."""
+
+    env: Env
+    hub: SubscriptionHub
+    found: program_renewal.ProgramRenewer
+    owner: str
+    primary: bool
+    id: str
+
+    async def tick(self, at: float) -> None:
+        self.found.listed.clear()  # the next list of the owner
+        further = 0 if self.primary else FURTHER_API[self.owner]
+        level = max(program_renewal.READING_API, further)
+        await self.found.tick(desired(self.owner, api=level), at)
+
+    async def settled(self, at: float, refusal: int | None) -> Outcome:
+        record = self.hub.served[self.id].record
+        version = int(record["header"]["version"])
+        item = subscriptions.Subscription(self.id, self.owner, self.primary, version, record)
+        return await self.found.usage_settled(item, at, refusal)
+
+    def login(self, body: dict[str, Any], version: int) -> None:
+        self.hub.add(body, owner=self.owner, kind=KIND, primary=self.primary, version=version, record_id=self.id)
+
+    async def needs(self) -> list[dict[str, Any] | None]:
+        sent = await needs(self.env, self.owner)
+        assert {record_id for record_id, _need in sent} <= {self.id}
+        return [need for _record_id, need in sent]
+
+
+WHOSE = pytest.mark.parametrize("whose", ["person", "person_further", "org_primary", "org_further"])
+
+
+def run_measured(
+    dsn: str, whose: str, first: dict[str, Any], body: Callable[[Measured, Endpoint], Awaitable[None]]
+) -> None:
+    async def scene(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        await personal(env)
+        owner, primary = (ALICE if whose.startswith("person") else ORG_A), not whose.endswith("further")
+        record = hub.add(first, owner=owner, kind=KIND, primary=primary)
+        found = renewer(env, endpoint)
+        found.central = lambda *_args: True
+        await body(Measured(env, hub, found, owner, primary, record), endpoint)
+
+    run_org(dsn, scene)
+
+
+@WHOSE
+def test_a_login_the_endpoint_refuses_is_renewed_once_before_it_needs_its_owner(store_dsn: str, whose: str) -> None:
+    async def body(record: Measured, endpoint: Endpoint) -> None:
+        endpoint.answers.append(tokens())
+        await record.tick(NOW)
+        assert await record.needs() == []  # only a reading of this version withdraws what a daemon before reported
+        assert await record.settled(NOW, 401) is Outcome.RENEWED
+        assert (await record.needs(), len(endpoint.seen)) == ([], 1)
+        await record.tick(NOW + 1)
+        assert record.hub.opened(record.id)["refresh_token"] == NEW_REFRESH
+        assert await record.settled(NOW + 1, 401) is Outcome.SETTLED  # the renewed login is refused as well
+        assert (await record.needs(), len(endpoint.seen)) == ([RENEWAL_FAILED], 1)
+        assert need.unmeasurable(record.env.context) == [(record.id, NOW + 1, need.Need("renewal_failed", "manual"))]
+        await record.tick(NOW + 2)
+        assert await record.needs() == [RENEWAL_FAILED]
+        # a new login ends it with its first reading, not before
+        record.login(org_login("again", LATER), 3)
+        await record.tick(NOW + 3)
+        assert await record.needs() == [RENEWAL_FAILED]
+        assert await record.settled(NOW + 3, None) is Outcome.SETTLED
+        assert await record.needs() == [RENEWAL_FAILED, None]
+        assert need.unmeasurable(record.env.context) == []
+        await record.tick(NOW + 4)
+        assert await record.needs() == [RENEWAL_FAILED, None]
+        # no longer this device's: nothing of it is kept
+        await record.found.tick(desired(api=program_renewal.READING_API), NOW + 5)
+        assert (record.found.readings, record.found.sent) == ({}, {})
+
+    run_measured(store_dsn, whose, org_login("a", LATER), body)
+
+
+@WHOSE
+@pytest.mark.parametrize(
+    "case",
+    [
+        (LATER, 401, "token_refused"),
+        (NOW - 1, 401, "token_expired"),
+        (NOW - 1, 403, "token_expired"),
+        (NOW + 60, None, "token_expiring"),
+    ],
+)
+def test_each_cause_is_reported_with_the_reading_that_shows_it(
+    store_dsn: str, whose: str, case: tuple[float, int | None, str]
+) -> None:
+    ends, refusal, cause = case
+    first = org_login("a", ends)
+    del first["refresh_token"]
+
+    async def body(record: Measured, endpoint: Endpoint) -> None:
+        await record.tick(NOW)
+        assert await record.settled(NOW, refusal) is Outcome.SETTLED
+        assert (await record.needs())[-1] == {"cause": cause, "blocker": "manual"}
+        assert (endpoint.seen, record.hub.puts) == ([], [])
+        sent = await record.needs()
+        record.found = renewer(record.env, endpoint)  # another start of the daemon withdraws nothing
+        record.found.central = lambda *_args: True
+        await record.tick(NOW + 1)
+        assert None not in (await record.needs())[len(sent) :]
+
+    run_measured(store_dsn, whose, first, body)
+
+
+@WHOSE
+@pytest.mark.parametrize("renewable", [True, False])
+def test_a_403_names_no_need_and_only_the_monitoring_counts_it(store_dsn: str, whose: str, renewable: bool) -> None:
+    first = org_login("a", LATER)
+    if not renewable:
+        del first["refresh_token"]
+
+    async def body(record: Measured, endpoint: Endpoint) -> None:
+        await record.tick(NOW)
+        assert await record.settled(NOW, 403) is Outcome.SETTLED
+        await record.tick(NOW + 1)
+        # one item without a need: it withdraws what a daemon before reported for another version (`quota.refusals`)
+        assert (await record.needs(), endpoint.seen, record.hub.puts) == ([None], [], [])
+        assert need.unmeasurable(record.env.context) == [(record.id, NOW, need.UNREADABLE)]
+        record.found.central = lambda *_args: False  # another installation reads the quota from here on
+        await record.tick(NOW + 2)
+        assert (need.unmeasurable(record.env.context), record.found.unread) == ([], {})
+
+    run_measured(store_dsn, whose, first, body)
+
+
+@WHOSE
+def test_a_login_without_a_token_needs_nothing_and_withdraws_at_once(store_dsn: str, whose: str) -> None:
+    async def body(record: Measured, endpoint: Endpoint) -> None:
+        await record.tick(NOW)
+        assert await record.needs() == [None]
+
+    run_measured(store_dsn, whose, {"account_id": "acct-1", "kind": "oauth_login", "relogin": "logged_out"}, body)
+
+
+@WHOSE
+def test_a_refused_login_whose_new_token_is_not_written_yet_is_not_reported(store_dsn: str, whose: str) -> None:
+    """The renewal before this one waits in the store: the provider is never asked with the replaced refresh token, and
+    the login of the waiting row is no refused one."""
+
+    async def body(record: Measured, endpoint: Endpoint) -> None:
+        record.env.hub.renewers.clear()
+        endpoint.answers.append(tokens())
+        await record.tick(NOW)
+        assert len(await rows(record.env)) == 1
+        assert await record.settled(NOW, 401) is Outcome.WAITS
+        record.found.retry_at.clear()
+        assert await record.settled(NOW, 401) is Outcome.WAITS
+        assert (await record.needs(), len(endpoint.seen)) == ([], 1)
+
+    run_measured(store_dsn, whose, org_login("a"), body)
+
+
+@WHOSE
+def test_a_report_that_fails_never_stops_the_reading(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, whose: str
+) -> None:
+    first = org_login("a", LATER)
+    del first["refresh_token"]
+
+    async def body(record: Measured, endpoint: Endpoint) -> None:
+        await record.tick(NOW)
+
+        async def failing(*_args: Any) -> None:
+            raise RuntimeError("broken")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(record.found, "_report", failing)
+            assert await record.settled(NOW, 401) is Outcome.SETTLED
+        assert f"program_renew_failed owner={record.owner} step=need error=RuntimeError" in record.env.log()
+        await record.tick(NOW + renewal.RETRY_S)
+        assert await record.needs() == [{"cause": "token_refused", "blocker": "manual"}]
+
+    run_measured(store_dsn, whose, first, body)
+
+
+def test_a_reading_reports_nothing_towards_a_hub_that_keeps_no_need_by_id(store_dsn: str) -> None:
+    async def body(record: Measured, endpoint: Endpoint) -> None:
+        await record.found.tick(desired(ALICE, api=program_records.API - 1), NOW)
+        assert await record.settled(NOW, 401) is Outcome.SETTLED
+        assert (await record.needs(), endpoint.seen, record.found.readings) == ([], [], {})
+
+    run_measured(store_dsn, "person", org_login("a", LATER), body)
 
 
 @pytest.mark.parametrize("owner", [ALICE, ORG_A])
@@ -994,24 +1208,27 @@ def test_a_rollback_and_the_upgrade_keep_a_pending_renewal_of_the_primary_record
     run_org(store_dsn, body)
 
 
-def test_a_further_record_is_sealed_again_after_a_rotation_of_the_organizations_key(store_dsn: str) -> None:
-    """The organization's key rotated: a further record that is not due is sealed again under the newest epoch with the
+@BOTH_OWNERS
+def test_a_further_record_is_sealed_again_after_a_rotation_of_its_owners_key(store_dsn: str, owner: str) -> None:
+    """The owner's key rotated: a further record that is not due is sealed again under the newest epoch with the
     same body, and the pending renewal of another one, stored under the old epoch, reaches the hub under the new one."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        await personal(env)
+        state = desired(owner, api=FURTHER_API[owner])
         resting = org_login("b", NOW + renewal.RENEW_BEFORE_S + 90_000, name="Team b")
-        second = hub.add(resting, owner=ORG_A, kind=KIND)
-        third = hub.add(org_login("c"), owner=ORG_A, kind=KIND)
+        second = hub.add(resting, owner=owner, kind=KIND)
+        third = hub.add(org_login("c"), owner=owner, kind=KIND)
         env.hub.renewers.clear()
         endpoint.answers.append(tokens())
         found = renewer(env, endpoint)
-        await found.tick(BY_ID, NOW)
+        await found.tick(state, NOW)
         [(_owner, record_id, _version, _base, record, _text)] = await rows(env)
         assert (record_id, record["header"]["epoch"]) == (third, 1)
-        await env.add_ck(owner=ORG_A, epoch=2)
+        await env.add_ck(owner=owner, epoch=2)
         env.hub.ck_epoch = 2
-        env.hub.renewers.add(ORG_A)
-        await found.tick(BY_ID, NOW + POLL_S)
+        env.hub.renewers.add(owner)
+        await found.tick(state, NOW + POLL_S)
         headers = {name: hub.served[name].record["header"] for name in (second, third)}
         assert [(headers[name]["epoch"], headers[name]["version"]) for name in (second, third)] == [(2, 2), (2, 2)]
         assert hub.opened(second) == resting
@@ -1023,31 +1240,36 @@ def test_a_further_record_is_sealed_again_after_a_rotation_of_the_organizations_
     run_org(store_dsn, body)
 
 
+@BOTH_OWNERS
 @pytest.mark.parametrize("change", ["newer_login", "logout"])
-def test_a_newer_login_or_a_logout_wins_over_a_pending_renewal_of_a_further_record(store_dsn: str, change: str) -> None:
-    """An admin logs one further record in again or out while its renewal is pending: the row goes, nothing overwrites
-    the admin's version, and the organization's other record is renewed as before."""
+def test_a_newer_login_or_a_logout_wins_over_a_pending_renewal_of_a_further_record(
+    store_dsn: str, change: str, owner: str
+) -> None:
+    """An admin or the person logs one further record in again or out while its renewal is pending: the row goes,
+    nothing overwrites that version, and the owner's other record is renewed as before."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
-        second = hub.add(org_login("b"), owner=ORG_A, kind=KIND)
+        await personal(env)
+        state = desired(owner, api=FURTHER_API[owner])
+        second = hub.add(org_login("b"), owner=owner, kind=KIND)
         env.hub.renewers.clear()
         endpoint.answers.append(tokens())
         found = renewer(env, endpoint)
-        await found.tick(BY_ID, NOW)
+        await found.tick(state, NOW)
         assert [row[1] for row in await rows(env)] == [second]
         later = NOW + renewal.RENEW_BEFORE_S + 90_000
         if change == "newer_login":
             won = org_login("again", later)
         else:
             won = {"account_id": "acct-1", "kind": "oauth_login", "relogin": "logged_out"}
-        hub.add(won, owner=ORG_A, kind=KIND, version=2, record_id=second)
-        third = hub.add(org_login("c"), owner=ORG_A, kind=KIND)
-        env.hub.renewers.add(ORG_A)
+        hub.add(won, owner=owner, kind=KIND, version=2, record_id=second)
+        third = hub.add(org_login("c"), owner=owner, kind=KIND)
+        env.hub.renewers.add(owner)
         endpoint.answers.append(tokens(access="access-c2", refresh="refresh-c2"))
-        found.listed.clear()  # the next list of the organization
-        await found.tick(BY_ID, NOW + renewal.RETRY_S)
+        found.listed.clear()  # the next list of the owner
+        await found.tick(state, NOW + renewal.RETRY_S)
         assert await rows(env) == []
-        assert f"program_pending_dropped owner={ORG_A} id={second} reason=newer_login" in env.log()
+        assert f"program_pending_dropped owner={owner} id={second} reason=newer_login" in env.log()
         header = hub.served[second].record["header"]
         assert (header["version"], header["author"]) == (2, pid("alice"))
         assert hub.opened(third)["refresh_token"] == "refresh-c2"

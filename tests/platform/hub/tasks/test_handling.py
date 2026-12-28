@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.handling import settings as handling_settings
@@ -30,7 +31,13 @@ decisions/CLI-355.md decision 9 and its amendments)."""
 OWN_OPUS = "claude-opus-5-6" if OPUS == "claude-opus-5-5" else "claude-opus-5-5"
 """The other Opus model of the catalog, not DFX's setting: a row that names it is an organization's own choice and
 stays when DFX's setting changes (the amendments to decisions/CLI-355.md decision 9 move it between the two)."""
-DEFAULTS = {"orchestrator_model": FABLE, "executor_model": OPUS, "session_model": OPUS, "default_handling": "session"}
+DEFAULTS: dict[str, Any] = {
+    "orchestrator_model": FABLE,
+    "executor_model": OPUS,
+    "session_model": OPUS,
+    "default_handling": "session",
+    "default_modes": [],
+}
 NO_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
 ANALYSIS = '{"scope": "wg", "since": "2026-11-14T12:00:00.123Z", "until": "2026-11-21T12:00:00.123Z"}'
 TEAM = {
@@ -136,6 +143,7 @@ def test_a_repeat_replays_after_the_setting_changed_but_not_after_the_person_cho
 # ------------------------------------------------------- with the agent programs of ADR-1027 (decisions of 2026-12-13)
 
 CODEX: dict[str, Any] = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
+GOOGLE: dict[str, Any] = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
 CLAUDE_KEY: dict[str, Any] = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
 DFX_ACCESS: dict[str, Any] = {
     "agent_program": "claude-code",
@@ -174,21 +182,35 @@ def test_a_workgroup_default_that_names_a_model_precedes_the_role_model(desk: De
     assert _by_role(desk, body["task_id"]) == ("session", FABLE, False)
 
 
-def test_an_orchestrator_session_runs_only_the_first_agent_program(desk: Desk) -> None:
-    """Decision (b): like a captured task, an analysis and the hosted orchestrator (ADR-1027 section 13), a task handled
-    by an orchestrator session runs only the first agent program - another program it names is refused at
-    `/agent_program`, a workgroup default of another program gives it the first program, and a task pinned to another
-    program never becomes an orchestrator task (`409 combination_unavailable`, reason `profile`); `session` and
-    `todo` work with any program."""
+@pytest.mark.parametrize("program", ["first", "second"])
+def test_an_orchestrator_session_runs_on_the_first_and_the_second_agent_program(desk: Desk, program: str) -> None:
+    """Decision (b) as amended: like every session type (ADR-1027 section 13), a task handled by an orchestrator session
+    runs on either program - named or the workgroup's default -, and a task pinned to it becomes one. The third
+    program is refused at `/agent_program`, its default gives the first program, and a task pinned to it never becomes
+    an orchestrator task (`409 combination_unavailable`, reason `profile`); `session` and `todo` work with any."""
+    named = CLAUDE_KEY if program == "first" else CODEX
     _announce(desk)
-    refused, _body = _create(desk, handling="orchestrator", **CODEX)
+    response, body = _create(desk, handling="orchestrator", **named)
+    assert response.status_code == 200, response.text
+    # the role model only where the combination allows it (decision (c))
+    model = FABLE if program == "first" else None
+    assert response.json()["task"]["combination"] == {**named, "model_id": model}
+    _agent_default(desk, named)
+    response, body = _create(desk, handling="orchestrator")
+    assert response.json()["task"]["combination"] == {**named, "model_id": model}
+    captured, body = _create(desk, captured=True, handling="todo")
+    assert captured.json()["task"]["combination"] == {**named, "model_id": None}
+    changed = _put(desk.scene.writer, body["task_id"], "orchestrator")
+    assert changed.status_code == 200, changed.text
+    assert _stored(desk, body["task_id"])[0] == "orchestrator"
+    refused, _body = _create(desk, handling="orchestrator", **GOOGLE)
     assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/agent_program"]})
-    _agent_default(desk, CODEX)
+    _agent_default(desk, GOOGLE)
     response, body = _create(desk, handling="orchestrator")
     assert response.status_code == 200, response.text
     assert response.json()["task"]["combination"]["agent_program"] == "claude-code"
     session, body = _create(desk, handling="session")
-    assert session.json()["task"]["combination"] == {**CODEX, "model_id": None}
+    assert session.json()["task"]["combination"] == {**GOOGLE, "model_id": None}
     changed = _put(desk.scene.writer, body["task_id"], "orchestrator")
     assert (changed.status_code, changed.json()) == (
         409,
@@ -483,7 +505,8 @@ def test_the_organization_reads_and_an_admin_sets_its_role_models(desk: Desk) ->
     answer = response.json()
     assert (answer["settings"], answer["defaults"], answer["stored"]) == (TEAM, DEFAULTS, True)
     assert answer["set_at"] is not None
-    assert [(row[0], row[2], row[3]) for row in audit_rows(desk, "org.task_handling")] == [("user", desk.org, TEAM)]
+    first = {**TEAM, "default_modes": "none"}  # the first row records every value, a list as flat text
+    assert [(row[0], row[2], row[3]) for row in audit_rows(desk, "org.task_handling")] == [("user", desk.org, first)]
     assert _setting(desk, admin, TEAM).json() == answer  # unchanged: nothing written
     assert len(audit_rows(desk, "org.task_handling")) == 1
     changed = _setting(desk, admin, {**TEAM, "executor_model": FABLE})
@@ -492,6 +515,48 @@ def test_the_organization_reads_and_an_admin_sets_its_role_models(desk: Desk) ->
     assert desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'org_task_handling'") == [(1,)]
     # back to the defaults: a row with DFX's values
     assert _setting(desk, admin, DEFAULTS).json()["settings"] == DEFAULTS
+
+
+def test_an_admin_sets_the_default_modes_and_a_client_of_before_keeps_them(desk: Desk) -> None:
+    """ADR-1417 addendum "The default is a setting": none until an admin sets `coordinator`; a request without the
+    field, as a client of before sends it, keeps the stored one; the hub itself gives a task no mode by it."""
+    admin = desk.scene.admin
+    before = {name: value for name, value in DEFAULTS.items() if name != "default_modes"}
+    assert _setting(desk, admin, before).json()["settings"] == DEFAULTS  # the first row without the field: none
+    chosen = _setting(desk, admin, {**DEFAULTS, "default_modes": ["coordinator"]})
+    assert chosen.status_code == 200, chosen.text
+    assert (chosen.json()["settings"]["default_modes"], chosen.json()["defaults"]) == (["coordinator"], DEFAULTS)
+    assert audit_rows(desk, "org.task_handling")[-1][3] == {"default_modes": "coordinator"}
+    kept = _setting(desk, admin, {**before, "default_handling": "orchestrator"}).json()["settings"]
+    assert kept == {**DEFAULTS, "default_handling": "orchestrator", "default_modes": ["coordinator"]}
+    assert audit_rows(desk, "org.task_handling")[-1][3] == {"default_handling": "orchestrator"}
+    response, body = _create(desk)
+    assert response.status_code == 200, response.text
+    assert desk.rows("SELECT count(*) FROM hub.task_mode WHERE task_id = %s", body["task_id"]) == [(0,)]
+    emptied = _setting(desk, admin, {**kept, "default_modes": []}).json()["settings"]
+    assert emptied["default_modes"] == []
+    assert audit_rows(desk, "org.task_handling")[-1][3] == {"default_modes": "none"}
+
+
+@pytest.mark.parametrize("modes", [["a38"], ["coordinator", "coordinator"], "coordinator", None])
+def test_only_the_coordinator_may_be_a_default_mode(desk: Desk, modes: object) -> None:
+    refused = desk.scene.admin.browser.put(
+        f"/v1/orgs/{desk.org}/task-handling", json={**DEFAULTS, "default_modes": modes}, **NO_CONTRACT
+    )
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert desk.rows("SELECT count(*) FROM hub.org_task_handling") == [(0,)]
+
+
+def test_the_column_of_the_default_modes_takes_only_the_two_flat_lists(desk: Desk) -> None:
+    """Hub migration `20261228012000_org_default_modes_flat`: a nested or shifted list, which the answer and the backup
+    do not take, is refused by the table itself, and so is every other mode."""
+    assert _setting(desk, desk.scene.admin, DEFAULTS).status_code == 200
+    change = "UPDATE hub.org_task_handling SET default_modes = %s::text[] WHERE org_id = %s"
+    for wrong in ("{{coordinator}}", "[0:0]={coordinator}", "{coordinator,coordinator}", "{a38}", "{NULL}"):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            desk.execute(change, wrong, desk.org)
+    for right in ("{coordinator}", "{}"):
+        desk.execute(change, right, desk.org)
 
 
 def test_a_model_the_platform_cannot_run_is_refused_in_the_setting(desk: Desk) -> None:

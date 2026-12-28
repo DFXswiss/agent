@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner deletes the only copy of a refresh token the provider rotated without a new access token when the record was edited meanwhile, and forgets at a restart when a failed login of the platform may be tried again; this one keeps both."}

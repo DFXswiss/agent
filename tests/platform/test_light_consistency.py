@@ -79,6 +79,7 @@ LISTED = {
         "tests/platform/hub/records/test_record_paths.py",
         "tests/platform/hub/records/test_record_readers.py",
         "tests/platform/hub/records/test_review_plan.py",
+        "tests/platform/hub/scheduler/test_sessionroom.py",
         "tests/platform/hub/telemetry/test_views.py",
         "tests/platform/images/test_files.py",
         "tests/platform/images/test_harness_reference.py",
@@ -126,6 +127,7 @@ LISTED = {
         "tests/platform/test_ci_budget.py",
         "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
         "tests/platform/test_ci_plan.py::test_the_timing_table_names_only_files_with_a_test_marked_timing",
+        "tests/platform/test_ci_small_writeback.py",
         "tests/platform/test_ci_workflows.py",
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_coverage_config.py",
@@ -139,6 +141,7 @@ LISTED = {
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",
         "tests/platform/test_fixed_limits.py",
+        "tests/platform/test_fleet_form.py",
         "tests/platform/test_guide_source.py",
         "tests/platform/test_heavy_results_check.py",
         "tests/platform/test_hub_call_inventory.py",
@@ -148,6 +151,7 @@ LISTED = {
         "tests/platform/test_konzept.py",
         "tests/platform/test_konzept_part_d.py",
         "tests/platform/test_light_consistency.py",
+        "tests/platform/test_list_checks.py",
         "tests/platform/test_list_entries.py",
         "tests/platform/test_migration_files.py",
         "tests/platform/test_modes_no_default.py",
@@ -200,6 +204,7 @@ LISTED = {
         "tests/core/notifications/fixture.test.ts",
         "tests/core/registrations.test.ts",
         "tests/core/requests/bodies.test.ts",
+        "tests/core/subscriptions/kinds.test.ts",
         "tests/core/tasks/handling-contract.test.ts",
         "tests/core/vmsize.test.ts",
         "tests/core/work/catalog.test.ts",
@@ -778,8 +783,9 @@ def test_the_web_part_decides_and_every_later_step_follows_the_decision() -> Non
 
 def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() -> None:
     """The results reach the script only through env, the job starts after every part in every run of the light
-    checks (`always()`, so it never stands skipped), and its steps are the head check, the verdict, the comparison of
-    the whole event with the CI budget (tests/platform/test_ci_budget.py) and the status."""
+    checks (`always()`, so it never stands skipped), and its steps are the head check, the verdict, the light result of
+    a head of develop (tests/platform/test_dispatch_status.py), the comparison of the whole event with the CI budget
+    (tests/platform/test_ci_budget.py) and the status."""
     job = pr_job("check")
     assert job["needs"] == list(PARTS)
     assert job["if"].startswith("always() && (")
@@ -787,6 +793,7 @@ def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() 
     assert [step.get("name") for step in steps] == [
         "The event, branch and head are the ones this job may run for",
         VERDICT,
+        "Report the light result of this head of develop",
         "The running time of this event against the CI budget",
         "Report the result of the dispatched run as a commit status",
     ]
@@ -999,7 +1006,7 @@ def test_the_light_job_stays_light() -> None:
         for step in job["steps"]
         for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))
     }
-    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py"}
+    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py", "scripts/list_checks.py"}
 
 
 def test_the_script_runs_exactly_the_listed_tests() -> None:
@@ -1059,18 +1066,25 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     monkeypatch.setattr(TOOL.subprocess, "run", run)
     monkeypatch.setattr(TOOL, "unfit", lambda root: [])
     monkeypatch.setenv("GITHUB_ACTIONS", "")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/feature")
     assert TOOL.main([suite]) == 3
     expected = TOOL.command(suite, LISTED[suite])
     guard = (
         [
             ([sys.executable, "-I", *TOOL.RAISE_GUARD], ROOT, False),
-            *(([sys.executable, *check], ROOT, False) for check in TOOL.TOUCHED_GUARDS.values()),
+            *(
+                ([sys.executable, *check], ROOT, False)
+                for what, check in TOOL.TOUCHED_GUARDS.items()
+                if what != "heavy test runs"
+            ),
         ]
         if suite == "platform"
         else []
     )
     assert runs == [*guard, (expected, ROOT if suite == "platform" else ROOT / "web", False)]
-    assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
+    apart = "touched heavy test runs: no light check; the check `heavy test rows` of the pull request judges their rows"
+    said = [apart] if suite == "platform" else []
+    assert capsys.readouterr().out.splitlines() == [*said, "+ " + " ".join(expected)]
 
 
 @pytest.mark.parametrize(
@@ -1118,7 +1132,7 @@ def test_the_platform_run_takes_the_raise_guard(
         ("true", 1, 4, 4),
     ],
 )
-@pytest.mark.parametrize("what", ["endpoints", "heavy test runs"])
+@pytest.mark.parametrize("what", ["endpoints", "heavy test runs", "inventory entries"])
 def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], what: str, case: tuple[str, int, int, int]
 ) -> None:
@@ -1129,6 +1143,8 @@ def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
             return subprocess.CompletedProcess(command, tests)
         return subprocess.CompletedProcess(command, guard if TOOL.TOUCHED_GUARDS[what][0] in command else 0)
 
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/develop")
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     monkeypatch.setattr(TOOL.subprocess, "run", run)
     monkeypatch.setattr(TOOL, "unfit", lambda root: [])
@@ -1137,10 +1153,35 @@ def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
 
 
 def test_the_merge_queue_leaves_the_rows_of_the_branch_to_its_head(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A squashed commit does not show which rows the branch entered; the endpoints are judged there as well."""
+    """A squashed commit does not show which rows the branch entered nor where it began; the endpoints are judged there
+    as well."""
     monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/gh-readonly-queue/develop/pr-1-a")
     monkeypatch.setattr(TOOL.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1))
-    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0]
+    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0, 0]
+
+
+@pytest.mark.parametrize(
+    ("ref", "code"),
+    [
+        ("refs/heads/develop", 1),
+        ("refs/heads/staging", 1),
+        ("refs/heads/main", 1),
+        ("refs/heads/Develop", 0),
+        ("refs/heads/feature", 0),
+        (None, 0),  # a laptop or a work VM
+    ],
+)
+def test_no_light_check_of_a_pull_request_asks_for_the_row_of_a_heavy_run(
+    monkeypatch: pytest.MonkeyPatch, ref: str | None, code: int
+) -> None:
+    """A heavy run starts only after fully green light checks (ADR-3478)."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.delenv("GITHUB_REF", raising=False)
+    if ref:
+        monkeypatch.setenv("GITHUB_REF", ref)
+    monkeypatch.setattr(TOOL.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1))
+    assert TOOL.touched_guard("heavy test runs") == code
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,14 @@
+{
+  "name": "develop: withdrawn, GitHub never holds the owner's merge by hand (ADR-1921)",
+  "target": "branch",
+  "enforcement": "disabled",
+  "conditions": {
+    "ref_name": {
+      "include": [
+        "refs/heads/develop"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": []
+}

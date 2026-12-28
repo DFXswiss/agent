@@ -41,7 +41,8 @@ beyond its first request, which the next ones wait for. A write that finds no ro
 
 **Time.** Each intent is judged and recorded at its own time (`run_pass`, `clock`), never at the start of a slow pass.
 One that is within `MARGIN` of the end of `LIVE_WINDOW` is left alone: the planner may count it as lost
-(`plan.Done.lost`) and plan its next attempt.
+(`plan.Done.lost`) and plan its next attempt. The time is read once more right before the claim is written (`_claim`),
+since the checks before it can take long, and the claim is recorded at that time: the planner's waits begin with it.
 
 Each intent is carried out at most once:
 
@@ -147,7 +148,7 @@ from agent_hub.ghmirror import ci as mirror_ci
 from agent_hub.ghmirror import runs as mirror_runs
 from agent_hub.jobs import Job
 
-from . import measured, runs, store
+from . import measured, runs, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
 from .plan import CARRIED, CONTEXT, RECORDS, TIME_LIMIT, Assessment, IntentKind
@@ -194,6 +195,10 @@ GATE_SECONDS = 120
 """How long an unmarked `ci_dispatch` waits for the CI gate's own start of the light checks (module docstring)."""
 STATUS_STATE = "success"
 """The only state the hub posts its status `CONTEXT` with until part 6 of ADR-1661 (module docstring)."""
+INTERNAL = frozenset({"waits_for", "not_admin", "release_needs_person"})
+"""The explanations that name a person's part or an account's role instead of a fact of the code (`public_text`)."""
+ON_PLATFORM = "not_merged_yet"
+"""What the status on GitHub says in place of an internal explanation; the reason stands on agent.dfx.swiss alone."""
 SUCCESS = frozenset({"merge_allowed", "ready_allowed", "release_needs_person"})
 """The explanations `state_of` maps to `success`; a hold, a defect, a failure or an off-route pull request maps to
 `failure` (`FAILURE_MARKS`), everything else to `pending`."""
@@ -306,14 +311,18 @@ _RUN = (
 class WriteRefused(Exception):
     """The writer or GitHub refused the write; `code` names why (lower case, at most 40 characters). `unsent`: nothing
     of the write left the hub, for a reason that passes by itself (module docstring); `limited`: a rate limit holds the
-    next requests as well; `partly`: some of its requests were sent, and what stopped the others passes by itself."""
+    next requests as well; `partly`: some of its requests were sent, and what stopped the others passes by itself;
+    `declined`: GitHub answered with its own rate limit, so it carried out nothing of the write (`_each`)."""
 
-    def __init__(self, code: str, *, unsent: bool = False, limited: bool = False, partly: bool = False) -> None:
+    def __init__(
+        self, code: str, *, unsent: bool = False, limited: bool = False, partly: bool = False, declined: bool = False
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.unsent = unsent
         self.limited = limited
         self.partly = partly
+        self.declined = declined
 
     @property
     def passes(self) -> bool:
@@ -424,6 +433,12 @@ Call = Callable[[str, str, Mapping[str, Any] | None], tuple[int, Any]]
 method, path below `https://api.github.com`, JSON body; the status and the parsed answer."""
 
 
+def public_text(explanation: str) -> str:
+    """The explanation as GitHub may show it: who waits for whom, who holds a pull request (`held:`) and whose account
+    opened it are internal and stay on agent.dfx.swiss (#3317); every other explanation is about the code."""
+    return ON_PLATFORM if explanation in INTERNAL or explanation.startswith("held:") else explanation
+
+
 def state_of(explanation: str) -> str:
     """The state the hub's explanation is to carry once part 6 of ADR-1661 retires the guard (`SUCCESS`,
     `FAILURE_MARKS`); until then every status is posted with `STATUS_STATE` (module docstring)."""
@@ -493,9 +508,10 @@ class GitHubWriter:
     def _each(self, posts: Iterable[tuple[str, Mapping[str, Any] | None]]) -> None:
         """Every post of `posts`, also after a refusal of one, whoever refused it; only a rate limit ends them. Then one
         refusal other than `_ENDED`: the first that passes by itself, so its post may be sent later, else the first;
-        `unsent` only when no post was sent, `partly` when some were and that refusal passes."""
+        `unsent` only when no post was sent, `partly` when some were and that refusal passes, `declined` (with the code
+        of the rate limit) only when every other post was unsent: none was accepted, refused otherwise or lost."""
         refusals: list[WriteRefused] = []
-        sent = False
+        sent = answered = False
         for path, body in posts:
             try:
                 status, _ = self._call("POST", path, body)
@@ -505,10 +521,13 @@ class GitHubWriter:
                 if refused.limited:
                     break
                 continue
-            sent = True
+            sent = answered = True
             if status >= 400 and status != _ENDED:
                 refusals.append(WriteRefused(f"github_{status}"))
         if refusals:
+            declined = next((refused for refused in refusals if refused.declined), None)
+            if declined is not None and not answered and all(one.unsent or one.declined for one in refusals):
+                raise WriteRefused(declined.code, limited=True, declined=True)
             limited = any(refused.limited for refused in refusals)
             passing = next((refused for refused in refusals if refused.unsent or refused.passes), None)
             code = (passing or refusals[0]).code
@@ -539,7 +558,7 @@ class GitHubWriter:
         return handler(write)
 
     def _status(self, write: Write) -> None:
-        explanation = str(write.detail.get("description", ""))
+        explanation = public_text(str(write.detail.get("description", "")))
         body = {"state": STATUS_STATE, "context": CONTEXT, "description": explanation[:DESCRIPTION_MAX]}
         self._ok("POST", f"/repos/{write.repo}/statuses/{write.head_sha}", body)
 
@@ -635,8 +654,13 @@ def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: As
         return None
     if assessment is None or assessment.head_sha != pull.view.head_sha:
         return None
-    # as the plan it was recorded from (`jobs.decide`): the results of a measuring run need no review
-    return check(measured.assessed(assessment) if pull.measured else assessment)
+    # as the plan it was recorded from (`jobs.decide`): the results of a measuring run need no review, and the light
+    # checks of a pull request no task leads wait for none
+    if pull.measured:
+        assessment = measured.assessed(assessment)
+    elif pull.unled:
+        assessment = unled.assessed(pull.view, assessment)
+    return check(assessment)
 
 
 def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
@@ -651,17 +675,19 @@ def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...
 
 def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
     """The write with the runs the kept data names for it (`runs`); `DEFERRED` while the mirror does not answer, holds
-    no run of a head whose runs a re-run or an approval names, or an approval has nothing to decide yet
-    (`runs.awaited`): an approval that names no run is `done` only when the runs of the head were released already."""
+    no run of a head whose runs a re-run or an approval names, a light run a re-run may still need goes (`runs.going`),
+    or an approval has nothing to decide yet (`runs.awaited`): an approval that names no run is `done` only when the
+    runs of the head were released already."""
     found = mirror_runs.pull_runs(connection, write.repo, write.number, write.head_sha, now, enabled=mirror)
     if found is None:
         return DEFERRED
     if write.kind == "ci_cancel":
         going = runs.cancelled(found, write.number, write.workflows)
         return replace(write, runs=going.ids, unproven=going.refused)
-    if not found.runs or (write.kind == "ci_approve" and runs.awaited(found, now)):
+    again = write.kind == "ci_rerun"
+    if not found.runs or (runs.going(found, write.number, write.workflows) if again else runs.awaited(found, now)):
         return DEFERRED
-    if write.kind == "ci_rerun":
+    if again:
         return replace(write, runs=runs.rerun(found, write.number, write.workflows).ids)
     since, apart = connection.execute(LINEAR, (repo_id, write.base)).fetchone() or (None, False)
     target = runs.Target(write.number, write.head_sha, write.head_ref, write.base)
@@ -795,12 +821,15 @@ def _claim(
     *,
     mirror: bool = False,
     undecided: Callable[[UUID | None, str], bool] | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> tuple[str | None, Write | None]:
     """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`FOREIGN`, None) for one recorded
     refused because its repository belongs to another organization, (`DEFERRED` or `HELD` with a reason, None) for one
     left for the next pass without a record, (`claimed`, its write) for one claimed, (None, None) when another process
     holds its lock or claimed it first. `undecided` (`OrgWriters.undecided`) holds a write to a repository on which
-    GitHub's answer does not decide yet."""
+    GitHub's answer does not decide yet. An intent whose window came within `MARGIN` of its end by `clock` while it was
+    checked is `DEFERRED` as well: no later pass reads it, and the planner records the next attempt. The row gets that
+    time of `clock` (None: `now`), since the planner counts its waits from the claim (`store.read_done`)."""
     org, key = cast(UUID, row[0]), str(row[5])
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (LOCK, key)).fetchone()
     if not locked or not locked[0]:
@@ -814,8 +843,11 @@ def _claim(
     write = found if isinstance(found, Write) else None
     if write is not None and undecided is not None and undecided(write.org, write.repo):
         return f"{HELD}{SCOPE_UNKNOWN}", None
+    at = now if clock is None else clock()
+    if clock is not None and at - row[7] >= LIVE_WINDOW - MARGIN:
+        return DEFERRED, None
     outcome = found if isinstance(found, str) else CLAIMED
-    connection.execute(_RUN, (uuid7(), org, key, outcome, now))
+    connection.execute(_RUN, (uuid7(), org, key, outcome, at))
     return outcome, write
 
 
@@ -823,12 +855,17 @@ def _carried_out(row: Sequence[Any], write: Write, writer: Writer) -> tuple[str,
     """Step 2 of the module docstring, outside every transaction: the outcome of the write, and whether the job sends
     nothing for a while (`HOLD`): a rate limit, or a failure before anything was sent. A write to a repository on which
     GitHub's answer stopped deciding after the claim (`SCOPE_UNKNOWN`) concerns that account alone and holds nothing. A
-    marked start is `prflow.dispatch`'s, whose recovery follows its own rule, so it is never `store.AGAIN`."""
+    marked start is `prflow.dispatch`'s, whose recovery follows its own rule, so it is never `store.AGAIN`; one GitHub's
+    rate limit refused whole is `store.LIMITED`."""
     try:
         writer.write(write)
     except WriteRefused as refused:
-        again = refused.passes and write.detail.get(RECORDS) != "true"
-        start = store.UNSENT if refused.unsent else store.AGAIN if again else "refused:"
+        if refused.unsent:
+            start = store.UNSENT
+        elif write.detail.get(RECORDS) == "true":
+            start = store.LIMITED if refused.declined else "refused:"
+        else:
+            start = store.AGAIN if refused.passes else "refused:"
         rest = refused.limited or (refused.unsent and refused.code != SCOPE_UNKNOWN)
         return f"{start}{refused.code}"[: len("refused:") + 40], rest
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
@@ -849,14 +886,15 @@ def _one(
     clock: Callable[[], datetime] | None = None,
 ) -> str:
     """Steps 1 to 3 of the module docstring for one pending intent, whose requests `pace` counts; the name it is counted
-    by. `clock` gives the time of its outcome (None: `now`)."""
+    by. `clock` gives the times of the claim, with its last check (`_claim`; None: `now` without that check), and of its
+    outcome (None: `now`)."""
     orgs = writer if isinstance(writer, OrgWriters) else None
     if orgs is not None and orgs.waits(cast(UUID, row[0])):
         return DEFERRED  # registered but not ready, or held by a rate limit: the write waits without a record
     undecided = None if orgs is None else orgs.undecided
     try:
         with transaction(pool) as connection:
-            outcome, write = _claim(connection, row, now, assessor, mirror=mirror, undecided=undecided)
+            outcome, write = _claim(connection, row, now, assessor, mirror=mirror, undecided=undecided, clock=clock)
         if write is not None:
             if pace is not None:
                 pace.spend(requests_of(write))

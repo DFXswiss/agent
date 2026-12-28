@@ -428,6 +428,7 @@ Each pass builds the changes first, then up to 24 of all after its reads, four a
 A pull request that cannot be merged as it is is built again after eight minutes instead of five.
 A build that failed after the last change is not built again for a minute (`hubfacts.FAILED_RETRY_S`), so the second call of a pass does not read it again.
 The reader measures what waits and logs an error for a head whose change waits longer than two minutes (`hubfacts.LATE_S`).
+Amendment of 2026-12-28: the open release pull request `staging` -> `main` of DFXswiss/agent is due without a link and has the rank of a live merge request ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15).
 Amendment of 2026-12-26 (#2864 and its follow-up): the facts of a pull request with two clean reviews of its head are renewed once they are older than seven minutes (`hubfacts.RENEW_S`), in turns with the changes of others: every second build puts such a renewal before them.
 Where Review 2 follows the merge by the setting of the repository and base (`agent_hub.automerge.mergerules`), a clean Review 1 alone is enough for the renewal.
 A pull request that cannot be merged as it is and did not change, for example with a failed check or a conflict, is renewed after eight minutes instead (`hubfacts.REBUILD_UNMERGEABLE_S`).
@@ -686,7 +687,7 @@ Status of 2026-12-21 (WP-29a, RG-04): no device merges any more, so no order nam
 
 The hub neither sets an open pull request Ready nor merges it while one of two marks stands on it (`agent_hub.automerge.holds`):
 
-- `waits_for`: it carries a label `waits-for:<login>`; a label without a login holds nothing.
+- `waits_for`: the hub keeps that it waits for a person ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 8; before 2026-12-27 a label `waits-for:<login>`).
 - `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is still open, as `#N first` or `after #N`.
   Several numbers may stand in one line (`after #1, #2 and #3`), and the repository or the address of the pull request may stand in front of the number, as may the words `PR` and `pull request`.
   Only the numbers in a row right after the word `after` or right before the word `first` count, so a second order in the same line repeats the word (`after #1, then after #2`).
@@ -700,18 +701,17 @@ A merge on the release path and a direct merge into `main` keep their own rules 
 No comment is read for them.
 
 **When the hold ends.**
-The statement that decides reads both from the hub's own rows, so a hold ends by itself: once the label is gone, and once no named pull request is open any more.
+The statement that decides reads both from the hub's own rows, so a hold ends by itself: once a person ended the wait, and once no named pull request is open any more.
 An earlier pull request that was closed without a merge holds nothing: it may never be merged, and a hold on it would never end.
 Reopened, it holds again.
 A number the hub keeps no pull request of holds nothing.
 Two open pull requests that name each other hold both until one text changes; the hub breaks no such tie.
 
 **What follows from it.**
-The labels are those the hub's reader keeps, and the numbers are a kept fact of the text (`after_pulls`), so a change of either counts with the reader's next read of the pull request.
+The wait is a row of the hub, so its end counts at once; the numbers are a kept fact of the text (`after_pulls`), so a change counts with the reader's next read of the pull request.
 Facts built before this change name no number; they are built again within ten minutes (`hubfacts.MAX_AGE_S`).
 While a hold stands, auto-merge starts no missing light checks of the head either; the start from a Review 1 record is unchanged.
-Outside the core repositories the same two marks count on the hub's own read of the pull request; there an earlier pull request holds only while the hub keeps a row of it, and a quiet pull request is read every half hour, so its hold may end that much later.
-For the same reason a new label may hold up to half an hour late there.
+Outside the core repositories the same two holds count, the wait by the hub's row and the numbers by the hub's own read of the pull request; there an earlier pull request holds only while the hub keeps a row of it, and a quiet pull request is read every half hour, so its hold may end that much later.
 There the hub asks for the merge of a head once: a hold that appears between that request and the write ends the request, and a person merges that head after the hold.
 
 ## Addendum of 2026-12-26: the hub merges by itself only the pull requests of an admin, and those at once
@@ -741,12 +741,16 @@ The start of missing light checks and the notices about red checks stay as they 
 A merge order lifts the condition, because only an admin sets one (ADR-1433).
 A request under a merge grant (ADR-1905) and a Ready a session asks for are decided as before.
 
+**A Ready the hub already recorded** (added on 2026-12-27).
+The job that writes it asks again before it claims the Ready and once more under the lock of that claim: when the role was taken or the merge order ended meanwhile, the Ready ends `stale` and is not written.
+
 **At once.**
 The rule that a draft waits while a session works on it is gone (`selfmerge.worked_on` is removed): the two reviews name exactly the head, and a new commit starts the conditions anew.
 Everything else holds unchanged: the checks, a conflict, a change request, the protected paths, forks, `off`, a person's draft hold, `waits_for`, `earlier_open` and the freeze.
 
 **Outside the core repositories.**
 The merge reads the creating task from the rows its session wrote (`hub.pr_link_pull`, `hub.pr_involvement`) and keeps `held:not_admin` for every other pull request.
+At least one of these rows must be named by a device: a member may name the pull request of a link by hand, so such a name alone proves no creation, but it still counts against an admin (added on 2026-12-27).
 There a draft still leaves draft only when a session asks for it.
 
 Reads: index probes on the rows of one pull request, in the statements that decide already (ADR-1191).

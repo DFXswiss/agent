@@ -3,10 +3,9 @@ ADR-092 section 2, ADR-538 section 6 step P2).
 
 Two writes of a subscription login a device makes without a request, with rules of different reach:
 
-- The further subscriptions - the first program's, and an organization's of the second program (ADR-1882 amendment of
-  2026-12-24) - (`PUT /v1/device/subscriptions/{id}`, `agent_hub.subscriptions.routes`, `may_renew`): a device may
-  re-seal or renew the stored record of the owner when
-
+- The further subscriptions of both programs (ADR-1882 amendments of 2026-12-24 and 2026-12-27) (`PUT
+  /v1/device/subscriptions/{id}`, `agent_hub.subscriptions.routes`, `may_renew`): a device may re-seal or renew the
+  stored record of the owner when
   1. the record lies under an older epoch than the owner's current `CK` epoch (a re-seal), or
   2. the device is the one that measures the owner now (`agent_hub.usage.polling.polls_for`, the rule of the `quota`
      items: one renewing party, because the provider rotates the refresh token with every renewal), or
@@ -16,8 +15,8 @@ Two writes of a subscription login a device makes without a request, with rules 
   4. otherwise the device wrote the stored version itself (it finishes a renewal it started before the measuring duty
      moved).
 
-- The second agent program's primary subscription login (`PUT /v1/device/credentials/{owner}/openai_subscription` with
-  `renewal: true`, `agent_hub.credentials.routes`, `measures_owner`; the owner decision of 2026-12-14): only the
+- The primary subscription login of either program (`PUT /v1/device/credentials/{owner}/{kind}` with `renewal: true`,
+  `agent_hub.credentials.routes.RENEWABLE`, `measures_owner`; the owner decision of 2026-12-14): only the
   renewal by the elected measuring device - rules 2 and 3 above. Rules 1 and 4 do not hold for it: a device never
   re-seals it under an older epoch (the owner's rotation of `CK` re-seals it, `agent_hub.credentials.records.rotate`),
   and having written the stored version admits no device that does not measure the owner now.
@@ -42,8 +41,8 @@ from agent_hub.wraps.rules import cred_epoch
 def measures_owner(connection: Any, *, owner: UUID, device: UUID, now: datetime, root_key: bytes) -> bool:
     """The device is the one the hub names for the owner in `quota_poll_owners` now (rule 2 of the module docstring,
     with the central executors that take the measurement, rule 3): the one renewing party of a subscription login.
-    The second agent program's renewal without a request (`renewal: true` of `PUT
-    /v1/device/credentials/{owner}/openai_subscription`, `subscriptions.api` 7) takes this device only - the contract
+    The renewal of a primary login without a request (`renewal: true` of `PUT /v1/device/credentials/{owner}/{kind}`,
+    `subscriptions.api` 7 and `subscriptions.primary_renewal`) takes this device only - the contract
     agreed with the runner's side; rules 1 and 4 (`may_renew`) do not apply to it, and a re-seal of its record comes
     with the owner's rotation of `CK` (`agent_hub.credentials.records.rotate`), never from a device; the
     organization's record of the kind (ADR-1882 as amended on 2026-12-21) is renewed only by a central executor the hub
@@ -56,8 +55,8 @@ def may_renew(
     connection: Any, *, owner: UUID, device: UUID, epoch: int, header_text: str, now: datetime, root_key: bytes
 ) -> bool:
     """The device may re-seal or renew the owner's stored further subscription, of `epoch` and header `header_text`,
-    without a request (rules 1 to 4 of the module docstring; the renewal of the second program's primary login takes
-    `measures_owner` only)."""
+    without a request (rules 1 to 4 of the module docstring; the renewal of a primary login takes `measures_owner`
+    only)."""
     current = cred_epoch(connection, str(owner))
     if current is not None and epoch < current:
         return True

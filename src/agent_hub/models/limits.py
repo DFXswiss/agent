@@ -2,17 +2,17 @@
 `hub.access_observation`).
 
 A runner reports what the gateway of a session observed (`access_observation`, `agent_hub.models.outbox`); it marks
-nothing. The hub keeps the limits with the rules the runner had (`agent_runner.model.exhaustion`, `model.limits`,
-`model.operator.Pool.observe`), unchanged in value:
+nothing. The hub keeps the limits with the rules the runner had (`agent_runner.model.exhaustion`, `model.limits`),
+unchanged in value:
 
-An **access key** names one access that can run out: the record ID of a further subscription, `operator:<label>` of a
-token file, `own:<owner>` of an owner's own subscription and `dfxkey:<device>` of the per-device DFX key of an org
-device (`ACCESS_KEY`: the key an access order stands for; an API key and the platform key of a platform device have
-none). The own subscription of a session whose task is pinned to a further program's family (`openai`, `google`,
-ADR-1027) is `own:<family>:<owner>`, and the refusal of its own API key is kept under `apikey:<family>:<owner>`
-(`own_key`, `own_api_key`): another record than the first program's, so no observation, refusal or success of such a
-session touches the first program's limits, nor the other way round. Its limits follow the rules of an own subscription
-below; the hub applies them in the session's own step (`agent_hub.models.access.program_step`).
+An **access key** names one access that can run out: the record ID of a further subscription, `own:<owner>` of an
+owner's own subscription and `dfxkey:<device>` of the per-device DFX key of an org device (`ACCESS_KEY`: the key an
+access order stands for; an API key and the platform key of a platform device have none). The own subscription of a
+session whose task is pinned to a further program's family (`openai`, `google`, ADR-1027) is `own:<family>:<owner>`, and
+the refusal of its own API key is kept under `apikey:<family>:<owner>` (`own_key`, `own_api_key`): another record than
+the first program's, so no observation, refusal or success of such a session touches the first program's limits, nor the
+other way round. Its limits follow the rules of an own subscription below; the hub applies them in the session's own
+step (`agent_hub.models.access.own_step`).
 
 `observe(connection, seen, now)` judges one observation and keeps it (`hub.access_observation`, with what the hub made
 of it as `effect`):
@@ -42,25 +42,22 @@ of it as `effect`):
   written within `REACH` before it or after it. Only the owner's own sessions run on it, so the limit of the untrusted
   guest does not apply. The block counts for every session of the owner (`agent_hub.models.access.own_refusal`,
   ADR-818 amendment of 2026-12-16);
-- a subscription of the organization (a further subscription or a token file) follows the limit of the untrusted
+- a subscription of the organization (a further subscription) follows the limit of the untrusted
   guest: one session acts against at most one of them within `ONE_ACT` (a forged observation cannot take the whole pool
   away). A `429` defers it for new placements until `at + DEFER` (`deferred`) and counts towards its streak; further
   `429` of the session that deferred it count as well (`counted`), any other observation of a session that acted
-  within `ONE_ACT` is ignored (`limited`). A `401`/`403` blocks it (`blocked`): a token file until a reading of it
-  taken after the block (`read`) - the hub knows no identity of a file's content, and only a working content is read
-  -, a record until its version changes (a new login) or until its current version is shown to work after the block
-  ("A record that works again" below).
-  A `401`/`403` of a record is judged by the record version it names (`record_version`, the version the session's
-  gateway was provisioned from, `_replaced`): one that names another version than the record's current one is
-  nothing (`none`) - an older one is the refusal of a token a later write of the record replaced (a renewal revokes
-  the former token at once), a newer one the refusal of a version the hub does not hold yet -, makes no limit and is
-  no act of the session. One that names the current version is nothing as well while the record was written within
-  `REACH` before the refusal or after it: the runner names the version its gateway held when the guest journaled the
-  answer, so a request sent with the former token just before the gateway got the new one names the new one (two
-  clocks, the guest's and the host's). Later, one that names the current version blocks that version, and the block
-  carries the version the observation names, never a newer one: a refusal that reaches the hub before the write of
-  the renewal blocks the old version only, and the write ends the block.
-  An observation without the version (a runner before it) is judged by the time of the hub's write instead: a
+  within `ONE_ACT` is ignored (`limited`). A `401`/`403` blocks it (`blocked`) until its version changes (a new login)
+  or until its current version is shown to work after the block ("A record that works again" below). A `401`/`403` of a
+  record is judged by the record version it names (`record_version`, the version the session's gateway was provisioned
+  from, `_replaced`): one that names another version than the record's current one is nothing (`none`) - an older one is
+  the refusal of a token a later write of the record replaced (a renewal revokes the former token at once), a newer one
+  the refusal of a version the hub does not hold yet -, makes no limit and is no act of the session. One that names the
+  current version is nothing as well while the record was written within `REACH` before the refusal or after it: the
+  runner names the version its gateway held when the guest journaled the answer, so a request sent with the former token
+  just before the gateway got the new one names the new one (two clocks, the guest's and the host's). Later, one that
+  names the current version blocks that version, and the block carries the version the observation names, never a newer
+  one: a refusal that reaches the hub before the write of the renewal blocks the old version only, and the write ends
+  the block. An observation without the version (a runner before it) is judged by the time of the hub's write instead: a
   `401`/`403` of a record written within `GRACE` before the refusal or after it is nothing (`none`), as for an own
   subscription; a request that still carried the former token later than `GRACE` after the write blocks the record;
 - a **streak** of `STREAK` counted `429` within `STREAK_WINDOW` without a success in between marks the access
@@ -153,18 +150,23 @@ before this rule.
 
 A success is the untrusted guest's word: the `usage` item is made from what the gateway of the session journaled.
 A guest can forge an answered request only for a record its session's order named at that time, and it cannot end a
-confirmed block, nor a block of an own subscription, a token file or a DFX key (only a reading of its measuring
-device ends the block of an own subscription or a token file). Forged answers therefore cost at most
+confirmed block, nor a block of an own subscription or a DFX key (only a reading of its measuring
+device ends the block of an own subscription). Forged answers therefore cost at most
 what the bound above names: a forged end of the first block puts the record on probation (one session, refused, then
 confirmed), and a forged end of the probation lets the sessions placed at once after it be refused, once per version
 and 24 hours - the first of them confirms the block.
+
+**A token file** (`operator:<label>`, `OPERATOR`) is no access any more (ADR-538, amended 2026-12-27): the hub orders no
+session on one, an observation of a session that still ran on one makes no limit (`none`, also within `GRACE`), a
+runner's refusal of an order that still names one makes none either (`refuse`; the hub decides again for the session),
+and the limits kept under such a key before stay as they are, read by nothing.
 
 **The runner's own check** (ADR-818 section 5): a runner that refuses an access order provisions nothing and reports
 `access_refused`. `refuse` keeps that as a limit of kind `runner_refused` on the access the order named, with the
 runner's reason: for `RUNNER_REFUSED_TIME`, on that device only, and for a record only while its version is the
 refused one. It is the state of nobody else: another device may open the same record - also the organization's
 record of a further program, which the runner of the session's device opens like the organization's first-program
-subscriptions (`access.org_program_step`, ADR-1882 amendment of 2026-12-23). An own API key and the
+subscriptions (`access._program_reads`, ADR-1882 amendment of 2026-12-23). An own API key and the
 platform key of a platform device cannot run out and have no access key; their refusal is kept under `apikey:<owner>`
 and `platform:<device>`. `refused` answers until when an access is refused on a device. A refusal because the
 device's catalog does not serve the session's model (`MODEL_NOT_SERVED`) is a fact of that model, not of the access:
@@ -173,7 +175,7 @@ the access on that device, while every other session there keeps it (second revi
 
 Readers: `active`, `states` and `of` give the limits that hold now; `state` is the one state of a subscription for
 "My subscriptions", the model picker and the decision alike (`blocked` before `exhausted` before `deferred`:
-`agent_hub.models.quotas.further_usage`, `own_release`, `operator_files`); `marks` the reasons that hold for one
+`agent_hub.models.quotas.further_usage`, `own_release`); `marks` the reasons that hold for one
 session only (`refuses_model` for its model, `runner_refused` on its device); `sessions_on` the live sessions on an
 access and `undecided` those whose order is older than a limit of its access that holds; `unserved` whether a live
 session has an order without an access, which neither of them finds.
@@ -182,7 +184,7 @@ session has an order without an access, which neither of them finds.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -287,10 +289,6 @@ def owned(key: str) -> tuple[str | None, str]:
     return family or None, owner
 
 
-def operator_key(label: str) -> str:
-    return f"{OPERATOR}{label}"
-
-
 def dfx_key(device: UUID | str) -> str:
     return f"{DFX_KEY}{device}"
 
@@ -350,14 +348,23 @@ the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATI
 
 def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, list[Limit]]:
     """The limits of `keys` that hold at `now` (module docstring), oldest first per key."""
+    return active_sent(connection, keys, now)()
+
+
+def active_sent(connection: Connection, keys: Iterable[str], now: datetime) -> Callable[[], dict[str, list[Limit]]]:
+    """`active` in two steps, as `rate_limited_sent`: its statement is sent now, the call of the result reads it."""
     wanted = sorted(set(keys))
-    found: dict[str, list[Limit]] = {}
     if not wanted:
+        return dict
+    answer = connection.execute(_ACTIVE, {"keys": wanted, "now": now, "record": RECORD_RE.pattern})
+
+    def read() -> dict[str, list[Limit]]:
+        found: dict[str, list[Limit]] = {}
+        for key, kind, at, until, model, device, session in answer.fetchall():
+            found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
         return found
-    values = {"keys": wanted, "now": now, "record": RECORD_RE.pattern}
-    for key, kind, at, until, model, device, session in connection.execute(_ACTIVE, values).fetchall():
-        found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
-    return found
+
+    return read
 
 
 def state(found: Sequence[Limit]) -> Limit | None:
@@ -379,6 +386,15 @@ def states_in(held: dict[str, list[Limit]]) -> dict[str, Limit]:
     """`states` over the limits that hold, as `active` reads them (one read serves the states and the marks)."""
     found = {key: state(limits) for key, limits in held.items()}
     return {key: limit for key, limit in found.items() if limit is not None}
+
+
+def states_of(connection: Connection, keys: Mapping[str, Sequence[str]], now: datetime) -> dict[str, Limit]:
+    """`state` of each subscription of `keys` over the limits of every access key it is kept under (one read for all of
+    them): a record of an organization under its ID, the primary one of a further program under the family's key of the
+    organization as well (`own_key` with the family), as the access decision joins them."""
+    held = active(connection, [key for named in keys.values() for key in named], now)
+    found = {name: state([limit for key in named for limit in held.get(key, [])]) for name, named in keys.items()}
+    return {name: limit for name, limit in found.items() if limit is not None}
 
 
 def of(connection: Connection, key: str, now: datetime) -> Limit | None:
@@ -622,8 +638,8 @@ def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, dateti
 def _judge(seen: Observed, connection: Connection) -> tuple[str, datetime | None]:
     """The effect of an observation (module docstring) and, for an effect that is a limit's kind, its end."""
     key = seen.key
-    if key is None:
-        return NONE, None
+    if key is None or key.startswith(OPERATOR):
+        return NONE, None  # no access, or a token file, which is none any more (module docstring): never `grace`
     if seen.at - seen.provisioned < GRACE and (seen.before or seen.status not in REFUSALS):
         return GRACED, None
     if key.startswith(DFX_KEY):
@@ -680,8 +696,8 @@ _WRITTEN = "SELECT 1 FROM hub.credential WHERE id = %s AND updated_at > %s"
 def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
     """The subscription record of the access `key` was written after `since` (the owner's own record of the key's
     program, or the record of the organization the key names): the refused request may still have carried the token
-    its renewal revoked, so the refusal is no fact about the record of now. A token file has no record, and a removed
-    record no write."""
+    its renewal revoked, so the refusal is no fact about the record of now. A removed record has
+    no write."""
     if key.startswith(OWN):
         family, owner = owned(key)
         kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
@@ -881,21 +897,19 @@ def _works(connection: Connection, key: str, at: datetime, cause: str) -> int:
 
 
 def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> int:
-    """A readable reading of the access `key` taken at `fetched` (module docstring): it ends the block of a token
-    file made before it, the block of a record that is not confirmed and was made before it of the record's version
-    written before it, the block of the owner's own subscription that is not confirmed and was made before it while
-    the primary record's current version was written before it (`_OWN_WORKS`), when it shows the access used up
-    (`full`) a streak mark made before it, and when it shows the access free a mark from a provider's `retry_after`
-    made before it. The number of limits it ended."""
-    kinds = [*([BLOCKED] if key.startswith(OPERATOR) else []), *([EXHAUSTED] if full else [])]
+    """A readable reading of the access `key` taken at `fetched` (module docstring): it ends the block of a record that
+    is not confirmed and was made before it of the record's version written before it, the block of the owner's own
+    subscription that is not confirmed and was made before it while the primary record's current version was written
+    before it (`_OWN_WORKS`), when it shows the access used up (`full`) a streak mark made before it, and when it shows
+    the access free a mark from a provider's `retry_after` made before it. The number of limits it ended."""
     ended = 0
-    if kinds:
+    if full:
         ended += connection.execute(
-            "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = ANY(%s)"
+            "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = %s"
             " AND ended_at IS NULL AND at < %s",
-            (fetched, ENDED_BY_READING, key, kinds, fetched),
+            (fetched, ENDED_BY_READING, key, EXHAUSTED, fetched),
         ).rowcount
-    if not full:
+    else:
         ended += connection.execute(
             "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = %s"
             " AND reason = %s AND ended_at IS NULL AND at < %s",
@@ -967,11 +981,17 @@ def probation(connection: Connection, keys: Iterable[str], now: datetime) -> dic
     A later block needs no clause of its own: while it holds the record is `blocked` (which wins over a deferral), and
     once a reading or an answered request ended it, its end is the newer one; a block of an older version is no fact
     about the current one."""
+    return probation_sent(connection, keys, now)()
+
+
+def probation_sent(connection: Connection, keys: Iterable[str], now: datetime) -> Callable[[], dict[str, datetime]]:
+    """`probation` in two steps, as `rate_limited_sent`: its statement is sent now, the call of the result reads it."""
     wanted = sorted({key for key in keys if RECORD_RE.fullmatch(key)})
     if not wanted:
-        return {}
+        return dict
     values = {"keys": wanted, "now": now, "within": CONFIRMED_WITHIN, "record": RECORD_RE.pattern}
-    return {row[0]: row[1] for row in connection.execute(_PROBATION, values).fetchall()}
+    answer = connection.execute(_PROBATION, values)
+    return lambda: {row[0]: row[1] for row in answer.fetchall()}
 
 
 def _proven(
@@ -1071,12 +1091,12 @@ def refuse(connection: Connection, refused: Refused, now: datetime) -> bool:
     """Keep that the runner of a device refused the order `seq` of a session (module docstring: the runner's own
     check): the access the order names is no access on that device until `now + RUNNER_REFUSED_TIME`, for a record
     only while its version is the refused one. False for an order the hub never made; an order without an access
-    (it named none) makes no limit."""
+    (it named none) and one that names a token file, which is no access any more, make no limit."""
     row = connection.execute(_REFUSED_ORDER, (refused.session, refused.seq)).fetchone()
     if row is None:
         return False
     key = row[0]
-    if key is not None:
+    if key is not None and not key.startswith(OPERATOR):
         values = {
             "id": uuid7(int(now.timestamp() * 1000)),
             "key": key,

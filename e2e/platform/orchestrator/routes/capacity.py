@@ -2,12 +2,12 @@
 for the bottleneck warning (E2E-17; 08-monitoring.md sections 3 and 6, the `capacity_low` badge and the alert rule
 `agent-runner-capacity-low`).
 
-The runner computes `vm_slots_total = floor((physical RAM - AGENT_RUNNER_MEMORY_RESERVE_MIB) / VM memory)`
-(`agent_runner/vm/capacity.py`; the VM memory is the hub's `decisions.vm_size.memory_mib`, ADR-820, which the run sets
-from `E2E_VM_MEMORY_MIB`) and reports `capacity_low` when fewer than 10 % of the slots are free. With
-`{"slots": n}` the reserve becomes `physical - n * E2E_VM_MEMORY_MIB`, so the device offers exactly `n` slots; `n` no
-larger than the VMs it holds leaves no slot free. The runner reads the value at start, so a runner whose value changes
-is restarted (same home: identity, store and VMs stay, like `/runners/idle`); `null` restores the runner's default.
+The runner's RAM for VMs is the physical RAM less `AGENT_RUNNER_MEMORY_RESERVE_MIB` (`agent_runner/vm/capacity.py`), and
+it reports `capacity_low` when less than 10 % of that is free. With `{"slots": n}` - the test's own unit, the memory of
+`n` VMs of the run's size (`decisions.vm_size.memory_mib`, ADR-820, which the run sets from `E2E_VM_MEMORY_MIB`) - the
+reserve becomes `physical - n * E2E_VM_MEMORY_MIB`; `n` no larger than the VMs it holds leaves no room for another one.
+The runner reads the value at start, so a runner whose value changes is restarted (same home: identity, store and VMs
+stay, like `/runners/idle`); `null` restores the runner's default.
 Physical RAM is read on the runner device (`sysctl -n hw.memsize`). Answers
 `{runner: {"slots": n | null, "reserve_mib": m | null, "restarted": bool}}`.
 

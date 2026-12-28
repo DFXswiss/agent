@@ -37,9 +37,17 @@ Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md),
    A review record keeps no base, so the hub reads it from the stored deliveries of GitHub (`agent_hub.coordinator.basehold`): the delivery that brought the reviewed head names the present base, and no `edited` event since names a previous one.
    Every push to the base since then must have followed the one before it without force (`hub.core_branch.linear_since`, ADR-1661); a base whose pushes the hub does not follow is not proved.
    The newest of these pushes must have left the head the hub keeps for the base: `pushed_sha` moves only with a delivered push, `head_sha` also with a read of GitHub, and only when both are known and equal is that commit the proved tip.
-   The job names the base commit of the delivery and the proved tip, and the command takes them as `--reviewed-base` and `--base-tip`.
+   The job names a base commit and the proved tip, and the command takes them as `--reviewed-base` and `--base-tip`.
    It proves from the clone that the tip holds the base commit and that the present base holds the tip.
-   So a single force-push whose delivery is late or lost shows in the clone, whatever the hub knew when it wrote the job; two that undo each other do not ("Consequences", the open gap).
+   The base commit is the tip of the base that the comparison below read before GitHub's history (`kept_base`).
+   It holds everything the base had until then, so a base reset after the read lacks it, also when the hub got neither the push that brought a commit nor the reset.
+   A merge base would not do: two heads can have several, and GitHub names one.
+   So a single force-push whose delivery is late or lost shows in the clone, whatever the hub knew when it wrote the job.
+   Two missing deliveries that undo each other show in none of this.
+   Therefore the hub names a reviewed head only when its comparison of that very record with the present head ended with `own_change` and kept that tip (`hub.pull_record_comparison`, ADR-2930).
+   That comparison reads GitHub's own history of the base last, and any change, forced push or deletion of the base the history names up to then makes it `retargeted` instead.
+   It is made once per head and run and not repeated: a change of the base after it is left to the deliveries above and to the clone, which must still hold the kept tip and the proved tip.
+   Every other answer, and a missing one, gives the full review.
    The present base (`--base-sha`) must itself be the tip of a branch of the clone's remote and not hold the head, so neither the proved tip repeated nor the pull request's own branch passes for it.
    The clone's base need not be the proved tip itself: `develop` moves every few minutes, and a base that only moved on still holds everything the earlier review left out of its diff.
    Equality would make the reduced review practically unreachable and prove nothing more.
@@ -68,19 +76,19 @@ Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md),
    GitHub's review decision is empty also where a repository asks for no review, so the hub reads a change request from the facts it built for the head as well: only their `changes_requested` false counts as none.
    A head whose facts are not there yet waits for them at most as long as for a carry-over judgement (10 minutes), Review 2 from its Review 1 on; after that the review is the full one.
    The same wait holds while only the tip of the base is not proved, because the hub's two heads of the base differ, as they do for a moment after each push.
-   The hub reads all of this from its own database and asks GitHub nothing.
+   The coordinator reads all of this from its own database and asks GitHub nothing; the comparison of point 3 is the reader's, made once per head and run.
 6. **What does not change.**
    Release reviews, the security review before `main`, the merge of `main` by a person, the light checks at the new head, and the reviews of repositories that keep review comments.
 
 ## Relation to ADR-2930
 
 The decision of pull request 2930 carries both records over to a head whose own change is proved unchanged, or whose only conflict lies in the two result lists; such a head needs no review.
-Since 2026-12-27 that holds for a conflict in any CSV file, not only in the two lists (ADR-2930, points 18 to 24).
+Since 2026-12-27 that holds for a conflict in any CSV file, not only in the two lists (ADR-2930, points 18 to 24), and for one in a Markdown file ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
+A commit that changes only CSV files keeps both records too, but it is a commit of the branch's own here: a code conflict resolved after it gets the full review.
 This decision is for the head where that proof fails because a conflict was resolved.
-Neither needs the other's code: without the carry-over such a head gets the reduced review, and without this decision the full one.
-Both walk the line of the head and accept only merges of the base; that decision compares the own change of both heads with the present base, which is the same at both heads after a change of the base, so the proof of point 3 stands here on its own.
-That pull request also reads GitHub's own history of the pull request's base: changed, force-pushed, deleted (`RETARGETS` and `retargeted` in its `agent_hub.pulls.review_carry`).
-Once it is on `develop`, the reduced review uses that same proof instead of a second one, which closes the open gap below.
+Both walk the line of the head and accept only merges of the base; that decision compares the own change of both heads with the present base, which is the same at both heads after a change of the base, so that comparison alone does not prove the base.
+It also reads GitHub's own history of the pull request's base: changed, force-pushed, deleted (`RETARGETS` and `retargeted` in `agent_hub.pulls.review_carry`).
+Since 2026-12-27 it reads that history for a head with another own change too, and the reduced review needs the answer (point 3), so there is one such proof and not two.
 
 ## Consequences
 
@@ -91,13 +99,15 @@ Once it is on `develop`, the reduced review uses that same proof instead of a se
 - A base the hub does not list, such as another feature branch, has no kept history of its pushes, so its pull requests get the full review.
 - A lost delivery mostly ends in the full review: without the one that brought the head there is no proof, and a single lost change of the base disagrees with the mirror, the reader or the change back.
 - A lost or late push breaks the history at the next push; until then the hub's two heads of the base disagree, or the base of the clone no longer holds the proved tip.
-- **Open gap:** two missing deliveries that undo each other are not seen, and code can then pass without any review.
-  Either the pull request was moved to another base and back, or the base was pushed and forced back, and the hub got neither delivery.
+- Two missing deliveries that undo each other were an open gap until 2026-12-27.
   For example the base advances for a while to a commit the reviewed head contains, and the earlier review leaves that commit out of its diff.
-  The base is then reset, and a clean merge of it brings the commit back into the pull request's diff: the class is `merge`, and nobody has read it.
-  A review record keeps no base, so nothing shows then which base that review read.
-  The gap is not harmless; it stays until the proof of pull request 2930 is used ("Relation to ADR-2930").
-  The open rows of `hub.gh_delivery_gap` name no repository and no pull request, so reading them would hold every pull request of every repository back while any delivery is missing.
+  The base is then reset, and a clean merge of it brings the commit back into the pull request's diff, where nobody has read it.
+  GitHub's own history names both changes when they came before the comparison of point 3 read it.
+  When the base is reset after that read, the clone's base no longer holds the kept tip, and the review is the full one.
+  A comparison stored before migration `20261227142100_comparison_kept_base` says nothing about the history, so its head gets the full review.
+- A pull request whose history names a change of the base when the comparison reads it gets the full review for that conflict resolution and every later one, also when its newest reviews came after the change.
+  So does a pull request of a core repository into another branch than its working branch, because the hub compares no heads there (ADR-2930).
+  So does every head whose comparison proves nothing: 300 or more changed files, more than 20 merges since the reviewed head, or a file whose content GitHub does not give.
 
 ## Alternatives considered
 

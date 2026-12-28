@@ -7,26 +7,38 @@ left for it (`ItemContext.together`).
   for the server once.
 - What the server refuses inside the pipeline is answered as before: a value it refuses as data rejects the item at
   fault alone, a deadlock runs the push once more, any other failure fails the push and stores nothing.
+- A `usage` or `run_usage` item whose date does not exist is refused alone.
 """
 
 from __future__ import annotations
 
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.billing.outbox import measured
+from agent_hub.central import runs
 from agent_hub.consumption import outbox as consumption
 from agent_hub.costs import record
+from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.outbox import process, routes
+from agent_hub.outbox.base import session_facts
 from agent_hub.outbox.bodies import RawItem
 from agent_hub.subscriptions import tokens
 from agent_hub.usage import outbox as usage
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.outbox.support import DELTA, Outbox, item, new_vm
 from tests.platform.hub.outbox.test_early_items import Runtime, held, metrics
 
 TABLES = ("usage_counter", "usage_model_counter", "cost_hour", "usage_daily", "token_usage", "reservation_counter")
@@ -35,6 +47,10 @@ WRITES = (consumption.UPSERT, record.UPSERT_RESERVED, tokens.UPSERT, usage.UPSER
 """The statements of the common rows in the order a push runs them: by their writers' names, each writer's own order."""
 FULL = 2**63 - 1 - 5
 """A counter with room for five more."""
+WHOLE: tuple[int | None, tuple[int, ...]] = (None, ())
+"""A run of `process` that takes what it can (`Sent.runs`)."""
+HOLD_AUDIT = "SELECT pg_advisory_xact_lock(%s)"
+COUNTERS_FREE = "SELECT 1 FROM hub.usage_counter WHERE session_id = ANY(%s::uuid[]) FOR UPDATE NOWAIT"
 
 
 def _stored(connection: Any) -> dict[str, list[str]]:
@@ -52,11 +68,12 @@ def _used(outbox: Outbox, seq: int, session: str, model: str | None = None, **fi
 
 
 class Sent:
-    """The statements of the pushes by their text, in the order they were sent, and the runs of `process`."""
+    """The statements of the pushes by their text, in the order they were sent, and the runs of `process`: the most new
+    items of each and the items it rejects."""
 
     def __init__(self) -> None:
         self.all: list[str] = []
-        self.runs: list[bool] = []
+        self.runs: list[tuple[int | None, tuple[int, ...]]] = []
 
     def common(self) -> list[str]:
         """The common rows' statements in their order, each repetition once."""
@@ -77,7 +94,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> Sent:
 
     def run(*args: Any, **kwargs: Any) -> Any:
         found.all.clear()
-        found.runs.append(kwargs["together"])
+        found.runs.append((kwargs["limit"], kwargs["refused"]))
         return original(*args, **kwargs)
 
     monkeypatch.setattr(timing, "statement_done", counted)
@@ -101,9 +118,8 @@ def test_a_push_stores_the_rows_its_usage_items_stored_one_by_one(outbox: Outbox
         with outbox.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
             raw = [RawItem.model_validate(found) for found in items]
             root = outbox.hub.config.platform_root_key
-            process.process(
-                connection, UUID(outbox.device.id), raw, now=outbox.hub.clock(), root_key=root, together=False
-            )
+            for one in raw:  # a part of its own for each item
+                process.process(connection, UUID(outbox.device.id), [one], now=outbox.hub.clock(), root_key=root)
             wanted = _stored(connection)
         response = outbox.push(*items, pace=False)
         assert {result["status"] for result in response.json()["results"]} == {"ok"}, response.text
@@ -164,12 +180,229 @@ def test_a_value_the_database_refuses_in_the_pipeline_rejects_its_item_alone(
         (4, "rejected", "not_found"),
         (5, "ok", None),
     ]
-    assert sent.runs == [True, False]
+    # three parts: four items, two, item 2 alone; the three behind it, item 3 alone and refused; the last two
+    assert sent.runs == [WHOLE, (2, ()), (1, ()), WHOLE, (1, ()), (1, (3,)), WHOLE]
     assert outbox.desk.rows(f"SELECT requests FROM hub.{table} WHERE session_id = %s", session) == [(FULL + 4,)]
     # the rejected item left nothing in the other tables either, and each rejection its one audit row
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", other) == [(3,)]
     assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [3, 4]
     assert outbox.position() == 5
+
+
+def test_items_the_push_holds_twice_or_stored_before_are_answered_beside_a_refused_value(outbox: Outbox) -> None:
+    good, full = _full(outbox)
+    refused = outbox.usage(4, full, requests=6)
+    items = [outbox.usage(2, full), outbox.usage(3, good), outbox.usage(3, good), refused, refused]
+    items[1]["body"]["delta"] = items[2]["body"]["delta"] = {**DELTA, "requests": 2}
+    assert outbox.statuses(*items) == [
+        (2, "replayed", None),
+        (3, "ok", None),
+        (3, "replayed", None),
+        (4, "rejected", "request_invalid"),
+        (4, "replayed", None),
+    ]
+    assert _requests(outbox, good) == 1 + 2
+    assert _requests(outbox, full) == FULL
+    assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [4]
+
+
+def test_one_refused_value_among_many_items_rejects_its_item_alone(outbox: Outbox) -> None:
+    """The push ends, and the runner's next pushes, if it takes any, store what it left."""
+    good, full = _full(outbox)
+    many, bad = 40, 25
+    items = [outbox.usage(seq, full, requests=6) if seq == bad else outbox.usage(seq, good)
+             for seq in range(3, 3 + many)]  # fmt: skip
+    answers: list[tuple[int, str, str | None]] = []
+    pushes = 0
+    while len(answers) < many:
+        begun = time.perf_counter()
+        found = outbox.statuses(*items[len(answers) :])
+        print(f"\nrefused-among-many items={many - len(answers)} answered={len(found)}"
+              f" request_ms={(time.perf_counter() - begun) * 1000:.1f}")  # fmt: skip
+        assert found, "a push stored nothing"
+        answers += found
+        pushes += 1
+    assert pushes <= 2
+    assert answers == [
+        (seq, "rejected", "request_invalid") if seq == bad else (seq, "ok", None) for seq in range(3, 3 + many)
+    ]
+    assert _requests(outbox, good) == 1 + many - 1
+    assert _requests(outbox, full) == FULL
+    assert outbox.rejected_audit() == [{"origin_seq": bad, "item_kind": "usage", "code": "request_invalid"}]
+
+
+def test_a_push_that_ends_before_the_refused_item_is_continued_by_the_next_one(outbox: Outbox, sent: Sent) -> None:
+    """The refused item is the last but one of forty: the four parts of the first push store 20, 10, 5 and 2 items. The
+    runner pushes the rest from the acknowledged item on; nothing is lost, and nothing counts twice."""
+    good, full = _full(outbox)
+    last, bad = 42, 41
+    items = [outbox.usage(seq, full, requests=6) if seq == bad else outbox.usage(seq, good)
+             for seq in range(3, last + 1)]  # fmt: skip
+    sent.runs.clear()
+    first = outbox.ok(*items)
+    assert first == {
+        "acked_through": 39,
+        "results": [{"origin_seq": seq, "status": "ok"} for seq in range(3, 40)],
+    }
+    assert sent.runs == [WHOLE, (20, ()), WHOLE, (10, ()), WHOLE, (5, ()), WHOLE, (2, ())]
+    assert (outbox.position(), _requests(outbox, good), outbox.rejected_audit()) == (39, 1 + 37, [])
+    rest = items[first["acked_through"] - 2 :]
+    assert outbox.statuses(*rest) == [(40, "ok", None), (bad, "rejected", "request_invalid"), (last, "ok", None)]
+
+    def stored() -> tuple[Any, ...]:
+        return outbox.position(), outbox.receipts(), _requests(outbox, good), _requests(outbox, full)
+
+    receipts = [
+        (seq, "usage", "rejected", "request_invalid") if seq == bad else (seq, "usage", "ok", None)
+        for seq in range(1, last + 1)
+    ]
+    assert stored() == (last, receipts, 1 + 39, FULL)
+    rejected = [{"origin_seq": bad, "item_kind": "usage", "code": "request_invalid"}]
+    assert outbox.rejected_audit() == rejected
+    # a late copy of the whole push changes nothing
+    assert outbox.statuses(*items) == [(seq, "replayed", None) for seq in range(3, last + 1)]
+    assert stored() == (last, receipts, 1 + 39, FULL)
+    assert outbox.rejected_audit() == rejected
+
+
+def _full(outbox: Outbox) -> tuple[str, str]:
+    """Two sessions with a counter row, pushed as items 1 and 2; the second one's has room for five more requests."""
+    good, full = (outbox.session()[1] for _ in range(2))
+    outbox.ok(outbox.usage(1, good), outbox.usage(2, full))
+    outbox.desk.execute(f"UPDATE hub.usage_counter SET requests = {FULL} WHERE session_id = %s", full)
+    return good, full
+
+
+def _requests(outbox: Outbox, session: str) -> int:
+    return int(outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session)[0][0])
+
+
+def _first(outbox: Outbox, kind: str, session: str) -> tuple[list[Json], tuple[str, str]]:
+    """What a push begins with, from the device's next number on, and the row its handler locks (table and ID):
+    nothing for `usage`, else an item whose handler locks a row other writers lock before the audit lock - the VM's
+    (`agent_hub.vmswitch.service`) or the owner's principal (`agent_hub.credentials.records.lock_owner`)."""
+    if kind == "vm_state":
+        vm = new_vm()
+        outbox.ok(outbox.vm(3, vm))
+        return [outbox.vm(4, vm, "stopped")], ("vm", vm)
+    if kind == "access_observation":  # a refusal of the owner's own subscription, by an order made two minutes ago
+        [(owner,)] = outbox.desk.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+        outbox.desk.execute(
+            "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source,"
+            " candidates, applied, decided_at) VALUES (%s, %s, 1, %s, %s, 'start', 'subscription', 'own', '[]', true,"
+            " %s)",
+            new_id(),
+            session,
+            outbox.desk.org,
+            outbox.device.id,
+            outbox.now(-120),
+        )
+        body = {"session_id": session, "seq": 1, "status": "429", "at": outbox.now()}
+        return [item(3, kind, body)], ("principal", owner)
+    return [], ("", "")
+
+
+def _mixed(begun: list[Json], good: str, full: str, outbox: Outbox) -> tuple[list[Json], list[tuple[Any, ...]]]:
+    """`begun`, an item that writes a counter row, one whose row overflows and one that is refused; their answers."""
+    at = begun[0]["origin_seq"] + 1 if begun else 3
+    items = [*begun, outbox.usage(at, good), outbox.usage(at + 1, full, requests=6), outbox.usage(at + 2, new_id())]
+    return items, [
+        *((found["origin_seq"], "ok", None) for found in begun),
+        (at, "ok", None),
+        (at + 1, "rejected", "request_invalid"),
+        (at + 2, "rejected", "not_found"),
+    ]
+
+
+def _before_the_second_run(monkeypatch: pytest.MonkeyPatch, step: Callable[[], Any]) -> None:
+    """Call `step` once the push was rolled back for the refused value, before it runs again."""
+    runs: list[int] = []
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        runs.append(1)
+        if len(runs) == 2:
+            step()
+        return process.process(*args, **kwargs)
+
+    monkeypatch.setattr(routes, "process", run)
+
+
+@pytest.mark.parametrize("first", ["usage", "vm_state", "access_observation"])
+def test_a_push_run_again_for_a_refused_value_holds_no_counter_row_while_it_waits_for_the_audit_lock(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """Every push takes the audit lock before the common rows. Before, the run after a refused value wrote them item by
+    item and took the audit lock for its rejections behind them, so it could deadlock with any other push."""
+    good, full = _full(outbox)
+    items, wanted = _mixed(_first(outbox, first, good)[0], good, full, outbox)
+    answers: list[Any] = []
+    pushing = threading.Thread(target=lambda: answers.append(outbox.statuses(*items)))
+    with outbox.hub.pool.connection() as other, other.transaction():
+        _before_the_second_run(monkeypatch, lambda: other.execute(HOLD_AUDIT, (AUDIT_LOCK,)))
+        pushing.start()
+        until_waiting(outbox.hub.pool, what="the push (for the audit lock)")
+        with outbox.hub.pool.connection() as beside, beside.transaction():
+            try:
+                free = len(beside.execute(COUNTERS_FREE, ([good, full],)).fetchall())
+            except psycopg.errors.LockNotAvailable:
+                free = 0
+    pushing.join(30)
+    assert answers == [wanted]
+    assert free == 2, "the push holds a counter row while it waits for the audit lock"
+    assert _requests(outbox, full) == FULL
+
+
+@pytest.mark.parametrize("first", ["vm_state", "access_observation"])
+def test_a_push_run_again_for_a_refused_value_waits_for_the_row_of_its_first_item_without_the_audit_lock(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """The writers of a VM's row and of an owner's principal hold that row and then audit, without a second try."""
+    good, full = _full(outbox)
+    begun, (table, key) = _first(outbox, first, good)
+    items, wanted = _mixed(begun, good, full, outbox)
+    answers: list[Any] = []
+    pushing = threading.Thread(target=lambda: answers.append(outbox.statuses(*items)))
+    with outbox.hub.pool.connection() as other, other.transaction():
+        hold = f"SELECT 1 FROM hub.{table} WHERE id = %s FOR UPDATE"
+        _before_the_second_run(monkeypatch, lambda: other.execute(hold, (key,)))
+        pushing.start()
+        until_waiting(outbox.hub.pool, what=f"the push (for the row of {table})")
+        with outbox.hub.pool.connection() as beside, beside.transaction():
+            free = beside.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
+    pushing.join(30)
+    assert answers == [wanted]
+    assert free == (True,), f"the push holds the audit lock while it waits for the row of {table}"
+
+
+@pytest.mark.parametrize("kind", ["usage", "run_usage"])
+def test_a_usage_item_with_an_impossible_date_is_refused_alone(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The form of `at` is right and its date does not exist. Before, the push failed, and every retry with it."""
+    session = outbox.session()[1]
+    # a placed run of the session whose grant this device issued (`agent_hub.central.runs.facts`)
+    monkeypatch.setattr(runs, "facts", lambda context, _placement: session_facts(context, session))
+    impossible = outbox.usage(2, session)
+    if kind == "run_usage":
+        run = {"placement_id": new_id(), "model": "m-1", "delta": DELTA, "cost_basis": "provider"}
+        impossible = item(2, kind, {**run, "access_origin": "platform"})
+    impossible["body"]["at"] = "2026-02-31T00:00:00.000Z"
+    items = [outbox.usage(1, session), impossible, outbox.usage(3, session)]
+    assert outbox.statuses(*items) == [(1, "ok", None), (2, "rejected", "request_invalid"), (3, "ok", None)]
+    assert sent.runs == [WHOLE]
+    assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(2,)]
+    assert outbox.rejected_audit() == [{"origin_seq": 2, "item_kind": kind, "code": "request_invalid"}]
+    assert outbox.statuses(*items) == [(seq, "replayed", None) for seq in (1, 2, 3)]
+
+
+def test_the_time_of_a_charge_refuses_an_impossible_date() -> None:
+    """The handlers of the billing and the subscriptions area read the same `at` behind the base handler."""
+    now = datetime(2026, 11, 20, tzinfo=UTC)
+    context: Any = SimpleNamespace(now=now)
+    assert measured(context, None) == measured(context, "2026-11-21T00:00:00.000Z") == now
+    with pytest.raises(HubError) as refused:
+        measured(context, "2026-02-31T00:00:00.000Z")
+    assert refused.value.code == "request_invalid"
 
 
 def _failing(monkeypatch: pytest.MonkeyPatch, sqlstate: str, times: int) -> list[int]:
@@ -194,7 +427,7 @@ def test_a_deadlock_inside_the_pipeline_runs_the_push_once_more(
     session = outbox.session()[1]
     calls = _failing(monkeypatch, "40P01", 1)
     assert outbox.statuses(outbox.usage(1, session), Runtime(outbox)(2, session)) == [(1, "ok", None), (2, "ok", None)]
-    assert (len(calls), sent.runs) == (2, [True, True])
+    assert (len(calls), sent.runs) == (2, [WHOLE, WHOLE])
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(1,)]
     assert held(outbox, session) == 5_000
     _failing(monkeypatch, "40P01", 2)
@@ -210,7 +443,7 @@ def test_any_other_failure_inside_the_pipeline_fails_the_push_and_stores_nothing
     with monkeypatch.context() as patch:
         _failing(patch, "23503", 1)  # a foreign key: the hub's own state, never an item's content
         assert outbox.push(*items).status_code >= 500
-    assert sent.runs == [True]
+    assert sent.runs == [WHOLE]
     assert (outbox.position(), outbox.receipts(), outbox.rejected_audit()) == (0, [], [])
     assert outbox.desk.rows("SELECT count(*) FROM hub.usage_counter WHERE session_id = %s", session) == [(0,)]
     # the connection went back to the pool usable, and the retry stores the items

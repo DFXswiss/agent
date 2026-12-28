@@ -10,8 +10,9 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
   kind (the recorded `model_access` of the local session):
   * `platform`: OpenRouter's `usage.cost` (`cost_basis: provider`); a response without cost (refused or failed
     request) costs 0;
-  * `api_key`: catalog list price of the record's model times its tokens (`list_price`);
-  * `subscription`: the same list price as an equivalent (`subscription_equivalent`);
+  * `api_key`: catalog list price of the record's model times its tokens (`list_price`), priced per request, so a
+    model's higher price of long requests holds for exactly those;
+  * `subscription`: the same list price as an equivalent (`subscription_equivalent`), alike for every agent program;
   Claude Code's own cost figures are never used (they price unknown models as Opus, Spike C).
 - `context_used_tokens` = `input + cache_read + cache_write` of the latest request and `context_window_tokens` =
   the catalog window the gateway used. A request that carried no context (a refusal before the upstream, a failed
@@ -28,7 +29,10 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
   whose instruction the request follows from, `credentials.acting.stamp` when the record is handled (a main session:
   the acting user of its turn; a child: the acting user of its `subagent.request`); null when unknown.
 - `subscription_id` (ADR-103), only towards a hub whose device state has `subscriptions.api >= 2`: the
-  subscription record that served the request (`model.served`); null for any other access.
+  subscription record that served the request (`model.served.of_request`): the one the guest's record names, for an
+  older guest the only one the session ever held - never the one the session runs on when the record is handled -, else
+  null; `subscription_unknown: true` beside a null where a subscription may have served it, only towards a hub with
+  `subscriptions.usage_unknown`.
 
 **The hub keeps the limits** (KONZEPT E-73, ADR-818 section 6): this device marks no access used up, blocked or
 deferred and moves no session - the pool's refusals and the exhaustion check, which did that here until ADR-818, are
@@ -209,7 +213,7 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     if hub_queue.api(journal.env.desired):
         item["triggered_by"] = await acting.stamp(conn, session)
     if served.api(journal.env.desired):
-        item["subscription_id"] = await served.subscription(conn, session)
+        item.update(await served.of_request(conn, journal.env.desired, session, body))
     await merge.add(conn, journal.env, item)
     remembered.last[session.id] = (item["context_used_tokens"], item["context_window_tokens"])
     _foreign(journal.env, session, body.get("status"), body.get("model"))

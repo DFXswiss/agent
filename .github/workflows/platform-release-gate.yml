@@ -6,11 +6,11 @@
 # DFXswiss/agent#1560): its description says how many of the items passed and which are open or failed, and its link
 # opens the judging run, whose job summary lists every item - each light check, the heavy results, each
 # record - with its state, its detail and its deciding run, job log or comment, and every job that did not pass with a
-# link to its log. The ruleset of main in docs/platform/runbooks/ci-rules/main.json requires the status `release gate`
-# from the source GitHub Actions; once an administrator applied it, that status holds the merge (owner's choice "c" of
-# 2026-12-16), since the required `pull_request` run of this workflow always ends green unless it breaks. Until then
-# only the hub's merges wait for it, and GitHub lets a person merge past a red gate (ADR-2559 point 15). No check,
-# status, job or workflow name of it contains the name of the standard.
+# link to its log. Only the hub's merges wait for that status (exception: ADR-1821 section 12): no ruleset of main
+# requires it, and GitHub lets a person merge past a red gate (ADR-2559 point 15). Nobody applies
+# docs/platform/runbooks/ci-rules/main.json as it stands, since it has no bypass for the owner (ADR-1921, amendment of
+# 2026-12-27); it lists what the release into main needs. The `pull_request` run of this workflow always ends green
+# unless it breaks. No check, status, job or workflow name of it contains the name of the standard.
 #
 # An item status (`release gate / release review`, `release gate / Cloudflare security review`) is created on no head,
 # and no ruleset requires one. A head that already carries one (posted by an older gate file) keeps it updated under
@@ -39,30 +39,28 @@
 # branch of this repository - a person or an agent - can add a workflow with a `push` or `pull_request` trigger and
 # `statuses: write`, and GitHub runs it on that push before any review (the limit of ADR-902 that platform-static.yml
 # names), with the source GitHub Actions; other tokens with the right to write statuses exist as well (the App of the
-# guard action, the dispatch token of the deploy workflow, a personal token). The ruleset's source GitHub Actions
-# keeps out the other tokens, not a workflow a branch adds; the owner accepted that residual with the choice "c"
-# (ADR-1065 section 8). The rule "Require workflows to pass" for this file holds nothing by the run's conclusion,
-# which is green.
+# guard action, the dispatch token of the deploy workflow, a personal token). The owner accepted that residual with the
+# choice "c" (ADR-1065 section 8). The conclusion of this run says nothing about the gate, since it is green.
 #
 # A skipped job counts as passed for a required workflow. This job is skipped for every pull request into main that is
-# not staging of this repository (another head branch, a fork), so for those it holds nothing by itself: there the
-# required workflow `platform-release-source.yml` (`release source branch`), which runs a job on every pull request
-# into staging or main and fails in its first step for any head other than staging of this repository opened by the
-# release automation, blocks the merge. Both files belong under "Require workflows to pass" of main's ruleset.
+# not staging of this repository (another head branch, a fork), so for those it says nothing by itself: there
+# `platform-release-source.yml` (`release source branch`), which runs a job on every pull request into staging or main,
+# fails in its first step for any head other than staging of this repository opened by the release automation.
 #
-# The required run is the `pull_request` run of the head (owner's choice "c" of 2026-12-16, ADR-1065 amendment of
-# 2026-12-16): it judges like every other run, posts the statuses and ends green; only a run that breaks ends red. The
-# merge into main is held by the required status `release gate`, which main's ruleset accepts only from the source
-# GitHub Actions. A cancelled or red required run while a record is still open would leave a red check on the newest
+# The `pull_request` run of the head (owner's choice "c" of 2026-12-16, ADR-1065 amendment of 2026-12-16) judges like
+# every other run, posts the statuses and ends green; only a run that breaks ends red. The verdict is the status
+# `release gate` alone. A cancelled or red run while a record is still open would leave a red check on the newest
 # staging commit, which the owner refused ("auf dem neusten commit, da verlange ich grüne ci"). The status stays
 # forgeable by a workflow a branch adds, as above.
 #
 # It starts nothing, and no other workflow, no schedule and no controller starts a heavy suite either (ADR-2559). The
 # gate only reads docs/platform/test-results.csv and docs/platform/measurements/response-times.csv, at exactly the
 # head, so no heavy suite runs on a staging head; what the release needs of them says "What a pull request tests and
-# measures":
-# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
-# The
+# measures": https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md
+# This gate is not the first to read them: platform-pr-check runs the checks of both lists on every pull request into
+# develop and on develop itself, on whose red `check` the hub does not merge develop -> staging
+# (scripts/list_checks.py, ADR-2559, amendment of 2026-12-27).
+# Here every row counts, whoever caused it, at the moment of judging. The
 # item `heavy results` comes from scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head
 # as data and runs nothing of them, and which finds each heavy test in the source of the head, so a run without a
 # fresh pass and a test that belongs to no run hold the release. The script itself is checked out from the commit of
@@ -70,9 +68,19 @@
 #
 # When it judges: like an ordinary check, when the release pull request staging -> main of this repository is opened or
 # reopened and when a commit is pushed to it (`opened`, `reopened`, `synchronize`), and when a person re-runs the newest
-# run with GitHub's own button (owner's order of 2026-12-26). Nothing else starts it: no schedule, no comment, no run of
-# another workflow and no dispatch. GitHub holds the `opened` run of a pull request the release automation opened until
-# a person approves it (the header of auto-release-pr.yaml).
+# run with GitHub's own button (owner's order of 2026-12-26). GitHub holds the `opened` run of a pull request the
+# workflow token opened until a person approves it, so that run never judged the first head by itself. Since the owner's
+# order of 2026-12-28 the release automation therefore starts this check once by a dispatch on staging with the number
+# of the pull request it just opened (`pr`, auto-release-pr.yaml), as it does for the release source check. Nothing else
+# starts it: no schedule, no comment and no run of another workflow.
+#
+# A dispatched run judges by the same rules and posts the same status. Its job runs on staging only, and its commit is
+# the tip of staging at its start; it judges only the open pull request into main from staging of this repository
+# whose head is that commit. With any other number it judges nothing, sets `release gate` of its own commit to
+# `pending` and ends red: older runs count it as the newest judging run, so an older `success` must not stand behind
+# it. So a dispatch cannot put a status on any other commit, nor let another pull request decide about the commit of
+# the release. A held `opened` run that a person approves later judges by the same rules, or ends as superseded when
+# it is the older run.
 #
 # What changes after the push changes no status by itself: the two review records, which people post after the push, a
 # light check that ends later or runs again, and a result, a measurement or an ignored row whose time ends. So the
@@ -83,14 +91,15 @@
 # Which file runs: the `pull_request` run of the release pull request runs the file and the scripts of its merge ref
 # `refs/pull/<n>/merge`, whose tree for a release pull request is the tree of staging (run 50496656518 of #1805: event
 # `pull_request`, merge ref 5fe54c59 with the tree of staging ce2eb13e, `actions: read`); a re-run uses the same commit
-# again. Every commit of staging came through a reviewed pull request, the job judges no other head branch, and
-# `release source branch` fails every pull request into main from another one, so no pull request brings a gate of its
-# own that lets it into main.
+# again, and a dispatched run the file of the commit of staging it judges. Every commit of staging came through a
+# reviewed pull request, the job judges no other head branch, and `release source branch` fails every pull request into
+# main from another one, so no pull request brings a gate of its own that lets it into main.
 #
-# Every judging run judges the pull request that started it at the commit of its event (PULL_NUMBER, PULL_HEAD), posts
-# the statuses that changed on that commit and ends green; it looks for no other pull request, and when its own is not
-# open into main it posts nothing. A re-run judges the same commit again, so a newer commit whose run GitHub
-# dropped keeps no status, which holds the merge, until the pull request is closed and reopened or gets a commit.
+# Every judging run judges the pull request that started it, or that its dispatch names, at the commit of its event
+# (PULL_NUMBER, PULL_HEAD), posts the statuses that changed on that commit and ends green; it looks for no other pull
+# request, and when the one of its event is not open into main any more it posts nothing. A re-run judges the same
+# commit again, so a newer commit whose run GitHub dropped keeps no status, so the hub does not merge, until the pull
+# request is closed and reopened or gets a commit.
 #
 # Order without a cancelled check: no run of this workflow is in a shared concurrency group, so GitHub cancels none of
 # them; a superseded run that GitHub cancelled would leave a cancelled check run on the newest staging commit, and
@@ -125,8 +134,9 @@
 # conclusions, attempt numbers, counts, times, the names of heavy runs and tests in the head and comment IDs only,
 # never from a
 # comment, a title or a branch name. A judging run that breaks sets the overall `release gate` to `pending` ("could
-# not judge this head", or "not judged: the time limit ..."), which blocks the merge (fail closed). The status belongs
-# to the commit, so a newer head starts without one: a missing required status blocks the merge as well.
+# not judge this head", or "not judged: the time limit ..."), and the hub does not merge then (fail closed). The
+# status belongs to the commit, so a newer head starts without one, and the hub does not merge on a missing one
+# either.
 #
 # Counted runs: for each light workflow (platform-static, platform-pr-check) the newest run of the workflow file at
 # that head SHA among the runs of event `push` or `workflow_dispatch` of this repository decides (a `pull_request` run
@@ -161,6 +171,12 @@ on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: the number of the open release pull request staging -> main whose head this run judges
+        required: true
+        type: string
 
 permissions:
   # reads the runs and their jobs; it dispatches nothing
@@ -177,8 +193,9 @@ jobs:
     # counts as passed) on every pull request into main that is no release pull request.
     name: release gate run
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.head_ref == 'staging' && github.base_ref == 'main'
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging') ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'staging' && github.base_ref == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
@@ -196,8 +213,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PULL_NUMBER: ${{ github.event.pull_request.number }}
-          PULL_HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+          PULL_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+          PULL_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           SERVER: ${{ github.server_url }}
           # Bound the wait for older judgments. An undecided head stays pending until this check runs again.
           ORDER_WAIT_SECONDS: "15"
@@ -268,11 +286,16 @@ jobs:
           RETRIES = 3
           RETRY_SECONDS = 5
           NOT_JUDGED = "could not judge this head; re-run this check"
+          WRONG_PULL = "started by hand for another pull request; start this check with the number of the open release"
           OUT_OF_TIME = f"not judged: the time limit of {JUDGE_SECONDS:g} s ran out; re-run this check"
 
 
           class Superseded(Exception):
               """A newer judging run of this workflow exists: this run stops and ends green."""
+
+
+          class WrongPull(Exception):
+              """The number of a dispatch is not the open release pull request of this commit: nothing is judged."""
 
 
           def retry_seconds():
@@ -291,6 +314,8 @@ jobs:
               """After the judgement broke with `error`: the time to post `pending`, and the text of that status."""
               global ends_at
               ends_at = STARTED + JUDGE_SECONDS + CLOSING_SECONDS
+              if isinstance(error, WrongPull):
+                  return WRONG_PULL
               return OUT_OF_TIME if isinstance(error, subprocess.TimeoutExpired) else NOT_JUDGED
 
 
@@ -349,7 +374,7 @@ jobs:
               longer decides. An entry that links this evaluation's own run (the overall status) compares only the
               link's fragment, the digest of every item, since every evaluation is another run. Before it posts, a run
               that is superseded stops (`ordered`); the fail-closed `pending` of a broken run is posted without that
-              check, since a pending status never lets a merge pass."""
+              check, since the hub never merges on a pending status."""
               own = wanted["url"].partition("#")[0] == os.environ.get("RUN_URL", "")
               have = current.get(wanted["context"])
               if have is not None and have[:2] == (wanted["state"], wanted["description"]) and (
@@ -576,8 +601,8 @@ jobs:
           def list_item(repo, head, name, kind, script, path):
               """The item of one of the two lists, the file `path` of exactly this head: the results of the heavy tests
               or the response times. The check `script` comes from the commit of this workflow file and reads the head
-              as data; it starts no test and measures nothing. A head that could not be read is pending, which holds
-              the merge as well, and is read again when this check runs again.
+              as data; it starts no test and measures nothing. A head that could not be read is pending, so the
+              hub does not merge it either, and is read again when this check runs again.
               A check that is not done in time breaks the run, which then posts `pending` before its job is killed."""
               server = os.environ.get("SERVER", "https://github.com")
               url = f"{server}/{repo}/blob/{head}/{path}"
@@ -769,20 +794,35 @@ jobs:
               sys.exit(1)
 
 
+          def dispatched():
+              return os.environ.get("EVENT") == "workflow_dispatch"
+
+
           def own_pull():
-              """The number and the head commit of the pull request whose event started this run; a re-run has the same
-              ones."""
+              """The number and the head commit of the pull request whose event started this run, or of its dispatch; a
+              re-run has the same ones. The number of a dispatch is an input, which `release_pull` checks."""
               number, head = os.environ.get("PULL_NUMBER", ""), os.environ.get("PULL_HEAD", "")
-              if not number.isdigit() or not SHA.fullmatch(head):
+              if not (dispatched() or re.fullmatch(r"[0-9]+", number)) or not SHA.fullmatch(head):
                   stop("no pull request of its own; nothing judged")
               return number, head
 
 
           def release_pull(repo, number, head):
               """The pull request `number` as this run judges it, at the commit `head` of its event, or None when it is
-              not open into main any more. A newer commit has a run of its own."""
+              not open into main any more. A newer commit has a run of its own. The number of a dispatch is an input, not
+              a fact of GitHub: it must name the open pull request into main from staging of this repository whose head
+              is `head`, else `WrongPull`."""
+              wrong = WrongPull(f"commit {head} is not the head of an open release pull request with the given number")
+              if dispatched() and not re.fullmatch(r"[0-9]+", number):
+                  raise wrong
               pull = api(f"repos/{repo}/pulls/{number}")
-              if pull.get("state") != "open" or (pull.get("base") or {}).get("ref") != "main":
+              is_open = pull.get("state") == "open" and (pull.get("base") or {}).get("ref") == "main"
+              if dispatched():
+                  own = pull.get("head") or {}
+                  found = (own.get("sha"), own.get("ref"), (own.get("repo") or {}).get("full_name"))
+                  if not is_open or found != (head, "staging", repo):
+                      raise wrong
+              if not is_open:
                   return None
               return {**pull, "head": {**pull["head"], "sha": head}}
 
@@ -820,9 +860,9 @@ jobs:
                   print(f"release gate: superseded; run {newer.args[0]} judges")
                   summarize(f"Superseded: the newer run {newer.args[0]} of the release gate judges; this run posted nothing more.")
                   return
-              # the required run ends green (owner's choice "c" of 2026-12-16): the merge into main is held by the
-              # status `release gate`, never by this run's check
-              print("release gate: judged; the status release gate holds the merge")
+              # this run ends green (owner's choice "c" of 2026-12-16): the hub's merge into main waits for the status
+              # `release gate`, never for this run's check
+              print("release gate: judged; the hub's merge waits for the status release gate")
 
 
           if __name__ == "__main__":

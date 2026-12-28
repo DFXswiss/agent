@@ -34,6 +34,7 @@ from tests.platform.hub.credentials.test_device import _device_put as _own_devic
 from tests.platform.hub.credentials.test_device import _request as _own_request
 from tests.platform.hub.credentials.test_rotate import _rotate, _rotated, _wraps
 from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.test_records import KIND, _created, _device_put, _put, _record, _request
 
 Call = tuple[str, str, str | None, bool]
@@ -184,6 +185,70 @@ def test_a_renewal_of_the_stored_login_by_its_device_is_the_same_account(
     assert (_marks_open(desk, key), _marks_open(desk, first_program)) == (1, 1)
 
 
+def test_a_new_name_or_note_of_the_own_second_login_is_no_new_login(desk: Desk, calls: list[Call]) -> None:
+    """PR-3381: the owner's client says that a write left the login alone (`same_login`), since the hub cannot open the
+    record. Such a write keeps the used-up marks and is no occasion, so no block ends either; the same write without
+    the word is a new login, as an older client's is."""
+    kind, writer = "openai_subscription", desk.scene.writer
+    key = limits.own_key(writer.id, "openai")
+    first = desk.record(writer, kind, body=PROGRAM_LOGIN)
+    assert desk.put(writer, first, 0).status_code == 200
+    assert calls == [(writer.id, kind, None, False)]
+
+    def write(version: int, **said: Any) -> bool:
+        body = {**PROGRAM_LOGIN, "name": f"Seat {version}"}
+        record = desk.record(writer, kind, version=version, record_id=first["header"]["id"], body=body)
+        sent = {"record": record, "expected_version": version - 1, **said}
+        answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=sent)
+        assert (answer.status_code, answer.json()) == (200, {"version": version})
+        return _marks_open(desk, key) == 1
+
+    _mark(desk, key)
+    assert write(2, same_login=True) is True
+    assert len(calls) == 1
+    assert _open(desk) == 0
+    assert write(3) is False
+    assert calls[1:] == [(writer.id, kind, None, False)]
+
+
+def test_a_new_name_keeps_the_account_the_last_upload_named(desk: Desk, calls: list[Call]) -> None:
+    """A write that left the login alone (`same_login`) names no account: the next upload of the account the one before
+    it named is still the same login and keeps the used-up marks (`accounts.login_kept`); one of another account ends
+    them."""
+    kind, writer = "openai_subscription", desk.scene.writer
+    key = limits.own_key(writer.id, "openai")
+    first = desk.record(writer, kind, body=PROGRAM_LOGIN)
+
+    def write(version: int, **said: Any) -> bool:
+        record = first
+        if version > 1:
+            record = desk.record(writer, kind, version=version, record_id=first["header"]["id"], body=PROGRAM_LOGIN)
+        sent = {"record": record, "expected_version": version - 1, **said}
+        answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=sent)
+        assert (answer.status_code, answer.json()) == (200, {"version": version})
+        desk.hub.clock.advance(60)
+        return _marks_open(desk, key) == 1
+
+    write(1, account_ref="a" * 64)
+    _mark(desk, key)
+    assert write(2, same_login=True) is True
+    assert write(3, account_ref="a" * 64) is True
+    assert write(4, account_ref="b" * 64) is False
+
+
+@pytest.mark.parametrize(("kind", "expected"), [(KIND, 1), ("openai_subscription", 0)])
+def test_only_a_stored_second_login_can_be_the_same_login(desk: Desk, kind: str, expected: int) -> None:
+    """`same_login` for another kind, or for a write that creates the record, is refused and stores nothing."""
+    writer = desk.scene.writer
+    record = desk.record(writer, kind, version=expected + 1)
+    if expected:
+        assert desk.put(writer, desk.record(writer, kind, record_id=record["header"]["id"]), 0).status_code == 200
+    body = {"record": record, "expected_version": expected, "same_login": True}
+    answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=body)
+    assert (answer.status_code, answer.json()["error"]) == (400, "params_invalid")
+    assert [row[1] for row in desk.stored(writer, kind)] == ([1] if expected else [])
+
+
 def test_a_rotation_between_two_uploads_of_the_same_account_keeps_the_marks(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -218,7 +283,7 @@ def test_a_rotation_never_moves_the_time_of_a_naming_back(desk: Desk) -> None:
         f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": "a" * 64}
     ).json() == {"version": 1}
     ahead = desk.hub.clock() + timedelta(hours=1)
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute("UPDATE hub.subscription_account SET seen_at = %s WHERE owner_id = %s", (ahead, writer.id))
     desk.hub.clock.advance(60)
     assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {KIND: first})).status_code == 200
@@ -240,7 +305,7 @@ def test_an_upload_names_its_account_over_a_reading_ahead_of_the_hubs_clock(
         f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
     ).json() == {"version": 1}
     ahead = desk.hub.clock() + timedelta(hours=1)
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute("UPDATE hub.subscription_account SET seen_at = %s WHERE owner_id = %s", (ahead, writer.id))
 
     def upload(version: int, ref: str) -> bool:
@@ -258,7 +323,7 @@ def test_an_upload_names_its_account_over_a_reading_ahead_of_the_hubs_clock(
     request = _request(desk, writer, desk.scene.device)
     newer = desk.record(writer, KIND, version=5, author=desk.scene.device, record_id=record_id)
     assert _own_device_put(desk.client(desk.scene.device), writer, newer, 4, request).status_code == 200
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         accounts.measured(connection, UUID(writer.id), None, one, desk.hub.clock() + timedelta(hours=1))
     assert upload(6, one) is False
 
@@ -281,7 +346,7 @@ def test_a_reading_of_the_former_token_ahead_of_the_hubs_clock_never_makes_its_a
     ).json() == {"version": 1}
 
     def measured(ref: str) -> None:
-        with desk.hub.pool.connection() as connection, connection.transaction():
+        with storing(desk.hub.pool) as connection:
             accounts.measured(connection, UUID(writer.id), None, ref, desk.hub.clock() + timedelta(hours=1))
 
     def upload(version: int, ref: str) -> bool:
@@ -321,7 +386,7 @@ def test_a_measurement_of_another_account_during_an_upload_of_the_same_one_ends_
     upload = threading.Thread(
         target=lambda: answers.append(writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code)
     )
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         accounts.measured(connection, UUID(writer.id), None, other, desk.hub.clock() + timedelta(seconds=1))
         upload.start()
         # released as soon as the upload waits for the naming row, not after a fixed hold (`lock_waits`)
@@ -347,7 +412,7 @@ def test_the_write_takes_its_time_once_it_holds_the_owner(desk: Desk, monkeypatc
     second = desk.record(writer, KIND, version=2, record_id=first["header"]["id"])
     answers: list[int] = []
     upload = threading.Thread(target=lambda: answers.append(desk.put(writer, second, 1).status_code))
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (writer.id,))
         upload.start()
         # released as soon as the upload waits for the principal, not after a fixed hold (`lock_waits`)
@@ -393,11 +458,11 @@ def test_a_rotation_leaves_the_naming_of_a_further_record_to_its_readings(
     assert desk.put(writer, first, 0).status_code == 200
     further = UUID(str(_created(desk, writer)["header"]["id"]))
     start = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         accounts.measured(connection, UUID(writer.id), further, "c" * 64, start)
     desk.hub.clock.advance(60)
     assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {KIND: first})).status_code == 200
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         accounts.measured(connection, UUID(writer.id), further, "d" * 64, start + timedelta(seconds=30))
     rows = desk.world.rows("SELECT account_ref FROM hub.subscription_account WHERE credential_id = %s", str(further))
     assert rows == [("d" * 64,)]
@@ -457,7 +522,7 @@ def test_a_repeat_of_the_stored_upload_names_no_account_again(desk: Desk, monkey
     first = desk.record(writer, KIND)
     upload = {"record": first, "expected_version": 0, "account_ref": one}
     assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=upload).json() == {"version": 1}
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         accounts.measured(connection, UUID(writer.id), None, other, desk.hub.clock() + timedelta(seconds=1))
     desk.hub.clock.advance(60)
     assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=upload).json() == {"version": 1}
@@ -519,7 +584,7 @@ _UNENDED = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind
 def _mark(desk: Desk, key: str) -> None:
     """A provider's wait of three days marks `key` used up; every earlier mark of it ended before."""
     now = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", (now, key))
         connection.execute(_MARK, (key, now, now + timedelta(days=3), desk.scene.device.id, now))
 

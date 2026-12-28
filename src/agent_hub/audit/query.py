@@ -37,6 +37,17 @@ holds only such rows (`history_count`, `audit_merge_history`). `action`, `target
 request; every other list of an org names no total, since its filters could throw away any number of rows. Here
 they throw away rows of one merge request alone, and the count reads at most the newest `HISTORY_SCAN` of them.
 
+**Total of a task.** `total=true` with `task`, without `target` and `before`, asks for the first page of a task with its
+`total`; no other request counts the rows of a task. The request reads the newest `TARGET_SCAN` rows of the task and
+applies every other filter to that window only, as a target window does (`task_window_statement`): at most that many
+random reads on a cold cache, named to the system ahead, whatever the length of the task's history and however rare the
+rows the filters keep. `total` is bounded: `TASK_MAX` + 1 says "more than `TASK_MAX`". It is named only when it is
+right: not when the window is full and holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the
+window. The window of a member who is no admin is made of the rows the member may read alone (`_readable`), so neither
+its size nor its oldest `seq` says anything of another row: a task the member cannot read answers as an unknown one, but
+for the member's own actions. To find such a window the hub passes over the other rows of the task, as every list of a
+member does.
+
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
@@ -90,7 +101,7 @@ from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.events import paging, tally
+from agent_hub.events import ahead, paging, tally, totals
 from agent_hub.orgs.rights import org_role
 
 Connection = psycopg.Connection[Any]
@@ -119,6 +130,9 @@ HISTORY_SCAN = 5000
 """At most this many of the newest rows of a history are read for its total: a member or a filter may throw most of them
 away. When they hold fewer than the bound and the history is longer, the answer names no total, never a wrong one;
 without this bound a reader of nothing took up to 115 ms at 24,000 rows, uncached."""
+TASK_MAX = 200
+"""The most rows the total of a task counts exactly (module docstring, "Total of a task"); below `TARGET_SCAN`, so a
+window settles it for a task with a long history as well."""
 _HISTORY_FILTERS = ({"action", "target"}, {"action", "target", "wg"})
 TARGET_SCAN = 250
 """At most this many rows of a target one list with `target` reads (module docstring, "Target window"). On a cold cache
@@ -259,20 +273,24 @@ def list_audit(
     limit: int,
     window: Window,
     paged: bool = False,
+    counted_task: bool = False,
 ) -> dict[str, Any]:
     """A page of the org's audit rows the user may read (module docstring); `window` from `parse_window`. `paged`: the
-    request names `before` or `limit`, so the page of a merge request's history gets its `total`."""
+    request names `before` or `limit`, so the page of a merge request's history gets its `total`. `counted_task`: the
+    first page of the task `filters` names, with its `total` (`task_window_statement`)."""
     counted = paged and filters.get("action") == HISTORY and set(filters) in _HISTORY_FILTERS
     role = org_role(connection, org, user)
     if role not in ("admin", "member"):
         raise HubError("not_found")
     cursor = None if before is None else decode_before(before)
     if window.empty:
-        return {"rows": [], "next_before": None, "actors": {}, **({"total": 0} if counted else {})}
+        return {"rows": [], "next_before": None, "actors": {}, **({"total": 0} if counted or counted_task else {})}
     clauses, params = ["org_id = %s", HIDDEN], list[Any]([org])
     member = None if role == "admin" else user
-    if member is not None:
-        _readable(org, member, clauses, params)
+    right = None if member is None else _readable(org, member)
+    if right is not None:
+        clauses.append(right[0])
+        params.extend(right[1])
     if cursor is not None:
         clauses.append("seq < %s::bigint")
         params.append(cursor)
@@ -292,6 +310,10 @@ def list_audit(
         count = history_count(org, member, filters=filters, window=window) if counted else None
         records, total = _target_records(connection, statement, values, count)
         found, full_window_low = _target_window(records, limit)
+    elif counted_task:
+        found, full_window_low, total = _task_window(
+            _task_records(connection, org, filters["task"], right, clauses=clauses, params=params, limit=limit)
+        )
     else:
         found, full_window_low = _plain(connection, clauses, params, limit), None
     rows = [row(record) for record in found[:limit]]
@@ -302,13 +324,17 @@ def list_audit(
     return {"rows": rows, "next_before": next_before, "actors": agents.actors(connection, rows), **total}
 
 
-def _readable(org: UUID, member: UUID, clauses: list[str], params: list[Any]) -> None:
+Right = tuple[str, list[Any]]
+"""The condition of the rows a member reads and its parameters (`_readable`); None in its place: an admin, every row."""
+
+
+def _readable(org: UUID, member: UUID) -> Right:
     """What a member of the org who is no admin reads: the rows of the workgroups the member reads and own actions."""
-    clauses.append(
+    return (
         "(actor_id = %s OR wg_id IN (SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
-        " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL))"
+        " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL))",
+        [member, org, member],
     )
-    params.extend([member, org, member])
 
 
 def history_count(
@@ -321,7 +347,9 @@ def history_count(
     another action."""
     clauses, params = ["true"], list[Any]()
     if member is not None:
-        _readable(org, member, clauses, params)
+        readable, values = _readable(org, member)
+        clauses.append(readable)
+        params.extend(values)
     if "wg" in filters:
         clauses.append("wg_id = %s")
         params.append(filters["wg"])
@@ -441,6 +469,112 @@ def _target_window(records: list[tuple[Any, ...]], limit: int) -> tuple[list[tup
     return found, int(low) if scanned >= TARGET_SCAN else None
 
 
+_KEPT_COLUMNS = ", ".join(f"kept.{name.strip()}" for name in COLUMNS.split(","))
+
+
+def task_edge_statement(org: UUID, task: UUID, right: Right | None = None) -> tuple[str, list[Any]]:
+    """The statement that finds the window of a task's first page (module docstring, "Total of a task"), the oldest and
+    the newest `seq` of its newest `TARGET_SCAN` rows, null without a row, and its parameters: entries of the index
+    `audit_task` alone. With `right` the newest of the rows it admits, which are read from the table (`actor_id`).
+
+    It names the task as a range of one value and orders by `task_id` and `seq`: only `audit_task` returns that order,
+    and `totals.PINNED` keeps the planner from sorting. With `task_id = ...` the task is a constant and the order `seq`
+    alone, which `audit_pkey` returns as well: for a task whose rows are older than most others the planner walked the
+    whole table backwards."""
+    readable, values = _admits(right)
+    return (
+        "SELECT min(seq), max(seq) FROM (SELECT seq FROM hub.audit WHERE task_id >= %s AND task_id <= %s"
+        f" AND org_id = %s{readable} ORDER BY task_id, seq DESC LIMIT %s) AS newest",
+        [task, task, org, *values, TARGET_SCAN],
+    )
+
+
+def _admits(right: Right | None) -> tuple[str, list[Any]]:
+    """`right` as a further condition of a statement; nothing for an admin."""
+    return ("", []) if right is None else (f" AND {right[0]}", right[1])
+
+
+UNSEEN_ROWS = 10_000
+"""The rows of the audit no VACUUM may have seen yet: the `autovacuum_vacuum_insert_threshold` of `hub.audit` (migration
+`20261226113000_audit_counts`)."""
+TASK_TAIL = "SELECT count(*) FROM hub.audit WHERE task_id = %s AND org_id = %s AND seq > %s::bigint"
+"""Run before `task_edge_statement`, its answer unused: it reads the rows of the task among the newest `UNSEEN_ROWS`
+ahead. The index names a row no VACUUM has seen, but whether it counts stands in the table alone, so the edge would read
+these rows one after the other: up to 102 ms right after a restart of the database, at most 59 ms behind this
+statement."""
+TASK_AHEAD = (
+    "SELECT count(actor_id) FROM hub.audit WHERE task_id = %s AND org_id = %s"
+    " AND seq >= %s::bigint AND seq <= %s::bigint"
+)
+"""Run before `task_edge_statement` with a right, its answer unused: it reads the task's newest `TARGET_SCAN` rows
+ahead, which that statement needs from the table. For a member who reads the task they are the window."""
+
+
+def task_window_statement(
+    org: UUID,
+    task: UUID,
+    edge: tuple[int | None, int | None],
+    right: Right | None = None,
+    *,
+    clauses: list[str],
+    params: list[Any],
+    limit: int,
+) -> tuple[str, list[Any]]:
+    """The statement of a task's first page with its `total` and its parameters: the rows of the task that `right`
+    admits from the oldest to the newest `seq` of `edge` (`task_edge_statement` with the same `right`), at most
+    `TARGET_SCAN`, of these the ones that pass every clause, and the first `limit` + 1 of them, each behind the size of
+    the window, its oldest `seq` and the number of the rows that passed. Without such a row one record with these three
+    alone. The route reads both statements in one snapshot, so the window gets no further row between them."""
+    readable, values = _admits(right)
+    return (
+        f"WITH newest AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE task_id = %s AND org_id = %s"
+        f" AND seq >= %s::bigint AND seq <= %s::bigint{readable}),"
+        f" kept AS MATERIALIZED (SELECT {COLUMNS} FROM newest WHERE {' AND '.join(clauses)})"
+        f" SELECT w.n, w.low, k.n, {_PAGE_COLUMNS} FROM (SELECT count(*) AS n, min(seq) AS low FROM newest) AS w"
+        " CROSS JOIN (SELECT count(*) AS n FROM kept) AS k"
+        f" LEFT JOIN (SELECT {_KEPT_COLUMNS} FROM kept ORDER BY kept.seq DESC LIMIT %s) AS page ON true"
+        " ORDER BY page.seq DESC",
+        [task, org, *edge, *values, *params, limit + 1],
+    )
+
+
+def _task_records(
+    connection: Connection,
+    org: UUID,
+    task: UUID,
+    right: Right | None,
+    *,
+    clauses: list[str],
+    params: list[Any],
+    limit: int,
+) -> list[tuple[Any, ...]]:
+    """The records of `task_window_statement`: its rows are read ahead (`ahead`, `TASK_TAIL`, `TASK_AHEAD`)."""
+    head = connection.execute("SELECT max(seq) FROM hub.audit").fetchall()[0][0]
+    connection.execute(ahead.ON)
+    connection.execute(TASK_TAIL, [task, org, (head or 0) - UNSEEN_ROWS])
+    connection.execute(f"{ahead.OFF}; {totals.PINNED}")
+    found = connection.execute(*task_edge_statement(org, task)).fetchall()
+    if right is not None:  # the edge of the whole task only says what to read ahead: nothing of it reaches the answer
+        connection.execute(f"{totals.RELEASED}; {ahead.ON}")
+        connection.execute(TASK_AHEAD, [task, org, *found[0]])
+        connection.execute(f"{ahead.OFF}; {totals.PINNED}")
+        found = connection.execute(*task_edge_statement(org, task, right)).fetchall()
+    connection.execute(f"{totals.RELEASED}; {ahead.ON}")
+    statement, values = task_window_statement(org, task, found[0], right, clauses=clauses, params=params, limit=limit)
+    records = connection.execute(statement, values).fetchall()
+    connection.execute(ahead.OFF)
+    return records
+
+
+def _task_window(records: list[tuple[Any, ...]]) -> tuple[list[tuple[Any, ...]], int | None, dict[str, int]]:
+    """The rows of `task_window_statement`, the oldest `seq` of its window when that was full (the cursor behind a page
+    that is not), else None, and the `total` when the window settles it."""
+    scanned, low, kept = records[0][:3]
+    full = scanned >= TARGET_SCAN
+    total = {} if full and kept <= TASK_MAX else {"total": min(int(kept), TASK_MAX + 1)}
+    return [tuple(record[3:]) for record in records if record[3] is not None], int(low) if full else None, total
+
+
 NO_JIT = "SET LOCAL jit = off"
 """The account's page reads a few thousand index entries in some milliseconds; compiling it would take longer."""
 READ_AHEAD = "SET LOCAL plan_cache_mode = force_generic_plan; SET LOCAL effective_io_concurrency = 64"
@@ -493,7 +627,8 @@ def account_statement(
     user: UUID, *, cursor: int | None, limit: int, window: Window, counted: bool
 ) -> tuple[str, dict[str, Any]]:
     """The statement that finds a page of the account audit, and its parameters: the `_KEYS` of `limit` + 1 rows, newest
-    first, and, `counted`, the `total` (`tally.joined`). It reads index entries only.
+    first, and, `counted`, the `total` (`tally.joined`). It reads index entries only, but for
+    the one case at the end.
 
     A page is ordered by `seq` and its window bounds `at`. Neither follows from the other: a row that waited for its
     place in the chain keeps its old `at` (`agent_hub.audit.readwait`), however long it waited. So the indexes hold an
@@ -508,9 +643,10 @@ def account_statement(
     - `open`: the other periods with a head from the floor on, for most pages none or one. Only their rows are read.
     - `page`: the newest `limit` + 1 of the rows found.
 
-    Every read, also the one of the total, asks for an order only its index yields, so no plan takes another way. The
-    first and the last day of the window hold rows outside it, and the period of the cursor's row newer ones; the index
-    entries of these are read and left out, never a row of the table and never one of another account."""
+    Every read, also the one of the total, asks for an order its index yields. The first and the last day of the window
+    hold rows outside it, and the period of the cursor's row newer ones; the index entries of these are read and left
+    out, never one of another account. While some pages of the table are not all-visible, PostgreSQL may read the rows
+    of a short window by `audit_actor_at` from the table instead, which is as fast."""
     whole_from, whole_to, days = _periods(window)
     params: dict[str, Any] = {
         "user": user,

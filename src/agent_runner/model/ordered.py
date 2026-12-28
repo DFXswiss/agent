@@ -15,19 +15,18 @@ This is the only way a session of this device gets a model access:
   the hub's `until` and `dfx_choice` (`_waits`, `model.pauses`; `model.session_request` keeps its first prompt
   back). It never waits (below); `resolve(env, desired)` is the same for a start, which may wait in its own task.
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
-  * `own`: the owner's record of that kind opens on this device (`access.owner_status`); for a session of the second
+  * `own`: the owner's record of that kind opens on this device (`access.owner_opened`); for a session of the second
     agent program the record of its family, `openai_api_key` or `openai_subscription` (`_program_own`, owner decision
     of 2026-12-14: the same direct path as the first program where the VM does not take the relay form; its
-    organization's subscription, `shared`, opened with the organization's key on this device like the organization's
-    first-program subscriptions, `_program_org`, ADR-1882 amendment of 2026-12-23);
+    organization's or a person's released subscription, `shared`, opened on this device like the first program's,
+    `_program_org`, ADR-1882 amendments of 2026-12-23 and 2026-12-27);
   * `shared`: only the ordered record is opened for it (`operator.refresh_shared`: besides the ordered records only
     those a live session is bound to or holds as its installed holder, `operator._installed` - a binding alone proves
     no delivery -, whose sealed use is checked while its gateway may hold the token); the row of `subscriptions.shared`
     names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
     one of its owner), the sealed use of the record allows that organization, the record verifies and its token is
     current;
-  * `file`: such an organization may use the operator's token files, and the file is the runner's own and readable
-    (the checks of `operator.Pool.scan`);
+  * `file`: refused `missing` - a token file is no subscription and no access (ADR-538); the hub decides again;
   * `platform`: this device holds the key of the organization's DFX access; a spent platform budget refuses the
     start with `budget_exceeded` as before; a start or resume there is refused (`logs_read`) once the task has read
     production logs, and claimed at the hub first while it asks for claims (`outside`, ADR-775 section 3: DFX access
@@ -55,6 +54,7 @@ This is the only way a session of this device gets a model access:
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -174,16 +174,20 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
 
 
 async def _program_org(env: Any, desired: Desired, order: Order, choice: selection.Choice, family: str) -> Resolved:
-    """The organization's subscription of a further program's family on the direct path (ADR-1882 amendment of
-    2026-12-23: held, released and opened like the organization's first-program subscriptions): the session's
+    """A released subscription of a further program's family on the direct path (ADR-1882 as amended on 2026-12-23 and
+    2026-12-27: held, released and opened like the first program's). When the hub's list names the ordered record
+    (`subscriptions.shared` with its `kind`), its owner's one is opened after the two checks of the first program
+    (`_released_opened`), a person's and an organization's alike. The list of an older hub, or one read before this
+    device's announcement, names no record of the family: then the session's
     organization's record of the family's subscription kind the order names (`subscription_id`), its primary or a
     further one, opened by that ID with the organization's credential key this device holds
     (`program_records.opened`); else `unreadable` - never another record and never the owner's own. Without an
     organization or a record ID the order is `order_invalid`. For a session of an admin's private organization
     while the hub's switch `admin_private_accesses`
-    is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well
-    (`hosted.private_served`, ADR-1907; inventory AP-01), opened the same way with that organization's credential key
-    and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
+    is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well,
+    and for the hosted orchestrator that of an organization its owner is an active user member of
+    (`hosted.of_desired`, ADR-1907, ADR-320; inventory AP-01), opened the same way with that organization's credential
+    key and only when it is exactly the ordered record - asked only after the session's own organization, as before."""
     org = getattr(desired, "org_id", None)
     record = order.subscription_id
     if not org or record is None:
@@ -192,46 +196,104 @@ async def _program_org(env: Any, desired: Desired, order: Order, choice: selecti
     context = env.context
     if context is None:
         raise Refused(orders.ABSENT)
+    found = await _released_opened(env, desired, kind, str(record))
+    if found is None:
+        try:
+            found = str(org), await _org_opened(context, str(org), kind, str(record))
+        except Refused as refused:
+            holder, served = await _served_opened(env, desired, str(org), kind, str(record))
+            if served is None:
+                raise refused from None
+            found = holder, served
+    owner, opened = found
+    return _program_resolved(env, desired, choice, family, str(record), owner=owner, opened=opened)
+
+
+async def _released_opened(
+    env: Any, desired: Desired, kind: str, record: str
+) -> tuple[str, tuple[str, str | None, int]] | None:
+    """`(owner, (secret, account, version))` of the record `record` of `kind` the hub's list releases (`_program_org`);
+    None when the list does not name it. `Refused` as for the first program (`entry`): `not_released` when the list
+    releases it for none of the organizations the session may be served for, `sealed_use` when its sealed use allows
+    none of those it is released for."""
+    rows = operator.listed_shared(getattr(env, "desired", None), kind) or []
+    named = next(((owner, orgs) for found, owner, orgs in rows if found == record), None)
+    if named is None:
+        return None
+    owner, orgs = named
+    released = sorted((orgs or frozenset()) & await hosted.of_desired(env, desired))
+    if not released:
+        raise Refused(orders.NOT_RELEASED)
+    if await program_records.is_org(env.context, owner):
+        return owner, await _org_opened(env.context, owner, kind, record, released)
     try:
-        holder, (secret, account_id, version) = str(org), await _org_opened(context, str(org), kind, str(record))
-    except Refused as refused:
-        holder, opened = await _served_opened(env, desired, str(org), kind, str(record))
-        if opened is None:
-            raise refused from None
-        secret, account_id, version = opened
+        version, body = await program_records.person(env.context, owner, record)
+    except cache.CredentialUnavailable as exc:
+        raise Refused(orders.ABSENT if exc.reason == "missing" else orders.UNREADABLE) from None
+    try:
+        return owner, (*_secret(env.context, owner, kind, body, released), version)
+    finally:
+        body.clear()
+
+
+def _secret(
+    context: Any, owner: str, kind: str, body: Mapping[str, Any], orgs: Iterable[str]
+) -> tuple[str, str | None]:
+    """`(secret, account)` of an opened record of `owner` whose sealed use allows one of `orgs`
+    (`operator.sealed_use_allows`); else `Refused`."""
+    if not any(operator.sealed_use_allows(context, owner, body.get("use"), org) for org in orgs):
+        raise Refused(orders.SEALED_USE)
+    secret = provision.owner_secret(kind, body)
+    if secret is None:
+        raise Refused(orders.UNREADABLE)
+    return secret, provision.owner_account(kind, body)
+
+
+def _program_resolved(
+    env: Any,
+    desired: Desired,
+    choice: selection.Choice,
+    family: str,
+    record: str,
+    *,
+    owner: str,
+    opened: tuple[str, str | None, int],
+) -> Resolved:
+    """The provisioning of the opened record `record` of `owner` (`_program_org`)."""
+    secret, account_id, version = opened
     found = access.Opened(secret, version, account_id)
     body = access.own_body(env, desired, "subscription", found, family)
-    # the stamp names the organization as the owner and the record: a move between the owner's own record and the
-    # organization's is a new provisioning, whatever their versions, and so is another record of the organization at
-    # the same version (a login moved back and another one moved in before this device renewed)
-    stamp = Stamp(access="subscription", owner_id=holder, version=version, record=str(record))
+    # the stamp names the record's owner and the record: a move between the session owner's own record and a released
+    # one is a new provisioning, whatever their versions, and so is another record of the same owner at the same
+    # version (a login moved back and another one moved in before this device renewed)
+    stamp = Stamp(access="subscription", owner_id=owner, version=version, record=record)
     return Resolved(choice=choice, credential=body, stamp=stamp, label="subscription", key=None)
 
 
-async def _org_opened(context: Any, org: str, kind: str, record: str) -> tuple[str, str | None, int]:
+async def _org_opened(
+    context: Any, org: str, kind: str, record: str, orgs: Iterable[str] | None = None
+) -> tuple[str, str | None, int]:
     """`(secret, account, version)` of the organization's record `record` of `kind`, opened with its credential key
-    this device holds (`_program_org`); `Refused` when it is not exactly that record or does not open."""
+    this device holds (`_program_org`), whose sealed use allows one of `orgs` (default: the organization itself);
+    `Refused` when it is not exactly that record, does not open or its use allows none."""
     try:
         async with program_records.opened(context, org, kind, record) as (header, opened):
-            secret = provision.owner_secret(kind, opened)
-            account_id = provision.owner_account(kind, opened)
-            version = int(header.get("version", access.UNKNOWN_VERSION))
+            secret, account_id = _secret(context, org, kind, opened, (org,) if orgs is None else orgs)
+            return secret, account_id, int(header.get("version", access.UNKNOWN_VERSION))
     except cache.CredentialUnavailable as exc:
         raise Refused(orders.ABSENT if exc.reason == "missing" else orders.UNREADABLE) from None
-    if secret is None:
-        raise Refused(orders.UNREADABLE)
-    return secret, account_id, version
 
 
 async def _served_opened(
     env: Any, desired: Desired, org: str, kind: str, record: str
 ) -> tuple[str, tuple[str, str | None, int] | None]:
-    """The ordered record of an organization a session of an admin's private organization is served for
-    (`_program_org`, ADR-1907): the first of `hosted.private_served` (this device's verified logs, the hub's switch in
-    the desired state), in the order of their IDs, whose record is exactly the ordered one; `(org, None)` without
-    any."""
-    served = hosted.private_served(env.context, org, getattr(desired, "owner_id", None), getattr(env, "desired", None))
-    for other in sorted(served):
+    """The ordered record of another organization the session is served for (`_program_org`): the first of
+    `hosted.of_desired` - the one check of the first program's entries (`entry`): for a session of an admin's private
+    organization (ADR-1907) and for the hosted orchestrator (ADR-320), by this device's verified logs and the hub's
+    switch in the desired state -, in the order of their IDs, whose record is exactly the ordered one; `(org, None)`
+    without any."""
+    served = await hosted.of_desired(env, desired)
+    for other in sorted(served - {org}):
         try:
             return other, await _org_opened(env.context, other, kind, record)
         except Refused:
@@ -288,28 +350,23 @@ async def entry(env: Any, desired: Desired, order: Order) -> tuple[str, str, ope
     the release decisions of the verified record (Review 2 of #2371 at aadebc80, finding 3)."""
     name = order.entry
     assert name is not None  # only an order with the source `shared` or `file` is asked
+    if order.source == orders.FILE:
+        raise Refused(orders.ABSENT)  # a token file is no access (module docstring), whatever an older hub orders
     orgs = await hosted.of_desired(env, desired)
     pool = await operator.refreshed(env.context)
     if pool is None:
         raise Refused(orders.ABSENT)
-    missing = orders.UNREADABLE
-    if order.source == orders.FILE:
-        if not any(pool.allows(org) for org in orgs):
-            raise Refused(orders.NOT_RELEASED)
-        if name not in pool.files:
-            raise Refused(orders.ABSENT)
-    else:
-        missing = _missing(pool, str(order.subscription_id), name)
-        released = [org for org in orgs if pool.lists(name, org)]
-        if not released:
-            raise Refused(orders.NOT_RELEASED)
-        if name not in pool.shared or name not in pool.uses:
-            raise Refused(missing)
-        if not any(pool.seals(name, org) for org in released):
-            raise Refused(orders.SEALED_USE)
+    missing = _missing(pool, str(order.subscription_id), name)
+    released = [org for org in orgs if pool.lists(name, org)]
+    if not released:
+        raise Refused(orders.NOT_RELEASED)
+    if name not in pool.shared or name not in pool.uses:
+        raise Refused(missing)
+    if not any(pool.seals(name, org) for org in released):
+        raise Refused(orders.SEALED_USE)
     current = pool.current(name)
     if current is None:
-        raise Refused(orders.TOKEN_EXPIRED if pool.lapses(name) else missing)
+        raise Refused(orders.TOKEN_EXPIRED)  # it lapsed since the refresh read the record
     return name, current[0], current[1]
 
 
@@ -509,7 +566,8 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     await access.remember(
         env, desired.session_id, found.label, found.key, (desired.bound_family, desired.bound_model_id), program=program
     )
-    await served.keep(env, desired.session_id, desired.owner_id, order, found.stamp, program=program)
+    if found.stamp.grant is not None:
+        await served.note_order(env, desired.session_id, desired.owner_id, order, program=program)
     if found.wait is not None:
         await _waits(env, desired, found, found.wait)
     return found

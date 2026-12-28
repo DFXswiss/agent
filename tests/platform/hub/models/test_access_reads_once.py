@@ -23,7 +23,7 @@ from agent_hub.models import access, candidate_rows, limits, quotas, verdict_key
 from agent_hub.scheduler import settings
 from agent_hub.scheduler.settings import AccessSettings
 from agent_hub.subscriptions import summary, verdict
-from agent_hub.subscriptions.shared import Shared, released_in
+from agent_hub.subscriptions.shared import FIRST_PROGRAM, Shared, released_in
 from agent_hub.subscriptions.store import FURTHER_READINGS, readings_of
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _limit, _session, _settings
@@ -85,8 +85,8 @@ def test_the_rows_with_the_reads_of_the_decision_are_the_rows_read_by_themselves
     now = keys.hub.clock()
     _limit(keys, found[1], limits.BLOCKED, _session(keys), at=now)  # a block of the record's current version
     with keys.hub.pool.connection() as connection:
-        releases = released_in(connection, [keys.org], None)
-        usable = [Shared(release.id, release.owner, False, release.named) for release in releases]
+        releases = released_in(connection, [keys.org], None, kinds=FIRST_PROGRAM)
+        usable = [Shared.of(release) for release in releases]
         ids = [release.id for release in releases]
         held = limits.states(connection, [str(record) for record in ids], now)
         readings = readings_of(connection, ids)

@@ -345,7 +345,7 @@ its content moves to a volume without one, with supported commands only (`agent_
   (`03-api.md` §4.6.2) -, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work
   VM and did nothing outside the platform yet by a cut and a repeat there), places new subagents there;
   a test run's VM the hub places by itself on the least loaded eligible device while the feature switch
-  `placed_test_runs` is on (ADR-1776; it ships off in `dev`, `stg` and `prd`, and while it is off a test run stays on its
+  `placed_test_runs` is on (ADR-1776; its environments in `src/agent_hub/features.json`; while it is off a test run stays on its
   session's device, an open deviation of E-78 that ML-19 of `runner-host-inventory.md` names), and CI checks stay on
   their device (ADR-631, addendum of 2026-12-12).
   On the short device this shows as sessions ending `stopped` with `device_short` and their work
@@ -397,6 +397,7 @@ its content moves to a volume without one, with supported commands only (`agent_
 - Symptom: `runner.workvm slot_unavailable`
   - Meaning: a VM of a slot beyond the daemon's slot number that `install` did not retire (an account lookup failed at the start, or the reserve grew without a new install); it may still run and stays counted
   - Action: restart the runner once the accounts are readable, or run `workvm install` again; the VM is then deleted.
+    One the hub placed here is taken up again with its disk instead, unless the hub ended its placement (13-work-vm.md §12.2d)
     A warm pool entry of such a slot (`pool_slot_unavailable`) leaves the pool without Lima: its VM is no longer counted and is deleted as an orphan by the next daemon that has the slot
 - Symptom: `runner.workvm volume_missing`, `doctor` `workvm_volume not_mounted`, `workvm status` `ok=no`
   - Meaning: after a restart the volume of the slot homes hangs elsewhere (an installation without the `/etc/fstab` entry)

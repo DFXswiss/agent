@@ -39,6 +39,8 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 - A report's word (limit, remaining) counts for an hour only while its window touches the hour (its reset lies after the hour's start, `store.touches`): an executor reports every budget it ever saw, also one whose window ended long ago, and that word must not read as consumption of every later hour.
   An older word adds only its counts and holds, and without any it writes no hour row.
   An hour row an older word created keeps its limit only until a word whose window touches the hour arrives (`limit_live`), which replaces it, so the hour shows the limit GitHub lowered within it and that word's remaining.
+  Beside that one word an hour and a minute keep the lowest share left of any live word (`share_min`, and in the hour `hub_share_min` of the hub's own clients alone, migration `20261227150750_github_quota_shares`), for `GET /v1/platform/github-quota`.
+  Its figures of all identities, the held requests and the identity with the least left, are kept outside the request as well (`hub.github_held_total`, `hub.github_quota_identity`, `hub.github_quota_scarcest`, same migration; the job `github_budgets.quota`).
 - The table starts empty: the minute rows kept since 2026-12-12 keep no reset, so they cannot tell an ended window's word from a live one and are not copied.
 - `GET /v1/platform/github-capacity?hours=<1-168>` (platform admins, default 168) answers per identity and resource every hour and a summary (`agent_hub.github_budgets.capacity`).
 - An hour's `used` is the highest consumption GitHub itself named in a window that touched the hour: the limit minus the remaining of that one word, so a limit GitHub raised or lowered within the hour is never set against the remaining of another window.
@@ -74,6 +76,8 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   The reset of one and the same window differs by one second between answers.
   The meter behaves as before: while the kept word's window is live, a word of another window, earlier or later, replaces it only when that window is live too and shows more used, or as much with a higher limit; once the kept word's window ended, a later window replaces it and an earlier one changes nothing.
   So its one word per resource is that of the budget with the most used.
+  Beside it the meter keeps, for each hour since its last pass, the answer of a live window that left the lowest share (`hub_meter.Low`), and the pass writes that share into the hour the answer came in.
+  So a quota used up between two passes stays 0 in the chart, also when a write fails and another word replaces the zero before the next one.
   Every request its guard refused (`throttled`) or GitHub refused for its rate limit (`rate_limited`, a `403`/`429` naming it, a GraphQL `RATE_LIMITED`) is a held one with the seconds of the wait.
 - The lanes follow the job a request is for: the readers, the provider and the installation's client are `read`, the merge writer is `write`.
 - The identity is the bucket GitHub's answer names, in the form of the executors' reports: an answer to a request with an installation token counts for the installation (`installation:<id>`), an answer to a request with the App's JWT - every token mint and the provider's reads of `GET /app...` - for the App's own bucket (`app:<id>`).
@@ -87,8 +91,9 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 ### 2b. The fold out of the request
 
 - The request of a report (`POST /v1/device/github-budgets`, `store.record`) writes only what ADR-1051 wrote - each budget's word, the minutes and the windows' sessions, the latter two in one statement each for all budgets - and, when the fold needs any of its budgets, those budgets in one row of `hub.github_budget_report` (their words, figures and breakdown in a compact list).
-- The fold needs a budget that counted or held requests or carries a breakdown, or whose word the hours do not have yet: the device's first word on it, another limit in the device's window, a new window, a lower remaining or the device's first report in the hour (`store._needed`, read against the device's previous words in one statement).
-  A report of idle budgets keeps no row when the merged word of each (`store._merged_word`) equals the device's word before it and the device reported in this hour already.
+- The fold needs a budget that counted or held requests or carries a breakdown, or whose word the hours do not have yet: the device's first word on it, another limit in the device's window, a new window, a lower remaining, a lower share left than the hour has so far or the device's first report in the hour.
+  `store._needed` reads it against the device's previous words and the hour's lowest share, both from one statement.
+  A report of idle budgets keeps no row when the merged word of each (`store._merged_word`) equals the device's word before it, the hour has its share already and the device reported in this hour already.
   An idle budget whose reporter names an earlier window that is still live and shows more used than the device's word is kept with every such report until that window ends, so the kept reports stay bounded by that window.
   A kept budget carries its merged word with its own counts (`store._merged_word`): in the device's window, of the device's word and its own, the one that shows the most used, of equally used ones the one GitHub gave later; for a newer window its own word.
   For an earlier window that is still live and shows more used, or as much with a higher limit, it carries its own word, although the device's word stays at the later window (`WORD_UPSERT`); for an earlier window that ended or shows no more used, the device's word itself.
@@ -183,6 +188,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
   The source is the one counter of the hub's requests, ADR-2032 S0's (`github_calls.Calls.told_by_caller`), so nothing is counted a second time; the hub has its own fixed endpoint set there (`github_calls.endpoint_of`).
   The job `github_budgets.hub_meter` adds what came since its last pass every 10 seconds, in the transaction it writes anyway; no request path runs a statement for it, and the table and its constraints stay as they are.
   The type of a caller of the hub begins with `hub.` (`github_calls.kind_of`): `hub.<job>` for a job, for example `hub.pulls.read`, `hub.signal.<area>`, `hub.thread.<name>` and `hub.task.<name>` for other work, `hub.none` without an owner; so it never equals a type of an executor.
+  Since 2026-12-27 the builds of merge facts also carry why they ran: `hub.pulls.read.<trigger>` and `hub.pulls.ready.<trigger>` ([ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md), "What a build cost and why it ran"); all requests of such a job are the sum of `hub.<job>` and of every type that begins with `hub.<job>.`.
   Kept are the outcomes `counted` and `not_modified`; a refusal for the rate limit and a request without an answer have no outcome in the table and stay in the textfile counter alone, and so does a request without a named credential.
   A restart of the hub loses at most the last 10 seconds.
   Still open: the hub's requests name no task, so they count as `untasked`.

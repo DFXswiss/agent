@@ -10,28 +10,34 @@ second work start ticket: `start_request` of the kit fails every test that sends
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
-from collections.abc import Callable, Mapping, Sequence
-from datetime import timedelta
+import sys
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
+from agent_runner.crypto.encoding import format_time
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.workvm import calls, hints, jobs, placed_target, reconcile, records, remote
-from agent_runner.workvm.manager import PLACED_SCOPE, WorkVms
+from agent_runner.workvm import browser_helper, calls, hints, jobs, placed_target, reconcile, records, remote
+from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, WorkVms
 from agent_runner.workvm.placed_target import PlacedTarget
+from agent_runner.workvm.shell import EXIT_REFUSED
 from agent_runner.workvm.work_cap import Cap
 
 from ..runplace.test_stream_wiring import context as device_context
-from .kit import TASK, WG, World, session
+from .kit import TASK, WG, FakeLima, World, session
 from .test_remote_calls_stream import ORG, PLACEMENT, SESSION, Hub
+from .test_remote_processes import AGENT, ECHO
 
 OTHER = "0193002d-0000-7000-8000-0000000000d2"
 AWAY = HubTransportError("hub_unreachable")
@@ -45,12 +51,17 @@ def world(runner_dsn: str, tmp_path: Path) -> World:
 
 class Reports:
     """The hub's answers to the reports of the target: the state after each event, unless `script` names the next
-    answers of an event (a state, or the error the hub client raises)."""
+    answers of an event (a state, or the error the hub client raises). An answer `stopped` names until when the disk is
+    kept, as the hub does: from the first stop on, by the clock of the device (`carrier`), until the VM runs again. An
+    attempt (`resumed_at`) that heard `stopped` hears nothing else but the end of its disk, a refused resume is
+    `stopped` again, and only an attempt that reported `started` is `running`."""
 
     STATES: Mapping[str, str] = {
         "accepted": "accepted",
         "started": "running",
         "alive": "running",
+        "stopped": "stopped",
+        "ending": "ended",
         "ended": "ended",
         "refused": "refused",
     }
@@ -58,17 +69,36 @@ class Reports:
     def __init__(self, **script: Sequence[str | Exception]) -> None:
         self.script = {event: list(answers) for event, answers in script.items()}
         self.seen: list[dict[str, Any]] = []
+        self.vms: WorkVms | None = None
+        self.kept_until: datetime | None = None
+        self.halted: set[str | None] = set()
+        """The attempts that heard `stopped`."""
 
     async def post(self, path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         assert path == "/v1/device/work-placements/report"
         self.seen.append(dict(body))
-        if body["event"] == "alive" and ("started", None) not in self.life():
+        event, attempt = body["event"], body.get("resumed_at")
+        served = any(seen["event"] == "started" and seen.get("resumed_at") == attempt for seen in self.seen)
+        if event == "alive" and not served and attempt not in self.halted:
             return {"state": "placed"}  # a scripted renewal is one of the running placement
-        answers = self.script.get(body["event"])
-        answer = answers.pop(0) if answers else self.STATES[body["event"]]
+        answers = self.script.get(event)
+        answer = answers.pop(0) if answers else self.answer(event, attempt)
         if isinstance(answer, Exception):
             raise answer
-        return {"state": answer}
+        if answer == "running":
+            self.kept_until = None
+        if answer == "stopped":
+            self.halted.add(attempt)
+        if answer != "stopped" or self.vms is None:
+            return {"state": answer}
+        keep = timedelta(seconds=self.vms.deps.settings.keep_stopped_seconds)
+        self.kept_until = self.kept_until or self.vms.deps.now() + keep
+        return {"state": answer, "kept_until": format_time(self.kept_until)}
+
+    def answer(self, event: str, attempt: str | None) -> str:
+        """The state after an event no script names."""
+        over = attempt in self.halted or (event == "refused" and attempt is not None)
+        return "stopped" if over and event != "ended" else self.STATES[event]
 
     def life(self) -> list[tuple[str, str | None]]:
         """The reported events with their reasons, without the renewals of the lease."""
@@ -102,6 +132,7 @@ def carrier(vms: WorkVms, reports: Reports, link: Hub | None = None) -> PlacedTa
         raise AssertionError("a placed VM asks for no second work start ticket")
 
     vms.deps.start_request = no_ticket
+    reports.vms = vms
     link.target.calls = calls.Calls(link.target.channel, kem=link.target.kem, peer_keys=peer)
     return PlacedTarget(
         device=str(link.target.device_id),
@@ -155,10 +186,12 @@ async def nothing_left(world: World, target: PlacedTarget, vm: records.WorkVm) -
     assert await records.live(vms.deps.db) == []
     assert list(world.tmp.iterdir()) == []
     assert target.calls.placed == {}
-    assert (target.stops, target.owned, target.begun) == ({}, {}, set())
+    assert (target.stops, target.owned, target.begun, target.boots) == ({}, {}, set(), {})
+    assert vms.placed_deciding == set()
     assert vm.id not in vms.last_call
     assert vm.id not in vms.calls
     assert vm.id not in vms.placed_jobs
+    assert vm.id not in vms.placed_processes
 
 
 @pytest.mark.parametrize("same", [False, True], ids=["two-devices", "one-device"])
@@ -195,6 +228,156 @@ def test_a_placed_vm_serves_its_session_until_the_hub_lists_it_no_more(world: Wo
 
     world.run(body)
     assert world.events == []  # the session's device writes the session's events
+
+
+def test_the_scratch_files_of_a_placement_are_sealed_with_its_tasks_key(world: World) -> None:
+    """The directory is bound to the task the hub's order names, the VM gets the input plain, and the binding goes with
+    the placement."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        scratch = target.calls.placed[PLACEMENT].scratch
+        assert sealfile.seal_for(scratch) == sealfile.task_seal(TASK)
+        world.helper.pack = b"the packed workspace"
+        shell = source_shell(link)
+        helper = ["sudo", "-n", jobs.HELPER]
+        await shell([*helper, "apply", "."], stdin=b"workspace", timeout=10.0, limit=4096)
+        packed = await shell([*helper, "pack", "."], stdin=None, timeout=10.0, limit=4096)
+        assert (world.helper.applied, packed.stdout) == ([(".", b"workspace")], b"the packed workspace")
+        stored = [path.read_bytes() for path in scratch.rglob("*") if path.is_file()]
+        assert len(stored) == 2
+        assert all(raw.startswith(sealfile.MAGIC) and b"workspace" not in raw for raw in stored)
+        target.follow([])
+        await over(target)
+        await shell.close()
+        assert sealfile.seal_for(scratch) is None
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize(("late", "ran"), [(0, True), (1, False)], ids=["in-time", "too-late"])
+def test_a_start_whose_vm_is_ready_too_late_starts_no_process(world: World, late: int, ran: bool) -> None:
+    """Its source waits no longer and forgets the start later, so it may not run then; any other call goes on."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target = carrier(vms, reports)
+        await started(target, reports)
+        ready = target._ready
+
+        async def slow(*args: Any) -> records.WorkVm:
+            world.now += timedelta(seconds=START_WITHIN + late)
+            return await ready(*args)
+
+        target._ready = slow  # type: ignore[assignment, method-assign]
+        shell = target.calls.placed[PLACEMENT].shell
+        argv = jobs.start_argv(jobs.new_job_id(), "/workspace", None)
+        found = await shell(argv, stdin=jobs.start_input("make", [], None), timeout=30.0, limit=4096)
+        assert found.returncode == (0 if ran else EXIT_REFUSED)
+        assert len(world.started) == int(ran)
+        assert bool(vms.placed_jobs) is ran
+        looked = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(looked) == jobs.HELPER_VERSION
+        target.follow([])
+        await over(target)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize(("late", "ran"), [(0, True), (1, False)], ids=["in-time", "too-late"])
+@pytest.mark.parametrize("file", ["_input_file", "_output_file"])
+def test_a_start_whose_file_opens_too_late_starts_no_process(
+    world: World, monkeypatch: pytest.MonkeyPatch, file: str, late: int, ran: bool
+) -> None:
+    """The disk of the target hangs at a scratch file of the call. Its source waits no longer, and a later look finds no
+    such job, so it is forgotten there: once the file opens, the command may not start any more."""
+    make, opening, go = getattr(remote, file), threading.Event(), threading.Event()
+
+    def held(*args: Any) -> Any:
+        opening.set()
+        assert go.wait(20)
+        return make(*args)
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell, job, plain = source_shell(link), jobs.new_job_id(), vms.deps.shell_for
+
+        def from_file(found: records.WorkVm) -> Any:
+            async def call(argv: Sequence[str], *, stdin: Any, **options: Any) -> jobs.ShellResult:
+                read = sealfile.read_bytes(stdin) if argv[3] == "start" else stdin  # the kit takes a start's as bytes
+                return await plain(found)(argv, stdin=read, **options)
+
+            return call
+
+        vms.deps.shell_for = from_file
+
+        async def known() -> bool:
+            found = await shell(jobs.wait_argv(job, None, 4096, 0), stdin=None, timeout=10.0, limit=8192)
+            return b"not_found" not in found.stdout
+
+        assert await version(shell) == jobs.HELPER_VERSION
+        argv, spec = jobs.start_argv(job, "/workspace", None), jobs.start_input("make", [], None)
+        try:
+            with monkeypatch.context() as patched:
+                patched.setattr(remote, file, held)
+                starting = asyncio.ensure_future(shell(argv, stdin=spec, timeout=30.0, limit=4096))
+                await until(opening.is_set)
+            world.now += timedelta(seconds=START_WITHIN + late)
+            assert not await known()
+        finally:
+            go.set()
+        assert (await starting).returncode == (0 if ran else EXIT_REFUSED)
+        assert await known() is ran
+        assert len(world.started) == int(ran)
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_start_that_waits_too_long_for_its_process_is_given_up(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The VM is ready, and the device has no process for the call (`spawner.RUNNING`): that wait is none of the time
+    the VM's shell gives the command. Any other call has only its own time."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target = carrier(vms, reports)
+        await started(target, reports)
+        plain, given_up = vms.deps.shell_for, list[str]()
+
+        def waiting(found: records.WorkVm) -> Any:
+            async def call(argv: Sequence[str], **kwargs: Any) -> jobs.ShellResult:
+                try:
+                    await asyncio.sleep(0.5)
+                except asyncio.CancelledError:
+                    given_up.append(argv[3])
+                    raise
+                return await plain(found)(argv, **kwargs)
+
+            return call
+
+        vms.deps.shell_for = waiting
+        monkeypatch.setattr(placed_target, "START_WITHIN", 0.1)
+        shell = target.calls.placed[PLACEMENT].shell
+        argv = jobs.start_argv(jobs.new_job_id(), "/workspace", None)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(
+                shell(argv, stdin=jobs.start_input("make", [], None), timeout=30.0, limit=4096), 10.0
+            )
+        looked = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(looked) == jobs.HELPER_VERSION
+        assert (given_up, world.started, vms.placed_jobs) == (["start"], [], set())
+        target.follow([])
+        await over(target)
+
+    world.run(body)
 
 
 def test_a_vm_that_does_not_fit_is_refused_with_its_reason(world: World) -> None:
@@ -286,6 +469,27 @@ def test_a_placement_the_hub_ended_ends_here(
         assert reports.life() == life
         assert world.instances == {}
         assert target.calls.placed == {}
+
+    world.run(body)
+
+
+def test_a_refused_renewal_ends_no_running_placement(world: World) -> None:
+    """Only `not_found` and a named end do: the next renewal follows, and the hub's lease decides."""
+
+    async def body(vms: WorkVms) -> None:
+        refusals = [HubRefusal(401, "unauthorized"), HubRefusal(403, "forbidden"), HubRefusal(400, "request_invalid")]
+        reports = Reports(alive=refusals)
+        target = carrier(vms, reports)
+        vm = await started(target, reports)
+        since = len(reports.seen)
+        await until(lambda: len(reports.seen) >= since + 5)
+        assert not reports.script["alive"]
+        assert not target.stops[PLACEMENT].done()
+        assert list(world.instances.values()) == ["Running"]
+        target.follow([])
+        await over(target)
+        assert reports.life()[-1] == ("ended", "withdrawn")
+        await nothing_left(world, target, vm)
 
     world.run(body)
 
@@ -402,14 +606,166 @@ def test_an_idle_vm_stops_starts_at_the_next_call_and_goes_after_its_keep_time(w
         assert not target.tasks[PLACEMENT].done()  # a stopped VM is no end
 
         world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
-        assert await vms.idle_pass() == [vm.id]
+        assert await vms.idle_pass() == []  # its placement runs: only the hub ends it
         await over(target)
         await shell.close()
-        assert reports.life()[-1] == ("ended", "idle")
+        assert reports.life()[-2:] == [("ending", "idle"), ("ended", "idle")]
         await nothing_left(world, target, vm)
 
     world.run(body)
     assert world.events == []
+
+
+def test_the_job_list_of_a_stopped_vm_neither_starts_nor_uses_it(world: World) -> None:
+    """The source's idle pass asks for the job list just when both devices count the VM as unused: a stopped VM answers
+    that no job runs, stays stopped and keeps its last use, so its keep time goes on."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        assert await vms.idle_pass() == [vm.id]
+        before = await records.get(vms.deps.db, vm.id)
+        assert before is not None
+        assert before.state == "stopped"
+        world.now += timedelta(seconds=5)
+        answer = await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT)
+        assert jobs.parse_list(answer) == []
+        assert await records.get(vms.deps.db, vm.id) == before
+        assert vm.id not in vms.calls
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("asked", ["list", "version"])
+def test_a_job_list_during_a_stop_does_not_start_the_vm_again(
+    world: World, monkeypatch: pytest.MonkeyPatch, asked: str
+) -> None:
+    """The request comes while Lima stops the VM and waits for that stop: the job list is empty then, the VM stays
+    stopped and its last use stays, while a real call starts the VM again."""
+    stopping, go, stop = threading.Event(), threading.Event(), FakeLima.stop
+
+    def held(self: FakeLima, name: str) -> None:
+        stopping.set()
+        assert go.wait(10)
+        stop(self, name)
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        monkeypatch.setattr(FakeLima, "stop", held)
+        idling = asyncio.ensure_future(vms.idle_pass())
+        try:
+            await until(stopping.is_set)
+            argv = jobs.list_argv() if asked == "list" else jobs.version_argv()
+            asking = asyncio.ensure_future(shell(argv, stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT))
+            await until(lambda: bool(vms._lock(vm.id)._waiters))  # it met the stop, not the stopped VM
+        finally:
+            go.set()
+        assert await idling == [vm.id]
+        answer = await asking
+        found = await records.get(vms.deps.db, vm.id)
+        assert found is not None
+        if asked == "list":
+            assert jobs.parse_list(answer) == []
+            assert (found.state, found.last_used_at) == ("stopped", vm.last_used_at)
+        else:
+            assert jobs.helper_version(answer) == jobs.HELPER_VERSION
+            assert (found.state, found.last_used_at) == ("running", world.now)
+        assert vm.id not in vms.calls
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_the_volume_of_a_placed_vm_opens_with_its_own_devices_key(world: World) -> None:
+    """The source's `crypt` brings a key of the source's own VM ID, which does not open the volume the target made (a
+    reboot inside the VM ended every later call in `key_mismatch`): the target opens it with its own key, and the source
+    hears what the helper said."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        own = world.volumes[-1]
+        opened = len(world.volumes)
+
+        async def crypt() -> int:
+            foreign = bytes(range(64))
+            result = await shell(jobs.crypt_argv(vm.disk_gib), stdin=foreign, timeout=10.0, limit=4096)
+            return result.returncode
+
+        assert await crypt() == 0
+        assert world.volumes[opened:]
+        assert set(world.volumes[opened:]) == {own}
+        world.helper_fail["crypt"] = jobs.ShellResult(3, b"", False)
+        assert await crypt() not in (0, jobs.UNKNOWN_COMMAND)
+        world.helper_fail["crypt"] = jobs.ShellResult(jobs.UNKNOWN_COMMAND, b"", False)  # an older work image
+        assert await crypt() == jobs.UNKNOWN_COMMAND
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_placed_browser_ends_only_with_its_source(world: World) -> None:
+    """A browser's VM belongs to its browser session, whose idle time the source keeps (`browser.open` takes up to an
+    hour): the target's idle passes leave it, also as a VM that gives way, until the placement ends. A browser that did
+    not start makes no such VM."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain, code = vms.deps.shell_for, 1
+
+        def with_browser(found: records.WorkVm) -> Any:
+            async def call(argv: Sequence[str], **kwargs: Any) -> jobs.ShellResult:
+                if argv[2] == browser_helper.HELPER:
+                    return jobs.ShellResult(code, b"{}", False)
+                return await plain(found)(argv, **kwargs)
+
+            return call
+
+        vms.deps.shell_for = with_browser
+        shell = source_shell(link)
+        idle = timedelta(seconds=world.settings.idle_seconds + 1)
+
+        async def selftest() -> int:
+            return (await shell(browser_helper.selftest_argv(), stdin=None, timeout=10.0, limit=4096)).returncode
+
+        assert await selftest() == 1
+        world.now += idle
+        assert [found.id for found in await vms.idle()] == [vm.id]
+        code = 0
+        assert await selftest() == 0
+        world.now += idle
+        assert await vms.idle() == []
+        assert await vms.idle_pass() == []
+        await vms.health_pass()
+        assert vms.placed_browsers == {vm.id}
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+        assert vms.placed_browsers == set()
+
+    world.run(body)
 
 
 def test_a_placed_vm_whose_end_was_not_confirmed_starts_again_at_the_next_call(world: World) -> None:
@@ -444,14 +800,42 @@ def test_a_placed_vm_whose_end_was_not_confirmed_starts_again_at_the_next_call(w
     world.run(body)
 
 
-def test_the_vm_of_a_closed_task_ends_its_placement(world: World) -> None:
+def test_the_vm_of_a_closed_task_goes_with_its_placement(world: World) -> None:
+    """The hub ends the placement of a closed task: the end of the task on this device deletes no disk by itself."""
+
     async def body(vms: WorkVms) -> None:
         reports = Reports()
         target = carrier(vms, reports)
         vm = await started(target, reports)
-        assert await vms.close_task(TASK) == [vm.id]
+        assert await vms.close_task(TASK) == []
+        assert not target.stops[PLACEMENT].done()
+        assert [found.id for found in await records.live(vms.deps.db, "running")] == [vm.id]
+        reports.script["alive"] = ["cancelled"]
         await over(target)
-        assert reports.life()[-1] == ("ended", "task_closed")
+        assert reports.life()[-1] == ("ended", "cancelled")
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_process_that_outlives_its_vm_leaves_no_last_use(world: World) -> None:
+    """The VM is deleted while a long-lived process still counts as its use: the end of the process comes after the
+    deletion and keeps no time of the VM that went."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain = vms.deps.shell_for
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        shell = source_shell(link)
+        relay = await shell.spawn(AGENT)
+        await echoed(relay)
+        assert await vms.delete(vm, reason="vm_lost")
+        await over(target)
+        assert await asyncio.wait_for(relay.wait(), 10.0) == remote.LOST
+        await shell.close()
+        assert reports.life()[-1] == ("ended", "vm_lost")
         await nothing_left(world, target, vm)
 
     world.run(body)
@@ -487,6 +871,390 @@ def test_a_call_that_still_runs_ends_with_its_placement(world: World) -> None:
         await asyncio.gather(waiting, return_exceptions=True)
         await shell.close()
         assert reports.life()[-1] == ("ended", "withdrawn")
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+class Machine:
+    """The shell of the world's VM whose long-lived processes are the Python program `ECHO`."""
+
+    def __init__(self, shell: Any, started: list[list[str]]) -> None:
+        self.shell, self.started = shell, started
+
+    def argv(self, argv: Sequence[str]) -> list[str]:
+        self.started.append(list(argv))
+        return [sys.executable, "-c", ECHO]
+
+    async def __call__(self, argv: Sequence[str], **options: Any) -> jobs.ShellResult:
+        found: jobs.ShellResult = await self.shell(argv, **options)
+        return found
+
+
+async def echoed(process: Any) -> None:
+    process.stdin.write(b"one\n")
+    await process.stdin.drain()
+    assert await asyncio.wait_for(process.stdout.readuntil(b"\n"), 10.0) == b"one\n"
+
+
+def test_a_long_lived_process_keeps_its_vm_in_use_and_ends_with_its_placement(world: World) -> None:
+    """The relay of a job, as a watched browser or its screen: it starts a stopped VM like a call, runs through the VM's
+    own shell, and the VM does not idle while it lives; it ends with the placement."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain, begun = vms.deps.shell_for, list[list[str]]()
+        vms.deps.shell_for = lambda found: Machine(plain(found), begun)
+        shell = source_shell(link)
+        idle = timedelta(seconds=world.settings.idle_seconds + 1)
+        world.now += idle
+        assert await vms.idle_pass() == [vm.id]
+
+        relay = await shell.spawn(AGENT)
+        assert [found.state for found in await records.live(vms.deps.db)] == ["running"]
+        assert (begun, vms.last_call[vm.id]) == ([AGENT], world.now)
+        assert vm.id not in vms.calls
+        await echoed(relay)
+        world.now += idle
+        assert await vms.idle() == []
+        assert await vms.idle_pass() == []
+
+        relay.kill()
+        await asyncio.wait_for(relay.wait(), 10.0)
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        await until(lambda: server.processes == 0)
+        world.now += idle
+        await asyncio.sleep(3 * target.report_seconds)
+        assert [found.id for found in await vms.idle()] == [vm.id]  # nothing uses it any more
+
+        last = await shell.spawn(AGENT)
+        await echoed(last)
+        target.follow([])
+        await over(target)
+        assert server.processes == 0
+        assert await asyncio.wait_for(last.wait(), 10.0) == remote.LOST
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_vm_with_a_live_process_stays_while_the_look_at_its_row_is_delayed(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store answers the target's look at the VM only long after the idle time of its last call: whether the VM is
+    in use never depends on that look. The end of the process is its last use."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain = vms.deps.shell_for
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        shell = source_shell(link)
+        relay = await shell.spawn(AGENT)
+        looking, answer = asyncio.Event(), asyncio.Event()
+
+        async def delayed(*args: Any) -> records.WorkVm | None:
+            looking.set()
+            await answer.wait()
+            return await records.get(*args)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(placed_target, "records", SimpleNamespace(**{**vars(records), "get": delayed}))
+            await asyncio.wait_for(looking.wait(), 10.0)
+            world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+            assert await vms.idle() == []
+            assert await vms.idle_pass() == []
+            assert not await vms.stop(vm, reason="idle")  # the look under the VM's lock
+            await echoed(relay)
+
+            ended = world.now
+            relay.kill()
+            await asyncio.wait_for(relay.wait(), 10.0)
+            await until(lambda: vm.id not in vms.placed_processes)
+            row = await records.get(vms.deps.db, vm.id)
+            assert row is not None
+            assert row.last_used_at == vms.last_call[vm.id] == ended
+            world.now += timedelta(seconds=world.settings.idle_seconds - 1)
+            assert await vms.idle_pass() == []
+            world.now += timedelta(seconds=1)
+            assert await vms.idle_pass() == [vm.id]
+            answer.set()
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_process_started_while_the_idle_pass_looks_keeps_its_vm(world: World) -> None:
+    """The pass counted the VM as unused and asks for its jobs; before the answer a person opens a process there, which
+    is no call in progress and in no job list."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain, listed, relays = vms.deps.shell_for, vms._jobs, list[Any]()
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        shell = source_shell(link)
+
+        async def busy_meanwhile(vm: records.WorkVm) -> list[dict[str, Any]]:
+            relays.append(await shell.spawn(AGENT))
+            await until(lambda: vm.id not in vms.calls)
+            return await listed(vm)
+
+        vms._jobs = busy_meanwhile  # type: ignore[method-assign]
+        world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+        assert await vms.idle_pass() == []
+        assert [found.state for found in await records.live(vms.deps.db)] == ["running"]
+        (relay,) = relays
+        await echoed(relay)
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("case", ["the-vm-does-not-start", "the-process-does-not-start"])
+def test_a_process_that_fails_to_start_on_the_target_leaves_no_use(world: World, case: str) -> None:
+    """The source hears `SpawnFailed`; the target counts no process and no call, and the next start works."""
+
+    class Broken(Machine):
+        def argv(self, _argv: Sequence[str]) -> list[str]:
+            raise OSError(2, "secret")
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain = vms.deps.shell_for
+        shell = source_shell(link)
+        if case == "the-vm-does-not-start":
+            world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+            assert await vms.idle_pass() == [vm.id]
+            world.exhausted.add(ORG)  # never started without the organization's credit
+        else:
+            vms.deps.shell_for = lambda found: Broken(plain(found), [])
+        with pytest.raises(remote.SpawnFailed) as failed:
+            await shell.spawn(AGENT)
+        assert "secret" not in str(failed.value)
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        await until(lambda: server.processes == 0)
+        assert vm.id not in vms.calls
+        world.exhausted.clear()
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        await echoed(await shell.spawn(AGENT))
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_last_use_that_cannot_be_written_takes_no_answer(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The call ran and the process runs: both reach the session although the VM's row could not be written."""
+
+    async def body(vms: WorkVms) -> None:
+        async def update(*_: Any, **__: Any) -> None:
+            raise RuntimeError("secret")
+
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain = vms.deps.shell_for
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        monkeypatch.setattr(placed_target, "records", SimpleNamespace(**{**vars(records), "update": update}))
+        shell = source_shell(link)
+        assert await version(shell) == jobs.HELPER_VERSION
+        relay = await shell.spawn(AGENT)
+        await echoed(relay)
+        line = f"runner.workvm placed_use_unwritten workvm_id={vm.id} error=RuntimeError"
+        assert world.logs.count(line) == 2
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_process_whose_start_is_given_up_does_not_stay(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cancelled right after the process started, before its server had it: the process is ended."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target = carrier(vms, reports)
+        vm = await started(target, reports)
+        writing, ended = asyncio.Event(), list[object]()
+
+        async def update(*_: Any, **__: Any) -> None:
+            writing.set()
+            await asyncio.Event().wait()
+
+        async def process(_shell: Any, _argv: Any) -> str:
+            return "process"
+
+        with monkeypatch.context() as patched:
+            patched.setattr(placed_target, "records", SimpleNamespace(**{**vars(records), "update": update}))
+            patched.setattr(placed_target, "spawn_process", process)
+            patched.setattr(placed_target, "spawner", SimpleNamespace(end=ended.append))
+            _call, spawn = target._shell(vm, target._holder(order()))
+            starting = asyncio.ensure_future(cast(Any, spawn(AGENT)))
+            await asyncio.wait_for(writing.wait(), 10.0)
+            starting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await starting
+            assert ended == ["process"]
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@contextlib.contextmanager
+def held_boot(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[threading.Event, threading.Event]]:
+    """`limactl start` says that it began (the first event) and holds until the second."""
+    start, begun, go = FakeLima.start, threading.Event(), threading.Event()
+
+    def held(self: FakeLima, name: str, **options: Any) -> None:
+        begun.set()
+        go.wait(20)
+        start(self, name, **options)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(FakeLima, "start", held)
+        try:
+            yield begun, go
+        finally:
+            go.set()
+
+
+async def given_up(
+    world: World, target: PlacedTarget, shell: remote.RemoteShell, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The VM idled and stopped, and its session gave up the start of a process that found it so."""
+    assert await version(shell) == jobs.HELPER_VERSION  # the stream is open: only the VM is waited for
+    world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+    assert len(await target.workvms.idle_pass()) == 1
+    with monkeypatch.context() as patched:
+        patched.setattr(remote, "START_SECONDS", 0.3)
+        with pytest.raises(remote.SpawnFailed, match="timeout"):
+            await shell.spawn(AGENT)
+    server = target.calls.server(PLACEMENT)
+    assert server is not None
+    await until(lambda: server.processes == 0)
+
+
+@pytest.mark.parametrize("ready", [False, True], ids=["while-it-starts", "once-it-runs"])
+def test_a_vm_that_starts_slower_than_a_process_is_waited_for_still_comes_up(
+    world: World, monkeypatch: pytest.MonkeyPatch, ready: bool
+) -> None:
+    """The process given up never starts, the VM's one start goes on, and the next process runs in that VM."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain, processes = vms.deps.shell_for, list[list[str]]()
+        vms.deps.shell_for = lambda found: Machine(plain(found), processes)
+        shell = source_shell(link)
+        starts, opened = world.calls.count(("start", vm.slot)), len(world.volumes)
+        with held_boot(monkeypatch) as (begun, go):
+            await given_up(world, target, shell, monkeypatch)
+            await until(begun.is_set)
+            assert [found.state for found in await records.live(vms.deps.db)] == ["starting"]
+            assert (processes, vms.calls[vm.id]) == ([], 1)  # its start alone uses the VM
+            if ready:
+                go.set()
+                await until(lambda: not target.boots)
+                assert [found.state for found in await records.live(vms.deps.db)] == ["running"]
+                assert (processes, vm.id in vms.calls) == ([], False)
+            following = asyncio.ensure_future(shell.spawn(AGENT))
+            await asyncio.sleep(0.05)
+            go.set()
+            relay = await following
+        await echoed(relay)
+        assert processes == [AGENT]
+        assert world.calls.count(("start", vm.slot)) == starts + 1
+        assert world.volumes[opened:] == [world.volumes[0]]
+        assert not any("resume_cancelled" in line for line in world.logs)
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_start_of_a_vm_nobody_waits_for_ends_with_its_placement(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The VM is deleted only after its start was cancelled and put back, so nothing starts it behind the deletion."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        with held_boot(monkeypatch) as (begun, go):
+            await given_up(world, target, shell, monkeypatch)
+            await until(begun.is_set)
+            boot = target.boots[vm.id]
+            target.follow([])
+            await until(lambda: boot.cancelling() > 0)
+            go.set()
+            await over(target)
+        await shell.close()
+        assert boot.cancelled()
+        assert reports.life()[-1] == ("ended", "withdrawn")
+        assert f"runner.workvm resume_cancelled workvm_id={vm.id}" in world.logs
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_stop_ends_a_start_of_the_vm_nobody_waits_for_and_keeps_its_disk(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start is cancelled and put back before the stop looks at the VM; the next resume starts the same disk."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.reconciled = True
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        with held_boot(monkeypatch) as (begun, go):
+            await given_up(world, target, shell, monkeypatch)
+            await until(begun.is_set)
+            boot = target.boots[vm.id]
+            reports.script["alive"] = ["stopped"]
+            await until(lambda: boot.cancelling() > 0)
+            go.set()
+            await over(target)
+        await shell.close()
+        assert boot.cancelled()
+        assert (target.boots, target.kept, vm.id in vms.placed_processes) == ({}, {PLACEMENT}, False)
+        assert list(world.instances.values()) == ["Stopped"]
+        assert [(found.id, found.state) for found in await records.live(vms.deps.db)] == [(vm.id, "stopped")]
+
+        again = {"kept_until": "2026-12-28T12:00:00.000Z", "resumed_at": "2026-12-27T12:00:00.001Z"}
+        target.follow([{**order(), **again}])
+        await until(lambda: reports.life().count(("started", None)) == 2)
+        assert [found.id for found in await records.live(vms.deps.db, "running")] == [vm.id]
+        target.follow([])
+        await over(target)
         await nothing_left(world, target, vm)
 
     world.run(body)
@@ -556,13 +1324,15 @@ def test_a_vm_whose_start_failed_after_it_ran_goes_with_its_placement(world: Wor
     world.run(body)
 
 
-def test_a_device_failure_before_started_is_refused_and_after_it_ended(
+def test_a_device_failure_before_started_ends_the_vm_and_after_it_keeps_the_disk(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The hub leaves the device out for a while only after `refused`; once `started` was sent it may count the
-    placement as running and takes no `refused` any more."""
+    """Once `started` was sent the hub may count the placement as running, or a stop or a resume of it: the disk waits
+    for the next list."""
 
     async def body(vms: WorkVms) -> None:
+        vms.reconciled = True
+
         def full(*_: Any) -> Path:
             raise OSError(28, "secret")
 
@@ -580,10 +1350,13 @@ def test_a_device_failure_before_started_is_refused_and_after_it_ended(
         reports = Reports(started=[KeyError("secret")])
         target = carrier(vms, reports)
         target.follow([order()])
-        await until(lambda: PLACEMENT in target.over)
         await over(target)
-        assert reports.life() == [("accepted", None), ("started", None), ("ended", "failed")]
+        assert reports.life() == [("accepted", None), ("started", None), ("refused", "failed")]
         assert (target.owned, target.begun, target.calls.placed) == ({}, set(), {})
+        assert (target.kept, target.over) == ({PLACEMENT}, {})
+        assert list(world.instances.values()) == ["Stopped"]
+        target.follow([])
+        await over(target)
 
     world.run(body)
     assert world.instances == {}
@@ -670,10 +1443,9 @@ def test_a_last_report_that_fails_is_sent_again(world: World) -> None:
 # -- the reconcile step, the hint and the wiring -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("desired", [{}, {"work_placements": []}], ids=["missing", "empty"])
-def test_a_desired_state_without_placements_ends_the_live_ones(world: World, desired: dict[str, Any]) -> None:
-    """The hub names no placement any more - its switch went off and it sends no section, or an empty one -: every live
-    placement ends cleanly. No desired state at all changes nothing."""
+def test_an_empty_list_of_placements_ends_the_live_ones(world: World) -> None:
+    """The hub names no placement any more: every live one ends cleanly. A desired state without the section, or none at
+    all, says nothing about them and changes nothing."""
 
     async def body(vms: WorkVms) -> None:
         reports, ctx = Reports(), SimpleNamespace()
@@ -686,9 +1458,10 @@ def test_a_desired_state_without_placements_ends_the_live_ones(world: World, des
         await step({"work_placements": [order()]})
         await until(lambda: ("started", None) in reports.life())
         (vm,) = await records.live(vms.deps.db)
-        await step(None)
-        assert not target.stops[PLACEMENT].done()
-        await step(desired)
+        for silent in (None, {}, {"work_placements": None}):
+            await step(silent)
+            assert not target.stops[PLACEMENT].done()
+        await step({"work_placements": []})
         await over(target)
         assert reports.life()[-1] == ("ended", "withdrawn")
         await nothing_left(world, target, vm)

@@ -10,15 +10,16 @@ import { RequestError } from '../requests/client';
 export const REFUSALS = [
   /** The organization already holds a login of the same account, which has one quota. */
   'same_account',
+  /** One of two compared logins names no address, so whether both are of one account is unknown: no refusal of a move,
+   *  but the reason a subscription was not compared (`NotCompared`). */
+  'no_address',
   /** The platform renews the login within the next minutes, so it does not move now. */
   'renewal_due',
-  /** The user holds no login of the second program (any more). */
-  'program_missing',
-  /** The person holds a login of the second program already and takes no other. */
+  /** The person holds a login of the second provider already, and the hub is from before 2026-12-27. */
   'program_exists',
-  /** A further subscription of the second program is switched off (`org_program_subscriptions`). */
+  /** A further subscription of the second provider is switched off (`org_program_subscriptions`). */
   'program_further_off',
-  /** The chosen device cannot store a subscription of the second program by its ID yet. */
+  /** The chosen device cannot store a subscription of the second provider by its ID yet. */
   'program_device_outdated',
   'first_program_full',
   'second_program_full',
@@ -28,6 +29,10 @@ export const REFUSALS = [
   'in_use',
   /** Only the person whose move brought it to the organization moves it back. */
   'not_moved_by_you',
+  /** A hub before the one list would remove whatever login of the second provider is there (`onelist.ts`). */
+  'removal_hub_outdated',
+  /** "Only measure" was chosen while another device released the subscription further (`setSubscriptionUse`). */
+  'use_changed',
 ] as const;
 export type Refusal = (typeof REFUSALS)[number];
 
@@ -66,7 +71,7 @@ export function moveBackRefusal(error: unknown): unknown {
   return refusalOf(error);
 }
 
-/** `refusalOf` for a login of the second program, which names its record as the request's slot: a device that keeps no
+/** `refusalOf` for a login of the second provider, which names its record as the request's slot: a device that keeps no
  *  records by their ID, or a new record while the switch is off. */
 export function programLoginRefusal(error: unknown): unknown {
   if (error instanceof HubError && error.code === 'peer_outdated') return new RequestError('program_device_outdated');

@@ -13,9 +13,9 @@ import pytest
 
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.login.program_login import KIND
-from agent_runner.quota import program_quota
-from agent_runner.quota.further import EARLY_RETRY_S
+from agent_runner.quota import program_account, program_quota
 from agent_runner.quota.parsers import program_windows
+from agent_runner.quota.renewal import EARLY_RETRY_S, Outcome
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 from agent_runner.sessions.records import time_text
 
@@ -51,6 +51,7 @@ def run(dsn: str, body: Body) -> None:
     async def main() -> None:
         async with kit_env(dsn) as env:
             await env.add_ck(owner=ORG_A)
+            await env.add_ck()
             hub = SubscriptionHub(env.hub, state_api=program_quota.RECORDS_API).install()
             usage = Usage()
             found = program_quota.ProgramQuotaPoller(
@@ -64,32 +65,64 @@ def run(dsn: str, body: Body) -> None:
 
 
 def add(hub: SubscriptionHub, label: str, **changes: Any) -> str:
-    return hub.add(login(token=f"access-{label}"), owner=ORG_A, kind=KIND, **changes)
+    return hub.add(login(token=f"access-{label}"), **{"owner": ORG_A, "kind": KIND, **changes})
 
 
-async def synced(env: Env) -> None:
-    assert await subscriptions.sync_owner(env.context, ORG_A, KIND)
+async def synced(env: Env, owner: str = ORG_A) -> None:
+    assert await subscriptions.sync_owner(env.context, owner, KIND)
 
 
-def test_every_record_is_measured_by_its_id(store_dsn: str) -> None:
+@pytest.mark.parametrize("owner", [ORG_A, ALICE])
+def test_every_record_is_measured_by_its_id(store_dsn: str, owner: str) -> None:
+    state = desired(owner, api=program_quota.RECORDS_API)
+
     async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
-        first, second, third = add(hub, "a", primary=True), add(hub, "b"), add(hub, "c")
-        await synced(env)
-        await found.tick(STATE, NOW)
+        first, second, third = (add(hub, name, owner=owner, primary=name == "a") for name in "abc")
+        await synced(env, owner)
+        await found.tick(state, NOW)
         items = {item["subscription_id"]: item for item in await quota_items(env)}
         assert set(items) == {first, second, third}
         for record_id, item in items.items():
             assert item == {
-                "owner_id": ORG_A,
+                "owner_id": owner,
                 "family": "openai",
                 "subscription_id": record_id,
                 "windows": program_windows(USAGE),
                 "fetched_at": time_text(NOW),
             }
-        await found.tick(STATE, NOW + POLL_S - 1)
+        await found.tick(state, NOW + POLL_S - 1)
         assert len(usage.asked) == 3
-        await found.tick(STATE, NOW + POLL_S)
+        await found.tick(state, NOW + POLL_S)
         assert sorted(usage.asked) == sorted(2 * ["access-a", "access-b", "access-c"])
+
+    run(store_dsn, body)
+
+
+def test_a_reading_names_the_account_only_towards_a_hub_that_takes_it(store_dsn: str) -> None:
+    """HOT-39 for the second program (owner order of 2026-12-27): `account_ref` of the login the reading was made with,
+    none for a login without an address and none towards a hub below `ACCOUNT_API`."""
+    accounts = desired(ORG_A, api=program_quota.ACCOUNT_API)
+
+    async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
+        named, unnamed = add(hub, "a"), add(hub, "b")
+        hub.add(login(token="access-a", email="Seat@example.com"), owner=ORG_A, kind=KIND, version=2, record_id=named)
+        await synced(env)
+        await found.tick(STATE, NOW)
+        assert all("account_ref" not in item for item in await quota_items(env))
+        await found.tick(accounts, NOW + POLL_S)
+        refs = {item["subscription_id"]: item.get("account_ref") for item in (await quota_items(env))[2:]}
+        ref = program_account.ref_of(login(email="seat@example.com"))
+        assert ref is not None
+        assert refs == {named: ref, unnamed: None}
+        # another login of the record: its own account; a refused one names none
+        hub.add(login(token="access-a", email="other@example.com"), owner=ORG_A, kind=KIND, version=3, record_id=named)
+        await synced(env)
+        usage.answers["access-b"] = [httpx.Response(401)]
+        await found.tick(accounts, NOW + 2 * POLL_S)
+        last = {item["subscription_id"]: item for item in (await quota_items(env))[4:]}
+        assert last[named]["account_ref"] not in (None, ref)
+        assert last[unnamed]["unavailable"] is True
+        assert "account_ref" not in last[unnamed]
 
     run(store_dsn, body)
 
@@ -271,5 +304,68 @@ def test_an_owner_whose_records_cannot_be_read_keeps_its_schedule(
         assert set(found.records) == {second}
         await found.tick(desired(ALICE, api=program_quota.RECORDS_API), NOW + 60)
         assert found.records == {}  # the owner is another device's now
+
+    run(store_dsn, body)
+
+
+def test_a_version_that_opened_before_and_no_longer_opens_hands_nothing_over(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record whose key is missing for a while says nothing about its login, so it withdraws no need."""
+
+    async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
+        record = add(hub, "a")
+        await synced(env)
+        handed: list[int | None] = []
+
+        async def settle(_item: subscriptions.Subscription, _now: float, refusal: int | None) -> Outcome:
+            handed.append(refusal)
+            return Outcome.SETTLED
+
+        def missing(*_args: Any) -> Any:
+            raise cache.CredentialUnavailable("key_missing")
+
+        found.settle = settle
+        await found.tick(STATE, NOW)
+        assert handed == [None]
+        with monkeypatch.context() as patched:
+            patched.setattr(subscriptions, "opened", missing)
+            await found.tick(STATE, NOW + POLL_S)
+        assert f"program_credential_unusable owner={ORG_A} reason=key_missing id={record}" in env.log()
+        assert (handed, usage.asked) == ([None], ["access-a"])
+        await found.tick(STATE, NOW + 2 * POLL_S)
+        assert (handed, usage.asked) == ([None, None], ["access-a", "access-a"])
+
+    run(store_dsn, body)
+
+
+def test_every_settled_reading_is_handed_to_the_renewal_of_its_login(store_dsn: str) -> None:
+    """What a login needs follows from its settled readings (`ProgramQuotaPoller.settle`): windows, a refusal and a
+    login that cannot be read; not a failed read. A login the renewal renewed instead is read again at the next tick,
+    and nothing is reported of the refusal."""
+
+    async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
+        read, refused, failed = add(hub, "read", primary=True), add(hub, "refused"), add(hub, "failed")
+        without = {name: value for name, value in login().items() if name != "token"}
+        empty = hub.add(without, owner=ORG_A, kind=KIND)
+        usage.answers["access-refused"] = [httpx.Response(401, json={"error": {}}) for _ in range(2)]
+        usage.answers["access-failed"] = [httpx.Response(500)]
+        handed: dict[str, list[int | None]] = {}
+
+        async def settle(item: subscriptions.Subscription, now: float, refusal: int | None) -> Outcome:
+            handed.setdefault(item.id, []).append(refusal)
+            again = refusal is not None and len(handed[item.id]) == 1  # renewed the first time
+            return Outcome.RENEWED if again else Outcome.SETTLED
+
+        found.settle = settle
+        await synced(env)
+        await found.tick(STATE, NOW)
+        assert handed == {read: [None], refused: [401], empty: [None]}
+        assert [item["subscription_id"] for item in await quota_items(env)] == [read]
+        await found.tick(STATE, NOW + 1)
+        assert handed == {read: [None], refused: [401, 401], empty: [None]}
+        [_read, item] = await quota_items(env)
+        assert (item["subscription_id"], item["unavailable"], "need" in item) == (refused, True, False)
+        assert failed in found.records
 
     run(store_dsn, body)

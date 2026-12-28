@@ -90,6 +90,26 @@ export function sessionTree(sessions: TasksState['sessions'], task: string): Ses
 }
 
 /**
+ * The tree of some of a task's sessions, `entries` (a page of the hub's list): a session whose parent is not among them
+ * stands at the top with its own depth and the place the hub gave it (`agent_path`), so its name stays the same as in
+ * the whole tree.
+ */
+export function partialTree(entries: readonly SessionEntry[]): SessionNode[] {
+  const own = [...entries].sort(byCreation);
+  const ids = new Set(own.map((entry) => entry.row.session_id));
+  const build = (entry: SessionEntry): SessionNode => {
+    const { depth, agentPath: path } = sessionMeta(entry);
+    const children = own.filter((child) => sessionMeta(child).parent === entry.row.session_id).map(build);
+    return { entry, depth, path: path ?? [], children };
+  };
+  const top = own.filter((entry) => {
+    const { parent } = sessionMeta(entry);
+    return parent === null || !ids.has(parent);
+  });
+  return top.map(build);
+}
+
+/**
  * The GitHub identity of a session that acts with another one than its task's `taskIdentity` (ADR-095 section 6: a
  * subagent may act as another account), else null.
  */

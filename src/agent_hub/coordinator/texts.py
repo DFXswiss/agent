@@ -13,8 +13,11 @@ the fix jobs name the record's findings, and no job names the label `ci`; off, e
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import replace
 from typing import cast
+
+from agent_hub.automerge.rules.checks import HEAVY_ROWS
 
 from . import light, machine
 from .machine import Order
@@ -25,6 +28,8 @@ END = (
     "Do only this job, then end your turn: the hub decides the next step. Never merge or close the pull request,"
     " never open another pull request for it, and fix everything on its branch."
 )
+END_BESIDE = END.replace("Do only this job, then end your turn:", "Do only this job for this pull request:")
+"""The end of a job in a prompt after which the turn goes on (`prompt`): with further jobs, or with the work before."""
 RUN_TITLE = {1: "Review 1", 2: "Review 2"}
 REMINDER = (
     "Read CONTRIBUTING.md and REVIEW.md at the base revision. Review this pull request against those files and against"
@@ -144,7 +149,8 @@ RECORD_REDUCED_STEP = (
     " github.bundle with this head as ref and the branch {base} as base, run agent a38 review-scope --repo <clone>"
     " --reviewed {reviewed} --reviewed-base {started} --base-tip {tip} --head {head} --base-sha <the commit of"
     " refs/remotes/origin/base in the clone> --pr {number} --records --run {run}{classes} --prompt <file>. {started} is"
-    " the commit of the base GitHub named when that head came, {tip} the newest one the hub has proved since; pass both"
+    " the tip of the base the hub read before GitHub's history of the base, {tip} the newest commit of the"
+    " base the hub has proved; pass both"
     " unchanged, never one computed now: the command proves that the base still holds them. The hub names that head"
     " only while the pull request's base is the one it was reviewed against and was not rewritten since. When the"
     " command prints the class merge, give the subagent the text of that file instead of the prompt below; for another"
@@ -165,7 +171,30 @@ REASON_TEXT = {
     " fix job",
     machine.CHECKS_REASON: "the checks of the head did not finish within"
     f" {int(machine.CHECKS_WAIT.total_seconds() // 3600)} hours",
+    machine.PR_TEXT: "its title or text does not keep the repository's rules",
+    machine.SUMMARY_MISSING: "its text lacks a summary block the repository requires",
+    machine.MIGRATIONS: "its migrations do not fit the tip of the base branch",
+    machine.CHANGES_REQUESTED: "a reviewer on GitHub requests changes",
+    machine.NOT_MERGED: "nothing the hub knows holds it, yet it was not marked ready or merged within"
+    f" {int(machine.HUB_WAIT.total_seconds() // 60)} minutes",
 }
+HOLD_REPAIR = {
+    machine.PR_TEXT: "Compare the title and the text with CONTRIBUTING.md (section Pull request text) and the documents"
+    " it names, and correct them with github.update_pull_request.",
+    machine.SUMMARY_MISSING: "Add the missing summary with github.update_pull_request: CONTRIBUTING.md (section Pull"
+    " request text) names every block the text needs.",
+    machine.MIGRATIONS: "Bring the base in with github.merge_base, give each migration of the branch its place behind"
+    " those of the base as the repository's rules say, commit and push.",
+    machine.CHANGES_REQUESTED: "Read the review that requests changes, make every change it asks for, run the targeted"
+    " tests, commit and push. When the branch already has a change, answer with github.comment where it is. Only the"
+    " reviewer takes the request back.",
+    machine.NOT_MERGED: "Find what holds it with github.get_pull_request and github.get_checks: a draft, a check that"
+    " never ended, a status that is not green, a queue. Remove it. A finished draft you mark ready yourself with"
+    " github.update_pull_request. When the hub's own step failed, bring the base in with github.merge_base, commit"
+    " with merge: true and push (commit with allow_empty: true instead when it answers up_to_date), so the new head"
+    " goes through the steps again, and record the cause in the pull request.",
+}
+"""The step of the job `ask` of a finished head (`machine.SESSION_HOLDS`, `machine.NOT_MERGED`; ADR-3371)."""
 
 
 def _short(sha: str) -> str:
@@ -190,7 +219,51 @@ def text(
     if order.kind == machine.HAND_BACK:
         return hand_back(order, repo, number, outside=outside, hub=hub)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
-    return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number), classes), END))
+    again = (AGAIN,) if order.leads and (order.reoffered or order.rested) else ()
+    return "\n".join((head, *again, *_steps(order, cast(str, repo), cast(int, number), classes), END))
+
+
+AGAIN = (
+    "This job came before and its result is still missing: look first at what is there already (the branch, your"
+    " workspace, your subagents and operations), and go on from there."
+)
+"""The line of a job the hub offers again (`Order.reoffered`, `Order.rested`, ADR-3364)."""
+
+
+TEXT_MAX = 16_384
+"""The longest text of one prompt a device takes (`contracts/api/device-notices.response.json`)."""
+SEVERAL_HEAD = (
+    "Platform jobs of the working mode coordinator: this prompt holds {count} jobs, each for a pull request of its own."
+)
+SEVERAL_END = "End your turn once every job of this prompt is done or handed over."
+"""What a prompt of several jobs adds at rest (`prompt`); one that comes into work adds `MID_TURN` instead."""
+PARALLEL = (
+    "This task has several open pull requests, and the hub drives all of them at the same time: no job waits for the"
+    " job of another pull request. Hand over every job of this prompt in this turn. A review job: request its review"
+    " subagent yourself, as the job says. A job `conflict`: do its merge yourself, as the job says. Every other job:"
+    " give it whole and unchanged to a subagent of its pull request, which does it and pushes; while one already works"
+    " on that pull request, to that one, so that two never write one branch. At most one test run of this task runs at"
+    " a time, over all its subagents: who finds one running does everything else first. A review never waits for a"
+    " test run."
+)
+"""What a prompt adds while the task has several open pull requests (`prompt`, ADR-3486): the main session only hands
+the jobs over, so its turn is short and no pull request waits for another one's work."""
+MID_TURN = (
+    "This prompt came while you were at work. Once its jobs are handed over, go on with the work you stopped instead of"
+    " ending your turn."
+)
+"""What a prompt adds that a session gets while its turn runs (`prompt`)."""
+
+
+def prompt(jobs: Sequence[str], *, parallel: bool, mid: bool) -> str:
+    """The one prompt of the `jobs` (each a `text`) a session gets now: a single one as it is, several under a common
+    head line; with `parallel` how the jobs of several pull requests are worked on at the same time, with `mid` that the
+    work the prompt interrupted goes on. A job then tells the session not to end its turn (`END_BESIDE`)."""
+    if mid or len(jobs) > 1:
+        jobs = [job.replace(END, END_BESIDE) for job in jobs]
+    head = (SEVERAL_HEAD.format(count=len(jobs)),) if len(jobs) > 1 else ()
+    end = (MID_TURN,) if mid else (SEVERAL_END,) if len(jobs) > 1 else ()
+    return "\n\n".join((*head, *jobs, *((PARALLEL,) if parallel else ()), *end))
 
 
 HAND_BACK_REASON = {
@@ -215,10 +288,16 @@ HAND_BACK_STEPS = (
     "4. While the hub drives no other pull request of this task, it also answers an early end of your turn as for a"
     " task without the mode; while it drives one, its jobs for that one continue the task.",
 )
+HAND_BACK_STEP_AGAIN = (
+    "3. Wait for what you start inside your turn (a subagent's answer, an operation, checks with github.get_checks and"
+    " wait_seconds): the pull request stays yours until it is merged or closed or the hub can lead it. The hub reminds"
+    " this task of it while nobody works on it, and once it can lead the pull request its own jobs follow."
+)
+"""Step 3 of a hand-back while the hub leads (ADR-3398)."""
 HAND_BACK_END = (
     "Never open another pull request for it; decide an open point yourself, consistent with what exists and"
-    " professionally, and record it in the pull request; ask nothing: what only a person can do is an open step"
-    " (person.request with its reason) once everything else is done."
+    " professionally, and record it in the pull request; ask nothing and hand nothing to a person: what is"
+    " technically impossible for you you name in one sentence of your answer with the reason."
 )
 """The job `hand_back` (ADR-1417, the addendum "The hand-back"): the one job of a pull request the task takes part in
 that the hub's machine does not drive; the session's brief says the same (images/harness/RULES.md, "Working mode:
@@ -235,9 +314,8 @@ for no review comment, no Ready and no merge of a pull request outside them."""
 HAND_BACK_OUTSIDE = (
     "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"
     " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
-    " workflows run on their own triggers, a person marks it ready (an open step: person.request with the reason"
-    " reserved_approval once both records of the head exist without a merge blocker) and a person merges it"
-    " (github.merge is refused there, so request none)."
+    " workflows run on their own triggers, Ready and the merge are refused to you there, so request neither: once"
+    " both records of the head exist without a merge blocker, say in your answer that you did neither."
     " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
     " task of its row -, the review stays a comment."
     " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
@@ -265,8 +343,8 @@ HAND_BACK_OUTSIDE_HUB = (
     " both records of the head exist without a merge blocker and its checks are green, request"
     " github.update_pull_request with draft false and the hub marks it ready itself."
     " A refusal names its reason: fix the finding or conflict it names, or wait for the checks, and ask again; after"
-    " guard_sets_ready ask no more, the repository's A38 guard sets Ready itself; after hub_writer_unavailable record"
-    " an open step with person.request and the reason missing_access."
+    " guard_sets_ready ask no more, the repository's A38 guard sets Ready itself; after hub_writer_unavailable say in"
+    " your answer that the hub could not mark it ready."
     " Request no github.merge there: the hub may ask its merge executor for the merge itself, but only while that"
     " executor runs, only into a base the trusted .github/pr-guard.json lists in auto_merge.bases (develop where it"
     " lists none or the repository has no such file), never into a release base - a base main, master or staging"
@@ -279,13 +357,12 @@ HAND_BACK_OUTSIDE_HUB = (
     " without a person only where a tests or markdown class of the default branch's .github/auto-merge.json takes every"
     " changed path, and a declared class (bugfix, feature_off) is never confirmed outside the core repositories. Ready"
     " does not wait for any of this, also not in a release base. No answer tells a session that the hub holds a merge,"
-    " so name the merge as an open point for a person when the base is not such a base, or when github.get_pull_request"
+    " so say in your answer that you did not merge it when the base is not such a base, or when github.get_pull_request"
     " still reads the pull request open an hour after it is ready with green checks and both records of its head"
     " without a merge blocker (the hub builds the facts of at most 30 such pull requests an hour)."
     " Only where Ready is refused with ready_rule=not_coordinated, ready_rule=no_checks or ready_rule=draft_hold (a"
-    " person set it back to draft, and only a person's Ready ends that hold) a person marks it ready: an open"
-    " step with person.request and the reason reserved_approval once both records of the head exist without a merge"
-    " blocker; after not_coordinated or no_checks that person merges it as well."
+    " person set it back to draft, and only a person's Ready ends that hold) it stays a draft: say so in your"
+    " answer with the refusal, and ask nobody."
     " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
     " task of its row -, the review stays a comment."
     " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
@@ -319,22 +396,25 @@ def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bo
     reason = cast(str, order.reason)
     first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
     head = HAND_BACK_HEAD.format(what=what, id=order.id)
-    steps = (*_outside_steps(hub), *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
-    return "\n".join((head, first, *steps, HAND_BACK_END))
+    steps: tuple[str, ...] = (*_outside_steps(hub), *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
+    if order.leads:  # the job comes again and ends (ADR-3398)
+        steps = tuple(HAND_BACK_STEP_AGAIN if step == HAND_BACK_STEPS[2] else step for step in steps)
+    again = (AGAIN,) if order.leads and order.reoffered else ()
+    return "\n".join((head, *again, first, *steps, HAND_BACK_END))
 
 
 FIX_REVIEW_STEPS = (
     "2. Fix every finding on the pull request's branch and run the targeted tests of the files you changed.",
     "3. Commit and push to the same branch. A finding you are unsure how to fix: decide it consistent with what exists"
-    " and professionally and record the decision in the pull request; ask nothing: what only a person can do is an open"
-    " step (person.request with its reason) once everything else is done.",
+    " and professionally and record the decision in the pull request; ask nothing and hand"
+    " nothing to a person.",
     "4. A finding fixed without changing a file (only the pull request's text, a comment or a label) brings no new"
     " head: run the review of this head once more as its review job says (subagent.request with the same model and"
     " prompt), so the hub reads its new result.",
 )
 NO_SUITE = (
     "Run no whole suite for a local CI report without a person's order; when no waiver of the repository applies, name"
-    " the missing report as a remaining point of your answer."
+    " the missing report in your answer."
 )
 """What a job says of the local CI report of a private repository (images/harness/topics/tests.md): no job asks a
 session for a whole suite."""
@@ -342,7 +422,7 @@ BASE_STEP = (
     "1b. Before you change anything, compare with the base branch: read its checks with github.get_checks (ref the"
     " base branch). When the same check is red there too, the failure is not this change's: fix nothing of it here;"
     " wait once for the base's checks with github.get_checks and wait_seconds 1800, and when they are green then, go"
-    " on as below; when the base stays red, say so and end your turn. A run or an endpoint of the two lists is never"
+    " on as below; when the base stays red, say so and end this job. A run or an endpoint of the two lists is never"
     " waited for: ignore its row through the script of the list as your rules say, name it in the pull request's text"
     " and push. When that check is green on the base now (the"
     " base was red at this head's merge base and is green now), bring the base in with github.merge_base, commit with"
@@ -350,9 +430,32 @@ BASE_STEP = (
 )
 """Step 1b of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
+ROWS_REPORT = "python3 -I scripts/list_checks.py --hold own --rows"
+"""The command whose report names every row the check asks for, in full; it starts no test and measures nothing."""
+ROWS_STEP = (
+    f"1c. When {HEAVY_ROWS} is the only red check, no job failed, the hub refused no ignored test run (step 1) and"
+    " there is no code to fix: every light check of this head is green, so its heavy test runs may start now, once"
+    " Review 1 of this head has no defect. While that status"
+    " is pending or missing, nobody has judged the rows yet: start nothing and wait once with github.get_checks and"
+    " wait_seconds 1800. When it is red, read the whole report in your checkout of this head, because GitHub cuts the"
+    f" status after 140 characters and github.get_checks leaves its text out: {ROWS_REPORT}; a repository without"
+    " that script names its own check of the heavy runs in its CONTRIBUTING.md. It names two kinds. For"
+    " each run without a row that passed or is ignored, start that run once with test.run and enter its row. For each"
+    " ignored_until that may not stand there, start no run: correct the entry through the script of the list as your"
+    " rules say, or take the ignored time back. Push all of it in one commit that changes nothing but these CSV files,"
+    " and go no further below. The new head keeps its reviews and needs only its light checks again: order no Review 1"
+    " for it."
+)
+"""Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs or for an edit of an
+entry, not for a fix of the code."""
 FIX_CHECKS_STEPS = (
-    "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request.",
+    "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
+    f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"
+    " whose time lies too far ahead, or whose entry names a task that is closed, missing or this pull request's own."
+    " Name a task that may repair it, or the overrun of 100 ms when the run is red for that alone, as your rules say,"
+    " or take the ignored time back.",
     BASE_STEP,
+    ROWS_STEP,
     "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",
     "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"
     f" local CI report of a private repository: {NO_SUITE}",
@@ -378,19 +481,19 @@ LIGHT_STEP = (
 RERUN_STEPS = (
     "2. Change nothing, push nothing and read no logs: the hub reads the result of the re-run and gives a fix job only"
     " when a check of this head fails again.",
-    "3. A refused re-run (for example a run still going or too old): say so with the refusal and end your turn.",
+    "3. A refused re-run (for example a run still going or too old): say so with the refusal and end this job.",
 )
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
 PLATFORM_FIX_STEP = (
     "3. The platform runs this repository's light checks itself (agent/*) and no runner takes its GitHub jobs: never"
-    " re-run a GitHub run. For a failure the change did not cause, report the cause and record an open step with"
-    " person.request and the reason reserved_approval: a person starts the check again."
+    " re-run a GitHub run. For a failure the change did not cause, name the cause and the failed check in your"
+    " answer and in the pull request's text."
 )
 """The last step of a fix job of a repository whose light checks the platform runs (`light.PLATFORM`)."""
 PLATFORM_RERUN_STEP = (
     "1. Do not re-run this run: the platform runs this repository's light checks itself (agent/*) and no runner takes"
-    " its GitHub jobs. Report the failed check and end your turn; the hub then gives the fix job."
+    " its GitHub jobs. Report the failed check and end this job; the hub then gives the fix job."
 )
 """The one step of a `rerun` job ordered for such a repository before the hub knew it (`light.PLATFORM`)."""
 REVIEWING_STEP = (
@@ -413,41 +516,60 @@ RECORD_FINDINGS_STEP = (
     " fix every one of them in the same push as the failed check."
 )
 """`FINDINGS_STEP` while the record decides (`Order.records`)."""
+MERGE_SELF = (
+    " Call it yourself, at once: never leave the merge to a subagent whose turn still runs, because an instruction"
+    " reaches it only when that turn ends."
+)
+"""What every conflict job says of who merges (ADR-1088, amendment of 2026-12-27)."""
+DIRTY = (
+    "workspace_dirty: neither wait nor discard anything - commit and push the named files when they are finished work"
+    " of the change, then call it once more; for any other files start a new subagent (subagent.request) at once, whose"
+    " empty workspace takes the steps of this job and which never merges, closes or force-pushes the pull request"
+)
+"""What every conflict job says of a workspace that holds other work (same amendment)."""
+PUSH_FIRST = (
+    " Do both at once and before any test: the base moves while a test run waits. A subagent started for this merge"
+    " ends its turn here with the pushed SHA as its answer; the session that started it does the rest of this step and"
+    " may give it the tests as its next instruction. Tell a subagent that works on this branch that the branch moved"
+    " (subagent.instruct)."
+)
+"""What every conflict job says after the commit and the push (same amendment)."""
+TESTS = " Run the targeted tests of the files {files} and repair what the merge broke in a further commit."
+"""The tests after `PUSH_FIRST`: of the files the session resolved, or in the plain job, which names no files, of those
+the merge changed."""
+RESOLVED = PUSH_FIRST + TESTS.format(files="you resolved")
 CONFLICT_STEPS = (
-    "2. Resolve every listed conflict, keeping the intent of both sides; run the targeted tests of the files the merge"
-    " changed.",
-    "3. Commit with merge: true and push to the same branch. A refusal (merge_unsupported for a fork head): use"
-    " github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
+    f"2. {DIRTY}. merge_unsupported (a fork head): use github.rebase of the task's own fork branch, and when that is"
+    " refused too, say so with the refusal. Else resolve every listed conflict, keeping the intent of both sides.",
+    f"3. Commit with merge: true and push to the same branch.{PUSH_FIRST}{TESTS.format(files='the merge changed')}",
 )
 PATHS_SHOWN = 30
 """The files of both sides a conflict job names at most; the count names all (ADR-1469)."""
 PREPARED_CALL = (
-    "2. Call github.merge_base with {call}. workspace_dirty: commit and push the named files when they belong to the"
-    " change, then call it once more; call it with discard: true, which drops them for good, only after the person"
-    " of an open step for it (person.request, reason reserved_approval) approved it on the step's whiteboard in an"
-    " entry never edited (updated_at equals created_at); a closed step alone is no approval (ADR-2911)."
-    " merge_unsupported: the head is in a fork this task does not write - use github.rebase of the task's own fork"
-    " branch once, and when that is refused too, say so with both refusals; never call github.merge_base again for this"
-    " head."
+    f"2. Call github.merge_base with {{call}}.{MERGE_SELF} {DIRTY}; discard: true replaces the whole directory for"
+    " good, also changes the refusal does not name - use it only after you compared the whole directory with the branch"
+    " and pushed to a branch of its own whatever you did not write or the task still needs. merge_unsupported: the head"
+    " is in a fork this task does not write - use github.rebase of the task's own fork branch once, and when that is"
+    " refused too, say so with both refusals; never call github.merge_base again for this head."
 )
 PREPARED_RESOLVE = (
     "3. Resolve only the conflicts github.merge_base lists, keeping the intent of both sides, and remove every conflict"
     " marker. Leave every other file as the merge prepared it: a merged file you change on purpose needs a decision"
-    ' "edited" in the commit (else conflicts_unresolved). Run the targeted tests of the files you resolved.'
+    ' "edited" in the commit (else conflicts_unresolved).'
 )
 PREPARED_COMMIT = (
     "4. Commit with merge: true and without paths, before any other commit (a normal commit while the merge waits is"
-    " merge_pending), and push to the same branch. merge_outdated: the base or the branch moved - call"
+    f" merge_pending), and push to the same branch.{RESOLVED} merge_outdated: the base or the branch moved - call"
     " github.merge_base again and resolve anew."
 )
 CLEAN = (
     "3. When github.merge_base lists no conflict, change nothing and run no tests: commit with merge: true and without"
     " paths, and push to the same branch at once. When it lists conflicts, resolve only those, keeping the intent of"
-    " both sides, remove every conflict marker and run the targeted tests of the files you resolved; leave every other"
-    ' file as the merge prepared it (a merged file you change on purpose needs a decision "edited").'
+    " both sides, and remove every conflict marker; leave every other file as the merge prepared it (a merged file you"
+    ' change on purpose needs a decision "edited").'
 )
 CLEAN_COMMIT = (
-    "4. Commit with merge: true and without paths before any other commit, and push to the same branch."
+    f"4. Commit with merge: true and without paths before any other commit, and push to the same branch.{RESOLVED}"
     " merge_outdated: call github.merge_base again."
 )
 
@@ -465,11 +587,13 @@ def _conflict(order: Order, call: str) -> list[str]:
         first = (
             "1. GitHub's last answer for this head was a merge conflict, and it has not reported for"
             f" {minutes} minutes whether the head merges into its base now, so the hub orders no review: call"
-            f" github.merge_base with {call}. When it answers up_to_date, change nothing, say so and end your turn."
+            f" github.merge_base with {call}.{MERGE_SELF} {DIRTY}. When it answers up_to_date, change nothing, say so"
+            " and end this job."
         )
         return [first, CLEAN.replace("3. ", "2. ", 1), CLEAN_COMMIT.replace("4. ", "3. ", 1)]
     if order.paths is None:
-        return [f"1. GitHub reports a merge conflict: call github.merge_base with {call}.", *CONFLICT_STEPS]
+        first = f"1. GitHub reports a merge conflict: call github.merge_base with {call}.{MERGE_SELF}"
+        return [first, *CONFLICT_STEPS]
     paths, total = order.paths, cast(int, order.overlap)
     calling = PREPARED_CALL.format(call=call)
     if not paths:
@@ -520,21 +644,6 @@ HUB_LABEL = (
 """The step of a `review_2` job whose label `ci` the hub sets (`Order.hub`)."""
 
 
-QUICK_STEPS = (
-    "1. The hub orders Review 1 of this head next. Run the lint, format and type checks the repository's"
-    " CONTRIBUTING.md names{tests} with the operation test.run on exactly this head ({head}; a clean clone of"
-    " github.bundle)."
-    " A check that passed on exactly this head already is not run again: name its run. A pull request that changes only"
-    " Markdown files needs none of them.",
-    "2. Wait inside your turn until every run ended, and name each run and its result in your answer.",
-    "3. When a check is red, compare it with the base branch: a failure the base has too is not this change's; name it"
-    " and leave it; a run or an endpoint of the two lists that fails so is ignored through the script of its list, as"
-    " your rules say, and holds nothing. Fix every other one, then commit and push all fixes in one push: the hub"
-    " starts again with the new head. When all are green, push nothing.",
-    "4. Start no review and no light check: the hub orders both.",
-)
-"""The job `quick_checks` (ADR-1417 addendum "The hub leads every pull request"): the results of the runs are sealed for
-the hub, so the session acts on a red one and a green head simply stays."""
 LEADS = (
     "Right after a clean Review 1 of a head the hub goes on with exactly that head: push nothing to it. Open to-dos and"
     " hints never hold a step; do them in a later pull request of this task. Only a merge blocker, a red check or a"
@@ -544,18 +653,9 @@ LEADS = (
 because its session repaired to-dos of a clean Review 1 instead of going on."""
 
 
-def _quick(order: Order, repo: str) -> list[str]:
-    """The job `quick_checks` (`QUICK_STEPS`) with the repository's own quick tests (`light.quick_tests`)."""
-    tests = light.quick_tests(repo)
-    named = f" and {', '.join(tests)}" if tests else ""
-    return [QUICK_STEPS[0].format(tests=named, head=order.head), *QUICK_STEPS[1:]]
-
-
 def _steps(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
     """The steps of the job; while the hub leads, a review and the closing job end with what never holds a step
     (`LEADS`)."""
-    if order.kind == machine.QUICK:
-        return _quick(order, repo)
     steps = _steps_of(order, repo, number, classes)
     led = order.leads and order.kind in (machine.REVIEW_1, machine.REVIEW_2, machine.CLOSING)
     return [*steps, LEADS] if led else steps
@@ -656,9 +756,8 @@ def _red(order: Order, repo: str) -> list[str]:
             steps[-1] = PLATFORM_FIX_STEP
         elif light.manual_retry(repo):
             steps[-1] = (
-                "3. Never re-run CI automatically. For an unrelated failure, report the cause and record an"
-                " open step with person.request and the reason reserved_approval: a person retries the failed check"
-                " (the repository leaves the retry to a person)."
+                "3. Never re-run CI automatically: the repository does not leave the retry to a session. For an"
+                " unrelated failure, name the cause and the failed check in your answer and in the pull request's text."
             )
         if order.records and (order.findings or order.comment_id is not None):
             steps.insert(1, RECORD_FINDINGS_STEP)  # the row of a Review 1 record names no comment (`Order.findings`)
@@ -670,8 +769,8 @@ def _red(order: Order, repo: str) -> list[str]:
     if light.manual_retry(repo):
         # A retry job may already have been queued when the hub upgraded.
         return [
-            "1. Do not re-run this check. Report the failed run and record an open step with person.request and the"
-            " reason reserved_approval: a person retries it."
+            "1. Do not re-run this check: the repository does not leave the retry to a session. Name the failed run"
+            " and its cause in your answer."
         ]
     runs = ", ".join(f'{{"repo": "{repo}", "run_id": {run}}} (attempt {attempt})' for run, attempt in order.runs)
     first = f"1. A check of this head failed: re-run its run once with github.rerun, each of: {runs}."
@@ -858,8 +957,20 @@ end")."""
 def _ask(order: Order, repo: str, number: int) -> list[str]:
     """The steps of the job `ask`: the coordinator is stuck, and the session finds the cause and repairs it itself
     (ADR-2911: no session asks a question). A new head starts the head's steps again with the rounds at zero
-    (`machine._observed`), so the second stop for the same cause ends in an open step: the attempts stay bounded."""
+    (`machine._observed`). While the hub leads, the job comes again until there is one (ADR-3364), so the same cause
+    asks for another way, and only what is technically impossible for the session ends with a report. A finished head
+    gets the one step that removes what holds it instead (`HOLD_REPAIR`, ADR-3371)."""
     reason = REASON_TEXT[cast(str, order.reason)].format(run=order.run, tries=machine.REVIEW_TRIES)
+    repair = HOLD_REPAIR.get(cast(str, order.reason))
+    if repair is not None:
+        return [
+            f"1. The reviews and the checks of this head are done; one thing keeps it from its merge: {reason}. Ask"
+            " nothing and decide yourself how it goes on.",
+            f"2. {repair}",
+            "3. Do nothing else to a finished head: a change of the text needs no new commit, and every new commit"
+            " starts the reviews again. The hub reads the result itself and goes on with Ready and the merge; request"
+            " no merge unless your task's instructions ask for it.",
+        ]
     return [
         f"1. The coordinator stopped at this head: {reason}. Ask nothing and decide yourself how it goes on.",
         "2. Find the cause: read the pull request with its review findings, checks and conflicts, and what the earlier"
@@ -868,10 +979,10 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
         " again. When no file needs a change, bring the base in with github.merge_base, commit with merge: true and"
         " push; when it answers up_to_date, commit with allow_empty: true instead and push. Record the cause and"
         " your decision in the pull request.",
-        "4. When this job came for the same cause before, or only a person can remove it, push no further attempt:"
-        " finish every other work of this task and record an open step with person.request - the reason that applies,"
-        " order_conflict when the working mode cannot finish the pull request - that names"
-        f" {repo}#{number}, the cause, what you tried and the exact action you recommend.",
+        "4. When this job came for the same cause before, the earlier repair did not remove it: take another way, not"
+        " the same one again. Only when it is technically impossible for you to remove it, finish every other work of"
+        f" this task and say in your answer in one plain sentence that {repo}#{number} is not finished, the cause and"
+        " what you tried. Ask nobody and hand nothing over.",
     ]
 
 
@@ -895,9 +1006,9 @@ MERGED_BY_PERSON = (
     " carried one (ADR-1468 section 6)."
 )
 """The sentence of the closing of a head carried by a review record (ADR-1468 section 6, `records_decide`): it names
-why nothing merges it by itself, so the pull request never waits without a stated reason; the closing comment carries
-it as a fact line, the job of a closing the record keeps as a step. A head carried by a comment keeps its closing of
-before."""
+why nothing merges it by itself, so the pull request never waits without a stated reason; the job of a closing the hub
+keeps as a record carries it as a step, and the closing comment on GitHub does not: who merges is no fact of the code.
+A head carried by a comment keeps its closing of before."""
 RECORDS_LINE = "- A38 records: {first} and {second}"
 """The fact line of the A38 records when a review row of the head came from a review record (`comment_id` None): each
 one by its comment, or as the hub's review record; never a comment `None`."""
@@ -933,8 +1044,6 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
             f"- Head: {order.head}",
             named,
             *carried,
-            # only a carried review record names the merge by a person: a carried comment keeps its text of before
-            *([f"- Merge: {MERGED_BY_PERSON}"] if any(order.carried_records) else []),
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
             "",

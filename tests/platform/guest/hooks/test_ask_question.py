@@ -49,11 +49,11 @@ def test_policy_rule_2() -> None:
 
 def test_the_sentence_says_what_to_do_instead() -> None:
     for text in (questions.ASK_REFUSED, questions.REFUSED):
-        assert "a session asks no question" in text
+        assert "a session asks no question, hands nothing to a person and waits for none" in text
         assert "consistent with what exists, and professional" in text
-        assert "person.request" in text
+        assert "Do the work" in text
+        assert "person.request" not in text
         assert text.isprintable()
-    for text in (questions.ASK_REFUSED, questions.REFUSED, questions.NEEDS_REASON):
         assert text.isascii()
         assert len(text) <= 1024
 

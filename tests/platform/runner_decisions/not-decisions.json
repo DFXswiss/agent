@@ -46,6 +46,10 @@
     "agent_guest.codex_stdio": {
       "DEFAULT_TIMEOUT": "transport"
     },
+    "agent_guest.codex_terminal": {
+      "POLL_SECONDS": "transport",
+      "SEND_SECONDS": "transport"
+    },
     "agent_guest.control": {
       "POLL_SECONDS": "transport",
       "SWITCH_SECONDS": "physics"
@@ -121,6 +125,8 @@
       "Ticker.schedule": "format"
     },
     "agent_guest.tmux": {
+      "ATTEND_SECONDS": "transport",
+      "RESTART_SECONDS": "transport",
       "TIMEOUT": "physics"
     },
     "agent_guest.transcribe": {
@@ -399,10 +405,6 @@
     "agent_runner.queries.refetch": {
       "latest_name": "format"
     },
-    "agent_runner.quota.operator": {
-      "MAX_WINDOWS": "bound",
-      "REPORT_S": "bound"
-    },
     "agent_runner.quota.parsers": {
       "MAX_EPOCH_S": "format",
       "MAX_PERCENT": "format",
@@ -419,6 +421,10 @@
     },
     "agent_runner.runplace.modelaccess": {
       "SHELL_SECONDS": "transport"
+    },
+    "agent_runner.runplace.target": {
+      "LAST_SIGN_S": "transport",
+      "STOP_S": "transport"
     },
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
@@ -477,6 +483,9 @@
     "agent_runner.sync.backoff": {
       "BASE_S": "transport",
       "CAP_S": "transport"
+    },
+    "agent_runner.sync.confirm": {
+      "ASK_S": "transport"
     },
     "agent_runner.sync.http": {
       "BULK_DEADLINE_S": "transport",
@@ -611,9 +620,14 @@
       "POLL_AFTER_MIN": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
+      "SILENT_HUB_S": "transport",
+      "START_TIMEOUT": "transport",
       "SYNC_TIMEOUT": "transport",
       "WAIT_LOG_S": "format",
       "_budget": "transport"
+    },
+    "agent_runner.workvm.placed_source": {
+      "RESUME_SECONDS": "transport"
     },
     "agent_runner.workvm.calls": {
       "BUSY_SECONDS": "transport",
@@ -633,9 +647,13 @@
     "agent_runner.workvm.resultfiles": {
       "COLLECT_SECONDS": "transport"
     },
+    "agent_runner.workvm.runkeep": {
+      "AGAIN_SECONDS": "transport"
+    },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
       "CHECKPOINT_SECONDS": "bound",
+      "KEEP_END_SECONDS": "transport",
       "POLL_SECONDS": "transport",
       "SETTLED_SECONDS": "transport"
     },

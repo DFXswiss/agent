@@ -24,6 +24,7 @@ from agent_guest import gateway as guest_gateway
 from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.model.catalog import load_catalog
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, loop, runs, server
 
@@ -202,6 +203,21 @@ def test_the_origin_of_an_access(access: Any, origin: str) -> None:
 # -- the grant ---------------------------------------------------------------------------------------------------------
 
 
+def test_a_run_is_told_no_record_and_its_session_is(store_dsn: str) -> None:
+    """Review 1 of #3329: the program of a placed run calls the relay without a gateway that would keep the header
+    back, so its entry names no subscription record, unlike the one of a session on the same access."""
+    made = scene(store_dsn)
+    record = "01a269d0-0000-7000-8000-0000000000a1"
+    ordered = access_order(source="shared", subscription_id=record)
+
+    async def main() -> None:
+        await made.relay.run_pass(listing(run_entry(access=ordered), sessions=(entry(access=ordered),)))
+        found = made.relay.book._served
+        assert {key: item.record_id for key, item in found.items()} == {SESSION: record, runs.KEY + PLACEMENT: None}
+
+    asyncio.run(main())
+
+
 def test_a_run_gets_one_grant_beside_the_untouched_grant_of_its_session(store_dsn: str) -> None:
     made = scene(store_dsn)
 
@@ -220,6 +236,7 @@ def test_a_run_gets_one_grant_beside_the_untouched_grant_of_its_session(store_ds
         assert isinstance(found, books.Served)
         assert (found.session_id, found.seq, found.run_access) == (SESSION, None, ACCESS)
         assert found.run is made.placed.meters[PLACEMENT]
+        assert found.record_id is None
         # the next pass issues nothing more, also while the hub's list does not name the grant yet
         await made.relay.run_pass(state)
         await made.relay.run_pass(listing(run_entry(grant_id=item["grant_id"]), sessions=(entry(grant=session_grant),)))
@@ -466,8 +483,12 @@ def test_a_withdrawal_holds_over_a_restart_before_a_settled_pass(
 # -- the limits and the usage ------------------------------------------------------------------------------------------
 
 
+def unpriced(_model: str, _counts: Mapping[str, int]) -> int:
+    return 0
+
+
 def meter(max_tokens: int = 100, used: int = 0) -> runs.Meter:
-    return runs.Meter((MODEL, SECOND_MODEL), max_tokens, used=used, until=NOW + runs.LIFETIME)
+    return runs.Meter((MODEL, SECOND_MODEL), max_tokens, used=used, until=NOW + runs.LIFETIME, cost=unpriced)
 
 
 def test_a_meter_lets_only_what_the_run_asked_for_through() -> None:
@@ -551,6 +572,50 @@ def test_the_usage_goes_out_once_with_the_count_and_waits_when_it_cannot(
         await again.relay.run_pass(listing(run_entry(model={"models": [MODEL], "max_tokens": 30})))
         assert again.placed.meters[PLACEMENT].begin(MODEL, NOW) == runs.USED_UP
         assert again.hub.posted == []
+
+    asyncio.run(main())
+
+
+def test_each_request_is_priced_before_it_is_summed(store_dsn: str) -> None:
+    """A model whose price rises above 272,000 input tokens of one request (8 and 16 USD per million): two requests of
+    150,000 stay below it although their sum is above, and a flush that is repeated keeps the prices it had."""
+    made = scene(store_dsn)
+    model = "gpt-6.3-astra"
+    made.placed.cost = load_catalog(None).list_cost_micro_usd
+
+    async def main() -> None:
+        await made.relay.run_pass(listing(run_entry(model={"models": [model], "max_tokens": 10_000_000})))
+        found = made.placed.meters[PLACEMENT]
+
+        def request(tokens: int) -> None:
+            counts = dict.fromkeys(runs.COUNTS, 0) | {"input_tokens": tokens}
+            assert found.begin(model, NOW) is None
+            found.finish(model, ACCESS, runs.Used(1, counts, 0.0, grants.time_text(NOW)))
+
+        def written() -> list[tuple[int, int, int]]:
+            deltas = [body["delta"] for body in made.used()]
+            return [(delta["requests"], delta["input_tokens"], delta["cost_micro_usd"]) for delta in deltas]
+
+        request(150_000)
+        request(150_000)
+        await made.placed.flush()
+        assert written() == [(2, 300_000, 2 * 150_000 * 8)]
+        real = made.placed.enqueue
+
+        async def broken(*_args: Any) -> None:
+            raise RuntimeError("outbox")
+
+        request(150_000)
+        request(300_000)  # above the step by itself
+        made.placed.enqueue = broken
+        await made.placed.flush()
+        request(150_000)  # joins what the failed flush put back
+        await made.placed.flush()
+        assert len(written()) == 1
+        made.placed.enqueue = real
+        await made.placed.flush()
+        await made.placed.flush()
+        assert written()[1:] == [(3, 600_000, 2 * 150_000 * 8 + 300_000 * 16)]
 
     asyncio.run(main())
 
@@ -735,7 +800,7 @@ def test_a_stream_is_counted_to_its_end_also_without_its_client(rig: Rig, provid
         (b"[]", meter(), 400, runs.BODY),
         (json.dumps({"model": "model-c"}).encode(), meter(), 400, runs.NOT_LISTED),
         (BODY, meter(used=100), 403, runs.USED_UP),
-        (BODY, runs.Meter((MODEL,), 100, used=0, until=NOW), 401, books.GRANT_ENDED),
+        (BODY, runs.Meter((MODEL,), 100, used=0, until=NOW, cost=unpriced), 401, books.GRANT_ENDED),
     ],
 )
 def test_a_request_outside_the_limits_never_reaches_the_provider(
@@ -892,6 +957,28 @@ def test_an_answer_that_breaks_off_in_its_body_uses_up_the_limit(rig: Rig, provi
         rig.post(MESSAGES, BODY)
     assert [used.requests for used in taken(found).values()] == [1]
     assert found.used == 100
+
+
+@pytest.mark.parametrize("step", ["feed", "finish"])
+def test_a_meter_that_fails_never_interrupts_the_answer(
+    rig: Rig, provider: tuple[Provider, str], monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """The run's client receives the whole answer; what it used is unknown then, so the limit is used up."""
+    double, upstream = provider
+    found = meter()
+    place(rig, upstream, found)
+    double.answer = stream_answer([START, FIVE, STOP])
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("some of the content")
+
+    monkeypatch.setattr(runs.Reading, step, broken)
+    status, _headers, body = rig.post(MESSAGES, BODY)
+    assert (status, body) == (200, START + FIVE + STOP)
+    assert [used.requests for used in taken(found).values()] == [1]
+    assert (found.used, found.begin(MODEL, NOW)) == (100, runs.USED_UP)
+    [line] = {line for line in rig.lines if "relay.meter" in line}
+    assert line.endswith("reading the usage of an answer failed: RuntimeError")
 
 
 def test_counting_the_tokens_of_a_request_uses_none_of_the_limit(rig: Rig, provider: tuple[Provider, str]) -> None:
@@ -1063,10 +1150,10 @@ def test_a_client_gone_before_the_head_still_counts(rig: Rig, provider: tuple[Pr
         def end_headers(self) -> None:
             raise BrokenPipeError
 
-    counted = guest_gateway.UsageMeter(streaming=False)
+    counted = guest_gateway.UsageMeter()
     relay = server.Relay(rig.book, rig.reports)
     handler: Any = Handler()
-    assert relay._stream(handler, Upstream(), counted) == b""  # type: ignore[arg-type]
+    assert relay._stream(handler, Upstream(), None, counted) == b""  # type: ignore[arg-type]
     assert counted.tokens["output_tokens"] == 9
 
 

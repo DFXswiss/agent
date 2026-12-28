@@ -6,12 +6,17 @@ review.
 - First look whether the head needs a review at all (DFXswiss/agent ADR-2930): the hub carries both records over to a
   head that only takes the working branch (`develop` or the default branch) in and leaves the pull request's own change
   as it was reviewed.
+  A CSV file is no change: a head whose new commits change nothing but CSV files keeps both records as well, with or
+  without such a merge.
   It compares a new head within seconds, and the page of the pull request names the carried review; such a head needs
   only its green checks, so order no review of it.
-- It does so too when the merge conflicted in nothing but CSV files, the lists of test runs and response times or any
-  other: take the rows by the repository's script (`--resolve`), else each row of one side, and edit nothing else.
-- The hub carries nothing over after a commit of the branch's own or when any other file conflicted or was edited by
-  hand.
+- It does so too when the merge conflicted in nothing but Markdown and CSV files: resolve these and edit nothing else.
+  Take the rows of the lists of test runs and response times by the repository's script (`--resolve`).
+- The hub carries nothing over when a commit of the branch's own changes any other file, Markdown included, or when any
+  other file conflicted or was edited by hand in the merge.
+  A Markdown file that was not in conflict in that very merge counts as such a file.
+  So does a renamed file that was or becomes something else than CSV, and a CSV file that is or becomes a program or a
+  link.
   Neither does it for a pull request whose base branch was ever changed or rewritten, nor while the newest record of
   either run names a merge blocker.
 - A row of the lists of test runs and response times your branch renewed before it took the base in stays renewed, also

@@ -25,27 +25,46 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
 3. Without a run it is `pending` with the true reason and links the page of the pull request on agent.dfx.swiss; with a run it is `pending` with "runs" and links exactly that run.
    Ended, it is `success` only when the newest run of every light workflow succeeded, `failure` when one failed or ran out of time, and `error` when one was cancelled or ended without a result.
    A run that skipped every job ran nothing, so it decides only for a workflow without any other run on the head.
+   Amended on 2026-12-28 (#3639): a start that brought no run and that no other start follows is `error` with the same true words, no longer `pending` for good (`cistatus._over`).
+   - Where the retries are a person's that is at once after a start that surely began no run (refused before any request, or for its only workflow), and 10 minutes after any other one, also one refused for only one of several workflows.
+   - Elsewhere it is 15 minutes, since one recovery follows after 10.
+     The recovery needs fresh facts of the head, so it may come later still and then sets the entry back to `pending`.
+     Refused before any request are also the lasting refusals of the provider while it makes the client of the start, such as `cross_tenant` or `permission_missing` (`cistatus.NO_CLIENT`, #3643).
+   - After a start that is planned again (never sent, or refused by GitHub's rate limit) it is 35 minutes without the next one.
+     The last refusal by the rate limit is not planned again ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks"), so the first two points hold for it (#3643).
+   - After a start that was never sent and that no other one follows, it is `error` once the question `ci_lost` is recorded: "not started: the hub could not send the start" (#3643).
+   - A person's hold keeps it `pending`, and a later start or run takes its place.
+   - Only a start of the open cycle counts: a pull request reopened at the same head shows that its new start is due (#3643).
+   - The entry of a pull request closed or merged without a run becomes `error` 10 minutes after its end ("ended without a run of the light checks").
+     A run that reaches the mirror later, within a day after that end, still takes its place, also where only some workflows had none (#3643).
+     One on a head pushed over stays as it is, since the page shows only the newest head's entries.
+   - Amended on 2026-12-28 (#3667): the entry of a head whose pull request ended or moved on judges its runs as while it was open.
+     So a run that a start of another head sent there is left out then as well (decision 5), and a failed write of the last head is tried again for a day after the end.
+     An entry that links such a run ends with "ended without a run of the light checks".
+     The entries that still wait are read apart from those that ended without a run, and a scan longer than one pass goes on in the next one, so many of the latter never keep a waiting one from its end (`cistatus._past_heads`).
    Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
    An entry comes only when it waits for something else, read from the state the coordinator keeps of exactly this head:
    - "Review 1 ordered at HH:MM UTC" and "Review 1 runs since HH:MM UTC", or "Review 1 runs" for a review the task started itself;
-   - "waits for a person";
-   - "no task leads this pull request", from five minutes after its opening on, since the link of its task is stored a little later;
-   - "the coordinator is off for the task of this pull request".
+   - "not started: the reason is on agent.dfx.swiss" for a pull request that waits for a person, one no task leads (from five minutes after its opening on, since the link of its task is stored a little later) and one whose task has the coordinator off.
+     Since the amendment of 2026-12-27 of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) (point 7) the hub starts the light checks of a pull request no task leads without a Review 1, so the entry names the state of that start instead, for example "the start is due".
+     Without a start to come it says the words above: with a conflict, or when Review 1 found a merge blocker.
+     Who waits for whom and the state of a task are no word about the code, so the entry names none of them (#3317); a draft a person holds gets the same words.
+     The page of the pull request on agent.dfx.swiss, which the entry links, shows the reason.
 
    A wait for a person shows only once no session of the task works any more, whether or not the coordinator leads the task (#3297).
-   An entry that already says so keeps it during later work while a label `waits-for:<login>` is there, so it does not change with each turn.
+   An entry that already says so keeps it during later work while the hub keeps the wait, so it does not change with each turn.
    A task that handed the pull request back runs it itself: alone it gets no entry but that wait, and beside a task that drives the pull request that one decides (#3297).
    GitHub deletes no commit status, so a head that has an entry when its task works on it again keeps one, with true words ("not started: ...") until the next push.
    A head without the entry is neither merged early nor held: no gate, no merge path and no rule reads the entry (decision 6), and a required light check without a run stays missing by itself.
-   Review 1 still comes before every light check.
+   Review 1 still comes before every light check, except for a pull request no task leads (above).
 4. It belongs to exactly its commit, so a push starts again without an entry.
    No result of the checks is ever carried over; where the hub carries Review 1 to a later head (ADR-1525) the entry says so, and that head still needs its own run.
 5. The runs come from the hub's mirror of GitHub's deliveries (ADR-2032), so a run a person starts by hand shows in the same entry, and nothing polls GitHub.
    A head whose light checks all ran for the events of the pull request gets no entry: GitHub lists those runs itself.
    A start names a branch, so one sent for the head before may run on the next one, where it is refused; the first run of a workflow within two minutes of such a start is left out unless it succeeded or the workflow ran on the head before.
    A run by hand that comes before that refused run in those two minutes is left out in its place.
-   None is left out that was run again, or after a run of its workflow that succeeded on the head, so no failure hides behind a green run, and a start that surely started no run (never sent, or refused by GitHub for good) leaves none out; any other failed one may have reached GitHub.
-   With several light workflows only the first refusal of a start is recorded, so there it is sure only when nothing was sent.
+   None is left out that was run again, or after a run of its workflow that succeeded on the head, so no failure hides behind a green run, and a start that surely started no run (never sent, or refused by GitHub for good or for its rate limit) leaves none out; any other failed one may have reached GitHub.
+   With several light workflows only one refusal of a start is recorded, so there it is sure only when nothing was sent or GitHub's rate limit refused the whole start.
 6. It is no check of the head.
    Auto-merge, the merge executor, the approval gate, the release page and the Ready checks leave it out like `agent/hub`, `hub.core_pull.ci` does not count it, and it moves no `changed_at`.
    The rollup of the mirror (`agent_hub.ghmirror.ci`) does not count it either, so both witnesses of a head's checks still agree and answer without GitHub.

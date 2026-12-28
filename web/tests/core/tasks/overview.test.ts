@@ -264,6 +264,55 @@ describe('loads', () => {
     listLoading(t.store, 'w1', 'working');
     await loadOverview(t.context, ['w1'], 'working', true);
     expect(t.client.calls).toHaveLength(3);
+    expect(t.client.calls.every((call) => call.target.includes(`limit=${PAGE_SIZE}`))).toBe(true);
+  });
+
+  it('asks every list for the first n rows alone, which hold the first n of the merge', async () => {
+    const t = await taskWorld();
+    // the ten newest are all of w1, so ten of every list are needed and enough
+    const rowsOf = (wg: string, newest: number) =>
+      Array.from({ length: 30 }, (_, index) => row(t, `${wg}-${String(index).padStart(2, '0')}`, wg, newest - index));
+    for (const [wg, newest] of [
+      ['w1', 1000],
+      ['w2', 900],
+    ] as const) {
+      t.client.on(`GET /v1/workgroups/${wg}/tasks`, (_body, target) => {
+        const limit = Number(new URLSearchParams(target.split('?')[1]).get('limit'));
+        return { tasks: rowsOf(wg, newest).slice(0, limit), next_before: String(limit) };
+      });
+    }
+    await loadOverview(t.context, ['w1', 'w2'], null, false, 10);
+    expect(t.client.calls.map((call) => new URLSearchParams(call.target.split('?')[1]).get('limit'))).toEqual([
+      '10',
+      '10',
+    ]);
+    const { merged } = overview(t.store.getState(), query(t, ['w1', 'w2']));
+    expect(ids(merged)).toEqual(
+      rowsOf('w1', 1000)
+        .slice(0, 10)
+        .map((item) => item.task_id),
+    );
+  });
+
+  it('merges the first ten rows of several workgroups from ten rows of each', async () => {
+    const t = await taskWorld();
+    const q = query(t, ['w1', 'w2']);
+    // the newest ten are three of w1 and seven of w2: a list that has more rows never hides one of the first ten
+    const listed = {
+      w1: Array.from({ length: 30 }, (_, index) => row(t, `a${index}`, 'w1', index < 3 ? 900 - index : 100 - index)),
+      w2: Array.from({ length: 30 }, (_, index) => row(t, `b${index}`, 'w2', 800 - index)),
+    };
+    for (const [wg, rows] of Object.entries(listed)) {
+      t.client.on(`GET /v1/workgroups/${wg}/tasks`, (_body, target) => {
+        const size = Number(new URL(target, 'https://hub').searchParams.get('limit'));
+        return { tasks: rows.slice(0, size), next_before: 'more' };
+      });
+    }
+    await loadOverview(t.context, q.wgs, null, false, 10);
+    expect(ids(overview(t.store.getState(), q).merged).slice(0, 10)).toEqual([
+      ...['a0', 'a1', 'a2'],
+      ...['b0', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6'],
+    ]);
   });
 
   it('loads pages of the binding list until a page more is shown or nothing more comes', async () => {

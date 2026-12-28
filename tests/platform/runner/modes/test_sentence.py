@@ -175,6 +175,7 @@ def test_the_executor_reports_the_outcome(monkeypatch: pytest.MonkeyPatch) -> No
         (HubRefusal(409, "mode_needs", {"modes": ["a38"]}), "mode_needs", False),
         (HubRefusal(409, "mode_needs"), "mode_needs", False),
         (HubRefusal(403, "forbidden"), "rights_denied", False),
+        (HubRefusal(403, "mode_stays_on"), "rights_denied", False),
         (HubRefusal(404, "not_found"), "not_found", False),
         (HubRefusal(409, "id_conflict"), "upstream_error", False),
         (HubTransportError("unreachable"), "hub_unreachable", True),
@@ -191,5 +192,14 @@ def test_the_executor_maps_refusals(
         # ADR-2194: the session works on without the mode and names the point instead of asking
         assert failed.value.message == (
             f"The mode needs {named} to be on first: switch it on only where the instruction asks for it too; otherwise"
-            " work on without the mode and name in your last answer which modes a person switches on together."
+            " work on without the mode and say in your last answer that it stayed off and which modes it needs."
         )
+
+
+def test_a_coordinator_that_stays_on_tells_the_session_to_work_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1417 addendum "A session leaves the mode on": the refusal names its rule and what to do instead."""
+    with pytest.raises(OperationFailed) as failed:
+        _execute(monkeypatch, Client(HubRefusal(403, "mode_stays_on")), on=False)
+    assert failed.value.message == executors.STAYS_ON
+    assert executors.STAYS_ON.startswith("mode_rule=mode_stays_on: ")
+    assert "Work on" in executors.STAYS_ON

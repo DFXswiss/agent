@@ -2,12 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.parity.json",
   "title": "audit detail pr.parity",
-  "description": "detail of audit rows with action pr.parity (ADR-1661 section 6 step 3): the hub compared the recorded pull request intents of a core repository (the target) with what happened on one UTC day, in the default workgroup of the repository's organization. event counted: the cases of a kind, result and cause; difference: one unexplained case with its number, head, kind, cause and time; unread: a pull request that was not judged; compared, always the last row of a day: its totals, where compared leaves out the cases that were not judged and no_data says that none was compared. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action pr.parity (ADR-1661 section 6 step 3): the hub compared the recorded pull request intents of a core repository (the target) with what happened on one UTC day, in the default workgroup of the repository's organization. event begun: the first day of the repository, recorded before it is compared; counted: the cases of a kind, result and cause; difference: one unexplained case with its number, head, kind, cause and time; unread: a pull request that was not judged; compared, always the last row of a day: its totals, where compared leaves out the cases that were not judged and no_data says that none was compared. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "event": {
       "type": "string",
       "enum": [
+        "begun",
         "counted",
         "difference",
         "unread",
@@ -40,7 +41,7 @@
       ]
     },
     "cause": {
-      "description": "for agree matched or own_write (the hub carried the intent out itself), for explained an entry of the closed catalogue, for not_judged the missing fact, for unexplained nothing_followed, write_failed or no_intent (agent_hub.prflow.parity)",
+      "description": "for agree matched or own_write (the hub carried the intent out itself), for explained an entry of the closed catalogue, for not_judged why the kept rows decide nothing, for unexplained nothing_followed, partly_followed, write_failed, no_intent or merged_not_green (agent_hub.prflow.parity)",
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,31}$"
     },
@@ -92,7 +93,12 @@
       "minimum": 0
     },
     "listed": {
-      "description": "the unexplained cases with a row difference of their own, at most 100",
+      "description": "the unexplained cases with a row difference of their own, at most 300, of which every kind and cause has a fair share",
+      "type": "integer",
+      "minimum": 0
+    },
+    "unlisted": {
+      "description": "how many have no row of their own: in counted the unexplained cases of the kind and cause, in compared all unexplained cases and the unread pull requests; absent in the rows of an older hub",
       "type": "integer",
       "minimum": 0
     },

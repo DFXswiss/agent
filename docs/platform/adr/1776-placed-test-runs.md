@@ -1,6 +1,7 @@
 # ADR-1776: Placed test runs - the hub places a test run's VM by itself, and the workspace streams in flight
 
 Status: Accepted (2026-12-19); the implementation of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) for `test.run`: it closes the gaps V2 and V3 of ADR-1774 section 5 and carries the acceptance of its section 6 (V9) for test runs; the gaps V1, V4 to V8 and V10 stay open (section 9).
+Amended on 2026-12-27 by the owner's instruction ([amendment](#amendment-of-2026-12-27-the-violations-of-section-8-are-no-condition-any-more)): the violations V1, V7, V23 and V66 are no condition any more for switching `placed_test_runs` on in `stg` or `prd`; the physical acceptance run stays one.
 
 - [KONZEPT](../KONZEPT.md): [E-92](../KONZEPT.md#e-92), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -52,7 +53,11 @@ At most one live attempt of an operation and at most one that ever started (two 
 The target starts the command only after `started` with a fresh token answers `go: true`, which the hub gives once per operation and again to the same token (a lost answer).
 The hub judges a lease only once it has had signs of its devices (heartbeats and frames on their sockets, the requests of placed runs) without a gap of more than 20 s for one whole lease.
 After a restart, or after its devices could not reach it, it waits one lease before it judges any target silent, so a run goes on while the hub is away (E-78); a target reports its lease from the first moment, also while its VM starts.
-A lease that runs out after the start ends the attempt `lost`, and the run is never started again; a repeated `accepted` of a running attempt (a restarted target) never renews that lease, and a restarted target never takes up an attempt that runs.
+A lease that runs out after the start ends the attempt `lost`, and the run is never started again; a repeated `accepted` of a running attempt (a target that lost its run) never renews that lease.
+A hub that answers the source no more, because its switch `placed_test_runs` went off or it closed the ticket, ends the run the same way: `error` with `vm_lost`, once the source sent the target the whole workspace or heard of the start, and also when it cannot know (after its own restart).
+A source that hears of it only once the switch is on again gets its started attempt as `cancelled` with the reason `switched_off` and ends the run `vm_lost` as well; every other cancellation stays one.
+Only a run whose command cannot have started fails retryable, and its next attempt then runs on the session's own device.
+A restarted target never starts an attempt again that runs; it goes on with the job of one whose VM still runs, and its reports `alive` renew the lease as before (amended by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md) point 9).
 
 ### 4. The stream: frames on the devices' own sockets, kept nowhere (rules E-67, E-87)
 
@@ -61,7 +66,8 @@ Each end sends text frames `run.*` on its socket (`run.open`, `run.data`, `run.c
 Each end names its role, which the hub checks once, when the end opens, against the attempt's recorded device, state and lease (`admitted`, in a worker thread, a statement or two over the primary key); the order of arrival decides nothing, and a second end of a role is refused.
 A record travels as fragments of at most 40 KiB (base64url inside the socket's existing frame bound of 64 KiB, which this change leaves as it is); the receiving runner puts them together again up to the record bound.
 Flow control is the receiver's: every fragment costs a credit the receiving end granted (`run.credit`, at most 16 held), so a sender can never put more into the hub than its receiver granted - a fragment beyond ends the transfer (`flow`) - and a slow or absent receiver only stops its own sender.
-On the receiver's socket the frames wait behind its hints; one socket holds at most 4 ends (a further end gets `run.closed {reason: busy}` and opens again later), and its queue of 136 frames holds every frame those ends may be handed (4 x (16 data + 16 credit + 2)), so a sender that keeps to its credit never meets a full queue.
+On the receiver's socket the frames wait behind its hints; one socket holds at most 4 ends of placed runs (a further end gets `run.closed {reason: busy}` and opens again later).
+Since #3341 each end has a lane of its own, which holds every frame it may be handed (16 data + 16 credit + 2), and the socket sends one frame of each lane in turn; before, one queue of 136 frames served all ends, so one end's fragments delayed the others and a full queue could end a transfer that kept to its credit.
 A grant beyond the window ends the transfer (`flow`), as a fragment beyond the credit does, and a sender whose credit does not come within 60 s breaks its end (`stalled`) and begins again.
 The hub never retains, buffers or queues a workspace, encrypted or not, beyond the fragments a receiver granted.
 The hub bounds the pairing (60 s) and a transfer (1 h); the same frames serve a placement on the session's own device, whose one socket then holds both roles.
@@ -83,6 +89,7 @@ A result is open for 30 minutes after the end; after that the hub answers `resul
 A result the source already checked and whose result files alone were still on their way stands instead, without the files ([ADR-2488](2488-a-test-run-hands-over-result-files.md)).
 A restart of the session's device leaves its placed run alone: the next runner follows the attempt by the ticket the one before it kept, and cancels it at the hub when it cannot (amended by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md) point 8).
 When a run ends before its result, also by a stop of its session, the source sends one close of its ticket, whether it knows the attempt or not: the hub may place the run right after an answer that named no attempt, and the close ends that attempt as well (#3315).
+A run whose attempt the hub answers as lost, cancelled or expired (`result_expired`) ends without that close, because the hub closed its ticket itself.
 The close is a single try: after a crash of the source, a failed close, a close that overtakes the ticket's first ask, or a daemon stop that already closed its hub client, the ticket's lease and the hub's end of an attempt without its source (next sentence, `source_gone`) end what is left.
 The hub ends a live attempt whose source no longer holds it on the target's next report, whether or not that cancel arrived: its session ends (`stopping`, `stopped`, `failed`), its task closed or its operation ended (before and after the start), or before the start its ticket's time lapsed past the hub's grace (`source_gone`).
 The source renews that time with every ask, also after the ticket gave its grant back at `accepted`.
@@ -110,6 +117,7 @@ V1, V7, V23 and V66 of the inventory hold every figure; this list names the over
 Also under V23, in the runs of 2026-12-21 of the work start with this change's disk reservations: one admission call of 178.4 ms with a `COMMIT` of 129.4 ms, one admission call over the bound whose figures were not kept, and one admission call of 104.9 ms; the five runs of the code before had none, and the reservations' statement is about 1 to 3 ms slower with its subquery.
 The same day one admission call with grant took 102.0 ms with this change's code without its filter of placed run tickets (`starts.NOT_PLACED_RUN`).
 In the same end-to-end run a second test failed its bound on a call that was not kept; since it may have been the report, the report is part of the violation V66 with the cancel.
+On 2026-12-27 one `POST /v1/device/work-start` took 116.0 ms in the end-to-end scene (run `tr-f4632643f579`), on #3315's state with develop 2627acc9 and two test processes side by side; it did not recur in 10 rounds of each state in one process alone, which did not repeat that condition; the cause is open, and V23 holds the figures.
 The stream adds no call; what it adds to the device socket - one check per opened end in a worker thread, a frame handed to a queue, an in-memory record of each heartbeat and frame for the lease's grace - is measured as well, the heartbeat's handling before and after.
 A slow or absent receiver holds up no call of the hub (`tests/platform/hub/stream/test_run_stream.py`: every call made meanwhile within 100 ms, also with many absent receivers).
 
@@ -123,13 +131,14 @@ Verified on a work VM (PostgreSQL 16), no production device involved:
 
 Required and not verified here: a run between two physical devices with real VMs through a deployed hub, and the platform's own CI on the pull request.
 
-The switch `placed_test_runs` (`agent_hub.features.PLACED_TEST_RUNS`, the owner's decision A of 2026-12-22) holds all of this: it ships off in `dev`, `stg` and `prd` (`src/agent_hub/features.json`).
+The switch `placed_test_runs` (`agent_hub.features.PLACED_TEST_RUNS`, the owner's decision A of 2026-12-22) holds all of this; its environments are in `src/agent_hub/features.json`.
 Off, nothing of the placement runs and the hub behaves as before this decision: `GET /v1/device/state` names no `run_placements`, so every runner keeps its test runs on its own path; a work start of the kind `run` is `request_invalid` (a close is still answered).
 The report and the cancel are no route, and the device socket admits no end of a run's stream (`tests/platform/hub/capacity/test_run_placement_switch.py`).
 Four reads keep their clause of placed runs, on no rows while the switch is off, the first two of them the disk reservations' subquery of live attempts and the work start's filter of placed run tickets.
 The third is the occupancy count's branch of accepted or running attempts (`occupancy.COUNTS`, in every placement judgement, `POST /v1/tasks` of V7 included).
 The fourth is the metrics item's `PLACED_ON` and `PLACED_MANY`, only for a sample the rule would otherwise refuse.
 The physical acceptance run above is the condition for switching it on, first in `dev`; the open violations of section 8 (V1, V7, V23 and V66 of the hub call inventory) are repaired before it goes on in `stg` or `prd`.
+The second half of that sentence no longer holds since the [amendment of 2026-12-27](#amendment-of-2026-12-27-the-violations-of-section-8-are-no-condition-any-more); the first half does.
 
 Open gaps of ADR-1774 section 5, each its own change: V1 (the development work VM), V4 (the browser VM), V5 (a subagent's binding to its parent), V6 (CI checks on their controller), V7 (the credentials of an image build), V8 (checkpoints above the hub's bound and runner-local state), V10 (`AGENTS.md` does not name the rule yet).
 
@@ -139,3 +148,35 @@ Open gaps of ADR-1774 section 5, each its own change: V1 (the development work V
 - The record `hub.run_placement` holds metadata only and is never deleted (E-66); the old values of its `state` and `target` are kept in `hub.row_history`.
 - A grant of a work start, a placed run's included, overwrites the ticket's wait `reason`, and a placement its `memory_mib`: `work_start_history` watches both since migration `20261222151509_work_start_history_reason` (next to `granted_at`, which `20261222143700_work_start_history_granted_at` of #2060 watches).
   Their old values are kept in `hub.row_history` (E-66), and the static check of E-66 sees the overwrites as kept.
+
+## Amendment of 2026-12-27: the violations of section 8 are no condition any more
+
+The owner's instruction of 2026-12-27: a call over 100 ms is not repaired; it is entered with its real value and an ignore entry.
+For this work the instruction goes before the strict rule of 100 ms per request (ADR-1191).
+
+The occasion: section 9 lets `placed_test_runs` go on in `stg` or `prd` only after V1, V7, V23 and V66 are repaired, and by the instruction none of them is repaired any more, so the condition could never be met.
+
+Decision:
+
+1. The condition of section 9 that V1, V7, V23 and V66 of the hub call inventory are repaired before `placed_test_runs` goes on in `stg` or `prd` is lifted.
+2. The physical acceptance run of section 9 on two devices with real VMs stays the condition for switching it on, first in `dev`.
+3. **The switch goes on with these known values.**
+   The four stay in the inventory as violations, and none is called repaired or within the bound because of this amendment.
+   The newest values the inventory holds, read on 2026-12-27:
+   - [V1](../hub-call-inventory/V1.md), `GET /v1/device/state`: in production on 2026-12-27, 04:20 to 04:27 UTC, 183 of 227 requests over 100 ms, slowest 1,058 ms.
+     In a single test run 129.1 ms, the slowest of 14 requests over the bound among 6,400.
+   - [V23](../hub-call-inventory/V23.md), `POST /v1/device/work-start`: in production on 2026-12-26 a median of 0.6 to 3.1 s.
+     #2805 has since taken the global audit lock, the cause named there, off this call; the entry holds no production value from after it.
+     In single test runs of 2026-12-27 34 of 368 requests over 100 ms, slowest 513.4 ms, one request of 116.0 ms and one `COMMIT` of 579.3 ms.
+   - [V7](../hub-call-inventory/V7.md), `POST /v1/tasks`: the entry holds no production value.
+     In single test runs one `COMMIT` of 150.6 ms on 2026-12-26 and one of 107.3 ms on 2026-12-27.
+   - [V66](../hub-call-inventory/V66.md), the report and the cancel of a placed run: the entry holds no production value.
+     The two routes exist only while the switch `placed_test_runs` is on (its environments in `src/agent_hub/features.json`); the acceptance run of point 2 is the condition for switching it on.
+     In a single test run of 2026-12-19 one cancel of 111.2 ms; in the run measured with #2845, on a small scene, the slowest report took 17.5 ms.
+4. No repair of these overruns is planned, by the owner's instruction; that is the answer to who repairs an ignored row of these calls.
+5. The rows of these calls in `docs/platform/measurements/response-times.csv` are within the bound today and carry no ignore entry, because that list measures the hub of the tests, not production.
+   A row that a real run puts over 100 ms gets that value and an ignore entry through `scripts/response_times.py`.
+   An entry lasts at most 30 days ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) and is renewed while the owner's instruction holds.
+   No value and no entry is written without such a run, and no limit, test or timeout is changed for it.
+
+This amendment switches nothing on.

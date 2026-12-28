@@ -285,6 +285,14 @@ def test_an_admin_stops_a_run_once(desk: Desk, seed: Seed) -> None:
     assert stop(desk, seed.id(), status=404)["error"] == "not_found"
 
 
+def test_a_run_that_writes_its_pull_request_is_not_stopped(desk: Desk, seed: Seed) -> None:
+    run = start(desk, CORE)["runs"][0]["id"]
+    seed.run("UPDATE hub.measuring_run SET state = 'publishing'", {})
+    assert stop(desk, run, status=409)["error"] == "conflict"
+    assert listed(desk)["runs"][0]["state"] == "publishing"
+    assert audit(desk, "measuring_run.stop") == []
+
+
 def test_a_stop_tells_the_devices_that_hold_a_vm(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     told: list[tuple[UUID, str]] = []
     monkeypatch.setattr(routes, "hint", lambda device, kind: told.append((device, kind)))

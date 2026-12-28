@@ -29,6 +29,8 @@ from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries
 from tests.platform.hub.seeding import seeding
 
 H = timedelta(hours=1)
+EITHER_KIND = pytest.mark.parametrize("kind", value.PLANS)
+"""A test that holds for a subscription of either program alike; both in one answer: `test_value_programs.py`."""
 
 
 @pytest.fixture
@@ -125,6 +127,7 @@ def test_both_views_of_a_span(ai: Value, valued: dict[str, Any]) -> None:
         (s2, "served", "pro"),
         (s3, "use", None),
     ]
+    assert [row["provider"] for row in body["subscriptions"]] == ["claude"] * 3
     assert "subscriptions_truncated" not in body
     # the tasks: the empty one is none
     rows = {row["task_id"]: row for row in body["tasks"]}
@@ -161,40 +164,36 @@ def test_both_views_of_a_span(ai: Value, valued: dict[str, Any]) -> None:
     assert logged[0][0] == 2
 
 
-def test_a_price_change_a_tier_without_a_price_and_a_record_created_inside(ai: Value) -> None:
+@EITHER_KIND
+def test_a_price_change_a_tier_without_a_price_and_a_record_created_inside(ai: Value, kind: str) -> None:
     costs = ai.costs
     top = ai.hour()
+    lowest, idle, _third, moved, _fifth, bare, *_rest = value.PLANS[kind]
     _task, session = costs.session()
     ai.tokens(session, top - 2 * H, 1000, 50)
-    changing = ai.subscription(top - 40 * H)
-    ai.use(changing, ai.org)
-    ai.assign(changing, "team_standard", top - 50 * H)
-    ai.price("team_standard", 30_000_000, top - 30 * H)
-    ai.price("team_standard", 60_000_000, top - 6 * H)
-    unpriced = ai.subscription(top - 10 * H)
-    ai.use(unpriced, ai.org)
-    ai.assign(unpriced, "enterprise", top - 50 * H)
-    ai.price("enterprise", None, top - 60 * H)
-    later = ai.subscription(top - 20 * H)
-    ai.use(later, ai.org)
-    ai.assign(later, "pro", top - 50 * H)
+    changing = ai.record(kind, top - 40 * H)
+    ai.assign(changing, moved, top - 50 * H)
+    ai.price(moved, 30_000_000, top - 30 * H)
+    ai.price(moved, 60_000_000, top - 6 * H)
+    unpriced = ai.record(kind, top - 10 * H)
+    ai.assign(unpriced, bare, top - 50 * H)
+    ai.price(bare, None, top - 60 * H)
+    later = ai.record(kind, top - 20 * H)
+    ai.assign(later, lowest, top - 50 * H)
     ai.assign(later, None, top - 49 * H)  # the newest assignment wins: no tier
-    ai.price("max_5x", 100_000_000, top - 100 * H)  # a price, no subscription: listed
+    ai.price(idle, 100_000_000, top - 100 * H)  # a price, no subscription: listed
     start = top - 48 * H
     body = ai.read(period="range", **{"from": format_time(start), "to": format_time(top)})
     expected = even(30_000_000 * 34 * 3_600_000_000 + 60_000_000 * 6 * 3_600_000_000, value.MONTH_US)
     assert body["subscription"]["cost_micro_usd"] == expected == 1_916_667
     assert (body["subscription"]["subscriptions"], body["subscription"]["priced_subscriptions"]) == (3, 1)
     tiers = {row["tier"]: row for row in body["tiers"]}
-    assert list(tiers) == ["max_5x", "team_standard", "enterprise"]
-    assert (tiers["team_standard"]["monthly_price_micro_usd"], tiers["team_standard"]["price_changes"]) == (
-        60_000_000,
-        1,
-    )
-    assert tiers["team_standard"]["price_valid_from"] == format_time(top - 6 * H)
-    assert (tiers["enterprise"]["subscriptions"], tiers["enterprise"]["monthly_price_micro_usd"]) == (1, None)
-    assert tiers["enterprise"]["price_valid_from"] is None
-    assert (tiers["max_5x"]["subscriptions"], tiers["max_5x"]["cost_micro_usd"]) == (0, 0)
+    assert list(tiers) == [idle, moved, bare]
+    assert (tiers[moved]["monthly_price_micro_usd"], tiers[moved]["price_changes"]) == (60_000_000, 1)
+    assert tiers[moved]["price_valid_from"] == format_time(top - 6 * H)
+    assert (tiers[bare]["subscriptions"], tiers[bare]["monthly_price_micro_usd"]) == (1, None)
+    assert tiers[bare]["price_valid_from"] is None
+    assert (tiers[idle]["subscriptions"], tiers[idle]["cost_micro_usd"]) == (0, 0)
     assert body["unassigned"] == {"subscriptions": 1, "active_days": pytest.approx(20 / 24)}
     assert body["subscription"]["value_micro_usd"] == expected
     assert body["tasks"][0]["subscription_micro_usd"] == expected
@@ -229,8 +228,8 @@ def _counted(ai: Value, params: dict[str, str]) -> dict[str, tuple[str, str | No
     return {row["subscription_id"]: (row["counted_by"], row["owner_id"], row["pool"]) for row in body["subscriptions"]}
 
 
-def _assignable(ai: Value, record: str) -> bool:
-    response = ai.put({"assignments": [{"subscription_id": record, "tier": "pro"}]}, contract=False)
+def _assignable(ai: Value, record: str, tier: str = "pro") -> bool:
+    response = ai.put({"assignments": [{"subscription_id": record, "tier": tier}]}, contract=False)
     assert response.status_code in (200, 400), response.text
     return response.status_code == 200
 
@@ -320,20 +319,20 @@ def test_the_prices_are_summed_per_tier_not_per_subscription(ai: Value) -> None:
         assert max(_rows(plan[0][0]["Plan"])) <= 60 + 600 + 1, json.dumps(plan[0], indent=1)
 
 
-def test_a_subscription_counted_only_because_it_served(ai: Value) -> None:
-    """A record the rule does not release - a member's own primary record, a former member's further record without a
-    use mirror - counts for a span in which it served one of the organization's sessions (`served`), not for a span it
-    did not serve in, and stays assignable; a record that served only another organization never counts."""
+@EITHER_KIND
+def test_a_subscription_counted_only_because_it_served(ai: Value, kind: str) -> None:
+    """A record the rule does not release - a member's own primary record, one of a former member - counts for a span in
+    which it served one of the organization's sessions (`served`), not for a span it did not serve in, and stays
+    assignable; a record that served only another organization never counts."""
     top = ai.hour()
     _task, session = ai.costs.session()
     ai.tokens(session, top - H, 1000, 500)
-    primary = ai.subscription(top - 100 * H)
-    ai.costs.execute("UPDATE hub.credential SET is_primary = true WHERE id = %s", primary)
+    primary = ai.record(kind, top - 100 * H, ai.scene.writer)
     ai.served(primary, session, top - 2 * H)
     ai.served(primary, session, top - 80 * H)
-    former = ai.subscription(top - 100 * H, ai.scene.stranger)
+    former = ai.record(kind, top - 100 * H, ai.scene.stranger)
     ai.served(former, session, top - 3 * H)
-    foreign = ai.subscription(top - 100 * H, ai.scene.reader)
+    foreign = ai.record(kind, top - 100 * H, ai.scene.reader)
     ai.served(foreign, session, top - 2 * H, org=new_id())
     assert _counted(ai, _span(ai, 24)) == {
         primary: ("served", ai.scene.writer.id, False),
@@ -344,7 +343,8 @@ def test_a_subscription_counted_only_because_it_served(ai: Value) -> None:
     assert _counted(ai, middle) == {primary: ("served", ai.scene.writer.id, False)}
     quiet = {"period": "range", "from": format_time(top - 60 * H), "to": format_time(top - 30 * H)}
     assert _counted(ai, quiet) == {}
-    assert [_assignable(ai, record) for record in (primary, former, foreign)] == [True, True, False]
+    plan = value.PLANS[kind][0]
+    assert [_assignable(ai, record, plan) for record in (primary, former, foreign)] == [True, True, False]
 
 
 def test_the_operators_pool_counts_as_the_rule_releases_it(ai: Value) -> None:
@@ -405,13 +405,14 @@ def test_no_tokens_and_no_subscriptions(ai: Value) -> None:
     assert body["period"] == "today"
 
 
-def test_a_subscription_cost_without_tokens(ai: Value) -> None:
+@EITHER_KIND
+def test_a_subscription_cost_without_tokens(ai: Value, kind: str) -> None:
     """A priced subscription and no tokens: the cost is named, its value 0, the prices and the factor null."""
     top = ai.hour()
-    record = ai.subscription(top - 30 * H)
-    ai.use(record, ai.org)
-    ai.assign(record, "pro", top - 30 * H)
-    ai.price("pro", 30_000_000, top - 30 * H)
+    plan = value.PLANS[kind][0]
+    record = ai.record(kind, top - 30 * H)
+    ai.assign(record, plan, top - 30 * H)
+    ai.price(plan, 30_000_000, top - 30 * H)
     body = ai.read(period="range", **{"from": format_time(top - 24 * H), "to": format_time(top)})
     assert body["subscription"]["cost_micro_usd"] == 1_000_000
     assert (body["subscription"]["value_micro_usd"], body["subscription"]["per_million_micro_usd"]) == (0, None)
@@ -432,33 +433,32 @@ def _span(ai: Value, hours: int) -> dict[str, str]:
     return {"period": "range", "from": format_time(top - hours * H), "to": format_time(top)}
 
 
-def test_no_priced_subscription_names_why_there_is_no_factor(ai: Value) -> None:
+@EITHER_KIND
+def test_no_priced_subscription_names_why_there_is_no_factor(ai: Value, kind: str) -> None:
     """Counted subscriptions, one without a tier and one whose tier has no price: no cost, no factor."""
     top = ai.hour()
     _task, session = ai.costs.session()
     ai.tokens(session, top - H, 1000, 500)
-    untiered = ai.subscription(top - 30 * H)
-    ai.use(untiered, ai.org)
-    unpriced = ai.subscription(top - 30 * H)
-    ai.use(unpriced, ai.org)
-    ai.assign(unpriced, "max_5x", top - 30 * H)
+    ai.record(kind, top - 30 * H)
+    unpriced = ai.record(kind, top - 30 * H)
+    ai.assign(unpriced, value.PLANS[kind][1], top - 30 * H)
     body = ai.read(**_span(ai, 24))
     assert (body["subscription"]["subscriptions"], body["subscription"]["priced_subscriptions"]) == (2, 0)
     assert (body["factor"], body["factor_reason"]) == (None, "no_priced_subscription")
     assert {"tiers_without_price", "subscriptions_without_tier"} <= set(body["assumptions"])
 
 
-def test_a_tier_priced_at_zero_names_a_cost_of_zero(ai: Value) -> None:
+@EITHER_KIND
+def test_a_tier_priced_at_zero_names_a_cost_of_zero(ai: Value, kind: str) -> None:
     """A tier priced at 0 USD and a subscription without a tier beside it: one priced subscription, a cost of 0."""
     top = ai.hour()
+    plan = value.PLANS[kind][0]
     _task, session = ai.costs.session()
     ai.tokens(session, top - H, 1000, 500)
-    free = ai.subscription(top - 30 * H)
-    ai.use(free, ai.org)
-    ai.assign(free, "pro", top - 30 * H)
-    ai.price("pro", 0, top - 30 * H)
-    untiered = ai.subscription(top - 30 * H)
-    ai.use(untiered, ai.org)
+    free = ai.record(kind, top - 30 * H)
+    ai.assign(free, plan, top - 30 * H)
+    ai.price(plan, 0, top - 30 * H)
+    ai.record(kind, top - 30 * H)
     body = ai.read(**_span(ai, 24))
     assert (body["subscription"]["priced_subscriptions"], body["subscription"]["cost_micro_usd"]) == (1, 0)
     assert (body["factor"], body["factor_reason"]) == (None, "subscription_cost_zero")
@@ -466,24 +466,25 @@ def test_a_tier_priced_at_zero_names_a_cost_of_zero(ai: Value) -> None:
     assert "subscriptions_without_tier" in body["assumptions"]
 
 
-def test_a_price_cleared_inside_the_span_still_values_the_time_before(ai: Value) -> None:
+@EITHER_KIND
+def test_a_price_cleared_inside_the_span_still_values_the_time_before(ai: Value, kind: str) -> None:
     """The admin clears a tier's price inside the span: its subscription counts with the earlier price for the time it
     was in force, so it is no subscription without a price, although the tier shows none at the span's end."""
     top = ai.hour()
     _task, session = ai.costs.session()
     ai.tokens(session, top - H, 1000, 500)
-    record = ai.subscription(top - 30 * H)
-    ai.use(record, ai.org)
-    ai.assign(record, "max_20x", top - 30 * H)
-    ai.price("max_20x", 300_000_000, top - 30 * H)
-    ai.price("max_20x", None, top - 12 * H)
+    plan = value.PLANS[kind][2]
+    record = ai.record(kind, top - 30 * H)
+    ai.assign(record, plan, top - 30 * H)
+    ai.price(plan, 300_000_000, top - 30 * H)
+    ai.price(plan, None, top - 12 * H)
     body = ai.read(**_span(ai, 24))
     expected = month_cost(300_000_000, 12 * H)
     assert body["subscription"]["cost_micro_usd"] == expected == 5_000_000
     assert body["subscription"]["priced_subscriptions"] == 1
     (tier,) = body["tiers"]
     assert (tier["tier"], tier["monthly_price_micro_usd"], tier["price_changes"], tier["cost_micro_usd"]) == (
-        "max_20x",
+        plan,
         None,
         1,
         expected,
@@ -615,7 +616,8 @@ def test_the_orders_of_each_view(ai: Value) -> None:
         ), name
 
 
-def test_the_caps_of_the_lists(ai: Value, monkeypatch: pytest.MonkeyPatch) -> None:
+@EITHER_KIND
+def test_the_caps_of_the_lists(ai: Value, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     costs = ai.costs
     top = ai.hour()
     for model in ("m-1", "m-2"):
@@ -623,8 +625,7 @@ def test_the_caps_of_the_lists(ai: Value, monkeypatch: pytest.MonkeyPatch) -> No
         ai.tokens(session, top - H, 10, 10, model)
     costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", ai.scene.reader.id, _task)
     for _ in range(2):
-        record = ai.subscription(top - 30 * H)
-        ai.use(record, ai.org)
+        ai.record(kind, top - 30 * H)
     params = {"period": "range", "from": format_time(top - 2 * H), "to": format_time(top)}
     monkeypatch.setattr(value, "PEOPLE_OVERVIEW", 1)
     short = ai.read(**params)

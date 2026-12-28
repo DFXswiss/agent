@@ -34,8 +34,10 @@ Now the hub also decides a link whose pull request may be finished by its own re
   (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts (`_FINISHED_DRAFTS`) and the pull
   requests whose Review 2 follows the merge (`_REVIEWED_ONCE`), and keeps the hub's Ready of a draft (`_readied_only`),
   so a finished draft needs no device's report, nor does the next attempt after a hub Ready that ended without the write
-  (`store._ready_failed`, at most `readying.MAX_ATTEMPTS` per head). A link decided without an order is left alone on
-  the same build of its facts for `TRIED_SECONDS` (`TRIED`).
+  (`store._ready_failed`, at most `readying.MAX_ATTEMPTS` per head). A link decided without an order is left alone by
+  the sweep on the same build of its facts for `TRIED_SECONDS` (`TRIED`); a build that names its pull request decides it
+  at once, also when it kept the facts of the build before (`hubfacts._carry`, ADR-3487). A Ready or a notice about it
+  that is rolled back leaves no audit row, so the hub's log names it (`_dropped`).
 - **Bounds**: each statement of the pull requests reads at most `SCAN_LIMIT` of them - one while the switch
   `hub_self_merge` is off, three while it is on (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`, `_REVIEWED_ONCE`), so at most
   three times `SCAN_LIMIT` rows, among them a pull request the first and the third both name -, then at most
@@ -93,10 +95,11 @@ TRIED_MAX = 20_000
 """The memory bound of `TRIED` (`tests/platform/fixed_limits.json`): at the bound it is emptied, which costs only a
 decision again."""
 TRIED_SECONDS = 60.0
-"""How long the hub leaves a link it decided without an order on the same build of its facts (`TRIED`): what held it
+"""How long the sweep leaves a link it decided without an order on the same build of its facts (`TRIED`): what held it
 may pass without a new build - a freeze, a busy pull request, another live request, a person's new merge order or a
 taken-back `off`, the workgroup switch -, so the hub decides it again after this time, well within the two minutes the
-pull request should take from finished to merged; a new build decides it at once."""
+pull request should take from finished to merged; a build that ended decides it at once (`decide_finished` with
+`pulls`)."""
 TRIED: dict[Key, tuple[datetime, datetime]] = {}
 """The links of this process the hub decided without an order: the build time of the facts it decided on and until when
 it is left alone (`TRIED_SECONDS`). Memory only; a miss costs one decision that is rolled back. Read and changed only
@@ -262,8 +265,8 @@ def _left_alone(now: datetime) -> list[tuple[Key, datetime]]:
 def _candidates(
     connection: Connection, now: datetime, pulls: Collection[tuple[UUID, int]] | None
 ) -> list[tuple[Key, datetime]]:
-    """The links to decide (`_FINISHED_PULLS`, `_LINKS_OF`), without those decided without an order on the same build
-    (`TRIED`)."""
+    """The links to decide (`_FINISHED_PULLS`, `_LINKS_OF`), without `pulls` also without those decided without an order
+    on the same build (`TRIED`)."""
     params: dict[str, Any] = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": SCAN_LIMIT}
     if pulls is not None:
         wanted = sorted(set(pulls), key=lambda pull: (str(pull[0]), pull[1]))
@@ -276,7 +279,7 @@ def _candidates(
             pulled += connection.execute(statement.replace("{pulls}", named), params).fetchall()
     if not pulled:
         return []
-    left = _left_alone(now)
+    left = _left_alone(now) if pulls is None else []
     of = {
         "repos": [row[0] for row in pulled],
         "numbers": [row[1] for row in pulled],
@@ -289,6 +292,19 @@ def _candidates(
     }
     rows = connection.execute(_LINKS_OF, of).fetchall()
     return [((str(wg), int(epoch), str(tag)), built) for wg, epoch, tag, built in rows][:DECIDE_PER_PASS]
+
+
+def _dropped(key: Key, answer: dict[str, Any], events: list[str]) -> None:
+    """Name in the log the Ready, or the notice that there is none, which the pass rolls back with its audit row."""
+    if store.READIED in events or store.NOT_READY in events:
+        tell = answer.get("tell") or {}
+        LOG.info(
+            "automerge.hub_decide ready dropped link=%s events=%s tell=%s reason=%s",
+            key[2],
+            ",".join(events),
+            tell.get("event"),
+            tell.get("reason"),
+        )
 
 
 def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[bool]) -> list[str] | None:
@@ -308,6 +324,7 @@ def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[boo
                 connection, key, store.Report(None), store.Scope(None, None), now=now, prefetched=prefetched
             )
             if not (_ordered_only(answer, events) or _readied_only(answer, events)):
+                _dropped(key, answer, events)
                 raise _Undo
     except _Undo:
         return None
@@ -336,11 +353,21 @@ def _decided(pool: Any, key: Key, now: datetime, tried: list[bool], *, patient: 
         return _decide_one(connection, key, now, tried)
 
 
+def wake_writers(events: Collection[str]) -> None:
+    """After the commit of a device's report: the jobs that carry out what it decided (`store.decide`, its `events`)
+    begin at once, as after a decision of the hub's own (`decide_finished`)."""
+    if store.READIED in events:
+        wake(READY_JOB)
+    if "ordered" in events:
+        wake(EXECUTE_JOB)
+
+
 def decide_finished(
     pool: Any, clock: Any, *, pulls: Collection[tuple[UUID, int]] | None = None, patient: bool = False
 ) -> int:
     """One pass (module docstring): the number of attempts handed to the merge executor. `pulls`: only these pull
-    requests (a facts build that found them finished), else every finished one. `patient`: a lock another transaction
+    requests (a facts build that found them finished), whatever was decided on the same facts before (`TRIED`), else
+    every finished one. `patient`: a lock another transaction
     holds is asked for again for a moment (`PATIENCE`), so the decision an event asked for does not wait for the next
     sweep. The jobs that carry the decisions out begin at once (`agent_hub.jobs.wake`)."""
     if not merging_policy.hands_over():
@@ -350,6 +377,9 @@ def decide_finished(
     now = clock()
     with transaction(pool) as connection:
         found = _candidates(connection, now, pulls)
+    if pulls is not None:
+        for key, _built in found:  # one the lock of another transaction keeps from this pass is the next sweep's
+            _forget(key)
     tried: list[bool] = []
     handed = 0
     for key, built in found:

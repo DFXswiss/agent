@@ -107,6 +107,7 @@ def test_a_finished_draft_is_wanted_ready() -> None:
         {"changes_requested": True},
         {"wording": False},
         {"summary_both": False},
+        {"rows_open": True},
         {"merge_methods": ["rebase"]},
     ):
         held = replace(draft, **changes)
@@ -155,7 +156,7 @@ CASES = [
     # the pull request is closed or merged meanwhile
     ("closed", {"open": False}),
     ("draft", {"draft": True}),
-    # ADR-695, addendum of 2026-12-25: a label `waits-for:<login>` and an open earlier pull request, also of a draft
+    # ADR-695, addendum of 2026-12-25: a wait for a person and an open earlier pull request, also of a draft
     ("waits_for", {"waits_for": True}),
     ("waits_for", {"waits_for": True, "earlier_open": True, "draft": True}),
     ("earlier_open", {"earlier_open": True, "draft": True}),

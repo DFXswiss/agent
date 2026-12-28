@@ -9,13 +9,15 @@ of a push this process still runs waits for its end without a connection, `agent
 runs in a worker thread in consecutive parts of one transaction each (`agent_hub.outbox.process`, rule 2): one part
 as a rule, more where an item that may wait for a lock meets an event, so that no append of the workgroup waits for the
 push's items. A failure of the first part fails the push; one of a later part is logged and ends the push at the part
-before, whose items are stored and acknowledged. After the last commit its frames, hints and
+before, whose items are stored and acknowledged. How many parts a push stored and whether it ended at the limit with
+items left is counted in memory (`agent_hub.outbox.parts`). After the last commit its frames, hints and
 signals go out through `agent_hub.stream.publish` and `agent_hub.signals`, also in a worker thread (subscribers may do
 I/O); then the work an item left for after the commit runs, each call on a connection of its own (`Outcome.follow`). A
 part that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,
-decision HUB-10 25) is run once more, and so is one whose items' common rows the database refused as data, then item by
-item (`agent_hub.outbox.process.RowsRefused`), and one that cannot store its events beside its items after all, then
-with both apart (`agent_hub.outbox.base.EventsFirst`).
+decision HUB-10 25) is run once more, and so is one that cannot store its events beside its items after all, then with
+both apart (`agent_hub.outbox.base.EventsFirst`). One whose items' common rows the database refused as data is run again
+with half of its new items until the one at fault is alone and rejected (`agent_hub.outbox.process.RowsRefused`); what
+is behind it follows in the next part or, after the last one, with the runner's next push.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
+from agent_hub.outbox import parts
 from agent_hub.outbox.base import EventsFirst
 from agent_hub.outbox.bodies import OutboxRequest
 from agent_hub.outbox.chains import chains
@@ -52,7 +55,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
         raise HubError("rate_limited", headers={"Retry-After": str(retry_after)})
     now, root = context.clock(), context.config.platform_root_key
 
-    def attempt(before: Outcome | None, *, together: bool, apart: bool) -> Outcome:
+    def attempt(before: Outcome | None, *, apart: bool, limit: int | None, refused: tuple[int, ...]) -> Outcome:
         with context.pool.connection() as connection, connection.transaction():
             return process(
                 connection,
@@ -63,33 +66,42 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 online_seconds=context.config.device_online_seconds,
                 read_log=context.read_log,
                 admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
-                together=together,
                 apart=apart,
+                limit=limit,
+                refused=refused,
                 before=before,
             )
 
     def part(before: Outcome | None) -> Outcome:
-        """The next part of the push, run again at most once for each reason."""
-        together, apart, repeated = True, False, False
+        """The next part of the push, run again at most once as a deadlock's victim and once with its events apart, and
+        with half of its new items each time the database refuses their common rows."""
+        apart, repeated = False, False
+        limit: int | None = None
+        refused: tuple[int, ...] = ()
         while True:
             try:
-                return attempt(before, together=together, apart=apart)
+                return attempt(before, apart=apart, limit=limit, refused=refused)
             except psycopg.errors.DeadlockDetected:
                 if repeated:
                     raise
                 repeated = True
-            except RowsRefused:
-                together = False
+            except RowsRefused as rows:
+                if len(rows.origin_seqs) > 1:
+                    limit = len(rows.origin_seqs) // 2
+                else:
+                    limit, refused = 1, rows.origin_seqs
             except EventsFirst:
                 apart = True
 
     def run() -> Outcome:
         outcome = part(None)
+        resends = [result.status for result in outcome.results] == ["replayed"] * len(body.items)
+        stored = int(outcome.stores or resends)  # a push of nothing but resends is one part
         for _ in range(PARTS - 1):
             if outcome.following is None:
                 break
             try:
-                outcome.join(part(outcome))
+                following = part(outcome)
             except Exception as error:
                 # the parts before are committed and acknowledged: the runner pushes the rest, whose first part this
                 # one is then, and gets its failure as the answer; the class and codes only, no value of an item
@@ -101,6 +113,10 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                     getattr(error, "code", None) or getattr(error, "sqlstate", None),
                 )
                 break
+            outcome.join(following)
+            stored += following.stores
+        if stored:
+            parts.PUSHES.ended(stored, left=outcome.following is not None)
         return outcome
 
     outcome = await run_push(device, body.items, run)

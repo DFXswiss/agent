@@ -1,6 +1,6 @@
 // U-WEB-ui-model-access (KOR-50, ADR-081): the two fallback settings in the section "Model access", the section "Model
-// access and quotas" of the active organization (the link to the subscriptions – their one place, ADR-642 –, the
-// operator's subscriptions, DFX access) and the model switch line of the task view.
+// access and quotas" of the active organization (the link to the subscriptions – their one place, ADR-642 –, whether
+// shared ones are released, DFX access) and the model switch line of the task view.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
@@ -27,18 +27,6 @@ afterEach(() => vi.useRealTimers());
 const clock = (value: string) =>
   formatClock(Date.parse(value), { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
 
-const subscription = (overrides: Record<string, unknown> = {}) => ({
-  label: 'team-a',
-  state: 'exhausted',
-  readable: true,
-  used_percent: 100,
-  resets_at: LATER,
-  limited_at: AT,
-  until: LATER,
-  fetched_at: AT,
-  ...overrides,
-});
-
 const QUOTAS = {
   own: {
     windows: [
@@ -62,50 +50,7 @@ const QUOTAS = {
     unreadable: null,
     limited: { at: AT, until: LATER, readable: true },
   },
-  // what is left and the time named are the hub's (`free_percent`, `release_at`; owner rule 2026-12-10)
-  operator: {
-    granted: true,
-    subscriptions: [
-      subscription({ free_percent: 0, release_at: LATER }),
-      subscription({
-        label: 'team-b',
-        state: 'usable',
-        used_percent: 40,
-        free_percent: 60,
-        release_at: LATER,
-        limited_at: null,
-        until: null,
-      }),
-      subscription({
-        label: 'team-c',
-        state: 'blocked',
-        readable: false,
-        used_percent: null,
-        free_percent: null,
-        release_at: null,
-        resets_at: null,
-        until: null,
-      }),
-      subscription({
-        label: 'team-d',
-        state: 'later',
-        used_percent: null,
-        free_percent: null,
-        release_at: null,
-        resets_at: null,
-        limited_at: null,
-      }),
-      subscription({
-        label: 'team-e',
-        state: 'exhausted',
-        free_percent: 0,
-        release_at: null,
-        until: null,
-        resets_at: null,
-        limited_at: null,
-      }),
-    ],
-  },
+  operator: { granted: true },
   platform: { available: true },
 };
 
@@ -297,8 +242,7 @@ describe('model access and quotas', () => {
     expect(section).toMatchObject({ id: 'model-quotas', page: 'access', order: 65, titleKey: 'model.org.title' });
   });
 
-  it('links the subscriptions and shows the operator subscriptions with state, share and release, DFX access', async () => {
-    // before the releases (a window whose reset has passed is free again)
+  it('links the subscriptions and says whether shared ones are released, DFX access', async () => {
     vi.useFakeTimers({ now: Date.parse(AT), toFake: ['Date'] });
     const t = await taskWorld();
     let answer: () => unknown = () => QUOTAS;
@@ -312,7 +256,11 @@ describe('model access and quotas', () => {
     expect(screen.queryByTestId('model-quotas.loading')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/quotas`)).toHaveLength(0);
     act(() => setActiveOrg(t.store, t.org));
-    const rows = await screen.findAllByTestId('model-quotas.subscription');
+    // the permission alone: the grant says nothing of a released subscription, which is a row of the list
+    expect(await screen.findByTestId('model-quotas.operator.granted')).toHaveTextContent(
+      /^This organization may use the operator's pool\. The list of the subscriptions shows whether any are released\.$/,
+    );
+    expect(screen.queryByTestId('model-quotas.operator.not-granted')).toBeNull();
     // the subscriptions with what is left, the own one included, are on their list only (rule E-61, ADR-796 section
     // 13): a link, never the card "My subscriptions", the own subscription's windows or a count of this answer (an older hub still
     // sends one)
@@ -328,43 +276,20 @@ describe('model access and quotas', () => {
     expect(screen.queryByTestId('model-quotas.summary')).toBeNull();
     expect(screen.queryByText(/available · \d+ used up/)).toBeNull();
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
-    expect(rows.map((row) => row.dataset.state)).toEqual(['exhausted', 'usable', 'blocked', 'later', 'exhausted']);
-    const [a, b, c, d, e] = rows as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
-    expect(within(a).getByTestId('model-quotas.subscription.state')).toHaveTextContent('used up');
-    expect(within(a).getByTestId('model-quotas.subscription.release')).toHaveTextContent(
-      `Used up until ${clock(LATER)}`,
-    );
-    expect(within(a).getByTestId('model-quotas.subscription.meter')).toHaveAttribute('value', '0');
-    expect(within(b).getByTestId('model-quotas.subscription.release')).toHaveTextContent(`release ${clock(LATER)}`);
-    expect(within(b).queryByTestId('model-quotas.subscription.limited')).toBeNull();
-    // not readable: said honestly, with the last observed limit time
-    expect(within(c).getByTestId('model-quotas.subscription.unreadable')).toHaveTextContent('quota not readable');
-    expect(within(c).getByTestId('model-quotas.subscription.limited')).toHaveTextContent(
-      `Last observed limit: ${clock(AT)}`,
-    );
-    expect(within(d).getByTestId('model-quotas.subscription.state')).toHaveTextContent('state unknown');
-    expect(within(d).queryByTestId('model-quotas.subscription.release')).toBeNull();
-    expect(within(e).queryByTestId('model-quotas.subscription.release')).toBeNull();
     expect(screen.getByTestId('model-quotas.platform')).toHaveTextContent('DFX access over OpenRouter: available');
-    // the own subscription not readable, no operator subscriptions, DFX access down
+    // no own limit, no operator's pool (others may still share theirs), DFX access down
     answer = () => ({
       own: { windows: [], unreadable: { since: AT }, limited: null },
-      operator: { granted: true, subscriptions: [] },
+      operator: { granted: false },
       platform: { available: false },
-      summary: { usable: 0, exhausted: 0, next_release: null },
     });
     fireEvent.click(screen.getByTestId('model-quotas.reload'));
-    expect(await screen.findByTestId('model-quotas.operator.empty')).toBeVisible();
+    expect(await screen.findByTestId('model-quotas.operator.not-granted')).toHaveTextContent(
+      /^This organization may not use the operator's pool\. Subscriptions shared with the organization itself are in/,
+    );
+    expect(screen.queryByTestId('model-quotas.operator.granted')).toBeNull();
     expect(screen.queryByTestId('model-quotas.own')).toBeNull();
     expect(screen.getByTestId('model-quotas.platform')).toHaveAttribute('data-available', 'no');
-    // no own subscription, the organization does not use the operator's
-    answer = () => ({
-      own: { windows: [], unreadable: null, limited: null },
-      operator: { granted: false, subscriptions: [] },
-      platform: { available: false },
-    });
-    fireEvent.click(screen.getByTestId('model-quotas.reload'));
-    expect(await screen.findByTestId('model-quotas.operator.not-granted')).toBeVisible();
     answer = () => {
       throw new HubError('not_found', 404);
     };
@@ -374,15 +299,44 @@ describe('model access and quotas', () => {
     expect(screen.queryByTestId('model-quotas.operator')).toBeNull();
   });
 
-  it('shows what is left as the hub computed it, never on the browser clock after a reset', async () => {
-    // long after the reset of team-b's window: the hub's figure stays what the page shows until the next read
-    vi.useFakeTimers({ now: Date.parse(LATER) + 3_600_000, toFake: ['Date'] });
+  it.each([
+    [
+      true,
+      'granted',
+      'Diese Organisation darf den Pool des Betreibers nutzen. Ob Abos freigegeben sind, zeigt die Liste der Abos.',
+    ],
+    [
+      false,
+      'not-granted',
+      'Diese Organisation darf den Pool des Betreibers nicht nutzen. Abos, die mit der Organisation selbst geteilt sind, stehen in der Liste der Abos.',
+    ],
+  ])('says it in German too, and shows no token file an older hub still lists: granted %s', async (...found) => {
+    const [granted, name, text] = found;
     const t = await taskWorld();
-    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => QUOTAS);
+    const file = { label: 'team-a', state: 'usable', readable: true, used_percent: 40, resets_at: LATER };
+    const summary = { usable: 1, exhausted: 0, next_release: null };
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => ({
+      ...QUOTAS,
+      operator: { granted, subscriptions: [file] },
+      summary,
+    }));
+    mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings', 'de');
+    act(() => setActiveOrg(t.store, t.org));
+    expect((await screen.findByTestId(`model-quotas.operator.${name}`)).textContent).toBe(text);
+    const shown = screen.getByTestId('model-quotas.operator');
+    expect(shown.textContent).toBe(`Pool des Betreibers${text}`);
+    expect(screen.getByTestId('model-quotas.section')).not.toHaveTextContent('team-a');
+  });
+
+  it('names the last observed limit alone while its end is not known', async () => {
+    const t = await taskWorld();
+    const own = { ...QUOTAS.own, limited: { at: AT, until: null, readable: true } };
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => ({ ...QUOTAS, own }));
     mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings');
     act(() => setActiveOrg(t.store, t.org));
-    const rows = await screen.findAllByTestId('model-quotas.subscription');
-    expect(within(rows[1]!).getByTestId('model-quotas.subscription.meter')).toHaveAttribute('value', '0.6');
+    const limit = await screen.findByTestId('model-quotas.own.limited');
+    // the whole text: no "free from"
+    expect(limit.textContent).toBe(`Last observed limit: ${clock(AT)}`);
   });
 
   it('says it is loading until the first answer', async () => {

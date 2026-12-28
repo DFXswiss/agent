@@ -49,7 +49,7 @@ async function startLane(
   lane: string,
   rootKey: string,
   stops: Stop[],
-  trustDirs: Record<string, string> = {},
+  trustDirs: Record<string, string>,
 ): Promise<void> {
   const volume = VOLUME_LANES.includes(lane);
   // a data set shrunk by VOLUME_COUNTS is seeded on request and never cached (such a run always ends red)
@@ -76,8 +76,13 @@ const VOLUME_READY_MS = 25 * 60_000;
 
 /** Starts a volume lane in the background: its worker waits for it (`volume/data.ts`), a failure is written to
  *  `laneError` for that worker to report. */
-function startVolumeLane(lane: string, rootKey: string, stops: Stop[]): Promise<void> {
-  return startLane(lane, rootKey, stops).catch((error: unknown) => {
+function startVolumeLane(
+  lane: string,
+  rootKey: string,
+  stops: Stop[],
+  trustDirs: Record<string, string>,
+): Promise<void> {
+  return startLane(lane, rootKey, stops, trustDirs).catch((error: unknown) => {
     const file = laneError(WEB_DIR, lane);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, error instanceof Error ? error.message : String(error));
@@ -101,18 +106,18 @@ export default async function globalSetup() {
     stops.push(() => server.close());
   });
   const selected = lanesOf(process.argv);
-  const background = selected
-    .filter((lane) => VOLUME_LANES.includes(lane))
-    .map((lane) => startVolumeLane(lane, rootKey, stops));
   // one temporary trust directory per lane hub, empty until a spec writes it; the workers read them from the env
   const trustDirs: Record<string, string> = {};
-  for (const lane of selected.filter((name) => !VOLUME_LANES.includes(name))) {
+  for (const lane of selected) {
     trustDirs[lane] = mkdtempSync(join(tmpdir(), `release-trust-${lane}-`));
   }
   process.env[RELEASE_TRUST_VARIABLE] = JSON.stringify(trustDirs);
   stops.unshift(async () => {
     for (const dir of Object.values(trustDirs)) rmSync(dir, { recursive: true, force: true });
   });
+  const background = selected
+    .filter((lane) => VOLUME_LANES.includes(lane))
+    .map((lane) => startVolumeLane(lane, rootKey, stops, trustDirs));
   const lanes = selected
     .filter((lane) => !VOLUME_LANES.includes(lane))
     .map((lane) => startLane(lane, rootKey, stops, trustDirs));

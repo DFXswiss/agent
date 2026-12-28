@@ -9,9 +9,9 @@ credentials, and `github quota [--range R]`: what is left of their hourly quota 
   `--top` 1 to 25, default 10; ADR-1914 addendum) - that credential's requests per hour and over the window by
   outcome (what the response cache saved), the top endpoints, callers and tasks, and the share of background work.
 
-- `github quota`: `GET /v1/platform/github-quota?range=<R>` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`, default `24h`) - per
-  credential with its name the share of the hourly `core` quota left in each step, the current figure and the held
-  requests: the figures of the chart "GitHub quota" of the organization's page.
+- `github quota`: `GET /v1/platform/github-quota?range=<R>` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`, default `24h`),
+  every page of it - per credential with its name the share of the hourly `core` quota left in each step, the current
+  figure and the held requests: the figures of the chart "GitHub quota" of the organization's page.
 
 The hosted orchestrator runs these commands for its user (KONZEPT E-91); no page of the web client reads the capacity
 and the breakdown yet (ADR-1914 gap G2). The hub refuses anybody without the platform role (`forbidden`).
@@ -76,13 +76,40 @@ def breakdown(
 
 
 def quota(account: Account, range_id: str | None = None) -> dict[str, Any]:
-    """The quota over time (module docstring); `range_id` one of `RANGES`, the hub's default without it."""
-    path = "/v1/platform/github-quota"
+    """The quota over time (module docstring), every page of it as one answer; `range_id` one of `RANGES`, the hub's
+    default without it."""
+    query: dict[str, str] = {}
     if range_id is not None:
         if range_id not in RANGES:
             raise PlatformError("invalid_argument", field="range")
-        path += f"?range={range_id}"
-    answer = account.call("GET", path)
+        query["range"] = range_id
+    whole = _quota_page(account, query)
+    after = whole.pop("next_after", None)
+    read: set[str] = set()
+    while after is not None:
+        if not isinstance(after, str) or after in read:  # a page that leads back to one before would never end
+            raise unverified("response_invalid")
+        read.add(after)
+        query |= {"after": after, "to": whole["to"]}  # every page of one window; `held` and `scarcest` are those of all
+        page = _quota_page(account, query)
+        if page["times"] != whole["times"]:
+            raise unverified("response_invalid")
+        whole["lines"] += page["lines"]
+        after = page.get("next_after")
+        if after is None:
+            whole["lines"].sort(key=_quota_order)
+    return whole
+
+
+def _quota_order(line: dict[str, Any]) -> tuple[int, str, str, str]:
+    """The order of the hub within a page: installations, Apps, accounts, tokens, each by name."""
+    kinds = ("installation", "app", "account", "key")
+    return (kinds.index(line["kind"]), line["account"] or "~", line["app"] or "~", line["identity"])
+
+
+def _quota_page(account: Account, query: dict[str, str]) -> dict[str, Any]:
+    path = "/v1/platform/github-quota"
+    answer = account.call("GET", f"{path}?{urlencode(query)}" if query else path)
     if not isinstance(answer.get("lines"), list) or not isinstance(answer.get("times"), list):
         raise unverified("response_invalid")
     return dict(answer)

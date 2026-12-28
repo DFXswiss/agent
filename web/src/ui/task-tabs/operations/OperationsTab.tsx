@@ -1,33 +1,34 @@
-// Tab "Operations" of a task (06-web.md section 5.4, 03-api.md section 4.7): the task's operations newest first
-// (`GET /v1/tasks/{task}/operations`, older pages on demand, new ones live from `operation` frames), as the design's
-// card table: Operation (its type), State (ring and word), When (the kit's relative time, the exact time on demand) and
-// the row menu, whose "Details" (`?tab=operations&op=<id>`) opens the dialog with the operation's card (subject, facts,
-// errors), who did it, the transitions (state, error code, the log time, device or hub), the decrypted parameters and
-// the decrypted result (`GET /v1/operations/{id}` and the operation's events). An operation with a GitHub identity or
-// a triggering human (ADR-078 section 6) says there "as <login>, triggered by <name>": the login from the identities
-// the browser can open (a company account by its organization, else "another account"), the name from the members'
-// profiles; both are rendered as text only.
+// Tab "Operations" of a task (06-web.md section 5.4, 03-api.md section 4.7): the ten newest operations of the task
+// (`GET /v1/tasks/{task}/operations?limit=10`, new ones live from `operation` frames) as the design's card table -
+// Operation (its type), State (ring and word), When (the kit's relative time, the exact time on demand) and the row
+// menu - and "Show all {n}" with the hub's number, which leads to the page of all of them
+// (`screens/task/OperationsScreen.tsx`). "Details" of the menu (`?op=<id>` on the page shown) opens the dialog with the
+// operation's card (subject, facts, errors), who did it, the transitions (state, error code, the log time, device or
+// hub), the decrypted parameters and the decrypted result (`GET /v1/operations/{id}` and the operation's events). An
+// operation with a GitHub identity or a triggering human (ADR-078 section 6) says there "as <login>, triggered by
+// <name>": the login from the identities the browser can open (a company account by its organization, else "another
+// account"), the name from the members' profiles; both are rendered as text only.
 //
-// Many operations (ADR-086 section 1): the rows are a `WindowedList` (newest first, `WINDOW` rows at first, `PAGE` per
-// move, at most `MAX_ROWS`) whose window is the capped table (at most 480 px from `md`, its head in view, every row
-// reachable by scrolling), older pages from the hub at its end; one selector builds the views of the task's
-// operations (memoized per row and per operation's events), so a change renders only the changed rows. The detail's
-// JSON is pretty-printed and clipped (`Clipped`, "Show more" and "Download"), built only while the detail is open.
+// One selector builds the views of the task's operations (memoized per row and per operation's events), so a change
+// renders only the changed rows. The detail's JSON is pretty-printed and clipped (`Clipped`, "Show more" and
+// "Download"), built only while the detail is open.
 import { Card } from '../../calm/Card';
+import { Overview } from '../../calm/Overview';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { BUTTON } from '../../screens/task/look';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { I18n } from '../../../core/i18n';
 import { prettyJson } from '../../../core/lists/text';
 import {
   OPERATION_KINDS,
-  ensureOperations,
   loadOperation,
   loadOperations,
+  OPERATIONS_FIRST,
   pullOperationEvents,
+  OPERATIONS_COUNTED,
 } from '../../../core/operations/load';
 import {
   type OperationView,
@@ -43,11 +44,11 @@ import { newestFirst, type OperationRow } from '../../../core/store/slices/opera
 import { memoize } from '../../../core/store/selectors';
 import type { StoreState } from '../../../core/store/store';
 import { pullOnce } from '../../../core/tasks/pull';
-import { CardBody, operationLink, StateBadge, useTypeLabel } from '../../chat-items/operation/Card';
+import { CardBody, StateBadge, useTypeLabel } from '../../chat-items/operation/Card';
+import { type LiveList, useLiveList } from '../../hooks/useLiveList';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { Clipped } from '../../lists/Clipped';
-import { WindowedList } from '../../lists/WindowedList';
 import { Dialog } from '../../screens/members/Dialog';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
@@ -79,11 +80,6 @@ function Attribution({ org, row }: { readonly org: string; readonly row: Operati
     </p>
   );
 }
-
-/** Rows rendered at first, rows added by a move, the cap. */
-export const WINDOW = 100;
-export const PAGE = 50;
-export const MAX_ROWS = 200;
 
 const KINDS: ReadonlySet<unknown> = new Set(OPERATION_KINDS);
 const NO_EVENTS: readonly EventEntry[] = [];
@@ -299,18 +295,28 @@ function Detail({
 
 /** When an operation was created: the kit's relative time with the exact time on demand; a time the browser cannot read
  *  as received. */
-function When({ at }: { readonly at: string }) {
+export function OperationTime({ at }: { readonly at: string }) {
   const ms = Date.parse(at);
   return Number.isNaN(ms) ? <span>{at}</span> : <TimeLabel at={ms} testId="operations.when" />;
 }
 
-/** The row menu of an operation: "Details" opens its dialog (`?tab=operations&op=<id>`). */
-function ItemMenu({ view }: { readonly view: OperationView }) {
-  const { t } = useI18n();
+/** Opens the operation `id` on the page shown (`?op=<id>`), null: closes it; the rest of the address stays. */
+function useOpenOperation(): (id: string | null) => void {
+  const location = useLocation();
   const navigate = useNavigate();
+  return (id) => {
+    const query = new URLSearchParams(location.search);
+    if (id === null) query.delete('op');
+    else query.set('op', id);
+    navigate({ pathname: location.pathname, search: query.size === 0 ? '' : `?${query}` });
+  };
+}
+
+/** The row menu of an operation: "Details" opens its dialog on the page shown (`?op=<id>`). */
+export function OperationMenu({ view }: { readonly view: OperationView }) {
+  const { t } = useI18n();
+  const open = useOpenOperation();
   const typeLabel = useTypeLabel();
-  // the views of the list come from the task's rows: each has its row
-  const row = view.row!;
   return (
     <RowMenu
       name={typeLabel(view.type)}
@@ -318,7 +324,7 @@ function ItemMenu({ view }: { readonly view: OperationView }) {
         {
           id: 'open',
           label: t('operations.open'),
-          onSelect: () => navigate(operationLink(row.org_id, row.task_id, row.operation_id)),
+          onSelect: () => open(view.id),
           testId: 'operations.open',
         },
       ]}
@@ -328,7 +334,7 @@ function ItemMenu({ view }: { readonly view: OperationView }) {
 }
 
 /** The operation's name in its row: its type in words. */
-function TypeName({ view }: { readonly view: OperationView }) {
+export function OperationName({ view }: { readonly view: OperationView }) {
   const typeLabel = useTypeLabel();
   return (
     <span className="font-semibold text-gray-900" data-testid="operation.type">
@@ -340,117 +346,124 @@ function TypeName({ view }: { readonly view: OperationView }) {
 /** The columns of the operations table, as the prototype's: Operation, State, When and the row menu. */
 function columns(t: I18n['t']): readonly Column<OperationView>[] {
   return [
-    { id: 'operation', header: t('operations.col.operation'), kind: 'title', cell: (view) => <TypeName view={view} /> },
+    {
+      id: 'operation',
+      header: t('operations.col.operation'),
+      kind: 'title',
+      cell: (view) => <OperationName view={view} />,
+    },
     {
       id: 'state',
       header: t('operations.col.state'),
       kind: 'status',
       cell: (view) => <StateBadge state={view.state} />,
     },
-    { id: 'when', header: t('operations.col.when'), kind: 'time', cell: (view) => <When at={view.row!.created_at} /> },
-    { id: 'menu', header: t('operations.col.menu'), kind: 'menu', cell: (view) => <ItemMenu view={view} /> },
+    {
+      id: 'when',
+      header: t('operations.col.when'),
+      kind: 'time',
+      cell: (view) => <OperationTime at={view.row!.created_at} />,
+    },
+    { id: 'menu', header: t('operations.col.menu'), kind: 'menu', cell: (view) => <OperationMenu view={view} /> },
   ];
 }
 
-/** The rows of the window are the cells of `ResponsiveTable` (`renderWindow`): no row component of its own. */
-function Unused(): null {
-  return null;
+export const operationKey = (view: OperationView): string => view.id;
+export const operationAttributes = (view: OperationView) => ({
+  'data-testid': 'operations.item',
+  'data-operation': view.id,
+});
+const rowKey = (row: OperationRow): string => row.operation_id;
+
+const LIVE = { id: rowKey, rowOf: (view: OperationView): OperationRow => view.row!, order: newestFirst };
+
+/** The newest operations of a task, `limit` per page of the hub. */
+export function useTaskOperations(
+  org: string,
+  wg: string,
+  task: string,
+  limit: number,
+): LiveList<OperationRow, OperationView> {
+  const { app } = useAppEnv();
+  const stored = useStore(
+    useMemo(() => selectTaskOperations(wg, task), [wg, task]),
+    app.store,
+  );
+  const read = useCallback(
+    (before: string | null) => loadOperations(app.tasks, task, limit, before),
+    [app, task, limit],
+  );
+  useEffect(() => {
+    pullOnce(app.tasks, org, wg, { kinds: OPERATION_KINDS, task }).catch(() => 0);
+  }, [app, org, wg, task]);
+  return useLiveList(read, stored, LIVE);
 }
 
-const key = (view: OperationView): string => view.id;
-const attributes = (view: OperationView) => ({ 'data-testid': 'operations.item', 'data-operation': view.id });
+/** The dialog of the operation the address opens (`?op=<id>`), also one no list has loaded: an older one, or the
+ *  original of a duplicate, which may belong to another task of the workgroup (dedupe slots are per workgroup). */
+export function OpenedOperation({ orgId }: { readonly orgId: string }) {
+  const { app } = useAppEnv();
+  const open = useOpenOperation();
+  const opened = new URLSearchParams(useLocation().search).get('op');
+  const row = useStore((state) => (opened === null ? null : (state.operations.rows[opened] ?? null)), app.store);
+  const known = row !== null;
+  useEffect(() => {
+    if (opened !== null && !known) loadOperation(app.tasks, opened).catch(() => undefined);
+  }, [app, opened, known]);
+  if (row === null) return null;
+  return <Detail key={row.operation_id} org={orgId} row={row} onClose={() => open(null)} />;
+}
 
 export function OperationsTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const page = useStore((state) => state.operations.tasks[taskId] ?? null, app.store);
   // the tab is shown for a loaded task only (`TaskView`)
   const wg = useStore((state) => state.tasks.tasks[taskId]!.wg_id, app.store);
-  const round = useStore((state) => state.operations.round, app.store);
-  const views = useStore(
-    useMemo(() => selectTaskOperations(wg, taskId), [wg, taskId]),
-    app.store,
-  );
-  const [failed, setFailed] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const opened = new URLSearchParams(location.search).get('op');
-  // the original of a duplicate may belong to another task of the workgroup (dedupe slots are per workgroup)
-  const openedRow = useStore((state) => (opened === null ? null : (state.operations.rows[opened] ?? null)), app.store);
-  const known = openedRow !== null;
-  useEffect(() => {
-    ensureOperations(app.tasks, taskId).then(
-      () => setFailed(null),
-      (caught: unknown) => setFailed(errorCode(caught)),
-    );
-  }, [app, taskId, round]);
-  // an operation opened by link that is not in the loaded pages (an older one, a duplicate's original)
-  useEffect(() => {
-    if (opened !== null && !known) loadOperation(app.tasks, opened).catch(() => undefined);
-  }, [app, opened, known]);
-  useEffect(() => {
-    pullOnce(app.tasks, orgId, wg, { kinds: OPERATION_KINDS, task: taskId }).catch(() => 0);
-  }, [app, orgId, wg, taskId]);
-  const more = () => {
-    setFailed(null);
-    setLoading(true);
-    loadOperations(app.tasks, taskId, page!.nextBefore)
-      .catch((caught: unknown) => setFailed(errorCode(caught)))
-      .finally(() => setLoading(false));
-  };
-  const close = () => navigate({ pathname: location.pathname, search: '?tab=operations' });
-  const titleId = `${taskId}-operations`;
+  const { list, shown: views, total } = useTaskOperations(orgId, wg, taskId, OPERATIONS_FIRST);
   return (
     // the design's card "Operations": its title, the operations as its rows; no number beside the title, the
     // operations are read in pages (rule E-58)
-    <Card title={t('operations.label')} titleId={titleId} testId="operations">
-      {failed !== null && (
+    <Card title={t('operations.label')} titleId={`${taskId}-operations`} testId="operations">
+      {list.code !== null && (
         <p role="alert" className="px-4 pb-4 text-sm text-red-800" data-testid="operations.failed">
-          {t('operations.failed', { reason: error(failed).title })}
+          {t('operations.failed', { reason: error(list.code).title })}
         </p>
       )}
-      {page === null && failed === null && (
+      {list.rows === null && list.code === null && (
         <p className="px-4 pb-4 text-sm text-gray-500" data-testid="operations.loading">
           {t('operations.loading')}
         </p>
       )}
-      <WindowedList
-        listId="task.operations"
-        items={views}
-        getKey={key}
-        Row={Unused}
-        newest="start"
-        size={WINDOW}
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        testId="operations.list"
-        hasMore={page !== null && page.nextBefore !== null}
-        loading={loading}
-        failed={failed !== null}
-        onLoadMore={more}
-        empty={
-          page !== null && (
-            <p className="px-4 py-4 text-sm text-gray-500" data-testid="operations.empty">
-              {t('operations.empty')}
-            </p>
-          )
-        }
-        renderWindow={(shown) => (
-          // the design's capped card table: at most 480 px from `md` with its head in view, every row reachable
-          <ResponsiveTable
-            label={t('operations.label')}
-            columns={columns(t)}
-            rows={shown}
-            getKey={key}
-            limit={shown.length}
-            capped
-            rowAttributes={attributes}
-            testId="operations.table"
-          />
-        )}
-      />
-      {openedRow !== null && <Detail key={openedRow.operation_id} org={orgId} row={openedRow} onClose={close} />}
+      {list.rows !== null && views.length === 0 && (
+        <p className="px-4 py-4 text-sm text-gray-500" data-testid="operations.empty">
+          {t('operations.empty')}
+        </p>
+      )}
+      {views.length > 0 && (
+        <div className="px-4 pb-4">
+          <Overview
+            total={total}
+            bound={OPERATIONS_COUNTED}
+            more={list.more}
+            limit={OPERATIONS_FIRST}
+            allTo={`/o/${encodeURIComponent(orgId)}/t/${encodeURIComponent(taskId)}/operations`}
+            testId="operations.overview"
+          >
+            <div className="-mx-4">
+              <ResponsiveTable
+                label={t('operations.label')}
+                columns={columns(t)}
+                rows={views}
+                getKey={operationKey}
+                limit={OPERATIONS_FIRST}
+                rowAttributes={operationAttributes}
+                testId="operations.table"
+              />
+            </div>
+          </Overview>
+        </div>
+      )}
+      <OpenedOperation orgId={orgId} />
     </Card>
   );
 }

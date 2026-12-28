@@ -76,6 +76,14 @@
   "tier.team_standard": "Team Standard",
   "tier.team_premium": "Team Premium",
   "tier.enterprise": "Enterprise",
+  "tier.openai_plus": "ChatGPT Plus",
+  "tier.openai_pro_100": "ChatGPT Pro 100",
+  "tier.openai_pro_200": "ChatGPT Pro 200",
+  "tier.openai_pro_500": "ChatGPT Pro 500",
+  "tier.openai_business_standard": "ChatGPT Business Standard",
+  "tier.openai_business_premium": "ChatGPT Business Premium",
+  "tier.openai_enterprise": "ChatGPT Enterprise",
+  "tier.openai_edu": "ChatGPT Edu",
   "col.tier": "Stufe",
   "col.subscriptions": "Abos",
   "col.days": "Aktive Tage",
@@ -131,8 +139,11 @@
   "subscriptions.search": "Nach Inhaber suchen",
   "subscriptions.none": "Die Organisation zählt in diesem Zeitraum kein Abo.",
   "subscriptions.admin-only": "Die einzelnen Abos sieht nur ein Admin der Organisation. Die Summen pro Stufe stehen auf der Seite der Annahmen.",
+  "subscription.provider.unknown": "Anbieter nicht gemeldet",
   "subscription.created": "Seit {time}",
   "counted.use": "Der Organisation zugewiesen",
   "counted.served": "Hat ihre Sitzungen bedient",
-  "counted.both": "Zugewiesen und hat ihre Sitzungen bedient"
+  "counted.both": "Zugewiesen und hat ihre Sitzungen bedient",
+  "counted.owned": "Gehört der Organisation",
+  "counted.owned.served": "Gehört der Organisation und hat ihre Sitzungen bedient"
 }

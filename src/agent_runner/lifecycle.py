@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, TextIO, cast
 
 from agent_runner import files, loopselect, registry, rlimits, service, taskkeys, vm_size
-from agent_runner.config import Config
+from agent_runner.config import TOKEN_FILE_NAMES, TOKEN_FILES_REPLACED, Config
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
 from agent_runner.host import Host
@@ -113,12 +113,16 @@ def _remove(path: Path) -> None:
 
 def _announce(config: Config, announce: Callable[[str, dict[str, str | int]], None]) -> None:
     """The settings of an older device configuration, once per start: a retired one is not read (`VM_DISK_GIB`: the
-    disk follows the cores, ADR-1085 D3; `POOL_SIZE`: the hub's `pool`); a former setting the hub decides now
+    disk follows the cores, ADR-1085 D3; `POOL_SIZE`: the hub's `pool`; the settings of the
+    operator's token files, `config.TOKEN_FILE_NAMES`: a token file is no subscription any more, ADR-538, and the line
+    names what replaces it); a former setting the hub decides now
     (`config.MOVED_TO_HUB`) is not read either - a warning at every start until the device configuration drops it, so
     an operator sees that the value set there no longer counts (ADR-820)."""
     for name in config.ignored:
         if name == "VM_DISK_GIB":
             announce("config_ignored", {"name": name, "disk_gib_per_core": vm_size.GIB_PER_CPU})
+        elif name in TOKEN_FILE_NAMES:
+            announce("config_ignored", {"name": name, "reason": TOKEN_FILES_REPLACED})
         else:
             announce("config_ignored", {"name": name, "reason": "decided_by_hub"})
     for name in config.moved:

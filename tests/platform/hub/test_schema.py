@@ -123,6 +123,10 @@ NOT_PULL_REQUEST_PREFIXES = (
     # the notes of tasks about a pull request, `pull_note` and its indexes, beside the records above (ADR-2925,
     # migration 20261226153000_pull_note): each names a pull request the hub keeps, its text is sealed
     "pull_note",
+    # who a pull request waits for, `pull_person_wait` and its indexes (ADR-1517 section 8, migration
+    # 20261227120033_pull_person_wait): it names the row of `hub.core_pull` or `hub.pull_record_pull`, whose facts the
+    # hub keeps in the clear, and the login only for a core repository
+    "pull_person_wait",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",
@@ -133,6 +137,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
     {
         # the index of the to-dos a pull request left, with the records above (migration 20261223134000_pull_records)
         "task_todo_item_pull",
+        # the index of the measuring runs by the pull request they ended with, of a listed core repository, whose pull
+        # requests the hub keeps in the clear (ADR-1137, ADR-2852, migration 20261227030000_measuring_changes)
+        "measuring_run_pull",
         # the auto-fix order's pull request, with `pr_fix` above (ADR-1088, ADR-1137, E-83); also the row of
         # `hub.pull_record_pull` a record or to-do names outside the core repositories (20261223213000_pull_record_pull)
         "pull_id",
@@ -149,9 +156,10 @@ NOT_PULL_REQUEST_NAMES = frozenset(
 
 def _names_pull_request(name: str) -> bool:
     """The name of a relation, index or column says it holds pull-request data (ADR-072 section 8), but for the
-    exceptions of `NOT_PULL_REQUEST_PREFIXES` and `NOT_PULL_REQUEST_NAMES`. No index has an exception of its own: the
-    one index that had one, `audit_pr_outcome` on `hub.audit` (#1327), is built as `audit_link_outcome` and dropped by
-    migration `20261215201500_audit_link_outcome`."""
+    exceptions of `NOT_PULL_REQUEST_PREFIXES` and `NOT_PULL_REQUEST_NAMES`. An index has an exception only for the pull
+    requests of a listed core repository, which the hub keeps in the clear (ADR-1137). `audit_pr_outcome` on `hub.audit`
+    (#1327) has none: it is built as `audit_link_outcome` and dropped by migration
+    `20261215201500_audit_link_outcome`."""
     if name in NOT_PULL_REQUEST_NAMES or name.startswith(NOT_PULL_REQUEST_PREFIXES):
         return False
     return re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name) is not None
@@ -259,6 +267,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of the columns of a core repository the stored decision reads (#2383, migration
             # 20261223230115_core_repo_decision_revision)
             ("core_repo_decision_revision",),
+            # the mirror of a subscription an organization owns (ADR-1882 amendment of 2026-12-27, migration
+            # 20261227160000_subscription_org_use)
+            ("credential_org_use",),
             # the differences of the computed costs and the sum of whole numbers (ADR-1010 section 4a, migration
             # 20261226115850_cost_day)
             ("cost_day_delta",),
@@ -272,12 +283,20 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("credential_ends_transfer_items",),
+            # #3290, migration 20261227164500_credit_account_refilled: when a change by hand filled up used up credit
+            ("credit_account_refilled",),
             ("device_presence_kept",),
             # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
             # 20261224012514_request_binding_kept)
             ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
+            # the held requests and the newest hour of the GitHub identities (ADR-1914, migration
+            # 20261227150750_github_quota_shares)
+            ("github_quota_kept",),
+            # the history of updated credential records, once per statement (ADR-1191, migration
+            # 20261227125214_credential_update_history)
+            ("keep_credential_updates",),
             ("keep_in_place",),
             ("keep_row",),
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
@@ -487,8 +506,11 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
     definition = _check_values(owner, table, column)
     listed = re.findall(r"'([^']*)'::text", definition)
     assert set(values) <= set(listed)
-    # no other value is allowed; the task's closed ⇔ completed rule names one value of each column (ADR-107)
+    # no other value is allowed; the task's closed ⇔ completed rule names one value of each column (ADR-107), and what
+    # ties a carried review's facts to their kind names that kind (ADR-2930; the column's own check is in `CHECKS`)
     tied = {"closed", "completed"} if table == "task" else set()
+    if (table, column) == ("pull_record", "carried_proof"):
+        tied = {"carried_review"}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 
@@ -691,6 +713,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "prune_audit_reads",  # ADR-063 addendum of 2026-12-15: only the owner calls it, nobody else is granted it
         "device_presence_kept",
         "keep_row",
+        "keep_credential_updates",
         "keep_in_place",
         "nonce_owner",
         "request_nonce_owner",

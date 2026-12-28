@@ -49,6 +49,9 @@ SPEC_ERRORS: dict[int, str] = {
     " identity_forbidden"
     # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
     " mode_needs_instruction"
+    # ADR-1417 (contracts/changes/COORDINATOR-STAYS-ON.md): a session never switches the coordinator off while its task
+    # has an open pull request
+    " mode_stays_on"
     # ADR-1750 section 5 (contracts/changes/STEP-CONFIRMATION.md): a step of the person without its confirmation
     " confirmation_required",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
@@ -671,6 +674,9 @@ PR_LINK_PULLS_AUDIT = "pr.named"
 PR_LINK_SAME_AUDIT = "pr.same"
 """contracts/changes/PR-LINK-SAME.md: a device or a member named the tags of one pull request under several epochs, and
 the hub marked a link with the oldest link of that pull request."""
+PULL_RECORDS_MERGE_HELD_AUDIT = "pr.merge_held"
+"""contracts/changes/PULL-RECORDS-MERGE-HELD.md: the hub keeps why it does not merge a pull request outside the core
+repositories, and who can."""
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""
@@ -757,6 +763,9 @@ INDEX.json."""
 ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
 """An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
 contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
+HUB_LEADS_AUDIT = "workgroup.hub_leads"
+"""An admin of the organization set whether the hub leads the pull requests of a workgroup
+(contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

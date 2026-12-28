@@ -117,12 +117,14 @@ class FakeHub:
     cancels: list[str] = field(default_factory=list)
     tickets: set[str] = field(default_factory=set)
     """The tickets the source asked with."""
+    closes: list[str] = field(default_factory=list)
+    """The tickets that were closed."""
 
     def post_for(self, device: str) -> Callable[[str, Mapping[str, Any]], Any]:
         async def post(path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
             await asyncio.sleep(0)
             if path == "/v1/device/work-start":
-                return self._poll(device, body)
+                return self._close(body) if body["action"] == "close" else self._poll(device, body)
             if path == "/v1/device/run-placements/report":
                 return self._report(device, body)
             if path == "/v1/device/run-placements/cancel":
@@ -134,6 +136,14 @@ class FakeHub:
             raise AssertionError(path)
 
         return post
+
+    def _close(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The ticket ends with its live attempt, whether its source knew that one or not."""
+        self.closes.append(str(body["ticket"]))
+        attempt = self.attempts.get(self.by_operation.get(str(body["operation_id"]), ""))
+        if attempt is not None and attempt["state"] in ("placed", "accepted", "running"):
+            attempt["state"] = "cancelled"
+        return {"state": "closed"}
 
     def _poll(self, device: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         operation = str(body["operation_id"])
@@ -344,32 +354,43 @@ async def stores(
             await db.close()
 
 
+def target_of(devices: Mapping[str, Device], hub: FakeHub, device_id: str, runs: Runs) -> Target:
+    """The device as a target over its `runs`."""
+    keys = {found: device.keys() for found, device in devices.items()}
+    device = devices[device_id]
+    return Target(
+        device=device_id,
+        runs=runs,
+        post=hub.post_for(device_id),
+        client=CLIENT,
+        peer_keys=lambda peer, _org: keys.get(peer),
+        kem=device.kem,
+        signing=device.signing,
+        scratch=device.world.tmp,
+        log=device.world.logs.append,
+        connect=hub.connect,
+        pause=0.01,
+        report_seconds=0.05,
+    )
+
+
 @contextlib.asynccontextmanager
-async def placing(devices: Mapping[str, Device], hub: FakeHub, source: str = DEVICE_A) -> AsyncIterator[Source]:
-    """Every device as a target that follows its orders at `hub`; the source of the runs of `source`."""
+async def placing(
+    devices: Mapping[str, Device],
+    hub: FakeHub,
+    source: str = DEVICE_A,
+    targets: dict[str, Target] | None = None,
+) -> AsyncIterator[Source]:
+    """Every device as a target that follows its orders at `hub` (`targets`: these alone, which the test may replace
+    meanwhile); the source of the runs of `source`."""
     keys = {device_id: device.keys() for device_id, device in devices.items()}
-    targets = {
-        device_id: Target(
-            device=device_id,
-            runs=runs_of(device),
-            post=hub.post_for(device_id),
-            client=CLIENT,
-            peer_keys=lambda device, _org: keys.get(device),
-            kem=device.kem,
-            signing=device.signing,
-            scratch=device.world.tmp,
-            log=device.world.logs.append,
-            connect=hub.connect,
-            pause=0.01,
-            report_seconds=0.05,
-        )
-        for device_id, device in devices.items()
-    }
+    if targets is None:
+        targets = {device_id: target_of(devices, hub, device_id, runs_of(devices[device_id])) for device_id in devices}
     origin = devices[source]
 
     async def reconcile() -> None:
         while True:
-            for device_id, target in targets.items():
+            for device_id, target in list(targets.items()):
                 target.follow(hub.orders(device_id))
             await asyncio.sleep(0.01)
 
@@ -771,6 +792,8 @@ def runs_of_vms(vms: WorkVms) -> Runs:
 class FailingSource:
     """A source whose placement fails before any result (the hub away for good, a refused admission)."""
 
+    unstarted = True
+
     async def run(self, run_id: str, order: Any, exported: Path, **_kwargs: Any) -> dict[str, Any]:
         from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415
 
@@ -787,7 +810,8 @@ def test_a_placement_that_fails_ends_the_run_start_failed_and_runs_nothing(scene
     with pytest.raises(OperationFailed) as failed:
         play(scene, FakeHub(choose=lambda refused: DEVICE_B), params=params, failing_source=True)
     assert (failed.value.code, failed.value.retryable) == ("timeout", True)
-    assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "start_failed")]
+    kept = rows(scene[DEVICE_A], "SELECT state, result->>'reason', result->'unstarted' FROM runner.test_run")
+    assert kept == [("error", "start_failed", True)]
     assert scene[DEVICE_A].world.started == scene[DEVICE_B].world.started == []
 
 

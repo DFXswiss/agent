@@ -1,0 +1,107 @@
+# ADR-3035: The fleet page shows one state and one load figure per device, and charts of the whole platform
+
+Status: Accepted (2026-12-26), on the owner's decision of that day.
+It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and on the free figure of [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (D-2020-15): the load figure of the fleet is that free figure, never another one.
+
+- [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-71](../KONZEPT.md#e-71)
+- Deviates from DESIGN.md: no
+- Summary: Each device of Platform > Fleet has exactly one state and one percent figure of its load.
+  Its details stay on its own page, and the overview shows charts of the whole platform, computed in the background.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- The fleet list showed several flags per device at once, so one device could read as online and restricted at the same time.
+- It showed CPU, RAM and disk side by side, while the hub places work by one free figure that abstracts all three.
+- The overview had no view of the platform over time.
+
+## Decision
+
+1. **One state.**
+   The hub computes `status.state` of every device in one pure function (`platform/fleet_state.py`) with the precedence `offline` > `paused` > `restricted` > `online`.
+   `status.reasons` names every reason that applies, each with its code and, where known, the time since it holds.
+   The codes are `offline`, `paused`, `capacity_low`, `below_minimum_version`, `not_active` and `not_reachable`; every code except `offline` and `paused` makes a device `restricted`.
+   The existing fields of a device stay as they are.
+   The page says what lies behind a reason from those fields: the device state behind `not_active`, waiting for certification apart from decertified.
+2. **The states add up.**
+   `summary.states` counts the devices per state and always adds up to `summary.devices`, also in an answer cut by the bound of the list.
+   A device beyond the bound is classified exactly as a listed one, from the data the hub stores (its capacity, runner version, device state, pause, presence and newest sample): the hub reads its row as the list would, page by page of at most the bound and in the same parts (`fleet.unlisted_states`), so every statement stays as bounded as the device read of the answer.
+   Failed starts are no reason of a state (amended after Review 2 of #3035, contracts/changes/FLEET-STATE-STARTS.md): 08-monitoring.md section 1.2 says that VM lifecycle failures are no host health, and the hub's count (`agent_hub.scheduler.health`) also counts starts without a model access because of the device.
+   The first version named them as the code `start_failures`, which made a device `restricted`; now they change neither `status` nor `summary.states` and never make a device "needs attention".
+   The page shows `start_failures` as a detail of the scheduling apart from the state: an i symbol beside the row's active work while the hub counted any, and a value on the device's page, each with the count, the window and what they mean for new work, in neutral words.
+   A client reads the code `start_failures` of an older hub as another reason.
+   Two figures the page had before the one state, the devices low on capacity and the test VMs together, are the hub's `summary.capacity_low` and `summary.test_vms_total` (contracts/changes/FLEET-SUMMARY-TOTALS.md), counted beyond the bound of the list like the states, and lines of the tiles "Restricted" and "VMs in total", without a tile of their own.
+3. **One load figure.**
+   `load_use` is `{pct, binding, measured_at, fresh}` or null.
+   `pct` is 100 less the stored free figure in percent, rounded up to a whole percent; `binding` names the resource that set it (`cpu`, `memory` or `disk`).
+   A device that reports no disk has no free figure, so `load_use` is null; the hub never falls back to CPU and RAM alone.
+   `load_use` is built only for the fleet (`scheduler/load.py`, `load_use_json`); the device lists of an organization keep `load.free` (`load_json`), read from the same stored measurement, so `pct` is `100 * (1 - load.free)` rounded up.
+4. **Charts of the platform.**
+   `GET /v1/platform/fleet/series?range=` answers per step the platform load weighted by cores, the count of devices and of devices with a figure, and the work carried in core-hours.
+   The load is the sum of each device's mean use times its cores over the sum of those cores, taken over the devices with a figure and known cores.
+   A device without a figure or without known cores is counted in `devices` and never makes the line null.
+   Central hosts are left out of every figure, also one removed since, so the platform shows the runner devices alone.
+   On the overview the charts stand open at load, by the owner's order of 2026-12-26 ("Here I miss the charts"): an exception to calm-page rule C6 (06-web.md section 12.3c), as on "My subscriptions".
+   A person can close them; the address keeps that choice (`?charts=0`, `?charts=1` opens) and the padlock holds it.
+   The page keeps calm-page rule C2 with the charts open, without an exception.
+   It shows two compact charts, the platform load and the work carried, side by side from `lg` on, with plots 80 px high with their time axis (`OVERVIEW_HEIGHT`).
+   Their cards are compact and draw no legend: each chart has one line, whose name repeats the card's title, and the tooltip and the data table still name it.
+   The range switch stands on the line of the section's heading while the charts are open.
+   The device counts of each step stand in the data table of the load chart, as columns without a line.
+   The landing page shows the first five devices of the chosen order at every size, with "Show all" to every device.
+   "Show all" takes the chosen search, state, kind and order along, so each filtered match is reached on the full list.
+   The full list keeps the filter "needs attention" and the orders by hardware and by CPU, memory and disk use it had before, under their old address values; no row shows a column of them, and the landing page offers neither.
+   So the landing page always links the full list: with fewer devices than rows it reads "Open the full list" in the place of "Show all" (Review 2 of #3035).
+   Measured in the volume gate (`web/e2e/volume/calm.ts`, volume data and the app shell, desktop 1470 × 923, limit 1 385 px; phone 390 × 844, limit 2 532 px):
+
+   | Tree | Desktop | Phone | Run |
+   |---|---|---|---|
+   | develop `32c791ac`, without charts, ten rows | 1 390 px, over C2 | 2 229 px | `tr-428f500dcffb` |
+   | develop `99722cfa`, without charts, ten rows | 1 358 px | 2 229 px | `tr-d599b37ef9eb` |
+   | this change before the compaction, charts open, ten rows | 1 572 px, over C2 | 2 369 px | `tr-428f500dcffb` |
+   | this change, charts open, five rows, the volume hub without steps ("No data") | 1 292 px | 2 369 px | `tr-ec8c104a354f`, `tr-d599b37ef9eb` |
+   | this change, drawn charts, plots 96 px, compact cards without legend, five rows | 1 356 px | 2 385 px | `tr-7958f8556d4a` |
+   | this change, drawn charts, plots 80 px, compact cards without legend, five rows | 1 340 px | 2 385 px | `tr-8fd0cb603556` |
+
+   Since Review 1 of `6daf47da` the volume data hold a day of fleet steps of 300 seconds for every device and the platform (`scripts/hub_test_volume.py`), and `web/e2e/volume/platform-fleet.spec.ts` measures only once both charts are drawn and asserts that none reads "No data".
+   The page of one device measures 1 348 px on the desktop and 1 934 px on the phone with its charts closed as at load (C6); the test then opens them and asserts that its chart is drawn from the device steps (`tr-8fd0cb603556`).
+   With the values of point 5 it measured 1 448 px on the desktop, above the 1 385 px of C2 (`tr-60469bf068e4`); its values now stand in five columns on a wide screen and the CPU of the load measurement in one line, and it measures 1 372 px on the desktop and 2 034 px on the phone (`tr-d0530a2c4cd3`).
+   With the seven devices of the pictures of `design-acceptance/FLEET-PAGE` and drawn charts the page is 1 199 px high on the desktop without the app shell.
+5. **Charts of a device.**
+   `GET /v1/platform/fleet/{device}/series?range=` answers per step the device's CPU, RAM, disk and load in percent; disk is the share of its container that is not free for a new VM.
+   On the device's page they stay in a disclosure closed by default (C6).
+   The legend of its chart names its lines "Load", "CPU", "Memory" and "Disk" ("Auslastung", "CPU", "Arbeitsspeicher", "Speicherplatz"); the lower-case resource words stay for the hint "Bound by memory".
+   Above the chart the page keeps what the page of a device showed before the one state, as values and not as a second state:
+   - "Features differ" below the name, apart from the state (rule E-78);
+   - CPU from the hub's load measurement (`load.cpu_pct`, "17% of the whole device" with "from its load measurement, 08:00" in the small line below) with the time of that measurement where the sample has no CPU, greyed with "(last report)" while `load.fresh` is false or the device is offline;
+   - the free disk of the sample below the disk (`disk_free_bytes`, "90 GiB free");
+   - the reachability of the sample: "Reachable", or "Unreachable" in red while current, each with the time of the sample, "Not known" without a sample, greyed with "(last report)" and no longer red once old.
+   The state's reason `not_reachable` stays; the value only says what the newest sample reported.
+6. **Background work.**
+   A background job (`monitoring.fleet_steps`, every 300 seconds) writes the steps of 300, 1800, 7200 and 21600 seconds into `hub.fleet_device_step` and `hub.fleet_platform_step` from the load history and the rollups.
+   A bounded back-fill reaches back one longest step per pass, at most 90 days, and never before the oldest measurement.
+   A step adds up each measurement's load figure rounded up to a whole percent, as the device table rounds it, and averages those exactly; a steady 39.9 % free reads 61 % in the table and in the chart (Review 2 of #3035, point 5).
+   Work that a 5-minute rollup takes in after its steps were computed reaches them: the rollup pass marks every longest step but the current one whose rollups of sessions and work VMs it wrote (`hub.fleet_work_mark`, migration `20261228004001_fleet_work_mark`), last in the transaction that writes them and prunes their raw samples.
+   It records up to which cursor it marked (`metric_rollup_cursor.fleet_marked_through`, migration `20261228015409_fleet_marked_through`); a pass that finds it NULL or other than the cursor it locked follows a pass of the release before without marks and marks every longest step of the rollups' 90 days once more (Review 2 of #3583, point 1; Review 2 of #3610, hint).
+   Each pass takes at most eight open marks: first those whose step reaches the retention edge within 24 hours, oldest first, then the others, newest first, so a mark near the edge is not taken in without its work while the marks of a gap are worked off (Review 2 of #3610, point 1).
+   It recomputes the platform steps of each marked step it computed before that ends after the rollups' retention (Review 2 of #3583, point 3).
+   It takes each mark in up to the count it read right before it moves its cursor, so a mark set again meanwhile stays open; the rest wait for the next passes and no mark is deleted (Review 2 of #3523, points 3 and 4).
+   The cursor's column `received_through`, with which the passes before read the raw samples by `received_at`, is no longer used: the rollup pass could prune those samples in the transaction that took them in.
+   Migration `20261227221157_fleet_step_late_and_redo` sets `redo_before`, so the pass recomputes the steps stored before with the rounded figure, one longest step per pass backwards; every step stays computed meanwhile and no row is deleted.
+   The redo recomputes only the load and leaves the stored work of a step and the cores of its device steps of every length exactly as they are, also none (Review 2 of #3583, point 2); no pass replaces the work of a step whose rollups may be pruned in part, one that starts less than 300 s after the start of their retention (Review 2 of #3523, point 1).
+   The requests only read stored steps; a step not yet computed is marked `computed: false` and is never computed in the request path.
+   The steps are only inserted and updated, never deleted (E-66); the cursor `hub.fleet_step_cursor` is one row.
+7. **Rights.**
+   Both series need `platform:admin` and are audited as `read.platform.fleet_series` and `read.platform.fleet_device_series`.
+   Every request and every statement stays within 100 ms.
+   Measured by `tests/platform/hub/monitoring/test_fleet_series_timing.py` (test run `tr-20b049cb8c1f`, twice) on 50 devices with 92 days of stored steps (1,619,200 device steps, 32,384 platform steps), 156,000 load measurements and 8 days of 5-minute rollups (576,000 rows).
+   The slowest of 20 requests per range took 5.6 ms for the platform's series and 5.7 ms for a device's, their slowest statements 1.3 ms and 3.9 ms; the slowest statement of one pass of the job with its back-fill step took 21.9 ms.
+   The figures hold for this estate only; a larger one was not measured.
+
+## Consequences
+
+- A device the hub cannot judge fully still has one state, with every reason it found.
+- The overview loses the columns CPU, RAM and disk; they move to the device's page.
+- The chart of a range longer than the history shows steps that are not computed until the back-fill reached them.
+- No feature switch: the change is on wherever it is deployed.

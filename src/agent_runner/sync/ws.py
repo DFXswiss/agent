@@ -13,10 +13,10 @@ while it is open (attached for the session, detached at its end).
   for minutes, the hub's buffer for the socket overflowed and every hint in it - also seven `session.control` stops -
   was replaced by one `reconcile`). A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`:
   `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`,
-  `notice_now`, `fix_order_now`, `request`) never waits in that line: the reader runs its handler as it arrives, also
-  while the connect hooks run (2026-12-26: the starts of sessions waited behind prompts, credentials and controls whose
-  handlers ask the hub and the guests, and were dropped with them, `hints_overflow` on every device). At most
-  `HINT_BUFFER` of the others wait; beyond, they are replaced by one `reconcile` (`OVERFLOW_HINT`,
+  `notice_now`, `fix_order_now`, `request`, `work.call`) never waits in that line: the reader runs its handler as it
+  arrives, also while the connect hooks run (2026-12-26: the starts of sessions waited behind prompts, credentials and
+  controls whose handlers ask the hub and the guests, and were dropped with them, `hints_overflow` on every device). At
+  most `HINT_BUFFER` of the others wait; beyond, they are replaced by one `reconcile` (`OVERFLOW_HINT`,
   `runner.sync hints_overflow`), as the hub does. When the socket ends, the hints still waiting are dropped: the
   reconcile of the next connect brings what they would have.
 - Heartbeat every 15 s: `{"type":"heartbeat","capacity":...,"sessions":[...],"vms":[...]}` from the registered
@@ -194,12 +194,18 @@ FEATURES = (
     "subagent.retry",
     "model.admin_private",
     "model.program_records",
+    "model.program_personal",
     "ready.hub",
     "review.ended",
     "github.release_review",
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
+    "program.sessions",
+    "start.confirmed",
+    "subagent.beside",
+    "log.capacity",
+    "work.placed",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -263,6 +269,10 @@ such a session on such a subscription only on this device and an older runner ne
 exactly the ordered one, renews each on its own, logs one in by its ID (`program.login` with `subscription_id`, `name`,
 `note`) and reports what each needs (`credentials.program_records`, `quota.program_renewal`, ADR-1882 as amended on
 2026-12-24), so the hub orders a further record of an organization only to such a device and sends it such a login;
+`model.program_personal` - it treats a person's subscriptions of the second agent program like those of the first one:
+kept, logged in and renewed by record ID, opened for a session of an organization only when the sealed use allows it,
+and it reads `kind` of a row of `subscriptions.shared` (ADR-1882 as amended on 2026-12-27), so the hub lists such
+releases and sends the login of a person's further one only to such a device;
 `ready.hub` - it decides no Ready and writes none, and names `ready_target` in every registration of
 `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so the hub decides Ready
 for such a device and refuses its registration without the target, while an older runner's passes as before from
@@ -282,7 +292,23 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 `runtime` items needs no token: each item metered towards a hub of `billing.api >= 4` says so itself (`names_booking`,
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
 `loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
-contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request."""
+contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
+`start.confirmed` - it creates the guest session of a start only after the hub took the session's `vm_ready`
+(`sync.confirm`, ADR-2928), so the hub places a session that got no VM in a short time on another device only when the
+first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
+its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2928), so the hub gives a waiting child
+back to its parent's device only when it announced it;
+`log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
+(contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
+`program.sessions` - it runs every session type on the second agent program as on the first one: it starts a session
+whose entry names `guest_change` only in a VM whose guest holds that change (`sessions.start`), a window of the second
+program needs its terminal (ADR-544), and it opens the record of the second program of an organization of its owner for
+the hosted orchestrator (`model.ordered._served_opened`, ADR-320), so the hub places those sessions only on such a
+device;
+`work.placed` - as a session's device it takes the answer `placed` of a work start and sends the VM's calls over the
+device sockets (`workvm.placed_source`), as the VM's device it carries out `work_placements` of its desired state
+(`workvm.placed_target`; ML-18, contracts/changes/ML-18-ANNOUNCED.md), so the hub places a work VM only from and to
+devices that announced it."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -522,8 +548,6 @@ MAX_FRAME_BYTES = 64 * 1024
 EMPTY_CAPACITY = {
     "vm_memory_budget_mib": 0,
     "vm_memory_used_mib": 0,
-    "vm_slots_total": 0,
-    "vm_slots_free": 0,
     "pool_ready": 0,
 }
 

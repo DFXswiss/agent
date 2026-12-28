@@ -42,12 +42,14 @@ order; ADR-1191: indexed statements of one pull request, no GitHub call in the r
   trusted `.github/pr-guard.json` refuses nothing, and a file that does not read built no facts: `facts_unavailable`):
   a person's draft hold as ADR-1905 reads it `draft_hold` (`hubfacts.READY_HOLD`: only a person's Ready ends it, and
   the draft events of the account the session acts as - `actor` - hold nothing, so a session takes its own pull
-  request out of draft again; a timeline that did not read: `facts_unavailable`), a label `waits-for:<login>`
-  `waits_for`, an earlier pull request of the line `Merge order` that is still open `earlier_open` (both
-  `agent_hub.automerge.holds`, whoever asks), a text without the English or German summary block its repository requires
-  `summary_missing` (ADR-702, amendment of 2026-12-26; no merge asks it), Review 1 not clean `review1_missing`,
-  Review 2 with defects `review2_defects`, Review 2 not clean `review2_missing` (the hub's facts count Review 2 only
-  with the model the hub decided for the base, `agent_hub.automerge.rules.policy.decide`);
+  request out of draft again; a timeline that did not read: `facts_unavailable`), a pull request that waits for a
+  person `waits_for` (`agent_hub.personwaits`), an earlier pull request of the line `Merge order` that is still open
+  `earlier_open` (both `agent_hub.automerge.holds`, whoever asks), a text without the English or German summary block
+  its repository requires `summary_missing` (ADR-702, amendment of 2026-12-26; no merge asks it), Review 1 not clean
+  `review1_missing`, the check of the rows of the heavy runs red or without a result the hub could read
+  `checks_not_green` (ADR-3478; no other check), Review 2 with defects `review2_defects`, Review 2 not clean
+  `review2_missing` (the hub's facts count Review 2 only with the model the hub decided for the base,
+  `agent_hub.automerge.rules.policy.decide`);
 - the hub cannot write for the organization now (`writes_for`: the organization has no available writer of the
   coordinator role, `prflow.live.WRITER`, ADR-1759 section 7): `hub_writer_unavailable`.
 
@@ -75,6 +77,7 @@ operation), which the hub's own writer carries out outside the request path (`ag
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -96,6 +99,13 @@ from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.records import outside_ready
 
+LOG = logging.getLogger("agent_hub.operations.readying")
+LOGGED_MAX = 4096
+"""The memory bound of `_LOGGED` (`tests/platform/fixed_limits.json`): at the bound it is emptied, which costs only a
+line again."""
+_LOGGED: dict[tuple[UUID, int], tuple[str, str]] = {}
+"""Per pull request the head and the reason of its last line `ready not recorded` (`ordered`). Memory of this process
+only."""
 Connection = psycopg.Connection[Any]
 TYPE = "github.update_pull_request"
 CODE = "rights_denied"
@@ -112,6 +122,10 @@ MODE = "hub"
 """The mode of a `ready` intent the hub's own writer carries out (`agent_hub.prflow.ready`)."""
 KIND: Final[Literal["ready"]] = "ready"
 SUMMARY_MISSING = "summary_missing"
+CHECKS_NOT_GREEN = "checks_not_green"
+"""The reason while the check of the rows of the heavy runs is red or not judged (`Assessment.heavy_rows_open`,
+`Assessment.heavy_rows_unjudged`, ADR-3478); a pull request outside the core repositories has it for every check
+(`agent_hub.records.outside_ready`)."""
 REASONS = (
     "not_own",
     "not_coordinated",
@@ -303,22 +317,27 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
     a review comment; a timeline that did not read, or kept facts that do not name it yet, `facts_unavailable`),
     nothing the pull request waits for (`Assessment.waits`: `waits_for`, `earlier_open`), every summary block the
     repository requires in the text (`Assessment.summary_both`, else `summary_missing`), a Review 2 model the
-    hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1 and a clean
-    Review 2 of the head -, never a merge condition. Where Review 2 follows the merge (`Assessment.review2_after`),
-    Review 1 is enough while no Review 2 of the head has defects (`Assessment.review2_holds`)."""
+    hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1, no open
+    check of the rows of the heavy runs, whether red or not judged yet (`Assessment.heavy_rows_open`,
+    `Assessment.heavy_rows_unjudged`, else `checks_not_green`, ADR-3478) and a clean Review 2
+    of the head -, never another check or merge condition. Where Review 2 follows the merge
+    (`Assessment.review2_after`), Review 1 is enough while no Review 2 of the head has defects
+    (`Assessment.review2_holds`)."""
     hold = draft_hold.hold_for(assessment.ready_hold, own)
     if hold == "held":
         return "draft_hold"
     if hold != "none":
         return "facts_unavailable"  # a timeline that did not read, or facts built before the fact: read again
     if assessment.waits is not None:
-        return assessment.waits  # the label `waits-for:<login>` or an earlier pull request that is still open
+        return assessment.waits  # the wait for a person or an earlier pull request that is still open
     if not assessment.summary_both:
         return SUMMARY_MISSING
     if assessment.review2_model_read is not True:
         return "review_unreadable"  # the approval policy did not load: no Review 2 model decided (develop's code)
     if assessment.review1 != "clean":
         return "review1_missing"
+    if assessment.heavy_rows_open or assessment.heavy_rows_unjudged:
+        return CHECKS_NOT_GREEN  # the rows of the heavy runs come before Review 2, and make a new head
     if assessment.review2_holds:
         return "review2_defects" if assessment.review2 == "defects" else "review2_missing"
     return None
@@ -810,23 +829,37 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     per head instead of waiting silently. `NOT_NOW` when the reader keeps no open draft at that head, or the hub's facts
     of exactly it refuse Ready otherwise by the same rule as H3e (`refusal_of`: the reviews, an unread hold) or are not
     fresh: nothing recorded, and auto-merge wants it again on its next report. `EXHAUSTED` when `MAX_ATTEMPTS` hub
-    Ready intents of the head exist already: nothing recorded, the task was told once (`failed`)."""
+    Ready intents of the head exist already: nothing recorded, the task was told once (`failed`). Each but `RECORDED`
+    names its reason in the hub's log, since the hub's own pass keeps no audit row of it (ADR-3487), and again only when
+    the head or the reason changed (`_LOGGED`)."""
+
+    def dropped(outcome: str, reason: str) -> str:
+        if _LOGGED.get((repo_id, number)) != (head_sha, reason):
+            if len(_LOGGED) >= LOGGED_MAX:
+                _LOGGED.clear()
+            _LOGGED[(repo_id, number)] = (head_sha, reason)
+            LOG.info("ready not recorded pull=%s#%d head=%s reason=%s", repo_id, number, head_sha, reason)
+        return outcome
+
     pull = pull_store.read_pull(connection, repo_id, number)
-    if pull is None or pull.view.state != "open" or not pull.view.draft or pull.view.head_sha != head_sha:
-        return NOT_NOW
+    if pull is None or pull.view.state != "open" or pull.view.head_sha != head_sha or not pull.view.draft:
+        moved = "stale_head" if pull is not None and pull.view.head_sha != head_sha else "no_draft"
+        if pull is None or pull.view.state != "open":
+            moved = "not_open"
+        return dropped(NOT_NOW, moved)
     if not writes_for(pull.org_id):
-        return NO_WRITER
+        return dropped(NO_WRITER, "hub_writer_unavailable")
     assessment = FactsAssessor().assess(connection, pull)
     if assessment is None or assessment.head_sha != head_sha:
-        return NOT_NOW
+        return dropped(NOT_NOW, "facts_unavailable")
     refused = refusal_of(assessment)
     if refused is not None:
-        return HELD if refused == "draft_hold" else NOT_NOW
+        return dropped(HELD if refused == "draft_hold" else NOT_NOW, refused)
     # each Ready of a head that ended without the write is wanted again under a new attempt (`failed`), at most
     # `MAX_ATTEMPTS` per head; one that never left the hub is no attempt, but has its number in the key
     recorded, unsent = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone() or (0, 0)
     if recorded - unsent >= MAX_ATTEMPTS:
-        return EXHAUSTED
+        return dropped(EXHAUSTED, "attempts_exhausted")
     key = plan.intent_key(pull.full_name, number, head_sha, KIND, f"auto_merge:{head_key}:{recorded}")
     intent = plan.Intent(KIND, key, head_sha, {"origin": "auto_merge"})
     pull_store.record_new(connection, pull, [intent], now, mode=MODE)

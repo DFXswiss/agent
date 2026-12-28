@@ -3,9 +3,8 @@
 of the page "Model access" (ADR-642) and the card `quota_choice` of the situation view).
 
 - `quotas --org`: `GET /v1/orgs/{org}/quotas` (members of the org): the caller's own subscription (its windows, the
-  newest read per window as `quotas` shows them, since when it is not readable, the latest observed limit), the
-  operator's subscriptions when the organization may use them (per subscription its label, state, whether its quota is
-  readable, the used share of its fullest window, the reset, the latest observed limit and its end) and whether DFX
+  newest read per window as `quotas` shows them, since when it is not readable, the latest observed limit),
+  whether the organization may use the operator's subscriptions (`operator.granted`) and whether DFX
   access over OpenRouter is available. No count: the one count of the subscriptions is that of "My subscriptions"
   (ADR-091 section 3b); a `summary` of a hub of an older release is ignored. "Not readable" stays visible with the last
   observed limit time; nothing is estimated. Rows that do not have the web's form are left out; an answer without the
@@ -37,9 +36,10 @@ The task's model (ADR-641; twin of the web's model picker):
   source: the tool holds no list of models. Each model shows its provider family (`provider_family`, ADR-1027: named
   by a hub with the feature `multi_agent` on, which then also lists the models of the relayed families `openai` and
   `google` - only a task pinned to such a family takes one; null from a hub that names none); the own subscription and
-  API key of a model of another family than the first program's are named as that family's (`access_text`), never
-  as the Claude subscription or the Anthropic API key. Rows that do not have the
-  contract's form are left out; an answer without the default or the two lists is `response_invalid`.
+  API key and the organization's subscriptions of a model of another family than the first program's are named as that
+  family's (`access_text`), never as the Claude subscription, the Anthropic API key or the DFX subscriptions. Rows
+  that do not have the contract's form are left out; an answer without the default or the two lists is
+  `response_invalid`.
 - `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model`, by the task's owner only (the task
   runs on its owner's accesses; the hub's `403 forbidden` for everyone else, also every other writer of its workgroup,
   is shown with the reason `task_owner_only`); `default` clears it (null: the person's default). The task's next main
@@ -70,7 +70,6 @@ from agent_platform.hub import segment
 WINDOW_RE = re.compile(r"five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64}")
 FALLBACK_DEFAULTS = {"own_to_dfx": False, "operator_to_platform": True}
 """The settings of ADR-081 section 1 when the hub has none stored."""
-SUBSCRIPTION_TIMES = ("resets_at", "limited_at", "until", "fetched_at")
 
 
 # --- quota rows (the user's own, `GET /v1/me/quotas`, and the own part of an org's) ---
@@ -168,28 +167,6 @@ def _limited(value: object) -> dict[str, Any] | None:
     return {"at": at[1], "until": until[1], "readable": found["readable"]}
 
 
-def subscription(value: object) -> dict[str, Any] | None:
-    """One operator subscription as the web shows it, None when it is malformed."""
-    row = _record(value)
-    if row is None:
-        return None
-    label, state, readable, used = row.get("label"), row.get("state"), row.get("readable"), row.get("used_percent")
-    if not isinstance(label, str) or not label or not isinstance(state, str) or not isinstance(readable, bool):
-        return None
-    if used is not None and (number(used) is None or used < 0):
-        return None
-    times = {name: _when(row.get(name)) for name in SUBSCRIPTION_TIMES}
-    if not all(ok for ok, _ in times.values()):
-        return None
-    return {
-        "label": label,
-        "state": state,
-        "readable": readable,
-        "used_percent": used,
-        **{name: found for name, (_ok, found) in times.items()},
-    }
-
-
 def org_quotas(account: Account, org: str) -> dict[str, Any]:
     answer = account.call("GET", f"/v1/orgs/{segment(uuid_argument(org))}/quotas")
     own, operator = _record(answer.get("own")), _record(answer.get("operator"))
@@ -202,8 +179,6 @@ def org_quotas(account: Account, org: str) -> dict[str, Any]:
     windows = own.get("windows")
     unreadable = _record(own.get("unreadable"))
     since = None if unreadable is None else unreadable.get("since")
-    listed = operator.get("subscriptions")
-    made = (subscription(row) for row in (listed if isinstance(listed, list) else []))
     return {
         "org_id": org,
         "own": {
@@ -211,7 +186,7 @@ def org_quotas(account: Account, org: str) -> dict[str, Any]:
             "unreadable_since": since if parsed_time(since) is not None else None,
             "limited": _limited(own.get("limited")),
         },
-        "operator": {"granted": granted, "subscriptions": [row for row in made if row is not None]},
+        "operator": {"granted": granted},
         "platform": {"available": available},
     }
 
@@ -245,14 +220,18 @@ ACCESS_TEXT = {
 """The accesses of a model of the first program (provider family `claude` or `openrouter`, or none named)."""
 FIRST_FAMILIES = ("claude", "openrouter")
 """The provider families of the first program, whose own accesses are the Claude subscription and the Anthropic API
-key (`ACCESS_TEXT`); a model of any other family the hub names (ADR-1027) has its own accesses of that family."""
+key and whose pool also has the DFX subscriptions (`ACCESS_TEXT`); a model of any other family the hub names (ADR-1027)
+has accesses of that family, and the organization's are the records the organization holds itself."""
 
 
 def access_text(kind: str, family: str | None) -> str:
     """How `models` names the access `kind` of a model of `family`: the first program's words for its families (and
-    for a hub that names none), the family's own subscription and API key for another family."""
-    if family is None or family in FIRST_FAMILIES or kind not in ("subscription", "api_key"):
+    for a hub that names none), the family's own subscription and API key and the organization's own subscriptions of
+    the family for another family. DFX access is the same for every family."""
+    if family is None or family in FIRST_FAMILIES or kind == "platform":
         return ACCESS_TEXT[kind]
+    if kind == "operator":
+        return f"the organization's own subscriptions of the family {family}"
     return f"your own {'subscription' if kind == 'subscription' else 'API key'} of the family {family}"
 
 

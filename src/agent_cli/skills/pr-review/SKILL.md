@@ -109,7 +109,8 @@ reminder, not proof that the lane obeyed it.
 
 Where review records decide, the hub compares a later head that only takes
 `develop` in with the reviewed head and carries the clean record over, also when
-the merge conflicted in nothing but CSV files
+the merge conflicted in nothing but Markdown and CSV files or the later commits
+change nothing but CSV files
 ([A review carried over to a later head](../../../../docs/platform/pull-request-records.md)):
 review such a head only when its page names the review as lapsed.
 Where the reviews are comments, a later head that only merged the base or only
@@ -141,8 +142,10 @@ approval gate of agent.dfx.swiss does), both dimensions of both stages also judg
 the general pull request quality rules of A38
 ([Pull request quality rules](../../../../docs/a38.md#pull-request-quality-rules)):
 declared deviations, complete tests of every function the change adds or
-changes, real tests instead of fake tests, a self-contained pull request, and
-every bug found reported.
+changes, real tests instead of fake tests, a self-contained pull request,
+every bug found reported, a feature switched by one line, and
+`docs/ci-runner-budget.md` updated with every change of the automatic jobs or
+their measured figures.
 A violation is a finding.
 The title and text of the pull request, as they stand on GitHub at the reviewed
 head, are part of the change: a title or text that breaks the repository's

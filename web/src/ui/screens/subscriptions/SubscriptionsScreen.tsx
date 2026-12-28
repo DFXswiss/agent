@@ -27,7 +27,7 @@
 //
 // Every figure is the hub's, computed once and shown as it is (`useSummary`, `core/subscriptions/summary.ts`, ADR-091
 // sections 3b-3d). The page reads the hub's summary and no list of the subscriptions, and opens no record
-// (`useOverviewRead`, with its one exception for the holder of the role `operator`). "Fable" (off by default,
+// (`useOverviewRead`). "Fable" (off by default,
 // `?fable=1`; on, every figure is the one of what is left for Fable – the variant `fable` of the summary –, off no Fable
 // information anywhere: ADR-091 section 3a) is kept by the links to the list and back. "Who used how much" (ADR-103) is
 // the page `/subscriptions/usage`; this page does not read that overview (`GET /v1/me/subscriptions/usage`), only the
@@ -183,7 +183,8 @@ function Availability({
 }) {
   const { t } = useTexts();
   const { now, fable } = state;
-  const at = state.read.summary?.at ?? null;
+  // the card stands only while the page has its figures
+  const at = state.read.summary!.at;
   return (
     <Card
       title={t('subscriptions.availability')}

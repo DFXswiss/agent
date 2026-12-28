@@ -35,6 +35,41 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
   '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
+  '/o/:org/t/:task/links': 'the full list of the links of a task, below its task page: "Show all {n}" of its links',
+  '/o/:org/t/:task/fields': 'the full list of the custom fields of a task, below its task page: "Show all" of them',
+  '/o/:org/t/:task/labels': 'the full list of the labels of a task, below its task page: "Show all" of its labels',
+  '/o/:org/t/:task/queue':
+    'the full list of the waiting instructions of a task, below its task page: "Show all {n}" of the queue of its chat',
+  '/o/:org/t/:task/operations':
+    'the full list of the operations of a task, below its task page: "Show all {n}" of its tab "Operations"',
+  '/o/:org/t/:task/operations/:operation/result':
+    'the full list of what an operation of a task answered with: "Show all" of its card in the chat',
+  '/o/:org/t/:task/sessions':
+    'the full list of the sessions of a task, below its task page: "Show all {n}" of its tab "Sessions"',
+  '/o/:org/t/:task/sessions/:session/record':
+    'the full action record of the browser of a session, below its page: "Show all" of its tab "Browser"',
+  '/o/:org/t/:task/charges':
+    'the full list of the charges of a task per session, below its task page: "Show all" of its tab "Costs"',
+  '/o/:org/t/:task/charges/people':
+    'the full list of the charges of a task per person, below its task page: "Show all" of its tab "Costs"',
+  '/o/:org/t/:task/consumption/sessions':
+    'the full list of the sessions of a task with their consumption: "Show all {n}" of its tab "Consumption"',
+  '/o/:org/t/:task/consumption/machines':
+    'the full list of the work VMs and test runs of a task: "Show all" of its tab "Consumption"',
+  '/o/:org/t/:task/sessions/:session/files':
+    'the full list of a run of file changes of a session: "Show all" of its row in the chat',
+  '/o/:org/t/:task/people':
+    'the full list of the people of a task, below its task page: "Show all {n}" of its tab "People"',
+  '/o/:org/t/:task/history':
+    'the full list of the history of a task, below its task page: "Show all" of its tab "History"',
+  '/o/:org/t/:task/whiteboard':
+    'the whiteboard of a task with every entry, below its task page: "Show all {n}" of its tab "Whiteboard"',
+  '/o/:org/t/:task/whiteboard/:entry/history':
+    'every version of an entry of the whiteboard of a task: "Show all" of the dialog of its history',
+  '/o/:org/whiteboard/:entry/history':
+    'every version of an entry of the organization whiteboard: "Show all" of the dialog of its history',
+  '/o/:org/w/:wg/whiteboard/:entry/history':
+    'every version of an entry of a workgroup whiteboard: "Show all" of the dialog of its history',
   '/o/:org/t/:task/children':
     'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
   '/o/:org/t/:task/watchers':
@@ -48,20 +83,37 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
+  '/support/:org/:wg/:task/sessions/:session/files':
+    'the full list of a run of file changes, below that task: "Show all" of its row in the conversation',
+  '/support/:org/:wg/:task/operations/:operation/result':
+    'the full list of what an operation answered with, below that task: "Show all" of its card in the conversation',
+  '/community/mutes':
+    'the full list of the muted users of the community, for moderators: "Show all {n}" of its dialog "Muted users"',
   '/monitors': 'the monitors of the user (ADR-940 P4), the link "All monitors" of a task\'s monitor block',
   '/monitors/all': 'the full list of the monitors, below the page "Monitors"',
   '/github/:owner/:repo/pull/:number':
     'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
-  '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
+  '/github/:owner/:repo/pull/:number/all':
+    'every link of that pull request, below its overview: "Show all {n}"; with `?list=release` every workgroup of its ' +
+    'release action (ADR-1821), below that action on the overview: "Show all"',
   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
   '/github/:owner/:repo/pull/:number/notes/:org':
     'every note of tasks about that pull request in one organization, below its notes card: "Show all {n} notes"',
+  '/github/:owner/:repo/pull/:number/merge-history/:org/:wg':
+    'every transition of its newest merge in one workgroup, below its card "Merge by the hub": "Show all"',
+  '/github/:owner/:repo/pull/:number/release/:org/:wg':
+    'everything a release brings in one workgroup, below its release section: "Show all {n}" of each part',
+  '/github/:owner/:repo/pull/:number/release-steps/:org/:wg':
+    'every step of the rollout of that release, below the same section: "Show all {n}"',
+  '/github/:owner/:repo/pull/:number/release-sign/:org/:wg':
+    'the page a release is approved on, below the same section: every line of its text, and as steps the open checks',
   '/github/:owner':
     'the overview page of a GitHub owner, reached by its address: that of the owner on GitHub with this host',
   '/github/:owner/tests': 'the test runs behind the figures of that page',
   '/github/:owner/endpoints': 'the endpoints behind the figures of that page',
   '/github/:owner/ignored': 'the ignored entries of both lists, below that page: "Show all {n}"',
+  '/github/:owner/ignored/repositories': 'how much each repository ignores, below that page: "Show all {n}"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
   '/deploy/:target/:request/keys':
@@ -85,12 +137,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
-  // the subscriptions of one organization of both agent programs, for its admins (ADR-1882 as amended on 2026-12-25):
+  // the subscriptions of one organization of both providers, for its admins (ADR-1882 as amended on 2026-12-27):
   // below the own ones on "Manage subscriptions", with the one form that adds one; the full list is its sub-page
   OrgManager: 'src/ui/subscriptions/SubscriptionManager.tsx',
   AddOrgSubscription: 'src/ui/subscriptions/OrgManager.tsx',
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
-  SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
   // "Connections" only; the chat shows at most the mark "via Telegram" of a prompt, no view of the bot
   TelegramView: 'src/ui/settings/sections/telegram/index.tsx',
@@ -112,14 +163,19 @@ const VIEWS: Readonly<Record<string, string>> = {
   WorkLogsPage: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // ADR-3234: how many measurements and tests each repository ignores, on the overview page of a GitHub owner only; the
+  // card of a repository below it names the ignored rows of one list beside its other states, by the owner's order
+  IgnoredTable: 'src/ui/screens/github-owner/OwnerScreen.tsx',
   // ADR-1516: GitHub's open pull requests per repository of the organization's setting, on its own page only - a
   // figure of its own, not the count "Open" of the repositories page, so no second rendering and no exception to E-61
   // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"
   OpenPullsScreen: 'src/ui/screens/open-pulls/routes.tsx',
   // ADR-1516 section 9 (the owner's order of 2026-12-21, the feature `pulls_one_page`): the one complete page "Pull
-  // Requests" at the address of the entry, in place of the overview while the feature is on; the workgroup pages and
-  // their sub-pages lead there then, so every view of the pull requests has this one place
+  // Requests" at the address of the entry, in place of the overview while the feature is on; the workgroup pages lead
+  // there then, and their sub-pages are the list pages of its previews (section 12)
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
+  // ADR-1516 section 12: every open pull request, the list page of the one page
+  EveryOpenScreen: 'src/ui/screens/open-pulls/routes.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
   MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
@@ -155,6 +211,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // (its line and settings, a part of the one row of a link)
   AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   AutoMergeBlock: 'src/ui/pulls/PullRow.tsx',
+  // the owner order of 2026-12-28: whether the hub leads the pull requests of a workgroup, in its settings only
+  HubLeadsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1088: the automatic conflict resolution of one linked pull request (its line and its opt-out), a part of the
   // one row of a link
   AutoFixBlock: 'src/ui/pulls/PullRow.tsx',
@@ -220,9 +278,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // tab "Pull requests" (`/o/:org/t/:task/pulls`, which the tab's table links as the way to the cards), the hub's facts of the core pull requests that no other
   // view shows (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches,
   // revert), around the identity of the pull request that its row renders (`PullName`, `KEPT`); the cards are the one
-  // place of the state word and the conflict state of the pull requests they list - their rows leave both out
-  // (`GlanceListed`) - and the tab stays the one place of the task's review verdict, the actions, the migration check
-  // and the responsible person
+  // place of the state word and the conflict state of the pull requests they list on that sub-page, and the tab stays
+  // the one place of the task's review verdict, the actions, the migration check and the responsible person
   GlanceWaiting: 'src/ui/screens/task/TaskScreen.tsx',
   PullCard: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
 };
@@ -247,6 +304,13 @@ const ROWS: Readonly<Record<string, string>> = {
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  // the frame of one provider's plans on the assumptions page of the AI value overview (ADR-1164)
+  ProviderGroup: {
+    modules: ['src/ui/screens/costs/value/parts.tsx', 'src/ui/screens/costs/value/prices.tsx'],
+    reason:
+      "the heading of one provider around the tiers of the period and around an admin's price fields: a frame of two " +
+      'different lists on one page, no figure of its own',
+  },
   // the to-do list of a task (switch task_todos, pull-request-records.md "The to-do list of a task")
   TodoList: {
     modules: ['src/ui/records/PullRecords.tsx', 'src/ui/records/TaskTodos.tsx'],
@@ -299,8 +363,14 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason: 'the audit of the organization and, on the task page, the rows of that task only',
   },
   Board: {
-    modules: ['src/ui/screens/whiteboard/WhiteboardScreen.tsx', 'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx'],
-    reason: 'the boards of the organization and its workgroups, and the board of a task – different boards',
+    modules: [
+      'src/ui/screens/whiteboard/WhiteboardScreen.tsx',
+      'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx',
+      'src/ui/screens/task/BoardScreen.tsx',
+    ],
+    reason:
+      'the boards of the organization and its workgroups, and the board of a task – different boards; of the board of a ' +
+      'task the tab shows the ten newest entries and the page behind "Show all" every one',
   },
   Timeline: {
     modules: [
@@ -359,6 +429,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/RunnerHoursChart.tsx',
       // the open pull requests over time at the top of the Pull Requests page (ADR-1516 section 8)
       'src/ui/screens/open-pulls/OpenPullHistory.tsx',
+      // the load of the platform and of one device over time on the platform overview (06-web.md section 7.6)
+      'src/ui/screens/platform-fleet/FleetCharts.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       // the GitHub quota over time of the organization's page
       'src/ui/subscriptions/GitHubQuotaChart.tsx',
@@ -386,15 +458,10 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   // the open deploy requests that wait for the user (ADR-849 section 7, `screens/home/DeployApprovals.tsx`)
   DeployApprovalList: {
-    modules: [
-      'src/ui/screens/home/HomeScreen.tsx',
-      'src/ui/screens/home/NetFreeScreen.tsx',
-      'src/ui/screens/tasks/OverviewScreen.tsx',
-    ],
+    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
     reason:
       'the first ten open deploy requests of the user, shown like a decision of a task: on Home (in either form the ' +
-      'hub switch `start_net_free` chooses) and at the head of ' +
-      'the lists "Needs a decision" and "Waiting for me" (as `SubscriptionRequests` leads the first) - the beginning ' +
+      'hub switch `start_net_free` chooses) - the beginning ' +
       'of the one full list `/o/:org/deploys`, never a second form of it',
   },
   // the open steps of the reader across every organization (ADR-2911, `screens/home/OpenSteps.tsx`)
@@ -413,13 +480,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the organization with the five task states as its tiles (the prototype of DFX Work): on the start page of ' +
       'either form the hub switch chooses (`start_net_free`, ADR-1189) - one component with the same counters, never ' +
       'both at once',
-  },
-  ElsewhereList: {
-    modules: ['src/ui/screens/home/Overview.tsx', 'src/ui/screens/home/people/PeopleScreen.tsx'],
-    reason:
-      "the other organizations with tasks of a situation and the hub's number of each, beside the tiles of the " +
-      'situations on their sub-page; likewise the other organizations with open tasks on the sub-page of every ' +
-      'person - one component, the same counters, never both on one page',
   },
   // the answer form of an attention record (`screens/home/Actions.tsx`): the controls of the next step of a task
   Actions: {
@@ -484,14 +544,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'one filter of the handling of the task overview: in "More filters" or in the header of the column ' +
       '"Handling", never both at once',
   },
-  // the load score of a device (ADR-819 section 10, E-71): one figure, one component
-  LoadFigure: {
-    modules: ['src/ui/screens/devices/Capacity.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
-    reason:
-      'the load score of a device: on its device card (its one place, with the CPU and the RAM use as its two ' +
-      "bars), and named on the device page of the platform operator's fleet beside the capacity warning, read from " +
-      'the same field `load` through this one component - no further card, list or page shows the score',
-  },
   // the usage strip (`usage-strip.tsx`), mounted through its slot
   UsageSlot: {
     modules: ['src/ui/task-tabs/chat/ChatTab.tsx'],
@@ -530,14 +582,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'the subscriptions that served one session in its detail page; the tab "Consumption" is the task\'s account ' +
       'of all its sessions (ADR-103 section 5)',
   },
-  // KONZEPT E-89, ADR-1299: "Outdated" of a device whose runner is below the minimum runner version
-  RunnerBelow: {
-    modules: ['src/ui/screens/devices/DeviceCard.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
-    reason:
-      "the one state badge of a device's `runner_version`, shown where the state of that device is shown: beside " +
-      "the other badges of its device card and beside its presence on the platform operator's fleet, read from the " +
-      'same field through this one component; each page shows it once',
-  },
   // ADR-1153: "merged, review pending" / "merged, fix pending" of a link
   MergeObligation: {
     modules: ['src/ui/pulls/PullRow.tsx', 'src/ui/screens/home/PullLine.tsx'],
@@ -549,7 +593,7 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     modules: ['src/ui/screens/home/AttentionItem.tsx'],
     reason:
       'the state of an entry\'s pull requests with "Fix conflicts" where the situation view decides the next step ' +
-      '(at most three, "N more" leads to the tab "Pull requests", the task\'s list of them)',
+      '(at most three, "Show all" leads to the tab "Pull requests", the task\'s list of them)',
   },
   SessionTree: {
     modules: ['src/ui/screens/home/AttentionItem.tsx', 'src/ui/screens/home/people/AgentItem.tsx'],
@@ -557,19 +601,11 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'who works on an entry of the situation view now; the tab "Sessions" is the list where a session is chosen, ' +
       'with its figures',
   },
-  // the whole session tree of a task has one implementation (`TaskSessionTree`), shown on the task's tab "Sessions"
-  // and, collapsed until "Show all", in the card "Sessions" of the session page (the DFX Work design)
-  TaskSessionTree: {
-    modules: ['src/ui/screens/session/SessionGraph.tsx', 'src/ui/task-tabs/sessions/SessionsTab.tsx'],
-    reason:
-      'the tree of the sessions of one task, its one implementation: the body of the tab "Sessions", and on the ' +
-      'session page the card "Sessions" expanded, with the page\'s session marked',
-  },
   CardBody: {
     modules: ['src/ui/chat-items/operation/Card.tsx', 'src/ui/task-tabs/operations/OperationsTab.tsx'],
     reason:
       "an operation as an event of the conversation at its time, and in the task's register of operations with its " +
-      'pages ("Load more") and its detail drawer',
+      'list page and its detail dialog',
   },
   // the memory and CPU timeline of one ended job (JOB-TIMELINE, `screens/monitoring/JobMemory.tsx`)
   OpenJobMemory: {
@@ -621,15 +657,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'the question of the agent above its answer form (`Actions`), and alone for a reader of the task below the head ' +
       'of the task page, who may not answer - the same component and the same record, never both on one page',
   },
-  // a row of "The organization's subscriptions" in "Model access and quotas"
-  Subscription: {
-    modules: ['src/ui/settings/sections/model-quotas/index.tsx'],
-    reason:
-      'the pool of operator subscriptions the active organization may draw on, for every member; the list ' +
-      '`/subscriptions/all` holds the token files only for a holder of the role `operator`, as the subscriptions they ' +
-      "keep across their organizations (the pool's subscription records it shows every member, ADR-703; token files " +
-      'have no record ID)',
-  },
 };
 
 /** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names, the
@@ -674,6 +701,10 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the login of a row, on the list itself (`loginPath`)
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // `loginPath` as well; the card links only the subscription of the own sessions, whose place is "Model access"
+    'src/ui/subscriptions/SubscriptionCard.tsx',
+    // `loginPath` too: the rows of this list while an older hub's figures are not there
+    'src/ui/subscriptions/UnfiguredList.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -693,6 +724,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // "Add subscription" of the list
     'src/ui/screens/subscriptions/parts.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // "Manage" of a row without figures (an older hub's)
+    'src/ui/subscriptions/UnfiguredList.tsx',
     // the way back of its full list
     'src/ui/subscriptions/SubscriptionManager.tsx',
   ],
@@ -701,6 +734,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    'src/ui/subscriptions/UnfiguredList.tsx',
+    // the subscription of the own sessions of either provider on "Manage subscriptions"
+    'src/ui/subscriptions/SubscriptionCard.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
   ],
@@ -764,18 +800,30 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the task page's head (the DFX Work design)
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
   // the tab "Browser" of a session, the one place of the live picture and the record: the cards of the browser in the two
-  // looks of the conversation, and a question that waits for a sign-in, which mostly stands in that browser (ADR-106)
-  '?tab=browser': ['src/ui/browser/ClaudeState.tsx', 'src/ui/browser/StateCard.tsx', 'src/ui/screens/home/Actions.tsx'],
+  // looks of the conversation, a question that waits for a sign-in, which mostly stands in that browser (ADR-106), and
+  // the way back of the full record
+  '?tab=browser': [
+    'src/ui/browser/ClaudeState.tsx',
+    'src/ui/browser/StateCard.tsx',
+    'src/ui/screens/home/Actions.tsx',
+    'src/ui/screens/task/BrowserRecordScreen.tsx',
+  ],
   // the task's tab "Details": the rows of the task lists
   '?tab=details': [
     'src/ui/screens/tasks/TableView.tsx',
     'src/ui/screens/tasks/TaskCardTable.tsx',
     'src/ui/screens/tasks/TaskItem.tsx',
   ],
-  // the charges total of a task (`charges.ts`) in the card "Activity" of the tab "Details"
-  '?tab=charges': ['src/ui/task-tabs/details/charges.ts'],
-  // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
-  '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the charges total of a task (`charges.ts`) in the card "Activity" of the tab "Details", and the way back of
+  // the full lists of the charges
+  '?tab=charges': ['src/ui/task-tabs/details/charges.ts', 'src/ui/screens/task/ChargesScreen.tsx'],
+  // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7), and the
+  // way back of the full lists of the consumption
+  '?tab=consumption': [
+    'src/ui/screens/costs/parts.tsx',
+    'src/ui/task-tabs/details/DetailsTab.tsx',
+    'src/ui/screens/task/ConsumptionScreen.tsx',
+  ],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
   // the page "Monitors" (ADR-940 P4): the link "All monitors" of a task's monitor block, and the way back of its full
@@ -799,23 +847,26 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org?show=': ['src/ui/subscriptions/UrgencyHolds.tsx'],
   // the situations and every task of one of them (their one place, rule E-61): "Situations" of Home in either form
   // (`HomeScreen.tsx`, `NetFreeScreen.tsx`) and Home's redirect of an address of before (`?show=`), and the other
-  // organizations of their overview (`Overview.tsx`); the landing page of the tasks links no situation. The open steps
+  // organizations of their overview (`Elsewhere.tsx`); the landing page of the tasks links no situation. The open steps
   // of the reader have their full list there as well (`OpenSteps.tsx`, ADR-2911)
   '/o/:org/situation': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
     'src/ui/screens/home/OpenSteps.tsx',
-    'src/ui/screens/home/Overview.tsx',
+    'src/ui/screens/home/Elsewhere.tsx',
+    // the way back of the list of the other organizations
+    'src/ui/screens/home/ElsewhereScreen.tsx',
   ],
   // every person with open main agents: "By person" of the situations and Home's redirect of `?by=person`
-  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`), the other organizations of the situations' overview (`Overview.tsx`) and
-  // of its own sub-page (`PeopleScreen.tsx`), and, while the start page of net free is on (ADR-1189), the link "By
-  // person" of the Tasks page
+  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`), the other organizations of its own sub-page (`Elsewhere.tsx`), and, while
+  // the start page of net free is on (ADR-1189), the link "By person" of the Tasks page
   '/o/:org/people': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
-    'src/ui/screens/home/Overview.tsx',
-    'src/ui/screens/home/people/PeopleScreen.tsx',
+    'src/ui/screens/home/Elsewhere.tsx',
+    // the ways back of the list of the other organizations and of a person's agents
+    'src/ui/screens/home/ElsewhereScreen.tsx',
+    'src/ui/screens/home/people/PersonAgentsScreen.tsx',
     'src/ui/screens/tasks/OverviewScreen.tsx',
   ],
 };
@@ -875,6 +926,11 @@ const SUB_PAGES: Readonly<
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
   },
+  // every workgroup one item of the vault may be used in, from the item's "Details"
+  '/settings/connections/vault/workgroups': {
+    landing: '/settings/connections/vault',
+    module: 'src/ui/settings/sections/vault/VaultWorkgroupsScreen.tsx',
+  },
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)
   '/o/:org/monitoring/runner-usage': {
@@ -921,6 +977,11 @@ const SUB_PAGES: Readonly<
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
   },
+  // the muted users: the dialog of the community shows the newest ten
+  '/community/mutes': {
+    landing: '/community',
+    module: 'src/ui/screens/community/MutesScreen.tsx',
+  },
   '/monitors/all': {
     landing: '/monitors',
     module: 'src/ui/screens/monitors/MonitorsScreen.tsx',
@@ -929,6 +990,106 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/pulls': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
+  },
+  // the action record of a session's browser: the tab "Browser" of the session shows the newest ten; its address lies
+  // below the task of the session, its way back leads to that tab
+  '/o/:org/t/:task/sessions/:session/record': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/BrowserRecordScreen.tsx',
+  },
+  // the people of a task: the tab "People" shows the first ten
+  '/o/:org/t/:task/people': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/PeopleScreen.tsx',
+  },
+  // what an operation answered with: its card shows the first ten
+  '/o/:org/t/:task/operations/:operation/result': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ResultScreen.tsx',
+  },
+  // a run of file changes: its row in the chat shows the newest ten
+  '/o/:org/t/:task/sessions/:session/files': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/FilesScreen.tsx',
+  },
+  // the same two lists for a support person, who can read no page of the organization: the pages are rendered by
+  // `screens/support/SupportListScreens.tsx` with the reader of the released workgroup
+  '/support/:org/:wg/:task/operations/:operation/result': {
+    landing: '/support/:org/:wg/:task',
+    module: 'src/ui/screens/task/ResultScreen.tsx',
+  },
+  '/support/:org/:wg/:task/sessions/:session/files': {
+    landing: '/support/:org/:wg/:task',
+    module: 'src/ui/screens/task/FilesScreen.tsx',
+  },
+  // every link of a task to another one (ADR-455): the tab "Details" shows the newest ten
+  '/o/:org/t/:task/links': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/LinksScreen.tsx',
+  },
+  '/o/:org/t/:task/fields': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/CustomFieldsScreen.tsx',
+  },
+  '/o/:org/t/:task/labels': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/LabelsScreen.tsx',
+  },
+  // every waiting instruction of a task (ADR-083): the tabs "Chat" and "Claude Code" show the first ten
+  '/o/:org/t/:task/queue': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/QueueScreen.tsx',
+  },
+  // every operation of a task: the tab "Operations" shows the ten newest
+  '/o/:org/t/:task/operations': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/OperationsScreen.tsx',
+  },
+  // every session of a task: the tab "Sessions" shows the ten newest, the page of a session links to it as well
+  '/o/:org/t/:task/sessions': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/SessionsScreen.tsx',
+  },
+  // every session and every person of the costs of a task: the tab "Costs" shows the first ten of each
+  '/o/:org/t/:task/charges': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ChargesScreen.tsx',
+  },
+  '/o/:org/t/:task/charges/people': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ChargesScreen.tsx',
+  },
+  // the sessions and the work VMs and test runs a task consumed: the tab "Consumption" shows the ten newest of each
+  '/o/:org/t/:task/consumption/sessions': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ConsumptionScreen.tsx',
+  },
+  '/o/:org/t/:task/consumption/machines': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ConsumptionScreen.tsx',
+  },
+  // every entry of the history of a task: the tab "History" shows the ten newest
+  '/o/:org/t/:task/history': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/HistoryScreen.tsx',
+  },
+  // every entry of the whiteboard of a task (the tab shows the ten newest) and every version of an entry (the dialog of
+  // its history shows the ten newest)
+  '/o/:org/t/:task/whiteboard': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/BoardScreen.tsx',
+  },
+  '/o/:org/t/:task/whiteboard/:entry/history': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/whiteboard/VersionsPage.tsx',
+  },
+  '/o/:org/whiteboard/:entry/history': {
+    landing: '/o/:org/whiteboard',
+    module: 'src/ui/whiteboard/VersionsPage.tsx',
+  },
+  '/o/:org/w/:wg/whiteboard/:entry/history': {
+    landing: '/o/:org/w/:wg/whiteboard',
+    module: 'src/ui/whiteboard/VersionsPage.tsx',
   },
   // every child of a task by rank (WM-08): the tab "Details" shows the first ten
   '/o/:org/t/:task/children': {
@@ -1034,6 +1195,17 @@ const SUB_PAGES: Readonly<
     module: 'src/ui/screens/home/HomeScreen.tsx',
     view: 'src/ui/screens/home/OpenSteps.tsx',
   },
+  // the other organizations with tasks of a situation, or with open tasks by person: the one link "In other
+  // organizations" with their number leads here (`ElsewhereLink`)
+  '/o/:org/situation/organizations': {
+    landing: '/o/:org/situation',
+    module: 'src/ui/screens/home/ElsewhereScreen.tsx',
+  },
+  // every open main agent of one person: the rows the person's opened row shows the first ten of
+  '/o/:org/people/:person': {
+    landing: '/o/:org/people',
+    module: 'src/ui/screens/home/people/PersonAgentsScreen.tsx',
+  },
   '/o/:org/deploys': {
     landing: '/o/:org',
     // every open deploy request that waits for the user (ADR-849 section 7): the rows Home shows the first ten of
@@ -1060,7 +1232,12 @@ const SUB_PAGES: Readonly<
   },
   // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters; the
   // default workgroup's former addresses below `/o/:org/pulls` lead to these (owner decision of 2026-12-19)
-  '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  '/o/:org/w/:wg/pulls/all': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/PullsAllScreen.tsx',
+    // the same three addresses while the hub has `pulls_one_page` on
+    view: 'src/ui/screens/pulls/PullsHubLists.tsx',
+  },
   // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
   '/o/:org/w/:wg/pulls/people': {
     landing: '/o/:org/w/:wg/pulls',
@@ -1094,7 +1271,8 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/milestones/:milestone',
     module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
   },
-  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten
+  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten;
+  // with `?list=release` every workgroup of its release action (ADR-1821 section 15), a second list of the same module
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
@@ -1110,6 +1288,48 @@ const SUB_PAGES: Readonly<
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/records/PullNotesAll.tsx',
   },
+  // every transition of its newest merge by the hub in one workgroup (ADR-1660): the card "Merge by the hub" on the
+  // overview shows the newest ten
+  '/github/:owner/:repo/pull/:number/merge-history/:org/:wg': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/merges/MergeHistoryAll.tsx',
+  },
+  // everything a release brings and every step of its rollout in one workgroup (ADR-1821): the release section on the
+  // overview shows the first ten of each part and the newest ten steps
+  '/github/:owner/:repo/pull/:number/release/:org/:wg': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/release/ReleaseListAll.tsx',
+  },
+  '/github/:owner/:repo/pull/:number/release-steps/:org/:wg': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/release/RolloutStepsAll.tsx',
+  },
+  // the page a release is approved on (ADR-1821 section 4): the release section shows the first ten lines of the text;
+  // the open checks, the checks GitHub requires and the approvals given are steps of the page, one list each
+  '/github/:owner/:repo/pull/:number/release-sign/:org/:wg': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/release/ReleaseSign.tsx',
+  },
+  // the deploy targets of a workgroup (ADR-849 section 4): its settings show the newest ten, each target the first ten
+  // people to ask
+  '/o/:org/w/:wg/settings/deploy-targets': {
+    landing: '/o/:org/w/:wg/settings',
+    module: 'src/ui/release/DeployTargetsAll.tsx',
+  },
+  '/o/:org/w/:wg/settings/deploy-targets/:target/people': {
+    landing: '/o/:org/w/:wg/settings/deploy-targets',
+    module: 'src/ui/release/DeployTargetPeople.tsx',
+  },
+  // the merge grants of a workgroup and the merge managers of its organization (ADR-1660): the merge section of the
+  // workgroup's settings shows the newest ten that hold now
+  '/o/:org/w/:wg/settings/merge-grants': {
+    landing: '/o/:org/w/:wg/settings',
+    module: 'src/ui/merges/MergeGrantsAll.tsx',
+  },
+  '/o/:org/w/:wg/settings/merge-managers': {
+    landing: '/o/:org/w/:wg/settings',
+    module: 'src/ui/merges/MergeManagersAll.tsx',
+  },
   // the rows behind the figures of a GitHub owner's page (ADR-2895)
   '/github/:owner/tests': {
     landing: '/github/:owner',
@@ -1123,22 +1343,38 @@ const SUB_PAGES: Readonly<
     landing: '/github/:owner',
     module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
   },
+  // every row of its table "Ignored per repository" (ADR-3234)
+  '/github/:owner/ignored/repositories': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/IgnoredReposScreen.tsx',
+  },
   // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
   '/deploy/:target/:request/keys': {
     landing: '/deploy/:target/:request',
     module: 'src/ui/screens/deploy/DeployApprovalScreen.tsx',
   },
-  // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
+  // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository, one repository's first pull requests
+  // and all of them
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
   // every measuring run of the organization (ADR-2852)
   '/o/:org/repos/measuring/runs/all': {
     landing: '/o/:org/repos/measuring',
     module: 'src/ui/screens/repos/AllMeasuringScreen.tsx',
   },
-  '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
+  '/o/:org/repos/:owner/:name': {
+    landing: '/o/:org/repos',
+    module: 'src/ui/screens/repos/RepoScreen.tsx',
+    own: 'the page of one repository: its facts and its first five pull requests',
+  },
+  '/o/:org/repos/:owner/:name/pulls': {
+    landing: '/o/:org/repos/:owner/:name',
+    module: 'src/ui/screens/repos/RepoListScreen.tsx',
+  },
   // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
   // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests
   '/o/:org/pulls/repos': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
+  // every open pull request of these repositories, below the ten of the one page (ADR-1516 section 12)
+  '/o/:org/pulls/open': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/EveryOpenScreen.tsx' },
   '/o/:org/pulls/repos/:owner/:name': {
     landing: '/o/:org/pulls',
     module: 'src/ui/screens/open-pulls/RepoPullsScreen.tsx',

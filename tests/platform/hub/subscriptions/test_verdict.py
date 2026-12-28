@@ -8,6 +8,7 @@ import ast
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, TypeGuard
 from uuid import UUID
 
@@ -21,11 +22,14 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.log.wraps import cred_readers
 from agent_hub.models import candidate_rows, verdict_key
-from agent_hub.orgs.logs import platform_state
+from agent_hub.orgs.logs import org_row, org_rows, platform_state, verified_log
 from agent_hub.subscriptions import verdict
+from agent_runner.credentials import cache as runner_cache
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.credentials.support import Desk, Json
+from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.orgs.support import Actor, OrgDraft, PlatformLog, insert_platform_entries
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.usage.support import window
 
 KIND = "claude_subscription"
@@ -93,14 +97,14 @@ def _store(desk: Desk, owner: Actor, record: Json, record_id: str | None = None,
     wrong), under its header's ID or `record_id`; `owner_kind` `org` for a record an organization owns (ADR-1892)."""
     header = record["header"]
     row = record_id or header["id"]
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
             " created_at, is_primary, owner_kind) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false, %s)",
             (
                 row,
                 owner.id,
-                KIND,
+                header["kind"] if owner_kind == "org" else KIND,
                 header["version"],
                 header["epoch"],
                 canonical(header).decode("ascii"),
@@ -122,8 +126,8 @@ def _verdict(desk: Desk, record_id: UUID) -> str:
         return verdict.verdicts(connection, identity.owner.id, [identity], platform)[record_id]
 
 
-def _sealed(desk: Desk, owner: Actor, **options: Any) -> Json:
-    return desk.record(owner, KIND, record_id=uuid7(), **options)
+def _sealed(desk: Desk, owner: Actor, kind: str = KIND, **options: Any) -> Json:
+    return desk.record(owner, kind, record_id=uuid7(), **options)
 
 
 def test_the_hub_verifies_a_record_from_the_stored_record_and_keys(desk: Desk) -> None:
@@ -158,7 +162,7 @@ def test_the_writers_are_looked_up_once_per_read(desk: Desk, monkeypatch: Any) -
     writer = desk.scene.writer
     # the owner is in a second organization whose log names neither device: each reader's key comes from the log that
     # names it
-    desk.world.private_org(writer)
+    stored_org(desk.world, writer, private=True)
     authors = (desk.scene.device, desk.scene.other_device, desk.scene.device)
     records = [_store(desk, writer, _sealed(desk, writer, author=author)) for author in authors]
     reads = _counted_readers(monkeypatch)
@@ -188,7 +192,7 @@ def test_a_platform_device_writes_while_certified_and_not_after_its_decertificat
     log = PlatformLog()
     certified = log.certify(device)
     insert_platform_entries(hub.pool, log.entries, hub.clock())
-    private = world.private_org()
+    private = stored_org(world, private=True)
     owner = private.founder
     private.add("device_assign", owner, device=device.id, wg=private.default_wg, platform_seq=certified)
     wraps = private.wraps(owner, "wg", private.default_wg, 1, [device]) + private.wraps(
@@ -208,7 +212,7 @@ def test_an_agent_the_verified_log_names_writes_until_the_log_removes_it(desk: D
     """An own-identity agent the owner's organization log adds (`agent_add`) writes with the key that log names for it;
     once the owner removes it from the log (with the rotations owed), its records no longer verify."""
     world, hub = desk.world, desk.hub
-    draft = world.public_org()
+    draft = stored_org(world)
     owner = draft.founder
     own = own_agent(hub, owner, [draft])
     desk.ck(owner, 1)
@@ -512,7 +516,7 @@ def test_the_check_of_the_stored_bytes_answers_as_the_check_of_the_api_form(desk
 
 def _need(desk: Desk, owner: Actor, record: UUID, blocker: str | None) -> None:
     device = desk.scene.device.id
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
             " VALUES (%s, %s, 'token_expired', %s, %s, %s, %s)",
@@ -546,7 +550,7 @@ def test_the_hub_counts_the_subscriptions_that_ask_their_owner_to_act(desk: Desk
     # a reading an older device could not read and reported without a need: the hub names the login it needs, in the
     # list and in the count alike (no client infers it)
     refused = _store(desk, writer, _sealed(desk, writer))
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
             " VALUES (%s, %s, NULL, true, %s, %s)",
@@ -601,10 +605,11 @@ def _org_record(desk: Desk, draft: OrgDraft, author: Actor, **options: Any) -> U
 def _released(desk: Desk, record: UUID, org: str, used: float | None = None) -> None:
     """The record's use names the organization (its sessions may use it), with a reading `used` percent full."""
     now = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-            " VALUES (%s, %s, false, %s::jsonb, %s)",
+            " VALUES (%s, %s, false, %s::jsonb, %s)"
+            " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
             (record, org, json.dumps([org]), now),
         )
         if used is not None:
@@ -625,7 +630,7 @@ def test_a_record_of_an_organization_verifies_by_the_readers_of_its_own_key(desk
     all of them, in `of_records` (the rows of other members and the access plan) and in the summary of a member whose
     sessions may use them."""
     world = desk.world
-    draft = world.public_org()
+    draft = stored_org(world)
     admin, member, device = draft.founder, world.user(), world.device()
     world.join(draft, member)
     world.join(draft, device, wgs={draft.default_wg: "device"})
@@ -657,6 +662,93 @@ def test_a_record_of_an_organization_verifies_by_the_readers_of_its_own_key(desk
     assert listed[str(records["agent"])]["figure"]["usable"] is True
 
 
+def test_the_rows_of_several_organizations_are_read_in_one_statement(desk: Desk, monkeypatch: Any) -> None:
+    """The access decision of an admin's private organization judges the records of every organization it is served for
+    in one call (`access._program_reads`, ADR-1907): their rows come from one statement, a single organization's from
+    its own. Each record is judged by the log of its own organization: the admin of one is no writer of the other."""
+    drafts = [desk.world.public_org() for _ in range(2)]
+    records = {_org_record(desk, draft, draft.founder): UUID(draft.id) for draft in drafts}
+    foreign = _org_record(desk, drafts[0], drafts[1].founder)
+    asked: list[Any] = []
+
+    def single(connection: Any, org: UUID) -> Any:
+        asked.append(org)
+        return org_row(connection, org)
+
+    def together(connection: Any, orgs: Any) -> Any:
+        asked.append(sorted(orgs))
+        return org_rows(connection, orgs)
+
+    monkeypatch.setattr(verdict, "org_row", single)
+    monkeypatch.setattr(verdict, "org_rows", together)
+    wanted = {**dict.fromkeys(records, verdict.VERIFIED), foreign: verdict.UNVERIFIABLE}
+    pairs = [*records.items(), (foreign, UUID(drafts[0].id))]
+    with desk.hub.pool.connection() as connection:
+        assert verdict.of_records(connection, pairs, None) == wanted  # reads the records whole and keeps their checks
+        asked.clear()
+        assert verdict.of_records(connection, pairs, None) == wanted
+        assert asked == [sorted(records.values())]
+        asked.clear()
+        assert verdict.of_records(connection, pairs[:1], None) == {pairs[0][0]: verdict.VERIFIED}
+        assert asked == [pairs[0][1]]
+
+
+@pytest.mark.parametrize("kind", sorted(verdict.KINDS))
+def test_the_hub_verifies_exactly_the_authors_a_runner_opens_an_organizations_record_of(desk: Desk, kind: str) -> None:
+    """The decision refuses no record a runner would open, and offers none it would not: for every author, the hub's
+    verdict of an organization's record and the author rule every opening of it asks on a device
+    (`agent_runner.credentials.cache.author_key`) agree - also after the writer left the organization. So a record that
+    serves a new session verifies, for both programs."""
+    world = desk.world
+    draft = world.public_org()
+    admin, second, member, device, reading = draft.founder, world.user(), world.user(), world.device(), world.device()
+    world.join(draft, second, role="admin")
+    world.join(draft, member)
+    for joined in (device, reading):
+        world.join(draft, joined, wgs={draft.default_wg: "device"})
+    own = own_agent(desk.hub, admin, [draft])
+    authors = {
+        "admin": admin,
+        "second admin": second,
+        "agent": own.actor,
+        "device": device,
+        "member": member,
+        "stranger": world.user(),
+    }
+    records = {name: _org_record(desk, draft, author, kind=kind) for name, author in authors.items()}
+    owner = UUID(draft.id)
+
+    def judged() -> tuple[set[str], set[str]]:
+        with desk.hub.pool.connection() as connection:
+            platform = platform_state(connection, desk.hub.config.platform_root_key)
+            pairs = [(record, owner) for record in records.values()]
+            found = verdict.of_records(connection, pairs, platform, kinds=(kind,))
+            row = org_row(connection, owner)
+            assert row is not None
+            log = verified_log(connection, row, platform)
+        # what the rule reads of a runner: another device of the organization with the same verified log
+        book: Any = SimpleNamespace(
+            acting_orgs=lambda: [draft.id], log=lambda _org: log, excluded=lambda _org: frozenset(), platform_state=None
+        )
+        context = SimpleNamespace(identity=SimpleNamespace(device=SimpleNamespace(device_id=reading.id)))
+        opened = set()
+        for name, author in authors.items():
+            try:
+                key = runner_cache.author_key(context, book, draft.id, author.id)
+            except runner_cache.RecordRefused:
+                continue
+            assert key == author.identity.sig_public()
+            opened.add(name)
+        return {name for name, record in records.items() if found[record] == verdict.VERIFIED}, opened
+
+    writers = {"admin", "second admin", "agent", "device"}
+    assert judged() == (writers, writers)
+    draft.add("role", admin, subject=second.id, role="member")
+    response = draft.post(admin)
+    assert response.status_code == 200, response.text
+    assert judged() == (writers - {"second admin"}, writers - {"second admin"})
+
+
 def _central_executor(desk: Desk, draft: OrgDraft) -> tuple[Actor, PlatformLog]:
     """A platform device the platform log certifies, assigned to the default workgroup of the organization `draft`
     with its wraps: a central executor that holds the organization's key and writes its renewals (ADR-1892 section 6,
@@ -681,7 +773,7 @@ def test_a_renewal_of_the_central_executor_verifies_until_its_decertification(de
     log decertifies it (`PlatformState.excluded`), while its device row still says active. The summary of a member
     whose sessions may use it follows: verified and usable before, unverifiable without a figure after."""
     world = desk.world
-    draft = world.private_org()
+    draft = stored_org(world, private=True)
     member = world.user()
     world.join(draft, member)
     executor, log = _central_executor(desk, draft)
@@ -755,7 +847,7 @@ def test_an_admin_writes_for_the_organization_until_the_log_removes_it(desk: Des
     """A second admin's record verifies while the organization's verified log names it an admin, and no longer once
     the first admin removes it (with the rotations owed), while the first admin's own record still does."""
     world = desk.world
-    draft = world.public_org()
+    draft = stored_org(world)
     first, second = draft.founder, world.user()
     world.join(draft, second, role="admin")
     by_second, by_first = _org_record(desk, draft, second), _org_record(desk, draft, first)
@@ -772,7 +864,7 @@ def test_an_admin_writes_for_the_organization_until_the_log_removes_it(desk: Des
 def test_an_admins_agent_writes_for_the_organization_until_the_log_removes_it(desk: Desk) -> None:
     """An admin's agent the organization's log adds writes with the key that log names for it; once the admin removes
     it (with the rotations owed), its records no longer verify, while the admin's own still do."""
-    draft = desk.world.public_org()
+    draft = stored_org(desk.world)
     admin = draft.founder
     own = own_agent(desk.hub, admin, [draft])
     by_agent, by_admin = _org_record(desk, draft, own.actor), _org_record(desk, draft, admin)
@@ -791,7 +883,7 @@ def test_the_prepared_candidate_list_judges_a_record_of_an_organization_as_the_v
     its own `cred` scope (`Writers` with `org`), give the verdict `of_records` gives, and judge them again once an
     entry of the organization's own log moved the basis."""
     world = desk.world
-    draft = world.public_org()
+    draft = stored_org(world)
     admin, member = draft.founder, world.user()
     world.join(draft, member)
     records = [_org_record(desk, draft, admin), _org_record(desk, draft, admin)]

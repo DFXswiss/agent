@@ -1,0 +1,40 @@
+{
+  "name": "e2e-38-full-device",
+  "description": "E2E-38 (ADR-2928): a device without RAM for a VM takes no task of a workgroup whose VM is stopped there; the task waits and starts once the RAM is free.",
+  "steps": [
+    {
+      "id": "first-a",
+      "expect": {
+        "user_text_contains": "E2E38-CAP-A1",
+        "has_tools": true,
+        "has_tool_result": false,
+        "stream": true
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Workgroup A ready kz38-answer-c1a2p3."
+          }
+        ]
+      }
+    },
+    {
+      "id": "held-a",
+      "expect": {
+        "user_text_contains": "E2E38-CAP-A2",
+        "has_tools": true,
+        "has_tool_result": false,
+        "stream": true
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Started once the RAM was free kz38-answer-c7r8f9."
+          }
+        ]
+      }
+    }
+  ]
+}

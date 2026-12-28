@@ -32,6 +32,7 @@ import type { StoreState } from '../../../core/store/store';
 import { useStore } from '../../hooks/useStore';
 import { DEFAULT_LOCALE, formatNumber, type Locale } from '../../../core/i18n';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
@@ -394,6 +395,8 @@ interface OptionChoice {
   readonly onToggle: (checked: boolean) => void;
 }
 
+const optionChosen = (item: OptionChoice): string | null => (item.checked ? item.label : null);
+
 function OptionChoiceRow({ item }: RowProps<OptionChoice>) {
   return (
     <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -447,7 +450,7 @@ export function FieldInput({
   ];
   if (def.type === 'multi') {
     const chosen = value as readonly string[];
-    // up to 100 options: the shared searchable picker (at most 20 at a time, ADR-086 section 1)
+    // up to 100 options: the shared searchable picker (at most ten at a time, ADR-086 section 1)
     const choices = options.map((option): OptionChoice => ({
       id: option.id,
       label: option.label,
@@ -465,6 +468,7 @@ export function FieldInput({
           Row={OptionChoiceRow}
           testId={`${testId}.picker`}
           label={t('ticketing.option.search')}
+          chosen={optionChosen}
         />
       </div>
     );
@@ -479,21 +483,18 @@ export function FieldInput({
           ]
         : options;
     return (
-      <select
+      <PickerSelect
         id={id}
         className={INPUT}
+        options={[
+          { value: '', label: t('ticketing.value.empty') },
+          ...choices.map((choice) => ({ value: choice.id, label: choice.label })),
+        ]}
         value={text}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-        data-testid={testId}
-      >
-        <option value="">{t('ticketing.value.empty')}</option>
-        {choices.map((choice) => (
-          <option key={choice.id} value={choice.id}>
-            {choice.label}
-          </option>
-        ))}
-      </select>
+        onChange={onChange}
+        testId={testId}
+      />
     );
   }
   return (
@@ -529,6 +530,12 @@ const LABEL_COLOR: Readonly<Record<string, string>> = {
 export const labelClass = (label: Label | undefined): string =>
   `rounded border px-2 text-xs ${LABEL_COLOR[label?.color ?? 'gray']}`;
 
+/** What a label is called where a task carries it: its name, "archived" said, or "Label" when no profile names it. */
+export function labelText(t: T, label: Label | undefined): string {
+  if (label === undefined) return t('ticketing.label.unknown');
+  return label.archived ? t('ticketing.label.archived', { name: label.name }) : label.name;
+}
+
 /** The labels of label IDs in words, one after the other (an unknown label as "Label", an archived one marked): the
  *  DFX Work design shows no chips (06-web.md section 12.3a); a label's colour is shown where it is chosen. */
 export function LabelChips({
@@ -554,11 +561,7 @@ export function LabelChips({
             data-testid={`${testId}.chip`}
             data-label={id}
           >
-            {label === undefined
-              ? t('ticketing.label.unknown')
-              : label.archived
-                ? t('ticketing.label.archived', { name: label.name })
-                : label.name}
+            {labelText(t, label)}
           </span>
         );
       })}

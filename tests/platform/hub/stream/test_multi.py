@@ -1,14 +1,22 @@
 """U-HUB-stream (bus across hubs): two hub apps with their own live services and bus connections on one database -
 events, frames and hints published at one hub reach browsers and devices connected to the other, oversized frames
-become resync/reconcile there, and a lost bus connection resyncs every receiver of that hub."""
+become resync/reconcile there, a lost bus connection resyncs every receiver of that hub, and a gap ends what a key that
+ended meanwhile holds open."""
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 
 import psycopg
+import pytest
 
+from agent_hub.http.context import HubContext
+from agent_hub.stream import service as service_module
+from agent_hub.stream.bus import GAP
 from agent_hub.stream.publish import Audience, Published
+from agent_hub.vnc import relay
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubHarness, admin_params
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
@@ -30,7 +38,6 @@ def _sample(device: uuid.UUID) -> dict[str, object]:
         "uptime_seconds": 3600,
         "reachable": True,
         "state": "running",
-        "free_vm_slots": 3,
         "free_mem_bytes": 1 << 33,
         "net_rx_rate": 1000.0,
         "net_tx_rate": None,
@@ -78,6 +85,57 @@ def test_two_hubs_share_events_frames_and_hints(scene: Scene, hub: HubHarness, l
         live.service.publish(Published(org, "event", {}))
         assert here.quiet() == []
         assert there.quiet() == []
+
+
+def test_a_gap_ends_the_streams_and_screens_of_ended_keys(
+    scene: Scene, hub: HubHarness, live: LiveHub, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The `close_keys` frame of a revocation may be among the messages a gap stands for: the process looks up the keys
+    of what it holds open, again when the lookup fails, and ends what belongs to an ended session or a revoked agent;
+    the rest goes on after its resync."""
+    agent = stored_agent(hub, uuid.UUID(scene.writer.id))
+    ending, revoked, staying = browser_key(scene.reader), agent.signing_key(), browser_key(scene.writer)
+    streams = [live.stream(key, org=scene.org) for key in (ending, revoked, staying)]
+    for stream in streams:
+        assert stream.frame().event == "hello"  # type: ignore[union-attr]
+    screens = [relay.Pair(uuid.uuid4(), key=key.key_id) for key in (ending, revoked, staying)]
+    monkeypatch.setattr(relay.TUNNELS, "pairs", {pair.request_id: pair for pair in screens})
+    monkeypatch.setattr(relay.TUNNELS, "gap_at", None)
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.browser_session SET ended_at = %s WHERE key_id = %s", (hub.clock(), ending.key_id)
+        )
+        connection.execute(
+            "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, bundle_ct = NULL WHERE id = %s",
+            (hub.clock(), agent.agent_id),
+        )
+    failures = [RuntimeError("no connection")]
+    look_up = service_module.ended_keys
+
+    def failing_once(context: HubContext, keys: Collection[str]) -> set[str]:
+        if failures:
+            raise failures.pop()
+        return look_up(context, keys)
+
+    monkeypatch.setattr(service_module, "KEYS_RETRY_SECONDS", 0.05)
+    monkeypatch.setattr(service_module, "ended_keys", failing_once)
+    live.service.bus.send_events([GAP])
+    assert [stream.ended() for stream in streams[:2]] == [True, True]
+    assert streams[2].frame().data == {"reason": "buffer_overflow"}  # type: ignore[union-attr]
+    assert not streams[2].ended(0.3)
+    assert [pair.reason for pair in screens] == ["key_ended", "key_ended", None]
+    assert "could not be checked" in caplog.text
+    # a stream opened soon after the gap may have passed the gate before it: it asks for one more check
+    checks: list[Collection[str]] = []
+
+    def noted(_context: HubContext, keys: Collection[str]) -> set[str]:
+        checks.append(keys)
+        return set()
+
+    monkeypatch.setattr(service_module, "ended_keys", noted)
+    assert live.stream(staying, org=scene.org).frame().event == "hello"  # type: ignore[union-attr]
+    assert wait_for(lambda: checks)
+    assert staying.key_id in checks[0]
 
 
 def test_a_lost_bus_connection_resyncs_every_receiver(scene: Scene, hub: HubHarness, live: LiveHub) -> None:

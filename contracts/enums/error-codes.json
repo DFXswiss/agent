@@ -709,6 +709,14 @@
       "source": "ADR-098"
     },
     {
+      "code": "mode_stays_on",
+      "statuses": [
+        403
+      ],
+      "origin": "hub",
+      "source": "ADR-1417"
+    },
+    {
       "code": "account_code_invalid",
       "statuses": [
         400

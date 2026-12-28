@@ -1,6 +1,7 @@
 # ADR-049: A session the device refuses for lack of capacity gets a new attempt
 
 Status: Accepted (2026-11-23)
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): a device has no count of slots; "a free slot" below means that its free RAM, CPU and disk hold the VM.
 
 - [KONZEPT](../KONZEPT.md): §3, §14.3
 - Deviates from DESIGN.md: no

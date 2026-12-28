@@ -19,7 +19,7 @@ import { useAppEnv } from '../shell/context';
 import { loginTarget } from '../shell/guard';
 import { ChartControls, FreeChart, useCourse } from './FreeChart';
 import { TICK_MS, useTexts } from './texts';
-import { useNamedSummary, useSubscriptions, useSummary } from './useSubscriptions';
+import { useSubscriptions, useSummary } from './useSubscriptions';
 import { type TokenUse, TokenUseChart } from './WorkspaceHoursChart';
 
 /** The user's subscriptions with the hub's figures in the variant `fable` (ADR-091 section 3a), read with the window of
@@ -28,14 +28,12 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   const { app } = useAppEnv();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
-  // the figures first (owner rule 2026-12-12: within 100 ms): the records are opened once they are there or failed -
-  // at once for the holder of the role `operator`, whose figures need the names of the opened records
-  const named = useNamedSummary();
+  // the figures first (owner rule 2026-12-12: within 100 ms): the records are opened once they are there or failed
   const [figured, setFigured] = useState(false);
-  const { rows, error, reload, addresses } = useSubscriptions(!named && !figured);
+  const { rows, late, error, reload, addresses } = useSubscriptions(!figured);
   const now = useNow(true, TICK_MS);
   // only the variant shown is read (SUB-VARIANT, 06-web.md section 12.2a): half the answer of both
-  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general');
+  const read = useSummary(rangeId, fable ? 'fable' : 'general');
   if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
   const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
   // the subscriptions that ask their owner to act, as the hub names them (the same in both variants)
@@ -47,17 +45,21 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   );
   // the page lists subscriptions: also while the variant just switched to is read (its figures follow), so the switch,
   // the search and the order stay where they are
-  // (judged from the variant the newest read holds: an operator's token files are in the figures, not in the rows)
+  // (judged from the variant the newest read holds)
   const held = read.summary === null ? null : fable ? read.summary.general : read.summary.fable;
   const listed = page !== null ? page.entries.size > 0 : held !== null && rows !== null && entries(rows, held).size > 0;
   return {
     /** Where a locked session signs in again (null while it is unlocked). */
     locked: unlocked ? null : loginTarget(location.pathname, location.search, location.hash),
     rows,
+    /** The list is an older hub's, whose figures may come late (`SubscriptionsState.late`). */
+    late,
     listed,
     now,
     page,
     read,
+    /** The newest reads of the list and of its figures did not fail: `page` is what the hub says now. */
+    current: error === null && !read.failed,
     // the list and its figures: loading until both are there, a failure of either with "Reload"
     load: {
       rows: page === null ? null : rows,

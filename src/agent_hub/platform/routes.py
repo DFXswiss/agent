@@ -35,10 +35,11 @@ import json
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
 
 from agent_hub import signals, vm_size
@@ -57,9 +58,20 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
 from agent_hub.models import candidate_rows
+from agent_hub.monitoring import capacity
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import logs as org_logs
-from agent_hub.platform import enrollments, fleet, fleet_store, invites, pause, retire, vm_class
+from agent_hub.platform import (
+    enrollments,
+    fleet,
+    fleet_pages,
+    fleet_series,
+    fleet_store,
+    invites,
+    pause,
+    retire,
+    vm_class,
+)
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.sessions import work_cap
@@ -333,24 +345,74 @@ def _finished(shared: bytes, pulls: bytes, now: datetime, built_at: datetime, ou
     return b"".join((memoryview(shared)[:-1], *own, stand))
 
 
+def _fleet_body(stored: fleet_store.Stored, asked: fleet_pages.Asked | None, now: datetime, outdated: bool) -> bytes:
+    """The stored answer for its reader (`_finished`), or the part of it a request asks for (`fleet_pages.cut`) with the
+    same last members; a page of `part` names no `hub_starts` (the figures of `part=summary` do)."""
+    if asked is None:
+        return _finished(stored.answer, stored.pulls, now, stored.built_at, outdated)
+    own: dict[str, Any] = {"built_at": format_time(stored.built_at), "outdated": outdated}
+    if asked.page.part in (None, fleet_pages.SUMMARY):
+        own["hub_starts"] = restarts.STATE.served(now)
+    return fleet_pages.cut(stored.view, asked, stored.orgs, own)
+
+
 @router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")
-async def get_fleet(context: Context, principal: CurrentPrincipal, request: Request) -> Response:
+async def get_fleet(
+    context: Context,
+    principal: CurrentPrincipal,
+    request: Request,
+    *,
+    part: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+    device: str | None = None,
+    presence: str | None = None,
+    kind: str | None = None,
+    attention: str | None = None,
+    sort: str | None = None,
+    direction: Annotated[str | None, Query(alias="dir")] = None,
+    q: str | None = None,
+    group: str | None = None,
+    state: str | None = None,
+) -> Response:
     """Every caller's right is checked on its own, in the statement that reads the stored answer
     (`fleet_store.read`): the hub builds the answer outside the request and stores it with the time it was built for
     (ADR-1191 sections 4 and 7), and every reader gets what the database holds at once, never waiting for a build. The
     hub builds once when it starts serving, and a platform admin's read asks the app's builder for the next build and
     keeps the answer current for `fleet_store.KEEP_SECONDS` (`fleet_store.Builds.ask`): a reader who polls every 15 s
     gets an answer at most `fleet_store.REFRESH_SECONDS` and one build old; without a reader nothing is built. While no
-    answer was ever stored, the reader gets `503 unavailable` with `Retry-After: 1` and its read has asked for the first
+    answer of this release's form is stored (`fleet_store.FORM`), the
+    reader gets `503 unavailable` with `Retry-After: 1` and its read has asked for the first
     build. The answer names the time it was built for (`built_at`) and is `outdated` - logged once per stored answer -
     when that is more than `fleet_store.OUTDATED_SECONDS` before the request: the first read after a pause in reading
     gets the answer stored last so, and asks for a build at once. What a platform
     operator changes through the hub - the pause, the class and the retirement of a device - is read with the answer
-    and laid over it (`fleet.marked`): whoever changed it never sees the value from before. The head, repository and
-    pull request of a CI check go only to a reader who is an active member of the check's org (`fleet.ci_pulls_json`,
-    the reader's orgs read in the same statement): never to another platform admin. The process keeps the bytes of the
-    answer it read last, and the statement sends them again only for a newer answer (`fleet_store.Copies`)."""
+    and laid over it (`fleet_pages.View`): whoever changed it never sees the value from before. The head, repository
+    and pull request of a CI check go only to a reader who is an active member of the check's org
+    (`fleet_pages.Index.pulls`, the reader's orgs read in the same statement): never to another platform admin. The
+    process keeps the bytes of the answer it read last, and the statement sends them again only for a newer answer
+    (`fleet_store.Copies`).
+
+    With `limit` or `part` a part of the same stored answer (`fleet_pages`); `part=queue` reads the device's own report
+    instead, with the same right."""
     user = user_of(principal)
+    asked = fleet_pages.asked(
+        part=part,
+        before=before,
+        limit=limit,
+        device=device,
+        presence=presence,
+        kind=kind,
+        attention=attention,
+        sort=sort,
+        dir=direction,
+        q=q,
+        group=group,
+        state=state,
+    )
+    if asked is not None and asked.page.part == fleet_pages.QUEUE:
+        queue = await asyncio.to_thread(fleet_pages.queue, context.pool, user, asked, context.clock())
+        return Response(_json(queue), media_type="application/json")
     copies = fleet_store.copies_of(request.app.state)
     stored = await asyncio.to_thread(fleet_store.read, context.pool, user, copies)
     builds = fleet_builds(request.app.state, context)
@@ -362,7 +424,7 @@ async def get_fleet(context: Context, principal: CurrentPrincipal, request: Requ
     if outdated and builds.logged != stored.built_at:
         builds.logged = stored.built_at
         LOG.warning("fleet: the stored answer is outdated, it was built for %s", format_time(stored.built_at))
-    body = _finished(stored.answer, stored.pulls, now, stored.built_at, outdated)
+    body = await asyncio.to_thread(_fleet_body, stored, asked, now, outdated)
     return Response(body, media_type="application/json")
 
 
@@ -422,6 +484,45 @@ async def put_platform_decision(
     if answer["changed"] and device_id is not None:
         publish(Audience(kind="device", id=device_id), "reconcile", {})  # the device takes it at once
     return answer
+
+
+@router.get("/v1/platform/fleet/series", auth="browser", right="platform:admin", read_resource="platform.fleet_series")
+async def get_fleet_series(
+    context: Context, principal: CurrentPrincipal, range_id: str | None = Query(default=None, alias="range")
+) -> Response:
+    """The load and the work of the whole platform per step of the range, from the stored steps (ADR-3035,
+    `fleet_series` module docstring)."""
+    user, window = user_of(principal), capacity.parse_window(range_id, context.clock())
+
+    def work(connection: Any) -> dict[str, Any]:
+        fleet.require_admin(connection, user)
+        return fleet_series.platform_series(connection, cast(str, range_id), window)
+
+    return JSONResponse(await in_transaction(context, work))
+
+
+@router.get(
+    "/v1/platform/fleet/{device}/series",
+    auth="browser",
+    right="platform:admin",
+    read_resource="platform.fleet_device_series",
+)
+async def get_fleet_device_series(
+    device: str,
+    context: Context,
+    principal: CurrentPrincipal,
+    range_id: str | None = Query(default=None, alias="range"),
+) -> Response:
+    """The CPU, memory and disk use and the load figure of one runner device per step of the range, from the stored
+    steps (ADR-3035, `fleet_series` module docstring)."""
+    user, device_id = user_of(principal), path_id(device)
+    window = capacity.parse_window(range_id, context.clock())
+
+    def work(connection: Any) -> dict[str, Any]:
+        fleet.require_admin(connection, user)
+        return fleet_series.device_series(connection, device_id, cast(str, range_id), window)
+
+    return JSONResponse(await in_transaction(context, work))
 
 
 @router.put("/v1/orgs/{org}/devices/{device}/operator-root", auth="browser", right="org:admin")

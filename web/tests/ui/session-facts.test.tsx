@@ -44,7 +44,7 @@ function device(online: boolean): Record<string, unknown> {
     online,
     last_seen_at: null,
     agent_version: '1',
-    capacity: { vm_memory_budget_mib: 8192, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 2, pool_ready: 1 },
+    capacity: { vm_memory_budget_mib: 8192, vm_memory_used_mib: 0, pool_ready: 1 },
     capacity_low: false,
     // the hub's figures of that capacity: nothing short
     ...SMALL_FIGURES,
@@ -139,7 +139,7 @@ describe('runtime and reachability', () => {
         0,
       ),
     );
-    const child = sessionSheet(screen.getAllByTestId('sessions.node')[1]!);
+    const child = sessionSheet(screen.getAllByTestId('sessions.node').find((item) => item.dataset.session === 'old')!);
     expect(within(child).queryByTestId('session.runtime')).toBeNull(); // no runtime from the hub (an older hub)
     expect(within(child).queryByTestId('session.device.reachable')).toBeNull();
   });
@@ -170,6 +170,7 @@ describe('runtime and reachability', () => {
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     expect(await screen.findByTestId('task.runtime')).toHaveTextContent(formatDuration(3723));
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
+    // the newest first: the child, then the main session
     const nodes = await screen.findAllByTestId('sessions.node');
     const facts = nodes.map((node) => {
       const sheet = sessionSheet(node);
@@ -181,8 +182,8 @@ describe('runtime and reachability', () => {
       return found;
     });
     expect(facts).toEqual([
-      [`Runtime ${formatDuration(3717)}`, 'review'],
       [`Runtime ${formatDuration(1800)}`, 'merge'],
+      [`Runtime ${formatDuration(3717)}`, 'review'],
     ]);
   });
 

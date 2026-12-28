@@ -183,7 +183,10 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.queryByTestId('tasks.overview.sort')).toBeNull();
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
     fireEvent.click(screen.getByTestId('table.columns'));
-    expect(screen.getAllByTestId('table.columns.item').some((item) => item.textContent?.startsWith('ID'))).toBe(false);
+    fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: 'ID' } });
+    expect(screen.queryAllByTestId('table.columns.item').some((item) => item.textContent?.startsWith('ID'))).toBe(
+      false,
+    );
     // the topic filter offers its fields; a hub order of the table goes into the list key
     fireEvent.change(screen.getByTestId('tickets.filter.topic'), { target: { value: TOPIC } });
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));
@@ -522,6 +525,7 @@ describe('the dashboard of ADR-455', () => {
     expect(notUniqueEntry()).toBeDefined();
     // a shown unique column carries the box in its header: not named twice
     fireEvent.click(screen.getByTestId('table.columns'));
+    fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: 'Key' } });
     const keyItem = () =>
       screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === `field:${UNIQUE}`)!;
     fireEvent.click(within(keyItem()).getByTestId('table.columns.toggle'));
@@ -1235,7 +1239,11 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.click(screen.getByTestId('table.columns'));
     const item = (column: string) =>
       screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === column)!;
+    const find = (name: string) =>
+      fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: name } });
+    find('Created');
     fireEvent.click(within(item('created')).getByTestId('table.columns.toggle'));
+    find('');
     fireEvent.click(within(item('workgroup')).getByTestId('table.columns.toggle'));
     fireEvent.click(screen.getByTestId('table.columns'));
     fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });
@@ -1333,7 +1341,7 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('views.save-as')).toBeEnabled();
   });
 
-  it('lists at most 20 views in the shared Picker, narrowed by a search', async () => {
+  it('lists at most ten views in the shared Picker, narrowed by a search', async () => {
     const { t } = await world();
     const id = (index: number) => `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`;
     putEvents(
@@ -1350,9 +1358,9 @@ describe('the dashboard of ADR-455', () => {
     );
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(2));
-    // "No saved view" and the first 20 of the 26 views by name; no view applied, no line names one
-    expect(viewChoices()).toHaveLength(21);
-    expect(screen.getByTestId('views.picker.more').textContent).toBe('Showing 20 of 26 – type to narrow the list');
+    // "No saved view" and the first ten of the 26 views by name; no view applied, no line names one
+    expect(viewChoices()).toHaveLength(11);
+    expect(screen.getByTestId('views.picker.more').textContent).toBe('Showing 10 of 26 – type to narrow the list');
     expect(screen.queryByTestId('views.applied')).toBeNull();
     fireEvent.change(screen.getByTestId('views.picker.search'), { target: { value: 'view 24' } });
     expect(viewChoices()).toEqual(['No saved view', 'View 24']);
@@ -1367,9 +1375,9 @@ describe('the dashboard of ADR-455', () => {
     expect(viewChoices()).toEqual(['No saved view', 'View 01']);
     expect(appliedView()).toBe(id(24));
     expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: View 24');
-    // without a search the applied view lies beyond the first 20 listed: the line names it all the same
+    // without a search the applied view lies beyond the first ten listed: the line names it all the same
     fireEvent.change(screen.getByTestId('views.picker.search'), { target: { value: '' } });
-    expect(viewChoices()).toHaveLength(21);
+    expect(viewChoices()).toHaveLength(11);
     expect(screen.queryAllByTestId('views.option').some((node) => node.getAttribute('data-view') === id(24))).toBe(
       false,
     );

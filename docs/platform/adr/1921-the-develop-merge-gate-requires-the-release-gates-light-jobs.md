@@ -8,13 +8,16 @@ It amends [ADR-1145](1145-one-review-comment-per-head.md) (the CI controller cou
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the runner's pre-check of `github.merge` judges no light checks any more; the hub's merge executor judges them (`agent_hub.automerge.rules.light`) and refuses with its own reason (`checks`).
 The device codes `checks_rule=<code>` of decision 1 remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 (owner order)"): no ruleset or branch rule of `develop` requires a status check, and the rule files of `develop` are withdrawn.
+Amended on 2026-12-27 by the owner's order ([amendment](#amendment-of-2026-12-27-red-light-checks-show-before-staging)): the light checks run and show on every feature pull request and on `develop`, also where no task leads the pull request; the correction of 2026-12-21 stands, GitHub holds nobody's merge by hand, and the rule file of `staging` is withdrawn as well.
+Point 6 of that amendment is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a start by hand needs a Review 1 of the head without a defect, except on a pull request no task leads.
+The merge queue stays withdrawn.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the heavy suites are no longer judged on `staging`; the release into `main` needs fresh results of the heavy tests, and `release suites` is removed.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
 - Summary: Every merge the platform makes into `develop` requires both light jobs the release gate judges, `check` of `platform-pr-check` and `static` of `platform-static`, on exactly the merged head.
   The gate `ci after review 1` starts both for every pull request, and a light test keeps the develop merge gate equal to the release gate's light set.
-  No ruleset or branch rule of `develop` requires a status check, and no merge queue of `develop` is applied: GitHub never blocks a person's merge by hand into `develop` on a check (correction of 2026-12-21, owner order).
+  No ruleset holds a person's merge by hand on a check, and no merge queue of `develop` is applied (correction of 2026-12-21, confirmed by the amendment of 2026-12-27).
   A second light test keeps every automatic CI run of `staging` automatic on `develop` too.
   By the owner's decision only the light checks are mandatory before `develop`; the heavy suites stay manual and are judged on `staging`.
   By the owner's rule no CI run starts automatically for `staging` that does not also start automatically for `develop`.
@@ -31,17 +34,57 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 
 ## Correction of 2026-12-21 (owner order)
 
+Confirmed by the amendment of 2026-12-27 below, which extends it to `staging`.
+
 - On 2026-12-21 the owner could not merge pull request #1969 by hand: GitHub blocked the merge because the ruleset "develop CI on the current head", created that evening from decision 5 and `runbooks/ci-rules/develop.json`, required the status checks `check` and `static`, which had not run yet.
 - His words, said twice: „das will ich nicht, ich habe diese pflicht prüfungen nie entschieden und nie gewollt, sofort entfernen“.
   In English: "I do not want this, I never decided on these mandatory checks and never wanted them, remove them at once".
 - The ruleset was deleted on GitHub on this order on 2026-12-21 at about 22:14 CET.
 - No ruleset or branch rule of `develop` requires a status check.
 - Neither `runbooks/ci-rules/develop.json` nor `runbooks/ci-rules/develop-merge-queue.json` exists any more, and no session or person applies such a rule to `develop` again.
+  Since 2026-12-27 a `develop.json` stands there again, disabled and without a rule (amendment below).
 - A person can always merge a pull request into `develop` by hand, and GitHub does not block that merge on a check.
 - This covers the `develop` rulesets of the other repositories that [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 2 names as well (`app`, `wallet-api`, `front-api` and the API repository): no instruction applies a required status check, `agent/approval` included, to a `develop` branch; their `staging` and `main` rules stay as ADR-871 decided.
 - The merge queue ruleset of `develop` ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md), [ADR-1471](1471-a-merge-queue-on-develop.md) section 5) is not applied: a required merge queue would also block a person's direct merge.
 - Unchanged: what the hub requires before its own automatic merge (decision 1, `lifecycle` of `.github/pr-guard.json`), the gate `ci after review 1` (decision 2), the release gate of `staging` -> `main`, the rule for `staging` (decision 6) and the rules against deletion and forced pushes and the pull request rule of the existing rulesets.
 - `tests/platform/test_develop_merge_gate.py` fails when a file under `docs/platform/runbooks/ci-rules/` that targets `develop` requires a status check or a merge queue.
+
+## Amendment of 2026-12-27: red light checks show before staging
+
+The owner's order of 2026-12-27, in the owner's words: «wir sollten als erstes sicherstellen dass wir die rote ci bei leichten tests schon im develop und feature branch erkennen und nicht erst im staging»; and, on its scope: «die regel gilt übrigens für alle A38 Repos!»
+
+The occasion: on 2026-12-27 #3028 was merged into `develop` without one light run on its head, and #3408 was merged into `staging` while `check` of its head had failed.
+A pull request no task leads never got the light checks: the hub starts them on a clean Review 1 record, and it orders reviews only for the pull request of a task.
+
+The owner's correction of the same day, 19:52 UTC, in the owner's words: «github blockiert jetzt manuelle merges von mir, das ist ein fehler»
+In English: "GitHub now blocks my merges by hand, that is a mistake".
+The first form of this amendment had added a rule file for `develop` and had both rule files applied as rulesets without a bypass; both rulesets were deleted on GitHub again.
+
+Decision:
+
+1. GitHub never holds the owner's merge by hand.
+   The correction of 2026-12-21 above stands in full, and it now covers `staging` as well.
+2. `runbooks/ci-rules/develop.json` and `runbooks/ci-rules/staging.json` are withdrawn: each is disabled and holds no rule, so it holds no merge even if somebody applies it.
+   No session or person writes, proposes or applies a ruleset that requires a check and has no bypass for the owner.
+3. Open, for the owner: whether a ruleset with a bypass for the owner is wanted.
+   Until the owner decides it, none is written, and nobody applies `runbooks/ci-rules/main.json` either, which has no such bypass; that file stays as the list of what the release into `main` needs.
+4. The hub's own merges into `develop` and of `develop` -> `staging` need green light checks on exactly the merged head, as decision 1 below says.
+5. Everyone else sees the result before the merge: the light checks run on the head of every feature pull request and on every push to `develop`, and show there as counted results.
+   Whoever merges by hand reads them on the head; GitHub does not refuse the merge.
+6. The result of a dispatched run shows on the pull request as the commit statuses `platform-pr-check / check (workflow_dispatch)` and `platform-static / static (workflow_dispatch)`, because GitHub does not count the check runs of a dispatched run ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)).
+   When they did not start by themselves, anyone with write access starts the light checks of a head by hand, once its Review 1 has no defect or when no task leads the pull request ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)):
+   `gh workflow run platform-pr-check.yml --ref <branch> -f head=<head sha> -f pr=<number>`, and the same with `platform-static.yml`.
+   For the head of `develop` a re-run of its push run renews the result.
+   A pull request from a fork gets no dispatch; a person takes its change into a branch of this repository, as [ADR-902](902-no-ci-before-review-1.md) says already.
+7. A pull request no task leads gets its light checks from the hub without a Review 1 (`agent_hub.prflow.unled`).
+   That is a third narrow exception to "no CI before Review 1", because that rule is what kept them away; for every pull request of a task it stays as it is.
+   - No task leads it when no open task is linked to it as the coordinator drives one and five minutes passed since it was opened, because the link of a task is stored a moment after the pull request.
+   - The hub starts them on every new head while Review 1 of that head is missing, and starts red ones once more where it does so for every pull request.
+   - It never does so for a fork, for a held pull request, for one with a merge conflict, and in a repository whose light checks the platform runs itself, which starts them on the review record.
+   - It orders no review for it and neither marks it ready nor merges it on this ground.
+   - When no start helped, it records the question `ci_lost` as for every other pull request (#3643).
+   - It holds in every coordinated repository, not in this one alone.
+8. The rule belongs to the standard and holds for every repository that adopts A38 ([docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#start-and-budget-of-the-checks)).
 
 ## Context
 
@@ -75,7 +118,8 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
    ~~The branch rule of `develop` (`runbooks/ci-rules/develop.json`) requires `check` and `static` from GitHub Actions (app 15368), with `strict_required_status_checks_policy` false and no bypass actor, so no account, also not an owner's, merges a head without both green.
    A person applies it as a ruleset of its own after this change is merged.~~
    No ruleset or branch rule of `develop` requires a status check, and none is applied; a person merges a pull request into `develop` by hand without GitHub blocking the merge on a check.
-   The rule files of `staging` and `main` (`docs/platform/runbooks/ci-rules/staging.json`, `main.json`) stay as they are until the owner decides.
+   ~~The rule files of `staging` and `main` stay as they are until the owner decides.~~
+   Changed by the amendment of 2026-12-27: the file of `staging` holds no rule any more, and nobody applies that of `main` until the owner decides about a bypass.
    `platform-static.yml` names the same `merge_group` trigger as `platform-pr-check.yml`, and its first step accepts only `refs/heads/gh-readonly-queue/develop/...`; the trigger stays dormant, since GitHub sends `merge_group` only where a ruleset of the base requires a merge queue.
    ~~The queue's ruleset (`runbooks/ci-rules/develop-merge-queue.json`: `merge_queue` with the values of ADR-1471 section 5 and the required checks `check` and `static`) cannot be switched on today; a person applies it once the hub enqueues (ADR-1471 section 5).~~
    The merge queue ruleset of `develop` is not applied and its file is deleted: a required merge queue would also block a person's direct merge into `develop`.

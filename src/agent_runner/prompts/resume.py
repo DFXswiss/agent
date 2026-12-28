@@ -17,7 +17,9 @@
    the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not possible - takes the reported
    emergency path; it no longer fails `vm_start_failed`. The session's `vm_id` changes only once the guest accepted that
    `POST /v1/sessions` (KOR-33 review no. 4): a retry after a failed create therefore sees the move again and restores
-   again instead of sending `--resume` to a VM that never had the transcript;
+   again instead of sending `--resume` to a VM that never had the transcript. A session whose entry names a guest change
+   (`guest_change`: a window of the second program, ADR-544) resumes only on a VM whose guest holds it, as it starts:
+   the workgroup's other VMs are left out, and a new VM without it fails the session `combination_unavailable`;
 3. guest health assigned to the workgroup, model access and credential as for a start: exactly what the session's
    access order names (`model.ordered.attempt`, ADR-818 section 5; the order of its entry in the desired state, for a
    child not listed yet the one its registration answer named) - a session without an order is not resumed on a
@@ -540,16 +542,30 @@ class Resumer:
         return await self._fail(sid, reason, exc.details)
 
     async def _place(self, session: LocalSession, desired: Desired) -> VmRow:
-        """Step 2: the VM the session resumes on (module docstring); `vm_full` when it must wait for room."""
+        """Step 2: the VM the session resumes on (module docstring); `vm_full` when it must wait for room. The VMs whose
+        guest lacks the guest change the hub named are left out, and a VM without it fails the resume, as a start's
+        (`Starter._ensure_vm`)."""
         prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
+        avoid: list[str] = []
+        if desired.guest_change is not None:
+            rows = await vm_records.of_workgroup(self.env.db, session.wg_id)
+            avoid = await self.starter._lacking(desired, [row.id for row in rows])
         try:
             bond = Bond(session.id, session.task_id, session.depth, session.vm_id)  # leaves a full VM when safe
-            return await self.env.vms.ensure_vm(
-                session.org_id, session.wg_id, prefer=prefer, bond=bond, task_id=session.task_id, **vm_choice(desired)
+            row = await self.env.vms.ensure_vm(
+                session.org_id,
+                session.wg_id,
+                prefer=prefer,
+                avoid=avoid,
+                bond=bond,
+                task_id=session.task_id,
+                **vm_choice(desired),
             )
         except RunnerError as exc:
             reason = exc.code if exc.code in VM_REASONS else "vm_start_failed"
             raise StartFailed(reason, failure.vm_details(reason, exc.name)) from None
+        await self.starter._holds_change(desired, row.id)
+        return row
 
     async def _resume(
         self, session: LocalSession, desired: Desired, row: VmRow, amend: Amend | None, made: list[str]
@@ -627,7 +643,7 @@ class Resumer:
                 fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
                 async with env.transaction() as conn:
                     await records.update(conn, session.id, **fields)
-                await self.starter._provision(guest, session.id, credential, reported)
+                await self.starter._provision(guest, session.id, credential, reported, vm_id=row.id)
         await env.vms.touch(row.id)
 
     async def _record_present(self, session_id: str, desired: Desired) -> bool:

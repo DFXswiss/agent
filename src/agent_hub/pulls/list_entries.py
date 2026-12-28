@@ -22,9 +22,21 @@ when half of it is the same, compared in pieces of 64 bytes, and two branches th
 conflict. With the mark in front the first piece always differs, also of a line that comes again with the same values,
 so a removed file whose lines are all under `PIECES` bytes never reaches the half, whatever is added.
 
+A line that sets a time may say in its first field, after the mark, why its row is ignored: the ID of the task that
+repairs it, or the statement or call that took over `BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
+Whoever reads the rows alone passes over that field, so an older reader takes such a line like any other. A later line
+with the same time says it again until that time has come (`write`). A time set for an overrun counts for the run
+it was given for alone: once a newer run is there, whichever branch or file it came from, the row counts again. A later
+line that names a task for the same run and time lifts that, but only for a time at most `TASK_AHEAD` after its entry.
+
 `write` also removes files no row needs any more (`Merged.used`), at most `TIDIED` per call and none with a longer
-line. Both branches may remove the same one. What a file is superseded by stands in the tree it is removed from, and
-newer entries only supersede more, so no order of merges loses the newest one.
+line, unless each of its lines names a task and its times have come: no new line does for such a time, so none is half
+the same. The statement of an overrun may come again with a later time, so such a longer line stays. Both branches may
+remove the same one. What a file is superseded by stands in the tree it is removed from, and newer entries only
+supersede more, so no order of merges loses the newest one.
+
+A reader holds no lock (`held`): it sees each entry whole or not at all, and each row as it was before a call or as
+it is after it.
 
 This file stands twice, byte for byte: in `scripts/`, which the checks run without the hub's code, and in
 `src/agent_hub/pulls/`, which the hub runs without the scripts. It needs the standard library alone.
@@ -53,9 +65,19 @@ CLOCKS = timedelta(minutes=5)
 """How far the clocks of two machines may lie apart."""
 STAMP = "%Y%m%dT%H%M%SZ"
 FILE = re.compile(r"(\d{8}T\d{6}Z)-[0-9a-f]{8}\.csv", re.ASCII)
+TASK = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.ASCII)
+"""The ID of a task of agent.dfx.swiss, as a line names it."""
+TASK_AHEAD = timedelta(days=3)
+"""How far after its entry a time may lie that a task takes over from an overrun; `IGNORE_DAYS` of
+`scripts/last_test_results.py`."""
+BOUND_MS = 100
+OVERRUN = re.compile(r"(\d{1,9}(?:\.\d{1,3})?) ms: [^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,299}", re.ASCII)
+"""A measured value and its statement or call, as a line names an overrun (`overrun`)."""
 PIECES = 128
 """Two pieces of 64 bytes, which is how git compares files (module docstring)."""
 TIDIED = 10
+READS = 100
+"""How often a reader starts again because a call changed the folder meanwhile."""
 FIRST = datetime.min.replace(tzinfo=UTC)
 
 
@@ -112,14 +134,29 @@ def moment(text: str) -> datetime | None:
         return None
 
 
+def _when(text: str) -> datetime | str:
+    """What a time is compared by: its moment, because two lines may write one time in two forms (`Z`, `+00:00`); a text
+    that is no time stands for itself."""
+    return moment(text) or text
+
+
+def overrun(why: str) -> bool:
+    """Whether the reason of an ignored row is a measured value over `BOUND_MS` with its statement or call."""
+    found = OVERRUN.fullmatch(why)
+    return found is not None and float(found.group(1)) > BOUND_MS
+
+
 def _line(form: Form, mark: str, name: str, values: Values) -> Values:
     return (mark, values[form.time], *values[: form.time], *values[form.time + 1 :], name)
 
 
-def text_of(form: Form, mark: str, rows: Mapping[str, Values]) -> str:
-    """The text of the entry with this mark and these rows."""
+def text_of(form: Form, mark: str, rows: Mapping[str, Values], tasks: Mapping[str, str] | None = None) -> str:
+    """The text of the entry with this mark and these rows; `tasks` says why a row is ignored, where a time is set."""
+    named = {name: task for name, task in (tasks or {}).items() if name in rows and moment(rows[name][-1])}
     out = io.StringIO()
-    csv.writer(out, lineterminator="\n").writerows(_line(form, mark, name, rows[name]) for name in sorted(rows))
+    csv.writer(out, lineterminator="\n").writerows(
+        _line(form, f"{mark} {named.get(name, '')}".rstrip(), name, rows[name]) for name in sorted(rows)
+    )
     return out.getvalue()
 
 
@@ -134,6 +171,67 @@ def read(form: Form, file: str, text: str) -> Rows:
     except (csv.Error, ValueError) as error:
         raise ValueError(f"{file} is no entry of {form.header[0]} rows") from error
     return rows
+
+
+def later(file: str, until: str, old: str, why: str) -> str:
+    """Why a time is set after a line of the entry `file` that says `why`; `old` is the reason before it. A line without
+    a reason leaves the old one. A task takes over from an overrun only for a time at most `TASK_AHEAD` after its entry:
+    one further ahead would hide every later failure of the row."""
+    if overrun(why):
+        return why
+    if not TASK.fullmatch(why):
+        return old
+    ends = moment(until)
+    return old if overrun(old) and (ends is None or ends > _entered(file) + TASK_AHEAD) else why
+
+
+def repairs(form: Form, files: Mapping[str, str]) -> dict[tuple[str, str], str]:
+    """The task that repairs a row, or its overrun, by the row's name and the `ignored_until` whose line names it, for
+    every line of the entries `files` that sets a time; empty when none does. Of several the latest one decides
+    (`later`), also when they write the time in two forms: each form then has the same reason."""
+    found: dict[tuple[str, datetime], str] = {}
+    forms: dict[tuple[str, str], datetime] = {}
+    for file in sorted(files):
+        rows = read(form, file, files[file])
+        for first, *_values, name in filter(None, csv.reader(io.StringIO(files[file]), strict=True)):
+            until, why = rows[name][-1], first.partition(" ")[2]
+            if (at := moment(until)) is not None:
+                forms[name, until] = at
+                found[name, at] = later(file, until, found.get((name, at), ""), why)
+    return {(name, until): found[name, at] for (name, until), at in forms.items()}
+
+
+def lines(form: Form, files: Mapping[str, str]) -> dict[str, list[tuple[str, Values, str]]]:
+    """The lines of the entries `files` by the row's name, the oldest entry first: its file, the values and the reason
+    after the mark (`reason_of`)."""
+    found: dict[str, list[tuple[str, Values, str]]] = {}
+    for file in sorted(files):
+        rows = read(form, file, files[file])
+        for first, *_values, name in filter(None, csv.reader(io.StringIO(files[file]), strict=True)):
+            found.setdefault(name, []).append((file, rows[name], first.partition(" ")[2]))
+    return found
+
+
+def reason_of(form: Form, named: Iterable[tuple[str, Values, str]], values: Values) -> str:
+    """Why the row `values` is ignored until its time, by the lines `named` of its name (`lines`); empty when none says
+    it. Of several of its own run the latest one decides (`later`), whatever a line of another run says. Where none of
+    its own run names a reason, the latest task of another one does; an overrun counts for its own run alone."""
+    own = other = ""
+    ran, until = _when(values[form.time]), _when(values[-1])
+    for file, line, why in named:
+        if _when(line[-1]) != until:
+            continue
+        if _when(line[form.time]) == ran:
+            own = later(file, values[-1], own, why)
+        elif not overrun(why):
+            other = later(file, values[-1], other, why)
+    return own or other
+
+
+def reasons(form: Form, files: Mapping[str, str], rows: Mapping[str, Values]) -> dict[str, str]:
+    """Why the entries `files` ignore each of `rows` until its time (`reason_of`), empty where none says it."""
+    named = lines(form, files)
+    return {name: reason_of(form, named.get(name, ()), values) for name, values in rows.items()}
 
 
 def _entered(file: str) -> datetime:
@@ -151,9 +249,15 @@ def _stays(form: Form, held: Values, file: str, gone: Values) -> bool:
     return at is not None and at > _entered(file) and at != moment(gone[form.time])
 
 
-def _one(form: Form, held: Values | None, entries: list[tuple[str, Values]]) -> tuple[Values | None, set[str]]:
+def _one(
+    form: Form,
+    held: Values | None,
+    entries: list[tuple[str, Values]],
+    overruns: Collection[tuple[datetime | str, datetime | str]] = (),
+) -> tuple[Values | None, set[str]]:
     """The row of one name from the list file (`held`) and its `entries` in the order of their files, None when it is
-    gone, and the files that decide it (module docstring)."""
+    gone, and the files that decide it (module docstring). `overruns` are the runs, by their time, with the
+    `ignored_until` an entry gives them for an overrun, both as `_when` compares them."""
     gone, line = max(((file, values) for file, values in entries if values[-1] == GONE), default=("", form.never))
     live = [(file, values) for file, values in entries if file > gone]
     anew = max((file for file, values in live if values[-1] == NEW), default="")
@@ -179,10 +283,19 @@ def _one(form: Form, held: Values | None, entries: list[tuple[str, Values]]) -> 
     if says:
         at, file, values = max(says, key=lambda one: one[:2])
         until = "" if values[-1] == TAKEN_BACK else values[-1]
-        same = any(one[:2] == (at, "") and one[2][-1] == until for one in timed)
-        # one that takes nothing back decides nothing
+        # one that takes nothing back decides nothing, and neither does one that repeats the list file, unless another
+        # entry of the same run says something else and would decide without it
+        # (compared as text: the row takes its text from here, and a check reads one form of it alone)
+        of_run = {one[1]: "" if one[2][-1] == TAKEN_BACK else one[2][-1] for one in says if one[0] == at}
+        same = "" in of_run and set(of_run.values()) == {until}
         if any(one[2][-1] not in ("", TAKEN_BACK) for one in says) and (values[-1] == TAKEN_BACK or not same):
             used.add(file)
+        given, ends = _when(values[form.time]), _when(until)
+        if (given, ends) in overruns:
+            # the list file says no reason, so without its entry the overrun would hold every later failure
+            used |= {one[1] for one in says if one[0] == at and _when(one[2][-1]) == ends}
+            if given != _when(run[form.time]):
+                until = ""  # given for another run than the newest one
     return (*run[:-1], until), used - {""}
 
 
@@ -190,14 +303,24 @@ def merged(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> 
     """The list of the rows `base` of its CSV file and the texts of its entries by their file name; ValueError for an
     entry of another form or name."""
     entries: dict[str, list[tuple[str, Values]]] = {}
+    reasons: dict[tuple[str, datetime | str, datetime | str], str] = {}
     for file in sorted(files):
         _entered(file)
-        for name, values in read(form, file, files[file]).items():
+        rows_of = read(form, file, files[file])
+        for name, values in rows_of.items():
             entries.setdefault(name, []).append((file, values))
+        if reasons or " ms: " in files[file]:
+            for (name, until), why in repairs(form, {file: files[file]}).items():
+                given = (name, _when(rows_of[name][form.time]), _when(until))
+                reasons[given] = later(file, until, reasons.get(given, ""), why)
+    overruns: dict[str, set[tuple[datetime | str, datetime | str]]] = {}
+    for (name, ran, ends), why in reasons.items():
+        if overrun(why):
+            overruns.setdefault(name, set()).add((ran, ends))
     rows = dict(base)
     used: set[str] = set()
     for name, found in entries.items():
-        row, needed = _one(form, rows.pop(name, None), found)
+        row, needed = _one(form, rows.pop(name, None), found, overruns.get(name, ()))
         used |= needed
         if row is not None:
             rows[name] = row
@@ -259,36 +382,66 @@ def folder(file: Path) -> Path:
 
 
 def held(file: Path) -> dict[str, str]:
-    """The texts of the entries of the list `file` by their name; what is no `.csv` file, such as a note, is none."""
+    """The texts of the entries of the list `file` by their name; what is no `.csv` file, such as a note, is none. It
+    reads again when a call added or removed one meanwhile; ValueError when one cannot be read however often."""
     place = folder(file)
-    found = sorted(place.glob("*.csv")) if place.is_dir() else []
-    return {path.name: path.read_text(encoding="utf-8") for path in found}
+
+    def listed() -> list[Path]:
+        return sorted(place.glob("*.csv")) if place.is_dir() else []
+
+    for _ in range(READS):
+        found = listed()
+        try:
+            texts = {path.name: path.read_text(encoding="utf-8") for path in found}
+        except FileNotFoundError:
+            continue
+        if found == listed():
+            return texts
+    raise ValueError(f"{place} changed during each of {READS} readings, or a file in it cannot be read")
 
 
-def write(form: Form, file: Path, base: Mapping[str, Values], new: Mapping[str, Values], now: datetime) -> None:
+def write(
+    form: Form,
+    file: Path,
+    base: Mapping[str, Values],
+    new: Mapping[str, Values],
+    now: datetime,
+    *,
+    tasks: Mapping[str, str] | None = None,
+) -> None:
     """Enter what turns the list `file`, whose own rows are `base`, into the rows `new`, and tidy its folder (module
-    docstring); nothing is written when nothing changes. The caller holds the list from its reading on."""
+    docstring); nothing is written when nothing changes. `tasks` says why a row whose time is set now is ignored. The
+    caller holds the list from its reading on."""
     files = held(file)
     rows = merged(form, base, files).rows
     lines = changes(form, rows, new)
     if not lines:
         return
+    known = {(name, _when(until)): why for (name, until), why in repairs(form, files).items()}
+    ahead = {name: values[-1] for name, values in lines.items() if (moment(values[-1]) or FIRST) > now}
+    # a line that keeps the time of its row keeps the reason of the run that counts, whatever another run names
+    same = {name: rows[name] for name, until in ahead.items() if name in rows and _when(rows[name][-1]) == _when(until)}
+    named = {name: known.get((name, _when(until)), "") for name, until in ahead.items()}
+    named |= reasons(form, files, same) | dict(tasks or {})
     lines |= {name: _gone(form, base.get(name)) for name, values in lines.items() if values[-1] == GONE}
     went = {name for one, text in files.items() for name, values in read(form, one, text).items() if values[-1] == GONE}
     back = _anew(form, lines, went - rows.keys())
-    added = _named(form, files, [back, lines], now)
+    added = _named(form, files, [back, lines], now, named)
     found = merged(form, base, files | added).rows
     if kept := {name for name in lines if found.get(name) != new.get(name)}:
         # the row holds a run no newer one replaces: it goes, and the entries after that give the new one
         gone = {name: _gone(form, base.get(name)) for name in kept}
         again = changes(form, {}, {name: new[name] for name in kept if name in new})
-        added = _named(form, files, [back, lines | gone, _anew(form, again, kept), again], now)
+        added = _named(form, files, [back, lines | gone, _anew(form, again, kept), again], now, named)
     place = folder(file)
     place.mkdir(parents=True, exist_ok=True)
-    for name, text in added.items():
-        (place / name).write_text(text, encoding="utf-8")
-    for old in superseded(form, base, files | added):
-        (place / old).unlink()
+    # for a reader meanwhile (`held`): each entry whole, and the last one first, so that `GONE` finds those after it
+    for name in reversed(added):
+        part = place / f"{name}.new"
+        part.write_text(added[name], encoding="utf-8")
+        part.replace(place / name)
+    for old in superseded(form, base, files | added, now):
+        (place / old).unlink(missing_ok=True)
 
 
 def _gone(form: Form, held: Values | None) -> Values:
@@ -302,13 +455,15 @@ def _anew(form: Form, lines: Rows, names: Collection[str]) -> Rows:
     return {name: (*form.never[:-1], NEW) for name in names if name in lines and lines[name][-1] not in (NEW, GONE)}
 
 
-def _named(form: Form, files: Iterable[str], entries: Iterable[Rows], now: datetime) -> dict[str, str]:
+def _named(
+    form: Form, files: Iterable[str], entries: Iterable[Rows], now: datetime, tasks: Mapping[str, str]
+) -> dict[str, str]:
     """The texts of new entries by their names, each later than every one before it, so that of two calls in one second
     the second one decides."""
     at = max([now.astimezone(UTC).replace(microsecond=0), *(_entered(name) + timedelta(seconds=1) for name in files)])
     marks = ((number, secrets.token_hex(4), rows) for number, rows in enumerate(filter(None, entries)))
     return {
-        f"{(at + timedelta(seconds=number)).strftime(STAMP)}-{mark}.csv": text_of(form, mark, rows)
+        f"{(at + timedelta(seconds=number)).strftime(STAMP)}-{mark}.csv": text_of(form, mark, rows, tasks)
         for number, mark, rows in marks
     }
 
@@ -317,7 +472,15 @@ def _short(text: str) -> bool:
     return all(len(line.encode()) < PIECES for line in text.splitlines(keepends=True))
 
 
-def superseded(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> list[str]:
-    """The oldest entries that decide nothing any more, at most `TIDIED` and none with a long line."""
+def _over(form: Form, file: str, text: str, now: datetime) -> bool:
+    """Whether the entry sets times alone that have come by `now`, each with its task."""
+    named = repairs(form, {file: text})
+    return bool(named) and all(
+        TASK.fullmatch(why) and (moment(until) or now) <= now for (_name, until), why in named.items()
+    )
+
+
+def superseded(form: Form, base: Mapping[str, Values], files: Mapping[str, str], now: datetime = FIRST) -> list[str]:
+    """The oldest entries that decide nothing any more, at most `TIDIED`, none with a long line (module docstring)."""
     unused = sorted(files.keys() - merged(form, base, files).used)
-    return [file for file in unused if _short(files[file])][:TIDIED]
+    return [file for file in unused if _short(files[file]) or _over(form, file, files[file], now)][:TIDIED]

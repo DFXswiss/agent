@@ -1,0 +1,33 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["step", "integer"],
+    ["ts", "timestamp with time zone"],
+    ["measurements", "integer"],
+    ["figures", "integer"],
+    ["cpu_use_sum", "bigint"],
+    ["memory_use_sum", "bigint"],
+    ["disk_use_milli_sum", "bigint"],
+    ["use_milli_sum", "bigint"],
+    ["cores", "integer"]
+  ],
+  "primary_key": ["device_id", "step", "ts"],
+  "indexes": [
+    "(step, ts)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the sums of a runner device's load measurements per step of the fleet's charts (20261226213000_fleet_steps)"
+    ],
+    "primary_key": [
+      "migration 20261226213000_fleet_steps"
+    ],
+    "indexes": [
+      "the pass sums the longer steps and the platform's by step and time (20261226213000_fleet_steps)"
+    ],
+    "writer": [
+      "derived, never deleted (E-66, migration 20261226213000_fleet_steps)"
+    ]
+  }
+}

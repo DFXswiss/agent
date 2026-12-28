@@ -26,6 +26,7 @@ import {
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { boardWorld } from '../core/whiteboards/world';
+import { readOn } from './reach';
 import {
   config,
   expectNotAvailable,
@@ -34,6 +35,8 @@ import {
   onePath,
   open,
   retryLoadError,
+  serve,
+  type ShowAnswer,
 } from './milestones-kit';
 
 const TASK3 = '0190f000-0000-7000-8000-000000000003';
@@ -56,17 +59,17 @@ const title = (t: TaskWorld, task: string, text: string): EventEntry => ({
  *  through the address (they are closed until asked for). */
 async function page(
   t: TaskWorld,
-  answer: unknown,
+  answer: ShowAnswer,
   path = `/o/${t.org}/milestones/${M1}?prs=1&items=1`,
   ready = 'milestone.summary',
 ) {
-  t.client.on(`GET ${onePath(t, M1)}`, () => answer);
+  serve(t, M1, answer);
   open(t, path);
   await screen.findAllByTestId(ready);
 }
 
 const reads = (t: TaskWorld) =>
-  t.client.calls.filter((call) => call.method === 'GET' && call.target === onePath(t, M1)).length;
+  t.client.calls.filter((call) => call.method === 'GET' && call.target === `${onePath(t, M1)}?limit=10`).length;
 
 /** Chooses `action` in the action menu of `row`. */
 function act_(row: HTMLElement, menu: string, action: string) {
@@ -454,7 +457,7 @@ describe('what a milestone shows besides', () => {
     }
   });
 
-  it('names what is missing beyond ten with the ways to the full lists, and the unreadable texts', async () => {
+  it('names ten of what is missing with the ways to the lists of only these, and the unreadable texts', async () => {
     const t = await milestoneWorld();
     const answer = await showAnswer(t);
     const ids = Array.from(
@@ -467,17 +470,26 @@ describe('what a milestone shows besides', () => {
     await page(t, {
       ...answer,
       missing,
+      missing_items: ids.slice(0, 10).map((id, index) => itemRow(t, id, index + 1, false)),
       prs: [legacy],
-      items: ids.map((id, index) => itemRow(t, id, index + 1, false)),
+      items: ids.slice(0, 10).map((id, index) => itemRow(t, id, index + 1, false)),
       item_texts: {},
+      totals: { prs: 12, tasks: 1, items: 14, missing_prs: 2, missing_items: 11 },
     });
     const lines = screen.getAllByTestId('milestone.missing.item');
     expect(lines).toHaveLength(10);
     expect(lines[0]).toHaveTextContent('Pull request Pull request (details unavailable) is not merged yet');
     expect(lines[1]).toHaveTextContent('Checklist item not done: Checklist item (text not readable here)');
-    expect(screen.getByTestId('milestone.missing.prs')).toHaveAttribute('href', `/o/${t.org}/milestones/${M1}/prs`);
-    expect(screen.getByTestId('milestone.missing.items')).toHaveTextContent('Show all 11 checklist items');
-    expect(screen.getByTestId('milestone.items.show-all')).toHaveAttribute('data-total', '11');
+    // each way with the hub's number of the missing ones, to the list of only these
+    const lists = `/o/${t.org}/milestones/${M1}`;
+    expect(screen.getByTestId('milestone.missing.prs')).toHaveTextContent('Show all 2 missing pull requests');
+    expect(screen.getByTestId('milestone.missing.prs')).toHaveAttribute('href', `${lists}/prs?missing=1`);
+    expect(screen.getByTestId('milestone.missing.items')).toHaveTextContent('Show all 11 open checklist items');
+    expect(screen.getByTestId('milestone.missing.items')).toHaveAttribute('href', `${lists}/items?missing=1`);
+    // the sections name the hub's number of all of them, not of the ten it sent
+    expect(screen.getByTestId('milestone.items.show-all')).toHaveAttribute('data-total', '14');
+    expect(screen.getByTestId('milestone.items.show-all')).toHaveAttribute('href', `${lists}/items`);
+    expect(screen.getByTestId('milestone.prs.show-all')).toHaveAttribute('data-total', '12');
   });
 
   it('keeps the three sections closed by default, so what is missing stands once on the page', async () => {
@@ -493,7 +505,7 @@ describe('what a milestone shows besides', () => {
   it('shows nothing of "What is missing" while the hub names nothing missing', async () => {
     const t = await milestoneWorld();
     const answer = await showAnswer(t);
-    await page(t, { ...answer, missing: { prs: [], items: [] } }, `/o/${t.org}/milestones/${M1}`);
+    await page(t, { ...answer, missing: { prs: [], items: [] }, missing_items: [] }, `/o/${t.org}/milestones/${M1}`);
     expect(screen.queryByTestId('milestone.missing')).toBeNull();
     expect(screen.getByTestId('milestone.prs.section')).toHaveAttribute('data-open', 'false');
     expect(screen.getByTestId('milestone.items.section')).toHaveAttribute('data-open', 'false');
@@ -568,6 +580,28 @@ describe('the full lists of a milestone', () => {
     expect(screen.getByTestId('milestone.link-task')).toBeInTheDocument();
   });
 
+  it('finds a task by its title and orders the tasks by the time they were added and by title', async () => {
+    const t = await milestoneWorld();
+    putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow, taskRow(t, { task_id: TASK2 }) as TaskRow]);
+    const second = title(t, TASK2, 'Alpha');
+    putEvents(t.store, t.wg, [
+      title(t, TASK, 'Beta'),
+      { ...second, scopeSeq: 2, header: { ...second.header!, id: 'title-2' } },
+    ]);
+    const tasks = [taskLink(t), { ...taskLink(t), id: LINK2, task_id: TASK2 }];
+    await page(t, { ...(await showAnswer(t)), tasks }, `/o/${t.org}/milestones/${M1}/tasks`, 'milestone.task');
+    const shown = () => screen.getAllByTestId('milestone.task').map((row) => row.dataset.task);
+    expect(shown()).toEqual([TASK, TASK2]);
+    expect(screen.getByTestId('milestone.tasks.page.sort')).toBeInTheDocument();
+    for (const sort of ['reverse', 'name']) {
+      cleanup();
+      open(t, `/o/${t.org}/milestones/${M1}/tasks?sort=${sort}`);
+      await waitFor(() => expect(shown()).toEqual([TASK2, TASK]));
+    }
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'beta' } });
+    await waitFor(() => expect(shown()).toEqual([TASK]));
+  });
+
   it('lists the checklist with its search and the form to add an item', async () => {
     const t = await milestoneWorld();
     await page(t, await showAnswer(t), `/o/${t.org}/milestones/${M1}/items`, 'milestone.checklist-item');
@@ -575,6 +609,7 @@ describe('the full lists of a milestone', () => {
     expect(screen.getByTestId('milestone.add-item')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'team' } });
     expect(screen.getAllByTestId('milestone.checklist-item').map((row) => row.dataset.item)).toEqual([ITEM2]);
+    expect(screen.getByTestId('milestone.items.page.sort')).toBeInTheDocument();
   });
 
   it('finds no item by a text this browser cannot open', async () => {
@@ -592,7 +627,7 @@ describe('the full lists of a milestone', () => {
   it('says when a list is empty and while it is read', async () => {
     const t = await milestoneWorld();
     const answer = await showAnswer(t);
-    t.client.on(`GET ${onePath(t, M1)}`, () => ({ ...answer, prs: [], tasks: [], items: [] }));
+    serve(t, M1, { ...answer, prs: [], tasks: [], items: [] });
     open(t, `/o/${t.org}/milestones/${M1}/tasks`);
     expect(screen.getByTestId('milestone.tasks.page.loading')).toBeInTheDocument();
     expect(await screen.findByTestId('milestone.tasks.page.empty')).toHaveTextContent('No task yet.');
@@ -615,11 +650,68 @@ describe('the full lists of a milestone', () => {
       if (fail) throw new HubError('unavailable', 503);
       return answer;
     });
+    t.client.on(`GET ${onePath(t, M1)}/prs`, () => ({ prs: answer.prs, next_cursor: null, total: 2 }));
     open(t, `/o/${t.org}/milestones/${M1}/prs`);
     await screen.findByTestId('milestone.prs.page.error');
     fail = false;
     await retryLoadError('milestone.prs.page.error', 'unavailable');
     expect(await screen.findAllByTestId('milestone.pr')).toHaveLength(2);
+  });
+
+  it('shows a failed first page of the list as the shared load error too', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    serve(t, M1, answer);
+    let fail = true;
+    t.client.on(`GET ${onePath(t, M1)}/tasks`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { tasks: answer.tasks, next_cursor: null, total: 1 };
+    });
+    open(t, `/o/${t.org}/milestones/${M1}/tasks`);
+    await screen.findByTestId('milestone.tasks.page.error');
+    fail = false;
+    await retryLoadError('milestone.tasks.page.error', 'unavailable');
+    expect(await screen.findAllByTestId('milestone.task')).toHaveLength(1);
+  });
+
+  it('reads on by itself page after page, and keeps the rows above a further page that failed', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    serve(t, M1, answer);
+    t.client.on(`GET ${onePath(t, M1)}/items`, (_body, target) => {
+      if (target.includes('cursor=c2')) throw new HubError('unavailable', 503);
+      const second = target.includes('cursor=c1');
+      const items = [answer.items[second ? 1 : 0]];
+      return { items, next_cursor: second ? 'c2' : 'c1', total: 3, item_texts: answer.item_texts };
+    });
+    open(t, `/o/${t.org}/milestones/${M1}/items`);
+    expect(await screen.findAllByTestId('milestone.checklist-item')).toHaveLength(1);
+    readOn('milestone.items.page.rows');
+    await waitFor(() => expect(screen.getAllByTestId('milestone.checklist-item')).toHaveLength(2));
+    readOn('milestone.items.page.rows');
+    expect(await screen.findByTestId('milestone.items.page.more-error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('milestone.checklist-item')).toHaveLength(2);
+    const asked = t.client.calls.filter((call) => call.target.startsWith(`${onePath(t, M1)}/items`));
+    expect(asked.slice(0, 2).map((call) => call.target)).toEqual([
+      `${onePath(t, M1)}/items?limit=50`,
+      `${onePath(t, M1)}/items?limit=50&cursor=c1`,
+    ]);
+  });
+
+  it.each([
+    ['prs', 'milestone.pr', 'No pull request is missing.', '/prs?limit=50'],
+    ['items', 'milestone.checklist-item', 'No checklist item is open.', '?limit=50'],
+  ] as const)('lists only the missing ones of %s', async (part, row, none, read) => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    await page(t, answer, `/o/${t.org}/milestones/${M1}/${part}?missing=1`, row);
+    expect(screen.getAllByTestId(row)).toHaveLength(1);
+    expect(t.client.calls.map((call) => call.target)).toContain(`${onePath(t, M1)}${read}`);
+    cleanup();
+    const u = await milestoneWorld();
+    serve(u, M1, { ...(await showAnswer(u)), prs: [], items: [], missing_items: [] });
+    open(u, `/o/${u.org}/milestones/${M1}/${part}?missing=1`);
+    expect(await screen.findByTestId(`milestone.${part}.page.empty`)).toHaveTextContent(none);
   });
 
   it('keeps the rows of the full list of an ended milestone without forms', async () => {

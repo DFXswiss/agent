@@ -16,7 +16,7 @@
   },
   "agent_exited": {
     "title": "Agent stopped",
-    "body": "Claude Code ended unexpectedly.",
+    "body": "The agent program ended unexpectedly.",
     "action": "Retry the task."
   },
   "agent_gen_mismatch": {
@@ -26,7 +26,7 @@
   },
   "agent_start_failed": {
     "title": "Agent did not start",
-    "body": "Claude Code could not be started.",
+    "body": "The agent program could not be started.",
     "action": "Retry the task."
   },
   "already_assigned": {
@@ -499,6 +499,11 @@
     "body": "Only a person's instruction can switch on a working mode; the session quoted none.",
     "action": "Name the working mode in your instruction, or switch it on on the task page."
   },
+  "mode_stays_on": {
+    "title": "The working mode stays on",
+    "body": "A session cannot switch the coordinator off while its task has an open pull request.",
+    "action": "Let the session work on, or switch the working mode off yourself on the task page."
+  },
   "model_access_unavailable": {
     "title": "No model access",
     "body": "No usable model access is configured for this task.",
@@ -676,7 +681,7 @@
   },
   "question_needs_reason": {
     "title": "Not passed to a person",
-    "body": "A session does not interrupt its work with questions. It decides itself, consistent with what exists, and records the decision with its reason. What only a person can do it records as an open step with its reason; that step stands on this person's start page.",
+    "body": "A session does not interrupt its work with questions. It decides itself, consistent with what exists, and records the decision with its reason. It hands nothing to a person: what is technically impossible for it stands as one sentence in its last answer.",
     "action": "No action needed. The session goes on with its work."
   },
   "quota_exceeded": {

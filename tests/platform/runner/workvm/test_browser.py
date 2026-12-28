@@ -25,7 +25,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import browser, manager, sync, work_cap
+from agent_runner.workvm import browser, browser_helper, manager, remote, sync, work_cap
 from agent_runner.workvm import browser_records as rows
 from agent_runner.workvm.browser import Browsers, BrowserSettings, describe
 from agent_runner.workvm.jobs import ShellResult
@@ -651,6 +651,7 @@ def test_upload_copies_the_workspace_files_into_the_vm(world: World) -> None:
     assert answer["ok"] is True
     [(destination, files)] = world.browser.uploads
     assert destination.startswith("/var/lib/workvm-browser/uploads/")
+    assert remote.classify(browser_helper.upload_argv(destination)) == "browser.upload"  # a placed VM takes it too
     assert files == {"0/a.txt": b"A", "1/b.txt": b"BB", "2/a.txt": b"A"}
     request = world.browser.requests[-1][1]
     assert request == {

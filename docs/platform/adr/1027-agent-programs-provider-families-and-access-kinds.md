@@ -13,6 +13,7 @@ Amended 2026-12-14 (owner decision 14.12.2026, pull request #1069): the second a
 (`codex-app-server`, family `openai`) runs exactly like the first; this supersedes decision 1 for the family `openai`,
 sections 3 and 7 for its credentials, settles open points c and d of section 12 for it and lifts section 13 for it
 except the window (section "Amendment (2026-12-14, pull request #1069)").
+Amended by pull request #3390: every session type - the window, a task handled by an orchestrator session and the hosted orchestrator included - runs on the first and the second program (section 13).
 Statements above that it changes for
 `openai` carry the marker "Amended 2026-12-14 for `openai`": the Summary, decision 1 of section 1, sections 3, 6, 7
 and 9, rows c and d of section 12, section 13, the first alternative and the second consequence.
@@ -246,6 +247,7 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
   The task page and `agent-platform task show`
   name the missing part.
   Nothing is tried on another program, family or access kind.
+  After `credential` the task continues by itself once its owner stores a record of the pinned kind, for both agent programs alike (ADR-079 section 4).
 - **What the hub decides for these sessions** (rule E-76, `agent_hub.agents.programs`): the model a session runs (the
   task's model of the family's table, else the family's named default model, `FAMILY_DEFAULTS`; none - the program's
   own default - only for a family without a named default, amendment of 2026-12-13), the family's allow-list with
@@ -400,7 +402,10 @@ the owner's and are not decided here; each is applied in its most restrictive re
     Google's ACP page lists the flags, but not how they act in an ACP session.
   - Applied until decided: To be checked against the pinned binary before a device announces `agent.antigravity-cli` (part of the sandbox acceptance of ADR-021); where one is not honoured, the driver ends the ACP session and starts a new one with the new model, and the golden blocks the update and telemetry endpoints by its egress rule (only port 7700).
 
-### 13. Tasks that run only the first agent program for now
+### 13. Tasks that do not run the third agent program
+
+*Amended by pull request #3390: every session type runs on the first and the second program, by the same commands and routes (last list of this section).
+What the older paragraphs of this section say of the second program no longer holds.*
 
 *Amended 2026-12-14 (owner decision 14.12.2026, section "Amendment (2026-12-14, pull request #1069)", point 1): for
 the second program this section is lifted except the window (`start: true`), which stays a follow-up.
@@ -412,7 +417,7 @@ ADR-544: the person attaches to the first program's terminal and types) and a se
 orchestrator run only `claude-code` for now: the orchestrator's second MCP server is wired for the first program only,
 and a window is that program's terminal.
 A request that names another program for such a task is `400
-request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is never pinned at all.
+request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator was never pinned at all until pull request #3390.
 A workgroup
 default of another program does not apply to a captured task, an analysis or a window: it takes `claude-code` with
 the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.within`).
@@ -445,12 +450,24 @@ What this section limits holds now as follows:
   as the first program's checkpoint (`agent_kind` `codex-app-server`; it is restored only into a session of the same
   program).
   The details `subagents`, `profile` and `restore` remain only for the third program.
-- **A window of the agent tool** (`start: true`) runs only the first program, the one with a terminal frontend:
-  another known program it names is `409 combination_unavailable` with the reason `terminal_window` (follow-up #1074),
-  and a workgroup default of another program gives it the first program.
-- **The hosted orchestrator** keeps the first program: it is never pinned and runs on its owner's subscriptions.
-- A task handled by an orchestrator session runs only the first program (the owner's decision of 2026-12-13,
-  ADR-1012 section 1); another program it names is `400 request_invalid` at `/agent_program`.
+
+Amended by pull request #3390: every session type runs on both programs, so the only program section 13 still limits is the third one.
+
+- **A window of the agent tool** (`start: true`) runs the first and the second program: both have a terminal in the guest ([ADR-544](544-window-ssh-tmux-attach.md), "Both agent programs").
+  The third program it names is `409 combination_unavailable` with the reason `terminal_window`, and a workgroup default of the third program gives it the first program.
+- **A task handled by an orchestrator session** runs the first and the second program ([ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) section 7 (b)); the third program it names is `400 request_invalid` at `/agent_program`.
+- **The hosted orchestrator** runs the first and the second program on the subscriptions of an organization of its owner ([ADR-320](320-hosted-orchestrator.md) section 1).
+  A request for it takes only the access kind `subscription` (`400 request_invalid` at `/access_kind`).
+  The access kind of a pin decides nothing for it: on neither program does it run on an API key, and which of the organization's subscriptions serves it is decided by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2.
+  A request that names no combination takes the default of its workgroup when that is a subscription of the first or the second program, else the program of the model it names.
+  Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): the free one with the highest selection figure wins, and while none is free the one released first.
+  A tie favours no program: it goes to the subscription with the fewest placements, then to the smallest ID of the record.
+  The second program chosen like this is pinned; the first one needs no pin, because a hosted orchestrator without one walks the subscriptions of the first program.
+- **Devices.**
+  A window and a hosted orchestrator of the second program go only to a device whose runner announced `program.sessions`; without one the session waits with `combination_unavailable` (`device_runtime`), as it does without the program's runtime.
+  The device state names the guest change a window needs (`guest_change`), and the runner starts it only in a VM whose guest holds it.
+- **The web app.**
+  A task of the second program has the first program's terminal tab (`?tab=terminal`, 06-web.md §5.2a) under its own name, and a task started on it, an analysis and the orchestrator's page open there; only a task of the third program opens the chat instead.
 
 ## Sources
 
@@ -651,6 +668,7 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    records and its access exactly as those of the first program.
    A difference that the implementation finds is a
    defect to be fixed, not a rule.
+   *Amended 2026-12-27:* [ADR-3383](3383-one-registry-names-the-subscription-kinds.md) names the subscription kinds in one registry and finds such differences by a check; a sentence of this record that keeps one is superseded.
 2. **Credentials: owner records under `CK`, the first program's dual path.**
    `openai_api_key` and
    `openai_subscription` are records of the owner sealed under the owner's credential key `CK`, exactly like
@@ -666,7 +684,12 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
    an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a central executor and renewed and measured by the central executor the hub elects ([KONZEPT E-95](../KONZEPT.md#e-95)); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
    *Amended 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of an owner is measured by its ID, at once after its login, and the hub keeps each reading under that record's own keys.*
-   The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.program_step`).
+   *Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: both programs alike for a person"): a person and an organization hold up to 200 records of the kind each, and the sealed use of a record says whom it serves, as for the first program.*
+   *Amended a third time on 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): the lists, the figures and the routes by ID serve the subscriptions of both families alike, in one list with one shape.*
+   *Amended a fourth time on 2026-12-27 by ADR-1882 (section "Built: the need of every login"): every record, a person's included, reports what it needs like one of the first program.*
+   The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.own_step`).
+   *Amended a fifth time on 2026-12-27 by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2 ("one walk for both agent programs"): a session of the family goes through the walk of the first program - the owner's own record first, the organization's where the crossing rules allow it, all of them in one ranking.*
+   *An own record that reports the need of a login serves no session until it is renewed, and the organization's subscriptions serve instead without a setting (`agent_hub.models.access.own_refusal`), as with the first program.*
    The access takes the first program's
    dual path:
    - **relay** while a central executor that announced `central.relay` is online (the hub names `relay` in
@@ -710,6 +733,7 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    The owner adds, checks, renews and removes both records on the same
    page and with the same commands as the first program's records; the session context and the task page name the
    access as for the first program.
+   *Amended 2026-12-27 by ADR-1882: the own subscription of this family is also a row of "Manage subscriptions" and of `subscriptions list`, managed there by its ID like every other one.*
 5. **Security exceptions kept** (each holds for the second program although the rest is identical):
    1. *Attack-suite gate per pinned binary.*
       Every pinned version of the program passes its own run of the attack suite
@@ -726,8 +750,7 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
       `codex_runtime.DISABLED_FEATURES` keeps
       `multi_agent` and `shell_tool` off, and the program's sandbox stays off with every file change decided by the
       guest (amendment of 2026-12-13, point 5); subagents come only through `subagent.request`, as for the first program.
-6. **Follow-up, not decided here.**
-   The window of the agent tool (`start: true`, section 13) for the second program;
-   until it is built, such a request stays `400 request_invalid` at `/agent_program`.
+6. **The window.**
+   The window of the agent tool (`start: true`, section 13) runs the second program as well since pull request #3390 (last list of section 13).
    The feature switch of section 8
    is unchanged by this amendment.

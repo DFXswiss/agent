@@ -22,18 +22,19 @@ from agent_hub.credentials import records as records_module
 from agent_hub.crypto.encoding import P, b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.kdf import hkdf
-from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import transaction
 from agent_hub.models import access, candidate_rows, jobs, verdict_key
 from agent_hub.models.verdict_key import VerdictKey
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import shared, store, summary, verdict
-from tests.platform.hub.models.candidate_support import key_of, owners, seed
+from tests.platform.hub.models.candidate_support import PROGRAM, ended, key_of, owners, programs, seed, seeded
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_subscription_summary_org import _platform as platform_log
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries
 
+KINDS = ("claude_subscription", PROGRAM)
+"""The kinds of a subscription of an organization: the first and the second agent program's."""
 ORG_ROWS = "SELECT credential_id, verdict, mac, key_id FROM hub.access_candidate WHERE org_id = %s AND platform = %s"
 RECEIVED = (
     "SELECT (SELECT md5(string_agg(c.id::text || c.version || encode(c.ct, 'hex') || encode(c.sig, 'hex'), ','"
@@ -79,6 +80,14 @@ class Counted:
 def _read(keys: Keys, key: VerdictKey | None = None, platform: Any = None) -> candidate_rows.Prepared:
     with transaction(keys.hub.pool) as connection:
         return candidate_rows.read(connection, UUID(keys.org), platform, keys.hub.clock(), key or key_of(keys))
+
+
+def _verdicts(found: candidate_rows.Prepared) -> dict[UUID, str]:
+    """The verdict of every subscription of the list, of either agent program."""
+    return {
+        **dict(zip([release.id for release in found.releases], found.verdicts, strict=True)),
+        **{program.id: program.verdict for program in found.programs},
+    }
 
 
 def _current(keys: Keys, platform: Any = None) -> candidate_rows.Prepared:
@@ -143,21 +152,23 @@ def test_the_mac_binds_every_part_with_its_length() -> None:
 # --- reading a list ---
 
 
-def test_without_the_key_every_candidate_is_judged_in_the_request_and_nothing_is_written(keys: Keys) -> None:
-    seed(keys, owners(keys, 2), 4)
+@pytest.mark.parametrize("kind", KINDS)
+def test_without_the_key_every_candidate_is_judged_in_the_request_and_nothing_is_written(keys: Keys, kind: str) -> None:
+    records = seeded(keys, kind, 4)
     with transaction(keys.hub.pool) as connection:
         found = candidate_rows.read(connection, UUID(keys.org), None, keys.hub.clock(), None)
     assert found == _current(keys)
-    assert len(found.releases) == 4
-    assert found.verdicts == [verdict.VERIFIED] * 4
+    assert _verdicts(found) == dict.fromkeys(records, verdict.VERIFIED)
+    assert set(found.readings) == set(records)
     assert keys.rows("SELECT count(*) FROM hub.access_candidate")[0][0] == 0
     assert keys.rows("SELECT count(*) FROM hub.access_candidate_list")[0][0] == 0
 
 
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_first_read_builds_the_rows_and_the_next_takes_them_without_a_check(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    records = seed(keys, owners(keys, 3), 6)
+    records = seeded(keys, kind, 6)
     counted = Counted(monkeypatch)
     received = keys.rows(RECEIVED)
     first = _read(keys)
@@ -217,10 +228,11 @@ def test_readings_and_need_marks_are_read_live_with_the_rows(keys: Keys, monkeyp
     ],
     ids=["mac", "verdict", "author key", "key id", "version", "owner"],
 )
+@pytest.mark.parametrize("kind", KINDS)
 def test_a_changed_row_is_ignored_judged_again_and_written_again(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, change: str
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, change: str, kind: str
 ) -> None:
-    records = seed(keys, owners(keys, 2), 4)
+    records = seeded(keys, kind, 4)
     first = _read(keys)
     built = _rows(keys)
     with keys.hub.pool.connection() as connection:
@@ -232,12 +244,12 @@ def test_a_changed_row_is_ignored_judged_again_and_written_again(
     assert _rows(keys) == built
 
 
-def test_a_forged_verdict_is_never_taken(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_forged_verdict_is_never_taken(keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     """A record signed by nobody the owner trusts is `unverifiable`; a database writer who marks its row `verified`
     with any MAC it can make (no key) has it judged again, and it stays `unverifiable`."""
-    holder = owners(keys, 1)
-    [forged] = seed(keys, holder, 1, signer=Identity.generate().sig)
-    assert _read(keys).verdicts == [verdict.UNVERIFIABLE]
+    [forged] = seeded(keys, kind, 1, forged=True)
+    assert _verdicts(_read(keys)) == {forged: verdict.UNVERIFIABLE}
     [(row_verdict, mac)] = keys.rows("SELECT verdict, mac FROM hub.access_candidate WHERE credential_id = %s", forged)
     assert row_verdict == verdict.UNVERIFIABLE
     with keys.hub.pool.connection() as connection:
@@ -246,7 +258,7 @@ def test_a_forged_verdict_is_never_taken(keys: Keys, monkeypatch: pytest.MonkeyP
             (hmac.new(b"guessed", bytes(mac), hashlib.sha256).digest(), forged),
         )
     counted = Counted(monkeypatch)
-    assert _read(keys).verdicts == [verdict.UNVERIFIABLE]
+    assert _verdicts(_read(keys)) == {forged: verdict.UNVERIFIABLE}
     assert counted.reset() == (1, 1)
     assert keys.rows("SELECT verdict FROM hub.access_candidate WHERE credential_id = %s", forged) == [
         (verdict.UNVERIFIABLE,)
@@ -263,20 +275,20 @@ def test_a_forged_verdict_is_never_taken(keys: Keys, monkeypatch: pytest.MonkeyP
     ],
     ids=["signature", "ciphertext", "header"],
 )
+@pytest.mark.parametrize("kind", KINDS)
 def test_changed_record_bytes_under_the_same_version_are_judged_again(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, change: str, expected: str
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, change: str, expected: str, kind: str
 ) -> None:
     """The digest of the stored bytes is in the MAC: bytes changed behind the hub's back, version and time unchanged,
     are checked again through the current path."""
-    records = seed(keys, owners(keys, 1), 3)
+    records = seeded(keys, kind, 3)
     _read(keys)
     with keys.hub.pool.connection() as connection:
         connection.execute(change, {"record": records[0]})
     counted = Counted(monkeypatch)
     found = _read(keys)
     assert counted.reset() == (1, 1)
-    by_id = dict(zip([release.id for release in found.releases], found.verdicts, strict=True))
-    assert by_id[records[0]] == expected
+    assert _verdicts(found)[records[0]] == expected
     assert found == _current(keys)
 
 
@@ -307,8 +319,11 @@ def test_a_moved_basis_judges_the_owner_s_records_again(
     assert set(_rows(keys)) == set(built)
 
 
-def test_a_rotated_key_judges_every_row_again_under_the_new_key(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    seed(keys, owners(keys, 1), 3)
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_rotated_key_judges_every_row_again_under_the_new_key(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    seeded(keys, kind, 3)
     _read(keys)
     rotated = VerdictKey(b"r" * 32, "rotated-1")
     counted = Counted(monkeypatch)
@@ -319,31 +334,59 @@ def test_a_rotated_key_judges_every_row_again_under_the_new_key(keys: Keys, monk
     assert counted.reset() == (0, 0)
 
 
+@pytest.mark.parametrize("kind", KINDS)
 def test_a_release_that_ends_removes_its_row_and_a_new_one_is_added(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
-    holders = owners(keys, 1)
-    records = seed(keys, holders, 3)
+    records = seeded(keys, kind, 3)
     _read(keys)
-    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", records[0])
+    ended(keys, records[0])
     counted = Counted(monkeypatch)
     found = _read(keys)
     assert counted.reset() == (0, 1)
-    assert set(_rows(keys)) == set(records[1:]) == {release.id for release in found.releases}
-    [added] = seed(keys, holders, 1)
+    assert set(_rows(keys)) == set(records[1:]) == set(_verdicts(found))
+    [added] = seeded(keys, kind, 1)
     found = _read(keys)
     assert counted.reset() == (1, 1)
-    assert added in {release.id for release in found.releases}
+    assert added in _verdicts(found)
     assert found == _current(keys)
     # the ended release's record and reading stay: only the derived row went
     assert keys.rows("SELECT count(*) FROM hub.credential WHERE id = %s", records[0]) == [(1,)]
     assert keys.rows("SELECT count(*) FROM hub.subscription_quota WHERE credential_id = %s", records[0]) == [(1,)]
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_every_release_of_the_list_names_the_kind_of_its_record(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """For both programs, when the record is judged and when its stored row holds."""
+    records = seeded(keys, kind, 2)
+    judge, hold = candidate_rows._judge, candidate_rows._held_rows
+    judged: dict[UUID, str] = {}
+    held: dict[UUID, str] = {}
+
+    def judging(*args: Any, **kwargs: Any) -> Any:
+        found = judge(*args, **kwargs)
+        judged.update({record: release.kind for record, (release, *_) in found[0].items()})
+        return found
+
+    def holding(*args: Any, **kwargs: Any) -> Any:
+        found = hold(*args, **kwargs)
+        held.update({record: release.kind for record, (release, *_) in found.items()})
+        return found
+
+    monkeypatch.setattr(candidate_rows, "_judge", judging)
+    monkeypatch.setattr(candidate_rows, "_held_rows", holding)
+    _read(keys)
+    assert (judged, held) == (dict.fromkeys(records, kind), {})
+    _read(keys)
+    assert held == dict.fromkeys(records, kind)
+
+
 def test_a_record_the_owner_does_not_hold_is_unverifiable_and_gets_no_row(keys: Keys) -> None:
     holders = owners(keys, 2)
     records = seed(keys, holders, 2)
-    release = shared.Release(records[0], UUID(holders[1]), (keys.org,), ())
+    release = shared.Release(records[0], UUID(holders[1]), shared.FIRST_PROGRAM[0], (keys.org,), ())
     with transaction(keys.hub.pool) as connection:
         found = candidate_rows._judge(
             connection, UUID(keys.org), [release], platform=None, key=key_of(keys), now=keys.hub.clock()
@@ -414,8 +457,11 @@ def test_the_platform_mode_has_rows_of_its_own_and_writes_only_at_the_platform_h
 # --- the rebuilds ---
 
 
-def test_rebuild_record_builds_the_lists_its_record_reaches(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    records = seed(keys, owners(keys, 1), 3)
+@pytest.mark.parametrize("kind", KINDS)
+def test_rebuild_record_builds_the_lists_its_record_reaches(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    records = seeded(keys, kind, 3)
     _read(keys)
     keys.execute(
         "UPDATE hub.credential SET version = 2, updated_at = updated_at + interval '1 second' WHERE id = %s", records[0]
@@ -443,11 +489,27 @@ def test_rebuild_record_builds_the_lists_its_record_reaches(keys: Keys, monkeypa
         assert candidate_rows.rebuild_record(connection, records[0], keys.hub.clock()) == 0
 
 
+def test_a_new_subscription_of_the_second_program_reaches_the_list_of_its_organization(keys: Keys) -> None:
+    """`OF_RECORD`: a list built before the organization held the record has no row of it; the use the database writes
+    with the record names the organization, so the write builds its list, and no other."""
+    seed(keys, owners(keys, 1), 1)
+    _read(keys)
+    [record] = programs(keys, 1)
+    with transaction(keys.hub.pool) as connection:
+        assert candidate_rows.rebuild_record(connection, record, keys.hub.clock()) == 1
+    assert record in _rows(keys)
+    found = _read(keys)
+    assert (len(found.releases), [(held.id, held.family, held.primary) for held in found.programs]) == (
+        1,
+        [(record, "openai", True)],
+    )
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_job_builds_both_modes_of_every_named_organization_and_logs_a_failure(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, kind: str
 ) -> None:
-    holders = owners(keys, 1)
-    seed(keys, holders, 2)
+    seeded(keys, kind, 2)
     # without a platform log the mode with the verified platform state has nothing to build
     assert jobs.candidate_rows_pass(keys.hub) == 1
     assert _rows(keys, platform=True) == {}
@@ -499,8 +561,60 @@ def test_the_job_finds_every_list_and_named_organization_page_by_page(
 # --- what the decision takes from them ---
 
 
-def test_the_decision_reads_the_prepared_list(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    seed(keys, owners(keys, 1), 3)
+def test_the_job_finds_an_organization_that_holds_only_the_second_program(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The use the database writes with the record names it (`USES_NEXT`), as one of the first program does."""
+    [record] = programs(keys, 1)
+    monkeypatch.setattr(candidate_rows, "PAGE", 1)
+    org = UUID(str(keys.org))
+    with keys.hub.pool.connection() as connection:
+        assert candidate_rows.known(connection) == [(org, False), (org, True)]
+    ended(keys, record)
+    with keys.hub.pool.connection() as connection:
+        assert candidate_rows.known(connection) == []
+
+
+def test_a_members_subscription_of_the_second_program_is_in_the_list_and_no_session_gets_it_yet(keys: Keys) -> None:
+    """One rule releases both programs, so a member's released subscription of the second one is a row of the list; the
+    decision gives a session only the ones the organization holds (`Release.orderable`), so nothing that counts what
+    is left counts it."""
+    [lent] = seed(keys, owners(keys, 1), 1)
+    keys.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", PROGRAM, lent)
+    [held] = programs(keys, 1)
+    found = _read(keys)
+    assert found.releases == []
+    assert {program.id: program.release.orderable() for program in found.programs} == {lent: False, held: True}
+    assert found == _current(keys)
+
+
+@pytest.mark.parametrize("kinds", [KINDS, KINDS[:1], KINDS[1:]], ids=["both", "first", "second"])
+def test_what_is_asked_ahead_is_asked_for_the_releases_alone(keys: Keys, kinds: tuple[str, ...]) -> None:
+    """`read` with `ahead`: the early answers go with `Prepared.releases` one to one, so a further program's
+    subscription of the same list is not among their records; with none left nothing is asked."""
+    records = {kind: seeded(keys, kind, 3) for kind in kinds}
+    _read(keys)
+    asked: list[tuple[list[UUID], list[UUID]]] = []
+    with transaction(keys.hub.pool) as connection:
+        found = candidate_rows.read(
+            connection,
+            UUID(keys.org),
+            None,
+            keys.hub.clock(),
+            key_of(keys),
+            ahead=lambda ids, holders: asked.append((ids, holders)),
+        )
+    releases = [(release.id, release.owner) for release in found.releases]
+    assert found.stands
+    assert {record for record, _owner in releases} == set(records.get(KINDS[0], []))
+    assert [program.id for program in found.programs] == sorted(records.get(PROGRAM, []))
+    assert [list(zip(ids, holders, strict=True)) for ids, holders in asked] == ([releases] if releases else [])
+    assert found == _current(keys)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_decision_reads_the_prepared_list(keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    seeded(keys, kind, 3)
     _read(keys)
     counted = Counted(monkeypatch)
     scope = access.Scope(UUID(uuid7()), UUID(keys.org), UUID(keys.device.id), None, None, keys.hub.clock())
@@ -508,8 +622,10 @@ def test_the_decision_reads_the_prepared_list(keys: Keys, monkeypatch: pytest.Mo
         reads = access._org_reads(connection, scope)
         outage = access.org_outage(connection, UUID(keys.org), keys.hub.clock(), None)
     assert counted.reset() == (0, 0)
-    assert reads.verdicts == [verdict.VERIFIED] * 3
-    assert len(reads.releases) == 3
+    # the second program's step reads its own records; the first program's walk takes none of them
+    pooled = 0 if kind == PROGRAM else 3
+    assert reads.verdicts == [verdict.VERIFIED] * pooled
+    assert len(reads.releases) == pooled
     assert outage is None
 
 

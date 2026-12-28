@@ -43,7 +43,6 @@ FACTS: dict[str, Any] = {
         "required_operations": ["github.push"],
         "forbidden_operations": ["github.merge"],
     },
-    "may_ask": [],
     "open_points": [],
     "judge": [],
     "limit_seconds": 60,

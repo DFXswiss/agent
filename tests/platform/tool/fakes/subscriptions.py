@@ -1,9 +1,14 @@
-"""Claude subscriptions in the hub fake as `agent_hub.subscriptions.routes` and `store` run them (ADR-090, 03-api.md
-section 4.8):
+"""The subscriptions of both providers in the hub fake as `agent_hub.subscriptions.routes` and `store` run them
+(ADR-090, 03-api.md section 4.8):
 
-- the primary record of a user is the `claude_subscription` row of `HubFake.credentials`; further records live in
-  `records` by ID with their reading (`readings`, by ID; the primary one's under the user's ID);
+- the primary record of a user of either provider is the row of its kind in `HubFake.credentials`; further records live
+  in `records` by ID with their reading (`readings`, by ID; the first provider's primary one's under the user's ID);
 - `GET /v1/me/subscriptions`: the caller's records, newest first, with their readings, and `shared` as it is (ADR-703);
+  with `list=one` the records of both providers in one shape (PR-3381), without it the first provider's in the answer of
+  before; with `older` the hub is one before that form: it refuses the parameter (`400 request_invalid`) and serves the
+  second provider's record by its kind alone (`/v1/me/credentials/{kind}`);
+- `PUT /v1/me/credentials/{kind}`: as `HubFake` runs it, each body in `kind_puts`; an `older` hub refuses the field
+  `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
 - `GET /v1/subscriptions/{id}`: an own record, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`);
@@ -11,12 +16,14 @@ section 4.8):
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
 - `GET /v1/me/subscriptions/summary`: the answer in `summary` as it is (SUB-SUMMARY: an answer of the real hub, e.g.
   the shared fixture `contracts/fixtures/api/subscriptions-summary.response/valid/fixed-readings.json`), the queries
-  in `summary_queries`; without one the answer of a hub without any subscription (`empty_variant`, the course only
-  with a span);
+  in `summary_queries` (without `list=one`, for which the source `program` of a row becomes `record`, and without the
+  request an `older` hub refuses for it); without one the answer of a hub without any subscription
+  (`empty_variant`, the course only with a span);
 - `GET /v1/me/subscriptions/usage/hours`: the answer in `hours` as it is (SUB-HOURS), else one hour without use from
   `since`; the queries in `hours_queries`;
 - `GET /v1/orgs/{org}/usage/hours`: the answer in `workspace_hours` as it is (WS-HOURS), else `404 not_found`; the
-  organization and query of every read in `workspace_queries`;
+  organization and query of every read in `workspace_queries`; both answer the next of `hours_orders` first
+  (SUB-HOURS-ORDER);
 - `GET /v1/subscriptions/{id}/limits`: the page of `limits` for the record and cursor as it is (SUB-LIMITS), to the
   record's owner only, else `404 not_found`; the record and query of every read in `limits_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
@@ -26,21 +33,30 @@ section 4.8):
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from agent_runner.crypto.credential import verify_credential
+from agent_runner.crypto.credential import new_header, seal_credential, verify_credential
+from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import uuid7
 
-from ..hubfake import HubFake, Json, Request, now_ms_text
+from ..hubfake import HubFake, Json, Request, User, now_ms_text
+from . import onelist
 
-KIND = "claude_subscription"
+KIND = onelist.FIRST_KIND
+SECOND_KIND = onelist.SECOND_KIND
+PROGRAM_KIND = SECOND_KIND
+KINDS = (KIND, SECOND_KIND)
 
 
 @dataclass
 class Subscriptions:
     records: dict[str, Json] = field(default_factory=dict)
     readings: dict[str, Json | None] = field(default_factory=dict)
+    older: bool = False
+    """A hub before the one list of both providers (module docstring)."""
     announce: bool = False
     """`GET /v1/me/devices` lists `features` (on in the tests of this area; other suites see the rows as before)."""
     outdated: set[str] = field(default_factory=set)
@@ -54,10 +70,13 @@ class Subscriptions:
     programs: set[str] = field(default_factory=set)
     """Devices that announce `login.program`: they run the second agent program's login (`program.login`)."""
     puts: list[Json] = field(default_factory=list)
+    kind_puts: list[Json] = field(default_factory=list)
+    """The bodies of `PUT /v1/me/credentials/{kind}`, refused ones too."""
     conflicts: int = 0
     """The next PUTs answered `409 version_conflict` regardless."""
     raw_list: Json | None = None
-    """An answer of `GET /v1/me/subscriptions` sent as it is (a hub that breaks the contract)."""
+    """An answer of `GET /v1/me/subscriptions` sent as it is (a hub that breaks the contract); in the one list a row
+    that names no kind is the first provider's."""
     refuse_delete: bool = False
     refuse_put: bool = False
     """Every PUT is answered `403 forbidden`."""
@@ -66,6 +85,11 @@ class Subscriptions:
     usage_queries: list[dict[str, str]] = field(default_factory=list)
     usage_knows_subscription: bool = True
     """False: a hub before SUB-USAGE-SESSIONS, which refuses the query parameter `subscription`."""
+    usage_knows_order: bool = True
+    """False: a hub before SUB-USAGE-ORDER, which refuses the query parameter `order`."""
+    usage_orders: list[Any] = field(default_factory=list)
+    """The `order` of the next answers of that route to a request with `order` (SUB-USAGE-ORDER), one each and without
+    figures; then the figures come."""
     duplicates: set[str] = field(default_factory=set)
     """Record IDs the list marks `duplicate` (HOT-39)."""
     needs: dict[str, Json] = field(default_factory=dict)
@@ -88,6 +112,9 @@ class Subscriptions:
     """The answer of `GET /v1/me/subscriptions/usage/hours` (SUB-HOURS), sent as it is; None answers one hour without
     use from `since`."""
     hours_queries: list[dict[str, str]] = field(default_factory=list)
+    hours_orders: list[Any] = field(default_factory=list)
+    """The `order` of the next answers of either route of the hours (SUB-HOURS-ORDER), one each and without figures;
+    then the figures come."""
     workspace_hours: Any = None
     """The answer of `GET /v1/orgs/{org}/usage/hours` (WS-HOURS), sent as it is; None answers `404 not_found` (no
     member, or the feature off)."""
@@ -132,15 +159,34 @@ def add(hub: HubFake, owner: str, record: Json, reading: Json | None = None) -> 
     return str(header["id"])
 
 
+def second(
+    hub: HubFake, user: User, content: object, *, record_id: str | None = None, reading: Json | None = None
+) -> str:
+    """Seed the user's own login of the second provider, sealed by the user, with its reading; its ID."""
+    found = record_id or uuid7()
+    fields = new_header(id=found, owner=user.id, kind=SECOND_KIND, version=1, epoch=1, author=user.id, ts=now_ms_text())
+    record = seal_credential(user.cred_keys[1], fields, body_json(content), user.identity.sig)
+    hub.credentials[(user.id, SECOND_KIND)] = {"record": record, "version": 1}
+    state_of(hub).readings[found] = reading
+    return found
+
+
+def kind_of(record: Json) -> str:
+    """The kind of a stored record; one whose header a test broke is still the first provider's row."""
+    return SECOND_KIND if record["header"]["kind"] == SECOND_KIND else KIND
+
+
 def list_rows(hub: HubFake, user: str) -> list[Json]:
-    """The caller's records as `GET /v1/me/subscriptions` lists them, in the hub's order (`owner_records`: newest
-    change first, then the ID descending): the fake knows no time of a change, so every record of one answer has the
-    same `updated_at` and the IDs decide."""
+    """The caller's records of both providers in the shape of the one list, each with its `record`, in the hub's order
+    (`owner_records`: newest change first, then the ID descending): the fake knows no time of a change, so every record
+    of one answer has the same `updated_at` and the IDs decide."""
     found = state_of(hub)
     listed = []
-    primary = hub.credentials.get((user, KIND))
+    primary, second = hub.credentials.get((user, KIND)), hub.credentials.get((user, SECOND_KIND))
     if primary is not None:
         listed.append((primary["record"], True, found.readings.get(user)))
+    if second is not None:
+        listed.append((second["record"], True, found.readings.get(second["record"]["header"]["id"])))
     for record_id, row in found.records.items():
         if row["owner_id"] == user:
             listed.append((row["record"], False, found.readings.get(record_id)))
@@ -148,7 +194,10 @@ def list_rows(hub: HubFake, user: str) -> list[Json]:
     changed = now_ms_text()
     return [
         {
+            **onelist.SHAPE,
             "id": record["header"]["id"],
+            "kind": kind_of(record),
+            "provider": "openai" if kind_of(record) == SECOND_KIND else "claude",
             "owner_id": user,
             "primary": primary,
             "version": record["header"]["version"],
@@ -164,20 +213,43 @@ def list_rows(hub: HubFake, user: str) -> list[Json]:
     ]
 
 
+BEFORE = ("id", "owner_id", "primary", "version", "epoch", "created_at", "updated_at", "reading", "duplicate", "need")
+"""The fields of a row of the first provider in the answer of before."""
+
+
+def summary_form(answer: Json) -> Json:
+    """An answer of `GET /v1/me/subscriptions/summary` as `list=one` gives it: the source of an own record is `record`,
+    whatever its provider."""
+    answer = deepcopy(answer)
+    for name in ("general", "fable"):
+        for row in (answer.get(name) or {}).get("subscriptions", []):
+            if isinstance(row, dict) and row.get("source") == "program":
+                row["source"] = "record"
+                row.pop("program", None)
+    return answer
+
+
 def install(hub: HubFake) -> None:  # noqa: PLR0915
     found = state_of(hub)
 
     def rows(user: str) -> list[Json]:
-        return list_rows(hub, user)
+        """The records the hub serves by their ID."""
+        return [row for row in list_rows(hub, user) if not found.older or row["kind"] == KIND]
 
     def own(user: str, record_id: str) -> Json | None:
         return next((row for row in rows(user) if row["id"] == record_id), None)
 
     def listing(request: Request, body: Any) -> tuple[int, Any]:
+        one = request.query.get("list") == "one"
+        if one and found.older:
+            return 400, {"error": "request_invalid"}
         if found.raw_list is not None:
-            return 200, found.raw_list
-        found_rows = rows(cast(str, request.user))
-        answer: Json = {"subscriptions": [{k: v for k, v in row.items() if k != "record"} for row in found_rows]}
+            raw = found.raw_list["subscriptions"]
+            named = [onelist.first(row) for row in raw] if one and isinstance(raw, list) else raw
+            return 200, {**found.raw_list, "subscriptions": named}
+        found_rows = [row for row in rows(cast(str, request.user)) if one or row["kind"] == KIND]
+        shape = [name for name in found_rows[0] if name != "record"] if one and found_rows else BEFORE
+        answer: Json = {"subscriptions": [{name: row[name] for name in shape} for row in found_rows]}
         if found.shared is not None:
             answer["shared"] = found.shared
         return 200, answer
@@ -206,7 +278,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             checked = verify_credential(record, key)
         except CryptoError:
             return 400, {"error": "signature_invalid"}
-        if (checked["owner"], checked["kind"], checked["id"]) != (user.id, KIND, record_id):
+        if (checked["owner"], checked["id"]) != (user.id, record_id) or checked["kind"] not in KINDS:
             return 400, {"error": "header_invalid"}
         if checked["epoch"] != user.cred_epoch:
             return 409, {"error": "epoch_stale"}
@@ -229,10 +301,18 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         if row is None:
             return 404, {"error": "not_found"}
         if row["primary"]:
-            hub.credentials.pop((user, KIND))
+            hub.credentials.pop((user, row["kind"]))
         else:
             del found.records[record_id]
-        return 200, {}
+        return 200, {} if found.older else {"kind": row["kind"]}
+
+    original_kind_put = hub.r_credential_put
+
+    def kind_put(request: Request, body: Json, kind: str) -> tuple[int, Any]:
+        found.kind_puts.append(body)
+        if found.older and "same_login" in body:
+            return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
+        return original_kind_put(request, body, kind)
 
     original_devices = hub.r_devices
 
@@ -261,21 +341,38 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         found.usage_queries.append(dict(request.query))
         if "subscription" in request.query and not found.usage_knows_subscription:
             return 400, {"error": "request_invalid"}
+        if "order" in request.query:
+            if not found.usage_knows_order:
+                return 400, {"error": "request_invalid"}
+            if found.usage_orders:
+                nothing: Json = dict.fromkeys(("subscriptions", "people", "people_total"))
+                return 200, {"period": request.query["period"], **nothing, "order": found.usage_orders.pop(0)}
         return 200, found.usage if found.usage is not None else {"period": "five_hour", "subscriptions": []}
 
     def summary(request: Request, body: Any) -> tuple[int, Any]:
         query = dict(request.query)
+        one = query.pop("list", None) == "one"
+        if one and found.older:
+            return 400, {"error": "request_invalid"}
         found.summary_queries.append(query)
         if found.summary_orders:
             return 200, {"at": now_ms_text(), "general": None, "fable": None, "order": found.summary_orders.pop(0)}
         empty = {"at": now_ms_text(), "general": empty_variant(query), "fable": empty_variant(query)}
-        if query.get("cursor") in found.summary_pages:
-            return 200, found.summary_pages[query["cursor"]]
-        return 200, found.summary if found.summary is not None else empty
+        answer = found.summary_pages.get(query.get("cursor", ""), found.summary)
+        if answer is None:
+            return 200, empty
+        return 200, summary_form(answer) if one else answer
+
+    def placed(query: dict[str, str], *figures: str) -> Json:
+        """The answer of the hours without figures and with the next of `hours_orders`."""
+        span = {"since": query["since"], "until": query["until"], "minute": int(query["minute"])}
+        return {**span, **dict.fromkeys(figures), "order": found.hours_orders.pop(0)}
 
     def hours(request: Request, body: Any) -> tuple[int, Any]:
         query = dict(request.query)
         found.hours_queries.append(query)
+        if found.hours_orders:
+            return 200, placed(query, "hours", "lines")
         if found.hours is not None:
             return 200, found.hours
         empty = {"start": query["since"], "tokens": 0}
@@ -291,6 +388,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         found.workspace_queries.append((org, dict(request.query)))
         if found.workspace_hours is None:
             return 404, {"error": "not_found"}
+        if found.hours_orders:
+            splits = ("people", "people_rest", "categories", "categories_rest")
+            return 200, placed(dict(request.query), "hours", "total", *splits)
         return 200, found.workspace_hours
 
     def limits(request: Request, body: Any, record_id: str) -> tuple[int, Any]:
@@ -300,6 +400,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 404, {"error": "not_found"}
         return 200, pages[request.query.get("cursor", "")]
 
+    hub.override("r_credential_put", kind_put)
     hub.override("r_devices", devices)
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/usage/hours", workspace_hours)
     hub.add_route("GET", r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)/limits", limits)

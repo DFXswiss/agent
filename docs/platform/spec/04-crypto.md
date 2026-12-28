@@ -507,9 +507,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
 `cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`, `orchestrator_mission`,
 `orchestrator_repositories`, `orchestrator_instructions`, `orchestrator_state`}; `openai_api_key {key}` and
-`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?}` are the second agent program's API key and subscription login, handled
+`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?, use? {pool, orgs}}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
 the same readers, every device the owner's `CK` reaches).
+A person holds one primary `openai_subscription` record and further ones under the own `CK`, as of `claude_subscription` (ADR-1882 as amended on 2026-12-27).
 An organization holds at most one primary `openai_subscription` record and further ones, its subscriptions of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices every one that holds that key (ADR-1882 as amended on 2026-12-23 and 2026-12-24).
 Its `relogin` `logged_out` is the form of a record an admin logged out: no token, the name and the note kept.
 `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
@@ -922,7 +923,7 @@ Until then key recipients stay as the verified logs say.
 
 Same entry structure with `P‖"platform-log\0"` as signature label; all entries signed by the platform root.
 Types: `root` (seq 0, `pub`), `device_invite` (`invite_id`, `pk_inv`, `expires`), `device_certify`
-(`device`, `pub{kem,sig}`, `invite_id`, `enroll_sig`, `inv_sig` – both over the enrollment text of §3),
+(`device`, `pub{kem,sig}`, `invite_id`, `enroll_sig`, `inv_sig` – both over the enrollment text of §3; `capacity` in one of two signed forms, the one of three counters only once every active device announced `log.capacity`, `contracts/changes/VM-SLOTS.md`),
 `device_decertify` (`device`), `role_grant` / `role_revoke` (`subject` user, `role` = `inviter` or – ADR-079 –
 `operator`), `user_invite`
 (`invite_id`, `pk_inv`, `expires`; `pk_inv` since ADR-043; platform user invitation created by the operator CLI `agent-hub platform invite-user`,
@@ -2324,7 +2325,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: sync, fan-out, audit
 - Data: Task state, owner, timestamps; session state, device, VM ID, parent session, depth, model access kind, model ID; the GitHub identity (record ID) chosen for a task or session (ADR-078)
   - Purpose: countdown, status, limits, identity choice
-- Data: Model access decisions (ADR-818): per session the access the hub ordered (kind, source, the record ID of a further subscription or `operator:<label>` of a token file, a wait time), and per decision its trigger and every candidate subscription with the reason it was excluded, its free quota figure, the time of the reading, the placements counted and its rank;
+- Data: Model access decisions (ADR-818): per session the access the hub ordered (kind, source, the record ID of a further subscription, before 2026-12-27 also `operator:<label>` of a token file, a wait time), and per decision its trigger and every candidate subscription with the reason it was excluded, its free quota figure, the time of the reading, the placements counted and its rank;
   what a session's gateway observed of its access (the status `401`, `403`, `429`, `402` or `model_not_in_plan` with the model ID, the times) and the limits the hub keeps from it (access key, kind, model, record version, times); never a token or a name of a record
   - Purpose: the hub's choice of the subscription, its log, the explanation on the session
 - Data: Main agents (ADR-095): the task's number in its organization (`task.number`), a child session's place below its main agent (`agent_path`), the ID of the newest `task.agent_name` event, and in audit rows the agent as actor and the person it acted for (`on_behalf_of`, a user ID) – counters and IDs; the name itself is sealed like the title
@@ -2336,6 +2337,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The two lists of a core repository, also of a private one, on `develop` and `staging` (ADR-2784, `hub.core_list`, `hub.core_list_row`): per file its fixed path, blob IDs, times and why it was refused;
   per row the name of the test run or endpoint, its time, duration, cores, result and until when it is ignored; never the file itself
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
+- Data: The tests a core repository skips in its code, also a private one (ADR-3234, `hub.core_skip_read`, `hub.core_skip`): the branch and commit read, the number of markers, the times and the code of a failed read;
+  per marker the path of the test file, the line and its kind; never the name of a test or a line of code, which only passes through the hub's memory
+  - Purpose: the number of ignored tests per repository on the overview page of a GitHub owner
 - Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed and changed in the lists (the exception to E-67, ADR-2784 point 6), and the pull request it opened; never a file or a test's output
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: The source of a VM of a measuring run (ADR-2852 point 19, `hub.measuring_source`): GitHub's download links of the commits it needs, for at most some minutes, in no history row and not in the export; whoever holds the link of a private repository can download that commit until GitHub ends it (after about five minutes)

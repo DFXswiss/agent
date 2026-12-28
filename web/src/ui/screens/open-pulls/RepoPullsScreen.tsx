@@ -201,6 +201,7 @@ export function RepoPullsScreen() {
       searchLabel={t('repos.open.repo.search')}
       sorts={sorts}
       filters={filters}
+      filteredByHub
       intro={
         <>
           {/* the filter stands in every state of the read, also while a new age is read or after a failed read */}
@@ -227,9 +228,10 @@ export function RepoPullsScreen() {
       failed={failed}
       {...(more && {
         onLoadMore: () => {
+          // the list asks for no page while one is read (`loading`)
           if (failed) further();
           // the list also asks from an effect (the focus on its last row), where React allows no synchronous update
-          else if (!loading) setPages(String(pages + 1), 'effect');
+          else setPages(String(pages + 1), 'effect');
         },
       })}
       empty={

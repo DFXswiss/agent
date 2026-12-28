@@ -529,10 +529,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-62](#e-62)** (2026-12-03): Die Abos des Betreibers meldet der zentrale Ausführungsdienst der
   Plattform an und nutzt sie über das zentrale Modell-Relay, nie ein Runner-Gerät
   ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
+  **Geschärft am 2026-12-27:** Ein Eintrag, der als Abo zählt, hat immer eine E-Mail-Adresse, bei jeder Art und jeder Quelle.
+  Eine Token-Datei auf einem Gerät kann keine haben, also ist sie kein Abo und kein Zugang mehr; die weiteren Abos des Betreibers mit der Verwendung `pool` ersetzen sie ([ADR-538](adr/538-a-runner-is-only-hardware.md) Abschnitt 5a).
 - **Wortlaut:** „auch die abos verbinden ich will nicht selber machen, du hast doch alle abos, warum hast du sie
   nicht hinzugefügt?“
 - **Bezug:** ergänzt [§4 Punkt 2](#k-4-b2) und [§4 Punkt 4](#k-4-b4); zur Abrechnung [Idee 46](#k-idee-46).
-- **Umsetzung:** gebaut – [ADR-052](adr/052-operator-subscriptions.md) (KOR-23); ihr Verbrauch wird berechnet –
+- **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) und [ADR-538](adr/538-a-runner-is-only-hardware.md) (bis 2026-12-27 auch Token-Dateien, [ADR-052](adr/052-operator-subscriptions.md), KOR-23); ihr Verbrauch wird berechnet –
   [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) (KOR-31).
 
 <a id="e-08"></a>
@@ -1053,6 +1055,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nachtrag (Auftrag des Owners vom 2026-12-24):** Der Hub führt jeden Pull Request selbst vom Veröffentlichen bis zum Merge; keine Person und kein Orchestrator fragt nach einem Schritt.
   Das ändert den Satz „von selbst aktiv wird weiterhin keine Arbeitsweise“ für genau die Arbeitsweise `coordinator`: Solange der Schalter `hub_leads_pulls` an ist (`src/agent_hub/features.json`), schaltet der Hub sie für die verantwortliche Aufgabe jedes offenen Pull Requests eines Kern-Repositorys ein.
   Eine Person schaltet sie wie jede Arbeitsweise aus, und dann bleibt sie aus ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The hub leads every pull request“; [ADR-098](adr/098-working-modes.md) §§2-3).
+- **Nachtrag (Auftrag des Owners vom 2026-12-27):** Solange die Arbeitsweise `coordinator` nicht erprobt ist, ist sie keine Voreinstellung, und eine solche Voreinstellung ist eine Einstellung statt eines Schalters.
+  Das ändert den Nachtrag vom 2026-12-21: Der Schalter `coordinator_default` entfällt, und vorausgewählt ist `coordinator` nur, wenn ein Admin der Organisation sie auf der Seite „Task-Bearbeitung“ einstellt (`default_modes`, ohne Einstellung leer).
+  Dass die Person die Vorauswahl sieht und abwählen kann, bleibt ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The default is a setting“).
+- **Nachtrag (Auftrag des Owners vom 2026-12-28):** Ob der Hub die Pull Requests einer Arbeitsgruppe führt, ist eine Einstellung dieser Arbeitsgruppe statt eines Schalters.
+  Das ändert den Nachtrag vom 2026-12-24: Der Schalter `hub_leads_pulls` entfällt, und der Hub schaltet `coordinator` nur für Aufgaben einer Arbeitsgruppe ein, in der ein Admin der Organisation die Einstellung in den Einstellungen der Arbeitsgruppe eingeschaltet hat (`hub_leads`, ohne Einstellung aus).
+  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein; die schon eingeschalteten bleiben an, bis eine Person sie ausschaltet ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „Whether the hub leads is a setting of the workgroup“).
 
 <a id="e-33"></a>
 
@@ -1219,7 +1227,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Plattform umgeht nie eine Prüfung.
 - **Umsetzung:** teils – Live-Bild mit Klickweitergabe für die Abo-Anmeldung (KOR-73); echte VNC-Verbindung zur
   Anmelde- und Browser-Sandbox für die eigene Identität des Inhabers über das Agentenwerkzeug
-  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt.
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)) oder mit dem Knopf „Bildschirm übernehmen“ auf agent.dfx.swiss (ADR-106 Abschnitt 3a).
   **Neu
   gefasst durch [E-55](#e-55)** (2026-12-04): Die Regel gilt für den handelnden Client, nicht für eine Art von Konto –
   die Prüfung löst der Inhaber des Kontos in einem Client, den er selbst bedient, mit welcher Anmeldemethode auch
@@ -1971,6 +1979,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die VMs sind nicht direkt erreichbar; der Hub und das Gerät leiten nur die verschlüsselten Bytes der
   SSH-Verbindung weiter (SSH ist die Ende-zu-Ende-Verschlüsselung), speichern nichts davon und sehen weder Bildschirm
   noch Tasten.
+  Dasselbe gilt für eine Session des zweiten Agentenprogramms ([E-81](#e-81)): ihre Pane zeigt dessen eigenen Terminal-Client, verbunden mit derselben Session ([ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Both agent programs“, Pull Request #3390).
 - **Wortlaut:** Hintergrund: Der Auftraggeber arbeitete mit Claude Code auf einem entfernten Mac über ein Skript von
   rund 97 Zeilen (Doppelklick, SSH, `tmux new -A`, das echte Claude-Code-TUI lokal, alles läuft entfernt); es
   funktionierte sofort.
@@ -2321,10 +2330,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):
   In `DFXswiss/agent` startet nichts einen aufwendigen Test von selbst, und ein aufwendiger Lauf auf dem Release-Head entfällt.
   An seine Stelle treten die Ergebnisse in `docs/platform/test-results.csv`, die das Release-Gate vor `main` selbst liest; `develop` → `staging` wartet auf keines (Entscheid des Owners vom 2026-12-24).
+  Seit 2026-12-27 lesen auch die leichten Prüfungen beide Listen, auf jedem Pull Request nach `develop` und auf `develop` selbst; eine rote, fehlende oder zu alte Zeile hält `develop` → `staging` ([ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early), Auftrag des Owners vom selben Tag).
+  Einen Pull Request nach `develop` hält nur, was seine eigene Änderung verursacht; jeder andere Grund wird nur genannt.
   Was ein Pull Request testet und misst und was der Release nach `main` braucht, steht nur in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
   Ein grüner Status bleibt bis zum nächsten Lauf stehen, auch wenn ein Ergebnis inzwischen zu alt ist (ADR-2559 Punkt 14).
   Seit 2026-12-26 läuft das Release-Gate wie eine gewöhnliche Prüfung: beim Öffnen und Wiederöffnen, bei jedem Push des Release-Pull-Requests und über den Re-run-Knopf von GitHub, nie nach Zeitplan ([ADR-1065](adr/1065-a38-test-and-review-protocol.md) Abschnitt 13).
   Release-Review und Cloudflare-Security-Review bleiben Pflicht.
+- **Since 2026-12-27 [ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)** (owner order of the same day): the order of the runs of a pull request is fixed.
+  Review 1 of the current head comes first; only without a defect do its light checks start; only when all of them are green may a heavy run start.
+  No start by hand goes around it.
+  Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there.
+  The sentences above that put targeted runs before Review 1 hold for quick checks and light tests only.
+  The whole rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md).
 
 <a id="e-60"></a>
 
@@ -3152,9 +3169,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Seither hat jedes Gerät alle 15 Sekunden neben der Auslastung diese Zahl: den kleinsten der drei freien Anteile von CPU, RAM und Festplatte ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-15).
   Die Festplatte zählt als gemessener freier Platz des Containers weniger dem zugesagten Wachstum und den Zusagen des Hubs, bezogen auf die Grösse des Containers.
   Der Hub berechnet und speichert die Zahl, das Gerät misst und meldet; die Agent API gibt sie in der Geräteliste aus.
-  Die Ja-Nein-Frage „Platz für die VM“ fragt seither auch nach dem Platz für die Arbeits-VM, die eine neue Session erwarten lässt, und unter Geräten gleicher Belegung entscheidet die freie Kapazität statt der Auslastung.
+  Die Ja-Nein-Frage „Platz für die VM“ fragt nur nach der Session-VM, nicht nach einer erwarteten Arbeits-VM ([ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)), und unter Geräten gleicher Belegung entscheidet die freie Kapazität statt der Auslastung.
   Anlass: Am 2026-12-22 um 13:44 UTC band auf allen zwölf Geräten die Festplatte; die Auslastung nannte das grösste Gerät zu 81 % frei, während von seinem gemessenen freien Plattenplatz nur ein Anteil von 0,02 noch nicht zugesagt war, und neue Sessions gingen weiter auf Geräte, auf denen keine Arbeits-VM mehr startete.
   Umsetzung: Pakete ML-21 und ML-22 von [runner-host-inventory.md](runner-host-inventory.md), gleich nach ML-01 mit den Paketen der Platzierung.
+- **Geändert am 2026-12-26 (Auftraggeber):** Eine neue Session, Haupt-Session oder Subagent, geht zuerst in eine laufende Session-VM ihrer eigenen Workgroup und ihres eigenen Agent-Programms, die wirklich Platz für sie hat ([ADR-3028](adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
+  Solange ein Gerät eine solche VM hat, werden nur diese Geräte verglichen; danach gilt die Reihenfolge oben.
+  Nur wenn keine solche VM die Session aufnehmen kann, wird eine neue VM verlangt, und nur dann muss ein Gerät Platz für eine ganze VM haben.
 
 <a id="e-72"></a>
 
@@ -3338,7 +3358,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `agent-platform subscriptions usage` und `hours`).
   Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
   und zählen nicht mit (geändert durch ADR-896 §8, 2026-12-12: mit `workspace_usage` zählt das Diagramm jede Session
-  des aktiven Workspace auf jedem Zugang, Token-Dateien als Pool; `agent_hub.subscriptions.tokens`, `WorkspaceHoursChart`,
+  des aktiven Workspace auf jedem Zugang, bis 2026-12-27 auch Token-Dateien als Pool, seither kein Abo mehr; `agent_hub.subscriptions.tokens`, `WorkspaceHoursChart`,
   `agent-platform subscriptions workspace-hours`).
   **Geschärft durch die Entscheidung des Owners vom 2026-12-11** zur Seite „Wer hat wie viel
   genutzt“, Wortlaut: „diese darstellung macht überhaupt keinen sinn, ich will wissen welcher mitarbeiter wieviel
@@ -3886,8 +3906,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [ADR-641](adr/641-choose-the-model-of-every-task.md) (Modell der Aufgabe) auf.
 - **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
   Mit den Agentenprogrammen von [E-81](#e-81) (Entscheide des Auftraggebers vom 2026-12-13, ADR-1012 §7): die
-  Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
-  mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
+  Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft
+  mit dem ersten und dem zweiten Programm (Pull Request #3390); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
 
 <a id="e-83"></a>
 
@@ -3940,6 +3960,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Von der freien Festplatte bleibt eine feste Reserve frei, ein Zehntel und mindestens 20 GiB, und abgezogen wird, was seit der Messung zugesagt ist; eine neue VM zählt mit dem, was sie beim Start wirklich braucht, höchstens 16 GiB.
      Die Summe der Nenngrössen darf damit grösser sein als das Gerät; an der Reserve kommt nichts Neues dazu, und das Gerät gibt Platz zurück ([ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
      Das ersetzt den früheren Satz, dass die Festplatte auf der Klasse M6 nicht überbucht wird.
+     Gefragt wird so nur für eine VM, die wirklich neu startet: Eine Session, die in eine laufende Session-VM ihrer Workgroup und ihres Programms geht, belegt auf dem Gerät keine ganze VM, und es entscheidet der wirklich freie Platz in dieser VM ([ADR-3028](adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
+     Session-VMs sind nach Workgroup und nach Agent-Programm getrennt; nie teilen sich zwei Workgroups oder zwei Programme eine VM.
      Herleitung der 15 GiB (Messung auf dem Mac Mini M6 der Plattform, 2026-12-14): eine SSD von 256 GB gibt etwa 245 GB = 228 GiB; 12 × 15 = 180 GiB lassen 48 GiB (etwa 52 GB) für macOS, Images und den Runner.
      15 GiB ist die grösste ganze Zahl mit sicherer Reserve: 16 GiB liessen nur 36 GiB, ohne Platz für ein macOS-Update, und 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
   2. **Die einzige Grössenangabe sind die Kerne; ohne sie 1 Kern.**
@@ -4287,6 +4309,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Ein Element, das einen Unterschied macht, ist ein Fehler.
   3. **Unabhängige Platzierung durch den Hub.**
      Der Hub platziert jede VM für sich auf dem am wenigsten ausgelasteten geeigneten Gerät ([E-71](#e-71), [E-76](#e-76)); ob eine verwandte VM auf einem Gerät läuft, ist nie eine Bedingung und nie eine Abkürzung.
+     Das gilt für jede VM, die neu startet.
+     Eine Session, die in eine laufende Session-VM ihrer Workgroup und ihres Programms geht, braucht keine neue VM; sie geht dorthin, wo diese VM läuft ([ADR-3028](adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
   4. **Automatische Neuzuteilung.**
      Kann das gewählte Gerät die VM nicht aufnehmen, gibt der Hub sie ohne Handgriff einer Person einem anderen geeigneten Gerät mit Platz; nur diese VM geht anderswohin, keine andere VM und keine Session wird dafür verschoben, und auch die Aufgabe zieht nicht um.
      Hat kein Gerät Platz, wartet sie sichtbar mit Grund.
@@ -4554,6 +4578,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   A step with `reserved_approval` names the sentence of the rule that reserves it for a person; without such a sentence the session does it itself.
   Each person sees their open steps of every organization in one list until each is closed.
   A session started only to talk answers in the chat ([ADR-2911](adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
+- **Amendment of 2026-12-27:** The open step of a session is gone as well.
+  A session hands nothing to a person and waits for none: the hub refuses `person.request` of a session like a question, and it sends a session back to work whose last answer offers a choice or parks work on a person.
+  The session works its order to the end by its own recommendation and records its decisions.
+  What a protection makes technically impossible for it (a merge grant, the release route into `main`, a passkey) stays undone; it finishes everything else and says in one plain sentence what it did not do and why.
+  Nothing waits for that sentence.
+  The list of a person shows the tasks people assign to them and the steps recorded before; no session adds one.
 
 <a id="e-99"></a>
 
@@ -4577,6 +4607,59 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-76](#e-76) (the hub decides; the runner applies the hub's rule to the VM, which only it knows) and [E-89](#e-89) (the minimum runner version does not rise for it, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
 - **Implementation:** built – pull request #2229 (the amendment to decision 9 in decisions/CLI-355.md and to [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); the release order and the way back are in the amendment to decision 9.
   Point 4: pull request #2346 (the former values, the rollout amendment to decision 9); the change that sets `claude-opus-5-6` is pull request #2367.
+
+<a id="e-100"></a>
+
+### E-100 – The subscriptions of all agent programs are treated the same in every part of the platform
+
+- **Datum:** 2026-12-27
+- **Rule:**
+  1. **No difference.**
+     A subscription of one agent program and a subscription of another are treated the same in the data model, the hub, the runner, the agent tool, the API and the web.
+     No path, right, limit, state, text or figure exists for one program only.
+  2. **What the providers do differently stays hidden.**
+     A technical difference between providers, for example in the way a login runs, stands behind the same commands, routes, states and screens.
+  3. **Older sentences.**
+     A sentence of an older decision record that states a difference is superseded; the change that removes the difference amends it.
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-27: „gpt abos müssen mit claude abos gleichberechtigt sein“ und „stell sicher dass es keinen unterschied gibt!“
+- **Bezug:** Extends the amendment of 2026-12-14 to [E-81](#e-81) from the agent program to its subscriptions.
+  Keeps [E-31](#e-31) and [E-95](#e-95) (every subscription signs in centrally, and only the central executor measures and renews it), for all of them alike.
+- **Umsetzung:** offen – [ADR-3383](adr/3383-one-registry-names-the-subscription-kinds.md), pull request #3383: one registry names the kinds of subscriptions, and a check finds every place that treats one apart.
+  The check fails only on a place the branch itself added against its merge base with develop; one that develop already has is a hint, so two pull requests that pass one by one never turn develop red together.
+  What is still to be repaired stands in `tests/platform/subscription_kinds/`; the rule is built when that list is empty and the check on develop prints no hint, because a place that reached develop without an entry is only a hint.
+
+<a id="e-101"></a>
+
+### E-101 – agent.dfx.swiss shows only data that lies in the hub database exactly as shown
+
+- **Datum:** 2026-12-28
+- **Rule:**
+  1. **Only stored data.**
+     Every value a page of agent.dfx.swiss shows lies in the central database of the hub exactly as the page shows it, before the page asks for it.
+  2. **Nothing is computed for the display.**
+     Neither the client nor the hub computes a shown figure, total, count, order or state when a page asks for it.
+     A value derived from other data is computed by the hub in the background when that data changes, and stored; the request reads the stored result.
+     Selecting and sorting stored rows by a stored value in the database is reading, not computing; an order that follows from anything else is computed beforehand and stored.
+     Only what [E-58](#e-58) already leaves in the client stays there, as named under "Bezug".
+  3. **Nothing is fetched for the display.**
+     Neither the client nor the hub asks GitHub or any other system when a page asks for data.
+     The hub fetches such data in the background and stores it with the time and the outcome of the fetch.
+     A page shows that stored state, also when the last fetch failed or none has run yet.
+  4. **No exception.**
+     What the built state does differently is a defect of priority 1 and stands under [Offene Abweichungen](#d-offen), never as an exception and never as a permission.
+     An older text that lets the client or the hub compute a shown value, or fetch it from another system, when a page asks for it is superseded as far as it contradicts this rule.
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-28: „die website agent.dfx.swiss darf ausschliesslich daten anzeigen welche zentral im agent hub in der datenbank exakt so vorliegen.
+  dass etwas zuerst noch berechnet werden muss oder dass es extern abgefragt werden muss, darf niemals der fall sein.
+  stelle sicher dass diese regel im agent repo zentral unmissverständlich klar dokumentiert ist“
+- **Bezug:** Sharpens [E-58](#e-58): the hub no longer computes a shown value while it answers, it computes it beforehand and stores it.
+  Extends [E-93](#e-93) from GitHub data to every piece of data a page shows.
+  Keeps [E-87](#e-87) (every call within 100 ms), [E-50](#e-50) (everything is stored centrally) and [E-70](#e-70) (search, filters and a sort on the pages of full lists).
+  Changes, as far as they contradict it, [E-84](#e-84) point 8 (the hub computes the result of the public price calculator from the visitor's input) and [E-39](#e-39) (the live picture of the remote control on agent.dfx.swiss); both functions stay ordered, and how they are built today is an open deviation.
+  Keeps [E-46](#e-46) (no recording of screen content): how a live picture, also the one of [Idee 28](#k-idee-28), meets both rules is not solved yet and stands in the same row of the open deviations.
+  Keeps [E-67](#e-67) (no second copy): a stored result that is derived from other data is none.
+  What E-58 leaves in the client stays there: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
+- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds") and `REVIEW.md` ("A page shows only what the database holds").
+  No complete list of the places that still compute or fetch at request time exists yet, only the partial ones [frontend-logic-inventory.md](frontend-logic-inventory.md) and [github-request-inventory.md](github-request-inventory.md); the complete list comes first, then one pull request per area.
 
 <a id="regel-pull-request-records"></a>
 
@@ -4617,6 +4700,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
   Das gilt für alle Repositories, mit denen die Plattform arbeitet, aus einer einzigen zentralen Definition und ohne einen Eintrag je Repository; auch der Merge der Plattform und Auto-Merge zählen den Review dann.
   - **Umsetzung:** [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
+- **Ergänzt am 2026-12-27:** Eine CSV-Datei zählt nicht als Änderung: Ein Head, dessen eigene Commits nur CSV-Dateien ändern, behält Review 1 und Review 2.
+  Ebenso behält sie ein Head, dessen Merge des Ziel-Branchs nur in Markdown- und CSV-Dateien in Konflikt stand; eine Markdown-Datei, die ohne Konflikt geändert wurde, ist eine Änderung.
+  - **Wortlaut:** «messzeilen sind csv dateien, csv datein zählen nicht als änderung / auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
+  - **Umsetzung:** [ADR-3588](adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
   Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
@@ -4962,7 +5049,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
-    Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist; er ist in `dev`, `stg` und `prd` aus, und solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
+    Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
     Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und nur für den `test.run` vergleicht ein Test einen Lauf auf einem Gerät mit einem auf zwei Geräten (`tests/platform/hub/stream/test_run_placed_end_to_end.py`, ohne echte VMs).
     Nachtrag (ML-17, Lücke V5 teilweise, wieder aufgenommen aus Pull Request #1845, den #2036 zurückgenommen hatte): Solange der Hub-Schalter `child_anywhere` an ist (`src/agent_hub/features.json`), folgt die erste Platzierung eines Subagenten der einen Reihenfolge aller Kandidaten, das Gerät des Elternteils ohne eigenen Vorzug.
     Bedingung, den Schalter dort einzuschalten, wo er aus ist, ist die Abnahme nach ADR-1774 Abschnitt 6.
@@ -4974,7 +5061,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
     `AGENTS.md` nennt die Regel noch nicht.
   - Schließt: die Lücken V1 bis V10 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben; `AGENTS.md` ergänzt eine Person.
-    V2, V3 und V9 (`test.run`) schließt [ADR-1776](adr/1776-placed-test-runs.md), sobald sein Schalter `placed_test_runs` an ist (in `dev`, `stg` und `prd` noch aus); offen bleiben V1, V4 bis V8 und V10.
+    V2, V3 und V9 (`test.run`) schließt [ADR-1776](adr/1776-placed-test-runs.md), sobald sein Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); offen bleiben V1, V4 bis V8 und V10.
 - Regel / Stelle: [E-93](#e-93) Nur die zentrale Synchronisierung liest GitHub
   - Gebauter Stand nach Teil 1 von ADR-1869 (#1869): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Hintergrundsynchronisierung der Core-Repositories ([E-83](#e-83)) gibt es, aber nicht jede Lesung bei GitHub läuft über sie.
@@ -4982,7 +5069,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die Bestandsaufnahme jeder Anfrage steht in [github-request-inventory.md](github-request-inventory.md) ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md)).
     Die Messläufe von [ADR-2852](adr/2852-the-hub-measures-develop-every-night.md) lesen GitHub in zwei Hintergrundjobs des Hubs selbst.
     `measuring.publish` liest vor dem Schreiben die beiden Zweige, den offenen Pull Request und die geänderten Listen.
-    `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und kein Code erreicht den Hub.
+    `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und auf diesem Weg erreicht kein Code den Hub.
+    `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
+    Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
     Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
     Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
     Kein Verbraucher liest sie, die Agent-API bietet sie nur hinter dem Schalter `pull_decision_read` an, und die Repositories nur der Übersicht haben keine.
@@ -5042,7 +5131,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (vorgeschlagen) nennt in seiner Zusammenfassung eine Antwort unter 100 ms als p95 und für seine Routen einen Test des p95 unter 100 ms und einen Alarm beim p95; beides ist gebaut.
     Die Alarmregel `agent-hub-pulls-read-slow` ([08-monitoring.md](spec/08-monitoring.md)) meldet erst, wenn das p95 einer der vier Leserouten der Core-Pull-Requests 10 Minuten über 100 ms liegt, gemessen im Histogramm `agent_hub_pulls_read_seconds`, das weniger als die Messgrösse von E-87 erfasst (ADR-1191 Kontext).
     [ADR-048](adr/048-outbox-push-pacing-start-to-start.md) wählt seinen Abstand der Pushes so, dass PERF-03 als p95 höchstens 240 ms bleibt.
-    Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/tasks/test_query_cost.py` (5 s) und `tests/platform/hub/contexts/test_pr_links_timing.py`, `test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
+    Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/tasks/test_query_cost.py` (5 s) und `tests/platform/hub/contexts/test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
     Ebenso `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
     Ebenso `tests/platform/hub/pulls/routes/test_pulls_read_timing.py` und `tests/platform/hub/pulls/test_pulls_read_timing.py` (100 ms als p95 von 200 Aufrufen je Leseroute der Core-Pull-Requests oder je Lesung dahinter).
     Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`), `tests/platform/hub/stream/test_latency.py` (300 ms als p95) und `tests/platform/hub/stream/test_terminal_e2e.py` (Median von der Taste bis zum Echo über das Terminal-WebSocket unter 1000 ms).
@@ -5159,10 +5248,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person)
   - Schließt: ADR-470 Schritt b
 - Regel / Stelle: [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts
-  - Gebauter Stand heute: Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md);
-    der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`,
+  - Gebauter Stand heute: Die Betreiber-Abos liegen zentral: Eine Token-Datei ist seit 2026-12-27 kein Abo und kein Zugang mehr ([ADR-538](adr/538-a-runner-is-only-hardware.md) Abschnitt 5a); alte Dateien löscht der Betreiber.
+    Das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`,
     `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2).
-    Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien.
+    Jedes Plattform-Gerät braucht sie von Hand kopiert.
     Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md))
   - Schließt: ADR-470 Schritt c
 - Regel / Stelle: [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten
@@ -5191,9 +5280,17 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md));
     Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e)
   - Schließt: Die Pull Requests je Bereich in frontend-logic-inventory.md
+- Regel / Stelle: [E-101](#e-101) Computing and fetching when a page asks
+  - Gebauter Stand heute: The hub still computes shown values while it answers a request, for example the figures of the AI value overview ([ADR-1164](adr/1164-ai-value-overview.md)) and of the cost monitoring ([ADR-1010](adr/1010-cost-monitoring.md)), which their records describe as computed or summed in SQL from one snapshot of the request.
+    The hub computes the estimate of the public price calculator from the visitor's input while it answers ([E-84](#e-84) point 8, `GET /v1/public/vm-offers` in [03-api.md](spec/03-api.md)).
+    The live picture of the platform browser ([13-work-vm.md](spec/13-work-vm.md) section 13.6, [Idee 28](#k-idee-28)) reaches the hub only while a page watches it; the relay table `hub.browser_live` holds only the newest frame.
+    The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.
+    [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
+    No complete list of such places exists yet.
+  - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
-    Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;
+    Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;
     der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll;
     auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
     dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm.
@@ -5310,7 +5407,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     damit die nächste Hauptsitzung derselben Aufgabe auf demselben Gerät sein Pairing ohne neue Freigabe übernimmt ("sealed under his credential key, the same way a VM switch already works");
     ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts);
     ein CI-Check läuft auf dem Gerät seines Controllers, kein anderes Gerät übernimmt ihn, weil der Hub keine Kopie des Arbeitsverzeichnisses mehr speichert (seit c3d31e6, [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md), Nachtrag vom 2026-12-12); die VM eines `test.run` platziert der Hub selbst, ohne Kopie am Hub,
-    solange der Schalter `placed_test_runs` an ist ([ADR-1776](adr/1776-placed-test-runs.md); in `dev`, `stg` und `prd` noch aus)
+    solange der Schalter `placed_test_runs` an ist ([ADR-1776](adr/1776-placed-test-runs.md); `src/agent_hub/features.json`)
   - Schließt: Weitergabe von Testläufen und CI-Checks an ein Gerät mit Platz: Entscheid des Auftraggebers zwischen einer Weitergabe durch den Hub ohne Speichern und dieser Bindung (offener Punkt 1A/1B des Nachtrags zu ADR-631), danach Paket noch nicht vergeben –
     entschieden am 2026-12-19 durch [E-92](#e-92): die Bindung wird nicht hingenommen, die Weitergabe kommt ohne Kopie am Hub (Lücken V2 und V6 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)); V2 für `test.run`: [ADR-1776](adr/1776-placed-test-runs.md);
     für Arbeits-VM, Testlauf, Browser-VM, CI-Check und Kind-Session die Pakete ML-18, ML-19, ML-20 und ML-17 von [runner-host-inventory.md](runner-host-inventory.md), gleich nach ML-01 vor allen anderen (Schärfung von E-78 vom 2026-12-22),

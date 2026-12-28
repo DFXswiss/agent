@@ -13,14 +13,15 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
   for such a task like the first program's (`agent_hub.agents.combinations.LOG_PROVIDERS`). The value stays in
   `REASONS`, in the column's closed list (migration `20261223105019_review2_fallback`) and in the device state's
   contract, so the rows that name it are read as before and no older runner meets an unknown value;
-- `credential`: neither the task's organization nor the task owner holds a record of the program's family;
-- `quota`: every subscription of the family the access walk would take (the organization's, then the owner's own,
-  `agent_hub.agents.review_child._access`) is used up by the access decision's own rule (`quota_used_up`): a limit the
-  hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, a `limits.REFUSED_MODEL` of the preferred model) or its newest
-  reading (`quotas.subscription_state`) - and the owner holds no API key of the family;
+- `credential`: neither the task's organization nor the task owner holds a record of the program's family that works;
+- `quota`: every subscription of the family the access walk would take (the owner's own, and the organization's where
+  the crossing rules allow them, `agent_hub.agents.review_child._access`) is used up by the access decision's own rule
+  (`quota_used_up`, `judged`): a limit the hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, `limits.DEFERRED`, a
+  `limits.REFUSED_MODEL` of the preferred model) or its newest reading (`quotas.subscription_state`) - and the owner
+  holds no API key of the family;
 - `start_failed`: a reviewer of the program for this task failed before it worked, within `start_window`
-  (`START_FAILED_SQL`) - for another reason than a lack of room (`capacity_exhausted`), which says nothing about the
-  program or the model;
+  (`START_FAILED_SQL`) - for another reason than a lack of room (`capacity_exhausted`) or a device that gave it no VM
+  (`stalled` before `vm_ready`, ADR-2928), which say nothing about the program or the model;
 - `no_device`: no other device of the workgroup could ever start the reviewer - no active one the scheduler could take
   announces the program's runtime and takes a remote child (`agent_hub.operations.placement.startable`), decided before
   the registration's checks judge the request; the next attempt of a refused reviewer falls back by the same rule
@@ -113,46 +114,48 @@ class Fallback:
 START_FAILED_SQL = (
     "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session_combination sc ON sc.session_id = s.id"
     " WHERE s.task_id = %s AND s.created_at >= %s AND s.state = 'failed' AND s.first_working_at IS NULL"
-    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted' AND sc.agent_program = %s)"
+    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted' AND sc.agent_program = %s"
+    " AND (s.state_reason IS DISTINCT FROM 'stalled' OR EXISTS (SELECT 1 FROM hub.session_transition t"
+    " WHERE t.session_id = s.id AND t.state = 'vm_ready')))"
 )
 """A reviewer of the program for the task failed before it worked, created within `start_window`: the task's sessions
 of the window by the index `session_task` (task, creation), each probing `hub.session_combination` by its primary key
 (only a review child of the second program has a row there, `agent_hub.agents.review_child.pin`). One a device had no
-room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out: full devices never decide the
-model of a review (module docstring)."""
+room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out, and so is one whose start the hub
+ended because its device gave it no VM (`stalled` without a transition `vm_ready`, read by the primary key of
+`hub.session_transition`; `agent_hub.failover.watchdog.PLACE_SECONDS`, ADR-2928): devices never decide the model of a
+review (module docstring)."""
 
 
 def start_failed(connection: Connection, task: UUID, program: str, now: datetime) -> bool:
     """Whether a reviewer of `program` for `task` failed before it worked within `start_window`, for another reason
-    than a device without room (`START_FAILED_SQL`)."""
+    than a device without room or without a VM for it (`START_FAILED_SQL`)."""
     row = connection.execute(START_FAILED_SQL, (task, now - start_window(), program)).fetchone()
     return bool(row is not None and row[0])
 
 
 def quota_used_up(
-    connection: Connection, *, owner_ref: UUID, keys: Sequence[str], family: str, model: str, now: datetime
+    connection: Connection, *, owner: UUID, held: Iterable[Any], family: str, model: str, now: datetime
 ) -> bool:
-    """Whether the subscription of `family` that `owner_ref` holds (the organization or the task owner) is used up for
-    `model` by the access decision's rule (`agent_hub.models.access._subscription_step`): a limit the hub keeps of it
-    under `keys` that holds now - used up (`limits.EXHAUSTED`), refused by its provider (`limits.BLOCKED`) or refusing
-    `model` (`limits.REFUSED_MODEL`) -, or its newest reading with a used-up window (`quotas.subscription_state`)."""
-    from agent_hub.models import limits, quotas  # noqa: PLC0415 - the models package imports the agents package
+    """Whether the own subscription of `family` that `owner` holds is used up for `model` by the access decision's rule
+    (`agent_hub.models.access.own_step`): by one of the limits `held` the hub keeps of it that hold now (`_limited`), or
+    by its newest reading with a used-up window (`quotas.subscription_state`)."""
+    from agent_hub.models import quotas  # noqa: PLC0415 - the models package imports the agents package
     from agent_hub.subscriptions.store import family_reading  # noqa: PLC0415 - the same
 
-    held = [limit for found in limits.active(connection, keys, now).values() for limit in found]
     if _limited(held, model):
         return True
-    reading = family_reading(connection, owner_ref, family)
+    reading = family_reading(connection, owner, family)
     return reading is not None and quotas.subscription_state(reading["windows"], now) is not None
 
 
 def _limited(held: Iterable[Any], model: str) -> bool:
-    """One of the limits `held` of a subscription makes it unusable for `model` (`quota_used_up`)."""
+    """One of the limits `held` of a subscription makes it unusable for a new session on `model` (`quota_used_up`): a
+    deferral as well, which holds for new placements (`access.KEPT`)."""
     from agent_hub.models import limits  # noqa: PLC0415 - the models package imports the agents package
 
     return any(
-        limit.kind in (limits.EXHAUSTED, limits.BLOCKED)
-        or (limit.kind == limits.REFUSED_MODEL and limit.model == model)
+        limit.kind in limits.STATE_KINDS or (limit.kind == limits.REFUSED_MODEL and limit.model == model)
         for limit in held
     )
 
@@ -166,10 +169,11 @@ def judged(
     model: str,
     now: datetime,
 ) -> tuple[set[UUID], bool]:
-    """The usable ones among the records `records` of one organization that holds further ones (ADR-1882), and whether
-    another one is used up: each by `quota_used_up`'s rule over its own limits - the `primary` one also over those of
-    the family's key `primary_key` - and its own newest reading. One that needs a login (`access.NEEDS_LOGIN`) is
-    neither usable nor used up. Three statements for all of them, never one per record (ADR-1191)."""
+    """The usable ones among the verified records `records` of one organization (ADR-1882,
+    `review_child._verified`), and whether another one is used up: each by `quota_used_up`'s rule over its own limits -
+    the `primary` one also over those of the family's key `primary_key` - and its own newest reading. One that needs a
+    login (`access.NEEDS_LOGIN`) is neither usable nor used up. Three statements for all of them, never one per record
+    (ADR-1191)."""
     from agent_hub.models import access, limits, quotas  # noqa: PLC0415 - as in `quota_used_up`
     from agent_hub.subscriptions.store import readings_of  # noqa: PLC0415 - the same
 
@@ -252,19 +256,24 @@ def models_of_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -
     return found
 
 
+SERVES_OWNER = (
+    "EXISTS (SELECT 1 FROM hub.subscription_use su WHERE su.credential_id = {c}.id AND su.orgs ? {c}.owner_id::text)"
+)
+"""`agent_hub.subscriptions.shared.SERVES_OWNER`, whose imports reach this package (a test keeps both equal): the use of
+an organization's record names the organization."""
 NO_ACCESS = (
     " NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.org_id AND c.kind = %(org_kind)s"
-    " AND c.owner_kind = 'org' AND c.is_primary)"
+    " AND c.owner_kind = 'org' AND c.is_primary AND " + SERVES_OWNER.format(c="c") + ")"
     " AND NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.owner_id"
     " AND c.kind = ANY(%(owner_kinds)s::text[]) AND c.is_primary)"
 )
-"""A task `t` whose organization holds no primary record of the family's subscription and whose owner holds no own
-record of the family (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of `review_child._access`,
-read live, unless a further record of the organization serves (`HOLDS_FURTHER`, `_unstartable`). Each is a probe of the
-unique index `credential_owner_primary`."""
+"""A task `t` whose organization holds no primary record of the family's subscription that serves it and whose owner
+holds no own record of the family (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of
+`review_child._access`, read live, unless a further record of the organization serves (`HOLDS_FURTHER`, `_unstartable`).
+Each is a probe of the unique index `credential_owner_primary`."""
 HOLDS_FURTHER = (
     "EXISTS (SELECT 1 FROM hub.credential h WHERE h.owner_id = t.org_id AND h.kind = {kind}"
-    " AND h.owner_kind = 'org' AND NOT h.is_primary)"
+    " AND h.owner_kind = 'org' AND NOT h.is_primary AND " + SERVES_OWNER.format(c="h") + ")"
 )
 """The organization of the task `t` holds a further record of the kind `{kind}` (ADR-1882): one probe of the index
 `credential_owner_kinds` that stops at its first further row. Whether it serves is `_unstartable`'s to say."""
@@ -293,8 +302,10 @@ def _unstartable(connection: Connection, rows: Iterable[tuple[Any, str, bool]]) 
     """The items among `rows` that cannot start the preferred model - `(item, organization, whether that one holds a
     further record)`, each without a primary and an own record (`NO_ACCESS`): a further record serves only while a
     device of its organization opens it, by the rule of the reviewer's access walk (`shared.taking_further`,
-    `review_child._access`), so what the hub names before a reviewer is asked for is what the request then decides. One
-    statement for the organizations of all of them, none while none holds a further record."""
+    `review_child._access`), so what the hub names before a reviewer is asked for is what the request then decides. The
+    one exception is a record the hub's verdict does not verify: it counts as held here, and the request, which asks the
+    verdict (`review_child._verified`), then falls back with `credential`. One statement for the organizations of all of
+    them, none while none holds a further record."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     found = list(rows)
@@ -361,7 +372,8 @@ def _access_joins(index: int) -> tuple[str, str]:
     further = HOLDS_FURTHER.format(kind=f"%(org_kind_{index})s")
     joins = (
         f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.org_id"
-        f" AND c.kind = %(org_kind_{index})s AND c.owner_kind = 'org' AND c.is_primary LIMIT 1) {org} ON true"
+        f" AND c.kind = %(org_kind_{index})s AND c.owner_kind = 'org' AND c.is_primary"
+        f" AND {SERVES_OWNER.format(c='c')} LIMIT 1) {org} ON true"
         f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.owner_id"
         f" AND c.kind = ANY(%(owner_kinds_{index})s::text[]) AND c.is_primary LIMIT 1) {own} ON true"
     )

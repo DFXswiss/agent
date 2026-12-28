@@ -29,6 +29,13 @@ NOW = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
 CLAUDE = families.FAMILIES["claude"]
 SUBSCRIPTION, API_KEY = CLAUDE.kinds["subscription"], CLAUDE.kinds["api_key"]
 PLATFORM = families.FAMILIES["openrouter"].kinds["platform"]
+PROGRAM_SUBSCRIPTION = families.FAMILIES["openai"].kinds["subscription"]
+"""The injection of the second program's subscription (`openai_subscription`)."""
+ACCOUNT = {"account_id": "test-account-1"}
+"""What a login of the second program carries beside its token."""
+both_programs = pytest.mark.parametrize(
+    ("injection", "account"), [(SUBSCRIPTION, {}), (PROGRAM_SUBSCRIPTION, ACCOUNT)], ids=["first", "second"]
+)
 
 
 def listed(access: dict[str, Any] | None) -> books.Listed:
@@ -71,12 +78,12 @@ def sealing(monkeypatch: pytest.MonkeyPatch, context: Any, *, granted: bool, ope
 
 def opened(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception) -> None:
     @asynccontextmanager
-    async def fake(_context: Any, _owner: str, _kind: str) -> AsyncIterator[dict[str, Any]]:
+    async def fake(_context: Any, _owner: str, _kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
         if isinstance(body, Exception):
             raise body
-        yield body
+        yield {"id": RECORD, "version": 1}, body
 
-    monkeypatch.setattr(cache, "opened", fake)
+    monkeypatch.setattr(cache, "opened_header", fake)
 
 
 def run(found: resolver.ExecutorResolver, item: books.Listed, injection: families.Injection) -> Any:
@@ -105,7 +112,7 @@ def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) ->
     own = listed({"seq": 1, "kind": "subscription", "source": "own"})
     opened(monkeypatch, {"token": "OWNTOKEN"})
     found = run(make(context), own, SUBSCRIPTION)
-    assert (found.value, found.fields) == ("OWNTOKEN", {"owner_id": OWNER})
+    assert (found.value, found.fields) == ("OWNTOKEN", {"owner_id": OWNER, "record_id": RECORD})
     opened(monkeypatch, {"key": "OWNKEY"})
     assert run(make(context), listed({"seq": 1, "kind": "api_key", "source": "own"}), API_KEY).value == "OWNKEY"
     # a body of a further subscription is no own access; a body without its secret does not open
@@ -131,10 +138,10 @@ def shared_record(
         id=RECORD, owner="01a269d0-0000-7000-8000-00000000000b", primary=primary, version=1, record={}
     )
 
-    async def cached_of(_conn: Any, _record: str) -> Any:
+    async def cached_of(_conn: Any, _record: str, _kind: str) -> Any:
         return found if cached else None
 
-    async def fetched(_context: Any, _record: str) -> Any:
+    async def fetched(_context: Any, _record: str, _kind: str) -> Any:
         if isinstance(fetch, Exception):
             raise fetch
         return fetch
@@ -153,13 +160,16 @@ def shared_record(
 SHARED = {"seq": 2, "kind": "subscription", "source": "shared", "subscription_id": RECORD}
 
 
-def test_a_further_subscription_with_its_sealed_use(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    shared_record(
-        monkeypatch,
-        {"token": "SHAREDTOKEN", "use": {"pool": False, "orgs": [ORG]}, "expires_at": "2026-12-13T00:00:00.000Z"},
-    )
-    found = run(make(context, sealed=sealing(monkeypatch, context, granted=False)), listed(SHARED), SUBSCRIPTION)
-    assert (found.value, found.fields) == ("SHAREDTOKEN", {"owner_id": "01a269d0-0000-7000-8000-00000000000b"})
+@both_programs
+def test_a_further_subscription_with_its_sealed_use(
+    context: Any, monkeypatch: pytest.MonkeyPatch, injection: families.Injection, account: dict[str, str]
+) -> None:
+    use = {"pool": False, "orgs": [ORG]}
+    body = {"token": "SHAREDTOKEN", "use": use, "expires_at": "2026-12-13T00:00:00.000Z", **account}
+    shared_record(monkeypatch, body)
+    found = run(make(context, sealed=sealing(monkeypatch, context, granted=False)), listed(SHARED), injection)
+    assert found.value == "SHAREDTOKEN"
+    assert found.fields == {"owner_id": "01a269d0-0000-7000-8000-00000000000b", **account}
 
 
 @pytest.mark.parametrize(
@@ -168,6 +178,7 @@ def test_a_further_subscription_with_its_sealed_use(context: Any, monkeypatch: p
         ({"token": "T", "use": {"pool": False, "orgs": ["other"]}}, False, orders.SEALED_USE),
         ({"token": "T", "use": {"pool": True, "orgs": []}}, False, orders.SEALED_USE),
         ({"token": "T", "use": "x"}, True, orders.SEALED_USE),
+        ({"token": "T"}, True, orders.SEALED_USE),
         ({"token": "", "use": {"pool": True, "orgs": []}}, True, orders.RECORD_INVALID),
         (
             {"token": "T", "use": {"pool": True, "orgs": []}, "expires_at": "2026-12-12T11:00:00.000Z"},
@@ -177,38 +188,47 @@ def test_a_further_subscription_with_its_sealed_use(context: Any, monkeypatch: p
         ({"token": "T", "use": {"pool": True, "orgs": []}, "expires_at": "soon"}, True, orders.TOKEN_EXPIRED),
     ],
 )
-def test_a_further_subscription_that_does_not_serve(
-    context: Any, monkeypatch: pytest.MonkeyPatch, body: dict[str, Any], pool: bool, reason: str
+@both_programs
+def test_a_further_subscription_that_does_not_serve(  # noqa: PLR0917 - the parts of one case
+    context: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    injection: families.Injection,
+    account: dict[str, str],
+    body: dict[str, Any],
+    pool: bool,
+    reason: str,
 ) -> None:
-    shared_record(monkeypatch, body)
+    shared_record(monkeypatch, {**body, **account})
     sealed = sealing(monkeypatch, context, granted=pool)
-    assert run(make(context, sealed=sealed), listed(SHARED), SUBSCRIPTION) == reason
+    assert run(make(context, sealed=sealed), listed(SHARED), injection) == reason
 
 
+@both_programs
 def test_the_pool_use_while_the_organization_may_use_the_operators_subscriptions(
-    context: Any, monkeypatch: pytest.MonkeyPatch
+    context: Any, monkeypatch: pytest.MonkeyPatch, injection: families.Injection, account: dict[str, str]
 ) -> None:
-    shared_record(monkeypatch, {"token": "POOLTOKEN", "use": {"pool": True, "orgs": []}, "expires_at": 5})
+    shared_record(monkeypatch, {"token": "POOLTOKEN", "use": {"pool": True, "orgs": []}, "expires_at": 5, **account})
     sealed = sealing(monkeypatch, context, granted=True)
-    assert run(make(context, sealed=sealed), listed(SHARED), SUBSCRIPTION).value == "POOLTOKEN"
+    assert run(make(context, sealed=sealed), listed(SHARED), injection).value == "POOLTOKEN"
 
 
+@both_programs
 def test_a_pool_use_of_an_owner_without_the_operator_role_is_refused(
-    context: Any, monkeypatch: pytest.MonkeyPatch
+    context: Any, monkeypatch: pytest.MonkeyPatch, injection: families.Injection, account: dict[str, str]
 ) -> None:
     """Review 2, defect 2: `use.pool` counts only for a record whose owner holds the role `operator` in the verified
     platform log (the rule of `Pool.seals`); any other owner's pool record is refused `sealed_use`, also for an
     organization granted the operator's subscriptions."""
-    shared_record(monkeypatch, {"token": "POOLTOKEN", "use": {"pool": True, "orgs": []}})
+    shared_record(monkeypatch, {"token": "POOLTOKEN", "use": {"pool": True, "orgs": []}, **account})
     sealed = sealing(monkeypatch, context, granted=True, operator_owner=False)
-    assert run(make(context, sealed=sealed), listed(SHARED), SUBSCRIPTION) == orders.SEALED_USE
+    assert run(make(context, sealed=sealed), listed(SHARED), injection) == orders.SEALED_USE
     seen: list[str] = []
 
     def recording(owner: str, use: object, org: str) -> bool:
         seen.append(owner)
         return False
 
-    run(make(context, sealed=recording), listed(SHARED), SUBSCRIPTION)
+    run(make(context, sealed=recording), listed(SHARED), injection)
     assert seen == ["01a269d0-0000-7000-8000-00000000000b"]  # the record's owner, not the session's
 
 
@@ -247,10 +267,6 @@ def test_an_order_out_of_form_is_invalid(context: Any, access: Any, injection: f
     assert run(make(context), listed(access), injection) == orders.ORDER_INVALID
 
 
-PROGRAM_SUBSCRIPTION = families.FAMILIES["openai"].kinds["subscription"]
-"""The injection of the second program's subscription (`openai_subscription`)."""
-
-
 def org_header(monkeypatch: pytest.MonkeyPatch, outcome: tuple[str, dict[str, Any]] | Exception) -> list[Any]:
     """The executor's cache of the organization's record: its header ID and body, or the refusal of opening it (the
     organization's key not held, no record)."""
@@ -273,12 +289,14 @@ def test_the_organizations_subscription_of_the_second_program(context: Any, monk
     """ADR-1882 as amended on 2026-12-21, like the organization's first-program subscriptions: an order `shared` of
     the second program's subscription opens the organization's `openai_subscription` record with the organization's
     key and exactly the ordered ID - its token and account; another record, a key this executor does not hold, no
-    record or a login without a token is `unreadable`, never another record and never the owner's own."""
+    record or a login without a token is `unreadable`, never another record and never the owner's own. Its sealed use
+    must allow the organization; a record without one does (amendment of 2026-12-27)."""
+    sealed = sealing(monkeypatch, context, granted=False)
     order = {"seq": 2, "kind": "subscription", "source": "shared", "subscription_id": RECORD}
     token, account = "test-not-a-real-access-token", "test-account-1"
     login = {"token": token, "refresh_token": "r", "account_id": account, "kind": "oauth_login"}
     asked = org_header(monkeypatch, (RECORD, login))
-    found = run(make(context), listed(order), PROGRAM_SUBSCRIPTION)
+    found = run(make(context, sealed=sealed), listed(order), PROGRAM_SUBSCRIPTION)
     assert isinstance(found, families.Secret)
     assert found.value == token
     assert found.fields == {"owner_id": ORG, "account_id": account}
@@ -293,7 +311,11 @@ def test_the_organizations_subscription_of_the_second_program(context: Any, monk
         (RECORD, without_account),  # a login without its account cannot be sent
     ):
         org_header(monkeypatch, outcome)
-        assert run(make(context), listed(order), PROGRAM_SUBSCRIPTION) == orders.UNREADABLE, outcome
+        assert run(make(context, sealed=sealed), listed(order), PROGRAM_SUBSCRIPTION) == orders.UNREADABLE, outcome
+    for use, reason in (({"pool": False, "orgs": [ORG]}, None), ({"pool": False, "orgs": []}, orders.SEALED_USE)):
+        org_header(monkeypatch, (RECORD, {**login, "use": use}))
+        given = run(make(context, sealed=sealed), listed(order), PROGRAM_SUBSCRIPTION)
+        assert (given if isinstance(given, str) else None) == reason
     # an order without the record's ID is no order of it
     no_id = {"seq": 2, "kind": "subscription", "source": "shared"}
     assert run(make(context), listed(no_id), PROGRAM_SUBSCRIPTION) == orders.ORDER_INVALID

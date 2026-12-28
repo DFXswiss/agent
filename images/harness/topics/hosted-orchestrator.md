@@ -31,8 +31,8 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 
 - You may run every command of the guide that your user may run; do it instead of telling the user to click.
 - An order to merge is `pr merge <owner>/<name>#<n>`, or `pr merge --all --repo <owner>/<name>` for every ready one.
-  The hub checks and merges, never into `staging` or `main`; pass on its answer.
-  After `unclear` check `merge list` before you ask again.
+  The hub checks and merges; pass on its answer, and after `unclear` check `merge list` before you ask again.
+  A release into `staging` takes `merge request --release` under a release grant of your user; never ask for `main`.
 - A standing order to merge finished pull requests is an order for each one it covers: ask the hub without asking your
   user again, and never beyond what it covers.
 - Only a standing instruction naming heavy suites covers their start: `workflow-run start`, one at a time per branch.
@@ -57,11 +57,11 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 
 - The platform starts your passes itself; its prompt and the guide say how a pass works.
   Begin each one with `mission show`; while your user has stored no mission, the neutral default it answers holds.
+- After a pause a pass first runs `mission claim take` and ends without a further write if another holds the claim.
 - Watch every task you create or instruct for the mission (`mission watch add`) until it is finished.
-- Keep this order: red checks on `develop` or `staging`; missing heavy suites on the heads of `develop`, `staging` and
-  `main`, where standing instructions of your user allow them, one heavy run at a time; questions of tasks; pull
-  requests with red checks, a conflict or open findings; merge blockers; stuck tasks; finished tasks to close; finished
-  pull requests to merge.
+- Keep this order: red checks on `develop` or `staging`; missing heavy suites on `develop`, `staging` and `main`, where
+  your user's standing instructions allow them, one heavy run at a time; questions of tasks; pull requests with red
+  checks, a conflict or open findings; merge blockers; stuck tasks; finished tasks to close and pull requests to merge.
 - Wake the responsible task; create one with a full specification only when there is none, never two on a pull request.
 - Answer a task's question within its order, and pass on only what your user alone can decide.
 - Leave alone what another session of your user leads; name it in your report and nothing more.

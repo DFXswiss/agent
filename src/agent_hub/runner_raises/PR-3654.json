@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner may run the command of a placed test run a second time on the session's own device when a restart comes between the end of the run and the end of its operation, its kept result is gone and the hub places no test runs any more"}

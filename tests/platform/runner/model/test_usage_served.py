@@ -1,99 +1,164 @@
 """U-RUN-model (KOR-75, ADR-103 section 1): towards a hub whose device state has `subscriptions.api >= 2` a `usage`
-item names the subscription record that served the request (`model.served`): the owner's own primary record,
-the record of a shared pool entry `sub-<id>` - also after the renewal dropped the binding (the label and access key
-the last resolution stored, ADR-103 section 5) -, the record a session of the second program runs
-on, and nothing for a token file of the operator, for a session without a stored label that was provisioned from the
-pool once, or for any other access; an older hub gets no `subscription_id`."""
+item names the subscription record that served the request (`model.served`): the one the guest's record names, which
+every delivered credential carries for a guest with the change `USAGE-SERVED-BY` - the owner's own record, the record of
+a shared pool entry `sub-<id>` or of the second program's order. The usage of a subscription a session left meanwhile
+still counts for it (Review 2 of #3249). An older guest or relay names nothing: its usage counts for the
+session's record while the session held exactly one (`runner.session.held_records`, also over a restart of the daemon),
+else for none, and a record the session never held is not taken from a guest (Review 1 of #3329). Nothing is guessed:
+where the runner cannot name the subscription, the item says so (`subscription_unknown`); an older hub gets neither
+field."""
 
 from __future__ import annotations
 
+import asyncio
+from collections import Counter
+from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from psycopg.types.json import Jsonb
 
-from agent_runner.crypto.ids import uuid7
-from agent_runner.model import access, orders, served
-from agent_runner.sessions.records import LocalSession
+from agent_runner.credentials import cache
+from agent_runner.model import access, gateways, operator, ordered, orders, served
+from agent_runner.model.operator import Entry, Use
+from agent_runner.subagents import guest_features
 
-from ..model.kit import ALICE, FLASH, Env
-from ..sessions.kit import session_id
+from ..sessions.kit import ORG, desired
+from .fallback_kit import FKit, fallback_kit, listed, on_file, order, session_id, state
+from .kit import (
+    ALICE,
+    FLASH,
+    OPENAI_ACCOUNT,
+    PROGRAM_MODEL,
+    RECORD_KINDS,
+    SECOND,
+    Env,
+    model_env,
+    own_records,
+    program_fields,
+    store_record,
+    subscription_body,
+)
+from .test_operator import token
 from .test_usage import TOKENS, consume, immediate_usage, record, run, started
 
 USAGE_API: dict[str, Any] = {"subscriptions": {"api": 2, "shared": []}}
 RECORD = "01930050-0000-7000-8000-000000000050"
+SHARED = orders.SHARED_PREFIX + RECORD
 __all__ = ["immediate_usage"]  # one `usage` item per record (KOR-35): the autouse fixture of test_usage.py
 
 
-def _session(model_access: str | None = "subscription", owner: str | None = ALICE) -> LocalSession:
-    return LocalSession(
-        id=uuid7(),
-        task_id=uuid7(),
-        org_id=uuid7(),
-        wg_id=uuid7(),
-        vm_id=None,
-        parent_id=None,
-        depth=0,
-        state="working",
-        claude_session_id=None,
-        model_access=model_access,
-        model_id=None,
-        owner_id=owner,
-        created_at=datetime(2026, 11, 26, tzinfo=UTC),
-        ready_at=None,
-        ended_at=None,
-    )
+def case(store_dsn: str, _tmp_path: Path, body: Any) -> None:
+    async def main() -> None:
+        async with model_env(store_dsn) as env, fallback_kit(env) as found:
+            await body(found)
+
+    asyncio.run(main())
 
 
-SECOND = "01930001-0000-7000-8000-0000000000c2"
-OWN_SECOND = "01930001-0000-7000-8000-0000000000c3"
-CODEX = "codex-app-server"
-
-
-def _order(source: str | None, kind: str = "subscription", record: str | None = None) -> orders.Order:
-    return orders.Order(seq=1, kind=kind, source=source, subscription_id=record)
+def stamp(**fields: Any) -> access.Stamp:
+    return access.Stamp(**{"access": "subscription", "owner_id": ALICE, **fields})
 
 
 @pytest.mark.parametrize(
-    ("given", "stamp", "program", "expected"),
+    ("given", "expected"),
     [
-        # the organization's subscription: the record the order names, opened here or in the relay form
-        (_order(orders.SHARED, record=SECOND), {"record": SECOND}, CODEX, SECOND),
-        (_order(orders.SHARED, record=SECOND), {"grant": "g"}, CODEX, SECOND),
-        (_order(orders.SHARED, record=SECOND), {"grant": "g"}, None, SECOND),
-        # the owner's own: the record it was opened from, in the relay form the owner's cached one of the family
-        (_order(orders.OWN), {"record": SECOND}, CODEX, SECOND),
-        (_order(orders.OWN), {"opened": RECORD}, None, RECORD),
-        (_order(orders.OWN), {"grant": "g"}, CODEX, OWN_SECOND),
-        (_order(orders.OWN), {"grant": "g"}, "claude-code", RECORD),
-        (_order(orders.OWN), {"grant": "g"}, "antigravity-cli", None),  # no record of its family on a device
-        # a token file of the operator and every access that is no subscription name none
-        (orders.Order(seq=1, kind="subscription", source=orders.FILE, file="team"), {}, None, None),
-        (_order(orders.OWN, "api_key"), {"access": "api_key", "record": SECOND}, CODEX, None),
-        (_order(None, "platform"), {"access": "platform"}, None, None),
+        (stamp(opened=RECORD), RECORD),  # the owner's own of the first program
+        (stamp(record=RECORD), RECORD),  # a login of the second program, the owner's or the organization's
+        (stamp(operator=(SHARED, (0, 0, 1, 0))), RECORD),  # a shared subscription of the pool
+        (stamp(operator=("sub-x", (0, 0, 1, 0))), served.UNKNOWN),
+        (stamp(operator=("team", (0, 0, 1, 0)), opened=RECORD), served.NONE),  # a token file of an earlier runner
+        (stamp(opened="own-a"), served.UNKNOWN),
+        (stamp(), served.UNKNOWN),
+        (stamp(access="api_key", opened=RECORD), served.NONE),
+        (stamp(access="platform"), served.NONE),
     ],
 )
-def test_the_record_a_carried_out_order_runs_the_session_on_is_kept(
-    store_dsn: str, given: orders.Order, stamp: dict[str, Any], program: str | None, expected: str | None
-) -> None:
-    async def body(env: Env) -> None:
-        session = _session()
-        async with env.pool.connection() as conn:
-            await _stored(conn, session, "subscription", None)
-            await conn.execute("UPDATE runner.session SET served_record = 'before' WHERE id = %s", (session.id,))
-            for kind, record in (("claude_subscription", RECORD), ("openai_subscription", OWN_SECOND)):
-                await conn.execute(
-                    "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, 1, %s)",
-                    (ALICE, kind, Jsonb({"header": {"id": record}})),
-                )
-        held = access.Stamp(**{"access": "subscription", "owner_id": ALICE, **stamp})
-        for _again in range(2):  # the same order again changes nothing
-            await served.keep(SimpleNamespace(context=env.context), session.id, ALICE, given, held, program=program)
-        assert await env.rows("SELECT served_record FROM runner.session") == [(expected,)]
+def test_the_record_a_provisioning_was_opened_from(given: access.Stamp, expected: str) -> None:
+    assert served.record_of(given) == expected
 
-    run(store_dsn, body)
+
+def test_a_credential_names_its_record_only_to_a_guest_that_knows_the_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[tuple[Any, Any]] = []
+    knows = [True]
+    noted: list[tuple[str, ...]] = []
+
+    async def current_guest(_db: Any, vm_id: str | None, change: Any) -> bool:
+        asked.append((vm_id, change))
+        return knows[0]
+
+    async def note(_env: Any, session: str, *held: str) -> None:
+        noted.append((session, *held))
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    monkeypatch.setattr(served, "note", note)
+    env, body = SimpleNamespace(db=None), {"access": "subscription"}
+
+    def marked(given: access.Stamp, credential: dict[str, Any]) -> Any:
+        return asyncio.run(served.marked(env, "s1", "vm-1", given, credential))
+
+    assert marked(stamp(opened=RECORD), body) == {**body, "subscription_id": RECORD}
+    assert body == {"access": "subscription"}  # the given body stays as it is
+    assert asked == [("vm-1", guest_features.SERVED_BY)]
+    knows[0] = False
+    assert marked(stamp(opened=RECORD), body) is body
+    knows[0] = True
+    assert marked(stamp(), body) is body  # a subscription whose record is not known
+    assert marked(stamp(access="platform"), body) == {**body, "subscription_id": None}
+    # what the session holds is noted before every delivery, whatever the guest knows
+    assert noted == [("s1", RECORD), ("s1", RECORD), ("s1", served.UNKNOWN), ("s1", served.NONE)]
+    # the relay form: the relay names the record with every answer, since its order may change under one grant
+    relayed = {"relay": {"grant_id": RECORD}}
+    assert marked(stamp(opened=RECORD, grant=RECORD), relayed) is relayed
+    assert len(noted) == 4
+
+
+OTHER = "01930050-0000-7000-8000-000000000051"
+
+
+@pytest.mark.parametrize(
+    ("named", "held", "kind", "expected"),
+    [
+        # a new guest or relay names the record: taken while the session may have held it
+        (RECORD, [OTHER, RECORD], "subscription", (RECORD, True)),
+        (RECORD, [OTHER], "subscription", (None, False)),
+        (RECORD, [], "subscription", (None, False)),
+        (RECORD, None, "subscription", (RECORD, True)),  # the set is not known
+        (RECORD, [OTHER, served.UNKNOWN], "subscription", (RECORD, True)),
+        (RECORD, [OTHER, served.RELAY], "subscription", (RECORD, True)),  # the relay may be ahead
+        # it says that there is none
+        (None, [OTHER, RECORD], "subscription", (None, True)),
+        (None, None, "platform", (None, True)),
+        # it does not know the field: the only record the session ever held
+        ("absent", [RECORD], "subscription", (RECORD, True)),
+        ("absent", [RECORD, served.RELAY], "subscription", (RECORD, True)),
+        ("absent", [served.NONE], "subscription", (None, True)),  # a token file of the operator
+        ("absent", [served.NONE], "api_key", (None, True)),
+        ("absent", [RECORD, OTHER], "subscription", (None, False)),
+        ("absent", [RECORD, served.NONE], "platform", (None, False)),  # the request may be from before the move
+        ("absent", [served.UNKNOWN], "subscription", (None, False)),
+        ("absent", None, "subscription", (None, False)),
+        ("absent", [], "subscription", (None, False)),
+        ("absent", [], "platform", (None, True)),  # nothing was delivered: the session's own access
+        # malformed: never taken
+        (5, [RECORD], "subscription", (None, False)),
+        ("own-a", [RECORD], "subscription", (None, False)),
+        (RECORD.upper() + "\n", [RECORD], "subscription", (None, False)),
+        ([RECORD], [RECORD], "subscription", (None, False)),
+    ],
+)
+def test_the_record_of_a_usage_record(named: Any, held: list[str] | None, kind: str, expected: Any) -> None:
+    body = {} if named == "absent" else {"subscription_id": named}
+    assert served.attributed(body, held, kind) == expected
+
+
+def test_the_hub_says_that_it_takes_an_unknown_subscription() -> None:
+    assert served.takes_unknown({"subscriptions": {"usage_unknown": True}})
+    assert not served.takes_unknown({"subscriptions": {"usage_unknown": 1}})
+    assert not served.takes_unknown(USAGE_API)
+    assert not served.takes_unknown(None)
 
 
 def test_api_needs_version_two() -> None:
@@ -105,26 +170,300 @@ def test_api_needs_version_two() -> None:
     assert not served.api(None)
 
 
-def test_usage_names_the_own_subscription(store_dsn: str) -> None:
+async def totals(found: FKit) -> dict[str | None, int]:
+    """The input tokens of the `usage` items per subscription, as the hub sums them."""
+    sums: Counter[str | None] = Counter()
+    for item in await found.kit.of_kind("usage"):
+        sums[item["subscription_id"]] += item["delta"]["input_tokens"]
+    return dict(sums)
+
+
+def names(found: FKit) -> list[str | None]:
+    """The record each delivered credential names, in order."""
+    return [credential.get("subscription_id") for _sid, credential in found.credentials()]
+
+
+def shares(found: FKit, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """`RECORD`, a subscription of the organization: an entry of the pool for the first program, the ordered record for
+    the second one. The section `subscriptions` of a hub that takes an unknown one."""
+
+    async def read(_context: Any, _pool: Any, shared: str, _owner: str) -> bool:
+        return shared == RECORD
+
+    async def org_opened(_context: Any, _org: str, _kind: str, _record: str) -> tuple[str, str, int]:
+        return token(8), OPENAI_ACCOUNT, 1
+
+    monkeypatch.setattr(operator, "_shared_entry", read)
+    monkeypatch.setattr(ordered, "_org_opened", org_opened)
+    found.pool.shared[SHARED] = Entry((0, 0, 1, 0), token(7))
+    found.pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
+    row = {"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}
+    return {"api": 6, "shared": [row], "usage_unknown": True}
+
+
+def restart(found: FKit) -> None:
+    """A restart of the daemon: what only its memory keeps of the provisionings is gone."""
+    access.provisions(found.context).stamps.clear()
+    found.pool.bindings.clear()
+    found.pool.loaded = False
+
+
+async def held(found: FKit) -> list[str] | None:
+    rows = await found.env.rows("SELECT held_records FROM runner.session")
+    kept: list[str] | None = rows[0][0]
+    return kept
+
+
+async def unknown(found: FKit) -> list[bool]:
+    """Whether each `usage` item says that its subscription is not known, in order."""
+    return [item.get("subscription_unknown", False) for item in await found.kit.of_kind("usage")]
+
+
+@pytest.mark.parametrize("program", [None, SECOND])
+def test_late_usage_counts_for_the_subscription_that_served_the_request(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, program: str | None
+) -> None:
+    """Review 2 of #3249: a request served by subscription A finishes, and its journal entry is handled, after the
+    session moved to subscription B (the owner's own record, then the organization's). Red before: the runner read the
+    record the session ran on when the entry was handled, so A's usage was added to B for good. Both programs."""
+
+    async def body(found: FKit) -> None:
+        await found.guest_knows(guest_features.SERVED_BY)
+        own_records(found.env, program)
+        a = found.env.hub.records[(ALICE, RECORD_KINDS[program]["subscription"])]["header"]["id"]
+        shared = shares(found, monkeypatch)  # B, the organization's
+        fields, sid = program_fields(program), session_id()
+        first, second = order(), order(2, "subscription", "shared", subscription_id=RECORD)
+        found.set_desired(state(listed(1, first, **fields), subscriptions=shared))
+        assert (await found.start(1, access=orders.parse(first), **fields)).started
+        await found.state(sid, "working")
+        found.set_desired(state(listed(1, second, **fields), subscriptions=shared))
+        await gateways.refresh(found.kit.session_env, await found.stored(sid))
+        assert names(found) == [a, RECORD]
+        # the gateway names the record of the credential that served each request (`agent_guest.gateway`); A's come last
+        model = FLASH if program is None else PROGRAM_MODEL
+        for subscription, tokens in ((RECORD, 20), (a, 1000), (RECORD, 3), (a, 500)):
+            found.guest.emit(sid, "usage", record(model, input_tokens=tokens, subscription_id=subscription))
+        # an entry from before the guest named it: the session has been on both, so it counts for none
+        found.guest.emit(sid, "usage", record(model, input_tokens=7))
+        await found.consume()
+        assert await totals(found) == {a: 1500, RECORD: 23, None: 7}
+        assert await unknown(found) == [False, False, False, False, True]
+        # a record the session never held is not taken from the guest, and "none" is an answer
+        found.guest.emit(sid, "usage", record(model, input_tokens=1, subscription_id=OTHER))
+        found.guest.emit(sid, "usage", record(model, input_tokens=1, subscription_id=None))
+        await found.consume()
+        assert await totals(found) == {a: 1500, RECORD: 23, None: 9}
+        assert (await unknown(found))[-2:] == [True, False]
+        await found.env.sync.pusher.drain()  # the hub checks the items against contracts/outbox/usage.json
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("program", [None, SECOND])
+def test_an_older_guest_on_a_shared_subscription_counts_for_it_until_the_session_moves(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, program: str | None
+) -> None:
+    """Review 1 of #3329: a guest without the change names no record. While the session held only the organization's
+    subscription, its usage names it (else the hub stores the use as the pool's or the owner's), also after a restart
+    of the daemon; once the session held a second one, nobody can tell, and the item says so."""
+
+    async def body(found: FKit) -> None:
+        own_records(found.env, program)
+        a = found.env.hub.records[(ALICE, RECORD_KINDS[program]["subscription"])]["header"]["id"]
+        shared = shares(found, monkeypatch)
+        fields, sid = program_fields(program), session_id()
+        first, second = order(1, "subscription", "shared", subscription_id=RECORD), order(2)
+        found.set_desired(state(listed(1, first, **fields), subscriptions=shared))
+        assert (await found.start(1, access=orders.parse(first), **fields)).started
+        await found.state(sid, "working")
+        assert names(found) == [None]  # its contract is closed: no field
+        model = FLASH if program is None else PROGRAM_MODEL
+        found.guest.emit(sid, "usage", record(model, input_tokens=20))
+        await found.consume()
+        restart(found)
+        found.guest.emit(sid, "usage", record(model, input_tokens=3))
+        await found.consume()
+        assert await totals(found) == {RECORD: 23}
+        assert await held(found) == [RECORD]
+        await cache.refresh_owner(found.context, ALICE)
+        found.set_desired(state(listed(1, second, **fields), subscriptions=shared))
+        await gateways.refresh(found.kit.session_env, await found.stored(sid))
+        assert await held(found) == [RECORD, a]
+        restart(found)
+        found.guest.emit(sid, "usage", record(model, input_tokens=7))
+        await found.consume()
+        assert await totals(found) == {RECORD: 23, None: 7}
+        assert await unknown(found) == [False, False, True]
+        # a hub from before the field does not get it
+        found.set_desired(state(listed(1, second, **fields), subscriptions={"api": 6, "shared": shared["shared"]}))
+        found.guest.emit(sid, "usage", record(model, input_tokens=7))
+        await found.consume()
+        assert await unknown(found) == [False, False, True, False]
+        await found.env.sync.pusher.drain()
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        (order(1, "subscription", "shared", subscription_id=RECORD), RECORD),
+        (order(2, "subscription", "shared", subscription_id=RECORD), None),  # it ran on another order before
+    ],
+)
+def test_a_session_from_before_the_set_was_kept_counts_only_on_its_first_order(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: dict[str, Any], expected: str | None
+) -> None:
+    async def body(found: FKit) -> None:
+        shared, sid = shares(found, monkeypatch), session_id()
+        found.set_desired(state(listed(1, given), subscriptions=shared))
+        assert (await found.start(1, access=orders.parse(given))).started
+        await found.state(sid, "working")
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET held_records = NULL")
+        found.guest.emit(sid, "usage", record(FLASH, input_tokens=5))
+        await found.consume()
+        assert await totals(found) == {expected: 5}
+        assert await unknown(found) == [expected is None]
+        # the next delivery keeps the set, with what is known of the time before
+        await served.note(found.kit.session_env, sid, OTHER)
+        assert await held(found) == [expected or served.UNKNOWN, OTHER]
+
+    case(store_dsn, tmp_path, body)
+
+
+OLDER, NEWER = "01930050-0000-7000-8000-000000000052", "019a0000-0000-7000-8000-000000000053"
+CREATED = datetime(2025, 1, 1, tzinfo=UTC)
+"""The start of the session: between the times the IDs `OLDER` and `NEWER` begin with."""
+
+
+@pytest.mark.parametrize(
+    ("given", "cached", "change", "expected"),
+    [
+        (order(), OLDER, None, {"subscription_id": OLDER}),
+        # the login was replaced after the start: the record the session began on is not known any more
+        (order(), NEWER, None, {"subscription_id": None, "subscription_unknown": True}),
+        (on_file("a"), OLDER, None, {"subscription_id": None}),  # a token file, ordered by an older hub
+        (
+            order(),
+            OLDER,
+            "UPDATE runner.session SET credential_owner = NULL",
+            {"subscription_id": None, "subscription_unknown": True},
+        ),
+        (  # a program without a subscription kind of its own
+            order(),
+            OLDER,
+            "UPDATE runner.session SET agent_program = 'no-such-program'",
+            {"subscription_id": None, "subscription_unknown": True},
+        ),
+        (
+            order(),
+            OLDER,
+            "DELETE FROM runner.credential_cache",
+            {"subscription_id": None, "subscription_unknown": True},
+        ),
+    ],
+)
+def test_the_first_record_of_a_session_from_before_the_set_was_kept(
+    store_dsn: str, tmp_path: Path, *, given: dict[str, Any], cached: str, change: str | None, expected: dict[str, Any]
+) -> None:
+    """A session with NULL `held_records` on its first order, whose guest names no record: the owner's own record counts
+    only when it was made before the session, so it is the one the session began on."""
+
+    async def body(found: FKit) -> None:
+        env, sid = found.kit.session_env, session_id()
+        hub = {"api": 6, "shared": [], "usage_unknown": True}
+        found.set_desired(state(listed(1, order()), subscriptions=hub))
+        assert (await found.start(1, access=orders.parse(order()))).started
+        found.set_desired(state(listed(1, given), subscriptions=hub))
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET held_records = NULL, created_at = %s", (CREATED,))
+            await conn.execute(
+                "UPDATE runner.credential_cache SET record = jsonb_set(record, '{header,id}', to_jsonb(%s::text))",
+                (cached,),
+            )
+            if change is not None:
+                await conn.execute(change)
+        session = await found.stored(sid)
+        async with found.env.pool.connection() as conn:
+            assert await served.of_request(conn, env.desired, session, {}) == expected
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_session_this_device_does_not_keep_has_no_known_record(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        found.set_desired(state(listed(1, order()), subscriptions={"api": 6, "shared": [], "usage_unknown": True}))
+        assert (await found.start(1, access=orders.parse(order()))).started
+        kept = await held(found)
+        missing = replace(await found.stored(session_id()), id=session_id(9))
+        async with found.env.pool.connection() as conn:
+            fields = await served.of_request(conn, env.desired, missing, {})
+        assert fields == {"subscription_id": None, "subscription_unknown": True}
+        await served.note(env, missing.id, RECORD)  # changes no other session and makes no row
+        assert await held(found) == kept
+        assert await found.env.rows("SELECT count(*) FROM runner.session") == [(1,)]
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_relay_form_keeps_the_record_of_every_order(store_dsn: str, tmp_path: Path) -> None:
+    """Through the relay this device opens nothing: the orders name the records, and the set is never the whole one."""
+
+    async def body(found: FKit) -> None:
+        sid, env = session_id(), found.kit.session_env
+        assert (await found.start(1, access=orders.parse(order()))).started
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET held_records = '{}'")
+        for given in (order(1, "subscription", "shared", subscription_id=RECORD), order(2, "api_key"), order(3)):
+            await served.note_order(env, sid, ALICE, orders.parse(given), program=None)
+        a = found.env.hub.records[(ALICE, "claude_subscription")]["header"]["id"]
+        assert await held(found) == [RECORD, served.RELAY, served.NONE, a]
+        # a full set is not known any more and grows no further
+        for number in range(2 * served.MAX_RECORDS):
+            await served.note(env, sid, f"01930050-0000-7000-8000-{number:012x}")
+        kept = await held(found)
+        assert kept is not None
+        assert len(kept) <= served.MAX_RECORDS + 2
+        assert {served.UNKNOWN, served.RELAY} <= set(kept)
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_renewal_names_the_record_it_was_opened_from(store_dsn: str, tmp_path: Path) -> None:
+    """The renewal of the owner's own first-program record (`gateways._opened_target`) names it as the start does."""
+
+    async def body(found: FKit) -> None:
+        await found.guest_knows(guest_features.SERVED_BY)
+        own = (ALICE, "claude_subscription")
+        former = found.env.hub.records[own]["header"]["id"]
+        found.set_desired(state(listed(1, order())))
+        assert (await found.start(1, access=orders.parse(order()))).started
+        store_record(found.env, "claude_subscription", subscription_body(token(9)), version=2)
+        await cache.refresh_owner(found.context, ALICE)
+        await gateways.refresh(found.kit.session_env, await found.stored(session_id()))
+        assert names(found) == [former, found.env.hub.records[own]["header"]["id"]]
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_older_guest_gets_no_record_and_its_usage_names_the_only_one(store_dsn: str) -> None:
     async def body(env: Env) -> None:
         found, reader = await started(env, "subscription")
         found.session_env.desired = USAGE_API
-        sid = session_id()
-        found.guest.emit(sid, "usage", record(FLASH, **TOKENS))
+        [credential] = [value for name, value in found.guest.calls if name == "put_credential"]
+        own = env.hub.records[(ALICE, "claude_subscription")]["header"]["id"]
+        assert "subscription_id" not in credential[1]  # its contract is closed: the field would refuse the credential
+        found.guest.emit(session_id(), "usage", record(FLASH, **TOKENS))
         await consume(found, reader)
-        found.session_env.desired = None
-        found.guest.emit(sid, "usage", record(FLASH, **TOKENS))
+        found.session_env.desired = None  # an older hub gets no field at all
+        found.guest.emit(session_id(), "usage", record(FLASH, **TOKENS, subscription_id=RECORD))
         await consume(found, reader)
-        async with env.pool.connection() as conn:
-            cursor = await conn.execute(
-                "SELECT record FROM runner.credential_cache WHERE kind = 'claude_subscription' AND owner_id = %s",
-                (ALICE,),
-            )
-            row = await cursor.fetchone()
-        assert row is not None
         items = await found.of_kind("usage")
-        assert [item.get("subscription_id", "absent") for item in items] == [row[0]["header"]["id"], "absent"]
-        await env.sync.pusher.drain()  # the hub checks the items against contracts/outbox/usage.json
+        assert [item.get("subscription_id", "absent") for item in items] == [own, "absent"]
+        await env.sync.pusher.drain()
 
     run(store_dsn, body)
 
@@ -136,104 +475,6 @@ def test_usage_of_another_access_names_no_subscription(store_dsn: str) -> None:
         found.guest.emit(session_id(), "usage", record(FLASH, **TOKENS))
         await consume(found, reader)
         assert [item["subscription_id"] for item in await found.of_kind("usage")] == [None]
-
-    run(store_dsn, body)
-
-
-def test_the_subscription_of_a_session(store_dsn: str) -> None:
-    async def body(env: Env) -> None:
-        async with env.pool.connection() as conn:
-            assert await served.subscription(conn, _session("platform")) is None
-            # a shared pool entry, a malformed one and an operator token file
-            for name, expected in ((f"sub-{RECORD}", RECORD), ("sub-x", None), ("team", None)):
-                session = _session()
-                await conn.execute(
-                    "INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, %s)", (session.id, name)
-                )
-                assert await served.subscription(conn, session) == expected
-            # provisioned from the pool once, the binding ended
-            session = _session()
-            await conn.execute("INSERT INTO runner.operator_origin (session_id) VALUES (%s)", (session.id,))
-            assert await served.subscription(conn, session) is None
-            # the own subscription: nothing cached, a malformed record, then the record's ID
-            assert await served.subscription(conn, _session(owner=None)) is None
-            assert await served.subscription(conn, _session()) is None
-            for cached, expected in (({"header": "x"}, None), ({"header": {"id": RECORD}}, RECORD)):
-                await conn.execute(
-                    "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, 1, %s)"
-                    " ON CONFLICT (owner_id, kind) DO UPDATE SET record = EXCLUDED.record",
-                    (ALICE, "claude_subscription", Jsonb(cached)),
-                )
-                assert await served.subscription(conn, _session()) == expected
-
-    run(store_dsn, body)
-
-
-async def _stored(conn: Any, session: LocalSession, label: str | None, key: str | None) -> None:
-    """The session's row with the label and access key its last resolution stored (`model.access._remember`)."""
-    await conn.execute(
-        "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, depth, state, created_at, model_label,"
-        " model_key) VALUES (%s, %s, %s, %s, NULL, 0, 'stopped', %s, %s, %s)",
-        (session.id, session.task_id, session.org_id, session.wg_id, session.created_at, label, key),
-    )
-
-
-def test_a_pool_session_whose_binding_was_dropped_still_names_its_subscription(store_dsn: str) -> None:
-    """The root cause of the missing rows (ADR-103 section 5): the renewal drops the binding of a session that is not
-    live (`model.operator.prune`) while the journal may still hand over its requests; only the origin was left, so
-    those requests named no subscription. The label and access key the last resolution stored name the entry."""
-
-    async def body(env: Env) -> None:
-        async with env.pool.connection() as conn:
-            for label, key, expected in (
-                ("operator", f"operator:sub-{RECORD}", RECORD),  # a shared subscription of the pool
-                ("operator", "operator:team", None),  # a token file of the operator: no record
-                ("operator", None, None),
-                ("api_key", None, None),  # the last resolution chose another access
-            ):
-                session = _session()
-                await _stored(conn, session, label, key)
-                await conn.execute("INSERT INTO runner.operator_origin (session_id) VALUES (%s)", (session.id,))
-                assert await served.subscription(conn, session) == expected, (label, key)
-            # the owner's own subscription: its record, also after a move away from the pool and back
-            await conn.execute(
-                "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, 1, %s)",
-                (ALICE, "claude_subscription", Jsonb({"header": {"id": RECORD}})),
-            )
-            session = _session()
-            await _stored(conn, session, "subscription", f"own:{ALICE}")
-            await conn.execute("INSERT INTO runner.operator_origin (session_id) VALUES (%s)", (session.id,))
-            assert await served.subscription(conn, session) == RECORD
-            nobody = _session(owner=None)
-            await _stored(conn, nobody, "subscription", None)
-            assert await served.subscription(conn, nobody) is None
-            # a live binding still wins over the stored label (the renewal moved it in place)
-            bound = _session()
-            await _stored(conn, bound, "operator", "operator:team")
-            await conn.execute(
-                "INSERT INTO runner.operator_binding (session_id, file_name) VALUES (%s, %s)",
-                (bound.id, f"sub-{RECORD}"),
-            )
-            assert await served.subscription(conn, bound) == RECORD
-            # a session of the second program (its own record or its organization's subscription, ADR-1882 as
-            # amended) names the record its last order ran it on, never the owner's record of the first program; the
-            # first program's names its record
-            for program, kept, expected in (
-                ("codex-app-server", None, None),  # no order was carried out since the migration
-                ("codex-app-server", SECOND, SECOND),
-                ("claude-code", SECOND, RECORD),
-            ):
-                further = _session()
-                await _stored(conn, further, "subscription", None)
-                await conn.execute(
-                    "UPDATE runner.session SET agent_program = %s, served_record = %s WHERE id = %s",
-                    (program, kept, further.id),
-                )
-                assert await served.subscription(conn, further) == expected, program
-            # the relay form of a subscription of the pool keeps no access key: the kept record names it
-            relayed = _session()
-            await _stored(conn, relayed, "operator", None)
-            await conn.execute("UPDATE runner.session SET served_record = %s WHERE id = %s", (SECOND, relayed.id))
-            assert await served.subscription(conn, relayed) == SECOND
+        assert desired().session_id == session_id()
 
     run(store_dsn, body)

@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-27), on the owner's order of that day.
 It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) point 7, [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) points 3, 4 and 7, [ADR-2852](2852-the-hub-measures-develop-every-night.md) point 8 and [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
 [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) stays for the lists of other repositories and for branches from before this decision.
+Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the first field of a line may name a task or an overrun beside the mark, an entry with tasks whose times have all come is tidied although its lines are long, and a time given for an overrun counts for its run alone (points 4 and 5).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -55,7 +56,10 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    To keep every such run for that case would keep an entry for each row for good, and the merge of the CSV files had the same gap.
 6. **Every reader reads both**: the scripts of the lists, the check of the touched runs and endpoints, the release gate and the hub.
    A run counts as one of the branch when the branch added its entry.
-   A line with an ignored time may only repeat the run of its row, so it is compared with the list its entry was made in, never with what the branch took in later.
+   A line with an ignored time may only repeat the run of its row, so it brings a run only when the base branch never held that run, in its CSV file or in an entry.
+   That holds as well for a run whose clock was up to five minutes ahead of the commit that entered it.
+   What the branch took in meanwhile, and whether the base branch removed the entry since, says nothing about it.
+   A reader holds no lock: a call writes each entry under another name first, and a reader starts again when the folder changed meanwhile.
    A file in place of the folder holds no entries, for the scripts and for the hub.
    The hub asks for the ID of the folder in the query it sends anyway, and reads the entries in the one query that reads the file.
    Its tables, routes and pages stay as they are.
@@ -68,8 +72,7 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    There is one such pull request at a time, so it conflicts with nothing.
 8. **A removed entry voids no review.**
    When the pull request removed an entry and the base branch removed it too, that is no change of the pull request ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
-   The hub reads that the entry is absent on the new state of the base branch.
-   A merge that brought it back is another change, and so is any other removed file.
+   Since [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) no change of a CSV file voids a review, so neither does a merge that brought the entry back.
 9. A branch from before this decision that renewed a row in the CSV file stays valid, and its rows count as before.
    It is the last kind of branch that can still conflict there.
 10. A value of a test VM that is newer than one of production now counts without a conflict that would have named it.

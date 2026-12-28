@@ -162,7 +162,23 @@ describe("the organization's setting", () => {
     for (const body of bad) expect(() => parseOrgHandling(body), JSON.stringify(body)).toThrow(HubError);
   });
 
-  it('reads and saves all four values at the hub', async () => {
+  it('reads and saves the preselected working modes, absent for a hub older than the field', async () => {
+    const withModes = (modes: unknown) => ({ ...ANSWER, settings: { ...SETTINGS, default_modes: modes } });
+    expect(parseOrgHandling(withModes(['coordinator'])).settings.defaultModes).toEqual(['coordinator']);
+    expect(parseOrgHandling(withModes([])).settings.defaultModes).toEqual([]);
+    expect(parseOrgHandling(ANSWER).settings).not.toHaveProperty('defaultModes');
+    for (const bad of ['coordinator', null, [''], [1]])
+      expect(() => parseOrgHandling(withModes(bad)), JSON.stringify(bad)).toThrow(HubError);
+    const t = await taskWorld();
+    const path = `PUT /v1/orgs/${t.org}/task-handling`;
+    t.client.on(path, (body) => ({ ...ANSWER, settings: body }));
+    const saved = await saveOrgHandling(t.context, t.org, { ...PARSED, defaultModes: ['coordinator'] } as never);
+    expect(t.client.of(path)[0]!.body).toEqual({ ...SETTINGS, default_modes: ['coordinator'] });
+    expect(saved.settings.defaultModes).toEqual(['coordinator']);
+    expect(fieldsOf(new HubError('params_invalid', 400, { pointers: ['/default_modes'] }))).toEqual(['defaultModes']);
+  });
+
+  it('reads and saves the values at the hub', async () => {
     const t = await taskWorld();
     const path = `/v1/orgs/${t.org}/task-handling`;
     t.client.on(`GET ${path}`, () => ANSWER);

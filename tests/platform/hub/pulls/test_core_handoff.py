@@ -16,7 +16,8 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
-from agent_hub.pulls import device_pull, handoff, sync
+from agent_hub.automerge import review_columns
+from agent_hub.pulls import device_pull, handoff, sync, told
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -233,6 +234,62 @@ def test_merged_closed_reopened_and_draft_are_changes(writer: Connection) -> Non
     ]
 
 
+def ready(writer: Connection, seq: int = 2, when: int = 1100, **change: Any) -> list[Read]:
+    payload = gh.pull_request(double(), pull(**change), "ready_for_review", when)
+    return hand(writer, "pull_request", payload, seq, at=seq)
+
+
+def test_a_ready_alone_is_noted_with_the_times_around_it(writer: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-3487: the kept facts of the draft may take its Ready only when nothing else changed between the two times."""
+    repo = listed(writer)
+    opened(writer, draft=True)
+    before = row(writer)["changed_at"]
+    [read] = ready(writer)
+    assert read.readied == (before, row(writer)["changed_at"])
+    assert before < row(writer)["changed_at"]
+    [again] = ready(writer, 3)  # the same delivery once more takes nothing out of draft
+    assert again.readied is None
+    told.TOLD.clear()
+    noted: list[Any] = []
+    monkeypatch.setattr(told, "announce", lambda _keys: noted.append(told.TOLD.readied_of((repo, 12))))
+    handoff.enqueue([read], DirtyQueue())
+    assert noted == [read.readied]  # there before the build the announcement begins
+    told.TOLD.clear()
+    assert told.TOLD.readied_of((repo, 12)) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"title": "01a274bd - Another thing"},
+        {"labels": ["ci", "waits-for:octocat"]},
+        {"base": "main"},
+        {"head": "other"},
+        {"draft": True},
+        {"state": "closed", "closed": 1100},
+    ],
+    ids=["title", "label", "base", "head", "draft", "closed"],
+)
+def test_a_ready_with_another_change_is_not_noted(writer: Connection, change: dict[str, Any]) -> None:
+    listed(writer)
+    opened(writer, draft=True)
+    moved = double()
+    moved.refs["refs/heads/other"] = NEW_HEAD
+    payload = gh.pull_request(moved, pull(**change), "ready_for_review", 1100)
+    [read] = hand(writer, "pull_request", payload, 2, at=2)
+    assert read.readied is None
+
+
+def test_a_ready_older_than_the_row_and_a_draft_are_not_noted(writer: Connection) -> None:
+    listed(writer)
+    opened(writer, draft=True)
+    assert [read.readied for read in ready(writer, when=900)] == [None]
+    assert row(writer)["draft"] is True
+    ready(writer)
+    back = gh.pull_request(double(), pull(draft=True), "converted_to_draft", 1200)
+    assert [read.readied for read in hand(writer, "pull_request", back, 3, at=3)] == [None]
+
+
 @pytest.mark.parametrize(
     ("change", "state", "kind"),
     [({"state": "closed", "closed": 1}, "closed", "closed"), ({"state": "merged", "merged_at": 1}, "merged", "merged")],
@@ -317,6 +374,50 @@ def test_reviews_comments_and_issues_queue_their_reads(writer: Connection) -> No
     assert writer.execute("SELECT count(*) FROM hub.core_pull").fetchone() == (0,)
 
 
+@pytest.mark.parametrize("state", ["approved", "changes_requested", "commented"])
+@pytest.mark.parametrize("action", ["submitted", "edited", "dismissed"])
+def test_every_review_moves_changed_at_beyond_every_known_time(writer: Connection, action: str, state: str) -> None:
+    """Review 1 of #3487, F1: the facts and a Ready's note compare with exactly these times, so a review moves the
+    time also when the hub's clock did not move or the row was read later than the delivery came."""
+    listed(writer)
+    opened(writer)
+    review = gh.pull_request_review(double(), pull(), action, 1100, state)
+    hand(writer, "pull_request_review", review, 2)  # at the very time of the row
+    first = row(writer)
+    assert first["changed_at"] == FIXED_NOW + timedelta(microseconds=1)
+    assert (first["read_at"], first["written_by"], first["delivery_seq"]) == (FIXED_NOW, "delivery", 1)
+    writer.execute("UPDATE hub.core_pull SET read_at = %s", (FIXED_NOW + timedelta(seconds=9),))
+    hand(writer, "pull_request_review", review, 3, at=5)
+    assert row(writer)["changed_at"] == FIXED_NOW + timedelta(seconds=9, microseconds=1)
+    hand(writer, "pull_request_review", review, 4, at=60)
+    assert row(writer)["changed_at"] == FIXED_NOW + timedelta(seconds=60, microseconds=1)
+
+
+def test_a_line_comment_and_a_review_of_a_closed_pull_request_move_nothing(writer: Connection) -> None:
+    listed(writer)
+    opened(writer)
+    line = gh.pull_request_review_comment(double(), pull(), "created", 1100)
+    hand(writer, "pull_request_review_comment", line, 2, at=5)  # its review is a delivery of its own
+    assert row(writer)["changed_at"] == FIXED_NOW
+    hand(writer, "pull_request", gh.pull_request(double(), pull(state="closed", closed=1200), "closed", 1200), 3, at=9)
+    ended = row(writer)["changed_at"]
+    hand(writer, "pull_request_review", gh.pull_request_review(double(), pull(), "submitted", 1300), 4, at=20)
+    assert row(writer)["changed_at"] == ended
+
+
+@pytest.mark.parametrize("records", [False, True])
+@pytest.mark.parametrize("action", ["created", "edited", "deleted"])
+def test_a_changed_comment_moves_changed_at_only_while_comments_decide(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, action: str, records: bool
+) -> None:
+    monkeypatch.setattr(review_columns, "_BOUND", [records])
+    listed(writer)
+    opened(writer)
+    hand(writer, "issue_comment", gh.issue_comment(double(), 12, action, 1100), 2, at=5)
+    moved = row(writer)["changed_at"] > FIXED_NOW
+    assert moved is (action != "created" and not records)
+
+
 def test_a_repository_that_is_not_listed_or_an_event_without_a_reader_hands_nothing(writer: Connection) -> None:
     listed(writer)
     other = gh.pull_request(double("Elsewhere"), pull(), "opened", 1000)
@@ -374,6 +475,22 @@ def test_check_runs_go_into_core_check_and_a_changed_rollup_reads_the_pull_reque
     # the same delivery again rewrites the row but changes no rollup
     run = CheckRun(1, "test", HEAD, "completed", "success")
     assert hand(writer, "check_run", gh.check_run(double(), run, "completed", 1200), 7) == []
+
+
+def test_a_check_that_ends_beside_running_ones_names_its_pull_request_without_a_read(writer: Connection) -> None:
+    """The merge may wait for this check alone while others still run: the job of the merge facts hears of it at once,
+    and GitHub is asked nothing. A check that only starts names nothing."""
+    repo = listed(writer)
+    opened(writer)
+    for number, name in enumerate(("test", "lint"), 1):
+        started = gh.check_run(double(), CheckRun(number, name, HEAD, "in_progress", None), "created", 1100)
+        reads = hand(writer, "check_run", started, 1 + number)
+        assert isinstance(reads, handoff.Reads)
+        assert reads.unread == ()
+    ended = gh.check_run(double(), CheckRun(1, "test", HEAD, "completed", "success"), "completed", 1200)
+    reads = hand(writer, "check_run", ended, 4)
+    assert isinstance(reads, handoff.Reads)
+    assert (list(reads), reads.unread) == ([], ((repo, 12),))
 
 
 def test_a_rerun_takes_the_row_of_its_name_and_an_older_run_does_not(writer: Connection) -> None:

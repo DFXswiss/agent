@@ -331,6 +331,7 @@ The savings are the measured times of what each step removes in the two slowest 
 - Items, receipts and stream position stay in one transaction, committed before the push is answered.
 - The stream row stays the first lock of a push, and the reads behind it take none.
 - A value the database refuses still rejects its item alone: the push is rolled back and runs once more, item by item.
+  Since #3627 it runs again with half of its new items instead, until the item at fault is alone ([HUB-10](../decisions/HUB-10.md), decision 7).
 - Step 4 changes the sign-in of every device route.
   The nonce does not rest on that `COMMIT`: it is recorded after the signature check in a transaction of its own.
 
