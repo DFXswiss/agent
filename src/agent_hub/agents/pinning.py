@@ -152,6 +152,7 @@ def for_new_task(
             admin_on=creator.admin_on,
             now=creator.now,
             model=model_id,
+            window=window,
         )
         chosen = model if model_id is None else model_id
         if not combinations.model_allowed(catalog, combination, chosen):

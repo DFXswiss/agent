@@ -39,6 +39,8 @@ which subscription a session runs on is the access decision's, made anew for eve
   workgroup runs that program and opens the record (`_devices`, `credentials.eligibility.owners_by_device`): an online
   one, or - while no device of the workgroup is online - any. The same holds for an access of the first program, whose
   runtime every device has. An own access no such device opens is never free, and its crossing rule holds all the same.
+  A window of the agent tool runs on the second program only on a device that has its terminal as well
+  (`PROGRAM_SESSIONS`, `agent_hub.agents.session_types`), so for a window only such a device runs that program.
   While the workgroup has no device at all, nobody can say what one would open, and the own accesses of both programs
   count as opened. Without any access that takes part the task runs the first program.
 - **A model named with the task** decides the program through its family (`programs_for`): a model of the second
@@ -66,7 +68,7 @@ from agent_hub.agents.combinations import Combination
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.device import runner_version
-from agent_hub.device.features import AGENT_CODEX, PROGRAM_RECORDS
+from agent_hub.device.features import AGENT_CODEX, PROGRAM_RECORDS, PROGRAM_SESSIONS
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load, settings
@@ -112,7 +114,7 @@ access names no key, so `access.placements` counts none of them."""
 
 
 DEVICES = (
-    "SELECT d.id::text, %(second)s = ANY(d.features), %(records)s = ANY(d.features),"
+    "SELECT d.id::text, %(second)s::text[] <@ d.features, %(records)s = ANY(d.features),"
     " p.disconnected_at IS NULL AND COALESCE(p.last_heartbeat_at > %(after)s, false)"
     " AND d.placement_paused_at IS NULL AND "
     + runner_version.meets_sql("d")
@@ -137,6 +139,8 @@ class Asked:
     """The switch `admin_private_accesses` of the caller's configuration (ADR-1907)."""
     kind: str | None = None
     """The access kind that takes the place of the creator's preference: that of the task of a subagent."""
+    window: bool = False
+    """The task is a window of the agent tool (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -160,7 +164,7 @@ class Device:
 
     id: str
     second: bool
-    """It runs the second program (`AGENT_CODEX`)."""
+    """It runs the second program (`AGENT_CODEX`; for a window with its terminal, `PROGRAM_SESSIONS`)."""
     records: bool
     """It opens an organization's further logins of the second program (`PROGRAM_RECORDS`, ADR-1882)."""
     online: bool
@@ -304,7 +308,7 @@ def _ahead(connection: Connection, asked: Asked) -> Ahead:
     pipeline of their own, or in the one the caller's registration opened."""
     values = {
         "wg": asked.wg,
-        "second": AGENT_CODEX,
+        "second": [AGENT_CODEX, PROGRAM_SESSIONS] if asked.window else [AGENT_CODEX],
         "records": PROGRAM_RECORDS,
         "after": load.online_after(asked.now, binding.online_window()),
     }

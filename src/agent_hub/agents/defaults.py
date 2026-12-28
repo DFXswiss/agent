@@ -97,13 +97,15 @@ def within(
     admin_on: bool = False,
     now: datetime | None = None,
     model: str | None = None,
+    window: bool = False,
 ) -> tuple[Combination, str | None]:
     """The combination and model of a new task that runs only `programs` (None: every program, `for_creator`): an
     admin-set default of one of them as it is, else the creator's current access (`agent_hub.agents.choice`) with the
     program's default model (module docstring) - a captured task, an analysis, a window of the agent tool and a task
     handled by an orchestrator session run the first and the second program (`combinations.FULL_PROGRAMS`). `model`: the
-    model the request names, which decides the program; `now`: the hub's time of the request; `admin_on`: the switch
-    `admin_private_accesses` of the caller's configuration (ADR-1907)."""
+    model the request names, which decides the program; `now`: the hub's time of the request; `window`: the task is a
+    window, which the second program runs only on a device with its terminal (`choice.Asked.window`); `admin_on`: the
+    switch `admin_private_accesses` of the caller's configuration (ADR-1907)."""
     from agent_hub.agents import choice  # noqa: PLC0415 - the choice reads the access decision, which imports this one
 
     combination, stored = of(connection, wg)
@@ -111,7 +113,7 @@ def within(
         return combination, stored
     org = rights.wg_org(connection, wg)
     assert org is not None  # the caller checked the creator's write in the workgroup
-    asked = choice.Asked(user, org, wg, root_key, now or datetime.now(UTC), admin_on=admin_on)
+    asked = choice.Asked(user, org, wg, root_key, now or datetime.now(UTC), admin_on=admin_on, window=window)
     return choice.decide(connection, asked, choice.programs_for(model, programs)), None
 
 

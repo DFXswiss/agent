@@ -83,7 +83,8 @@ def _requested(named: dict[str, str]) -> pinning.Requested:
 def test_a_window_of_the_agent_tool_runs_on_either_program(keys: Keys, named: dict[str, str]) -> None:
     """A window (`start`, E-56, ADR-544) takes the program its request names and a workgroup default of it; the third
     program has no terminal - naming it is `409 combination_unavailable` with the reason `terminal_window`, an unknown
-    program `400` at `/agent_program` -, and a default of the third program gives it the first program."""
+    program `400` at `/agent_program` -, and a default of the third program gives it the creator's
+    current access: without any, the first program."""
     opened = _window(keys, **named)
     assert opened.status_code == 200, opened.text
     assert _program(opened.json()["task"]["combination"]) == named

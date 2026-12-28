@@ -24,6 +24,7 @@ from agent_hub.device.features import (
     CHILD_PROGRAM,
     MODEL_ACCESS_ORDER,
     PROGRAM_RECORDS,
+    PROGRAM_SESSIONS,
     SUBAGENT_BESIDE,
     SUBAGENT_RETRY,
     TASK_MODEL,
@@ -54,6 +55,7 @@ from tests.platform.hub.models.test_review_child import (
     _record_of,
 )
 from tests.platform.hub.models.test_review_child_org import _holds_key, _no_relay, _org_record
+from tests.platform.hub.models.test_session_types import _window
 from tests.platform.hub.operations import test_task_capture
 from tests.platform.hub.operations.test_task_todos import _repo
 from tests.platform.hub.orgs.support import new_id
@@ -405,7 +407,8 @@ def test_a_task_of_the_first_program_alone_keeps_the_crossing_rule_of_both(
     config, scene = keys.hub.config, keys.bill.scene
     wg, writer = UUID(scene.wg), UUID(scene.writer.id)
     with keys.hub.pool.connection() as connection:
-        found = defaults.within(connection, wg, writer, config.platform_root_key, pinning.WINDOW_PROGRAMS)[0]
+        alone = frozenset({combinations.CLAUDE_CODE})
+        found = defaults.within(connection, wg, writer, config.platform_root_key, alone)[0]
     expected = "platform" if crossing and kind == SECOND else "subscription"
     assert (found.program, found.kind) == (PROGRAM[FIRST], expected)
 
@@ -492,6 +495,26 @@ def test_a_program_no_device_can_run_never_wins(keys: Keys, missing: tuple[str, 
 
 
 @both
+@pytest.mark.parametrize("terminal", [False, True])
+def test_a_window_takes_part_in_the_choice_where_a_device_has_the_programs_terminal(
+    keys: Keys, kind: str, terminal: bool
+) -> None:
+    """The freer subscription decides the program of a window as of every task; the second program counts for it only
+    while a device announced `program.sessions`."""
+    _shared(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
+    _features(keys, keys.device, *RUNS, *((PROGRAM_SESSIONS,) if terminal else ()))
+    keys.hub.clock.advance(1)  # after the readings, as `_new`
+    response = _window(keys)
+    assert response.status_code == 200, response.text
+    expected = kind if terminal else FIRST
+    assert _pin(keys, response.json()["task"]["task_id"]) == (PROGRAM[expected], "subscription", True)
+    # an ordinary task needs no terminal
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+
+
+@both
 def test_a_device_whose_runner_refused_every_try_does_not_open_the_subscription(keys: Keys, kind: str) -> None:
     out = _shared(keys, kind, 0)
     now = _desk(keys).hub.clock()
@@ -555,9 +578,9 @@ def test_a_combination_a_person_or_an_admin_named_is_no_choice_of_the_hub(keys: 
     assert _pin(keys, task) == (CODEX, "subscription", False)
     with keys.hub.pool.connection() as connection:
         wg, writer = UUID(keys.bill.scene.wg), UUID(keys.bill.scene.writer.id)
-        # a window runs the first program alone: nothing was there to choose
-        root = keys.hub.config.platform_root_key
-        found = defaults.within(connection, wg, writer, root, pinning.WINDOW_PROGRAMS)[0]
+        # a task that runs the first program alone: nothing was there to choose
+        root, alone = keys.hub.config.platform_root_key, frozenset({combinations.CLAUDE_CODE})
+        found = defaults.within(connection, wg, writer, root, alone)[0]
     assert (found.program, found.by_hub) == (PROGRAM[FIRST], False)
 
 

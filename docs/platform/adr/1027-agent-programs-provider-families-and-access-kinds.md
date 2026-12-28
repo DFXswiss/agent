@@ -205,6 +205,7 @@ The accesses of the first and of the second agent program are treated the same: 
 - **Only what can run takes part**: an access counts only while a device of the workgroup runs its program and opens its record - an online one, or any while none is online.
   This holds for own and shared accesses of both programs alike.
   An own subscription no device opens keeps the organization's subscriptions away without the crossing, by the rule of the access decision's walk; one its provider refused or that needs a login does not.
+  For a window of the agent tool a device runs the second program only when it announced `program.sessions` as well, because an older one has no terminal of that program.
   While the workgroup has no device at all, the own accesses of both programs count.
   Without any access that takes part the task runs the first program.
 - **The third program** is only ever named, never chosen.
@@ -493,7 +494,7 @@ What this section limits holds now as follows:
 Amended by pull request #3390: every session type runs on both programs, so the only program section 13 still limits is the third one.
 
 - **A window of the agent tool** (`start: true`) runs the first and the second program: both have a terminal in the guest ([ADR-544](544-window-ssh-tmux-attach.md), "Both agent programs").
-  The third program it names is `409 combination_unavailable` with the reason `terminal_window`, and a workgroup default of the third program gives it the first program.
+  The third program it names is `409 combination_unavailable` with the reason `terminal_window`, and a workgroup default of the third program gives it the creator's current access chosen among the first and the second program (section 5).
 - **A task handled by an orchestrator session** runs the first and the second program ([ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) section 7 (b)); the third program it names is `400 request_invalid` at `/agent_program`.
 - **The hosted orchestrator** runs the first and the second program on the subscriptions of an organization of its owner ([ADR-320](320-hosted-orchestrator.md) section 1).
   A request for it takes only the access kind `subscription` (`400 request_invalid` at `/access_kind`).
