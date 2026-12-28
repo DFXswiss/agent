@@ -289,8 +289,9 @@ def test_the_second_programs_login_is_renewed_by_the_measuring_central_executor_
 def test_without_a_central_executor_the_lower_online_device_renews_the_second_programs_login(
     desk: Desk, pair: tuple[Actor, Actor]
 ) -> None:
-    """Without a central executor that takes the measurement the election of before holds: the online device with the
-    lower ID measures and renews the owner's login; the other eligible device is refused."""
+    """Without a central executor that takes the measurement the online device with the newest runner, among equals (as
+    here) the one with the smallest ID, measures and renews the owner's login; the other eligible device, which did not
+    write the stored version, is refused."""
     lower, higher = pair  # sorted by ID, both online, neither named
     writer = desk.scene.writer
     stored = program_login(desk, writer)
