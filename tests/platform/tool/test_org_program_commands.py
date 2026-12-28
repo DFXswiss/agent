@@ -127,7 +127,7 @@ def test_every_record_is_listed_with_its_name_and_a_second_login_of_an_account_i
     first = routes.hold(_body("first@example.com"), primary=True)
     unnamed = [routes.hold(_body(None)), routes.hold(_body(None))]  # no address: compared with none
     answer = _run(routes.account, "org", "--org", routes.account.org)
-    listed = {row["id"]: row for row in answer["program_subscriptions"]}
+    listed = {row["id"]: row for row in answer["subscriptions"]}
     assert next(iter(listed)) == first
     assert set(listed) == {first, further, twin, colleague, *unnamed}
     assert listed[first]["primary"] is True
@@ -164,7 +164,7 @@ def test_an_admin_renames_notes_logs_out_and_removes_a_record(routes: Routes, pr
     assert kept == {"name": "Seat", "note": "for reviews", "relogin": "logged_out", "email": "seat@example.com"}
     assert credentials.valid_program_subscription(kept)
     assert all("use" not in put for put in routes.puts)  # a use is the first program's
-    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["program_subscriptions"]}
+    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["subscriptions"]}
     assert (listed[rid]["status"], listed[rid]["title"]) == ("not_logged_in", "seat@example.com")
     # a use is the first program's alone
     assert _reason(found, "use", "--id", rid, "--measure") == ("invalid_argument", "first_program_only")
@@ -304,7 +304,7 @@ def test_the_list_names_the_reason_when_a_stored_address_decided_the_comparison(
     later = routes.hold(second)
     other = routes.hold(_body("other@example.com"))
     found = routes.account
-    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["program_subscriptions"]}
+    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["subscriptions"]}
     reason = "token_unreadable" if side in ("earlier", "later", "both") else None
     assert (listed[later]["same_account_as"], listed[later].get("address_fallback")) == (earlier, reason)
     assert ("address_fallback" in listed[later]) == (reason is not None)
@@ -329,7 +329,7 @@ def _unreadable(routes: Routes) -> tuple[str, Json]:
     record = _program(routes.account, author="bob")
     rid = str(record["header"]["id"])
     routes.hub.program[rid] = record
-    return rid, {"id": rid, "unverifiable": "author_not_writer"}
+    return rid, {"id": rid, "provider": "openai", "unverifiable": "author_not_writer"}
 
 
 def test_a_move_names_the_records_it_was_not_compared_with(routes: Routes) -> None:
@@ -571,7 +571,7 @@ def test_both_logins_stay_when_the_other_one_was_written_since(routes: Routes, d
     _run(found, "rename", "--id", known, "--name", "Main")
     routes.logins["r1"] = new
     assert _followed(found)["step"] == "done"
-    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["program_subscriptions"]}
+    listed = {row["id"]: row for row in _run(found, "org", "--org", found.org)["subscriptions"]}
     assert listed[new]["same_account_as"] == known
 
 

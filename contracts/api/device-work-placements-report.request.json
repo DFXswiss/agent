@@ -28,6 +28,17 @@
           "pattern": "^[a-z][a-z0-9_]{0,63}$"
         }
       ]
+    },
+    "resumed_at": {
+      "description": "The resume this report belongs to, as work_placements named it; absent or null for the first start. A report of an older attempt changes nothing and answers stopped until the placement ended.",
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

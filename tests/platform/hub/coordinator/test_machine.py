@@ -214,7 +214,9 @@ def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
         True,
         True,
     )
-    assert step(older, overdue, timedelta(hours=3)) == overdue  # overdue once; the job stays the same
+    assert step(older, overdue, timedelta(minutes=45)) == overdue  # nothing new until the next telling (ADR-3370)
+    later = step(older, overdue, timedelta(hours=3)).order
+    assert later == replace(overdue.order, told=2)  # told again after 45 and 105 minutes; the job stays the same
     assert State.of(overdue.json(NOW)) == overdue
     woken = replace(overdue, order=replace(overdue.order, woken=UUID(int=9)))
     assert State.of(woken.json(NOW)) == woken
@@ -1573,6 +1575,7 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     plain = texts.text(_order("conflict"), REPO, 7)
     assert all(line in plain for line in texts.CONFLICT_STEPS)
     assert "the hub's read" not in plain
+    assert "merge_unsupported (a fork head)" in texts.CONFLICT_STEPS[0]  # the refusal of the call, before the push
 
 
 @pytest.mark.parametrize(
@@ -1595,7 +1598,9 @@ def test_every_conflict_job_merges_at_once_and_tests_after_the_push(values: dict
     assert "neither wait nor discard anything" in job
     assert "start a new subagent (subagent.request) at once, whose empty workspace" in job
     assert "which never merges, closes or force-pushes the pull request" in job
-    assert "a subagent started for this merge reports the pushed SHA to the session that started it" in job
+    assert "A subagent started for this merge ends its turn here with the pushed SHA as its answer" in job
+    scope = "you resolved" if values else "the merge changed"  # the plain job names no files
+    assert f"Run the targeted tests of the files {scope} and repair" in job
     assert job.count("the targeted tests") == job.count(texts.PUSH_FIRST) == 1
     assert "before any test: the base moves while a test run waits" in job
     assert job.index("push to the same branch") < job.index("Run the targeted tests")
@@ -2756,7 +2761,7 @@ def test_missing_rows_of_the_heavy_runs_come_after_a_clean_review_1() -> None:
     no Review 2 of that head - also without the hub leading and without the light checks on push."""
     for more in ({}, {"leads": True, "light": ("platform-pr-check.yml",)}, {"records": True}):
         rows = facts(ci=machine.ROWS_OPEN, rows_open=True, **more)
-        first = step(rows, State(quick=True, step="observe", repo=REPO, number=7, head=HEAD, since=NOW))
+        first = step(rows, State(step="observe", repo=REPO, number=7, head=HEAD, since=NOW))
         assert first.order is not None
         assert first.order.kind == "review_1", more
         found = replace(rows, review1=Review(machine.DEFECTS, 101, NOW))
@@ -2819,7 +2824,7 @@ def test_a_head_whose_light_checks_nothing_would_end_gets_its_review_2() -> None
 def test_no_review_2_is_ordered_in_a_running_turn_before_green_light_checks() -> None:
     turn = facts(leads=True, records=True, turn_ended=False, review1=clean(1), ci="pending")
     turn = replace(turn, wait=(machine.CHECKS_PENDING, None, ()))
-    begun = State(step="review_1", repo=REPO, number=7, head=HEAD, since=NOW, quick=True)
+    begun = State(step="review_1", repo=REPO, number=7, head=HEAD, since=NOW)
     waits = step(turn, begun)
     assert (waits.step, waits.order) == ("review_1", None)
     assert cast(machine.Order, step(replace(turn, ci="success"), begun).order).kind == "review_2"

@@ -1,11 +1,11 @@
 """The turn rules of a working mode whose next turn the hub gives (ADR-1417 addendum of 2026-12-21; E-76: the hub
 decides, the device carries it out).
 
-The coordinator's driver gives a job only while the task's main session has ended its turn (`machine.decide`), so every
-turn that starts only to wait holds the next job back. In the second live test (task 01a2977e) the turn-end guard of
-ADR-497 answered a turn end at 07:36Z and the end of `subagent.stop` woke the session at 07:43Z, each a turn that held a
-job back. The hub therefore sends, with the mode's entry of the section `task_modes` (`modes.device_state`), the rules
-of the device for such a task (`of`):
+The coordinator's driver gives a pull request its next job when the session's turn on it has ended (`machine.decide`;
+ADR-3486: other work holds only a hand-back), so every turn that starts only to wait can hold a job back. In the second
+live test (task 01a2977e) the turn-end guard of ADR-497 answered a turn end at 07:36Z and the end of `subagent.stop`
+woke the session at 07:43Z, each a turn that held a job back. The hub therefore sends, with the mode's entry of the
+section `task_modes` (`modes.device_state`), the rules of the device for such a task (`of`):
 
 - `answer_turn_end` false: the turn-end guard answers no turn end of the task - since ADR-1316 P9b the hub's own
   decision (`agent_hub.movedtarget.store.UNANSWERED_MODES`, final `unanswered`), before it the runner's

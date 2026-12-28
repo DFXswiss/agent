@@ -25,6 +25,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 2. A delivery or a review record that changed a pull request names it (`agent_hub.pulls.told`) and begins a pass of the job at once.
    Named pull requests come before those a push to the base changed.
    Amended on 2026-12-27 (#3536): a check that ended names its pull requests also when the CI state of the head stayed the same, because the merge may wait for that check alone; GitHub is asked nothing for it.
+   Amended on 2026-12-28 (#3568): a check that fails on a head with a clean Review 1 is built at once as well, until the kept facts say so, because a decision would otherwise still find them without a failed check (`hubfacts._REDDENED`).
 3. Up to four builds run at once, each on answers it asked for beside each other: the hub remembers which reads the newest build of the repository needed and sends the same ones for the next build together.
    A build checks and decides as before; a remembered read that is missing or fails only costs time.
 4. The job reads with a client of its own under the reader's rate guard: one budget, one hold.
@@ -111,7 +112,7 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
      The gaps from before the ledger kept the repository name none, and nothing stored at their time shows their owner; which hooks the hub held then shows who signed, not whose repository it was.
      They therefore count for every repository, and a pull request opened before the last of them is asked at GitHub, as before.
      This ends by itself: a gap counts only for a pull request opened before it, for workflow runs and checks at most three days after it;
-   - left out is a push refused for its size (`413`, `size`) once the reader made it good: it counts only until a reconciliation of the reader that began at least 65 seconds after it is complete.
+   - left out is a push refused for its size (`413`, `size`) once the reader made it good: it counts only until a reconciliation of the reader that began more than 65 seconds after it is complete.
      No fact of this list comes from a push: a new head of a pull request has a delivery of its own.
      The reconciliation reads the listed branches at GitHub, and a tip the newest delivered push does not name is not proven (point 4).
      Every other event refused for its size counts for good;
