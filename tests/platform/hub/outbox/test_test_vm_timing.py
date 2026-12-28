@@ -11,7 +11,6 @@ The same way the session of a work VM sample (ADR-1776, ML-18): the test marked 
 from __future__ import annotations
 
 import gc
-import sys
 import time
 from typing import Any
 from uuid import uuid4
@@ -144,8 +143,9 @@ FROM t
 """As many ended placements of the session's work VMs (`hub.work_placement`, ML-18)."""
 
 
-def _attempts(outbox: Outbox, database: HubDatabase, count: int) -> str:
-    """`count` ended attempts of one session and as many ended placements of its work VMs, all on the other device,
+@pytest.fixture
+def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
+    """`ATTEMPTS` ended attempts of one session and as many ended placements of its work VMs, all on the other device,
     quieted; the bulk inserts are the test's own SQL, reported with the test
     (`tests/platform/hub/statement_budget.py`). Answers that session: the probe of a sample this device pushes for it
     finds none in either table, the probe of one the other device pushes finds all of them."""
@@ -154,30 +154,25 @@ def _attempts(outbox: Outbox, database: HubDatabase, count: int) -> str:
     with statement_budget.fixture_setup("attempts"):
         with outbox.hub.pool.connection() as connection, connection.transaction():
             for seed in (ATTEMPT_SEED, PLACEMENT_SEED):
-                connection.execute(seed, {"session": crowd, "task": task, "device": other.id, "count": count})
-        quiet(database, "hub.work_start", "hub.run_placement", "hub.work_placement")
+                connection.execute(seed, {"session": crowd, "task": task, "device": other.id, "count": ATTEMPTS})
+        quiet(migrated_db, "hub.work_start", "hub.run_placement", "hub.work_placement")
     return crowd
 
 
 @pytest.fixture
-def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
-    """The crowded session the bound is measured on."""
-    return _attempts(outbox, migrated_db, ATTEMPTS)
-
-
-def _vacuumed(database: HubDatabase, *tables: str) -> None:
-    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
-    of every run judges no time, so nothing of the server has to be idle."""
-    with database.admin() as admin:
-        for table in tables:
-            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
-
-
-@pytest.fixture
-def few_attempts(outbox: Outbox, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> str:
-    """The session of the test of every run."""
-    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
-    return _attempts(outbox, migrated_db, FEW)
+def few_attempts(outbox: Outbox) -> tuple[str, str]:
+    """Two sessions, each in one placement table alone and on a device of its own: `FEW` ended attempts of the first on
+    the other device, `FEW` ended placements of the second's work VMs on this one. So each hit needs its own lookup."""
+    here, there = outbox.device, outbox.scene.other_device
+    (ran_task, ran), (placed_task, placed) = outbox.session(there), outbox.session(here)
+    with statement_budget.fixture_setup("few_attempts"):
+        with outbox.hub.pool.connection() as connection, connection.transaction():
+            for seed, session, task, device in (
+                (ATTEMPT_SEED, ran, ran_task, there),
+                (PLACEMENT_SEED, placed, placed_task, here),
+            ):
+                connection.execute(seed, {"session": session, "task": task, "device": device.id, "count": FEW})
+    return ran, placed
 
 
 def _answers(outbox: Outbox, measured: str, times: int) -> dict[str, float]:
@@ -185,7 +180,7 @@ def _answers(outbox: Outbox, measured: str, times: int) -> dict[str, float]:
     device (`handlers_metrics.session_of_workvm`). Its common path keeps the statement from before, unchanged; only a
     sample that statement would refuse reads `hub.run_placement` and `hub.work_placement` as well (`PLACED_ON`; for a
     whole item `PLACED_MANY`, here with the 1000 sessions a metrics item may name at most). All are measured in turn,
-    `times` times each, for the session `measured` with ended rows of each table on the other device (`_attempts`): a
+    `times` times each, for the session `measured` with ended rows of each table on the other device (`attempts`): a
     miss as this device asks, a hit as the other one asks. Each answers right, a hit its session once; the slowest call
     of each in seconds."""
     here, there = outbox.device.id, outbox.scene.other_device.id
@@ -213,8 +208,25 @@ def _answers(outbox: Outbox, measured: str, times: int) -> dict[str, float]:
     return slowest
 
 
-def test_the_session_of_a_work_vm_sample_is_found_by_its_placements(outbox: Outbox, few_attempts: str) -> None:
-    _answers(outbox, few_attempts, 1)
+def test_the_session_of_a_work_vm_sample_is_found_by_its_placements(
+    outbox: Outbox, few_attempts: tuple[str, str]
+) -> None:
+    """Each device finds, once, the one session placed on it and not the other's: the test runs' alone on the other
+    device, the work VMs' alone on this one."""
+    ran, placed = few_attempts
+    here, there = outbox.device.id, outbox.scene.other_device.id
+    assert handlers_metrics.SESSION_OF_WORKVM == SESSION_BEFORE
+    many = [ran, placed, *(str(uuid4()) for _ in range(998))]
+    with outbox.hub.pool.connection() as connection:
+        for device, found, missed in ((there, ran, placed), (here, placed, ran)):
+            hit, miss = {"session": found, "device": device}, {"session": missed, "device": device}
+            assert connection.execute(handlers_metrics.PLACED_ON, hit).fetchall() == [(1,)]
+            assert connection.execute(handlers_metrics.PLACED_ON, miss).fetchall() == []
+            rows = connection.execute(handlers_metrics.PLACED_MANY, {"sessions": many, "device": device}).fetchall()
+            assert [str(row[0]) for row in rows] == [found]
+            # from the lowest device on, the next entry of the index is the session's own row on another device: a miss
+            lowest = {"session": found, "device": "00000000-0000-0000-0000-000000000000"}
+            assert connection.execute(handlers_metrics.PLACED_ON, lowest).fetchall() == []
 
 
 @pytest.mark.timing
