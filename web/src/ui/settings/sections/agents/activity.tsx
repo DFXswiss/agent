@@ -1,7 +1,7 @@
 // The account's audit as the card "Security activity" and its list page show it (11-agent-access.md section 7): the
 // rows read page by page (`usePagedList`), each with time, action, result and who: "by you", "by agent <name>" (one of
 // the user's own agents, name from its sealed label) or "by agent". The agent names of all rows come from one selector.
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { loadAccountAudit } from '../../../../core/agents/activity';
 import { loadAgents } from '../../../../core/agents/list';
 import { exactTime, relativeTime } from '../../../../core/calm/time';
@@ -65,7 +65,9 @@ const NO_ROWS: readonly AuditRow[] = [];
 export function useActivity(limit?: number) {
   const { app } = useAppEnv();
   const read = useCallback((before: string | null) => loadAccountAudit(app.client, before, limit), [app, limit]);
-  const list = usePagedList(read, seqOf, null);
+  const [turn, setTurn] = useState(0);
+  const reload = useCallback(() => setTurn((value) => value + 1), []);
+  const list = usePagedList(read, seqOf, turn);
   // the names of the agents, unless the shell has read them already
   useEffect(() => {
     if (app.store.getState().agents.status === 'idle') void loadAgents(app.tasks);
@@ -82,5 +84,5 @@ export function useActivity(limit?: number) {
     () => loaded.map((row): ActivityItem => ({ row, agent: agentMarker(row, (id) => agents.get(id)!) })),
     [loaded, agents],
   );
-  return { list, items };
+  return { list, items, reload };
 }

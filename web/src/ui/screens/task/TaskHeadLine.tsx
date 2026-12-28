@@ -13,6 +13,7 @@ import { Link } from 'react-router-dom';
 import { isAnalysis } from '../../../core/analysis/analysis';
 import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/operations';
+import { queryKey, taskPreview } from '../../../core/pulls/queries';
 import { linkList, listKey } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { type WorkState, workStateKey } from '../../../core/tasks/workStates';
@@ -88,18 +89,21 @@ export function TaskSubLine({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const key = listKey(row.wg_id, row.task_id);
+  // the list the tab reads (its newest ten with the number of all), before the tab was open the one of the start page
+  const preview = queryKey(row.wg_id, taskPreview(row.task_id));
+  const opened = useStore((state) => state.pulls.lists[preview] !== undefined, app.store);
+  const key = opened ? preview : listKey(row.wg_id, row.task_id);
   const select = useMemo(() => selectLinks(key), [key]);
   const links = useStore(select, app.store);
-  const read = useStore((state) => linkList(state.pulls, key).status === 'ready', app.store);
+  const list = useStore((state) => linkList(state.pulls, key), app.store);
   const pulls: readonly Pull[] =
     glance ?? links.flatMap((link) => (link.pull === null ? [] : [{ repo: link.pull.repo, number: link.pull.number }]));
   // "no pull request" only where the page knows that there is none
-  const none = pulls.length === 0 && (glance !== null || read);
+  const none = pulls.length === 0 && (glance !== null || list.status === 'ready');
   const tab = `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=pulls`;
   // three fixed places, the rest counted (module comment)
   const [first, second, third] = pulls;
-  const rest = Math.max(0, pulls.length - SHOWN_PULLS);
+  const rest = Math.max(0, (glance === null ? (list.total ?? pulls.length) : pulls.length) - SHOWN_PULLS);
   return (
     <p
       className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-600 [overflow-wrap:anywhere]"

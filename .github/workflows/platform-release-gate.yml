@@ -119,8 +119,9 @@
 # these steps only a remainder. The checks of the two lists take the longest, so they run while the script waits for
 # older runs and reads GitHub, not after it. A run that broke or ran out of time has CLOSING_SECONDS more for its
 # `pending`. All of it ends before the limit of the job, because a run the job limit kills posts nothing.
-# Residual: when GitHub also does not answer in the closing time, that run posts nothing and ends red, and a run
-# GitHub kills or never starts posts nothing either; an older `success` then stands until the next judgement.
+# Residual: when GitHub does not answer in the closing time either, or refuses the status, that run posts nothing and
+# ends red, and a run GitHub kills or never starts posts nothing either; an older `success` then stands until the
+# next judgement.
 # Runs that GitHub skipped or cancelled are passed
 # over by their run conclusion without reading their jobs, which keeps the workflow token's request budget. A read
 # that GitHub answers with HTTP 502, 503 or 504 is read again a bounded number of times (RETRIES) before it counts as
@@ -237,7 +238,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          import hashlib, json, os, re, subprocess, sys, tempfile, time
+          import hashlib, json, os, re, signal, subprocess, sys, tempfile, time
 
           STARTED = time.monotonic()
           JUDGE_SECONDS = float(os.environ.get("JUDGE_SECONDS", "40"))
@@ -630,13 +631,13 @@ jobs:
                   return file.read()
 
 
-          def start_lists(repo, head, directory):
+          def start_lists(repo, head, directory, started):
               """Start the checks of the two lists at `head`, which take the longest: they run while this run waits for
               older runs and reads GitHub. Each check comes from the commit of this workflow file and reads the head as
-              data; it starts no test and measures nothing. By item name: the process and the file of its verdict, next to
-              which its output goes, all in `directory`."""
+              data; it starts no test and measures nothing. `started` gets by item name the process and the file of its
+              verdict, next to which its output goes, all in `directory`; a check that started stands there also when the
+              next one cannot start. Each leads a process group of its own, so `end_lists` also ends its Git."""
               server = os.environ.get("SERVER", "https://github.com")
-              started = {}
               for name, _kind, script, _path in LISTS:
                   answer = os.path.join(directory, f"{script}.json")
                   command = [
@@ -644,8 +645,18 @@ jobs:
                       "--commit", head, "--url", f"{server}/{repo}.git", "--json", answer,
                   ]
                   with open(f"{answer}.out", "w") as out, open(f"{answer}.err", "w") as err:
-                      started[name] = subprocess.Popen(command, stdout=out, stderr=err), answer
-              return started
+                      started[name] = subprocess.Popen(command, stdout=out, stderr=err, start_new_session=True), answer
+
+
+          def end_lists(started):
+              """End the process group of every check: a check that ended itself can leave a command it started, such as
+              a helper of its Git."""
+              for process, _answer in started.values():
+                  try:
+                      os.killpg(process.pid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass  # nothing of the group runs any more
+                  process.wait()
 
 
           def list_item(repo, head, lists, name, kind, script, path):
@@ -878,10 +889,11 @@ jobs:
               pending (fail closed) before it raises, so an older run it superseded never leaves an older `success`
               standing; a superseded run stops without a post."""
               number, head = own_pull()
-              directory, lists = tempfile.TemporaryDirectory(), {}
+              directory, lists = None, {}
               try:
                   check_superseded(repo)
-                  lists = start_lists(repo, head, directory.name)
+                  directory = tempfile.TemporaryDirectory()
+                  start_lists(repo, head, directory.name, lists)
                   wait_for_older(repo)
                   pull = release_pull(repo, number, head)
                   mark("no older run judges, and the pull request is read")
@@ -896,15 +908,15 @@ jobs:
                   wanted = item(CONTEXT, CONTEXT, "pending", close(error), os.environ.get("RUN_URL", ""))
                   try:
                       post(repo, head, wanted, {}, ordered=False)
-                  except subprocess.TimeoutExpired as unposted:
-                      stop(f"not judged: {error}; and GitHub did not take the status pending: {unposted}")
+                  except subprocess.SubprocessError as unposted:
+                      stop(f"not judged: {error}; and GitHub did not take the status pending: {unposted} "
+                           f"{unposted.stderr or ''}")
                   summarize(f"## ⏳ release gate: pending\n\nHead `{head}`: {wanted['description']}. See the log of this run.")
                   raise
               finally:
-                  for process, _answer in lists.values():
-                      process.kill()
-                      process.wait()
-                  directory.cleanup()
+                  end_lists(lists)
+                  if directory:
+                      directory.cleanup()
 
 
           def main():

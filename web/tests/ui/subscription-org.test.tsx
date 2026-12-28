@@ -1604,7 +1604,7 @@ describe("the actions of the organization's subscriptions", () => {
     ['en', 'The hub must be updated first'],
     ['de', 'Der Hub muss zuerst aktualisiert werden'],
   ] as const)('says at an older hub why the own login of the second provider stays (%s)', async (locale, words) => {
-    const w = await page({ older: true }, '/subscriptions/manage', fill, locale);
+    const w = await page({ older: true }, '/subscriptions/manage/all', fill, locale);
     const own = await act(MINE, 'remove');
     fireEvent.click(own.getByTestId('subcard.remove.yes'));
     const failed = await own.findByTestId('subcard.failed');
@@ -1614,7 +1614,7 @@ describe("the actions of the organization's subscriptions", () => {
   });
 
   /** An older hub whose figures answer as `answer` says. */
-  const older = (answer: () => unknown, path?: string) =>
+  const older = (answer: () => unknown, path = '/subscriptions/manage/all') =>
     page({ older: true }, path, async (w) => {
       await fill(w);
       w.needs.set(MINE, { cause: 'token_refused', blocker: 'manual', since: TS });
@@ -1630,10 +1630,9 @@ describe("the actions of the organization's subscriptions", () => {
     const own = within(await card(MINE));
     expect(own.getByTestId('subcard.title')).toHaveTextContent('mine@example.com');
     expect(own.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
-    await waitFor(() => expect(rows('submanage.list')).toHaveLength(2));
-    // the list is whole, so its number is there while the figures of the hub are still awaited
+    await waitFor(() => expect(rows('submanage.all.rows')).toHaveLength(2));
+    // the list is whole, so it is not said to be read while the figures of the hub are still awaited
     expect(screen.queryByTestId('submanage.loading')).toBeNull();
-    expect(screen.getByTestId('submanage.overview.figure.all')).toHaveTextContent(/2$/);
     ready = true;
     await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed'));
   });
@@ -1655,19 +1654,13 @@ describe("the actions of the organization's subscriptions", () => {
     expect(own.getByTestId('subcard.login')).toBeVisible();
   });
 
-  it("shows the organization's rows as soon as the own list is whole, before an older hub's slow figures", async () => {
-    let ready = false;
-    await older(() => (ready ? undefined : { order: { id: 'o1' } }));
-    await waitFor(() => expect(rows('orgmanage.list')).toHaveLength(4));
-    const own = within(await card(MINE));
-    expect(own.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
-    // they stay while the own list is read again before the figures were ever there
-    fireEvent.click((await act(SEAT, 'edit')).getByTestId('subcard.save'));
-    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
-    expect(rows('orgmanage.list')).toHaveLength(4);
-    ready = true;
-    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Login needed'));
-    expect(rows('orgmanage.list')).toHaveLength(4);
+  it('says at a hub without pages that the first ones could not be read, and counts none itself', async () => {
+    const { t } = await older(() => undefined, '/subscriptions/manage');
+    for (const list of ['submanage', 'orgmanage'])
+      expect(await screen.findByTestId(`${list}.failed`)).toHaveAttribute('data-code', 'request_invalid');
+    expect(screen.queryByTestId('submanage.overview')).toBeNull();
+    const asked = t.client.of('GET /v1/me/subscriptions').map((call) => call.target);
+    expect(asked.every((target) => target.includes('limit=10'))).toBe(true);
   });
 
   describe('the list of every subscription at an older hub', () => {

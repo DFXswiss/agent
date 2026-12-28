@@ -78,11 +78,11 @@ const settle = () => flush(() => new Promise<void>((resolve) => setTimeout(resol
 
 /** The page with the subscription `one` used as `before` says; `cards`: how often the page shows it; `all`: the full list
  *  instead. */
-async function scene(one: One, before: (A: string) => Use | null, cards = 1, all = false) {
+async function scene(one: One, before: (A: string, me: string) => Use | null, cards = 1, all = false) {
   const w = await manageWorld();
   await fill(w);
   const A = w.t.org;
-  const use = before(A);
+  const use = before(A, w.t.me.id);
   // a person has one subscription of the own sessions per provider
   if (use === null) w.hub.rows.delete(MINE);
   await store(w, one, use);
@@ -281,6 +281,20 @@ describe('the form "Use" after a save that failed', () => {
       expect(card.queryByTestId('subuse.doubt')).toBeNull();
     },
   );
+
+  it.each(FURTHER)('names the own sessions in doubt, never as an organization ($provider)', async (one) => {
+    const { hub, card, open, close, send } = await scene(one, (_, me) => ({ pool: false, orgs: [me, B].sort() }));
+    hub.next = 'answer lost';
+    hub.list = 'fails';
+    open();
+    fireEvent.click(card.getByTestId('subuse.own-sessions'));
+    send();
+    await card.findByTestId('subuse.failed');
+    await settle();
+    close();
+    open();
+    expect(card.getByTestId('subuse.doubt')).toHaveTextContent(/^In doubt: Your own sessions\. An earlier save/);
+  });
 
   it.each(FURTHER)('has nothing in doubt when nothing was sent ($provider)', async (one) => {
     const { card } = await reopened(one, 'never sent', 'fails', 'A withdrawn');

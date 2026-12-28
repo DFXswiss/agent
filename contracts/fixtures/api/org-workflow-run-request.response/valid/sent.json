@@ -18,5 +18,6 @@
     "attempt": 1,
     "status": "in_progress",
     "conclusion": null
-  }
+  },
+  "outside": false
 }

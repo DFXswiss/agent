@@ -30,6 +30,7 @@ import { type Action, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
 import { StateLabel } from '../calm/StateLabel';
 import type { Tone } from '../calm/tone';
+import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
@@ -182,6 +183,7 @@ export function SubscriptionCard({
   const { t, error } = useI18n();
   const names = useTexts();
   const reason = useReason();
+  const user = useStore((state) => state.me.userId, app.store);
   const adminOf = useAdminOrgs();
   const { id, owned } = item;
   // the writes go on and are told when a search or another page has taken this card away
@@ -273,7 +275,7 @@ export function SubscriptionCard({
   const detail = names.detail(row);
   const removable = !locked && item.status === 'unverifiable';
   const asksLogin = needsLogin(item.status);
-  const use = owned === undefined ? kindOfUse(item) : null;
+  const use = owned === undefined ? kindOfUse(item, user) : null;
   // "logged in" and "not logged in" say everything in their word; the other states have a sentence of explanation
   const explained = item.status !== 'logged_in' && item.status !== 'not_logged_in';
   const action = (id: string, label: string, onSelect: () => void = () => setOpen(id as Open)): Action => ({
