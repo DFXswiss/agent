@@ -567,6 +567,35 @@ def test_the_creators_default_model_counts_only_where_a_session_runs_it(keys: Ke
     assert _pin(keys, task) == (PROGRAM[OTHER[kind] if kind == FIRST else kind], "subscription", True)
 
 
+API_KEY_ONLY = "gpt-5.2-codex"
+"""A model of the second program's family that runs only on an API key (`programs.FAMILY_MODELS`): its provider refuses
+it for a subscription login."""
+
+
+@pytest.mark.parametrize("access", ["shared", "own"])
+def test_a_role_model_the_subscription_refuses_is_passed_over_as_in_the_access_decision(
+    keys: Keys, access: str
+) -> None:
+    """Review 1 of #3768: the choice asked for the model a session of the second program would run on its subscription
+    without the access kind (`choice._models`), so a role model only its API key runs counted as that session's model,
+    while the access decision passes it over and runs the family's default there (`access.facts_of`,
+    `programs.session_model` with the kind). A refusal of the role model then barred a subscription no session would
+    run it on, and a refusal of the default the session does run there barred nothing. Both now count as the access
+    decision reads them."""
+    _role_model(keys, API_KEY_ONLY)
+    held = _own if access == "own" else _shared
+    out = _limit_key(keys, SECOND, held(keys, SECOND, 0), access)
+    held(keys, FIRST, 90)
+    # a refusal of the role model bars nothing: no session runs it on the subscription
+    _mark(keys, out, limits.REFUSED_MODEL, model=API_KEY_ONLY)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[SECOND], "subscription", True)
+    # a refusal of the family's default, which a session runs there in its place, bars the subscription
+    _mark(keys, out, limits.REFUSED_MODEL, model=FAMILY_DEFAULTS[FAMILY[SECOND]])
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+
+
 @both
 @pytest.mark.parametrize("access", ["shared", "own"])
 def test_a_used_up_week_of_the_tasks_model_counts_as_in_the_access_decision(keys: Keys, kind: str, access: str) -> None:

@@ -855,6 +855,13 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
     rerun = cases.facts(**cases.RED, hub_reruns=True, hub_reran=at + 10 * minute)
     pending = cases.facts(review1=cases.clean(1), records=True, ci="pending", wait=("checks_pending", None, ()))
     checks = cases.step(pending, State())
+    unmerged = replace(led, carriable=frozenset({1}), review2_unread=True, mergeable="unknown", fix_open=True)
+    unmerged = replace(unmerged, helpers_read=True, helper_quiet_since=at)
+    ended_job = replace(
+        cases.delivered(cases.step(led, State())),
+        carry=(cases.judged(1, at=at + 17 * minute),),
+        merge_since=at + 16 * minute,
+    )
     asleep = machine.Order(id=OP, kind="rerun", head=cases.HEAD, at=at, runs=((41, 1),), delivered_at=at, leads=True)
     reran = State(step="rerun", repo=cases.REPO, number=7, head=cases.HEAD, since=at, order=asleep, reran=((41, 1),))
     return {
@@ -992,6 +999,34 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             1 * minute,
             "review2_unread",
             at + machine.REVIEW_WAIT,
+        ),
+        "unread review beside a carried one and an unknown merge state": (
+            unmerged,
+            ended_job,
+            17 * minute,
+            "review2_unread",
+            at + 16 * minute + machine.FIX_WAIT,
+        ),
+        "unread review beside a carried one, an unknown merge state and no further start": (
+            unmerged,
+            replace(ended_job, tries=machine.REVIEW_TRIES),
+            17 * minute,
+            "review2_unread",
+            at + 17 * minute + machine.LIGHT_WAIT,
+        ),
+        "earlier review beside an unknown merge state without a conflict": (
+            replace(reviewed, mergeable="unknown"),
+            replace(first, merge_since=at + 8 * minute),
+            10 * minute,
+            "carry_pending",
+            at + 9 * minute + machine.CARRY_WAIT,
+        ),
+        "earlier review beside a carried one": (
+            replace(led, carriable=frozenset({1, 2}), ci="success"),
+            cases.observed(cases.judged(1)),
+            1 * minute,
+            "carry_pending",
+            at + machine.CARRY_WAIT,
         ),
         "earlier review beside a given conflict job without the hub's lead": (
             replace(reviewed, leads=False, review1=cases.clean(1), mergeable="unknown", merge_last="conflict"),

@@ -14,9 +14,10 @@
 //   An account an operator installed for the platform (`source: "operator"`) is not theirs: the executor writes no act
 //   with it, so the page shows neither its right nor an act. The hub never learns the login; the page names it to the
 //   person before an act, and the order carries its number, so another account by then refuses it (`account_changed`).
-// - `nameAccount`: tells the hub which GitHub account is the person's, so it can read the account's rights. The name
+// - `nameAccountId`: tells the hub which GitHub account is the person's, so it can read the account's rights. The name
 //   proves nothing: the executor confirms it from the record before every write.
-// - `nameAccountOnce`: the same at the start of the app, so the right is known before a page asks for it.
+// - `nameAccount`: the same at the start of the app, so the right is known before a page asks for it; an account an
+//   operator installed is never named.
 import type { Envelope } from '../crypto/request';
 import { KIND, openGithubBody } from '../github/connection';
 import { isBranch, isSha } from '../merges/model';
@@ -358,24 +359,15 @@ export async function readAccount(context: RequestsContext): Promise<Account | n
 }
 
 /** Names the person's own GitHub account to the hub. */
-export async function nameAccount(context: Client, id: number): Promise<void> {
+export async function nameAccountId(context: Client, id: number): Promise<void> {
   await context.client.request('PUT', '/v1/me/github-account', { body: { account_id: id } });
 }
 
-/** The apps that named the account since they started. */
-const named = new WeakSet<object>();
-
-/** Names the account once per running app, so the hub knows the right before the person opens a page that needs it; an
- *  attempt that failed is repeated with the next call. */
-export async function nameAccountOnce(context: RequestsContext): Promise<void> {
-  if (named.has(context)) return;
-  named.add(context);
-  try {
-    const account = await readAccount(context);
-    if (account !== null) await nameAccount(context, account.id);
-  } catch {
-    named.delete(context);
-  }
+/** Names the account the person connected themselves to the hub, so it knows the right before the person opens a page
+ *  that needs it; nothing when there is none. */
+export async function nameAccount(context: RequestsContext): Promise<void> {
+  const account = await readAccount(context);
+  if (account !== null) await nameAccountId(context, account.id);
 }
 
 // --- the runs of the branch ---

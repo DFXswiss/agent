@@ -14,7 +14,7 @@ import {
   ACTS,
   loadActs,
   loadRuns,
-  nameAccount,
+  nameAccountId,
   openConditions,
   type Order,
   orderAct,
@@ -264,7 +264,7 @@ describe('the account', () => {
     await connectAccount(t);
     expect(await readAccount(t.context)).toEqual({ id: 42, login: 'octo-cat' });
     expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
-    await nameAccount(t.context, 42);
+    await nameAccountId(t.context, 42);
     expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]);
     expect(JSON.stringify(t.client.calls)).not.toContain('gho_');
   });

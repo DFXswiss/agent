@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import de from '../../src/core/i18n/lazy/acts.de.json';
 import en from '../../src/core/i18n/lazy/acts.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
-import { ACT_FAILURES, nameAccountOnce } from '../../src/core/personacts/acts';
+import { ACT_FAILURES, nameAccount } from '../../src/core/personacts/acts';
 import { EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
 import { OWN } from '../../src/ui/personacts/words';
 import {
@@ -184,7 +184,7 @@ describe('the section', () => {
   it("never shows the right of an operator's account as the person's own, and offers the connection", async () => {
     // red on the old state: "Administrator" stood there, with acts that all ended as not connected
     const t = await shown(actsPage(), { account: 'operator' });
-    await nameAccountOnce(t.context);
+    await nameAccount(t.context);
     expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
     expect(screen.getByTestId('acts.right')).toHaveTextContent('A release does not need one');
     expect(screen.getByTestId('acts')).not.toHaveTextContent('Administrator');
@@ -211,23 +211,6 @@ describe('the section', () => {
     await waitFor(() =>
       expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]),
     );
-  });
-
-  it('names the account when the app starts, once, and again only after an attempt that failed', async () => {
-    const t = await taskWorld();
-    await connectAccount(t);
-    const named = () => t.client.of('PUT /v1/me/github-account').length;
-    let fails = true;
-    t.client.on('PUT /v1/me/github-account', () => {
-      if (fails) throw new HubError('unavailable', 503);
-      return {};
-    });
-    await nameAccountOnce(t.context);
-    expect(named()).toBe(1);
-    fails = false;
-    await nameAccountOnce(t.context);
-    await nameAccountOnce(t.context);
-    expect(named()).toBe(2);
   });
 
   it('leads a person without an account to the connection', async () => {

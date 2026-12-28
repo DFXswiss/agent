@@ -2250,6 +2250,32 @@ describe("the person's own act (ADR-3726)", () => {
     await waitFor(() => expect(screen.getByTestId('release.approve.give')).toHaveTextContent('(4)'));
   });
 
+  it('shows the new account when another one took its place, and asks for its own confirmation', async () => {
+    const made = await ready({ lock: 'draft', own: own() });
+    await withExecutor(made.t);
+    onPage(made);
+    await give();
+    made.hub.approve = () => {
+      made.hub.overview = () => releaseOverview({ lock: 'draft', own: own({ right: { ...right, account_id: 43 } }) });
+      throw new HubError('conflict', 409, { reason: 'account_changed' });
+    };
+    fireEvent.click(screen.getByTestId('release.approve.give'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.approve.notice')).toHaveTextContent('Another GitHub account'),
+    );
+    await waitFor(() => expect(screen.getByTestId('acts.account')).toHaveAttribute('data-account', '43'));
+    // the refused approval is not kept: the new account needs a gesture of its own
+    expect(screen.queryByTestId('release.approve.resend')).toBeNull();
+    made.hub.approve = (body) => {
+      made.bodies.push(body);
+      return made.taken(merged(made, 'merged'));
+    };
+    fireEvent.click(await give());
+    await waitFor(() => expect(made.bodies).toHaveLength(1));
+    expect(made.auth.state.gestures).toBe(2);
+    expect(made.bodies[0]!.act).toMatchObject({ account_id: 43 });
+  });
+
   it('rolls out a release merged on GitHub: nothing is written there', async () => {
     const made = await ready({ lock: 'not_open', own: ROLLOUT }, { grant: false });
     made.pull({ state: 'merged' });
@@ -2265,8 +2291,8 @@ describe("the person's own act (ADR-3726)", () => {
     };
     fireEvent.click(await give());
     await waitFor(() => expect(screen.getByTestId('release.approve.state')).toHaveTextContent('the target deploys it'));
-    const { account_id } = right;
-    expect(made.bodies[0]!.act).toEqual({ passed_over: ['merged_on_github'], request: null, account_id });
+    // nothing is written on GitHub, so no account is named
+    expect(made.bodies[0]!.act).toEqual({ passed_over: ['merged_on_github'], request: null });
     expect(made.t.client.of('GET /v1/me/devices')).toHaveLength(0);
   });
 

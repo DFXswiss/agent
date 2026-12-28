@@ -37,6 +37,12 @@ work as those of the response times, at most `IGNORE_DAYS` ahead. `--check` judg
 one that is not ignored was measured within `MAX_AGE_HOURS` and lies within its bound; it names every other row with its
 value and bound. Exit code: 0 done or passed, 1 not passed, 2 for a file of another shape or a refused option; nothing
 is written then. Standard library only.
+
+    python3 scripts/page_times.py --touched
+
+is the guard of the light check (`scripts/light_consistency.py`, `TOUCHED_GUARDS`): when the change touches the held
+pages or the list (`TOUCHING`, against its merge base with `origin/develop`), it judges the list as `--check` does;
+otherwise it passes. 2 without that history.
 """
 
 from __future__ import annotations
@@ -44,6 +50,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import re
+import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -66,6 +73,10 @@ LINE = re.compile(
     r"\bPAGE-TIME\s+(?P<at>\S+)\s+(?P<project>\S+)\s+(?P<page>\S+)\s+visit=(?P<visit>\S+)\s+hub=(?P<hub>\S+)\s*$"
 )
 """A line of a visit (`pageTimeLine` of `page-budget.ts`)."""
+BASE_REF = "origin/develop"
+"""What a change is compared with (`--touched`), as `scripts/inventory_additions.py` does."""
+TOUCHING = ("web/e2e/volume/page-budget.ts", "docs/platform/measurements/page-times.csv")
+"""The files whose change makes the guard judge the list: the held pages and their bounds, and the list itself."""
 CONSTANT = r"export const {name} = (?P<value>[0-9]+);"
 HELD_BLOCK = re.compile(r"export const HELD\b.*?\n\]\);", re.DOTALL)
 HELD_ID = re.compile(r"^\s*\[?\s*'(?P<id>(?:route|tab):[^']+)'", re.MULTILINE)
@@ -238,6 +249,35 @@ def check(path: Path, text: str, now: datetime) -> tuple[bool, list[str]]:
     return passed, lines
 
 
+def touched(root: Path) -> list[str]:
+    """The files of `TOUCHING` the checkout at `root` changed since its merge base with `BASE_REF`, also uncommitted
+    ones; OSError without that history."""
+
+    def git(*args: str) -> str:
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            raise OSError(f"git {' '.join(args[:2])} failed: {done.stderr.strip()} (fetch {BASE_REF} first)")
+        return done.stdout
+
+    start = git("merge-base", BASE_REF, "HEAD").strip()
+    return sorted(filter(None, git("diff", "--name-only", "--no-renames", start, "--", *TOUCHING).splitlines()))
+
+
+def guard() -> int | None:
+    """`--touched`: the exit code when the change leaves the list alone (0) or there is no history (2); None when the
+    list is to be judged."""
+    try:
+        changed = touched(ROOT)
+    except OSError as error:
+        print(f"page times: not judged: {error}", file=sys.stderr)
+        return 2
+    if not changed:
+        print("page times: the change touches no held page and not the list")
+        return 0
+    print(f"page times: the change touches {', '.join(changed)}")
+    return None
+
+
 def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: datetime | None = None) -> int:
     """Enter the lines `PAGE-TIME` of standard input, or do what one of the options says (module docstring)."""
     parser = argparse.ArgumentParser(description="The list of the page times of the held pages.")
@@ -248,8 +288,14 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
     parts.add_argument("--ignore", nargs=2, metavar=("ROW", "TIME"), help="ignore this row until TIME (UTC)")
     parts.add_argument("--unignore", metavar="ROW", help="count this row again")
     parts.add_argument("--check", action="store_true", help="judge every row at its bound and its age")
+    parts.add_argument("--touched", action="store_true", help="judge the list when the change touches it")
     args = parser.parse_args(argv)
     moment = now or datetime.now(UTC)
+    if args.touched:
+        judged = guard()
+        if judged is not None:
+            return judged
+        args.check = True
     try:
         text = args.budget.read_text(encoding="utf-8")
         if args.ignore or args.unignore:

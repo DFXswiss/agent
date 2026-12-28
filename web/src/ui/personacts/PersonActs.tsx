@@ -4,7 +4,7 @@
 // - The page of every pull request mounts it, linked by a task or not. It asks every organization of the person; one that
 //   does not keep the pull request answers `404`, shows nothing and is not asked again until the page is opened anew.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
-//   to the hub from the person's sealed record once each time it is opened (`nameAccount`), so another account the
+//   to the hub from the person's sealed record once each time it is opened (`nameAccountId`), so another account the
 //   person connected since takes the place of the old one, whose right is then offered no more.
 // - Only an account the person connected themselves counts (`useOwnAccount`). Without one the section says so and offers
 //   the connection: it shows no right and offers no act, also when the hub knows the right of an account an operator
@@ -23,7 +23,7 @@ import type { PullRef } from '../../core/pulls/address';
 import {
   loadActs,
   loadRuns,
-  nameAccount,
+  nameAccountId,
   type Offer,
   type Order,
   type PersonAct,
@@ -113,7 +113,7 @@ function useActs(org: string, pull: PullRef) {
   useEffect(() => {
     if (known === undefined || id === null || named.current) return;
     named.current = true;
-    nameAccount(app.tasks, id).then(
+    nameAccountId(app.tasks, id).then(
       () => id !== known && reload(),
       () => undefined,
     );

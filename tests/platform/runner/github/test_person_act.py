@@ -237,11 +237,12 @@ def test_nothing_is_merged_when_github_marked_another_pull_request(store_dsn: st
     assert github.calls == [READY_CALL]
 
 
-@pytest.mark.parametrize(("name", "outcome"), [("merge", "act_stale"), ("ready", "act_unclear")])
+@pytest.mark.parametrize(("name", "outcome"), [("merge", "act_stale"), ("ready", "done")])
 def test_a_draft_that_goes_into_another_branch_by_now_is_not_merged(store_dsn: str, name: str, outcome: str) -> None:
-    """Its head is the same, so GitHub's pin of the merge would let it through."""
+    """Its head is the same, so GitHub's pin of the merge would let it through. The Ready alone was written as asked;
+    red before: `act_unclear`."""
     github, act = GitHub(marked(base="main")), act_of(name)
-    ends(run(store_dsn, github, sealed(act, node=NODE), write(act, NODE)), outcome)
+    assert run(store_dsn, github, sealed(act, node=NODE), write(act, NODE))[1] == outcome
     assert github.calls == [READY_CALL]
 
 

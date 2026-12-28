@@ -16,7 +16,8 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   Never an agent (`agents.scope.EXCEPTIONS`), never a session. A release of DFXswiss/agent goes with its approval
   (`release`), never here (`release_approval_required`).
   The same act of the person on the same subject ends the one before it that nothing was written for, whichever
-  executor holds it (`_superseded`); one that has its permission stays, since it may have been written.
+  executor holds it (`_superseded`); one that has its permission stays, since it may have been written, and its
+  request stays open for the result (`requests.store.UNWRITTEN`).
 - **Written once** (`ask`, `POST /v1/device/requests/{id}/person-act`): the executor names the account it opened, which
   confirms or replaces the named one (`rights.confirm`). Another account than the act was ordered for writes nothing
   (`ACCOUNT_CHANGED`): the person confirmed the act for the account the page named. The hub judges everything again,
@@ -213,9 +214,8 @@ class Asked:
         }
 
     def slot(self) -> UUID:
-        """The slot of its device request, one per act and what it acts on, as the runner keeps them
-        (`agent_runner.requests.service.SLOTS`): two different acts run side by side, the same one again replaces
-        the open one."""
+        """The slot of its device request, one per act and what it acts on: two different acts run side by side, the
+        same one again replaces the open one nothing was written for (`requests.store.UNWRITTEN`)."""
         named = (self.act, self.repo, self.number, self.run_id, self.workflow, self.branch)
         return uuid.uuid5(SLOTS, "\n".join("" if value is None else str(value) for value in named))
 

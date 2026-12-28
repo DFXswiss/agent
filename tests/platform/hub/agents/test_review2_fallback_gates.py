@@ -477,7 +477,7 @@ def test_a_released_record_starts_the_preferred_model_as_the_reviewers_request_c
     release = shared.Release(UUID(int=8), UUID(int=9), "openai_subscription", named, pooled)
     judged = verdict.VERIFIED if verified else verdict.UNVERIFIABLE
     monkeypatch.setattr(review_child, "_platform", lambda _connection: None)
-    monkeypatch.setattr(shared, "lent", lambda *_args: [release])
+    monkeypatch.setattr(shared, "lent", lambda *_args, **_options: [release])
     monkeypatch.setattr(verdict, "of_records", lambda *_args, **_kinds: {release.id: judged})
     _opening(monkeypatch, *opened)
     left = review2_fallback._unstartable(None, [("a", ORG, False), ("b", OTHER_ORG, False)], CODEX)  # type: ignore[arg-type]

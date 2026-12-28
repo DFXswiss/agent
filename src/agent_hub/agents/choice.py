@@ -518,8 +518,10 @@ def _models(connection: Connection, asked: Asked, facts: Facts) -> dict[str, str
         combination = _of(program, combinations.SUBSCRIPTION)
         if combination.further:
             # the model the hub sends to the device (`access.PROGRAM_MODELS`): always a named one, never the default of
-            # the creator
-            found[program] = programs.session_model(combination.family, *asked.models.get(program, (role,)))
+            # the creator; a model the subscription's provider refuses is passed over as `access.facts_of` passes it
+            found[program] = programs.session_model(
+                combination.family, *asked.models.get(program, (role,)), kind=combination.kind
+            )
             continue
         named = (
             handling_settings.fits(catalog, combination, model)
