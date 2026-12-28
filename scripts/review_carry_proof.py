@@ -46,13 +46,16 @@ MAX_TEXT_BYTES = 5 * 1024 * 1024
 STATUS = {"A": "added", "D": "removed", "R": "renamed", "C": "copied"}
 
 
-class TooLarge(Exception):
-    """A text the comparison needs is over `MAX_TEXT_BYTES`."""
+class Unproven(Exception):
+    """A text the comparison needs proves nothing: `too_large` (over `MAX_TEXT_BYTES`) or `unreadable` (no UTF-8)."""
+
+
+def output(*arguments: str) -> bytes:
+    return subprocess.run(["git", *arguments], capture_output=True, check=True).stdout
 
 
 def git(*arguments: str) -> str:
-    done = subprocess.run(["git", *arguments], capture_output=True, check=True)
-    return done.stdout.decode("utf-8", "surrogateescape")
+    return output(*arguments).decode("utf-8", "surrogateescape")
 
 
 def holds(*arguments: str) -> bool:
@@ -79,8 +82,11 @@ def content(revision: str, path: str) -> str | None:
     if not holds("cat-file", "-e", f"{revision}:{path}"):
         return None
     if int(git("cat-file", "-s", f"{revision}:{path}")) > MAX_TEXT_BYTES:
-        raise TooLarge
-    return git("show", f"{revision}:{path}")
+        raise Unproven("too_large")
+    try:
+        return output("show", f"{revision}:{path}").decode()
+    except UnicodeDecodeError:
+        raise Unproven("unreadable") from None
 
 
 def entry(revision: str, path: str) -> tuple[str, str] | None:
@@ -145,9 +151,9 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     changed = list(found.changed)
     try:
         proofs = proven(found, places)
-    except TooLarge:
+    except Unproven as error:
         if not changed:
-            return {**answer, "reason": "too_large"}
+            return {**answer, "reason": str(error)}
         proofs = {}
     changed += [name for name, proof in proofs.items() if proof is None]
     if changed:
