@@ -241,8 +241,8 @@ SANDBOX_EXIT = 126
 BASE_MODE = 0o711
 DEFERRED_FILE = ".deferred-prompt"
 """The deferred initial prompt in the root-owned session directory (`_deferred_file`, encrypted with the folder)."""
-TURN_FILE = ".unconfirmed-turn"
-"""The text of an accepted turn until the second program confirmed it, kept like `DEFERRED_FILE` (`_turn_file`)."""
+TURN_FILE = ".running-turn"
+"""The text of the second program's running turn, kept like `DEFERRED_FILE` (`_turn_file`)."""
 KEPT_START = ("kind", "model_id", "access", "limits", "harness_version", "mcp_configs", "profile", "tools")
 """What the meta file keeps of the second program's start for a restarted control process: no token and no prompt."""
 SECRET_ENV = frozenset({"PLATFORM_SESSION_TOKEN", "ANTHROPIC_AUTH_TOKEN", "GEMINI_API_KEY"})
@@ -591,6 +591,9 @@ class _Start:
     """The session's rights profile (ADR-094 section 3), None without."""
     tools: Mapping[str, Any] | None = None
     """The hub's tool lists of a further program's session (``tools`` of the request, rule E-76), None for the first."""
+    since: float | None = None
+    """When the run began (``monotonic``, systemd's clock too) that this start continues after a restart of the control
+    process: its unit gets only the rest of the runtime limit. None for a run of its own."""
 
 
 @dataclass(frozen=True)
@@ -1228,7 +1231,7 @@ class SessionManager:
             unit.SWAP_MAX,
             f"CPUQuota={limits['cpu_quota']}%",
             f"TasksMax={limits['tasks_max']}",
-            unit_runtime(limits, start.kind),
+            unit_runtime(limits, start.kind, 0 if start.since is None else self.monotonic() - start.since),
             f"TimeoutStopSec={STOP_TIMEOUT}",
         ]
         mode: UnitMode
@@ -1339,11 +1342,11 @@ class SessionManager:
             replace(start, token=""),
             command,
             env,
-            started=self.monotonic(),
+            started=self.monotonic() if start.since is None else start.since,
             started_at=self.context.journal.clock.now(),
         )
         if start.agent == "codex":
-            self._remember_piped(session.id, start)
+            self._remember_piped(session.id, start, running.started)
             running.terminal = self._open_terminal(session, running)
         if start.prompt is not None:
             running.queued.add(start.prompt[0])
@@ -1699,7 +1702,7 @@ class SessionManager:
                     typed.done(None)
                 return
             if isinstance(protocol, CodexStdioSession):
-                self._turn_file_write(session_id, text)  # before the acceptance: an accepted text is never lost
+                self._turn_file_write(session_id, text, None)  # before the acceptance: an accepted text is never lost
             try:
                 # exactly its own unused registration, never typed text: a row a newer turn withdrew does not run
                 registry = PromptRegistry(self.context.journal, self.context.state)
@@ -1717,19 +1720,20 @@ class SessionManager:
         if speaker is not None:
             submitted = f"{submitted}\n\n{speaker}"
         submitted = self._with_notice(session_id, submitted, running)
-        if isinstance(protocol, CodexStdioSession):
-            self._turn_file_write(session_id, submitted)
         self._codex_run(session_id, protocol, prompt_id, submitted, typed)
 
     def _codex_run(
         self, session_id: str, protocol: PipedSession, prompt_id: str, submitted: str, typed: Typed | None = None
     ) -> None:
-        """Run ``submitted``, a text the session accepted, as a turn and report its end."""
+        """Run ``submitted``, a text the session accepted, as a turn and report its end. The turn file names it until
+        then, with the length of the conversation before it (``_unrecorded_turn``)."""
+        if isinstance(protocol, CodexStdioSession):
+            session = self.context.state.session(session_id)
+            self._turn_file_write(session_id, submitted, None if session is None else contexts.rollout_length(session))
 
         def started(answer: dict[str, Any]) -> None:
             with self._lock:
                 self._codex_unused(session_id, None)
-                Path(self._turn_file(session_id)).unlink(missing_ok=True)  # the conversation holds the text now
             if typed is not None:
                 typed.done(answer)
 
@@ -1742,6 +1746,7 @@ class SessionManager:
         if result.failure is not None and result.failure.code != FailureCode.INTERRUPTED:
             # the worker's end says how the program ended (`_finish_codex_worker`)
             raise OSError("Codex turn failed")
+        Path(self._turn_file(session_id)).unlink(missing_ok=True)
         if result.failure is not None:
             self._codex_idle(session_id)  # an interrupted turn: no final text to read
             return
@@ -1952,6 +1957,7 @@ class SessionManager:
                 resume=session.claude_session_id if self._codex_resumes(session) else None,
                 mcp_configs=mcp_configs,
                 prompt=None,
+                since=None,
             )
         try:
             if protocol is not None:
@@ -2434,13 +2440,14 @@ class SessionManager:
         except OSError:
             sys.stderr.write("agent-guest-control: run of a session not recorded\n")
 
-    def _remember_piped(self, session_id: str, start: _Start) -> None:
+    def _remember_piped(self, session_id: str, start: _Start, since: float) -> None:
         """``_remember_run`` of the second program: its pipes end with the control process, so a restarted one needs
-        what starts the unit again (``KEPT_START``)."""
+        what starts the unit again (``KEPT_START``) and ``since`` when the run counts against its runtime limit."""
         deferred, meta = self._deferred.get(session_id), self._meta(session_id)
         meta["run"] = {
             "started_at": self.context.journal.clock.now(),
             "deferred_prompt_id": None if deferred is None else deferred[0],
+            "since": since,
             "start": {name: getattr(start, name) for name in KEPT_START},
         }
         try:
@@ -2453,25 +2460,34 @@ class SessionManager:
     def _turn_file(self, session_id: str) -> str:
         return f"{self.paths.session_dir(session_id)}/{TURN_FILE}"
 
-    def _turn_file_write(self, session_id: str, text: str) -> None:
-        """Keep ``text`` until the program confirmed its turn. On a full disk the turn runs without it: only a restart
-        before the confirmation would then lose it."""
+    def _turn_file_write(self, session_id: str, text: str, after: int | None) -> None:
+        """Keep the running turn's ``text`` and ``after``, the length of the conversation before the program got it
+        (None: it did not get it yet, or that length is unknown). On a full disk the turn runs without it: only a
+        restart before the program recorded it would then lose it."""
         path = self._turn_file(session_id)
         try:
             descriptor, temporary = tempfile.mkstemp(dir=self.paths.session_dir(session_id), prefix=".turn-")
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump(text, handle)
+                json.dump({"text": text, "after": after}, handle)
             os.replace(temporary, path)
         except OSError:
             Path(path).unlink(missing_ok=True)  # never an older turn's text
             sys.stderr.write("agent-guest-control: turn of a session not recorded\n")
 
-    def _turn_file_read(self, session_id: str) -> str | None:
+    def _unrecorded_turn(self, session: Session) -> str | None:
+        """The text of the running turn when the program did not record it in its conversation; None when it did.
+
+        The program's own record decides, not its answer to the turn: it records a prompt after that answer and before
+        the first step on it. So a prompt it recorded never runs again, and one it did not record runs again although
+        it may have been answered. Where the record cannot be read the text runs again: a step done twice is seen in the
+        conversation, a lost instruction is not."""
         try:
-            value = json.loads(Path(self._turn_file(session_id)).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            value = json.loads(Path(self._turn_file(session.id)).read_text(encoding="utf-8"))
+            text, after = str(value["text"]), value["after"]
+        except (OSError, ValueError, KeyError, TypeError):
             return None
-        return value if isinstance(value, str) else None
+        recorded = isinstance(after, int) and contexts.rollout_holds(session, text, after)
+        return None if recorded else text
 
     def _deferred_file(self, session_id: str) -> str:
         return f"{self.paths.session_dir(session_id)}/{DEFERRED_FILE}"
@@ -2551,8 +2567,10 @@ class SessionManager:
         boot of the VM, which leaves no harness file below ``/run``: the session ends then as the first program's, whose
         pane is gone."""
         run = self._meta(session.id).get("run")
-        kept = run.get("start") if isinstance(run, dict) else None
+        kept, since = (run.get("start"), run.get("since")) if isinstance(run, dict) else (None, None)
         if self.agent_kind(session.id) != "codex" or not isinstance(kept, dict) or set(kept) != set(KEPT_START):
+            return None
+        if not isinstance(since, int | float):
             return None
         if not os.path.isfile(self.paths.harness_file(session.id)):
             return None
@@ -2567,6 +2585,7 @@ class SessionManager:
             model_env={},
             resume=session.claude_session_id if self._codex_resumes(session) else None,
             prompt=prompt,
+            since=since,
             **{**kept, "mcp_configs": tuple(kept["mcp_configs"])},
         )
         adopted = _CodexRunning(start, [], {}, queued=set() if prompt is None else {prompt[0]})
@@ -2575,17 +2594,16 @@ class SessionManager:
 
     def _resume_piped(self, session: Session) -> None:
         """Go on with a session of the second program after a restart of the control process, like ``_reload_codex``:
-        a new token and unit on the same thread, the state stays and nothing is journaled. A turn that ran is continued:
-        with its own text when the program had not confirmed it, for the conversation does not hold it then, else with
-        ``RESTARTED_SENTENCE`` and never with the prompt again. A prompt that waited comes again from the runner, as for
-        the first program."""
+        a new token and unit on the same thread, the state stays and nothing is journaled; the unit gets the rest of the
+        runtime limit (``_Start.since``), at least the second in which systemd ends it by that limit. A turn that ran is
+        continued: with its own text when the conversation does not hold it (``_unrecorded_turn``), else with
+        ``RESTARTED_SENTENCE``. A prompt that waited comes again from the runner, as for the first program."""
+        self.system.stop_unit(unit.UNIT_PREFIX + session.id)
         interrupted = None
-        if session.state == "working":
-            unconfirmed = self._turn_file_read(session.id)
-            interrupted = unconfirmed or harness.notice([RESTARTED_SENTENCE], [], []).text
+        if session.state == "working":  # read once the program is gone: it records no more
+            interrupted = self._unrecorded_turn(session) or harness.notice([RESTARTED_SENTENCE], [], []).text
         else:
             Path(self._turn_file(session.id)).unlink(missing_ok=True)
-        self.system.stop_unit(unit.UNIT_PREFIX + session.id)
         self.tmux.kill_session(tmux.session_name(session.id))
         # what the former process kept for its pane: the next one must not open it
         for path in Path(self.paths.launch_dir).glob(f"{session.id}.*"):
@@ -2984,14 +3002,15 @@ def runtime_unbounded(limits: Mapping[str, Any]) -> bool:
     return limits.get("runtime_unbounded") is True
 
 
-def unit_runtime(limits: Mapping[str, Any], kind: str) -> str:
+def unit_runtime(limits: Mapping[str, Any], kind: str, ran: float = 0) -> str:
     """The ``RuntimeMaxSec`` property of a session's unit: ``infinity`` for a main session whose start names
     ``runtime_unbounded`` - the last ``RuntimeMaxSec`` of the property list wins over the kind's default of
-    ``unit.properties`` -, else ``runtime_max_sec``. The turn bound of the piped second program stays
+    ``unit.properties`` -, else ``runtime_max_sec`` without the seconds the run already ``ran`` in a former unit
+    (``_Start.since``); never 0, which systemd takes for no limit. The turn bound of the piped second program stays
     ``runtime_max_sec`` (``_run_codex_worker``); no other program has a turn bound of its own."""
     if kind == "main" and runtime_unbounded(limits):
         return UNBOUNDED_RUNTIME
-    return f"RuntimeMaxSec={limits['runtime_max_sec']}"
+    return f"RuntimeMaxSec={max(int(limits['runtime_max_sec'] - max(ran, 0)), 1)}"
 
 
 def _agent(data: Mapping[str, Any]) -> AgentRuntime:

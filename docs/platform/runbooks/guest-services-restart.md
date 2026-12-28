@@ -10,8 +10,9 @@ Both restarts are designed for and tested:
   (KOR-02, AUD-02 NB-14,
   `tests/platform/guest_linux/test_units_linux.py::test_a_real_restart_of_the_control_unit_keeps_the_running_session`).
   The second agent program reads its turns from pipes of the control process and ends with it.
-  The restarted process starts it again by itself on the same conversation: the session keeps its state, is not reported failed and gets a new terminal pane, so a person attached to it attaches again.
-  A turn that ran is continued in that conversation, and its prompt is not run a second time (`tests/platform/guest/sessions/test_codex_session_kinds.py`).
+  The restarted process starts it again by itself on the same conversation: the session keeps its state, is not reported failed and gets a new terminal pane, to which an attached window connects again by itself.
+  Its runtime limit goes on from the first start.
+  A turn that ran is continued in that conversation, and its prompt runs again only when the conversation does not hold it yet (`tests/platform/guest/sessions/test_codex_session_kinds.py`).
   A session of the second program that was started by a guest without this rule, and every running session of the third program, still ends `failed` with `agent_exited`.
   A guest with a boot key ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §3, guest change
   `ADR-538-P3-boot-key`) draws a **new boot key** with this restart: the key lives in the memory of the control

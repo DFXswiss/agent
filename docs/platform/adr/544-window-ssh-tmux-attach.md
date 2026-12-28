@@ -432,7 +432,11 @@ What this decision says of Claude Code holds for the second program too, where t
    When the unit itself ended (out of memory, a kill, its runtime limit), the session ends or rests by that reason, as in the first program's pane.
    A restart of the guest's control process ends no session of either program.
    The first program keeps running in its pane; the second one ends with the pipes of the control process, so the restarted process starts it again on the same conversation, in the same state and without a failure.
-   A person attached to the second program is disconnected by that and attaches again.
+   A window attached to the second program loses its pane by that and attaches to the new one by itself.
+   The new unit gets only the rest of the session's runtime limit, so a restart never extends it.
+   A turn that ran is continued: a prompt the program had recorded in its conversation is not run again, one it had not recorded is run again.
+   The program records a prompt before its first step on it, so a restart loses no prompt and runs none twice.
+   Where the record cannot be read, the prompt runs again, because a lost instruction would go unnoticed.
 4. **Waiting without a prompt.**
    A main session without a first prompt waits in `prompt_delivering` on both programs, is suspended after the same idle time and woken by the same attach.
    A wake in the same VM continues the conversation the guest recorded last, also when the request names an older one.
