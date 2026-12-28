@@ -4246,8 +4246,11 @@ All of this belongs to one version of the record and stays through a restart (`r
 A renewal that was given up, or that a central executor ended other than `written`, leaves no such mark.
 The mark of a renewal holds for 24 h, as the one of a refusal: a login first read again later, because another device measured it meanwhile, gets a renewal of its own after a `401`.
 A `401` renews only the version it was for: a login that replaced it, and that the device meets only when it fetches the record for the renewal, is read first.
+An answer that arrives after another record took the place of the login it was for, also at the same version, says nothing about the new login: that one is neither renewed nor reported because of it, and is read at the next tick; only the wait after a `429` holds on for the owner's login of the first program.
 A waiting renewal counts as written only when the record at the hub holds both its tokens: a provider may rotate the refresh token alone, and then the new one is merged into the record that was edited meanwhile.
+It is never merged into another record that took its place, for both programs: it stays until the owner's list proves its own record gone.
 A document without windows ends no mark, for both programs.
+A failed own login is kept when it ends, not only with the next round.
 The blocker of the platform's last own login and the time of its next try stay through a restart as well.
 One rule for a `403`, for both programs and also after a restart: it keeps the need of a `401` for the same version, and it withdraws the need of another version.
 A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) reports nothing, and what was reported before stays (`renewal.Outcome`).
