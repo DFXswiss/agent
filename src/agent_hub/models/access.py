@@ -2282,12 +2282,13 @@ class Reader:
 
     def org_program_of(self, key: str) -> Step | None:
         """The step of the record `key` of the pinned family: one `_program_order` read, else the next ones of
-        `org_program_rest` up to it (None when it is none of them)."""
+        `org_program_rest` up to it (None when it is none of them), judged as those are (`_reread`) but not logged."""
         found = self.org_program.get(key)
         while found is None:
             step = next(self.org_program_rest, None)
             if step is None:
                 return None
+            step = _reread(self.connection, self.facts, step)
             self.org_program[str(step.key)] = step
             found = step if str(step.key) == key else None
         return found
@@ -3098,16 +3099,24 @@ def _unbarred(facts: Facts, step: Step, reading: dict[str, Any] | None) -> Step:
     return replace(found, source=step.source, key=step.key, barred=step.barred)
 
 
+def _reread(connection: Connection, facts: Facts, step: Step) -> Step:
+    """`_unbarred` for a record that was read without its organization's others: with its newest reading, one statement
+    more only for one the runner of the session's device refused."""
+    if step.why != RUNNER_REFUSED:
+        return step
+    record = UUID(str(step.key))
+    return _unbarred(facts, step, readings_of(connection, [record]).get(record))
+
+
 def _alone(connection: Connection, facts: Facts, step: Step, reader: Reader) -> Step:
-    """The step of a record an organization offers alone, judged (`_unbarred`) and logged as one of several is
+    """The step of a record an organization offers alone, judged (`_reread`) and logged as one of several is
     (`_ranked_steps`, which logged its own): blocked, used up besides a refusal by the runner, or refused by the runner
     alone - only the last can count for the device (`agent_hub.scheduler.health.DEVICE_ACCESS`). A free one, one that
     is only used up and one that is not released to the device are not logged."""
     key = str(step.key)
     if step.why is None or any(item.key == key for item in reader.candidates):
         return step
-    if step.why == RUNNER_REFUSED:
-        step = _unbarred(facts, step, readings_of(connection, [UUID(key)]).get(UUID(key)))
+    step = _reread(connection, facts, step)
     reason = _RECORD_REASON.get(step.state, step.why)
     reader.candidates.append(Candidate(key, SHARED, reason, until=_release(step)))
     return step

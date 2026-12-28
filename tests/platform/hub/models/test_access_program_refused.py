@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access, limits
+from agent_hub.models import access, limits, moves
 from agent_hub.scheduler import health, settings
 from tests.platform.hub.models.candidate_support import PROGRAM, pin
 from tests.platform.hub.models.support import Keys
@@ -27,6 +27,7 @@ from tests.platform.hub.models.test_access import (
     _settings,
 )
 from tests.platform.hub.models.test_access_none import PROGRAMS, _held
+from tests.platform.hub.models.test_admin_private_access import _obeying, _program_scene, _second_admin_org
 from tests.platform.hub.models.test_org_program_records import _announce, _further, _reading, _sessions
 from tests.platform.hub.models.test_pinned import _desk, _order
 from tests.platform.hub.models.test_review_child_org import _again, _refuse
@@ -103,7 +104,7 @@ def _refused_by_the_runner(keys: Keys, record: str, session: str) -> None:
         (False, limits.BLOCKED, access.BLOCKED),
     ],
 )
-def test_a_subscription_that_is_not_usable_is_judged_alike_for_both_programs(
+def test_a_subscription_that_is_not_usable_is_judged_alike_for_both_programs(  # noqa: PLR0917 - fixture and case
     keys: Keys, program: str, count: int, refused: bool, besides: str | None, reason: str
 ) -> None:
     """A subscription that is blocked or used up is that, also while the runner of the session's device refused it: a
@@ -132,10 +133,10 @@ def test_a_subscription_that_is_not_usable_is_judged_alike_for_both_programs(
         else:
             assert order == access.Order(wait_until=until, reason=access.UNAVAILABLE)
         named = None if release is None else format_time(release)
-        logged = _candidates(keys, session)
-        assert {key: (item["eligible"], item["reason"], item["until"]) for key, item in logged.items()} == {
-            record: (False, reason, named) for record in records
+        logged = {
+            key: (item["eligible"], item["reason"], item["until"]) for key, item in _candidates(keys, session).items()
         }
+        assert logged == dict.fromkeys(records, (False, reason, named))
         with keys.hub.pool.connection() as connection:
             assert health.device_access(connection, session) is (reason == access.RUNNER_REFUSED)
 
@@ -163,3 +164,28 @@ def test_a_running_session_leaves_a_blocked_subscription_its_runner_refused(
     _decide(keys, session, T0, trigger=access.REFUSAL, again=True)
     wait = {"until": format_time(T0 + limits.PROBE), "dfx_choice": False}
     assert _current(keys, session)[1:5] == (None, None, None, wait)
+
+
+@pytest.mark.parametrize("used_up", [True, False])
+def test_leaving_a_refused_record_the_decision_did_not_read_names_its_state(keys: Keys, used_up: bool) -> None:
+    """`Reader.org_program_of`: a session of an admin's private organization leaves the record of one organization for
+    the free one of an earlier one, so the decision reads the former record only on demand. Used up and refused by the
+    runner of the device it is `exhausted` with its release, refused by the runner alone `unusable` without one."""
+    _private, record, session = _program_scene(keys)
+    _early, earlier = _second_admin_org(keys, first=True)
+    _limit(keys, earlier, limits.EXHAUSTED, session, until=LATER)
+    _obeying(keys)
+    assert _decide(keys, session, T0) == access.Order("subscription", access.SHARED, record)
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s, ended_by = 'reading' WHERE access_key = %s", T0, earlier)
+    _refused_by_the_runner(keys, record, session)
+    until = (LATER + timedelta(hours=1)).replace(microsecond=0)
+    if used_up:
+        _limit(keys, record, limits.EXHAUSTED, session, until=until)
+    order = _decide(keys, session, T0 + timedelta(seconds=1), trigger=access.REFUSAL, again=True)
+    assert order == access.Order("subscription", access.SHARED, earlier)
+    [(cause,)] = keys.rows("SELECT cause FROM hub.session_access WHERE session_id = %s", session)
+    assert cause["former"] == {
+        "access": access.OPERATOR,
+        "why": moves.EXHAUSTED if used_up else moves.UNUSABLE,
+        "until": format_time(until) if used_up else None,
+    }
