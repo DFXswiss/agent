@@ -75,4 +75,4 @@ The page names one reason at a time; this is who removes it.
   The run of `auto-release-pr` names it; start it by hand: "Actions", "release gate", "Run workflow" on `staging` with the number of the pull request.
 - "Checks of this commit are still running", with `release gate` running: points 1 to 5 of section 2 are open; the job summary of its newest run lists which.
 - "The pull request is still a draft": a person made it one; press "Ready for review" at GitHub.
-- "The pull request has a conflict with main": the branches diverged; the run of `auto-release-pr` names the commit ([CONTRIBUTING.md](../../../CONTRIBUTING.md)).
+- "The pull request has a conflict with main": the branches diverged; the run of `auto-release-pr` names the commit (`CONTRIBUTING.md` of this repository).

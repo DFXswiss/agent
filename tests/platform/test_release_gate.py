@@ -2470,8 +2470,8 @@ def test_a_job_without_a_name_named_by_its_id_is_checked_too() -> None:
 
 def test_only_the_release_pull_request_itself_starts_the_gate() -> None:
     """An ordinary check (owner's order of 2026-12-26): the release pull request is opened, reopened or gets a commit,
-    and GitHub's own re-run; since the owner's order of 2026-12-28 also the dispatch of the automation that opened it, on
-    staging alone. No schedule, comment or other run starts it."""
+    and GitHub's own re-run; since the owner's order of 2026-12-28 also the dispatch of the automation that opened it,
+    on staging alone. No schedule, comment or other run starts it."""
     data = workflows()["platform-release-gate.yml"]
     on = triggers(data)
     assert set(on) == {"pull_request", "workflow_dispatch"}

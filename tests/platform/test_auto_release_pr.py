@@ -27,9 +27,10 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 FAKE_GH = r"""#!/usr/bin/env bash
 # The part of the gh CLI the step uses: `pr list --base B --head H ... --jq ...` answers the number of open release pull
 # requests of the pair, `pr create ... --base B --head H ...` records the call, opens one and prints its address with
-# the next number, and records a pair opened as a draft in `drafts`; FAKE_CREATE=race opens it and fails (a parallel run was first), FAKE_CREATE=fail only fails,
-# FAKE_CREATE=nonumber prints an address without a number. `workflow run ...` records the dispatch with its arguments;
-# FAKE_DISPATCH=fail fails it, FAKE_DISPATCH=<file> only the dispatch of that workflow.
+# the next number, and records a pair opened as a draft in `drafts`; FAKE_CREATE=race opens it and fails (a parallel
+# run was first), FAKE_CREATE=fail only fails, FAKE_CREATE=nonumber
+# prints an address without a number. `workflow run ...` records the dispatch with its arguments; FAKE_DISPATCH=fail
+# fails it, FAKE_DISPATCH=<file> only the dispatch of that workflow.
 set -euo pipefail
 cmd="$1 $2"; shift 2
 if [ "$cmd" = "workflow run" ]; then
