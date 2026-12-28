@@ -71,8 +71,8 @@ WHERE ct.org_id = %(org)s AND ct.number %% 4 = 0
 """Every link of a finished pull request holds an attempt handed to the executor whose request is still open (none is
 written, as for a request that waits): `_LINKS_OF` probes each for its ended request (`hubdecide._ENDED_ATTEMPT`)."""
 LEFT_ALONE = hubdecide.TRIED_PULLS_MAX
-"""The finished pull requests whose links the hub leaves alone on their build (`hubdecide.TRIED`, `_TRIED_PULL`): the
-most one statement names, whatever `TRIED` holds (`hubdecide._pulls_left_alone`)."""
+"""The finished pull requests a pass examined in full on their build (`hubdecide.TRIED_PULLS`, `_TRIED_PULL`): the
+most one statement names, whatever `TRIED_PULLS` holds (`hubdecide._pulls_left_alone`)."""
 
 
 def values_of(now: datetime) -> dict[str, Any]:
@@ -95,8 +95,8 @@ def left_alone(
     database: HubDatabase,
     measured: dict[str, list[float]],
 ) -> None:
-    """The sweep while the hub leaves the links of the `LEFT_ALONE` newest finished pull requests alone on their build
-    (`hubdecide.TRIED`): they come after all others (`_TRIED_PULL`, one hashed look-up per row), and the others are
+    """The sweep while the hub reads the `LEFT_ALONE` newest finished pull requests after the others on their build
+    (`hubdecide.TRIED_PULLS`): they come after all others (`_TRIED_PULL`, one hashed look-up per row), and the others are
     found; then every link of a finished pull request holds a handed attempt whose request is open (`MERGING`), so
     `_LINKS_OF` probes each of them and finds none."""
     newest = owner.execute(
@@ -106,8 +106,8 @@ def left_alone(
         (str(scene_.org), LEFT_ALONE),
     ).fetchall()
     try:
-        for index, (repo, number, built) in enumerate(newest):
-            hubdecide._remember((str(scene_.wg), 1, f"t{index}"), built, now, (repo, number))
+        for repo, number, built in newest:
+            hubdecide._remember_pull((repo, number), built, now)
         with hub.pool.connection() as connection:
             found = hubdecide._candidates(connection, now, None)
             assert len(found) == hubdecide.DECIDE_PER_PASS
@@ -116,7 +116,7 @@ def left_alone(
                 lambda: hubdecide._candidates(connection, now, None)
             )
     finally:
-        hubdecide.TRIED.clear()
+        hubdecide.TRIED_PULLS.clear()
     owner.execute(MERGING, {"org": str(scene_.org)})
     quiet(database, "hub.auto_merge_state")
     try:

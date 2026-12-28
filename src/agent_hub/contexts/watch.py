@@ -203,7 +203,7 @@ import hashlib
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast, get_args
 from uuid import UUID
@@ -297,6 +297,9 @@ DeviceReason = Literal[
     "keeper",
 ]
 DEVICE_REASONS: tuple[str, ...] = get_args(DeviceReason)
+UNOPENED = "unopened"
+"""The device reason of a link the device cannot open (`DEVICE_REASONS`): it hands no `tell` of its report's answer to
+the session, so the report keeps the auto-merge notice the hub keeps (`automerge.Report.unopened`)."""
 """Why the device's report did not read the link (`checking`: `pending` GitHub or the merge has not settled it,
 `unopened` the device cannot open the link or holds no record of its session, `owner_gone`/`no_owner` nobody's
 records act, `identity`/`not_connected` no GitHub identity of the task, `repo_not_allowed` outside the workgroup's
@@ -1676,8 +1679,10 @@ def _rest(
     if item.auto_merge is not None:
         key = (item.wg_id, item.epoch, item.tag)
         reporter = automerge.Scope(device, scope.session_id)
+        # a link the device could not open: it hands no tell of the answer, so no kept notice goes with it
+        reported = replace(item.auto_merge, unopened=item.reason == UNOPENED)
         answer["auto_merge"], merged = automerge.decide(
-            connection, key, item.auto_merge, reporter, now=now, prefetched=prefetched
+            connection, key, reported, reporter, now=now, prefetched=prefetched
         )
     events: list[str] = []
     if not scope.task_open:  # a closed task: no notice, no session, no audit, no frame (its stored state stays)

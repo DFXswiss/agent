@@ -397,7 +397,8 @@ class State:
     own."""
     untold: dict[str, Any] | None = None
     """The notice of an outcome the hub took in its own pass (`hubdecide`, scope without a device), which nobody told
-    the task yet: the next report of the link hands it over as its `tell` and clears it (`_handed_tell`), so it reaches
+    the task yet: the next report of a device that opens the link (`Report.unopened`) hands it over as its `tell` and
+    clears it (`_handed_tell`), so it reaches
     the session exactly once (amendment of 2026-12-28 to ADR-695 section 10 point 9)."""
 
     def values(self) -> tuple[Any, ...]:
@@ -786,6 +787,10 @@ class Report:
     """The `auto_merge` of a report item: the outcome of an attempt (the facts are the hub's own, `hubfacts`)."""
 
     attempt: Outcome | None
+    unopened: bool = False
+    """The device could not open the link (the item's reason `unopened`): it hands no `tell` of the answer to the
+    session (`agent_runner.github.watch.answered` takes tells only of the links it opened), so the report hands no kept
+    notice over and consumes none (`_handed_tell`, Review 2 of #3843)."""
 
 
 @dataclass(frozen=True)
@@ -1859,8 +1864,10 @@ def decide(
         # the source of a red guard in the hub's own facts, which the device words (it reads no facts of its own)
         tell["guard_source"] = facts.guard_source
     # the notice of an outcome the hub took itself: kept by its own pass, handed over by a report (`State.untold`); the
-    # link's view and audit read nothing of it, so `link` keeps its state
-    tell = _handed_tell(decision, tell, reported=scope.device is not None, task_open=link.task_open)
+    # link's view and audit read nothing of it, so `link` keeps its state. A device that could not open the link hands
+    # no tell to the session: its report is no hand-over and keeps the notice like the hub's own pass
+    delivers = scope.device is not None and not report.unopened
+    tell = _handed_tell(decision, tell, reported=delivers, task_open=link.task_open)
     if tell is not None and tell["event"] == WAITING_EVENT and tell["reason"] not in READ_REASONS:
         # what the task was told, so the same head and reason is told only once (`State.told_key`); a reason without
         # facts is told once per change of the reason instead (`_facts`)
@@ -1901,7 +1908,8 @@ def _handed_tell(
     decision: Decision, tell: dict[str, Any] | None, *, reported: bool, task_open: bool
 ) -> dict[str, Any] | None:
     """The tell of the decision once the notice of an outcome the hub took itself is accounted for (`State.untold`,
-    amendment of 2026-12-28 to ADR-695 section 10 point 9). The hub's own pass (`reported` false: no device) has
+    amendment of 2026-12-28 to ADR-695 section 10 point 9). The hub's own pass (`reported` false: no device), like the
+    report of a device that could not open the link (`Report.unopened`: it hands no tell to the session), has
     nobody who tells the task: the notice of an outcome it took (`UNTOLD_EVENTS`) is kept with the state instead, a
     newer one replacing a kept one of the same or a lower rank of `TELL_ORDER` (the task learns the newest outcome, a
     `stopped` before the refusals that led to it). A device's report hands a kept notice over as its tell and clears

@@ -41,8 +41,10 @@ from tests.platform.hub.tasks.support import audit_rows
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
     hubdecide.TRIED.clear()
+    hubdecide.TRIED_PULLS.clear()
     yield
     hubdecide.TRIED.clear()
+    hubdecide.TRIED_PULLS.clear()
     policy.set_hand_over(False)
     policy.configure()
 
