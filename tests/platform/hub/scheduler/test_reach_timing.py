@@ -485,8 +485,7 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
     grant_operator(desk, fleet, desk.scene.writer)
     crossing(desk)  # the writer's own subscription bars nothing, so every record is read
     quiet(migrated_db, *SEEDED_HERE)
-    now, online = hub.clock(), hub.config.device_online_seconds
-    writer = desk.scene.writer.id
+    now, online, writer = hub.clock(), hub.config.device_online_seconds, desk.scene.writer.id
     figures: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
         candidates = load.refreshed(connection, load.candidates(connection, desk.wg, now, online), locked=False)
