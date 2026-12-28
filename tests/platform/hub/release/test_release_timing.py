@@ -144,6 +144,7 @@ def _volume(
 
 CANARY_TABLES = (
     "hub.credential",
+    "hub.subscription_own_use",
     "hub.subscription_use",
     "hub.org",
     "hub.org_member",

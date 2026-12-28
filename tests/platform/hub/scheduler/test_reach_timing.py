@@ -166,8 +166,8 @@ SELECT {V7}, %(owner)s, k, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'
   %(now)s - interval '1 day', true, %(owner_kind)s
 FROM unnest(%(kinds)s::text[]) k
 """
-"""The own records of an owner: the writer's own subscription and API key (Review 1 of #1992 at
-a5bd2696: `reach._OWN_REFUSED` reads them), and those of the second program."""
+"""The writer's own records: the subscription and API key of the first program (Review 1 of #1992 at
+a5bd2696: `reach._OWN_REFUSED` reads them), and the subscription of the second one."""
 OWN_LIMITS = 5_000
 """Refused orders of the writer's own subscription and API key over a week, spread over the devices."""
 _OWN_LIMITS = f"""
@@ -254,7 +254,14 @@ SELECT {V7}, o, %(program)s, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'he
 """
 """One record of the second program's subscription per admin organization (ADR-1882): what the placement
 counts on a device that acts there (`reach._records`, Review 2 of #2397 at 008f614)."""
-SEEDED_HERE = (*SEEDED, "hub.access_decision", "hub.credential", "hub.audit", "hub.access_limit")
+SEEDED_HERE = (
+    *SEEDED,
+    "hub.access_decision",
+    "hub.credential",
+    "hub.subscription_own_use",
+    "hub.audit",
+    "hub.access_limit",
+)
 ADMIN_SEEDED = (
     "hub.org",
     "hub.org_member",
@@ -262,6 +269,7 @@ ADMIN_SEEDED = (
     "hub.wg",
     "hub.wg_device",
     "hub.credential",
+    "hub.subscription_own_use",
     "hub.subscription_use",
 )
 """The tables `_admin_private` writes to, analysed before its figures are taken."""
@@ -332,8 +340,8 @@ def _program(desk: Desk, owner: psycopg.Connection[Any], values: dict[str, Any])
     owner.execute(_EPOCH, held)
     owner.execute(_KEY, {**held, "admin": desk.scene.admin.id, "wg": desk.wg})
     owner.execute(_ADMIN_FEATURE, {"features": [PROGRAM_RECORDS], "wg": desk.wg})
-    owner.execute(_RECORDS, {**held, "count": RECORDS})
-    owner.execute(_OWN_RECORDS, {**held, "kinds": [PROGRAM_KIND]})
+    # all alike: each serves the organization's sessions, and the database marks one itself (`subscription_own_use_mark`)
+    owner.execute(_RECORDS, {**held, "count": RECORDS + 1})
     owner.execute(_LIMITS, {**held, "count": LIMITS})
     _burst(owner, _AUDIT, {**held, "every": 1})
     owner.execute(_OWN_RECORDS, {**values, "kinds": [PROGRAM_KIND], "owner_kind": "user"})
