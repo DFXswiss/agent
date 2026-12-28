@@ -19,12 +19,14 @@ import psycopg
 import pytest
 
 from agent_hub.audit import readwait
+from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.generic_routes import GENERIC
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.migrate import compose, load_migrations
 from agent_hub.http.readlog import ReadLog
 from tests.platform.hub.audit import test_readwait_timing
 from tests.platform.hub.audit_api.test_verify_timing import assert_bounded_status_plan
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.core.test_read_log import stored
 from tests.platform.hub.core.test_read_log_wait import (
     Pool,
@@ -172,8 +174,9 @@ def test_the_passes_read_the_waiting_rows_alone_a_batch_at_a_time(
 ) -> None:
     """Beside 20,000 chained rows, which the table keeps (E-66), every statement of a pass and of the status finds the
     waiting rows by an index. A pass appends at most `readwait.BATCH` of them, in the order of their `id`, and the next
-    one goes on behind it until none waits."""
-    waiting = 2 * readwait.BATCH + 50
+    one goes on behind it until none waits. `chained` then finds the place of every row that waited, more than one
+    statement asks for, and the next read that is stored waits again."""
+    waiting = readwait.FOUND_BATCH + 50
     for name, value in {"ROWS": 20_000, "CHAINED": 20_000, "WAITING": waiting}.items():
         monkeypatch.setattr(test_readwait_timing, name, value)
     test_readwait_timing._seed(hub_pool)
@@ -194,11 +197,19 @@ def test_the_passes_read_the_waiting_rows_alone_a_batch_at_a_time(
             if name == "_STATUS":
                 assert_bounded_status_plan(plan)
         assert readwait.status(connection)["waiting"] == waiting
-    passes = [readwait.chain(hub_pool) for _index in range(4)]
-    assert [len(done) for done in passes] == [readwait.BATCH, readwait.BATCH, 50, 0]
+        assert len(connection.execute(readwait._OPEN, every).fetchall()) == readwait.BATCH
+        rows = connection.execute("SELECT id FROM hub.audit_read_wait WHERE chained_seq IS NULL ORDER BY id").fetchall()
+    waited = [int(ident) for (ident,) in rows]
+    passes = [readwait.chain(hub_pool) for _index in range(7)]
+    assert [len(done) for done in passes] == [*[readwait.BATCH] * 5, 50, 0]
     placed = [place for done in passes for place in sorted(done.items())]
+    assert [ident for ident, _seq in placed] == waited
     assert placed == sorted(placed, key=lambda place: place[1])  # the chain keeps the order of the waiting rows
-    assert readwait.chained(hub_pool, [ident for ident, _seq in placed]) == dict(placed)
+    assert readwait.chained(hub_pool, waited) == dict(placed)
     with hub_pool.connection() as connection:
         assert readwait.status(connection) == {"waiting": 0, "more": False, "oldest_at": None}
         assert connection.execute("SELECT max(seq) FROM hub.audit").fetchone() == (placed[-1][1],)
+    row = AuditRow(at=FIXED_NOW, actor_kind="hub", action="read.me", result="ok")
+    test_readwait_timing._store(hub_pool, row)
+    with hub_pool.connection() as connection:
+        assert readwait.status(connection) == {"waiting": 1, "more": False, "oldest_at": format_time(FIXED_NOW)}
