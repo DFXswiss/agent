@@ -302,7 +302,8 @@ also opens that page of the chosen one.
   Removing either would take a function from the conversation or the register.
   (The run line of a `test.run`
   operation is in the register only, row 9 of section 3.)
-- The operator's subscriptions in "Model access and quotas" and in the list: the section says to every member of the active organization whether shared subscriptions are released for it.
+- The operator's subscriptions in "Model access and quotas" and in the list: the section says to every member of the active organization whether it may use the operator's pool.
+  Corrected 2026-12-28 (pull request #3664): this text called that the release of shared subscriptions; it is the permission alone and says nothing of a released subscription.
   The list `/subscriptions/all` shows the pool's subscriptions themselves, under "Used by your tasks, owned by others" ([ADR-703](703-subscriptions-my-tasks-may-use.md)).
   Until 2026-12-27 the section and, for the operator, the overview also listed token files, which are no subscriptions any more ([ADR-538](538-a-runner-is-only-hardware.md) section 5a).
   Amended 2026-12-26: "on the overview" is the list `/subscriptions/all` here and in the entries above on "Needs a decision", "Manage subscriptions" and the readings; the overview `/subscriptions` keeps the totals and the course ([ADR-796](796-calm-pages.md) section 13).

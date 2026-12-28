@@ -1,6 +1,6 @@
-"""U-HUB-coordinator machine while the hub leads every pull request (switch `hub_leads_pulls`; ADR-1417, addendum "The
-hub leads every pull request"; `agent_hub.coordinator.machine`, `agent_hub.coordinator.texts`), without a database; with
-the replay of DFXswiss/agent#2488."""
+"""U-HUB-coordinator machine while the hub leads every pull request of the workgroup (its setting `hub.wg_hub_leads`;
+ADR-1417, addendum "The hub leads every pull request"; `agent_hub.coordinator.machine`, `agent_hub.coordinator.texts`),
+without a database; with the replay of DFXswiss/agent#2488."""
 
 from __future__ import annotations
 
