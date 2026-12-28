@@ -6504,18 +6504,21 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A held lock or row is never a `503` here; a `close` needs neither the lock nor the task's and session's rows.
     A `close` whose ticket another transaction judges, reports or opens right now answers `waiting` (kind `run`: `unplaced`) with `poll_after_ms` as well: the hub ends the ticket, with the placement made meanwhile, right after that transaction, and the runner asks nothing more.
     A repeated `close` of a closed ticket of the kind `work` or `ci` answers `closed` from an unlocked read and writes nothing.
-    A `close` that names another operation than its run ticket ends nothing: `409 id_conflict`, checked again on the ticket's locked row; while that ticket is only being opened it answers `unplaced` as above.
+    A `close` that names another operation or other vault items than its run ticket ends nothing: `409 id_conflict`, checked again on the ticket's locked row; while that ticket is only being opened it answers `unplaced` as above.
+    A `close` without `vault` is taken for a ticket with items too: a runner that gives a run up after its restart names only the start.
     Of the first polls of one ticket that arrive at once one opens it, and the others are checked against its size; while that one has not committed, they wait with `poll_after_ms` (`starts.opened`).
     The first tickets of one run operation bind its cores and its model access the same way: a later one with other cores or another model access is `409 id_conflict`.
     A second ticket of an operation is answered another ticket's attempt (`duplicate`) only while that one stands or once it started; one that is over before its start is settled first, and the run is placed anew.
     That answer needs no judgement: every poll of the second ticket reads the attempt anew, also while another transaction holds the placement lock.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`), a run's attempts in `hub.run_placement`; see 13-work-vm.md §2, §7 and §12.2a.
     **ML-18**: while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a ticket of the kind `work` is placed on the first eligible device with room by the occupancy order, the caller's own device one candidate among the others, and no session or task moves for it (`agent_hub.workplace.store`).
+    A caller that is an own device of an organization gets only own devices of that organization, each judged alike, because its session may name vault items a platform device may never read (rule E-62, [ADR-101](../adr/101-agent-vault.md) section S1c).
     Its answer is `{state: placed, placement_id, device_id, placement_state, reason}` or `waiting` (a wait without any device names the reason `ineligible` in the ticket); a closed ticket whose VM booted answers its placement, and a `close` ends its placement that has not started.
     A `poll` of that kind may name `unready` (`image`, `volume` or `boundary`, contracts/changes/ML-18-UNREADY-DEVICE.md): the caller's device can start no new work VM now.
     Its device is then left out of that judgement like one that refused the ticket, and where no other device could ever take the start the ticket ends `closed`.
     While nothing is placed for the caller (the switch off, or no `work.placed`) such a `poll` is answered like a `close`, but a ticket whose VM started on a placement answers that placement.
     On another kind, and with `refuse` or `close`, the field is `400 request_invalid`; a judgement left to the hub's worker takes the word of the ticket's newest `poll`.
+    A device whose runner is below version 141 or unknown counts here as one without `work.placed`, as the caller and as the device that would take the VM (`agent_hub.device.runner_version.KEPT_DISK_VERSION`): such a runner may delete a disk the hub still keeps.
     Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub looks for no new placement and still settles the placements it made before.
     The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
     A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
@@ -6556,7 +6559,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `resume` of a stopped placement: `placed` on the same target with `kept_until` still set until the VM runs; the target's physical check decides about the room, and the source polls its closed work start for `running`.
     A refusal, a lease that ran out before the VM ran (`device_lost`), or a VM that does not run 5 minutes after the resume (`start_timeout`, also while the target reports) answers that poll `stopped` with the reason.
     The first `kept_until` stays then; the poll does not carry it, only the answer of a stop or a resume and the target's `work_placements` do.
-    At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one below the minimum runner version or without `work.placed`.
+    At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one whose runner is below version 141 or unknown, or without `work.placed`.
     `resumed_at` is the time of the newest resume and never repeats; the source names the last one it knows, none before the first.
     A stop or a resume with an older value changes nothing and answers the placement as it is, so a source without an answer repeats its resume with the same value before it stops the VM.
     A repeated stop of a stopped placement moves `resumed_at` on by one millisecond without a resume (one millisecond after the placement before the first resume): a resume sent before that stop and delivered after it names an older value and starts nothing, also when the target was offline meanwhile.

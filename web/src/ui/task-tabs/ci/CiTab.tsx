@@ -2,7 +2,7 @@
 // for the pull request heads of this task - per head (one run) the repository, number and commit, and per check its
 // name, state (waiting for Review 1, queued, running, passed, failed, timed out, cancelled, error, superseded), start,
 // duration, exit code and test counts, and "Open log" once it ended for a log stored before 2026-12-12 (`ui/logs/LogView`:
-// text only, one page at a time) or "Full log not kept by the hub" since then (ADR-080 addendum), with the memory and CPU timeline of its job (JOB-TIMELINE, `OpenJobMemory`: the check's one place for it). The runs are a windowed list (`task.ci`, ADR-086), newest first; the checks of one run are at most 20 (the
+// text only, one page at a time) or "Full log not kept by the hub" since then (ADR-080 addendum), with the memory and CPU timeline of its job (JOB-TIMELINE, `JobMemoryButton`: the check's one place for it, opened in the row below the check's row across the whole table, ADR-3757). The runs are a windowed list (`task.ci`, ADR-086), newest first; the checks of one run are at most 20 (the
 // limit of `.agent/ci.json`). `?tab=ci&run=<run>` shows one run alone: the stable address the CI controller gives the head's aggregated
 // commit status (`CiConfig.page`). Everything shown comes from verified, decrypted `ci.check` events checked against
 // the contract (`core/ci/checks`); React renders it as text, so nothing from a pull request becomes markup or a link.
@@ -35,7 +35,7 @@ import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { OpenLog } from '../../logs/LogView';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { LoadError } from '../../screens/errors/pages';
-import { OpenJobMemory } from '../../screens/monitoring/JobMemory';
+import { JobMemoryButton, JobMemoryPanel } from '../../screens/monitoring/JobMemory';
 import { useAppEnv } from '../../shell/context';
 import type { RingKind } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
@@ -96,9 +96,25 @@ function CheckDuration({ check }: { readonly check: CiCheck }) {
   );
 }
 
-/** The log of a check, its memory and CPU timeline and its failure tail (the cell "Log"). */
-function CheckLog({ run, check }: { readonly run: CiRun; readonly check: CiCheck }) {
+/** The job of an ended check whose memory and CPU timeline can be opened (none while it runs or without a job). */
+const timelineJob = (check: CiCheck): string | null =>
+  !CI_OPEN.has(check.state) && check.job_id !== null ? check.job_id : null;
+
+/** The log of a check, the button of its memory and CPU timeline and its failure tail (the cell "Log"); the timeline
+ *  itself opens in the row below the check's row, across the whole table (`CheckTable`, ADR-3757). */
+function CheckLog({
+  run,
+  check,
+  open,
+  onToggle,
+}: {
+  readonly run: CiRun;
+  readonly check: CiCheck;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}) {
   const { t } = useI18n();
+  const job = timelineJob(check);
   return (
     <span className="flex min-w-0 flex-col items-start gap-1" data-testid="ci.check.log">
       {check.log !== null && check.job_id !== null ? (
@@ -106,7 +122,7 @@ function CheckLog({ run, check }: { readonly run: CiRun; readonly check: CiCheck
       ) : (
         <span className="text-gray-600">{t(CI_OPEN.has(check.state) ? 'ci.log.pending' : 'ci.log.none')}</span>
       )}
-      {!CI_OPEN.has(check.state) && check.job_id !== null && <OpenJobMemory id={check.job_id} inCell />}
+      {job !== null && <JobMemoryButton id={job} open={open} onToggle={onToggle} />}
       {check.tail !== null && <FailureTail tail={check.tail} checkId={check.check_id} />}
     </span>
   );
@@ -121,9 +137,18 @@ const checkAttributes = (check: CiCheck) => ({
 });
 
 /** The checks of one run as the design's card table: the check, its state, start, duration and log (at most 20, the
- *  limit of `.agent/ci.json`). */
+ *  limit of `.agent/ci.json`); an opened memory and CPU timeline of a check in the row below its row, across the whole
+ *  table at every width, so its charts fill the table's width and never share a line with a cell (ADR-3757). */
 function CheckTable({ run }: { readonly run: CiRun }) {
   const { t } = useI18n();
+  // the checks whose timeline is open, by their name (the key of a row)
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = (name: string) =>
+    setOpen((before) => {
+      const next = new Set(before);
+      if (!next.delete(name)) next.add(name);
+      return next;
+    });
   const columns: readonly Column<CiCheck>[] = [
     {
       id: 'check',
@@ -143,9 +168,15 @@ function CheckTable({ run }: { readonly run: CiRun }) {
       ),
     },
     { id: 'duration', header: t('ci.col.duration'), kind: 'num', cell: (check) => <CheckDuration check={check} /> },
-    // a line of its own below `md`: the memory and CPU timeline opens in it across the card; from `md` the open timeline
-    // keeps a readable least width in its cell (`inCell`, ADR-3670)
-    { id: 'log', header: t('ci.col.log'), line: true, cell: (check) => <CheckLog run={run} check={check} /> },
+    // a line of its own below `md`, so its buttons and the failure tail have the card's width
+    {
+      id: 'log',
+      header: t('ci.col.log'),
+      line: true,
+      cell: (check) => (
+        <CheckLog run={run} check={check} open={open.has(check.check)} onToggle={() => toggle(check.check)} />
+      ),
+    },
   ];
   return (
     <ResponsiveTable
@@ -155,6 +186,10 @@ function CheckTable({ run }: { readonly run: CiRun }) {
       getKey={checkKey}
       limit={CHECKS_MAX}
       rowAttributes={checkAttributes}
+      below={(check) => {
+        const job = timelineJob(check);
+        return job !== null && open.has(check.check) && <JobMemoryPanel id={job} />;
+      }}
       testId="ci.checks"
     />
   );

@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 
 from tests.platform.hub.capacity.test_moves import Moves
-from tests.platform.hub.capacity.test_work_start_placed import FULL, ROOMY, switched_off
+from tests.platform.hub.capacity.test_work_start_placed import FULL, ROOMY, owned, switched_off
 from tests.platform.hub.capacity.test_work_start_placed_switched_off import OFF
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.stream.support import LiveHub
@@ -122,12 +122,17 @@ class Scene:
         self.devices: list[Device] = []
         self.sessions: list[str] = []
 
-    def start(self, sessions: int = 1) -> None:
-        """`sessions` working sessions of tasks of their own on `A`, which is full from then on; both runners run."""
+    def start(self, sessions: int = 1, *, own: bool = False) -> None:
+        """`sessions` working sessions of tasks of their own on `A`, which is full from then on; both runners run.
+        `own`: both are own devices of the sessions' organization instead of platform devices, at the hub and in each
+        other's verified logs."""
         for _ in range(sessions):
             self.moves.desk.online(self.a_actor, ROOMY)  # the session itself starts on `A`, full only for its work VM
-            _task, session = self.moves.task(state="working")
+            task, session = self.moves.task(state="working")
             self.sessions.append(session)
+            if own:
+                owned(self.moves, task, self.a_actor, self.b_actor)
+        self.own = own
         self.a = self._device(self.a_actor, FULL, workspace={name: data.hex() for name, data in WORKSPACE.items()})
         self.b = self._device(self.b_actor, ROOMY, scripts=SCRIPTS)
         for session in self.sessions:
@@ -142,7 +147,7 @@ class Scene:
         self.moves.desk.online(actor, capacity)
         home = self.home / f"{actor.id}-{len(self.devices)}"
         spec = _spec(self.moves, self.live, actor, home, _database(self.names), [self.a_actor, self.b_actor])
-        return self._run(actor, spec | {"capacity": dict(capacity)} | more)
+        return self._run(actor, spec | {"capacity": dict(capacity), "own": self.own} | more)
 
     def _run(self, actor: Actor, spec: dict[str, Any]) -> Device:
         device = Device(spec)

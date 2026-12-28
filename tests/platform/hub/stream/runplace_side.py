@@ -11,8 +11,9 @@ is shared with another device's process but the hub.
 `run_device(spec)` is the process's entry point. Like a runner daemon, every device follows its desired state
 (`run_placements`) with `Target` until the parent creates its stop file; the session's device also runs the one
 `test.run` through `TestRuns` and `Source` and writes its result to `spec["result"]` as soon as it has it. With
-`spec["next_operation"]` it tries that run again as the operation pipeline would, and then runs a second one. At the end
-each device writes what it saw as JSON to `spec["out"]`.
+`spec["next_operation"]` it tries that run again as the operation pipeline would, and then runs a second one. While the
+file `hold` lies beside its stop file, the device sends the hub no ask for a run and says so with the file `held`. At
+the end each device writes what it saw as JSON to `spec["out"]`.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from agent_runner.crypto.keys import ed25519_private, x25519_private
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.runplace import stream
-from agent_runner.runplace.source import Keys, Source
+from agent_runner.runplace.source import WORK_START, Keys, Source
 from agent_runner.runplace.stream import channel_for
 from agent_runner.runplace.target import Target
 from agent_runner.store.pool import open_pool
@@ -197,7 +198,13 @@ def _posts(spec: dict[str, Any], hub: HubClient) -> Any:
     if "vault" in spec:
         _vault(spec, hub)
 
+    hold = Path(spec["stop"]).with_name("hold")
+
     async def post(path: str, body: Any) -> Any:
+        while path == WORK_START and hold.exists():
+            # the parent decides what the hub does before this ask: it holds the ask here and is told so
+            hold.with_name("held").touch()
+            await asyncio.sleep(0.02)
         named = dict(body)
         if spec.get("names_no_items"):  # a runner of before ADR-1776's amendment of 2026-12-28
             named.pop("vault", None)
@@ -240,8 +247,8 @@ async def _source(  # noqa: PLR0917 - one device's parts
         kem=kem,
         signing=signing,
         log=machine.logs.append,
-        poll=float(spec.get("poll", 0.05)),
-        follow_poll=float(spec.get("poll", 0.05)),
+        poll=0.05,
+        follow_poll=0.05,
         queue_seconds=float(spec["queue_seconds"]),
     )
     local = dataclasses.replace(

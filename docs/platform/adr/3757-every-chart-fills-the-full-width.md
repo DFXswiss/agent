@@ -16,7 +16,6 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
 - ADR-3670 requires a chart to span its card or container, but a card at half the width of the page met that rule, and so did a cell of a table from 861 px on.
 - The cost overview sets its course card beside the models card from `lg` on (`PAIR` of `CostsScreen.tsx`), so its charts stand at half the width as well.
 - Earlier decisions already took single pages back to charts one below the other: [ADR-796](796-calm-pages.md) section 8 point 6 and [ADR-1189](1189-start-page-net-free.md) section 11 for the two charts of the subscriptions.
-- Review 1 of this pull request asked what spacing narrows a chart: only horizontal margin and padding count, the own horizontal padding of a container of point 3 is allowed, and a margin or the padding of a plain wrapper is not (points 3 and 6.8).
 - The decision of 2026-12-28 makes this a complete prohibition for the whole web client: every chart fills the full width, and two charts never stand side by side.
 
 ## Decision
@@ -29,6 +28,8 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
    - every use of the shared `Chart` of `web/src/ui/charts` and of `LineChart` of `web/src/ui/calm`, in any of their forms (the uPlot chart, the drawing below 861 px, a compact card, bars, a preview);
    - every component that renders one of them, such as `NetFreeChart`, `HoursChart`, `FleetCharts` or the timeline of a job, where the component's frame is the chart's box;
    - anything else that draws a series of values (a path, bars, a canvas, a sparkline), which ADR-3670 point 1 forbids outside the shared charts and which this rule binds as long as it exists.
+   For the rule of side by side (point 5) one chart is one distinct rendered drawing: a component that renders a `Chart` or `LineChart` (such as `HoursChart`) is no second chart beside the drawing it renders.
+   Such a component stays bound by the full width of point 4 like the drawing inside it.
    An icon, an arrow, an illustration and a single bar of one value (`UsageBar`, a progress bar) are no chart.
    The timeline of a topic (`web/src/ui/screens/timeline/TimelineScreen.tsx`, the bars of its tasks over dates beside the names of the tasks) is no chart in the sense of this rule: it draws no series of values but a plan of tasks, consistent with ADR-3670 point 11, which names the drawing of that screen (the arrows between the bars of its tasks) as no time series.
 3. **The content area.**
@@ -42,7 +43,7 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
    At every viewport width the left and right edge of a chart's box are the left and right edge of its content area.
    Every element between the chart and the content column has the full width of the content box of its parent: it stretches across its parent and nothing stands beside it.
 5. **Never side by side.**
-   Two charts stand side by side when their boxes overlap vertically, that is when they share any horizontal line of the page, at any viewport width.
+   Two charts, that is two distinct rendered drawings of point 2, stand side by side when their boxes overlap vertically, that is when they share any horizontal line of the page, at any viewport width.
    That is forbidden, also for two compact charts, two charts of one card, a chart and its own second series drawn as a chart of its own, and charts of two different cards.
    Several charts stand one below the other, each in the full width of point 4, in the order the page gives them.
 6. **Forbidden placements.**
@@ -54,12 +55,14 @@ It extends [ADR-3670](3670-every-chart-spans-its-card.md) and amends its points 
    4. a table cell or a table column shared with other content: a chart inside a `<td>`, `<th>` or a cell of a card table (`ResponsiveTable`) that does not span every column of its table as a row of its own; a chart in a cell from 861 px on is such a placement;
    5. a fraction or percentage of the width below the full: `w-1/2`, `w-1/3`, `w-2/3`, `w-<a>/<b>` with a below b, `basis-1/2` and every `basis-<a>/<b>` below 1, `w-[50%]` and every width or basis below `100%` in a class or a style, and `calc(…)` that subtracts from the full;
    6. a maximum width that keeps a chart below the full width of its content area (`max-w-…` of any size, `max-w-[…]`, `maxWidth` in a style), except the page's own maximum width of its content column;
-   7. a width that does not stretch: a fixed width (ADR-3670 point 13), `w-fit`, `w-min`, `w-max`, `inline-block`, `float-left` or `float-right`, `mx-auto` with a width below the full, a `justify-self-…` other than `stretch` in a grid,
+   7. a width that does not stretch: a fixed width (ADR-3670 point 13), `w-fit`, `w-min`, `w-max`, `inline-block`, `float-left` or `float-right`, `mx-auto` with a width below the full (under this point alone, not under point 8), a `justify-self-…` other than `stretch` in a grid,
       and in a flex column (`flex-col`) or a grid an alignment that does not stretch the chart's element (`items-start`, `items-center`, `items-end`, `self-start`, `self-center`, `self-end`);
       in a flex row these alignments only align vertically and narrow nothing, so they are no finding there, and the phone row of `ResponsiveTable` with its full-width cell `line` stays allowed;
-   8. a horizontal margin or padding that narrows the chart, with or without a variant, in a class or a style; only left and right count (`mx-…`, `ml-…`, `mr-…`, `ms-…`, `me-…`, `px-…`, `pl-…`, `pr-…`, `ps-…`, `pe-…`, `space-x-…`, and `margin` or `padding` to the left, right or inline in a style), and vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is allowed:
+   8. a horizontal margin or padding that narrows the chart, with or without a variant, in a class or a style; only the left and right part counts, and vertical spacing (`mt-2`, `pb-2`, `gap-y-…`) is allowed:
+      the margins are `m-…`, `mx-…`, `ml-…`, `mr-…`, `ms-…`, `me-…`, `space-x-…` and `margin` to the left, right or inline or on all sides in a style, the paddings `p-…`, `px-…`, `pl-…`, `pr-…`, `ps-…`, `pe-…` and `padding` to the left, right or inline or on all sides in a style;
+      `m-…`, `p-…` and a margin or padding on all sides count for their left and right part, and `mx-auto` falls under point 7 alone;
       a horizontal margin on any element between the chart and the page's content column is forbidden, because that element then does not span the full width, such as `ml-4 sm:ml-8` of an indented row of a chat;
-      a horizontal padding is forbidden on an element between the chart and the content box of its container that is no container of point 3 (a plain wrapper), while the own horizontal padding of a container of point 3 is allowed;
+      a horizontal padding is forbidden on an element between the chart and the content box of its container that is no container of point 3 (a plain wrapper), while the own horizontal padding of a container of point 3 is allowed, also its `p-4` (such as the card of `web/src/ui/charts/Chart.tsx`);
       a chart in an indented row of a chat (such as a test run card with its memory timeline in a subagent's row of the chat, `web/src/ui/task-tabs/chat/Timeline.tsx`) falls under this point.
    Grids and flex rows that hold no chart stay allowed, also on the same page: figures, tiles, lists and cards without a chart may stand side by side.
 7. **What stays allowed.**

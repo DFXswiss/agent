@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from agent_hub.agents import combinations
+from agent_hub.device.features import PROGRAM_PERSONAL
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, OFF, Switches
 from agent_hub.scheduler import settings
 from agent_hub.sessions import model_kinds
@@ -114,8 +115,6 @@ def test_a_hosted_orchestrator_accepts_the_subscription_of_its_program_whatever_
 ORG, ADMINED, POOLED, ELSEWHERE = (str(uuid4()) for _ in range(4))
 OWNER = uuid4()
 FIRST_ONLY = frozenset(FIRST_PROGRAM)
-WALKED = shared.walk_kinds()
-"""The kinds whose releases the walk of the access decision reads now."""
 
 
 class _Records:
@@ -135,14 +134,20 @@ def _rule(
     monkeypatch: pytest.MonkeyPatch,
     *releases: Release,
     admin_on: bool | None = False,
-    walk: tuple[str, ...] = KINDS,
+    opening: frozenset[str] = frozenset({ORG, POOLED}),
+    platforms: frozenset[str] = frozenset({POOLED}),
 ) -> list[Any]:
     """The release rule answers `releases`, the private organization `ORG` is served for `ADMINED` while the switch is
-    on; None: before the first binding. The walk reads the releases of `walk`, by default of every kind. Every read of
-    the rule: its organizations, the platform's state and the kinds."""
+    on; None: before the first binding. The organizations `opening` have a device that opens a person's released record
+    of the second program, those of `platforms` a platform device. Every read of the rule: its organizations, the
+    platform's state and the kinds."""
     asked: list[Any] = []
 
-    def released_in(_connection: Any, orgs: list[str], platform: Any, *, kinds: tuple[str, ...]) -> list[Release]:
+    def taking_further(_connection: Any, orgs: set[str], feature: str | None, *, platform: bool = False) -> set[str]:
+        assert feature == PROGRAM_PERSONAL or (feature is None and platform)
+        return set(orgs) & (platforms if platform else opening)
+
+    def released_in(_connection: Any, orgs: list[str], platform: Any, *, kinds: list[str]) -> list[Release]:
         asked.append((orgs, platform, kinds))
         return list(releases)
 
@@ -155,7 +160,7 @@ def _rule(
     monkeypatch.setattr(model_kinds, "platform_state", lambda _connection, _key: "verified")
     monkeypatch.setattr(shared, "admin_orgs_by", admin_orgs_by)
     monkeypatch.setattr(shared, "released_in", released_in)
-    monkeypatch.setattr(shared, "walk_kinds", lambda: walk)
+    monkeypatch.setattr(shared, "taking_further", taking_further)
     return asked
 
 
@@ -174,30 +179,52 @@ def test_a_further_subscription_counts_only_where_the_release_rule_gives_it(
 ) -> None:
     """Named, through the operator's pool, only to another organization, to nobody: the rule is read once for all."""
     named, pooled, elsewhere, nobody = (uuid4() for _ in range(4))
-    rule = _rule(monkeypatch, _release(named, ORG), _release(pooled, pooled=(POOLED,)), _release(elsewhere, ELSEWHERE))
+    rule = _rule(
+        monkeypatch,
+        _release(named, ORG, kind=subscription_kind),
+        _release(pooled, pooled=(POOLED,), kind=subscription_kind),
+        _release(elsewhere, ELSEWHERE, kind=subscription_kind),
+    )
     held = [(session, session) for session in (named, pooled, elsewhere, nobody)]
     connection: Any = _Records((named, nobody), *held, kind=subscription_kind)
     kinds = frozenset({subscription_kind})
     waiting = {session: _waiting(POOLED if session == pooled else ORG, kinds) for session, _record in held}
     assert model_kinds.released(connection, waiting, since_start=since_start) == {named, pooled}
-    assert rule == [(sorted([ORG, POOLED]), "verified", KINDS)]
+    assert rule == [(sorted([ORG, POOLED]), "verified", [subscription_kind])]
     assert connection.asked == [(list(waiting), [OWNER] * 4, [subscription_kind], since_start)]
 
 
 @each_kind()
-def test_a_released_subscription_counts_only_while_the_walk_reads_its_kind(
+def test_a_released_subscription_counts_only_while_a_device_of_the_organization_opens_it(
     monkeypatch: pytest.MonkeyPatch, subscription_kind: str
 ) -> None:
-    """The rule releases both programs, the access decision takes only what `shared.walk_kinds` names: a record of
-    another kind starts nothing and costs no read."""
+    """Every device opens a released one of the first program, one of the second only a device that announced it."""
     record = uuid4()
-    rule = _rule(monkeypatch, _release(record, ORG, kind=subscription_kind), walk=WALKED)
+    waiting = {record: _waiting(kinds=frozenset({subscription_kind}))}
     connection: Any = _Records((record, record), kind=subscription_kind)
-    found = model_kinds.released(connection, {record: _waiting(kinds=frozenset({subscription_kind}))})
-    if subscription_kind in WALKED:
-        assert (found, len(connection.asked), rule) == ({record}, 1, [([ORG], "verified", WALKED)])
-    else:
-        assert (found, len(connection.asked), rule) == (set(), 0, [])
+    release = _release(record, ORG, kind=subscription_kind)
+    for opening in (frozenset({ORG}), frozenset({ELSEWHERE})):
+        _rule(monkeypatch, release, opening=opening)
+        opened = release.needs() is None or ORG in opening
+        assert model_kinds.released(connection, waiting) == ({record} if opened else set())
+
+
+@each_kind()
+@pytest.mark.parametrize("on_platform", [True, False])
+def test_the_operators_pool_counts_only_while_the_organization_has_a_platform_device(
+    monkeypatch: pytest.MonkeyPatch, on_platform: bool, subscription_kind: str
+) -> None:
+    """The decision reads the pool for no other device, of either program; one the use names as well needs none."""
+    pooled, both = uuid4(), uuid4()
+    _rule(
+        monkeypatch,
+        _release(pooled, pooled=(POOLED,), kind=subscription_kind),
+        _release(both, POOLED, pooled=(POOLED,), kind=subscription_kind),
+        platforms=frozenset({POOLED}) if on_platform else frozenset(),
+    )
+    connection: Any = _Records((pooled, pooled), (both, both), kind=subscription_kind)
+    waiting = {session: _waiting(POOLED, frozenset({subscription_kind})) for session in (pooled, both)}
+    assert model_kinds.released(connection, waiting) == ({pooled, both} if on_platform else {both})
 
 
 @each_kind()
@@ -206,7 +233,7 @@ def test_a_released_subscription_of_another_kind_does_not_serve_the_session(
 ) -> None:
     """Two sessions of one owner, each pinned to another kind: a record serves only the session of its kind."""
     session, other, record = (uuid4() for _ in range(3))
-    _rule(monkeypatch, _release(record, ORG))
+    _rule(monkeypatch, _release(record, ORG, kind=subscription_kind))
     connection: Any = _Records((session, record), (other, record), kind=subscription_kind)
     rest = frozenset(KINDS) - {subscription_kind}
     waiting = {session: _waiting(kinds=frozenset({subscription_kind})), other: _waiting(kinds=rest)}
@@ -222,7 +249,7 @@ def test_an_admins_private_organization_counts_the_releases_it_is_served_for(
     rule = _rule(monkeypatch, _release(record, ADMINED), admin_on=admin_on)
     connection: Any = _Records((record, record))
     assert model_kinds.released(connection, {record: _waiting()}) == ({record} if admin_on else set())
-    assert rule == [(sorted([ORG, ADMINED]) if admin_on else [ORG], "verified", KINDS)]
+    assert rule == [(sorted([ORG, ADMINED]) if admin_on else [ORG], "verified", list(FIRST_PROGRAM))]
 
 
 def test_before_the_first_binding_no_pool_and_no_admin_organization_counts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -230,7 +257,7 @@ def test_before_the_first_binding_no_pool_and_no_admin_organization_counts(monke
     rule = _rule(monkeypatch, admin_on=None)
     connection: Any = _Records((record, record))
     assert model_kinds.released(connection, {record: _waiting()}) == set()
-    assert rule == [([ORG], None, KINDS)]
+    assert rule == [([ORG], None, list(FIRST_PROGRAM))]
 
 
 @each_kind()
