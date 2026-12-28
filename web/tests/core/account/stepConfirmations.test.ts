@@ -90,9 +90,15 @@ describe('the open confirmations', () => {
   });
 
   it('is read from the Agent API only', async () => {
-    const request = vi.fn().mockResolvedValue({ confirmations: [ROW], cut: false });
-    expect(await loadConfirmations(request)).toHaveLength(1);
-    expect(request.mock.calls).toEqual([['GET', '/v1/me/step-confirmations']]);
+    const request = vi.fn().mockResolvedValue({ confirmations: [ROW], cut: true, next_before: 'b', total: 7 });
+    const page = await loadConfirmations({ request }, null, 10);
+    expect(page.rows).toHaveLength(1);
+    expect(page).toMatchObject({ nextBefore: 'b', total: 7 });
+    await loadConfirmations({ request }, 'b', 10);
+    expect(request.mock.calls.map(([method, target]) => [method, target])).toEqual([
+      ['GET', '/v1/me/step-confirmations?limit=10'],
+      ['GET', '/v1/me/step-confirmations?limit=10&before=b'],
+    ]);
   });
 });
 

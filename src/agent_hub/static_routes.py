@@ -203,6 +203,8 @@ SPA_ROUTES = (
     "/support/{org}/{wg}",
     "/support/{org}/{wg}/{task}",
     "/settings",
+    "/settings/passkeys",
+    "/settings/confirmations",
     "/settings/agents",
     "/settings/activity",
     "/settings/preferences",

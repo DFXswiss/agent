@@ -9,6 +9,11 @@ import { lazyScreen } from '../../lazy/screen';
 
 const AccountPage = lazyScreen(() => import('../../settings/SettingsScreen'), 'AccountPage');
 const AgentsScreen = lazyScreen(() => import('../../settings/sections/agents/AgentsScreen'), 'AgentsScreen');
+const PasskeysScreen = lazyScreen(() => import('../../settings/sections/passkeys/PasskeysScreen'), 'PasskeysScreen');
+const ConfirmationsScreen = lazyScreen(
+  () => import('../../settings/sections/confirmations/ConfirmationsScreen'),
+  'ConfirmationsScreen',
+);
 const SecurityActivityScreen = lazyScreen(
   () => import('../../settings/sections/agents/SecurityActivityScreen'),
   'SecurityActivityScreen',
@@ -42,6 +47,8 @@ function VaultRoute() {
 
 export const routes: RouteObject[] = [
   { path: '/settings', element: <AccountPage /> },
+  { path: '/settings/passkeys', element: <PasskeysScreen /> },
+  { path: '/settings/confirmations', element: <ConfirmationsScreen /> },
   { path: '/settings/agents', element: <AgentsScreen /> },
   { path: '/settings/activity', element: <SecurityActivityScreen /> },
   { path: '/settings/preferences', element: <PreferencesPage /> },

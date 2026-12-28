@@ -423,6 +423,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
+- Route: `/settings/passkeys`
+  - Screen: every passkey of the account, newest first (§3.6)
+  - Right: user
+- Route: `/settings/confirmations`
+  - Screen: every open confirmation of a step of the person (§8.3, ADR-1750; feature `step_confirmation`)
+  - Right: user
 - Route: `/settings/agents`
   - Screen: every agent ever connected to the account, `?state=live|ended` the orchestrators or the earlier agents (§8.3)
   - Right: user
@@ -857,6 +863,8 @@ List (`GET /v1/me`: created, last used, `prf_seen`), "Add passkey" (`04-crypto.m
 existing passkey, `get()` over the challenge of `POST /v1/me/recovery/begin`, then `create()`; option "on another
 device" uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
 `last_passkey`).
+The section reads the ten newest passkeys with the hub's total (`GET /v1/me/passkeys?limit=10`), which also numbers them; "Show all {n}" leads to the list page `/settings/passkeys` (list `settings.passkeys`, §12.3c C3) with the same cells and the same "Remove".
+`GET /v1/me` still names every passkey: the browser confirms an addition with any of them.
 With ADR-563 this section becomes "Sign-in methods" (§3.7).
 
 ### 3.7 Sign-in methods **(new, ADR-563, rule E-55; built by AUTH-04 … AUTH-06)**
@@ -5232,6 +5240,8 @@ read names no source and says so).
   Until then
   the org's devices are no readers of the user's credential key; the catch-up job then wraps it to them.
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
+- "Confirmations" (ADR-1750, feature `step_confirmation`, `11-agent-access.md`) shows the ten newest open requests of the user's agents on a step of the person (`GET /v1/me/step-confirmations?limit=10`), each with "Confirm" and "Decline".
+  "Show all {n}" with the hub's total leads to its list page `/settings/confirmations` (§12.3c C3); both read again every 5 seconds while they are visible.
 - "Security activity" (`GET /v1/me/audit`) shows the newest ten rows, and "Show all {n}" with the hub's total leads to its list page `/settings/activity` (§12.3c C3), which reads on by the hub's cursor while it is scrolled.
 
 ### 8.4 Telegram (ADR-706)

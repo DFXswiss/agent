@@ -111,6 +111,8 @@ const PAGES: readonly {
 // literal ids: the completeness check reads them from this file (`coversOf`)
 export const COVERS = [
   'route:/settings',
+  'route:/settings/passkeys',
+  'route:/settings/confirmations',
   'route:/settings/agents',
   'route:/settings/activity',
   'route:/settings/preferences',
@@ -157,6 +159,8 @@ export const COVERS = [
   'list:billing.prices',
   'list:billing.market',
   'list:settings.agents',
+  'list:settings.passkeys',
+  'list:settings.confirmations',
   'list:settings.agents.activity',
   'list:settings.mailboxes',
   'list:settings.mailboxes.workgroups',
@@ -186,6 +190,27 @@ for (const view of PAGES) {
     }
   });
 }
+
+test('route:/settings/passkeys', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/passkeys',
+    path: '/settings/passkeys',
+    ready: (page) => page.getByTestId('passkeys.item').first(),
+    primary: (page) => page.getByTestId('passkeys.all.back'),
+    also: ['list:settings.passkeys'],
+  });
+});
+
+// no agent of the member waits for a confirmation: the page says so
+test('route:/settings/confirmations', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/confirmations',
+    path: '/settings/confirmations',
+    ready: (page) => page.getByTestId('confirmations.none'),
+    primary: (page) => page.getByTestId('confirmations.all.back'),
+    also: ['list:settings.confirmations'],
+  });
+});
 
 test('route:/settings/agents', async ({ volume }, info) => {
   await openView(volume, info, {

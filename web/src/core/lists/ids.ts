@@ -62,6 +62,8 @@ export const LIST_IDS = [
   'settings.agents.activity',
   // every agent ever connected to the account, the list page of the card "Connected agents"
   'settings.agents',
+  'settings.passkeys',
+  'settings.confirmations',
   // every mailbox of the user, the workgroups one of them is released to, and every push device of the account, the
   // list pages of the cards "Mailboxes" and "Push notifications"
   'settings.mailboxes',

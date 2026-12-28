@@ -895,7 +895,13 @@ const SUB_PAGES: Readonly<
   '/o/:org/billing/people': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
   '/o/:org/billing/prices': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
   '/o/:org/billing/market-prices': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
-  // every agent ever connected to the account and every row of its audit, from the two cards of the page "Account"
+  // every passkey, every open confirmation, every agent ever connected to the account and every row of its audit, from
+  // the cards of the page "Account"
+  '/settings/passkeys': { landing: '/settings', module: 'src/ui/settings/sections/passkeys/PasskeysScreen.tsx' },
+  '/settings/confirmations': {
+    landing: '/settings',
+    module: 'src/ui/settings/sections/confirmations/ConfirmationsScreen.tsx',
+  },
   '/settings/agents': { landing: '/settings', module: 'src/ui/settings/sections/agents/AgentsScreen.tsx' },
   '/settings/activity': { landing: '/settings', module: 'src/ui/settings/sections/agents/SecurityActivityScreen.tsx' },
   // every mailbox of the user and the workgroups one is released to, from the card "Mailboxes"; every push device of

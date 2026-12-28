@@ -146,19 +146,22 @@ describe('passkeys section', () => {
   });
 
   it('names when a passkey was last used for a sign-in', async () => {
-    const { app } = await settingsPage();
-    const used = Date.parse('2026-12-01T09:30:00.000Z');
-    act(() =>
-      app.store.update('me', (me) => ({
-        ...me,
-        profile: {
-          ...me.profile!,
-          passkeys: (me.profile!.passkeys as Record<string, unknown>[]).map((row) => ({
-            ...row,
-            last_used_at: new Date(used).toISOString(),
-          })),
-        },
-      })),
+    const { app, hub, userId } = await settingsPage();
+    const [credential] = [...hub.users.get(userId)!.credentials.keys()];
+    const row = {
+      credential_id: credential,
+      created_at: '2026-11-01T09:30:00.000Z',
+      last_used_at: '2026-12-01T09:30:00.000Z',
+      prf_seen: true,
+    };
+    hub.override.set('GET /v1/me/passkeys?limit=10', () => ({ passkeys: [row], next_before: null, total: 1 }));
+    // the list is read again with the profile
+    await act(async () => void (await app.loadMe()));
+    await waitFor(() =>
+      expect(screen.getByTestId('passkeys.item').querySelector('[data-column="used"] [title]')).not.toHaveAttribute(
+        'title',
+        'Not used for a sign-in yet',
+      ),
     );
     const item = screen.getByTestId('passkeys.item');
     // the column "Last used" holds the time, its full sentence is the cell's tooltip
@@ -166,10 +169,31 @@ describe('passkeys section', () => {
       'title',
       expect.stringMatching(/^Last used /),
     );
-    expect(item.querySelector('[data-column="used"] [title]')).not.toHaveAttribute(
-      'title',
-      'Not used for a sign-in yet',
-    );
+  });
+
+  it('shows ten of more passkeys and leads to the list page, which shows every one of them', async () => {
+    const { hub, router } = await settingsPage();
+    const rows = Array.from({ length: 12 }, (_, at) => ({
+      credential_id: `credential-${at}`,
+      created_at: new Date(Date.parse('2026-12-01T09:30:00.000Z') - at * 60_000).toISOString(),
+      last_used_at: null,
+      prf_seen: true,
+    }));
+    hub.override.set('GET /v1/me/passkeys?limit=10', () => ({
+      passkeys: rows.slice(0, 10),
+      next_before: 'next',
+      total: 12,
+    }));
+    hub.override.set('GET /v1/me/passkeys?limit=100', () => ({ passkeys: rows, next_before: null, total: 12 }));
+    await act(async () => router.navigate('/settings/passkeys'));
+    await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(12));
+    // the newest has the highest number: the hub's total
+    expect(screen.getAllByTestId('passkeys.item')[0]).toHaveTextContent('12');
+    fireEvent.click(screen.getByTestId('passkeys.all.back'));
+    const link = await screen.findByTestId('passkeys.first.show-all');
+    expect(link).toHaveAttribute('href', '/settings/passkeys');
+    expect(link).toHaveAttribute('data-total', '12');
+    expect(screen.getAllByTestId('passkeys.item')).toHaveLength(10);
   });
 
   it('says so when a refused passkey cannot be removed from the account', async () => {
