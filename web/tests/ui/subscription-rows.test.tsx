@@ -9,6 +9,7 @@ import { entries, parseSummary } from '../../src/core/subscriptions/summary';
 import { ListRow } from '../../src/ui/subscriptions/SubscriptionRows';
 import { credWorld } from '../core/credentials/world';
 import { account, asked, variant } from '../core/subscriptions/answer';
+import { UnfiguredList } from '../../src/ui/subscriptions/UnfiguredList';
 import { mount } from './chat-world';
 
 const NOW = Date.UTC(2026, 11, 8, 12);
@@ -58,4 +59,15 @@ it('copies the ID of a shared one from its menu, also in a browser that refuses 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('names a shared one before the figures of an older hub, with its menu and no way to manage it', async () => {
+  const t = await credWorld();
+  setPhase(t.store, 'unlocked');
+  const props = { now: NOW, onLogin: vi.fn(), only: false, query: '', provider: '', category: '' };
+  mount(t, [{ path: '/', element: <UnfiguredList rows={[row]} {...props} /> }], '/');
+  expect(await screen.findByTestId('subscriptions.unfigured.state')).toHaveTextContent('Not checked yet');
+  expect(screen.queryByTestId('subscriptions.unfigured.manage')).toBeNull();
+  fireEvent.click(screen.getByTestId('subscriptions.row.actions.more'));
+  expect(screen.getByTestId('subscriptions.row.copy-id')).toBeVisible();
 });

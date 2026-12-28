@@ -1203,6 +1203,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      The third level of an own subscription also leads to its page "Refusals and limits" (`/subscriptions/limits/:subscription`, SUB-LIMITS).
      The own login of the second provider of a hub before the one list has no such link, because that hub serves no limits by its ID.
      What that login needs such a hub names in its summary alone: the lists show it at once with its name, its address and its actions, without a verdict until the summary is there or when it fails.
+     A list that is read again keeps the verdict it showed for the same version of the record until the new summary is there or fails.
+     `/subscriptions/all` waits for no figure of such a hub: until its summary is there, or when it fails, every row stands by name with its provider, what the list says it needs and its actions, without a figure; the search works, the one order is "alphabetical", a chosen category lists nothing yet, and `?waiting=1` says that it is not known how many wait.
      Its place in the order is the time the hub stored it, from `GET /v1/me/credentials`; only when that cannot be read, or for an organization's record listed without a time, the time it was signed.
      The table
      is gone.
@@ -5096,6 +5098,7 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` (list `subscriptions.manage.org`) with search, order and the filters provider and state.
   With several organizations the admin chooses one first, in a line that opens on request, and only that one is read.
 - The landing page stays a calm page with both lists (ADR-796 C2): beside this section they show at most seven rows together, the own ones first, each the ones that need attention first.
+  The organization's list gets its rows as soon as the own list has all of its own, also while an older hub's summary is still to come.
   Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
 - A row is the row of an own subscription (`SubscriptionCard`), which names its provider in both lists ("Provider not reported" for one the web does not know, whose record does not open here).
   A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
