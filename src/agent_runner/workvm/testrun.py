@@ -973,8 +973,11 @@ class TestRuns:
         return run.result
 
     async def _go_on_here(self, survivor: Survivor, vm: WorkVm, scratch: Path) -> None:
-        """`_continue` of a run whose job goes on in a VM of this device."""
+        """`_continue` of a run whose job goes on in a VM of this device, or whose end or result was kept."""
         run, active = survivor.run, survivor.active
+        if await self._had_result(run):
+            await self.workvms.delete(vm, reason="run_ended")  # gone already, unless its deletion had failed
+            return
         saved = await self._saved(run)
         try:
             taken = self._taken_up(run, survivor.begun, scratch)
@@ -988,6 +991,16 @@ class TestRuns:
             return
         taken.outcome.saved = saved
         await self._attend(vm, run, taken.outcome, active, taken.life, work=self._go_on(vm, run, active, taken))
+
+    async def _had_result(self, run: Run) -> bool:
+        """Whether the runner before this one kept the run's result (`runkeep.RESULT`) without a word of it in the row:
+        then it is the run's end, recorded now."""
+        kept = await self._kept(runkeep.RESULT, run.identity.task_id, run.operation_id)
+        if kept is None or kept.get("run_id") != run.run_id:
+            return False
+        run.result = kept
+        await _to_end(self._end(run, str(kept["state"])))
+        return True
 
     def _taken_up(self, run: Run, begun: Mapping[str, Any], scratch: Path) -> TakenUp:
         """What the kept record of the run says (`_begin`), put into `run`."""
@@ -1447,10 +1460,7 @@ class TestRuns:
         from agent_runner.runplace.source import VM_LOST  # noqa: PLC0415 - the placed path imports this module
 
         run, active, begun = survivor.run, survivor.active, survivor.begun
-        kept_result = await self._kept(runkeep.RESULT, run.identity.task_id, run.operation_id)
-        if kept_result is not None and kept_result.get("run_id") == run.run_id:
-            run.result = kept_result
-            await _to_end(self._end(run, str(kept_result["state"])))
+        if await self._had_result(run):
             return
         try:
             files = _placed_files_of(begun, scratch)
