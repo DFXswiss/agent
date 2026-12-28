@@ -68,15 +68,15 @@ async function readLoaded<P extends Paged<{ readonly id: string }>>(
   return { ...first, items, next, pages };
 }
 
-/** Keeps in `loaded` how many pages the list holds: those of `first` and the `later` ones; one before any read. */
+/** Keeps in `loadedRef` how many pages the list holds: those of `first` and the `later` ones; one before any read. */
 function useLoadedPages(
-  loaded: MutableRefObject<number>,
+  loadedRef: MutableRefObject<number>,
   first: { readonly pages: number } | null,
   later: number,
 ): void {
   // before the effects that read: a list that starts afresh asks for one page
   useLayoutEffect(() => {
-    loaded.current = first === null ? 1 : first.pages + later;
+    loadedRef.current = first === null ? 1 : first.pages + later;
   });
 }
 
@@ -96,11 +96,11 @@ export interface RulesRead {
 /** The read of a list of rules (module comment): `topic` names the topic whose rules and the organization's are read,
  *  `archived` adds the archived ones, as many pages as the list has loaded (`loaded`); without it the read is a
  *  landing page's and asks for no more rules than it shows. The hub answers the live and the archived rules in two
- *  requests, read side by side: when the figures of the two answers differ, a rule changed its state between them - one may then
- *  name a rule the other names too, or neither names it -, and both are read once more (never more than once). When the
- *  figures of that second pair differ again, a rule changed its state between those reads too: the pair is not given as
- *  the complete list, and the read fails with `RULES_INCONSISTENT` (the page says so and offers to read it again). The
- *  page shows one row per rule, the archived one winning (`oneRowPerRule`). */
+ *  requests, read side by side: when the figures of the two answers differ, a rule changed its state between them - one
+ *  may then name a rule the other names too, or neither names it -, and both are read once more (never more than once).
+ *  When the figures of that second pair differ again, a rule changed its state between those reads too: the pair is not
+ *  given as the complete list, and the read fails with `RULES_INCONSISTENT` (the page says so and offers to read it
+ *  again). The page shows one row per rule, the archived one winning (`oneRowPerRule`). */
 export function useRulesRead(
   org: string,
   topic: string | undefined,

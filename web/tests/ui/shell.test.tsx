@@ -84,6 +84,9 @@ describe('helpers', () => {
     expect(needsUnlock('/platform/invites')).toBe(true);
     expect(needsUnlock('/support')).toBe(true);
     expect(needsUnlock('/support/o/w')).toBe(true);
+    expect(needsUnlock('/community')).toBe(true);
+    expect(needsUnlock('/community/mutes')).toBe(true);
+    expect(needsUnlock('/communityx')).toBe(false);
     expect(needsUnlock('/login')).toBe(false);
     expect(needsUnlock('/monitors')).toBe(true);
     expect(needsUnlock('/monitors/all')).toBe(true);

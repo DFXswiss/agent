@@ -389,7 +389,7 @@ const seg = encodeURIComponent;
 export interface RulesQuery {
   readonly topic?: string | undefined;
   readonly archived?: boolean;
-  readonly before?: string;
+  readonly before?: string | undefined;
   /** The rules of the page (`PAGE_MAX` when absent): a landing page reads no more than it shows. */
   readonly limit?: number;
 }
