@@ -43,6 +43,8 @@
   "logs.unconfigured": "Die Plattform hat noch keinen Login beim Log-Speicher; Abfragen werden abgelehnt, bis ein Operator ihn einrichtet.",
   "logs.on": "Produktionslogs freigeben",
   "logs.off": "Freigabe entziehen",
+  "logs.queries": "Log-Abfragen",
+  "logs.loading": "Log-Abfragen werden geladen…",
   "logs.none": "Noch keine Log-Abfragen.",
   "logs.running": "läuft",
   "logs.row": "{started} · {outcome} · {entries} Einträge · Aufgabe {task}",

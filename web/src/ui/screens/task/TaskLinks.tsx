@@ -24,7 +24,7 @@ import {
 } from '../../../core/tasks/links';
 import { selectTaskRows } from '../../../core/attention/view';
 import type { StoreState } from '../../../core/store/store';
-import { titles } from '../../../core/tasks/list';
+import { type FailedPulls, titles } from '../../../core/tasks/list';
 import { loadOverview, type Overview, readableWorkgroups, selectOverview } from '../../../core/tasks/overview';
 import { loadTask, sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -56,6 +56,8 @@ type Loaded =
 const NO_LINKS: readonly TaskLink[] = [];
 
 const NO_ROWS: readonly TaskRow[] = [];
+
+const NONE_FAILED: FailedPulls = new Map();
 
 /**
  * The number and title of a task row (the number alone while the title is not read). `pull`: pull the missing titles
@@ -371,18 +373,29 @@ export const linkAttributes = (item: LinkItem) => ({
 /**
  * The titles of the linked tasks that are read (only the shown links read their task, `useLinkedRow`): pulled for all
  * of them at once when the list rests for `TITLES_MS`, like the lists of the start page – never a pull per row, which
- * with hundreds of links read the workgroup's title pages hundreds of times (ADR-086 section 1).
+ * with hundreds of links read the workgroup's title pages hundreds of times (ADR-086 section 1). The answer names the
+ * workgroups whose titles the last pull could not read; another `attempt` pulls again.
  */
-export function useLinkTitles(links: readonly TaskLink[]): void {
+export function useLinkTitles(links: readonly TaskLink[], attempt = 0): FailedPulls {
   const { app } = useAppEnv();
+  const [failed, setFailed] = useState<FailedPulls>(NONE_FAILED);
   const ids = useMemo(() => links.map(otherTask), [links]);
   const select = useMemo(() => selectTaskRows(ids), [ids]);
   const rows = useStore(select, app.store);
   useEffect(() => {
     if (rows.length === 0) return;
-    const timer = setTimeout(() => void titles(app.tasks, rows), TITLES_MS);
-    return () => clearTimeout(timer);
-  }, [app, rows]);
+    let live = true;
+    const pull = async () => {
+      const found = await titles(app.tasks, rows);
+      if (live) setFailed(found.size === 0 ? NONE_FAILED : found);
+    };
+    const timer = setTimeout(() => void pull(), TITLES_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [app, rows, attempt]);
+  return failed;
 }
 
 /** "Remove" of a link: the one being removed (every Remove waits meanwhile) and the code of a refusal. */

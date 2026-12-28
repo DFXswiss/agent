@@ -150,3 +150,105 @@ export function vmJson(id: string, extra: Record<string, unknown> = {}): Record<
     ...extra,
   };
 }
+
+type Item = Record<string, unknown>;
+const isItem = (value: unknown): value is Item => typeof value === 'object' && value !== null && !Array.isArray(value);
+const itemsOf = (value: unknown): Item[] => (Array.isArray(value) ? value.filter(isItem) : []);
+const numberOf = (value: unknown): number => (typeof value === 'number' ? value : -1);
+const HUB_STATES = ['offline', 'paused', 'restricted', 'online'];
+const stateOf = (device: Item): unknown => (isItem(device.status) ? device.status.state : undefined);
+
+/** The values the hub orders devices by (`fleet_pages.SORTS`), ascending. */
+const HUB_ORDERS: Readonly<Record<string, (device: Item) => readonly number[]>> = {
+  status: (device) => [HUB_STATES.indexOf(String(stateOf(device)))],
+  load: (device) => [isItem(device.load_use) ? numberOf(device.load_use.pct) : -1],
+  active: ({ active }) => (isItem(active) ? [numberOf(active.sessions), numberOf(active.vms)] : [-1, -1]),
+  vms: ({ group_counts: counts }) => [
+    isItem(counts) ? Object.values(counts).reduce<number>((sum, count) => sum + numberOf(count), 0) : 0,
+  ],
+};
+
+/** `name_number` as the hub gives it (`fleet.name_numbers`): devices come the newest enrolment first. */
+function numbered(devices: readonly Item[]): Item[] {
+  const names = devices.map((device) =>
+    String(device.host_name ?? device.name_hint ?? '')
+      .trim()
+      .toLowerCase(),
+  );
+  return devices.map((device, index) => {
+    const older = names.slice(index).filter((name) => name === names[index]).length;
+    const alone = names[index] !== '' && names.indexOf(names[index]!) === names.lastIndexOf(names[index]!);
+    return { name_number: alone ? null : older, ...device };
+  });
+}
+
+const alarmed = (vm: Item): boolean =>
+  vm.broken === true || (isItem(vm.latest) && Array.isArray(vm.latest.mem_alarms) && vm.latest.mem_alarms.length > 0);
+
+/** The part of the overview `target` asks for, cut from its whole `body` as the hub cuts it (`fleet_pages.answer`,
+ *  LISTS-ADMIN): the tests write one whole overview and the page reads what it asks for. A body that is no whole
+ *  overview, and every other target, stays as it is. */
+export function fleetPart(body: unknown, target: string): unknown {
+  if (!isItem(body) || body.part !== undefined || !Array.isArray(body.devices)) return body;
+  const query = new URL(target, 'https://hub.invalid').searchParams;
+  const part = query.get('part');
+  const devices = numbered(itemsOf(body.devices));
+  const vms = itemsOf(body.vms);
+  if (part !== 'overview' && part !== 'device') return { ...body, devices };
+  const limit = Number(query.get('limit'));
+  const state = query.get('state');
+  const totals = { part, devices_total: devices.length, vms_total: vms.length };
+  if (part === 'device') {
+    const found = devices.filter((device) => device.device_id === query.get('device'));
+    const mine = vms.filter((vm) => found.some((device) => device.device_id === vm.device_id));
+    const groups = Object.keys(NO_GROUPS).map((group) => {
+      const held = mine.filter((vm) => vm.group === group);
+      return { group, held, kept: held.filter((vm) => state === null || vm.state === state) };
+    });
+    return {
+      ...body,
+      ...totals,
+      devices: found,
+      vms: groups.flatMap(({ kept }) => kept.slice(0, limit)),
+      groups: Object.fromEntries(
+        groups.map(({ group, held, kept }) => [group, { total: kept.length, attention: held.some(alarmed) }]),
+      ),
+    };
+  }
+  const kind = query.get('kind');
+  const kept = devices.filter(
+    (device) => (state === null || stateOf(device) === state) && (kind === null || device.kind === kind),
+  );
+  const order = HUB_ORDERS[query.get('sort') ?? ''];
+  const turn = query.get('dir') === 'desc' ? -1 : 1;
+  if (order !== undefined)
+    kept.sort((a, b) => {
+      const [left, right] = [order(a), order(b)];
+      const at = left.findIndex((value, index) => value !== right[index]);
+      return at === -1 ? 0 : turn * (left[at]! - right[at]!);
+    });
+  const oldest = ({ work_starts: starts }: Item): number => (isItem(starts) ? numberOf(starts.oldest_seconds) : 0);
+  const waiting = devices.filter((device) => isItem(device.work_starts)).sort((a, b) => oldest(b) - oldest(a));
+  return {
+    ...body,
+    ...totals,
+    devices: kept.slice(0, limit),
+    total: kept.length,
+    waiting: waiting.slice(0, limit),
+    waiting_total: waiting.length,
+    vms: [],
+  };
+}
+
+/** Lets the double of the hub answer `GET /v1/platform/fleet` as the hub does (`fleetPart`), whatever whole overview a
+ *  test gives it, now or later. */
+export function cutFleet(client: { on(route: string, handler: (body: unknown, target: string) => unknown): unknown }) {
+  const on = client.on.bind(client);
+  client.on = (route, handler) =>
+    on(
+      route,
+      route === 'GET /v1/platform/fleet'
+        ? async (body, target) => fleetPart(await handler(body, target), target)
+        : handler,
+    );
+}

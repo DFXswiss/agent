@@ -805,6 +805,18 @@ describe('server paging', () => {
     expect(screen.getByTestId('list.status')).toHaveTextContent('Showing entries 1–6 of 500');
   });
 
+  it('tells a screen reader no number of a list the hub does not count', () => {
+    const items = newestFirst(10);
+    const view = mount({ items, uncounted: true });
+    expect(rows()[0]).toHaveAttribute('aria-setsize', '-1');
+    readOn('list');
+    expect(screen.getByTestId('list.status').textContent).toBe('Showing entries 1–6');
+    view.update({ items, uncounted: true, hasMore: true, onLoadMore: vi.fn() });
+    readOn('list');
+    expect(rows()[0]).toHaveAttribute('aria-setsize', '-1');
+    expect(screen.getByTestId('list.status').textContent).toBe('Showing entries 3–8');
+  });
+
   it('skips a jump when a custom window renders no keyed row at either newest edge', () => {
     for (const newest of ['start', 'end'] as const) {
       const scroll = vi.fn();
@@ -897,6 +909,43 @@ describe('reading position', () => {
       expect(measured).toBe(0);
       expect(scrollBy).not.toHaveBeenCalled();
     } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  });
+
+  it('keeps the line below a first row that is partly in view when rows come in between the two', () => {
+    // rows 10 px high, scrolled by 5 px: the lower half of the first row is in view
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const top = [...this.parentElement!.children].indexOf(this) * 10 - 5;
+      return { top, bottom: top + 10 } as DOMRect;
+    };
+    const scrollBy = vi.fn();
+    window.scrollBy = scrollBy;
+    const height = window.innerHeight;
+    const between = [make(0, 1)[0]!, ...make(10, 2), ...make(1, 3)];
+    try {
+      const view = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8 });
+      view.update({ items: between, newest: 'end', size: 8, maxRows: 8 });
+      expect(texts()).toEqual(['t0', 't10', 't11', 't1', 't2', 't3']);
+      // t1 moved from 5 to 25
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 20);
+      view.unmount();
+      scrollBy.mockClear();
+      // a row above both parts nothing: the first row stays in its place
+      const above = mount({ items: make(1, 3), newest: 'end', size: 8, maxRows: 8 });
+      above.update({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8 });
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 10);
+      above.unmount();
+      scrollBy.mockClear();
+      // no line begins in view below the first row: nothing the reader sees is pushed away
+      window.innerHeight = 5;
+      const alone = mount({ items: make(0, 4), newest: 'end', size: 8, maxRows: 8 });
+      alone.update({ items: between, newest: 'end', size: 8, maxRows: 8 });
+      expect(texts()).toHaveLength(6);
+      expect(scrollBy).not.toHaveBeenCalled();
+    } finally {
+      window.innerHeight = height;
       HTMLElement.prototype.getBoundingClientRect = original;
     }
   });

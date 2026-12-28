@@ -213,8 +213,8 @@ def test_the_targets_of_a_user(hub: HubHarness, user: Actor, world: World) -> No
 
 
 def test_a_short_list_names_the_total_and_the_browsers_own_row(hub: HubHarness, user: Actor, world: World) -> None:
-    """contracts/changes/LISTS-ACCOUNT.md: at most `limit` rows, the total and the caller browser's row, also when it
-    is not among the shown ones."""
+    """contracts/changes/LISTS-ACCOUNT.md: the newest `limit` rows, newest first, the total and the caller browser's
+    row, also when it is not among the shown ones."""
     for index in range(4):
         _subscribe(user, _body(f"{ENDPOINT}-{index}"))
         hub.clock.advance(1)
@@ -228,10 +228,11 @@ def test_a_short_list_names_the_total_and_the_browsers_own_row(hub: HubHarness, 
         answer: dict[str, Any] = response.json()
         return answer
 
-    newest = webpush.endpoint_digest(f"{ENDPOINT}-3")
-    assert short(limit="2", endpoint_sha256=newest) == {"subscriptions": rows[:2], "total": 4, "own": rows[3]}
-    assert short(endpoint_sha256=newest) == {"subscriptions": rows, "total": 4, "own": rows[3]}
-    assert short(limit="2") == {"subscriptions": rows[:2], "total": 4, "own": None}
+    oldest = webpush.endpoint_digest(f"{ENDPOINT}-0")
+    assert rows[0]["endpoint_sha256"] == oldest
+    assert short(limit="2", endpoint_sha256=oldest) == {"subscriptions": [rows[3], rows[2]], "total": 4, "own": rows[0]}
+    assert short(endpoint_sha256=oldest) == {"subscriptions": rows[::-1], "total": 4, "own": rows[0]}
+    assert short(limit="2") == {"subscriptions": [rows[3], rows[2]], "total": 4, "own": None}
     # the browser of another user is nobody's own row here
     assert short(limit="1", endpoint_sha256=webpush.endpoint_digest(foreign))["own"] is None
 

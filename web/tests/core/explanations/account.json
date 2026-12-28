@@ -50,7 +50,6 @@
     "app.error-unknown.body": "error",
     "app.screen-unavailable.action": "action",
     "app.screen-unavailable.body": "error",
-    "billing.credits.truncated": "state",
     "billing.exhausted": "state",
     "billing.inactive": "state",
     "billing.market.intro": "state",

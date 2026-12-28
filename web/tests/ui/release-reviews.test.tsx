@@ -422,8 +422,10 @@ describe('the reviews of a release', () => {
     fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
     await waitFor(() => expect(shown()).toHaveLength(11));
     expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
-    // every organization is read: the page still names no number, because the hub holds none
+    // every organization is read: the page still names no number, because the hub holds none, to a screen reader neither
     expect(screen.queryByTestId('release.reviews.all.count')).toBeNull();
+    const sizes = [...screen.getByTestId('release.reviews.all.rows').children].map((row) => row.ariaSetSize);
+    expect(new Set(sizes)).toEqual(new Set(['-1']));
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
     expect(await screen.findByTestId('release.reviews.all.none')).toBeInTheDocument();
   });

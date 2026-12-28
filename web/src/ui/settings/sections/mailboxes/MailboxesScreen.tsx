@@ -1,0 +1,47 @@
+// Every mailbox of the user, the list page `/settings/connections/mailboxes` below the page "Connections" (06-web.md
+// section 8.1): newest change first, read page by page as the list is scrolled, each with the same card and actions as
+// in the section "Mailboxes". The search covers name, purpose and address of the mailboxes read; its text may be an
+// e-mail address, so it never stands in the address of the page.
+import '../../../../core/i18n/lazy/mailbox';
+import { FullListPage } from '../../../calm/FullListPage';
+import { useI18n } from '../../../i18n';
+import { LoadFailed } from './LoadFailed';
+import { MailboxCard, type MailboxRow, mailboxRowKey } from './MailboxCard';
+import { useMailboxes } from './useMailboxes';
+
+/** The mailboxes of one page: each is opened with a request of its own. */
+const PAGE = 25;
+
+const textOf = ({ mailbox }: MailboxRow): string =>
+  [mailbox.name, mailbox.purpose, mailbox.email].filter((part) => part !== null).join(' ');
+
+export function MailboxesScreen() {
+  const { t } = useI18n();
+  const { list, items, reload } = useMailboxes(PAGE);
+  return (
+    <FullListPage<MailboxRow>
+      listId="settings.mailboxes"
+      title={t('mailboxes.title')}
+      back={{ to: '/settings/connections', label: t('shell.page.connections') }}
+      {...(list.code !== null && { intro: <LoadFailed code={list.code} onRetry={reload} /> })}
+      items={items}
+      getKey={mailboxRowKey}
+      Row={MailboxCard}
+      text={textOf}
+      localSearch
+      ready={list.rows !== null}
+      empty={
+        list.rows === null ? (
+          list.code === null && <p data-testid="mailboxes.loading">{t('mailbox.loading')}</p>
+        ) : (
+          <p data-testid="mailboxes.empty">{t('mailbox.empty')}</p>
+        )
+      }
+      hasMore={list.paging.hasMore}
+      loading={list.paging.loading}
+      failed={list.paging.failed}
+      onLoadMore={list.paging.loadMore}
+      testId="mailboxes.all"
+    />
+  );
+}

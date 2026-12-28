@@ -351,7 +351,7 @@ def _fleet_body(stored: fleet_store.Stored, asked: fleet_pages.Asked | None, now
     if asked is None:
         return _finished(stored.answer, stored.pulls, now, stored.built_at, outdated)
     own: dict[str, Any] = {"built_at": format_time(stored.built_at), "outdated": outdated}
-    if asked.page.part in (None, fleet_pages.SUMMARY):
+    if asked.page.part in (None, fleet_pages.SUMMARY, fleet_pages.OVERVIEW):
         own["hub_starts"] = restarts.STATE.served(now)
     return fleet_pages.cut(stored.view, asked, stored.orgs, own)
 

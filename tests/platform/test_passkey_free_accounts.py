@@ -58,6 +58,15 @@ WEB_REVIEWED = {
         "shows the hub's counts of the members' passkeys to admins (ADR-1811): an agent account shows 0 passkeys and"
         " its agents, like any member"
     ),
+    "ui/screens/members/AccessEntries.tsx": (
+        "the lists of the dialog above in a file of their own, for admins: number and times of each entry as the hub"
+        " gives them; the dialog asks for no list whose count is 0, so an agent account shows its agents alone"
+    ),
+    "ui/screens/members/MemberAccessScreen.tsx": (
+        "the same list on a page of its own, for admins: an agent account has an empty list of passkeys there"
+    ),
+    "ui/screens/members/paths.ts": "names the kinds of that page in a comment; builds its address and reads nothing",
+    "ui/screens/members/routes.tsx": "names the kinds of that page in a comment; registers its route and reads nothing",
 }
 """The member views that show the hub's figures of a member's passkeys, each with the reason why an account without
 one is shown like any other member there."""

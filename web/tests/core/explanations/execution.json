@@ -39,7 +39,6 @@
     "taskhandling",
     "testrun",
     "vm-memory",
-    "vmqueue",
     "whiteboard",
     "workvm"
   ],
@@ -745,6 +744,7 @@
     "starts.cut": "state",
     "starts.empty": "empty",
     "starts.more": "state",
+    "starts.more.over": "state",
     "task.chat.model-access.other": "state",
     "task.chat.model-access.owner": "action",
     "task.chat.model-access.owner.key": "action",
@@ -766,7 +766,6 @@
     "testrun.reason.device_failed": "error",
     "testrun.tail.not_stored": "state",
     "vm-memory.warning": "state",
-    "vmqueue.entry.hold": "state",
     "whiteboard.delete.confirm": "warning",
     "whiteboard.history.diff.unread": "state",
     "whiteboard.item.locked": "state",

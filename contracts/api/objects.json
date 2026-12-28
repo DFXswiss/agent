@@ -5112,6 +5112,18 @@
           },
           "minItems": 0,
           "maxItems": 64
+        },
+        "holds_total": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "only in an answer to `outdated` of GET /v1/workgroups/{wg} (LISTS-ADMIN), whose `holds` hold the first ones: the number of all"
+        },
+        "sessions_total": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "only in an answer to `outdated` of GET /v1/workgroups/{wg} (LISTS-ADMIN), whose `sessions` hold the first ones: the number of all"
+        },
+        "without_state_total": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "only in an answer to `outdated` of GET /v1/workgroups/{wg} (LISTS-ADMIN), whose `without_state` hold the first ones: the number of all"
         }
       },
       "required": [

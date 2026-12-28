@@ -21,7 +21,7 @@ import {
 } from '../../src/ui/screens/platform-fleet/PlatformFleetScreen';
 import { OVERVIEW_HEIGHT } from '../../src/ui/screens/platform-fleet/FleetCharts';
 import { orgWorld, type OrgWorld } from '../core/org/world';
-import { DEVICE, deviceJson, loadJson, statusJson } from '../core/platform/fleet-fixtures';
+import { cutFleet, DEVICE, deviceJson, loadJson, statusJson } from '../core/platform/fleet-fixtures';
 import { mount } from './org-world';
 
 // uPlot draws in the browser specs; here it is replaced by the lines it is given
@@ -79,6 +79,7 @@ async function adminWorld(body: () => unknown = () => fleetBody([{ device_id: DE
   const roles = new Map([[pairKey(w.me.id, 'operator'), 1]]);
   setPlatform(w.store, new VerifiedPlatformLog(current.entries, [...current.states, current.state.with({ roles })]));
   setProfile(w.store, { orgs: [{ org_id: w.org, default_wg: w.org, private: false }] });
+  cutFleet(w.client);
   w.client.on(GET, body);
   return w;
 }
@@ -608,8 +609,10 @@ describe('the one state of a device', () => {
     ).toEqual(['', 'offline', 'paused', 'restricted', 'online']);
     for (const state of STATES) {
       fireEvent.change(filter, { target: { value: state } });
-      const shown = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.dataset.state);
-      expect(shown).toEqual([state]);
+      await waitFor(() => {
+        const shown = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.dataset.state);
+        expect(shown).toEqual([state]);
+      });
     }
   });
 

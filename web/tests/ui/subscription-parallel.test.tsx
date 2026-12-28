@@ -463,15 +463,14 @@ describe("the note on a release for an admin's private organization (ADR-1907)",
 });
 
 describe('adding several subscriptions', () => {
-  it('takes at most 200 rows, the subscriptions a user may hold', async () => {
+  it('takes more than ten rows: a batch is a form, no preview of a list', async () => {
     await page();
     fireEvent.click(await screen.findByTestId('submanage.add-several'));
     const add = screen.getByTestId('subbatch.add-row');
-    for (let rows = 2; rows < 200; rows += 1) fireEvent.click(add);
-    expect(screen.getByTestId('subbatch.entry.199')).toBeVisible();
-    expect(add).toBeDisabled();
-    fireEvent.click(screen.getByTestId('subbatch.entry.199.remove'));
+    for (let rows = 2; rows < 12; rows += 1) fireEvent.click(add);
+    expect(screen.getByTestId('subbatch.entry.11')).toBeVisible();
     expect(add).toBeEnabled();
+    expect(screen.queryByTestId('subbatch.most')).toBeNull();
   }, 120_000);
 
   it.each(PROGRAMS)('starts every login, paced, and shows the progress of each (%s)', async (program) => {

@@ -82,6 +82,7 @@ page shows one at a time (06-web.md section 12.2a). Times are those of the hub's
 With `limit` (1 to 200), `sort` (`least_free`, the default, or `usable_again`) or `before` each variant lists only the
 subscriptions of one page in that order (`_listed`), with `next_before`; every figure, `total` too, stays
 the one of all of them. A cursor holds the figures of one variant, so `before` goes only with `variant`.
+`holds` (1 to 200) bounds the organizations of `urgency_holds` alone, every other list and figure stays whole.
 With `part` the answer is one page of one list instead (`PARTS`, `part_page`), made from the same rows.
 
 **The figure of an organization** (ADR-1148 section 1): beside the figure per viewer, the same headline "net free" of
@@ -224,6 +225,8 @@ class Query:
     """The rows of a variant's `subscriptions` the answer lists (`limit`, `sort`, `before`), None: every one."""
     part: Part | None = None
     """The one list the answer is a page of, None: the summary."""
+    holds: int | None = None
+    """The organizations with held tasks the summary lists at most (`holds`, else `limit`), None: every one."""
 
     def begun(self, now: datetime) -> Query:
         """The query whose work begins at `now`, after the request that asked for it (`agent_hub.subscriptions.orders`).
@@ -255,7 +258,14 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
     span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
     ahead, variants = _ahead(params.get("ahead"), span), _variants(params.get("variant"))
     part = _part_of(params, spanned=span is not None)
-    return Query(span, ahead, variants, until is None, None if part is not None else _page(params), part)
+    page, holds = None if part is not None else _page(params), params.get("holds")
+    if holds is not None:
+        if part is not None:
+            raise HubError("request_invalid", detail={"pointers": ["/holds"]})
+        shown: int | None = paging.size(holds, "/holds")
+    else:
+        shown = None if page is None else page.limit
+    return Query(span, ahead, variants, until is None, page, part, shown)
 
 
 PARTS: dict[str, tuple[type[paging.Scalar], ...]] = {
@@ -1407,6 +1417,18 @@ def _waiting(row: Row) -> tuple[int, str]:
     return (ms_of(EPOCH) if since is None else since), row.key
 
 
+def _held_place(item: Mapping[str, Any]) -> paging.Key:
+    """The place of an organization in `urgency_holds`: the most held tasks first, then by ID."""
+    return -int(item["held"]), str(item["org_id"])
+
+
+def first_holds(holds: Mapping[str, Any], limit: int) -> dict[str, Any]:
+    """`urgency_holds` of the summary with its first `limit` organizations: `orgs_total` counts every one, and
+    `next_before` is the cursor `part=urgency_holds` goes on after the last one with (None: these are all)."""
+    found = paging.page(holds["orgs"], _held_place, PARTS["urgency_holds"], before=None, limit=limit)
+    return {**holds, "orgs": found.rows, "orgs_total": found.total, "next_before": found.next_before}
+
+
 def part_page(part: Part, rows: Sequence[Row], holds: Mapping[str, Any] | None, now: datetime) -> dict[str, Any]:
     """The answer to `part`: `at`, the page's `entries` with `next_before` and `total`, and the two variants null, as in
     an answer without figures. An entry has the form of its list in the summary; `holds` is `urgency_holds`, None while
@@ -1419,7 +1441,7 @@ def part_page(part: Part, rows: Sequence[Row], holds: Mapping[str, Any] | None, 
 
     if part.name == "urgency_holds":
         orgs = [] if holds is None else holds["orgs"]
-        listed = page(orgs, lambda item: (-int(item["held"]), str(item["org_id"])))
+        listed = page(orgs, _held_place)
     elif part.name == "owner_requests":
         listed = page(list(filter(_asks, rows)), _waiting)
         listed["entries"] = [row.key for row in listed["entries"]]
