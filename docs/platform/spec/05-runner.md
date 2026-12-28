@@ -1119,9 +1119,11 @@ as before.
 Every wait of these is logged (`reason=refused code=vm_full stay=`) and alerted (`runner.alert vm_full_wait`);
 a move is logged as `reason=moved from= via=`.
 A resume whose own VM is stopped and finds no room to start again ends `capacity_exhausted`, and the session fails with it; the hub then goes on elsewhere for a pending prompt, a monitor, a fix order or a conflict notice.
-A wake for a person's terminal or a Telegram message fails the session as well, although nothing of the hub follows it.
-The wake for a finished subagent, operation or open step (§9) and the continuation of a failed turn wait instead: the session stays `suspended` without any transition (`resume_deferred reason=capacity_exhausted`, not counted as an attempt, no alert), and the next reconcile run wakes it again.
-For a ping it does so while the ping is younger than 3600 s; after that the session sees it with its next prompt.
+A wake for a person's terminal, a Telegram message or the instruction of a merge obligation fails the session as well.
+The wake for a finished subagent, operation or open step (§9) and the continuation of a turn that failed or was paused for credit or model access wait instead: the session stays `suspended` without any transition (`resume_deferred reason=capacity_exhausted`, not counted as an attempt, no alert).
+The next reconcile run tries again, for the continuation after a failed turn or a model pause also the daemon's task every 5 s.
+A ping wakes the session only while it is younger than 3600 s; after that the session sees it with its next prompt.
+A prompt that waits ends the wait: its resume fails, and the hub places it elsewhere.
 New tasks and new subagents avoid a full VM by the rule above; a
 new subagent passes its parent's VM of an older golden or size over before its room is measured
 (`passed_over=<vm>:golden|size`) and takes it back only as the fallback of `capacity_exhausted` when it has room.

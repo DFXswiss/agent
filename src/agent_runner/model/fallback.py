@@ -115,6 +115,7 @@ from agent_runner.model import access, gateways, limits, ordered, orders, pauses
 from agent_runner.model.access import Resolved, Wait
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED, RETRY, desired_of, vm_running
+from agent_runner.prompts.wake import instruction_waits
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.records import LocalSession, time_text
@@ -309,7 +310,10 @@ async def _continue(deliverer: Any, session_id: str, pause: pauses.Pause) -> boo
             session = await records.get(conn, session_id)
         if pause.interrupted and session is not None and session.state not in records.FINAL:
             if session.state in RESUMABLE:
-                outcome = await deliverer.resumer.resume(session)
+                # a device without room leaves the session `suspended` and the pause open (`resume.NO_ROOM`), unless a
+                # prompt waits: the open pause holds it back, so the session fails and the hub places it elsewhere
+                waits = not await instruction_waits(deliverer, session_id)
+                outcome = await deliverer.resumer.resume(session, waits_for_room=waits)
                 if outcome == RETRY:
                     return True
                 if outcome != RESUMED:

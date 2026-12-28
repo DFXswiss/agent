@@ -157,10 +157,11 @@ VM_FULL = "vm_full"
 NO_ROOM = "capacity_exhausted"
 """The device has no room for any VM of the session, its own stopped one included. The resume fails with it, and the hub
 then goes on elsewhere: it places the next attempt for a pending prompt (03-api.md section 4.6), and a new session for a
-monitor, a fix order or a conflict notice once the last one ended. A wake for a person's terminal or a Telegram message
-fails with it too, although nothing of the hub follows. The wake of a ping and the continuation of a failed turn
-(`Resumer.wake` with `waits_for_room`) leave a `suspended` session as it is instead, as with `VM_FULL`: the failure
-would end the task."""
+monitor, a fix order or a conflict notice once the last one ended. A wake for a person's terminal, a Telegram message or
+the instruction of a merge obligation fails with it too. With `waits_for_room` a `suspended` session is left as it is
+instead, as with `VM_FULL`, because the failure would end the task: the wake of a ping (`pings.wake`) and the
+continuation of a turn that failed (`model.retry`) or was paused for credit (`billing.pause`) or for its model access
+(`model.fallback`)."""
 VM_REASONS = frozenset({"vm_start_failed", NO_ROOM, "vm_set_aside", VM_FULL})
 RESTART_LINE = "- Restarted session: first read the messages of task {task_id} with `get_task_messages`."
 
@@ -345,7 +346,7 @@ class Resumer:
         guest may have taken it with only its answer lost, and its agent's ready report then makes the session `idle`
         (`sessions.journal`) -, and so does a request of an earlier attempt (another wake, a delivery), also when this
         attempt's request never went out. `waits_for_room` is for a wake nothing of the hub follows once the session
-        failed: the ping's (`pings.wake`) and the continuation of a failed turn (`model.retry`)."""
+        failed (`NO_ROOM` names them)."""
         outcome = await self.resume(session, amend, reason, waits_for_room=waits_for_room)
         if outcome == RETRY and session.id in self.unsent:
             async with self._lock(session.id):
@@ -506,17 +507,7 @@ class Resumer:
             ran = await vm_running(env, session) is not None
             placed = await self._place(session, desired)
         except StartFailed as exc:
-            if exc.reason == VM_FULL:
-                self.waiting.add(sid)
-                # ADR-364 addendum 1: no resume on a VM below its reserve. It waits for room before any transition:
-                # the session stays as it is (`suspended`, not counted as working on the VM), nothing is reported to
-                # the hub - whose watchdog of undelivered prompts keeps bounding the wait (second review) -, and the
-                # wait is not counted as an attempt
-                env.line(f"resume_deferred session_id={sid} reason=vm_full")
-                return RETRY
-            if exc.reason == NO_ROOM and waits_for_room and session.state == "suspended":
-                # this wake waits the same way: its failure would be final (`NO_ROOM`)
-                env.line(f"resume_deferred session_id={sid} reason={NO_ROOM}")
+            if self._stays_for_room(session, exc.reason, waits_for_room):
                 return RETRY
             placed = exc
         except PoolTimeout:
@@ -557,6 +548,19 @@ class Resumer:
         self.attempts.pop(sid, None)
         env.line(f"resumed session_id={sid}")
         return RESUMED
+
+    def _stays_for_room(self, session: LocalSession, reason: str, waits_for_room: bool) -> bool:
+        """Whether a resume whose VM was not placed for `reason` waits for room before any transition: the session stays
+        as it is (`suspended`, not counted as working on the VM), nothing is reported to the hub, and the wait is not
+        counted as an attempt. So does every resume on a VM below its reserve (`VM_FULL`, ADR-364 addendum 1; the hub's
+        watchdog of undelivered prompts keeps bounding the wait of a prompt), and one on a device without room whose
+        failure would be final (`NO_ROOM` with `waits_for_room`)."""
+        if reason == VM_FULL:
+            self.waiting.add(session.id)
+        elif not (reason == NO_ROOM and waits_for_room and session.state == "suspended"):
+            return False
+        self.env.line(f"resume_deferred session_id={session.id} reason={reason}")
+        return True
 
     async def _not_resumed(self, session: LocalSession, exc: StartFailed | OrderPending) -> str:
         """The outcome of a resume whose steps 3-4 ended early. `OrderPending`: the runner's check refused the

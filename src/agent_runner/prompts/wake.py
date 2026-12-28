@@ -15,7 +15,7 @@
   must be tried again (`retry`) before any request went to a guest puts the session back to `suspended`
   (`Resumer.wake`), where the next round of its caller resumes it again, instead of leaving it `resuming` until the
   watchdog. With `waits_for_room` a device without room for its VM leaves it `suspended` as well (`resume.NO_ROOM`);
-  without it the session fails, and the hub goes on elsewhere (a monitor run, a mode's wake).
+  without it the session fails (a monitor run, for which the hub goes on elsewhere, and a mode's wake).
 - `wake_aside(deliverer, session)`: the same resume of a `suspended` session for a notice whose caller does not hold the
   session's lock, so an instruction never waits for the VM's start (`github.watch`, `contexts.obligations`); True when
   it resumed. The notice itself is handed in a later round, once the session is `idle`: the callers hand nothing to a
