@@ -47,6 +47,8 @@ async function shown(
     locale = 'en' as 'en' | 'de',
     onPlaces = undefined as ((places: unknown) => void) | undefined,
     account = 'device_flow' as string | null,
+    /** What the page asks for at once, set up before it is opened: it asks for it once per visit. */
+    before = undefined as ((t: TaskWorld) => unknown) | undefined,
   } = {},
 ) {
   const t = await taskWorld();
@@ -62,6 +64,7 @@ async function shown(
   if (unopened) t.client.on('GET /v1/me/credentials/github', () => ({ record: null }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET ${actsRoute(t)}`, typeof answer === 'function' ? (answer as () => unknown) : () => answer);
+  await before?.(t);
   mount(t, [{ path: '/', element: <PersonActs pull={PULL} {...(onPlaces && { onPlaces })} /> }], '/', locale);
   return t;
 }
@@ -303,10 +306,13 @@ describe('a pull request whose repository the hub does not keep', () => {
     const start = async (valid: boolean) => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       let page = { ...unreadPage(), right: unproven };
-      const t = await shown(() => page);
-      const { device } = await withExecutor(t);
-      const taken = withProof(t, device, valid);
-      t.client.on(pullsRoute(t), () => page);
+      let taken: string[] = [];
+      const before = async (world: TaskWorld) => {
+        const { device } = await withExecutor(world);
+        taken = withProof(world, device, valid);
+        world.client.on(pullsRoute(world), () => page);
+      };
+      const t = await shown(() => page, { before });
       return { t, taken, turn: (next: typeof page) => (page = next) };
     };
 
@@ -500,7 +506,9 @@ describe('an act', () => {
   it('offers the methods the repository allows, and the ones a refusal names', async () => {
     const merge = { act: 'merge', refusal: null, conditions: [] };
     const read = outside({ methods: ['merge', 'rebase'], method: 'merge' });
-    const t = await shown(actsPage({ acts: [merge], outside: read }));
+    const page = actsPage({ acts: [merge], outside: read });
+    // the last read of the hub is over, so the page asks for a new one
+    const t = await shown(page, { before: (world) => world.client.on(pullsRoute(world), () => page) });
     await withExecutor(t);
     const options = () =>
       within(screen.getByTestId('acts.dialog.method'))
