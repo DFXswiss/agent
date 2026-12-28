@@ -508,7 +508,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit, local-state, schedule
-  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (663), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (185), `REFUSED_MODEL` (181); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
+  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (663), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (189), `REFUSED_MODEL` (185); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
   - Decides: at every renewal run, also for suspended sessions, that a session fails with `model_not_allowed` and its guest session is stopped when its gateway answered `400` for a model the device's catalog classes as another family, when its binding names another family than its access, or when its bound model is of the other family; a start or resume with such a binding is refused the same way.
   - Package: WP-21
 - ID: EB-01
@@ -1042,14 +1042,14 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, fallback, local-state, policy-check
-  - Where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (166); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
+  - Where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (202); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
   - Decides: the owner's model when the device's catalog allows it for the access kind, else silently the kind's default; the allowed models, context limits and provider allow-list given to the gateway.
   - Package: WP-21
 - ID: MQ-31
   - Risk: high
   - Verdict: moves
   - Kind: estimate
-  - Where: `src/agent_runner/model/usage.py` `usage_item` (154), `COST_BASIS` (85); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+  - Where: `src/agent_runner/model/usage.py` `usage_item` (158), `COST_BASIS` (89); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (112)
   - Decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.
   - Package: WP-21
 - ID: MQ-33

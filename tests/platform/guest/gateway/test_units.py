@@ -19,7 +19,7 @@ from agent_guest.catalog import Budget, ModelPolicy, policy_from
 from agent_guest.config import GuestConfig
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.credential import Handoff, handoff
-from agent_guest.gateway import Gateway, UsageMeter, _Call, gateway_for, session_token
+from agent_guest.gateway import Gateway, UsageMeter, _Call, gateway_for, guarded, session_token
 from agent_guest.gateway_credentials import (
     OAUTH_BETA,
     RESERVED_HEADERS,
@@ -82,6 +82,9 @@ def test_meter_reads_split_sse_events_with_crlf() -> None:
         sse("message_delta", {"type": "message_delta", "usage": {"input_tokens": True, "output_tokens": -1}}),
         sse("message_delta", {"type": "message_delta", "usage": {"cost": True, "output_tokens_details": [1]}}),
         sse("message_delta", {"type": "message_delta", "usage": {"cost": -1.0, "output_tokens_details": {}}}),
+        sse("message_delta", {"type": "message_delta", "usage": {"cost": 10**400}}),  # above the largest float
+        sse("message_delta", {"type": ["message_delta"], "usage": {"output_tokens": 1}}),
+        b"event: message_delta\ndata: " + b"[" * 200_000 + b"\n\n",
         sse("message_delta", {"type": "message_delta", "usage": {"cost": "0.1"}}),
         sse("message_delta", {"type": "message_stop_message_delta"}),
     ],
@@ -98,6 +101,26 @@ def test_meter_ignores_infinite_cost() -> None:
     meter.feed(b'{"usage": {"cost": 1e999}}')
     meter.finish()
     assert meter.cost is None
+
+
+@pytest.mark.parametrize(("streaming", "window"), [(True, False), (False, False), (True, True), (False, True)])
+def test_a_meter_that_failed_reads_nothing_more(
+    capsys: pytest.CaptureFixture[str], streaming: bool, window: bool
+) -> None:
+    """What was read before stays; `unread`, so an answer in the compaction window is refused (fail closed)."""
+    meter = UsageMeter(streaming=streaming, window=window)
+    if streaming:
+        meter.feed(sse("message_delta", {"type": "message_delta", "usage": {"output_tokens": 2}}))
+
+    def fails() -> None:
+        raise RuntimeError("some of the content")
+
+    guarded(meter, fails)
+    assert capsys.readouterr().err == "agent-guest-api: reading the usage of an answer failed: RuntimeError\n"
+    meter.feed(sse("message_delta", {"type": "message_delta", "usage": {"output_tokens": 3}}))
+    meter.finish()
+    assert (meter.unread, meter.answer) == (True, None)
+    assert meter.tokens == ({"output_tokens": 2} if streaming else {})
 
 
 def test_meter_reads_many_events_of_one_chunk() -> None:

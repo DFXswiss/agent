@@ -43,7 +43,10 @@ ANYWHERE = {
         " without a fresh load score, failing its starts or held back by its open grants, its CPU or its memory"
     ),
     "disk": "no device of the workgroup that may take it has reported room for its disk now",
-    "refused": "only a device that refused it or lost its VM a short while ago could take it",
+    "refused": (
+        "only a device that a short while ago refused its placement or let its placement lease expire before the VM"
+        " started could take it"
+    ),
     "ineligible": "no device of the workgroup takes part in placed work VMs of this size, or this device takes no part",
 }
 """What a reason means for a work VM placed on any device (`agent_hub.workplace.store.admit`), true to how it judges:
@@ -51,7 +54,9 @@ ANYWHERE = {
 a decision (`store.ranked`: offline or paused, below the minimum runner version, an unpaid platform device, no fresh
 load score, repeated start failures beside a device without) or by `starts._offering`, `cpu_short` or `room.has_room`;
 `disk` - no device that may take it holds the disk now by its reported figures, missing or incomplete ones included;
-`refused` - only a device left out after it refused or lost the ticket's placement within `store.REFUSAL_HOLD` could;
+`refused` - only a device left out within `store.REFUSAL_HOLD` after it refused the ticket's placement or the
+placement's lease expired before the VM started (`store.settle` ends it `lost` and gives the open ticket's grant back;
+a running VM that is lost leaves its ticket closed, which `admit` never judges) could;
 `ineligible` - no device of the workgroup that takes part (`store.eligible`: the organization, `work.placed`, a known
 class) offers the size, or the caller itself takes no part, which leaves every device out. The sentence of the
 caller's device alone (`TEXTS`) would misname each of them; `turn` (an older due start of the caller) reads the same on
