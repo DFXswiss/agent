@@ -523,11 +523,14 @@ open ones `ids` of the first, half of them running."""
 
 
 def test_many_placements_of_one_target_are_polled_ordered_and_ended_within_their_bounds(
-    scene: Moves, migrated_db: HubDatabase
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A poll of `POLL_MAX` placements answers every one of them, and one more is refused. The target's orders are found
     by its key in the index of the open placements, whatever number has ended or is open on another target. Of a lost
     target's open placements a round of the job ends `DUE_MAX`."""
+    # another transaction of the hub may hold the audit lock for a while: these limits only stop a hang
+    monkeypatch.setattr(jobs, "STEP_RETRY_SECONDS", 60.0)
+    monkeypatch.setattr(jobs, "ROUND_RETRY_SECONDS", 60.0)
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     other = scene.device(FULL)  # online and without room: its placements stay, and it takes none of the lost target
