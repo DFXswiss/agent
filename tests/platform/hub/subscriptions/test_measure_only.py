@@ -17,6 +17,7 @@ from agent_hub.subscriptions import store
 from agent_hub.subscriptions.shared import KINDS
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.subscriptions.outcome_support import seen
 
 
 def put(desk: Desk, owner: Actor, kind: str, *, version: int = 1, record_id: str | None = None, **use: Any) -> str:
@@ -74,6 +75,7 @@ def test_a_measure_only_subscription_is_told_to_no_device(desk: Desk, kind: str)
     params = {"owner_id": writer.id, "kind": kind}
     listed = desk.client(desk.scene.device).get("/v1/device/subscriptions", params=params).json()["subscriptions"]
     assert {explicit, default, switched} <= {item["id"] for item in listed}
+    seen(desk.hub)
     mine = writer.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
     nobody = {"pool": False, "orgs": []}
     uses = {item["id"]: item["use"] for item in mine if item["kind"] == kind}

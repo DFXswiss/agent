@@ -66,7 +66,7 @@ class Ordering:
         )
         policy.set_hand_over(True)
         kept(checkpoints)
-        rules = world.BackendRules(config={"lifecycle": dict(lifecycle)})
+        rules = world.JudgedRules(config={"lifecycle": dict(lifecycle)})
         monkeypatch.setattr(hubfacts, "_rules", rules.modules)
         monkeypatch.setattr(platform_light, "controller", lambda: world.LOGIN)
         monkeypatch.setattr(hubdecide, "wake", lambda _job: None)
@@ -75,7 +75,7 @@ class Ordering:
             noticing = tuple(named.get("noticing", ()))
             self.noticing.append(noticing)
             found = await REAL_BUILD(
-                self.read, world.BACKEND, NUMBER, protected=(), now=NOW, triage=named.get("triage", False),
+                self.read, world.JUDGED, NUMBER, protected=(), now=NOW, triage=named.get("triage", False),
                 noticing=noticing,
             )  # fmt: skip
             facts = {name: value for name, value in BUILT.items() if name not in CHECK_FACTS}
@@ -107,7 +107,7 @@ def test_a_head_held_by_its_light_checks_is_ordered_once_they_pass(
 ) -> None:
     """In both states of the trusted file: the workflow of the notice still required, and taken out."""
     red = (("agent/format", "failure"), ("agent/checks", "success"), ("agent/ci", "failure"))
-    read = world.with_statuses(world.backend(), red)
+    read = world.with_statuses(world.finished(), red)
     ordering = Ordering(checkpoints, monkeypatch, read, lifecycle)
     ordering.scene.run()
     assert ordering.noticing == [("develop",)]  # the pass took the bases of the merge rule into the build
@@ -123,7 +123,7 @@ def test_a_head_held_by_its_database_change_notice_is_ordered_once_the_text_has_
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, lifecycle: dict[str, Any]
 ) -> None:
     """In both states of the trusted file: the workflow of the notice still required, and taken out."""
-    read = world.backend(files=[world.MIGRATION])
+    read = world.finished(files=[world.MIGRATION])
     ordering = Ordering(checkpoints, monkeypatch, read, lifecycle)
     ordering.scene.run()
     assert ordering.decided() == ("waiting", "checks", None)

@@ -15,8 +15,12 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
   candidates, the eligible targets of `work.placed` in one statement, their occupancy under the placement lock and the
   bookings of every ranked device in three statements plus the batched needs of the tasks a move books there
   (`room.booked_many` with `room.need_many`) - placed on the first device with room;
-- `admission, placed on the scene's other device`: the same where only the scene's other device may take it (the one
-  device of the estate whose requests the harness can sign), so the following paths are its own;
+- `admission, withdrawn from an outdated target and placed again` (`FALLEN`): the next due poll of each of these tickets
+  after the runner of its target fell below `KEPT_DISK_VERSION`: the start is withdrawn (`store.settle`), the ticket is
+  judged in full again and placed on another device of the estate;
+- `admission, placed on the scene's other device`: a new ticket judged like the first where only the scene's other
+  device may take it (the one device of the estate whose requests the harness can sign), so the following paths are its
+  own;
 - the paths that take no placement lock, each without a held lock and again under `, audit lock held` while another
   connection holds the audit lock and the placement lock (`agent_hub.scheduler.occupancy.lock`) all along: `report
   accepted`, `poll of a placed ticket`, `report started`, `report alive`, `report alive, repeat in its window`, `poll of
@@ -90,6 +94,12 @@ ADMITTED = "calls stream end opened (admitted)"
 """The check of an end of a placement's calls stream (`_admitted`), once per placement while it runs."""
 HELD = ", audit lock held"
 """The suffix of a path measured while another connection holds the global audit lock."""
+FALLEN = "admission, withdrawn from an outdated target and placed again"
+"""The due poll of a placed ticket whose target's runner fell below `KEPT_DISK_VERSION` before the start."""
+_RUNNER = "UPDATE hub.device SET runner_version = %(version)s WHERE id = %(device)s"
+_DUE = "UPDATE hub.work_start SET retry_at = %(now)s WHERE session_id = %(session)s AND closed_at IS NULL"
+"""The ticket's retry time has come, without moving the clock past the load scores of the estate."""
+_ENDS = "SELECT state, reason FROM hub.work_placement WHERE session_id = %s ORDER BY created_at, id"
 UNOFFERED = "poll of an unoffered size, once placed"
 """An open ticket the hub placed while the switch was on, in a size the caller's class does not offer."""
 PLACEMENT_HELD = ", placement lock held"
@@ -240,7 +250,15 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
     # goes to another device of the 300
     for index in range(TRIES):
         first = functools.partial(post, source, PATH, body(mains[1 + index], 100 + index))
-        measured("admission, placed over the estate", first, placed)
+        answer = measured("admission, placed over the estate", first, placed)
+        fallen = {"device": answer["device_id"], "session": mains[1 + index], "now": hub.clock()}
+        with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
+            connection.execute(_RUNNER, {**fallen, "version": KEPT_DISK_VERSION - 1})
+            connection.execute(_DUE, fallen)
+        assert measured(FALLEN, first, placed)["device_id"] != answer["device_id"]
+        assert desk.rows(_ENDS, mains[1 + index]) == [("cancelled", store.WITHDRAWN), ("placed", None)]
+        with seeding(hub.pool) as connection:
+            connection.execute(_RUNNER, {**fallen, "version": KEPT_DISK_VERSION})
     for index in range(TRIES):
         post(source, PATH, body(mains[1 + index], 100 + index, "close"))
     with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
@@ -307,7 +325,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
     assert {name for name in figures if name.endswith(HELD)} == {name + HELD for name in LOCK_FREE}
     counts = {name: len(found) for name, found in figures.items()}
     assert all(counts[name] == counts[name + HELD] == TRIES for name in LOCK_FREE), counts
-    assert counts[ADMITTED] == TRIES
+    assert counts[ADMITTED] == counts[FALLEN] == TRIES
     assert set(answers[ADMITTED]) == {scene.other_device.id}
     assert all(max(found) < BOUND for found in figures.values()), figures
     central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none

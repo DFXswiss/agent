@@ -561,10 +561,12 @@ def closed_poll(db: Connection, work_start: int, now: datetime) -> dict[str, Any
 
 
 def _give_back(db: Connection, work_start: int, now: datetime) -> None:
+    """The open ticket of a placement that ended before its start waits again. The backstop counts from here
+    (`starts.anew`): the ticket held a place until now, however long the placement lived."""
     db.execute(
-        "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s, reason = 'refused' WHERE seq = %s"
-        " AND closed_at IS NULL",
-        (now, work_start),
+        "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s, reason = 'refused',"
+        " rollout_at = %s WHERE seq = %s AND closed_at IS NULL",
+        (now, now, work_start),
     )
 
 
@@ -623,9 +625,9 @@ def _cancelled(db: Connection, found: Placement, gone: str, now: datetime) -> di
     _end(db, found.id, "cancelled", gone, now)
     if gone == SOURCE_GONE:
         db.execute(
-            "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s WHERE seq = %s"
+            "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s, rollout_at = %s WHERE seq = %s"
             " AND closed_at IS NULL",
-            (now, found.work_start),
+            (now, now, found.work_start),
         )
     else:
         db.execute(
@@ -1154,7 +1156,10 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         unready=req.unready is not None,
     )
     if placed is not None:
-        db.execute("UPDATE hub.work_start SET retry_at = %s WHERE seq = %s", (now + starts.RETRY, seq))
+        db.execute(
+            f"UPDATE hub.work_start SET retry_at = %s, {starts.ANEW_SQL} WHERE seq = %s",
+            (now + starts.RETRY, *starts.anew(None, now), seq),
+        )
         if effects is not None:
             effects.hint(placed["device_id"], "reconcile", {})  # the target learns of it at once, after the commit
         return placed
@@ -1165,11 +1170,12 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         return starts._end(db, seq, reason, ended, now, elsewhere=False)
     rollout, counted_from = starts._rollout(db, seq, created, now)
     if reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP:
-        answered = starts.waited(None, disk_need, req.cpus, now - created, reason)
+        answered = starts.waited(None, disk_need, req.cpus, now - counted_from, reason)
         return starts._end(db, seq, reason, answered, now, elsewhere=False)
     db.execute(
-        f"UPDATE hub.work_start SET retry_at = %s, reason = %s, {starts.ELSEWHERE_SQL} WHERE seq = %s",
-        (now + starts.RETRY, reason, False, False, seq),
+        f"UPDATE hub.work_start SET retry_at = %s, reason = %s, {starts.ANEW_SQL}, {starts.ELSEWHERE_SQL}"
+        " WHERE seq = %s",
+        (now + starts.RETRY, reason, *starts.anew(reason, now), False, False, seq),
     )
     return {"state": "waiting", **rollout, **_held(reason, figures, cpus=req.cpus, memory_mib=need, disk_mib=disk_need)}
 

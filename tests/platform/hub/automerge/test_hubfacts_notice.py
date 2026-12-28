@@ -93,14 +93,14 @@ class Edited(Answers):
 
 
 @pytest.fixture
-def rules(monkeypatch: pytest.MonkeyPatch) -> world.BackendRules:
-    found = world.BackendRules(config={"lifecycle": dict(world.LIFECYCLE)})
+def rules(monkeypatch: pytest.MonkeyPatch) -> world.JudgedRules:
+    found = world.JudgedRules(config={"lifecycle": dict(world.LIFECYCLE)})
     monkeypatch.setattr(hubfacts, "_rules", found.modules)
     return found
 
 
 def build(read: Answers) -> hubfacts.Built:
-    return asyncio.run(hubfacts.build(read, world.BACKEND, NUMBER, protected=(), now=NOW, noticing=world.NOTICING))
+    return asyncio.run(hubfacts.build(read, world.JUDGED, NUMBER, protected=(), now=NOW, noticing=world.NOTICING))
 
 
 @pytest.mark.parametrize(
@@ -108,17 +108,17 @@ def build(read: Answers) -> hubfacts.Built:
     [{"body": f"Summary\n\n{database_notice.MARKER}"}, {"changed_files": 2}, {"base": {"ref": "staging"}}],
     ids=["the text got the line", "another file", "retargeted"],
 )
-def test_an_edit_at_the_same_head_during_the_build_moves_it(rules: world.BackendRules, change: dict[str, Any]) -> None:
+def test_an_edit_at_the_same_head_during_the_build_moves_it(rules: world.JudgedRules, change: dict[str, Any]) -> None:
     """Finding 5 of Review 2: the head stays, the text, the files or the base change while the build reads: no facts of
     the old text are kept; the next build judges the new one."""
-    read = Edited(world.backend(files=[world.MIGRATION]), change)
+    read = Edited(world.finished(files=[world.MIGRATION]), change)
     with pytest.raises(hubfacts.Moved):
         build(read)
     assert read.fresh_reads == 1
 
 
-def test_a_last_read_that_shows_the_same_state_keeps_the_build(rules: world.BackendRules) -> None:
-    read = Edited(world.backend(), {"title": "another title"})
+def test_a_last_read_that_shows_the_same_state_keeps_the_build(rules: world.JudgedRules) -> None:
+    read = Edited(world.finished(), {"title": "another title"})
     assert build(read).facts["checks"] == "success"
     assert read.fresh_reads == 1
 

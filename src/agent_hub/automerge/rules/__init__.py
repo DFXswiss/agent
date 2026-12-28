@@ -12,7 +12,7 @@ Pure modules (no read):
 - `reviews`: changes requested and the approvals of a head from GitHub's pull request reviews.
 - `methods`: the merge methods GitHub allows on a base.
 - `database_notice`: the hub's own copy of a core repository's control check (the database change notice of the
-  private API repository, ADR-3826), compared with the cases of that repository's test, not with a device's original;
+  repository concerned, ADR-3826), compared with the cases of that repository's test, not with a device's original;
   where it judges is the organization's merge rule (`agent_hub.automerge.mergerules.noticing`).
 
 Modules that read through the backbone's `read.GitHubRead` (`read.py`: every GitHub failure is `GitHubAppError`;

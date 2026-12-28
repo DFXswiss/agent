@@ -1,11 +1,12 @@
-"""ADR-3826: the facts of a head of the private API repository, whose light checks the platform runs itself and whose
+"""ADR-3826: the facts of a head of the repository concerned, whose light checks the platform runs itself and whose
 control check `Database change notice` the hub judges itself where the merge rule selects it (`hubfacts._check_facts`,
 `rules.database_notice`, `mergerules.noticing`).
 
-The world is a finished head as the hub read it: no GitHub workflow ran on the head, the three statuses `agent/format`,
-`agent/checks` and `agent/ci` passed - the aggregate posted by the CI controller's account under the base's current
-definition of the checks - and the trusted lifecycle requires the workflow of the notice. GitHub is an in-memory read
-and the other rule modules stand-ins of their interface, as in `test_hubfacts_build`.
+The world is a finished pull request of that repository as the hub read it: no GitHub workflow ran on the head, the
+three statuses `agent/format`, `agent/checks` and `agent/ci` passed - the aggregate posted by the CI controller's
+account under the base's current definition of the checks - and the trusted lifecycle requires the workflow of the
+notice. GitHub is an in-memory read and the other rule modules stand-ins of their interface, as in
+`test_hubfacts_build`.
 """
 
 from __future__ import annotations
@@ -35,7 +36,8 @@ from tests.platform.hub.automerge.test_hubfacts_build import (
     run_,
 )
 
-BACKEND = "DFXswiss/backend"
+JUDGED = "DFXswiss/backend"
+"""The repository concerned, as GitHub names it (`light.PLATFORM`)."""
 OTHER = "DFXswiss/other"
 NOTICE = database_notice.CHECK
 NOTICING = ("develop",)
@@ -49,24 +51,22 @@ LIFECYCLE = {
     "enabled": True,
     "auto_ready": False,
     "required_workflows": [NOTICE.path],
-    "light_workflows": [".github/workflows/api-pr.yaml", ".github/workflows/api-migration-check.yaml", NOTICE.path],
+    "light_workflows": [".github/workflows/build.yaml", ".github/workflows/lint.yaml", NOTICE.path],
     "ignored_workflows": [],
     "required_checks": {NOTICE.path: [NOTICE.name]},
 }
-"""The lifecycle of the repository's trusted `.github/pr-guard.json` today, until its companion change is merged."""
+"""A lifecycle modelled on the trusted `.github/pr-guard.json` of the repository concerned today, until its companion
+change is merged."""
 REQUIRES_NONE = {**LIFECYCLE, "required_workflows": [], "required_checks": {}}
-"""The lifecycle once the companion change of the repository took the workflow out of the required ones."""
-REMOVED = {
-    **REQUIRES_NONE,
-    "light_workflows": [".github/workflows/api-pr.yaml", ".github/workflows/api-migration-check.yaml"],
-}
+"""The lifecycle once a companion change of that repository took the workflow out of the required ones."""
+REMOVED = {**REQUIRES_NONE, "light_workflows": [".github/workflows/build.yaml", ".github/workflows/lint.yaml"]}
 """The same, with the workflow out of the light ones as well."""
 STATES = pytest.mark.parametrize(
     "lifecycle", [LIFECYCLE, REQUIRES_NONE, REMOVED], ids=["requires the notice", "requires none", "workflow removed"]
 )
 """Both states of the trusted file: the workflow still required, and taken out by the companion change."""
 GREEN = ("agent/format", "agent/checks", "agent/ci")
-MIGRATION = "migration/1710000000000-add-column.js"
+MIGRATION = "migration/1700000000000-example-change.js"
 
 
 def statuses(*found: tuple[str, str]) -> dict[str, Any]:
@@ -86,7 +86,7 @@ def posted(
     return {"id": ident, "context": context, "state": state, "description": description, "creator": {"login": login}}
 
 
-def with_statuses(read: Answers, found: tuple[tuple[str, str], ...], repo: str = BACKEND) -> Answers:
+def with_statuses(read: Answers, found: tuple[tuple[str, str], ...], repo: str = JUDGED) -> Answers:
     """The head's combined statuses `found`, and the controller's own list behind them (newest first)."""
     read.answers[f"/repos/{repo}/commits/{HEAD}/status"] = statuses(*found)
     listed = [posted(state, context=context) for context, state in found]
@@ -94,10 +94,10 @@ def with_statuses(read: Answers, found: tuple[tuple[str, str], ...], repo: str =
     return read
 
 
-def backend(repo: str = BACKEND, *, body: str | None = "Summary", files: list[str] | None = None) -> Answers:
+def finished(repo: str = JUDGED, *, body: str | None = "Summary", files: list[str] | None = None) -> Answers:
     """The read of a finished head: green statuses of the platform, no GitHub run on the head or the merge commit."""
     base = f"/repos/{repo}"
-    names = ["src/subdomains/core/x.service.ts"] if files is None else files
+    names = ["src/example/example.service.ts"] if files is None else files
     found = pull(
         head={"sha": HEAD, "ref": "feature", "repo": {"full_name": repo}},
         body=body,
@@ -126,7 +126,7 @@ def backend(repo: str = BACKEND, *, body: str | None = "Summary", files: list[st
 
 
 @dataclass
-class BackendRules(Rules):
+class JudgedRules(Rules):
     """The stand-ins of `test_hubfacts_build` whose light-check rule also takes `judged` and records it."""
 
     light_calls: list[dict[str, Any]] = field(default_factory=list)
@@ -144,8 +144,8 @@ class BackendRules(Rules):
 
 
 @pytest.fixture
-def rules(monkeypatch: pytest.MonkeyPatch) -> BackendRules:
-    found = BackendRules(config={"lifecycle": dict(LIFECYCLE)})
+def rules(monkeypatch: pytest.MonkeyPatch) -> JudgedRules:
+    found = JudgedRules(config={"lifecycle": dict(LIFECYCLE)})
     monkeypatch.setattr(hubfacts, "_rules", found.modules)
     return found
 
@@ -157,7 +157,7 @@ def controller(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def build(
-    read: Answers, repo: str = BACKEND, *, triage: bool = False, noticing: tuple[str, ...] = NOTICING
+    read: Answers, repo: str = JUDGED, *, triage: bool = False, noticing: tuple[str, ...] = NOTICING
 ) -> dict[str, Any]:
     named: dict[str, Any] = {"noticing": noticing} if noticing else {}
     built = asyncio.run(hubfacts.build(read, repo, NUMBER, protected=(), now=NOW, triage=triage, **named))
@@ -174,11 +174,11 @@ def held(facts: dict[str, Any]) -> list[list[str]]:
 
 
 @STATES
-def test_a_finished_head_passes_its_checks(rules: BackendRules, lifecycle: dict[str, Any]) -> None:
+def test_a_finished_head_passes_its_checks(rules: JudgedRules, lifecycle: dict[str, Any]) -> None:
     """A finished head passes whether the trusted file still requires the workflow of the notice (today, until the
     companion change is merged) or no longer does (afterwards)."""
     rules.config = {"lifecycle": dict(lifecycle)}
-    facts = build(backend(), triage=True)
+    facts = build(finished(), triage=True)
     assert checks_of(facts) == ("success", False, False, False)
     assert facts[check_details.KEY] == {"not_started": [], "helpers": [], "time_limit": []}
     assert checks.RUNNING not in facts
@@ -199,12 +199,12 @@ def test_a_finished_head_passes_its_checks(rules: BackendRules, lifecycle: dict[
 )
 @pytest.mark.parametrize("lifecycle", [LIFECYCLE, REQUIRES_NONE], ids=["requires the notice", "requires none"])
 def test_a_head_without_a_passed_aggregate_does_not_pass(
-    rules: BackendRules, found: tuple[tuple[str, str], ...], state: str, missing: bool, lifecycle: dict[str, Any]
+    rules: JudgedRules, found: tuple[tuple[str, str], ...], state: str, missing: bool, lifecycle: dict[str, Any]
 ) -> None:
     """Point 5: `agent/ci` passed on the head, also when the lifecycle requires nothing; without it the light checks
     are missing and named as not started."""
     rules.config = {"lifecycle": dict(lifecycle)}
-    facts = build(with_statuses(backend(), found), triage=True)
+    facts = build(with_statuses(finished(), found), triage=True)
     assert (facts["checks"], facts["light_missing"]) == (state, missing)
     assert facts["triage"]["checks"] == state
     named = [platform_light.STATUS] if missing else []
@@ -212,10 +212,10 @@ def test_a_head_without_a_passed_aggregate_does_not_pass(
     assert held(facts) == []
 
 
-def test_the_aggregate_counts_only_on_the_head_itself(rules: BackendRules) -> None:
+def test_the_aggregate_counts_only_on_the_head_itself(rules: JudgedRules) -> None:
     """`agent/ci` passed only on GitHub's merge commit is no aggregate of the head's own light checks."""
-    read = with_statuses(backend(), (("agent/format", "success"), ("agent/checks", "success")))
-    read.answers[f"/repos/{BACKEND}/commits/{MERGE}/status"] = statuses(("agent/ci", "success"))
+    read = with_statuses(finished(), (("agent/format", "success"), ("agent/checks", "success")))
+    read.answers[f"/repos/{JUDGED}/commits/{MERGE}/status"] = statuses(("agent/ci", "success"))
     facts = build(read)
     assert (facts["checks"], facts["light_missing"]) == ("pending", True)
 
@@ -235,12 +235,12 @@ def test_the_aggregate_counts_only_on_the_head_itself(rules: BackendRules) -> No
     ids=["another account", "a person of the same name", "an earlier definition", "no digest", "a foreign newer one"],
 )
 def test_an_aggregate_that_does_not_count_holds_the_head_and_names_why(
-    rules: BackendRules, listed: list[dict[str, Any]], reason: str
+    rules: JudgedRules, listed: list[dict[str, Any]], reason: str
 ) -> None:
     """Finding 1 of Review 2: a passed `agent/ci` of another account or of an earlier definition of the checks never
     passes the head; it is held as without an aggregate, and the tree reads the reason where it reads the rows."""
-    read = backend()
-    read.answers[f"/repos/{BACKEND}/commits/{HEAD}/statuses"] = listed
+    read = finished()
+    read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = listed
     facts = build(read, triage=True)
     assert (facts["checks"], facts["light_missing"], facts["triage"]["checks"]) == ("pending", True, "pending")
     assert held(facts) == [[platform_light.STATUS, reason]]
@@ -248,35 +248,35 @@ def test_an_aggregate_that_does_not_count_holds_the_head_and_names_why(
     assert reason in FOUND
 
 
-def test_the_controllers_newest_aggregate_decides_over_an_older_one(rules: BackendRules) -> None:
+def test_the_controllers_newest_aggregate_decides_over_an_older_one(rules: JudgedRules) -> None:
     """The controller's newest status of the context counts, whatever an older one of it or another account says."""
-    read = backend()
+    read = finished()
     newest, older = posted("failure", ident=80), posted("success", ident=70)
-    read.answers[f"/repos/{BACKEND}/commits/{HEAD}/statuses"] = [posted("success", login="x", ident=90), newest, older]
+    read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = [posted("success", login="x", ident=90), newest, older]
     assert build(read)["checks"] == "failure"
 
 
-def test_the_aggregate_under_the_bases_current_definition_counts(rules: BackendRules) -> None:
+def test_the_aggregate_under_the_bases_current_definition_counts(rules: JudgedRules) -> None:
     """The digest is that of the base's `.agent/ci.json` as the controller stamps it; after the base's definition
     changed, only the controller's new run under the new digest passes the head (`controller._followed`)."""
-    read = backend()
+    read = finished()
     definition = json.dumps({"checks": [{"name": "format"}]})
     read.files[gate.PATH] = definition
     assert held(build(read)) == [[platform_light.STATUS, check_details.AGGREGATE_EARLIER]]
     digest = gate.version_of(definition.encode("utf-8"))
-    read.answers[f"/repos/{BACKEND}/commits/{HEAD}/statuses"] = [posted("success", digest=digest)]
+    read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = [posted("success", digest=digest)]
     assert build(read)["checks"] == "success"
 
 
 @pytest.mark.parametrize("unread", ["account", "statuses", "definition"])
 def test_what_does_not_read_holds_the_head_and_names_it(
-    rules: BackendRules, monkeypatch: pytest.MonkeyPatch, unread: str
+    rules: JudgedRules, monkeypatch: pytest.MonkeyPatch, unread: str
 ) -> None:
-    read = backend()
+    read = finished()
     if unread == "account":
         monkeypatch.setattr(platform_light, "controller", lambda: None)
     elif unread == "statuses":
-        read.answers[f"/repos/{BACKEND}/commits/{HEAD}/statuses"] = GitHubAppError("unavailable", 502)
+        read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = GitHubAppError("unavailable", 502)
     else:
         read.files[gate.PATH] = GitHubAppError("unavailable", 502)
     facts = build(read)
@@ -285,10 +285,10 @@ def test_what_does_not_read_holds_the_head_and_names_it(
 
 
 @STATES
-def test_a_migration_without_the_line_is_a_failed_check(rules: BackendRules, lifecycle: dict[str, Any]) -> None:
+def test_a_migration_without_the_line_is_a_failed_check(rules: JudgedRules, lifecycle: dict[str, Any]) -> None:
     """A migration without the line holds the head in both states of the trusted file."""
     rules.config = {"lifecycle": dict(lifecycle)}
-    facts = build(backend(files=[MIGRATION]), triage=True)
+    facts = build(finished(files=[MIGRATION]), triage=True)
     assert checks_of(facts) == ("failure", False, True, False)
     assert held(facts) == [[NOTICE.name, database_notice.MISSING]]
     assert facts[check_details.KEY][ignores.LIGHT_KEY] == {"red": False, "checks": "success"}  # the light checks alone
@@ -309,7 +309,7 @@ def test_a_migration_without_the_line_is_a_failed_check(rules: BackendRules, lif
 )
 @STATES
 def test_the_judgement_follows_the_text_and_the_files(
-    rules: BackendRules,
+    rules: JudgedRules,
     *,
     body: str,
     files: list[str],
@@ -318,7 +318,7 @@ def test_the_judgement_follows_the_text_and_the_files(
     state: str,
     lifecycle: dict[str, Any],
 ) -> None:
-    read = backend(body=body, files=files)
+    read = finished(body=body, files=files)
     found = read.pulls[0]
     if changed is not None:
         found["changed_files"] = changed  # GitHub listed fewer files than the pull request changes
@@ -329,17 +329,17 @@ def test_the_judgement_follows_the_text_and_the_files(
     assert check_details.held(facts[check_details.KEY], database_notice.MISSING) is (state == "failure")
 
 
-def test_a_base_the_rule_does_not_select_passes_the_check(rules: BackendRules) -> None:
+def test_a_base_the_rule_does_not_select_passes_the_check(rules: JudgedRules) -> None:
     """The bases are the merge rule's (finding 3 of Review 2): a rule of `next` alone leaves `develop` unjudged, as the
     workflow passes a base it does not judge, and that passed judgement stands in for the missing run."""
-    facts = build(backend(files=[MIGRATION]), noticing=("next",))
+    facts = build(finished(files=[MIGRATION]), noticing=("next",))
     assert facts["checks"] == "success"
     assert held(facts) == []
 
 
-def test_a_rename_out_of_migration_needs_the_line(rules: BackendRules) -> None:
-    read = backend()
-    read.answers[f"/repos/{BACKEND}/pulls/{NUMBER}/files"] = [
+def test_a_rename_out_of_migration_needs_the_line(rules: JudgedRules) -> None:
+    read = finished()
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}/files"] = [
         {"filename": "scripts/old.js", "previous_filename": "migration/1-add.js", "status": "renamed"}
     ]
     assert build(read)["checks"] == "failure"
@@ -364,12 +364,12 @@ def failed_run(status: str = "completed", conclusion: str | None = "failure") ->
     ids=["failed", "queued"],
 )
 def test_a_real_run_of_the_workflow_is_not_lifted(
-    rules: BackendRules, lifecycle: dict[str, Any], status: str, conclusion: str | None, state: str
+    rules: JudgedRules, lifecycle: dict[str, Any], status: str, conclusion: str | None, state: str
 ) -> None:
     """A run of the workflow that exists on the head decides as before, though the hub's judgement passed."""
     rules.config = {"lifecycle": dict(lifecycle)}
-    read = backend()
-    base = f"/repos/{BACKEND}"
+    read = finished()
+    base = f"/repos/{JUDGED}"
     read.answers[f"{base}/actions/runs"] = {"workflow_runs": [failed_run(status, conclusion)]}
     read.answers[f"{base}/commits/{HEAD}/check-runs"] = {
         "check_runs": [run_(NOTICE.name, conclusion, suite=3, status=status, ident=31)]  # type: ignore[arg-type]
@@ -386,34 +386,34 @@ def test_a_real_run_of_the_workflow_is_not_lifted(
     ids=["another job beside it", "a renamed job", "no named job"],
 )
 def test_the_workflow_stays_required_unless_it_names_exactly_the_implemented_check(
-    rules: BackendRules, named: list[str]
+    rules: JudgedRules, named: list[str]
 ) -> None:
     """Finding 4 of Review 2: the judgement stands in for the missing run only where the lifecycle requires exactly the
     one check it implements; otherwise the workflow waits for its run, though the judgement passed."""
     rules.config = {"lifecycle": {**LIFECYCLE, "required_checks": {NOTICE.path: named}}}
-    facts = build(backend())
+    facts = build(finished())
     assert (facts["checks"], facts["light_missing"]) == ("pending", True)
     assert checks.LIFECYCLE_OPEN in facts
 
 
-def test_another_repository_is_judged_as_before(rules: BackendRules) -> None:
+def test_another_repository_is_judged_as_before(rules: JudgedRules) -> None:
     """No judgement and no aggregate: the required workflow that never ran keeps the head waiting, a migration without
     the line is no failed check, and the light-check rule is asked without `judged`."""
-    facts = build(backend(OTHER, files=[MIGRATION]), OTHER, noticing=())
+    facts = build(finished(OTHER, files=[MIGRATION]), OTHER, noticing=())
     assert checks_of(facts) == ("pending", True, False, True)
     assert held(facts) == []
     assert [name for name, _ in facts[check_details.KEY]["not_started"]] == [NOTICE.name]
     assert rules.light_calls == [{"named": False}]
 
 
-def test_a_failed_light_check_rule_holds_the_head(rules: BackendRules) -> None:
+def test_a_failed_light_check_rule_holds_the_head(rules: JudgedRules) -> None:
     rules.light = False
-    assert build(backend())["checks"] == "failure"
+    assert build(finished())["checks"] == "failure"
 
 
-def test_the_files_that_do_not_read_need_the_line(rules: BackendRules) -> None:
-    read = backend()
-    read.answers[f"/repos/{BACKEND}/pulls/{NUMBER}/files"] = GitHubAppError("unavailable", 502)
+def test_the_files_that_do_not_read_need_the_line(rules: JudgedRules) -> None:
+    read = finished()
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}/files"] = GitHubAppError("unavailable", 502)
     facts = build(read)
     assert facts["checks"] == "failure"
     assert held(facts) == [[NOTICE.name, database_notice.MISSING]]
