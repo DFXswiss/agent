@@ -336,7 +336,7 @@ For both:
 ### A review carried over to a later head
 
 A review record stays valid at a head that only takes the base branch in and leaves the pull request's own change as it was reviewed ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); that decision says what counts as the same change.
-It also stays valid when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files ([ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+It also stays valid when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files that are plain data files ([ADR-3588](adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
 
 - `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests whose newest review record without a merge blocker names another head than theirs, of the listed, coordinated core repositories and as many of the others.
   It runs while `records_decide` is on, for every repository whose reviews are records, only for a pull request that always went into the repository's working branch and never for a release pull request.
@@ -419,7 +419,7 @@ This part is built and active without a switch.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
   Every assessment by the kept facts of a head, the stored decision, the merge executor's assessor, the hub's flow and auto-merge's decision of a task link, takes Review 1 and Review 2 from the review columns, never from the comments the facts were built from.
   The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
-  They count a review the hub carried over to a head that only takes the base branch in, whose record is a row at that head (section "A review carried over to a later head").
+  They count a review the hub carried over to a head that only takes the base branch in or changes only CSV files, whose record is a row at that head (section "A review carried over to a later head").
   The one other carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
   Nothing stands for a missing Review 2: the authors who need one review waive no Review 2 for a merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), only for Ready.
   Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader reads the pull request again and builds them after that read; until then the decision names the missing facts.

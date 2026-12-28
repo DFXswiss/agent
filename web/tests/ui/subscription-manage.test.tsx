@@ -491,7 +491,7 @@ describe('Manage subscriptions: while the list is read', () => {
     expect(await useOf(hub)).toBeUndefined();
   });
 
-  it("writes no use of the second provider's, also when its record changed, and keeps the choices", async () => {
+  it("writes the use of the second provider's onto its record as another device left it", async () => {
     const { t, hub } = await page('/subscriptions/manage', further('openai'));
     await counted(2);
     const card = choose(0, 'use');
@@ -500,16 +500,14 @@ describe('Manage subscriptions: while the list is read', () => {
     const login = { token: 'not-real', kind: 'oauth_login', name: 'Renamed', email: 'open@example.com' };
     await hub.add(id(0), login, { kind: 'openai_subscription' });
     fireEvent.click(card.getByTestId('subuse.save'));
-    expect(await card.findByTestId('subuse.failed')).toHaveAttribute('data-code', 'invalid_argument');
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
     expect(card.getByTestId(`subuse.org.${t.org}`)).toBeChecked();
-    expect(hub.puts).toEqual([]);
-    expect(await hub.opened(id(0))).toEqual(login);
+    const use = { pool: false, orgs: [t.org] };
+    expect(hub.puts.map((put) => put.body.use)).toEqual([use]);
+    expect(await hub.opened(id(0))).toEqual({ ...login, use });
   });
 
-  it.each([
-    { provider: 'claude', code: 'forbidden' },
-    { provider: 'openai', code: 'invalid_argument' },
-  ])('says on the card that a use was not saved after its form was closed ($provider)', async ({ provider, code }) => {
+  it.each(PROVIDERS)('says on the card that a use was not saved, its form closed ($provider)', async ({ provider }) => {
     const { hub } = await page('/subscriptions/manage', further(provider));
     await counted(2);
     const card = choose(0, 'use');
@@ -522,7 +520,7 @@ describe('Manage subscriptions: while the list is read', () => {
     fireEvent.change(card.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
     release();
     const failed = await card.findByTestId('subcard.failed');
-    expect(failed).toHaveAttribute('data-code', code);
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
     expect(failed).toHaveTextContent(/^The use was not saved: /);
     // the later form stays as it is, and the next save of the use takes the failure away
     expect(card.getByTestId('subcard.name')).toHaveValue('Half typed');
@@ -530,8 +528,7 @@ describe('Manage subscriptions: while the list is read', () => {
     choose(0, 'use');
     fireEvent.click(card.getByTestId('subuse.save'));
     expect(card.queryByTestId('subcard.failed')).toBeNull();
-    // of the second provider's the open form says it itself
-    expect(await card.findByTestId(provider === 'claude' ? 'subuse.saved' : 'subuse.failed')).toBeVisible();
+    expect(await card.findByTestId('subuse.saved')).toBeVisible();
     expect(card.queryByTestId('subcard.failed')).toBeNull();
   });
 

@@ -4,15 +4,19 @@
 // (`?show=`) or of the open tasks of the view by person (`?by=person`), in the sub-page shell with the way back to that
 // view and the shared windowed list (`home.situation.organizations`). A search finds an organization by its name; the
 // order is the hub's, the most tasks first or by name. The numbers are the hub's (`useAcross`), a row leads to the same
-// view of its organization.
+// view of its organization. A first read that failed says so with its reason and "Reload", never "Loading".
 import '../../../core/i18n/lazy/home';
 import '../../../core/i18n/lazy/mainagent';
 import { useMemo } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
+import { refreshAcross } from '../../../core/attention/load';
 import { shownTile } from '../../../core/attention/tiles';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { asGiven, byText } from '../../calm/orders';
+import { ReadState } from '../../calm/ReadState';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { useAppEnv } from '../../shell/context';
 import { useOrgNames } from '../../subscriptions/orgNames';
 import { BY_PERSON, type Elsewhere, elsewhereKey, elsewhereOf, ElsewhereRow } from './Elsewhere';
 import { useAcross } from './Overview';
@@ -21,7 +25,9 @@ export function HomeElsewhereScreen() {
   const { org } = useParams() as { readonly org: string };
   const [search] = useSearchParams();
   const { t, locale } = useI18n();
+  const { app } = useAppEnv();
   const across = useAcross();
+  const failure = useStore((state) => state.attention.acrossCode, app.store);
   const show = search.get('by') === 'person' ? null : shownTile(search.get('show'));
   const items = useMemo(() => elsewhereOf(org, across, show === null ? BY_PERSON : { show }), [org, across, show]);
   const names = useOrgNames(useMemo(() => items.map((item) => item.org), [items]));
@@ -61,9 +67,18 @@ export function HomeElsewhereScreen() {
       sorts={sorts}
       ready={across !== null}
       empty={
-        <p className="text-sm text-gray-600" data-testid="home.elsewhere.empty">
-          {t(across === null ? 'attention.loading' : 'attention.overview.elsewhere.empty')}
-        </p>
+        across === null ? (
+          <ReadState
+            read={{ answer: across, error: failure, reload: () => refreshAcross(app.tasks) }}
+            failed="attention.overview.elsewhere.failed"
+            loading="attention.loading"
+            testId="home.elsewhere"
+          />
+        ) : (
+          <p className="text-sm text-gray-600" data-testid="home.elsewhere.empty">
+            {t('attention.overview.elsewhere.empty')}
+          </p>
+        )
       }
     />
   );

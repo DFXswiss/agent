@@ -55,7 +55,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.subscriptions import usagedays
 from agent_hub.subscriptions.hours import Query, starts
-from agent_hub.subscriptions.shared import OWN_RECORD, PROGRAM_KIND, SERVING_KIND
+from agent_hub.subscriptions.shared import OWN_RECORD, SERVING_KIND
 
 Connection = psycopg.Connection[Any]
 POOL, SHARED, OWN_SUBSCRIPTION, OWN_KEY, PLATFORM, UNKNOWN = (
@@ -80,14 +80,14 @@ UPSERT = (
 )
 _RECORD = (
     f"SELECT COALESCE(u.pool, false), {OWN_RECORD.format(owner='%(owner)s')},"
-    f" COALESCE({{named}}, false) OR ({PROGRAM_KIND} AND {{held}})"
+    " COALESCE({named}, false)"
     " FROM hub.credential c LEFT JOIN hub.subscription_use u ON u.credential_id = c.id"
     f" WHERE c.id = %(record)s AND {SERVING_KIND}"
 )
-RECORD = _RECORD.format(named="u.orgs ? %(org)s", held="c.owner_id = %(org)s::text::uuid")
+RECORD = _RECORD.format(named="u.orgs ? %(org)s")
 """What decides the access kind of a named record: its use names the pool, it is an own record of the session's owner
-(`shared.OWN_RECORD`), its use names the session's organization or that organization holds it for a further program."""
-RECORD_SERVED = _RECORD.format(named="u.orgs ?| %(orgs)s::text[]", held="c.owner_id = ANY(%(orgs)s::text[]::uuid[])")
+(`shared.OWN_RECORD`), its use names the session's organization."""
+RECORD_SERVED = _RECORD.format(named="u.orgs ?| %(orgs)s::text[]")
 """`RECORD` for a session of an admin's private organization while the switch `admin_private_accesses` is on
 (ADR-1907): its use names one of `orgs`, the session's organization and the organizations of the rule alone
 (`agent_hub.subscriptions.shared.admin_orgs` with `devices` false, ADR-1907 section 5). Every other session, and every

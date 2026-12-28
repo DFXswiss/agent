@@ -342,7 +342,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - they have no defaults: an address that names no person and no age shows every entry, so a link of the one page names both choices
   - Right: wg:read
 - Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/:owner/:name` and `/o/:org/repos/:owner/:name/pulls`
-  - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository with its first ten pull requests and the user's own ignore list, and every pull request of it (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
+  - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository with its first five pull requests and the user's own ignore list, and every pull request of it (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
   - Right: org:member
 - Route: `/o/:org/repos/measuring`
   - Screen: the measuring runs of develop: the repositories a run can be started for, the setting, the newest runs with their state, counts and pull request (§5.5b, ADR-2852)
@@ -370,7 +370,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - then "Every open pull request" (`#open`, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenPull.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`), the feature pull requests and below them the release pull requests, each list with the hub's total
     - each row: repository and number (a link to the pull request on GitHub), title, author, responsible task and person or "No task", age, last change, the state in plain words, what blocks it and who acts next
     - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`); "Show all {n}" takes them to the list page
-    - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, its first ten rows with their actions; the first ten merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
+    - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with filters, orders and its first ten rows with their actions, and the link "Search pull requests" to its list page, however few there are
+    - an address with a search text (`#q=`, `#list&q=`) goes on to the list page of the linked pull requests; one that names another section stays
+    - then the first ten merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request, on the page and on the list pages alike
     - without the feature `pulls_one_page` the hub answers no list of every open pull request, and `/o/:org/pulls/open` leads to the landing page
     - volume: at most ten rows per list keep the page within the budget of the volume gate; the list pages of pull requests keep the window of heavy rows (`PULLS_MAX_ROWS`, §5.6 "Volume")
@@ -984,7 +986,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
   Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
   The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
-  The agent tree is read when it is opened: the ten newest agents of the task (`GET /v1/tasks/{task}/sessions?limit=10`), each below the agent it reports to where that one is among them, else at the top with its own handle; with more agents one link "Show all {n}" (`attention.tree.all.show-all`, the hub's number) leads to the task's tab "Sessions" (§5.3).
+  The agent tree is read when it is opened: the ten newest agents of the task (`GET /v1/tasks/{task}/sessions?limit=10`), each below the agent it reports to where that one is among them, else at the top with its own handle; with more agents one link "Show all {n}" (`attention.tree.all.show-all`, the hub's number) leads to the list page of the task's sessions (`/o/:org/t/:task/sessions`, §5.3).
   The hub counts the agents up to 10,000; above that the link says "Show all, more than 10,000".
   The open deploy requests that wait for the reader (`DeployApprovalList`) stand on Home the same way: the first ten (`GET /v1/orgs/{org}/deploy-attention?limit=10`) and "Show all {n}" with the hub's `total` to `/o/:org/deploys`, which reads 50 a page while scrolling, with search and the order by workgroup (`?sort=workgroup`).
   The hub counts these requests up to 10,000; above that the link says "Show all, more than 10,000".
@@ -1269,6 +1271,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      What that login needs such a hub names in its summary alone: the lists show it at once with its name, its address and its actions, without a verdict until the summary is there or when it fails.
      A list that is read again keeps the verdict it showed for the same version of the record until the new summary is there or fails.
      `/subscriptions/all` waits for no figure of such a hub: until its summary is there, or when it fails, every row stands by name with its provider, what the list says it needs and its actions, without a figure; the search works, the one order is "alphabetical", a chosen category lists nothing yet, and `?waiting=1` says that it is not known how many wait.
+     A subscription that such a hub lists and the figures shown do not hold yet stands in the list the same way, in every order as one without a figure, until figures that hold it are there.
+     A shared one whose provider such a hub does not name reads "Provider not reported" and passes no provider filter, and a person without any subscription reads "No subscription yet" as soon as the list is there.
      Its place in the order is the time the hub stored it, from `GET /v1/me/credentials`; only when that cannot be read, or for an organization's record listed without a time, the time it was signed.
      The table
      is gone.
@@ -1377,8 +1381,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      for a login); the provider line names how many of them ask their owner ("action needed: 2", the hub's `asking`
      of that line, by the rule of this section above) instead of "n not readable", and such a line is never marked old.
      The button opens the login on the page of the list (`/subscriptions/all`): automatic for a subscription with its own mailbox, so the
-     provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
-     in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
+     provider's check for humans is shown right there (`HumanCheck`), else link and code; a further one of the second
+     provider logs in there with its link and code, by its ID.
+     The login of the own sessions' subscription, of either provider, is in its credentials on the page "Model access"
+     (§8.2, `/subscriptions/access#settings-credentials`).
      `/subscriptions/all?login=<id>` opens a login at once (one click from "Needs a decision" or from the
      notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
      The
@@ -3721,6 +3727,7 @@ nor is the number of open ones in the facts, which leaves the ignored ones out.
 When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
 The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.
 The page shows the first five of them (`limit=5`), since more rows below the facts and the filters exceed the height of C2, and "Show all {n}" with the hub's `total` leads to their list page `/o/:org/repos/:owner/:name/pulls` (§12.3c C3), which keeps the filters and reads the hub's pages of 50 after `next` while scrolling.
+The search stands on the list page: "Search a pull request" in the head leads there however few there are, and an address with a search text (`#q=`) goes on there with its filters.
 Its orders are the newest number first (the hub's), the oldest first and the last change first (`?sort=oldest`, `?sort=updated`).
 The hub counts up to 1,000; above that the link says "Show all, more than 1,000".
 A live frame reads the pages the list holds again and shows them at once, so the reader keeps the place.
@@ -5202,9 +5209,9 @@ A record that does not verify says "Nicht prüfbar" with its code and the error 
 offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
-A subscription of the second provider logs in with its link and code and serves the own sessions; it offers neither "Mailbox" nor "Use" yet.
-Its automatic login with a mailbox of its own comes with #3379, its sharing with #3378.
-"Add a subscription" adds one of the first provider; the own one of the second provider is first logged in on "Model access", until #3378 and #3379 add it here too.
+A subscription of the second provider logs in with its link and code, a further one by its ID; a further one offers "Use" like one of the first provider.
+Its automatic login with a mailbox of its own comes with #3379, so it offers no "Mailbox" yet.
+"Add a subscription" adds one of the first provider; the own one of the second provider is first logged in on "Model access", until #3379 adds it here too.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or
 not readable opens the same login dialog.
@@ -5228,11 +5235,12 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   A device that does not keep the records of the second program by their ID is refused with its reason before anybody signs in.
   After a login of the second program the page checks whether the organization already has that account.
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
-  Subscriptions that do not open in this browser could not be compared: the page names each with its short ID and reason after the login, and after a move of the own login to the organization, until the admin closes the message.
+  Subscriptions that do not open in this browser could not be compared: the page names each with its short ID, provider and reason after the login, until the admin closes the message.
+  A move of a subscription of either provider to the organization compares the account before it starts and says the same, also of one that names no address, or of all of them when the moved one names none.
 - The actions are the same for both programs: "Log in now" or "Log in again", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
-  "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none, because an organization's subscription serves its sessions by its ownership.
+  "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none: whom an organization's subscription serves is what its use mirror names, by default the organization, and an admin changes it with `subscriptions use` of the agent tool.
   A record that does not verify offers only "Remove".
-- "Move to an organization" is an action on the card of every own subscription that can move, on this page alone (rule E-61): every further one of the first provider, and the own one of the second provider.
+- "Move to an organization" is an action on the card of every own subscription that can move, on this page alone (rule E-61): every further one of either provider, and the own primary one of the second provider.
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
   "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
   A move that ended half-way goes on with the same job when the button is pressed again.

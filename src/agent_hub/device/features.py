@@ -301,6 +301,14 @@ not usable. A reviewer that needs one, and its next attempt after a refusal, goe
 a subscription only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). The
 runner renews and reports a further record only towards a hub of `subscriptions.api` 9
 (`agent_hub.subscriptions.device_state.API`), which is raised in the same release."""
+PROGRAM_PERSONAL = "model.program_personal"
+"""The runner treats a person's subscriptions of the second agent program like those of the first one (ADR-1882,
+"Amendment of 2026-12-27: both programs alike"): it keeps every record of the person by its ID, logs one in by its ID,
+opens a released one for a session only when the sealed use allows it, and reads `kind` of a row of
+`subscriptions.shared`. An older runner keeps the primary one alone and takes every shared row for a record of the first
+program, so the hub lists releases of the second one only to a device that announced this
+(`agent_hub.subscriptions.store.shared_for`) and stores a `program.login` that names a further subscription of a person
+only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -461,7 +469,12 @@ a hub of 60, 56, 52 or 48 cuts one more token for it, `vnc`, `terminal`, `subscr
 has no room for all of them on a fully configured central executor. The bound leaves room beyond those, as every raise
 before did; a feature that fits needs no change here. At most 2,375 bytes of header value, and `devices[].features` of
 `GET /v1/me/devices` takes as many (`maxItems` 72). A hub that is still on a smaller bound keeps the first sorted tokens
-and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_features.py` names them in their order)."""
+and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_features.py` names them in their order).
+
+Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 47, so the
+largest valid announcement is 64 tokens and 72 leaves room for eight. The token sorts early and stays; a hub of 64
+keeps all of them, and one of 60, 56, 52 or 48 cuts one more token for it, `vm.cpus`, `telegram`, `subagent.retry`
+and `review.once`, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { putSession, putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { putUsage, type SessionUsage } from '../../src/core/store/slices/usage';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
-import { SessionFacts, selectTaskSessions } from '../../src/ui/task-tabs/sessions/SessionsTab';
+import { SessionFacts, selectTaskSessions, startedText } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { sessionRow, SMALL_FIGURES, taskRow, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 import { appStandIn } from './app-stand-in';
@@ -217,5 +217,13 @@ describe('facts of the windowed rows', () => {
     expect(screen.queryByTestId('session.device.reachable')).toBeNull();
     expect(screen.getByTestId('session.usage')).not.toHaveTextContent(none!);
     expect(screen.getByTestId('session.usage')).toHaveTextContent('4,321');
+  });
+});
+
+describe('how many subagents a session started', () => {
+  it('names the number, and more than a hundred as more than the hub counts', () => {
+    const { t } = createI18n('en');
+    expect(startedText(t, 100, 'en')).toBe('Started 100 subagents');
+    expect(startedText(t, 101, 'en')).toBe('Started more than 100 subagents');
   });
 });

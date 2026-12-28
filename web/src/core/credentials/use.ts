@@ -1,0 +1,22 @@
+// The sealed use of a subscription (`use` of `contracts/credentials/claude_subscription.json` and
+// `openai_subscription.json`, ADR-090 section 3; ADR-1882 as amended on 2026-12-27: one form for both programs).
+import { isRecord } from '../registry';
+
+export const MAX_ORGS = 50;
+const UUID7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export interface SubscriptionUse {
+  readonly pool: boolean;
+  readonly orgs: readonly string[];
+}
+
+/** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
+ *  `uniqueItems`). */
+export const isContractUse = (value: unknown): value is SubscriptionUse =>
+  isRecord(value) &&
+  Object.keys(value).length === 2 &&
+  typeof value.pool === 'boolean' &&
+  Array.isArray(value.orgs) &&
+  value.orgs.length <= MAX_ORGS &&
+  value.orgs.every((org) => typeof org === 'string' && UUID7_RE.test(org)) &&
+  new Set(value.orgs).size === value.orgs.length;

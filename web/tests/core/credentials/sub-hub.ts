@@ -152,7 +152,7 @@ export class SubHub {
   async add(
     id: string,
     content: unknown,
-    extra: Partial<Row> & { author?: Awaited<ReturnType<typeof actor>>; key?: Secret } = {},
+    extra: Partial<Row> & { author?: Awaited<ReturnType<typeof actor>>; key?: Secret; kind?: string } = {},
   ) {
     // a record written again gets the next version, as every write at the hub does
     const version = (this.rows.get(id)?.version ?? 0) + 1;

@@ -42,8 +42,6 @@ organization whose log cannot be read or verified (`no_log`), whose epoch is nev
 
 from __future__ import annotations
 
-import base64
-import json
 from collections.abc import Iterable
 from typing import Any
 
@@ -53,8 +51,9 @@ from agent_platform.hub import segment
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.state import ORG
 from agent_runner.crypto.subaddress import is_address, open_address, seal_address
+from agent_runner.quota.program_account import address_of, claims, token_address
 
-__all__ = ["is_address"]
+__all__ = ["is_address", "token_address"]
 
 COMMAND = "agent-platform subscriptions addresses"
 """The tool's step that stores the addresses (`store`)."""
@@ -63,9 +62,6 @@ PROGRAM_KIND = "openai_subscription"
 """The kind of the second program's login (`PROGRAM_KIND` of the web)."""
 KIND_PROVIDERS = {CLAUDE_KIND: "claude", PROGRAM_KIND: "openai"}
 """The provider family of each kind of subscription record (SUB-PROVIDER)."""
-PROFILE_CLAIM = "https://api.openai.com/profile"
-"""The claim of the second program's access token that names the account's profile (`PROFILE_CLAIM` of the web)."""
-TOKEN_PART_MAX = 16384
 HUB_MISSING = ("admins", "owner", "admins_login", "owner_login", "outside", "absent")
 """The reasons the hub names for a row without an address (`agent_hub.subscriptions.addresses.MISSING`)."""
 
@@ -123,42 +119,12 @@ def missing(reason: str, record_id: str, *, org: str | None = None) -> dict[str,
     return {"title": text, "address_missing": reason}
 
 
-def _claims(token: object) -> dict[str, Any] | None:
-    """The claims in the payload of a JWT, only read; None for a token that is no JWT or whose payload cannot be
-    decoded."""
-    if not isinstance(token, str):
-        return None
-    parts = token.split(".")
-    if len(parts) != 3 or len(parts[1]) > TOKEN_PART_MAX:
-        return None
-    try:
-        payload = base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
-        claims = json.loads(payload.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        return None
-    return claims if isinstance(claims, dict) else None
-
-
-def token_address(token: object) -> str | None:
-    """The address the access token of the second program's login names (`tokenAddress` of the web): the payload of a
-    JWT, only read - the record holding it was verified and opened before -, its `PROFILE_CLAIM`.`email`, else a plain
-    `email` claim; None for a token that is no JWT or names no address in the form of the record."""
-    claims = _claims(token)
-    if claims is None:
-        return None
-    profile = claims.get(PROFILE_CLAIM)
-    email = (
-        profile.get("email") if isinstance(profile, dict) and is_address(profile.get("email")) else claims.get("email")
-    )
-    return email if is_address(email) else None
-
-
 def program_address(body: dict[str, Any]) -> str | None:
     """The address of an opened login of the second program: the one its access token names (`token_address`), else the
     `email` the record keeps, for a token that names no address as for a logged-out login without one (ADR-1882,
-    amendment of 2026-12-24); `address_fallback` names why for a token that cannot be decoded."""
-    kept = body.get("email")
-    return token_address(body.get("token")) or (kept if is_address(kept) else None)
+    amendment of 2026-12-24; `agent_runner.quota.program_account.address_of`); `address_fallback` names why for a token
+    that cannot be decoded."""
+    return address_of(body)
 
 
 TOKEN_UNREADABLE = "token_unreadable"
@@ -169,7 +135,7 @@ def address_fallback(body: dict[str, Any]) -> str | None:
     """Why `program_address` takes the address the record keeps although the login holds a token: `TOKEN_UNREADABLE`;
     None for a token that can be decoded, for a logged-out login (no token: the record is the only source) and for a
     record that keeps no address. The reason holds nothing of the token."""
-    if not body.get("token") or _claims(body["token"]) is not None or not is_address(body.get("email")):
+    if not body.get("token") or claims(body["token"]) is not None or not is_address(body.get("email")):
         return None
     return TOKEN_UNREADABLE
 
