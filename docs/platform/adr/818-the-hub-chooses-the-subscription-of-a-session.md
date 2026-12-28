@@ -156,8 +156,12 @@ It supersedes every sentence above, and every sentence of another ADR, that give
   A runner therefore judges the need of a login only of the stored version of a record, never of the one before (`agent_runner.quota.program_renewal`).
 - All records of the organization, and for an admin's private organization those of every organization it is served for, stand in one ranking (`access.order_key`).
 - Staying on the running subscription, probation, deferral, the `429` marks, starts in flight, waits, the hold of the owner's own refused record and the decision log with its reasons are the same for both.
+- The one rule releases the records of both programs (`shared.released_in` with the kind of the session's program), also one a member released.
+  A record not every runner of its program opens serves only on a device that announced what it needs (`shared.Release.needs`).
 - The second program supplies only its records and limit keys (`access._program_reads`, `limits.own_key` and `limits.own_api_key` with the family).
 - Every record is served only while the hub's verdict verifies it (`agent_hub.subscriptions.verdict`), for both programs; for the organization's records of the second program the decision asks for it itself ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) section 1b).
+  The placement counts a record only then as well, judged for each candidate device as the decision there judges it (`agent_hub.scheduler.reach`).
+- The placement asks the catalog for a required model by the rule of the decision (`access.Reader.serves`): an access kind that does not allow the model opens nothing for the session, and an own access of it still counts as the owner's own.
 - A pinned session walks only the steps of its pinned kind, for both programs.
 - The hosted orchestrator runs on either program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 13), on that program's subscriptions of an organization its owner is an active member of (`access.pool_org`, `access.pooled`).
   The placement judges each candidate device by the same rule (`access.orchestrator_orgs`, `agent_hub.scheduler.reach`): the first organization by ID that serves it there counts alone, and the owner's own accesses count only on a device where none serves.
@@ -170,11 +174,13 @@ It supersedes every sentence above, and every sentence of another ADR, that give
   The migration `20261227164741_session_access_crossed` marks these orders (`hub.session_access.crossed`), and an order for another subscription drops the mark.
   The migration `20261228100237_session_access_crossed_held` marks the ones the hold by urgency paused at that moment as well: not an order that waits for a used-up quota, and none decided later.
   A hold by urgency ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)) pauses such a session on its record and never takes the record from it (`access._waiting`).
+- The rule of a duplicate account is asked for the subscription of the session's program (`subscriptions.accounts.duplicate_owners` with its kind).
+  The placement, the choice of a new task's program, the model picker and the reviewer's request ask the same.
 - A limit of a refused model counts for the model the hub sends to the session's device (`access.Facts.model`).
   For the second program that is the first model of its family among the session's request, its owner's setting for subagents and its own combination or, only without one, its task (`access.PROGRAM_MODELS`), else the family's default.
   It is never the owner's default model, which such a session does not run.
 - What still differs for the second program is this.
-  The rule of a duplicate account is not asked for it yet, although the hub keeps the accounts of both programs since #3378; the hub has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
+  The hub has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.
@@ -459,7 +465,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The release the order names for the access it leaves (`cause.former`) stays the true one.
   When a session waits while every subscription of its organization is used up as a whole or exhausted or blocked by a limit the hub keeps, every admin of the organization gets the notification `model.access_none` once per outage, with the earliest true release or none (`agent_hub.models.access.org_outage`, `agent_hub.notifications.rules.no_access_rule`).
   Every subscription means those of both agent programs: one that is usable, of either program, is no outage, the release named is the earliest of all, and an organization that holds subscriptions of one program only is told alike.
-  A subscription of the second program counts while sessions can run on it: while the switch `multi_agent` is on, and one that is not the primary record while a device of the organization opens it.
+  A subscription of the second program counts while sessions can run on it: while the switch `multi_agent` is on, and one that is not the organization's primary record, also one a member released, while a device of the organization opens it.
   The hub asks it with every decision that waits and, once per organization with a waiting session, in every pass of the periodic job, in a short transaction per organization (`agent_hub.models.occasions.outage`), so an outage that shows only after the orders were made is told within a minute.
   The job asks the session's own organization; a waiting session of the hosted orchestrator, whose decision asks the organization it uses, adds nothing to the job's check of that organization: an outage there that shows later is told within a minute while one of its own sessions waits, else with the next decision that waits on its subscriptions.
   Two writers of one organization's notice take the lock of the audit chain and then the lock of that organization in turn (`agent_hub.notifications.rules.NOTICE_LOCK`), so a decision and the job never write it twice and never wait for each other in a cycle.

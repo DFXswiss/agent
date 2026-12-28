@@ -27,6 +27,7 @@ import pytest
 
 from agent_hub.agents import combinations, relay, review_child
 from agent_hub.central import relay as central_relay
+from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.models import access
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from tests.platform.hub.models import programs
@@ -252,8 +253,8 @@ def test_an_organization_serves_a_session_of_the_family_only_with_a_record_its_d
     assert not served(device=UUID(str(new_id())))
     assert served(pinned=combinations.find(CODEX, "openai", combinations.API_KEY))
     keys.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", record)
-    assert not served(takes_further=False)
-    assert served(takes_further=True)
+    assert not served(opens=frozenset())
+    assert served(opens=frozenset({PROGRAM_RECORDS}))
 
 
 @pytest.mark.parametrize("kind", [combinations.SUBSCRIPTION, combinations.API_KEY])

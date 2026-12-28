@@ -137,8 +137,8 @@ program supplies only its records and limit keys (`_program`): the owner's recor
 `openai_api_key` under `CK` with the limits of the family's own keys (`own_step`, `limits.own_key` with the family), and
 the organizations' `openai_subscription` records (`_program_reads`, ADR-1882; the order `SHARED` with the record's ID,
 its limits kept under that ID; released by the one rule `released_owners`). What still differs has its reason where it
-stands: no DFX access exists for it (`family_of`), the rule of a duplicate account is not asked for it yet
-(`_walked`), and its models are those of the family's table (`Reader.serves`). A session that ran on an organization's
+stands: no DFX access exists for it (`family_of`),
+and its models are those of the family's table (`Reader.serves`). A session that ran on an organization's
 record before the crossing rules applied to its program keeps exactly that one while it stays eligible (`CROSSED_AT`).
 The central relay is no condition of it: it serves such a session as it serves the first program's, only while a central
 executor serves it online (`agent_hub.central.relay`). A task pinned to the relayed family (`google`) walks no step at
@@ -244,7 +244,7 @@ from agent_hub.credentials.eligibility import eligible_owners_sent, is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.arrays import uuid_array
-from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_RECORDS
+from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, OFF, OPEN_PULL_GUARD
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import candidate_rows, dfx, limits, moves, quotas
@@ -264,7 +264,7 @@ from agent_hub.subscriptions import summary
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
-from agent_hub.subscriptions.shared import Release, Shared, released_in, walk_kinds
+from agent_hub.subscriptions.shared import Release, Shared, released_in
 from agent_hub.subscriptions.store import family_reading, reading_of, readings_of
 from agent_hub.urgency import rule as urgency
 from agent_hub.urgency import store as urgency_store
@@ -462,6 +462,10 @@ class Step:
     """A `refused` own subscription the session's device could not use besides - it cannot open the record, or its
     runner refused it - is tried again there at this time: with nothing else free the session waits for it (`walk`) and
     does not keep an order the device cannot carry out (`_holds`). None for every other access."""
+    again: datetime | None = None
+    """Beside a `used_up` subscription of the organization with the known release `until` another one is used up for a
+    time nobody knows: the session looks again at this time, the next try of that one (`pool`, `recheck`), and still
+    waits on the one with the release. None for every other access."""
     rank: float | None = None
     """The selection figure of a free subscription (`product`, in percent, unrounded), None without a measured one:
     the walk compares the owner's own subscription with the organization's by it (`walk`)."""
@@ -494,6 +498,7 @@ def _take(out: Outcome, step: str, found: Step) -> bool:
         out.found = (step, found)
     elif found.until is not None:
         out.releases.append((found.until, step, found if found.state == USED_UP else None))
+        out.releases += [] if found.again is None else [(found.again, step, None)]
     return found.state == USED_UP
 
 
@@ -716,9 +721,9 @@ class Scope:
     program: str | None = None
     """The provider family of the second agent program whose records are the candidates (`_program_reads`), None for the
     first program's."""
-    takes_further: bool = False
-    """The device opens the further records of `program` (`Facts.takes_further`); without it only the one every runner
-    of the program opens is a candidate."""
+    opens: frozenset[str] = frozenset()
+    """Which logins of `program` beside those every runner of it opens the device's runner opens (`Facts.opens`); one
+    that needs another capability is no candidate."""
 
     def orgs(self) -> list[str]:
         """`org` and `admin`: whose subscriptions are the candidates (`_org_reads`)."""
@@ -936,7 +941,7 @@ def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
     the prepared lists of the organization and of the organizations it is served for (`candidate_rows.admin_read`,
     ADR-1963 section 1a), and the volume bound is held on the set served (ADR-1907 section 7a): above it only the
     private organization's own releases are candidates. For a session of the second agent program they are that
-    program's records (`_program_reads`)."""
+    program's (`_program_reads`)."""
     if scope.program is not None:
         return _program_reads(connection, scope, scope.program)
     settings = bound.access()
@@ -961,38 +966,37 @@ def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
 
 
 def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgReads:
-    """`_org_reads` of the second agent program's provider family `family`: the records of its subscription kind that
-    the organization and those it is served for (`Scope.admin`) hold - all of them on a device that opens further ones
-    (`Scope.takes_further`), else the one every runner of the program opens -, each released to the sessions of its
-    organization. The records of the organizations served are read with the volume bound of ADR-1907 section 7a in their
-    own statement, which fails closed (`shared.admin_records`, `shared.admin_further`). The limits of the one a runner
-    reads without naming it are kept under the family's key of its organization as well (`store.access_keys`), so they
-    count with those of its ID. Each record's verdict is the one rule of both programs (`verdict.of_records`), by which
-    the first program's candidates are judged as well: by the digest of the stored bytes, with the signature checks
-    this process keeps since before it served (`verdict.warm`). The prepared lists hold these records with a verdict as
-    well (`Prepared.programs`), for the check of an outage (`org_outage`), but serve the walk the releases of the first
+    """`_org_reads` of the second agent program's provider family `family`: what the one rule releases of its
+    subscription kind for the organization and those it is served for (`Scope.admin`), as of the first program's
+    (`shared.released_in`; its one read holds the volume bound of ADR-1907 section 7a and fails closed) - the logins an
+    organization holds, a member's released one and, on a platform device, the operator's pool. Each counts only where
+    the device's runner opens it (`Scope.opens`, `Release.needs`). The limits of the one a runner reads without naming
+    it are kept under the family's key of its organization as well (`store.access_keys`, `unnamed_keys`), so they count
+    with those of its ID. Each record's verdict is the one rule of both programs (`verdict.of_records`), by which the
+    first program's candidates are judged as well: by the digest of the stored bytes, with the signature checks this
+    process keeps since before it served (`verdict.warm`). The prepared lists hold these records with a verdict as well
+    (`Prepared.programs`), for the check of an outage (`org_outage`), but serve the walk the releases of the first
     program alone; the walk asks for the verdict itself, because the union of several lists an admin's private
-    organization reads names none of them (ADR-1963, section 1b). Only a record whose use names its organization is
-    read (`shared.SERVES_OWNER`)."""
+    organization reads names none of them (ADR-1963, section 1b)."""
     kind = record_kind("subscription", family)
-    primary = org_record(connection, scope.org, kind)
-    unnamed = {} if primary is None else {primary: scope.org}
-    for org, record in shared_rule.admin_records(connection, scope.org, scope.admin, kind).items():
-        unnamed[record] = UUID(org)
-    owners = dict(unnamed)
-    if scope.takes_further:
-        owners |= dict.fromkeys(shared_rule.org_further(connection, scope.org, kind), scope.org)
-        for org, records in shared_rule.admin_further(connection, scope.org, scope.admin, kind).items():
-            owners |= dict.fromkeys(records, UUID(org))
-    releases = [Release(record, org, kind, (str(org),), ()) for record, org in owners.items()]
+    private = str(scope.org) if scope.admin else None
+    listed = released_in(connection, scope.orgs(), scope.platform, kinds=(kind,), private=private)
+    releases = [release for release in listed if (needed := release.needs()) is None or needed in scope.opens]
     keys = [str(release.id) for release in releases]
-    by_family = {str(record): limits.own_key(org, family) for record, org in unnamed.items()}
+    by_family = unnamed_keys(releases)
     found = limits.active(connection, [*keys, *by_family.values()], scope.now)
     active = {key: [*found.get(key, []), *found.get(by_family.get(key, ""), [])] for key in keys}
-    ids = list(owners)
-    judged = verdict_rule.of_records(connection, owners.items(), scope.platform, kinds=(kind,))
+    ids = [release.id for release in releases]
+    owners = [(release.id, release.owner) for release in releases]
+    judged = verdict_rule.of_records(connection, owners, scope.platform, kinds=(kind,))
     verdicts = [judged[record] for record in ids]
     return OrgReads(releases, keys, verdicts, active, needing_login(connection, ids), readings_of(connection, ids))
+
+
+def unnamed_keys(releases: Iterable[Release]) -> dict[str, str]:
+    """By record of `releases` the second key the hub keeps limits of it under: the family's key of the organization
+    whose primary login it is, which a runner reads without naming the record."""
+    return {str(release.id): limits.own_key(release.owner, release.family()) for release in releases if release.primary}
 
 
 def _remembered[T](read: Callable[[], T]) -> Callable[[], T]:
@@ -1023,7 +1027,7 @@ def _ask(connection: Connection, scope: Scope, records: list[UUID], owners: list
 
 def _org_key(scope: Scope) -> tuple[Any, ...]:
     """The key `_shared` keeps the organization's reads (`OrgReads`) under in `Scope.shared`."""
-    return ("org", scope.org, scope.admin, scope.platform is None, scope.now, scope.program, scope.takes_further)
+    return ("org", scope.org, scope.admin, scope.platform is None, scope.now, scope.program, scope.opens)
 
 
 def _active(connection: Connection, scope: Scope, keys: Sequence[str]) -> dict[str, list[limits.Limit]]:
@@ -1393,11 +1397,13 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
     the chosen candidate, else the one with the earliest known release - a used-up one, one that refuses the
     session's model until the refusal's time has passed (ADR-081 section 4 point 8: the session keeps its model and
     waits), or a deferred one until its deferral ends (`WAITED`) -, else one that is held for a time nobody knows
-    (`HELD`) until the time of its next try, else none; and every candidate for the log. The
-    lock of the
-    audit chain is taken first: the transactions that place a session write audit rows before and after the decision,
-    so the two locks are taken in one order everywhere and no two placements can wait for each other. Without
-    `locked` nothing is locked: a look that records no placement (`changes`) holds up no other decision."""
+    (`HELD`) until the time of its next try, else none; and every candidate for the log. While one waits for a known
+    release and another one is used up without one, the session looks again at the next try of that one (`Step.again`),
+    as it does between the steps of the walk (`order_of`).
+
+    The lock of the audit chain is taken first: the transactions that place a session write audit rows before and after
+    the decision, so the two locks are taken in one order everywhere and no two placements can wait for each other.
+    Without `locked` nothing is locked: a look that records no placement (`changes`) holds up no other decision."""
     if locked:
         _lock_placements(connection, scope.shared)
     found = candidates(connection, scope)
@@ -1426,7 +1432,10 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
         return Step(USED_UP, first.source, first.key, retry, probe=True), found
     until, key = min(waiting)
     first = next(item for item in found if item.key == key)
-    return Step(USED_UP, first.source, first.key, until), found
+    # the known release names the access; another one used up for a time nobody knows is tried again before it
+    unknown = any(item.reason == USED_UP and item.until is None for item in found)
+    again = recheck(scope.now, limits.PROBE, scope.waiting) if unknown else None
+    return Step(USED_UP, first.source, first.key, until, again=again), found
 
 
 # --- what the hub knows of a session ---
@@ -1485,9 +1494,9 @@ class Facts:
     urgency: str = "normal"
     """The urgency of the session's task (`hub.task.urgency`): the threshold of the hold by urgency (ADR-1148,
     `urgency.rule.THRESHOLDS`)."""
-    takes_further: bool = False
-    """The runner of the device announced that it opens a further record of the second program an organization holds
-    (`model.program_records`, ADR-1882): `_program_reads` reads those records only then."""
+    opens: frozenset[str] = frozenset()
+    """Which logins of the second program beside an organization's primary one the runner of the device announced that
+    it opens (`shared.PROGRAM_NEEDS`, ADR-1882): `_program_reads` takes only those."""
     admin_on: bool = False
     """The switch `admin_private_accesses` of the configuration the decision runs with (`facts_of`: the settings
     `agent_hub.scheduler.settings` bound, without which no decision is made, as for the pin and `open_pull_guard`):
@@ -1583,6 +1592,8 @@ PROGRAM_MODELS = (
 request's, that of its owner's setting for subagents, and its own combination's or - only without one (`OWN_PROGRAM`) -
 its task's; never the owner's default. The device state reads the same (`agent_hub.sessions.device_state.SESSIONS_SQL`).
 The session runs the first one of its family, else the family's default (`programs.session_model`)."""
+OPENING = list(shared_rule.PROGRAM_NEEDS)
+"""The capabilities `SESSION` reads for `Facts.opens`."""
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
@@ -1591,7 +1602,8 @@ SESSION = (
     " " + LOGS_READ + ", COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family,"
     " c.provider_family), COALESCE(sc.access_kind, c.access_kind),"
     " COALESCE(s.agent_profile, t.agent_profile) IS NOT NULL,"
-    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency, %s = ANY(d.features),"
+    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency,"
+    " ARRAY(SELECT f.name FROM unnest(d.features) f(name) WHERE f.name = ANY(%s::text[])),"
     " " + PROGRAM_MODELS + ""
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
@@ -1608,7 +1620,7 @@ def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     """The reads of the decision for a new session among the organization's subscriptions planned ahead, for a session,
     organization and record nobody has (`agent_hub.operations.rehearsal`)."""
     keys = [str(unknown)]
-    connection.execute(SESSION, (MODEL_ACCESS_ORDER, PROGRAM_RECORDS, unknown)).fetchone()
+    connection.execute(SESSION, (MODEL_ACCESS_ORDER, OPENING, unknown)).fetchone()
     shared_rule.admin_orgs(connection, unknown, unknown, on=True, device=unknown)
     duplicate_owners(connection, [unknown])
     listed = {"org": unknown, "org_text": str(unknown), "platform": False, "key_id": "-"}
@@ -1693,7 +1705,7 @@ def facts_of(
 ) -> Facts | None:
     """The facts of a session that is placed on a device, None for any other. `verified`: the platform state of the
     caller's pass instead of one verified for this session."""
-    row = connection.execute(SESSION, (MODEL_ACCESS_ORDER, PROGRAM_RECORDS, session_id)).fetchone()
+    row = connection.execute(SESSION, (MODEL_ACCESS_ORDER, OPENING, session_id)).fetchone()
     if row is None:
         return None
     # the operator's subscriptions reach platform devices only (`agent_hub.subscriptions.device_state`)
@@ -1742,7 +1754,7 @@ def facts_of(
         relay_record=relayed is not None and relay.has_record(connection, row[1], relayed, root_key),
         relay_served=relayed is not None and relay.deployed(connection, relayed, row[2], root_key, relay_online(now)),
         urgency=row[23],
-        takes_further=bool(row[24]),
+        opens=frozenset(row[24]),
         admin_on=known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES),
         root_key=root_key,
         verified=read,
@@ -1944,10 +1956,19 @@ def orchestrator_orgs(
     `org` there, by ID: the one rule of the decision (`pool_org`, for its one device) and of the placement
     (`agent_hub.scheduler.reach`, for every candidate). Empty unless `org` is the private organization of `owner`; a
     device that acts in no such organization is left out."""
-    names = {"owner": owner, "org": org, "devices": [str(device) for device in devices]}
-    private = connection.execute(ORCHESTRATOR_ORG, names).fetchone()
+    private = connection.execute(ORCHESTRATOR_ORG, {"owner": owner, "org": org}).fetchone()
     if private is None or not private[0]:
         return {}
+    return acting_orgs(connection, org, owner, devices)
+
+
+def acting_orgs(
+    connection: Connection, org: UUID | str, owner: UUID | str, devices: Iterable[UUID | str]
+) -> dict[str, list[UUID]]:
+    """By device of `devices`, the organizations other than `org` the owner is an active user member of in which it
+    acts, by ID (`OWNER_ORGS`); a device that acts in none is left out. The choice of a new hosted orchestrator's
+    program asks it as well (`agent_hub.agents.hosted_choice`)."""
+    names = {"owner": owner, "org": org, "devices": [str(device) for device in devices]}
     found: dict[str, list[UUID]] = {}
     for device, serving in connection.execute(OWNER_ORGS, names).fetchall():
         found.setdefault(str(device), []).append(UUID(str(serving)))
@@ -1972,7 +1993,7 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
         facts.now,
         shared=None if facts.verified is None else facts.verified.shared,
         program=None if program is None else program.family,
-        takes_further=facts.takes_further,
+        opens=facts.opens,
     )
     reads = _kept_reads(connection, scope)
     opened = _opened_owners(connection, scope, reads)
@@ -2092,7 +2113,7 @@ class Reader:
             shared=None if facts.verified is None else facts.verified.shared,
             admin=self.admin,
             program=None if program is None else program.family,
-            takes_further=facts.takes_further,
+            opens=facts.opens,
         )
         found, self.candidates = pool(self.connection, scope, locked=self.locked)
         return found
@@ -2403,14 +2424,14 @@ class Outage:
 def org_outage(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> Outage | None:
     """The state of an organization's subscriptions of every agent program as a whole, whatever any session runs or
     asks: an outage when it has at least one subscription - a subscription of either program the one rule releases for
-    it and the decision can give a session (`shared.Release.orderable`), which the hub's verdict verifies
+    it, which the hub's verdict verifies
     (`candidate_rows.read`) - and every one of them is used up by a window of the whole subscription
     (`quotas.whole_used_up`) or exhausted or blocked by a limit the hub keeps (`limits.state`).
     A deferral, a record on probation, a refused model, a refusal of a runner and a week per model are no outage; None
     without one.
 
     A further program's subscription counts while sessions can run on it: while the switch `multi_agent` is on, and one
-    that is not the primary record while a device of the organization opens it (`shared.takes_further`). The limits of
+    that not every runner opens while a device of the organization opens it (`shared.opened_in`). The limits of
     the primary one are kept under the family's key of the organization as well (`limits.states_of`), as the decision
     joins them (`_program_reads`)."""
     ends: list[datetime | None] = []
@@ -2420,13 +2441,12 @@ def org_outage(connection: Connection, org: UUID, now: datetime, platform: Platf
     verdicts = {release.id: verdict for release, verdict in zip(prepared.releases, prepared.verdicts, strict=True)}
     keys = {str(record): [str(record)] for record in verdicts}
     if settings is not None and settings.features.enabled(MULTI_AGENT):
-        programs = [held for held in prepared.programs if held.release.orderable()]
-        opened = any(not held.primary for held in programs) and shared_rule.takes_further(connection, org)
-        for held in programs:
-            if held.primary or opened:
-                verdicts[held.id] = held.verdict
-                family = [limits.own_key(org, held.family)] if held.primary else []
-                keys[str(held.id)] = [str(held.id), *family]
+        programs = shared_rule.opened_in(connection, org, [held.release for held in prepared.programs])
+        judged = {held.id: held.verdict for held in prepared.programs}
+        by_family = unnamed_keys(programs)
+        for release in programs:
+            verdicts[release.id], key = judged[release.id], str(release.id)
+            keys[key] = [key, *([by_family[key]] if key in by_family else [])]
     states = limits.states_of(connection, keys, now)
     for record, verdict in verdicts.items():
         if verdict != summary.VERIFIED:
@@ -2519,10 +2539,6 @@ def _open_pull(connection: Connection, subject: urgency.Subject) -> bool:
     return works_on_open_pull(connection, subject.task)
 
 
-HOLDER = "SELECT owner_id FROM hub.credential WHERE id = %s AND owner_id = ANY(%s)"
-"""The organization among some that holds a record (`figure_org`)."""
-
-
 def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Order) -> UUID:
     """The organization whose figure "net free" the rule of the hold by urgency judges the session by (ADR-1148
     section 1): the organization whose subscriptions serve it (`Reader.org`) - and for a session of an admin's private
@@ -2530,16 +2546,14 @@ def figure_org(connection: Connection, facts: Facts, reader: Reader, order: Orde
     organization, so the session is held and released by the same figure as a session of that organization on the same
     subscription. A record released for the session's own organization stays its own; else the first of the
     organizations it is served for that releases the record (by ID); a record none of them releases any more - a
-    release withdrawn and committed between the walk and this read - is the session's own. A further program's
-    subscription is judged by the organization that holds it (`HOLDER`), its release. Without `Reader.admin` (every
+    release withdrawn and committed between the walk and this read - is the session's own. Without `Reader.admin` (every
     other session, and every session while the switch `admin_private_accesses` is off) nothing is read."""
     if not reader.admin or order.key is None or order.source != SHARED:
         return reader.org
     served = [reader.org, *reader.admin]
-    if _further(facts):
-        holder = connection.execute(HOLDER, (order.key, served)).fetchone()
-        return reader.org if holder is None else UUID(str(holder[0]))
-    for release in released_in(connection, [str(org) for org in served], facts.platform, kinds=walk_kinds()):
+    program = _program(facts)
+    kind = record_kind("subscription", None if program is None else program.family)
+    for release in released_in(connection, [str(org) for org in served], facts.platform, kinds=(kind,)):
         if str(release.id) != order.key:
             continue
         named = release.orgs()
@@ -2767,9 +2781,9 @@ def _walked(
     hosted: UUID | None,
     runs: Sequence[Any] | None,
 ) -> Order:
-    """The order the walk of the session's steps gives (module docstring), the same for both agent programs. The rule
-    of a duplicate account is asked for the first program alone; the hub keeps the accounts of both
-    (`subscriptions.accounts`). A hosted orchestrator whose family production logs bar goes through the walk, which
+    """The order the walk of the session's steps gives (module docstring), the same for both agent programs: also
+    the rule of a duplicate account (`subscriptions.accounts`), asked for the subscription of the session's program. A
+    hosted orchestrator whose family production logs bar goes through the walk, which
     leaves every step out (`Outcome.logs`)."""
     program = _program(facts)
     if hosted is not None and (program is None or not _logs_bar(facts)):
@@ -2777,8 +2791,11 @@ def _walked(
     else:
         kept = {} if facts.verified is None or facts.verified.shared is None else facts.verified.shared
         # an owner's duplicate account is read once per pass of `decide_again` (no decision names an account)
-        duplicate = program is None and _kept(
-            kept, ("duplicate", facts.owner), lambda: facts.owner in duplicate_owners(connection, [facts.owner])
+        kind = record_kind("subscription", facts.family if _further(facts) else None)
+        duplicate = _kept(
+            kept,
+            ("duplicate", facts.owner, kind),
+            lambda: facts.owner in duplicate_owners(connection, [facts.owner], kind),
         )
         out = _staying(reader, runs, duplicate) or walk(
             facts.preference,

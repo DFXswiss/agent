@@ -323,7 +323,7 @@ PROGRAM_RECORDS = "model.program_records"
 opens each of them (ADR-1882, "Amendment of 2026-12-24: several subscriptions of the second program per organization").
 An older runner keeps one per organization, the primary one, so the hub judges and orders a further record only for a
 session on a device that announced this (`agent_hub.models.access._program_reads`). While no device of the
-organization did (`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question
+organization did (`agent_hub.subscriptions.shared.opened_in`), it counts none for a reviewer, for the question
 whether a task can start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as
 not usable. A reviewer that needs one, and its next attempt after a refusal, goes only to such a device
 (`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). It stores a `program.login` that names
@@ -337,7 +337,10 @@ opens a released one for a session only when the sealed use allows it, and reads
 `subscriptions.shared`. An older runner keeps the primary one alone and takes every shared row for a record of the first
 program, so the hub lists releases of the second one only to a device that announced this
 (`agent_hub.subscriptions.store.shared_for`) and stores a `program.login` that names a further subscription of a person
-only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise)."""
+only for such a device (`agent_hub.requests.store._program_slot`, `409 peer_outdated` otherwise). Likewise a session
+gets a person's released record of the second program only on such a device (`agent_hub.models.access.Facts.opens`),
+and an answer that knows no device counts one while a device of the organization is one
+(`agent_hub.subscriptions.shared.opened_in`)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer

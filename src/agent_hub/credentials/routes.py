@@ -642,16 +642,17 @@ async def put_device_credential(
             accounts.login_renewed(
                 connection, renewed.id, version=renewed.version, stored_at=renewed.updated_at, now=written
             )
-        if owner_kind == records.USER:
+        if owner_kind == records.USER and body.renewal is None and change.stored:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079);
             # the renewal of a stored login is no login and starts nothing, as a rotation, nor does a repeat of the
             # stored bytes
-            if body.renewal is None and change.stored:
-                model_retry.after_credential(connection, owner_id, kind, written, effects)
-            # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), right
-            # after the answer (`agent_hub.models.pending`), at the time of the write; an organization's record is
-            # read by the next decision of its sessions (the periodic job, `agent_hub.models.occasions`)
-            pending.credential(connection, effects, owner_id, kind, written)
+            model_retry.after_credential(connection, owner_id, kind, written, effects)
+        # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), right
+        # after the answer (`agent_hub.models.pending`), at the time of the write; an organization's record is one for
+        # the sessions on it and for those that wait where it is released, as every other way to store one is
+        # (`agent_hub.subscriptions.routes._decide_again`)
+        shared = None if owner_kind == records.USER else UUID(str(body.record["header"]["id"]))
+        pending.credential(connection, effects, owner_id, kind, written, record=shared)
         return change, effects
 
     change, effects = await _in_transaction(context, work, once_more=True)

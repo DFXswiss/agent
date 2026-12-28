@@ -5,7 +5,8 @@ workgroup's default says which program that is, the hub compares the subscriptio
 task, the same for both:
 
 - Of each program the subscriptions of the first organization by ID take part whose records some device of the workgroup
-  can run a session on, as the walk serves them (`agent_hub.models.access.pool_org`), and only those the hub verified
+  that acts in that organization can run a session on, as the walk serves them (`agent_hub.models.access.pool_org`,
+  `acting_orgs`), and only those the hub verified
   (`agent_hub.subscriptions.verdict`): the walk places no session on another one, of either program. While no
   device can run one of either program, the first organization that holds any counts, so the task waits for a device
   with the program it has a subscription for.
@@ -22,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import cache
 from typing import Any
 from uuid import UUID
 
@@ -31,30 +33,31 @@ from agent_hub.agents import combinations
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.device import runner_version
-from agent_hub.device.features import AGENT_CODEX, PROGRAM_RECORDS, PROGRAM_SESSIONS
-from agent_hub.log.platform import PlatformState
+from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load
 from agent_hub.subscription_kinds import BY_PROGRAM
-from agent_hub.subscriptions import shared, verdict
-from agent_hub.subscriptions.store import readings_of
+from agent_hub.subscriptions.shared import PROGRAM_NEEDS
 from agent_hub.subscriptions.verdict import VERIFIED
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 FIRST, SECOND = combinations.CLAUDE_CODE, combinations.CODEX
 NOBODY = UUID(int=0)
-"""The session the placements are counted for: none yet, so no session is left out."""
+"""The session the placements are counted for: none yet, so no session is left out. Also the organization left out of
+`access.acting_orgs`: none."""
 UNUSABLE, REFUSED = "unusable", "refused"
 """Why a subscription is no candidate: every device that opens it refused it; its provider did or it needs a login."""
 OWNER_ORGS = (
     "SELECT m.org_id FROM hub.org_member m JOIN hub.org o ON o.id = m.org_id AND NOT o.private"
     " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL ORDER BY m.org_id"
 )
-"""The organizations whose subscriptions may serve the user's hosted orchestrator."""
+"""The organizations whose subscriptions may serve the user's hosted orchestrator, each on the devices that act in it
+(`access.acting_orgs`)."""
 DEVICES = (
-    "SELECT d.id, %(second)s::text[] <@ d.features, %(further)s = ANY(d.features),"
+    "SELECT d.id, %(second)s::text[] <@ d.features,"
+    " ARRAY(SELECT f.name FROM unnest(d.features) f(name) WHERE f.name = ANY(%(needs)s::text[])),"
     " p.disconnected_at IS NULL AND COALESCE(p.last_heartbeat_at > %(after)s, false)"
     " AND d.placement_paused_at IS NULL AND "
     + runner_version.meets_sql("d")
@@ -73,8 +76,8 @@ class Device:
     id: UUID
     second: bool
     """It runs a hosted orchestrator of the second program."""
-    further: bool
-    """It opens an organization's further logins of the second program (ADR-1882)."""
+    opens: frozenset[str]
+    """Which logins of the second program it opens beside an organization's primary one (`shared.PROGRAM_NEEDS`)."""
 
 
 @dataclass(frozen=True)
@@ -87,8 +90,8 @@ class Access:
     reading: Mapping[str, Any] | None
     marks: tuple[str, ...] = ()
     """The other keys the hub keeps limits of it under: the family key of an organization's primary login."""
-    further: bool = False
-    """A further login of the second program: only a device that opens those runs a session on it."""
+    needs: str | None = None
+    """What a device must have announced to run a session on it (`shared.Release.needs`)."""
     devices: frozenset[UUID] = frozenset()
     """The devices a session on it could run on."""
 
@@ -103,7 +106,7 @@ class Access:
             devices=frozenset(
                 device.id
                 for device in devices
-                if (self.program == FIRST or (device.second and (device.further or not self.further)))
+                if (self.program == FIRST or (device.second and (self.needs is None or self.needs in device.opens)))
                 and str(self.owner) in opened.get(str(device.id), ())
             ),
         )
@@ -126,9 +129,12 @@ def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: 
     while no organization of theirs has one of either program."""
     orgs = [UUID(str(row[0])) for row in connection.execute(OWNER_ORGS, (user,)).fetchall()]
     devices, platform = _devices(connection, wg, now), platform_state(connection, root_key)
+    acting = access.acting_orgs(connection, NOBODY, user, [device.id for device in devices])
+    on = [(org, [device for device in devices if org in acting.get(str(device.id), ())]) for org in orgs]
+    released = cache(lambda org: candidate_rows.current(connection, org, platform))
     pools = {
-        FIRST: _pool(connection, devices, (_first(connection, org, platform) for org in orgs)),
-        SECOND: _pool(connection, devices, (_second(connection, org, platform) for org in orgs)),
+        FIRST: _pool(connection, ((there, _first(released(org))) for org, there in on)),
+        SECOND: _pool(connection, ((there, _second(released(org))) for org, there in on)),
     }
     usable = any(pool.usable for pool in pools.values())
     pools = {name: pool for name, pool in pools.items() if pool and (pool.usable or not usable)}
@@ -158,19 +164,19 @@ def _devices(connection: Connection, wg: UUID, now: datetime) -> list[Device]:
     values = {
         "wg": wg,
         "second": [AGENT_CODEX, PROGRAM_SESSIONS],
-        "further": PROGRAM_RECORDS,
+        "needs": list(PROGRAM_NEEDS),
         "after": load.online_after(now, binding.online_window()),
     }
     rows = connection.execute(DEVICES, values).fetchall()
-    found = [(bool(row[3]), Device(UUID(str(row[0])), bool(row[1]), bool(row[2]))) for row in rows]
+    found = [(bool(row[3]), Device(UUID(str(row[0])), bool(row[1]), frozenset(row[2]))) for row in rows]
     return [device for online, device in found if online] or [device for _online, device in found]
 
 
-def _pool(connection: Connection, devices: Sequence[Device], pools: Iterable[Pool]) -> Pool:
-    """The first of `pools` a device can run a session on, with only what it can run; without one the first that
-    holds any."""
+def _pool(connection: Connection, pools: Iterable[tuple[Sequence[Device], Pool]]) -> Pool:
+    """The first of `pools`, each with the devices that act in its organization, one of those can run a session on, with
+    only what it can run; without one the first that holds any."""
     held = Pool()
-    for pool in pools:
+    for devices, pool in pools:
         if not pool:
             continue
         opened = owners_by_device(connection, [device.id for device in devices], {item.owner for item in pool.items})
@@ -181,10 +187,9 @@ def _pool(connection: Connection, devices: Sequence[Device], pools: Iterable[Poo
     return held
 
 
-def _first(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
-    """The first program's: the releases for the organization the hub verified, the operator's pool included while the
-    verified platform log grants it. A token file of a device is no subscription (ADR-538)."""
-    found = candidate_rows.current(connection, org, platform)
+def _first(found: candidate_rows.Prepared) -> Pool:
+    """The first program's of the releases `found` for an organization: those the hub verified, the operator's pool
+    included while the verified platform log grants it. A token file of a device is no subscription (ADR-538)."""
     return Pool(
         [
             Access(FIRST, release.owner, release.id, found.readings.get(release.id))
@@ -194,20 +199,23 @@ def _first(connection: Connection, org: UUID, platform: PlatformState | None) ->
     )
 
 
-def _second(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
-    """The second program's: the organization's primary login and its further ones, each while its use names the
-    organization, as the walk reads them (`access.org_record`, `shared.org_further`), and those the hub verified."""
-    entry = BY_PROGRAM[SECOND]
-    primary = access.org_record(connection, org, entry.kind)
-    records = [*(() if primary is None else (primary,)), *shared.org_further(connection, org, entry.kind)]
-    judged = verdict.of_records(connection, ((record, org) for record in records), platform, kinds=(entry.kind,))
-    records = [record for record in records if judged[record] == VERIFIED]
-    readings = readings_of(connection, records)
-    family = (limits.own_key(org, entry.family),)
+def _second(found: candidate_rows.Prepared) -> Pool:
+    """The second program's of the same releases, by the same rule: the organization's primary login and its further
+    ones, a member's released one and the operator's pool."""
+    family = BY_PROGRAM[SECOND].family
+    verified = [item for item in found.programs if item.family == family and item.verdict == VERIFIED]
+    marks = access.unnamed_keys(item.release for item in verified)
     return Pool(
         [
-            Access(SECOND, org, record, readings.get(record), family if record == primary else (), record != primary)
-            for record in records
+            Access(
+                SECOND,
+                item.release.owner,
+                item.id,
+                found.readings.get(item.id),
+                (marks[str(item.id)],) if str(item.id) in marks else (),
+                item.release.needs(),
+            )
+            for item in verified
         ]
     )
 

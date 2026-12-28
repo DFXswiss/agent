@@ -765,7 +765,7 @@ def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
 ) -> None:
     """#2397 (V6): the follow-up of the test before for a task pinned to the second program's subscription
     (`PROGRAM_ORGS`): its placement judges both candidates by the one rule and reads the records of the private
-    organization and of the organizations served (`reach._records`, `shared.admin_records` bound and fail closed) once
+    organization and of the organizations served (`reach._records`, `shared.released_in` bound and fail closed) once
     per request. Every new main session lands on the scene's device and is ordered a free record (`_each_ordered`).
     Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
     scene, records, tasks = program_ended_tasks
@@ -905,13 +905,13 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     """The decision of a session of the private organization pinned to the second program's subscription (ADR-1907
     with ADR-1882 as amended): each of the `ADMIN_ORGS` organizations holds its own record of it, and the session's
     device holds each one's credential key (`_key_holder`, no stub). So the decision reads the rule with the device
-    (`admin_served`), the records of the organizations served for (`shared.admin_records`, one statement with the
+    (`admin_served`), the records of the organizations served for (`shared.released_in`, one statement with the
     volume bound of ADR-1907 section 7a, run pinned: three statements), their release once (one call of the one
     rule `released_owners`, two statements) and the limits, readings and needs of all of them at once - the extra
     reading - next to a session of one of
     them pinned the same way (before), each call of `access.decide` timed on its own around the hub's function (no
     request carries it here) and held to `BOUND` each; and the model picker of the private organization, which probes
-    their records (`choice._family_pool`), by the hub's own measure of each request (`_hub_each`), held to `BOUND`
+    their records (`choice.shared_with`), by the hub's own measure of each request (`_hub_each`), held to `BOUND`
     each."""
     private, orgs, session, theirs = estate
     _key_holder(keys, orgs)

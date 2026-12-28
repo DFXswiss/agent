@@ -24,6 +24,7 @@ from agent_hub import cli as hub_cli
 from agent_hub.agents import combinations
 from agent_hub.billing import credit
 from agent_hub.deploy import sshsig
+from agent_hub.device.features import PROGRAM_PERSONAL
 from agent_hub.features import FEATURES, MULTI_AGENT, Switches
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ
@@ -31,6 +32,7 @@ from agent_hub.release import approvals, canary, cli, facts, gate, jobs, review,
 from agent_hub.release.text import MAX_VALIDITY
 from agent_hub.scheduler import load, reach
 from agent_hub.sessions.taskstate import lock_task
+from agent_hub.subscriptions import accounts
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.lock_waits import until_waiting
@@ -42,6 +44,8 @@ from tests.platform.hub.release.support import NUMBER, path, scene_release, sign
 from tests.platform.hub.release.test_release_facts import RenewingTokens, Tokens, reader
 from tests.platform.hub.scheduler.test_reach import (
     by_default,
+    crossing,
+    features,
     needs_login,
     own_record,
     program_record,
@@ -50,6 +54,8 @@ from tests.platform.hub.scheduler.test_reach import (
 from tests.platform.hub.scheduler.test_reach_pool import granting, pooled
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
+pytestmark = pytest.mark.usefixtures("unsigned_records")
+"""The records of these tests are inserted by SQL, without a signature."""
 RUNNING = cli.EXIT_RUNNING
 Shell = Callable[..., tuple[int, str]]
 
@@ -325,20 +331,24 @@ def test_an_own_subscription_that_needs_a_login_is_no_access_for_the_canary(
 
 
 @BOTH
-def test_the_operators_subscriptions_are_an_access_of_the_first_program_only(
+def test_the_operators_subscriptions_are_an_access_of_either_program(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, program: str, family: str
 ) -> None:
     """A subscription in the operator's pool is one while the platform log grants the organization the pool and its
-    owner is an operator. Red before the follow-up of #3401: the grant alone, with nothing in the pool, was one."""
+    owner is an operator, one of the second program while a device of the organization opens a person's. Red before
+    the follow-up of #3401: the grant alone, with nothing in the pool, was one."""
     desk = checkpoints.outbox.desk
     scene_release(checkpoints)
-    by_default(desk, _walk(program, family, "subscription"))
+    walk = _walk(program, family, "subscription")
+    by_default(desk, walk)
     operator = desk.scene.admin.id
     granted: list[Any] = [granting(desk.org, operator)]
     monkeypatch.setattr(canary, "platform_state", lambda *_arguments: granted[0])
     assert _says(checkpoints)["model_access"] is False  # granted, but the pool is empty
-    pooled(desk, operator)
+    pooled(desk, operator, walk)
     assert _says(checkpoints)["model_access"] is (program == combinations.CLAUDE_CODE)
+    features(desk, PROGRAM_PERSONAL, desk.scene.device.id)
+    assert _says(checkpoints)["model_access"] is True
     for state in (None, granting(new_id(), operator), granting(desk.org)):  # no platform log, no grant, no operator
         granted[0] = state
         assert _says(checkpoints)["model_access"] is False
@@ -367,6 +377,38 @@ def test_without_the_agent_programs_the_persons_setting_decides(
     assert there()
     _setting(desk, "api_key")
     assert not there()
+
+
+@BOTH
+@pytest.mark.parametrize("own", ["login", "duplicate"])
+def test_a_refused_own_subscription_bars_the_paid_access_until_the_person_may_cross(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, program: str, family: str, own: str
+) -> None:
+    """The rule of the access walk while the setting `auto` walks to its end: an own subscription that needs a login is
+    no access, and DFX access takes its place only with the person's setting to cross. One whose account is a
+    subscription of an organization of the person is none they have, so it bars nothing."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.outbox.desk.scene.writer.id
+    kind = RECORDS[program, "subscription"]
+    found = combinations.find(program, family, "subscription")
+    walk = reach.Walk(reach.AUTO, None if program == combinations.CLAUDE_CODE else found)
+    monkeypatch.setattr(credit, "exhausted", lambda *_arguments: False)
+    monkeypatch.setattr(reach, "walked", lambda *_arguments: walk)
+    config = dataclasses.replace(desk.hub.config, features=Switches("local", frozenset(FEATURES) - {MULTI_AGENT}))
+
+    def there() -> bool:
+        with desk.hub.pool.connection() as connection:
+            now, org, wg = desk.hub.clock(), UUID(str(desk.org)), UUID(str(desk.wg))
+            return canary.access(connection, config, UUID(writer), org=org, wg=wg, now=now)
+
+    assert there()
+    own_record(desk, writer, kind)
+    needs_login(desk, kind)
+    assert not there()
+    if own == "duplicate":
+        monkeypatch.setattr(accounts, "duplicate_owners", lambda _connection, owners, asked: owners * (asked == kind))
+    else:
+        crossing(desk)
+    assert there()
 
 
 def test_the_page_learns_which_request_has_its_canary(checkpoints: Checkpoints) -> None:

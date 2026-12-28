@@ -27,6 +27,7 @@ from agent_hub.device.features import (
     CAPACITY_MOVE,
     CHILD_PROGRAM,
     MODEL_ACCESS_ORDER,
+    PROGRAM_PERSONAL,
     PROGRAM_RECORDS,
     PROGRAM_SESSIONS,
     SUBAGENT_BESIDE,
@@ -370,14 +371,38 @@ def test_a_subscription_that_serves_nobody_never_wins_over_one_of_the_other_prog
 
 @both
 def test_a_subscription_another_member_released_counts_as_the_walk_reads_it(keys: Keys, kind: str) -> None:
-    """The walk of the access decision reads a member's released subscription of the first program and not yet one of
-    the second (`shared.walk_kinds`, ADR-1882 "Not built yet"): the choice counts the same, so no task takes a program
-    for a record its session never gets."""
+    """The walk of the access decision reads a member's released subscription of either program, one of the second only
+    on a device whose runner opens a person's (`model.program_personal`): the choice counts the same, so no task takes
+    a program for a record its session never gets."""
     released = _released(keys, kind, 10)
     held = _shared(keys, OTHER[kind], 60)
     task, session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
     assert _order(keys, session)[:3] == ("subscription", SHARED, released if kind == FIRST else held)
+    _features(keys, keys.device, *RUNS, PROGRAM_PERSONAL)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, released)
+
+
+@both
+def test_an_own_subscription_of_an_organizations_account_takes_no_part(keys: Keys, kind: str) -> None:
+    """The account of the creator's own subscription already is a subscription of their organization
+    (`accounts.duplicate_owners`): it serves from there alone, for either program, so it neither wins by its own
+    reading nor keeps the organization's subscriptions away."""
+    own, record = _own(keys, kind, 0), _shared(keys, kind, 90)
+    best = _shared(keys, OTHER[kind], 60)
+    assert _decided(keys) == (PROGRAM[kind], "subscription")
+    keys.execute(
+        "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
+        " SELECT id, owner_id, %s, %s, 'measured' FROM hub.credential WHERE id = ANY(%s::uuid[])",
+        "ab" * 32,
+        keys.hub.clock(),
+        [own, record],
+    )
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, best)
 
 
 @pytest.mark.parametrize("why", ["valid", "unverified", "unnamed"])

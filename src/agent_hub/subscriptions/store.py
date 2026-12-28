@@ -78,7 +78,7 @@ from agent_hub.models.quotas import further_state, own_usage, unread
 from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.reported import by_owner
-from agent_hub.subscriptions.shared import released_in, walk_kinds
+from agent_hub.subscriptions.shared import released_in, unnamed_kinds
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
@@ -549,12 +549,12 @@ def shared_for(
     subscription the organization owns, ADR-1892; the rule of `eligibility.eligible_owners` for every owner at once);
     ordered by record ID. The runner uses one for a session only when `orgs` names the session's organization and the
     sealed `use` allows it as well. `kinds`: the programs whose releases the device reads (None:
-    `shared.walk_kinds`) - with those of the second one (a device that announced `model.program_personal`) each row
+    `shared.unnamed_kinds`) - with those of the second one (a device that announced `model.program_personal`) each row
     names its `kind`, so the runner opens it as a record of that program; an older runner takes every row for one
     of the first program and gets no other, in the former form. `jit_off` as in `shared.released_in`."""
-    asked = walk_kinds() if kinds is None else tuple(kinds)
+    asked = unnamed_kinds() if kinds is None else tuple(kinds)
     releases = released_in(connection, orgs, platform, kinds=asked, jit_off=jit_off)
-    named = asked != walk_kinds()
+    named = asked != unnamed_kinds()
     owners = {release.owner for release in releases}
     holding = org_key_owners(connection, device, owners) | eligible_users(connection, device) if owners else set()
     found = [

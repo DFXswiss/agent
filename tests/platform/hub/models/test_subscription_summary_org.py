@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.device.features import PROGRAM_RECORDS
+from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
@@ -284,14 +284,23 @@ def test_a_subscription_no_list_shows_yet_is_in_no_figure(keys: Keys, hidden: st
 
 
 def test_the_figure_of_the_second_program_counts_only_what_a_session_can_get(keys: Keys) -> None:
-    """A subscription of the second program whose use names nobody serves nobody, and a member's released one is given
-    to no session yet (`Release.orderable`): neither is a row of the organization's figure."""
+    """A subscription of the second program whose use names nobody serves nobody, and a member's released one only where
+    a device opens it (`model.program_personal`): else neither is a row of the organization's figure."""
     scene = keys.bill.scene
     kind = "openai_subscription"
     primary = org_further(keys, scene.admin, 30, kind, primary=True)
-    lent = _further(keys, scene.writer.id, 5)
-    keys.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", kind, lent)
+    lent = _further(keys, scene.writer.id, 5, kind=kind)
     assert {row.key for row in _rows(keys, None)} == {primary}
+    announce = "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s"
+    keys.execute(announce, PROGRAM_RECORDS, keys.device.id)  # keeping the organization's by ID opens no person's
+    assert {row.key for row in _rows(keys, None)} == {primary}
+    keys.execute(announce, PROGRAM_PERSONAL, keys.device.id)
+    assert {row.key for row in _rows(keys, None)} == {primary, lent}
+    with keys.hub.pool.connection() as connection:
+        for device, found in ((keys.device, {primary, lent}), (keys.issuer, set())):
+            rows = summary.org_rows(connection, UUID(keys.org), T0, None, [UUID(device.id)])
+            assert {row.key for row in rows} == found
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", lent)
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", primary)  # an empty use is no row
     assert _rows(keys, None) == []
 

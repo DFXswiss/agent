@@ -33,11 +33,13 @@ from agent_hub.subscriptions import shared, summary, verdict
 from agent_hub.usage import binding
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _current, _decide, _log, _refused, _settings, org_credential
+from tests.platform.hub.models.test_access import _further as _released_by
 from tests.platform.hub.models.test_admin_private_access import (
     LIMIT,
     ON,
     _counted,
     _fillers,
+    _leaves,
     _obeying,
     _pass,
     _pinned_session,
@@ -84,12 +86,11 @@ def _further(keys: Keys, org: str | None = None) -> str:
     return org_credential(keys, org or _desk(keys).org, KIND)
 
 
-def _announce(keys: Keys, *devices: Any) -> None:
-    """The runners of `devices` keep the organization's subscriptions of the second program by their record ID."""
+def _announce(keys: Keys, *devices: Any, feature: str = PROGRAM_RECORDS) -> None:
+    """The runners of `devices` keep the organization's subscriptions of the second program by their record ID, or
+    announced another `feature`."""
     for device in devices:
-        keys.execute(
-            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_RECORDS, device.id
-        )
+        keys.execute("UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", feature, device.id)
 
 
 def _mark(
@@ -251,7 +252,7 @@ def test_a_record_that_needs_a_login_is_passed_over_for_the_other(
 def test_a_primary_record_the_verdict_refuses_is_passed_over_for_the_further_one(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, forged: bool
 ) -> None:
-    """The reviewer's request asks the verdict of the walk (`review_child._verified`). A primary record whose writer is
+    """The reviewer's request asks the verdict of the walk (`review_child._released`). A primary record whose writer is
     no active admin of the organization - it left, or never was one -, or whose signature a stranger made, serves no
     session: alone it falls back with `credential`, as if the organization held none. Beside a valid further one the
     reviewer runs on that one and needs the device feature, with and without a clock."""
@@ -710,6 +711,70 @@ def test_no_record_serves_a_device_without_the_organizations_key(keys: Keys) -> 
     assert {item["reason"] for item in _log(keys, session)[-1][8]} == {access.NOT_ELIGIBLE}
 
 
+# --- a member's released one ---
+
+
+def _lent(keys: Keys) -> str:
+    """A further login of the second program of the scene's reader, released for the organization."""
+    return _released_by(keys, keys.bill.scene.reader.id, 20, kind=KIND)
+
+
+def test_the_reviewer_runs_on_a_members_released_login_only_where_a_device_opens_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As a subscription of the first program a member releases: the reviewer of another member runs on it. Only a
+    device that announced `model.program_personal` opens it under its sealed use; until one did, the hub names the
+    base's model before the reviewer is asked for (`review2_fallback.task_models`) and decides the request alike."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    lent = _lent(keys)
+    [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+
+    def named() -> Any:
+        with keys.hub.pool.connection() as connection:
+            models = review2_fallback.task_models(connection, [task])
+            assert review2_fallback.of_tasks_and_models(connection, [task])[1] == models
+            return models
+
+    _announce(keys, keys.issuer)  # keeping the organization's records by ID opens no person's
+    assert named() == {task: {ASTRA: FABLE}}
+    assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
+    assert _reasons(keys) == [review2_fallback.CREDENTIAL]
+    _announce(keys, keys.issuer, feature=PROGRAM_PERSONAL)
+    assert named() == {}
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "shared", lent)
+    entries = {item["session_id"]: item for item in keys.state(keys.issuer)["sessions"]}
+    assert entries[child]["access"]["subscription_id"] == lent
+    # its owner leaves the organization: the release ends with the membership
+    _leaves(keys, _desk(keys).org, keys.bill.scene.reader.id)
+    assert named() == {task: {ASTRA: FABLE}}
+
+
+def test_the_reviewer_names_what_its_device_has_to_open(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The combination needs what the usable login needs: nothing for the organization's primary one, else its further
+    one before a member's, whose capability only newer runners announce."""
+    session, _ops, primary, further = _reviewers(keys, monkeypatch)
+    _lent(keys)
+    _announce(keys, keys.issuer, feature=PROGRAM_PERSONAL)
+    for used_up, needs in ((None, None), (primary, PROGRAM_RECORDS), (further, PROGRAM_PERSONAL)):
+        if used_up is not None:
+            _mark(keys, used_up)
+        with keys.hub.pool.connection() as connection:
+            found, why = review_child._access(
+                connection,
+                CODEX,
+                task=UUID(keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0]),
+                owner=UUID(keys.bill.scene.writer.id),
+                org=UUID(_desk(keys).org),
+                model=ASTRA,
+                now=keys.hub.clock(),
+            )
+        assert found is not None
+        assert (found.kind, found.needs, why) == (combinations.SUBSCRIPTION, needs, None)
+
+
 # --- the views ---
 
 
@@ -796,7 +861,7 @@ def test_a_record_whose_use_was_taken_back_serves_nobody(keys: Keys) -> None:
     with keys.hub.pool.connection() as connection:
         found = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
         assert [item for item in found if item.kind == KIND] == []
-        assert shared.org_further(connection, org, KIND) == ()
+        assert shared.released_in(connection, [org], None, kinds=(KIND,)) == []
         assert access.org_record(connection, UUID(org), KIND) is None
     assert not _program_offered(keys, org)
 
@@ -880,21 +945,17 @@ def test_a_pass_reads_the_records_of_an_admins_organization_once(keys: Keys, mon
     _obeying(keys)  # only an order a runner carries out is a placement that counts
     _announce(keys, keys.device)
     second = _pinned_session(keys, org_id=private)
-    read: list[str] = []
-    real_admin, real_org = shared.admin_further, shared.org_further
+    read: list[str | None] = []
+    released = shared.released_in
 
-    def admin_further(*args: Any) -> Any:
-        read.append("admin")
-        return real_admin(*args)
+    def counted(*args: Any, **named: Any) -> Any:
+        if "private" in named:  # not the read of the hold by urgency (`access.figure_org`)
+            read.append(named["private"])
+        return released(*args, **named)
 
-    def org_further(*args: Any) -> Any:
-        read.append("org")
-        return real_org(*args)
-
-    monkeypatch.setattr(shared, "admin_further", admin_further)
-    monkeypatch.setattr(shared, "org_further", org_further)
+    monkeypatch.setattr(access, "released_in", counted)
     _pass(keys, [first, second])
-    assert sorted(read) == ["admin", "org"]
+    assert read == [private]
     assert {_current(keys, session)[3] for session in (first, second)} == {primary, further}
 
 
@@ -914,6 +975,7 @@ def test_the_further_records_count_toward_the_volume_bound(keys: Keys) -> None:
     order = _decide(keys, session, T0 + timedelta(seconds=1))
     assert not (order is not None and order.source == access.SHARED), order
     with keys.hub.pool.connection() as connection:
-        assert shared.admin_further(connection, private, [keys.org], KIND) == {}
-        assert shared.admin_further(connection, private, [], KIND) == {}
-        assert UUID(further) in shared.org_further(connection, keys.org, KIND)
+        orgs = [private, keys.org]
+        assert shared.released_in(connection, orgs, None, kinds=(KIND,), private=private) == []
+        found = shared.released_in(connection, [keys.org], None, kinds=(KIND,))
+        assert UUID(further) in {release.id for release in found}

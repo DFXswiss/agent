@@ -24,8 +24,8 @@ like the attempt of a main session:
   attempt takes over its own combination (`hub.session_combination`) in the same transaction, so its access, device
   state and relay read it as they read the refused child (its operations are bounded by its `review` profile alone,
   like those of any review subagent, ADR-1882 as amended on 2026-12-23), and it goes only
-  to a device that announced that program's runtime, at its creation and in the sweep - and while only a further
-  subscription of the organization is usable, only to one that opens it. Its access is judged again at that moment by
+  to a device that announced that program's runtime, at its creation and in the sweep - and while only a
+  subscription not every runner opens is usable, only to one that opens it. Its access is judged again at that moment by
   the rule of its request (`usable`, `agent_hub.agents.review_child.usable`): the attempt takes the combination found
   now with the device feature it needs (`agent_hub.agents.combinations.Combination.needs`), and when none is usable it
   falls back at once with that reason, `quota` or `credential` (`Plan.unusable`). A task that has read production
@@ -193,7 +193,7 @@ def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
 
 def needed(connection: Connection, reviewer: Reviewer | None, now: datetime) -> str | None:
     """The device feature the access of a waiting attempt needs now besides its program's runtime, for the sweep
-    (`Combination.needs`: `model.program_records` while only a further subscription of the organization is usable). None
+    (`Combination.needs`, while only a subscription is usable that not every runner of the program opens). None
     for every other child, for one on an API key, which needs no record of the organization, without a statement, and
     for one no combination of which is usable any more: it goes to a device of its program, whose access decision then
     judges it, as that of every session whose access ends while it waits."""

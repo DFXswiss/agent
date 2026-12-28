@@ -113,7 +113,8 @@ class Combination:
     kind: str
     needs: str | None = field(default=None, compare=False)
     """A device feature the session needs besides the program's runtime (`runtime_feature`), None as a rule: a reviewer
-    whose only usable subscription is a further record of its organization (`agent_hub.agents.review_child`, ADR-1882).
+    whose only usable subscription is one not every runner opens, a further record of its organization or a member's
+    released one (`agent_hub.agents.review_child`, `agent_hub.subscriptions.shared.Release.needs`, ADR-1882).
     No part of the row: two combinations are equal whatever they need."""
     by_hub: bool = field(default=False, compare=False)
     """The hub chose the program among those the task may run (`agent_hub.agents.choice`), nobody named it: the task's

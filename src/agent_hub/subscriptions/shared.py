@@ -74,9 +74,9 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   own accesses, as while the switch is off; the count is read at every call like the membership (in a pass of
   `decide_again` once per private organization and organization set) and only when the rule names an organization,
   and a change of the verdict of the organization's observation - the readings without a device - is logged once. The
-  read of the records a reading serves - the releases (`released_in` with `private`) and the records of the second
-  program (`admin_records`) - judges the aggregate bound again in the same statement and fails closed, so the verdict
-  and the records it governs come from one snapshot, whatever is committed between the count and that read. The
+  read of the records a reading serves, of either program (`released_in` with `private`), judges the aggregate bound
+  again in the same statement and fails closed, so the verdict and the records it governs come from one snapshot,
+  whatever is committed between the count and that read. The
   accounting of a use already ordered (`admin_orgs` without `devices`) counts nothing and keeps that use. The runner
   reads no count: it admits only what the hub orders, and the hub orders nothing of a withheld organization's admin
   organizations.
@@ -134,11 +134,9 @@ KINDS = (*FIRST_PROGRAM, *sorted(ORG_PROGRAM_FAMILIES))
 """The subscription kinds of both programs."""
 
 
-def walk_kinds() -> tuple[str, ...]:
-    """The kinds whose releases the walk of the access decision, the lists that show it and a device that named no
-    others read by the one rule (`released_in`). A person's released record of a further program is not among them yet
-    (ADR-1882, amendment of 2026-12-27, "Not built yet"); this is the one place that says so."""
-    return FIRST_PROGRAM
+PROGRAM_NEEDS = (PROGRAM_RECORDS, PROGRAM_PERSONAL)
+"""What a runner announces to open the logins of a further program that are not an organization's primary one: an
+organization's, a person's (`Release.needs`)."""
 
 
 RELEASABLE = "NOT ({c}.is_primary AND {c}.owner_kind = 'user')"
@@ -172,6 +170,12 @@ RELEASED = (
 """The candidates and, per record, the organizations of `orgs` its use names that its owner is an active member of."""
 
 
+def unnamed_kinds() -> tuple[str, ...]:
+    """The kinds a runner reads whose releases name none: one from before `model.program_personal` takes every row of
+    its state for a record of the first program (`agent_hub.subscriptions.store.shared_for`)."""
+    return FIRST_PROGRAM
+
+
 @dataclass(frozen=True)
 class Release:
     """A subscription the rule releases for some of the asked organizations (module docstring): `named` the ones its use
@@ -196,12 +200,14 @@ class Release:
         """Every asked organization whose sessions may use it, sorted."""
         return sorted({*self.named, *self.pooled})
 
-    def orderable(self) -> bool:
-        """Whether the access decision gives it to a session of these organizations: every release of the first
-        program, and of a further one those an organization holds itself - the walk of the decision reads no person's
-        released ones yet (ADR-1882, amendment of 2026-12-27, "Not built yet"), so nothing that says how much the
-        organization's sessions have left counts them."""
-        return self.family() is None or str(self.owner) in self.named
+    def needs(self) -> str | None:
+        """What a device's runner must have announced to open it for a session (`PROGRAM_NEEDS`), None when every runner
+        of its program does: every release of the first program, and of a further one an organization's primary login.
+        Another login of an organization needs `model.program_records`; a person's released one is opened under its
+        sealed use, which needs `model.program_personal` (ADR-1882)."""
+        if self.family() is None or self.primary:
+            return None
+        return PROGRAM_RECORDS if str(self.owner) in self.orgs() else PROGRAM_PERSONAL
 
 
 def released_read(orgs: Sequence[str], platform: PlatformState | None, kinds: Sequence[str]) -> kept.Read:
@@ -297,20 +303,6 @@ def _own_only(found: Sequence[Release], private: str) -> list[Release]:
     return own
 
 
-ORG_FURTHER = (
-    "SELECT c.id FROM hub.credential c WHERE c.owner_id = %s AND c.kind = %s AND c.owner_kind = 'org'"
-    " AND NOT c.is_primary AND " + SERVES_OWNER.format(c="c") + " ORDER BY c.id"
-)
-"""The further records of one kind an organization holds that serve it (`org_further`), by the index
-`credential_owner_kinds`."""
-ORG_HELD = (
-    "SELECT c.id, c.is_primary FROM hub.credential c WHERE c.owner_id = %s AND c.kind = %s AND c.owner_kind = 'org'"
-    " AND " + SERVES_OWNER.format(c="c") + " ORDER BY c.is_primary DESC, c.id"
-)
-"""The primary and the further records of one kind an organization holds that serve it (`org_held`), by the same
-index."""
-
-
 @dataclass(frozen=True)
 class Shared:
     """A subscription of another owner the caller's sessions may use, and how (module docstring)."""
@@ -401,15 +393,25 @@ def unopened(connection: Connection, releases: Sequence[Release]) -> set[UUID]:
     one of an organization until a device keeps those by ID, a person's until one opens them under the sealed use
     (`taking_further`); never an organization's primary one. At most one statement per capability, none without such a
     release."""
-    further = [release for release in releases if release.family() is not None and not release.primary]
     found: set[UUID] = set()
-    for feature, asked in (
-        (PROGRAM_RECORDS, [release for release in further if str(release.owner) in release.orgs()]),
-        (PROGRAM_PERSONAL, [release for release in further if str(release.owner) not in release.orgs()]),
-    ):
+    for feature in PROGRAM_NEEDS:
+        asked = [release for release in releases if release.needs() == feature]
         opening = taking_further(connection, {org for release in asked for org in release.orgs()}, feature)
         found.update(release.id for release in asked if opening.isdisjoint(release.orgs()))
     return found
+
+
+def opened_in(connection: Connection, org: UUID | str, releases: Sequence[Release]) -> list[Release]:
+    """Those of `releases` a device of the one organization `org` runs a session on (`Release.needs`,
+    `taking_further`), in their order: what an answer about the sessions of `org` counts that knows no device - the
+    picker, the reviewer's request, the outage. At most one statement per capability, none without a release that needs
+    one."""
+    missing = {
+        feature
+        for feature in {release.needs() for release in releases} - {None}
+        if feature is not None and not taking_further(connection, [org], feature)
+    }
+    return [release for release in releases if release.needs() not in missing]
 
 
 STILL_USABLE = (
@@ -446,19 +448,6 @@ def usable_names(user: UUID, pairs: Collection[tuple[UUID, str]], platform: Plat
 def without_device(reading: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """A reading as somebody who is not the owner sees it: without the measuring device."""
     return None if reading is None else {key: value for key, value in reading.items() if key != "device_id"}
-
-
-def org_further(connection: Connection, org: UUID | str, kind: str) -> tuple[UUID, ...]:
-    """The further records of `kind` the organization holds that serve it (`SERVES_OWNER`), by ID (ADR-1882: beside its
-    primary one, `agent_hub.models.access.org_record`); one statement however many they are."""
-    return tuple(UUID(str(row[0])) for row in connection.execute(ORG_FURTHER, (org, kind)).fetchall())
-
-
-def org_held(connection: Connection, org: UUID | str, kind: str) -> tuple[tuple[UUID, bool], ...]:
-    """The records of `kind` the organization holds that serve it (`SERVES_OWNER`), each with whether it is the primary
-    one, that one first, then by ID (the placement, `agent_hub.scheduler.reach`); one statement."""
-    rows = connection.execute(ORG_HELD, (org, kind)).fetchall()
-    return tuple((UUID(str(record)), bool(primary)) for record, primary in rows)
 
 
 # --- an admin's private organization (ADR-1907) --------------------------------------------------------------------
@@ -647,7 +636,7 @@ CANDIDATES = (
 """The candidates of each private organization `q.org` over exactly the organizations `served` names for it - itself
 and the organizations the asking reader retained for it (`withheld`) -, counted up to `over` and no further: every
 subscription of either program (`FURTHER`) whose use names one of those organizations its owner is an active member of
-(or is, so also those organizations' own records that `ADMIN_RECORDS` and `ADMIN_FURTHER` read), and every one whose use
+(or is, so also those organizations' own records), and every one whose use
 puts it into the operator's pool (counted whether or not the pool is granted, so at least as many as any reading of the
 same organizations serves), each record once. The counting statement of ADR-1907 (Consequences) is the
 same over the organizations of the rule alone.
@@ -669,7 +658,7 @@ COUNTED = (
 )
 """A read of served records together with the aggregate count of its one private organization (`CANDIDATES` over the
 organizations it asks), in one statement and so from one snapshot: the count in every row, and one row with the count
-alone when no record is found (`RELEASED_BOUNDED`, `ADMIN_RECORDS`). The count is a `MATERIALIZED` common table
+alone when no record is found (`RELEASED_BOUNDED`). The count is a `MATERIALIZED` common table
 expression, so it runs once: as a subquery the planner may place it inside the join and count again for every record
 read."""
 RELEASED_BOUNDED = (
@@ -684,24 +673,6 @@ RELEASED_BOUNDED = (
 )
 """`RELEASED` of a private organization and the organizations of its reading (`released_in` with `private`), with the
 aggregate count of both programs over exactly those organizations, in `RELEASED`'s order."""
-ADMIN_RECORDS = COUNTED.format(
-    columns="r.owner_id::text, r.id",
-    rows="SELECT c.owner_id, c.id FROM hub.credential c WHERE c.owner_id = ANY(%(admin)s::uuid[])"
-    " AND c.kind = %(kind)s AND c.owner_kind = 'org' AND c.is_primary AND " + SERVES_OWNER.format(c="c"),
-)
-"""The primary records of one kind of the organizations a private organization is served for (`admin_records`: probes
-of the unique index `credential_owner_primary`), with the aggregate count of both programs over the private
-organization and those organizations."""
-ADMIN_FURTHER = (
-    COUNTED.format(
-        columns="r.owner_id::text, r.id",
-        rows="SELECT c.owner_id, c.id FROM hub.credential c WHERE c.owner_id = ANY(%(admin)s::uuid[])"
-        " AND c.kind = %(kind)s AND c.owner_kind = 'org' AND NOT c.is_primary AND " + SERVES_OWNER.format(c="c"),
-    )
-    + " ORDER BY r.owner_id, r.id"
-)
-"""The further records of one kind of the same organizations (`admin_further`: by the index `credential_owner_kinds`),
-with the same aggregate count."""
 _NOTED: dict[str, tuple[int, bool]] = {}
 """The newest observation of `withheld` this process logged per private organization (`_note`): its stamp and its
 verdict; only a change is logged, never one per request. Only the readings without a device are observed (`withheld`,
@@ -778,7 +749,7 @@ def _bounded_names(private: str, orgs: Sequence[str]) -> dict[str, Any]:
 
 
 def _closed(private: str, counted: int, read: str) -> None:
-    """Log a read of served records that failed closed (`released_in` with `private`, `admin_records`): the private
+    """Log a read of served records that failed closed (`released_in` with `private`): the private
     organization's ID, the count up to the bound and what was read, nothing of its subscriptions."""
     LOG.warning(
         "admin_private_closed org=%s candidates=%d bound=%d read=%s", private, counted, ADMIN_PRIVATE_LIMIT, read
@@ -804,49 +775,6 @@ def admin_within_bound(connection: Connection, private: str, orgs: Sequence[str]
     return True
 
 
-def admin_records(
-    connection: Connection, private: UUID | str, admin: Sequence[UUID | str], kind: str
-) -> dict[str, UUID]:
-    """The primary records of `kind` the organizations `admin` hold - the organizations the private organization
-    `private` is served for (ADR-1907, "The organization's own subscription of the second program") -, by organization;
-    nothing is read without `admin`. The records served of the second program: the decision's walk
-    (`agent_hub.models.access._program_reads`), the model picker (`agent_hub.models.choice._family_pool`) and the
-    Review 2 reviewer (`agent_hub.agents.review_child._access`) read them here. Like `released_in` with `private` the
-    read judges the volume bound again in its own statement (`ADMIN_RECORDS`: the aggregate count of `CANDIDATES` over
-    `private` and `admin`, both programs, and the records from one snapshot) and fails closed: above
-    `ADMIN_PRIVATE_LIMIT` no record of `admin` is served (the private organization's own record is read on its own,
-    `access.org_record`)."""
-    return dict(_admin_held(connection, private, admin, kind, ADMIN_RECORDS))
-
-
-def admin_further(
-    connection: Connection, private: UUID | str, admin: Sequence[UUID | str], kind: str
-) -> dict[str, tuple[UUID, ...]]:
-    """The further records of `kind` the organizations `admin` hold (ADR-1882), by organization, each organization's by
-    ID: read and bounded exactly as their primary ones (`admin_records`, `ADMIN_FURTHER`)."""
-    found: dict[str, list[UUID]] = {}
-    for owner, record in _admin_held(connection, private, admin, kind, ADMIN_FURTHER):
-        found.setdefault(owner, []).append(record)
-    return {owner: tuple(records) for owner, records in found.items()}
-
-
-def _admin_held(
-    connection: Connection, private: UUID | str, admin: Sequence[UUID | str], kind: str, statement: str
-) -> list[tuple[str, UUID]]:
-    """The organizations and records `statement` reads (`admin_records`, `admin_further`), none above the volume bound
-    its own count judges."""
-    if not admin:
-        return []
-    orgs = sorted({str(org) for org in admin})
-    names = {**_bounded_names(str(private), orgs), "admin": orgs, "kind": kind}
-    rows = pinned(connection, statement, names)
-    counted = int(rows[0][0])
-    if counted > ADMIN_PRIVATE_LIMIT:
-        _closed(str(private), counted, "records")
-        return []
-    return [(str(owner), UUID(str(record))) for _counted, owner, record in rows if owner is not None]
-
-
 def taking_further(connection: Connection, orgs: Iterable[UUID | str], feature: str = PROGRAM_RECORDS) -> set[str]:
     """The organizations of `orgs` one of whose devices can run a session on a further record of the second program
     (ADR-1882): an active one assigned to a workgroup of the organization whose runner announced `feature` - by default
@@ -855,27 +783,22 @@ def taking_further(connection: Connection, orgs: Iterable[UUID | str], feature: 
     could order the record (`access._program_reads`), so nothing that says what can start counts it - the reviewer,
     the live read of a task that cannot start the preferred model, the model picker -, and a list of the
     organization's subscriptions shows it as not usable (`Shared.opened`). Every caller asks only for an organization
-    it already found a further record of."""
+    it already found such a record for."""
     wanted = sorted({str(org) for org in orgs})
     if not wanted:
         return set()
     return {str(row[0]) for row in connection.execute(TAKES_FURTHER, {"orgs": wanted, "records": feature})}
 
 
-RECORDS_DEVICES = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
-"""Those of some devices whose runner announced `model.program_records` (`records_devices`)."""
+ANNOUNCING = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
+"""Those of some devices whose runner announced a capability (`announcing`), by the primary key of `hub.device`."""
 
 
-def records_devices(connection: Connection, devices: Iterable[UUID | str]) -> list[UUID]:
-    """Those of `devices` whose runner keeps the further records of the second program by ID (ADR-1882,
-    `PROGRAM_RECORDS`): the condition of the decision on one device (`access.Facts.takes_further`) for several."""
+def announcing(connection: Connection, devices: Iterable[UUID | str], feature: str) -> list[UUID]:
+    """Those of `devices` whose runner announced `feature` (`PROGRAM_NEEDS`): the condition of the decision on one
+    device (`access.Facts.opens`) for several."""
     asked = sorted({str(device) for device in devices})
-    return [UUID(str(row[0])) for row in connection.execute(RECORDS_DEVICES, (asked, PROGRAM_RECORDS)).fetchall()]
-
-
-def takes_further(connection: Connection, org: UUID | str) -> bool:
-    """`taking_further` of the one organization `org`."""
-    return bool(taking_further(connection, [org]))
+    return [UUID(str(row[0])) for row in connection.execute(ANNOUNCING, (asked, feature)).fetchall()]
 
 
 def withheld(
@@ -890,7 +813,7 @@ def withheld(
     that serves (`admin_orgs` with or without a device, `admin_orgs_of`, `admin_private_of`) counts the set it returns
     and drops it when withheld, so the decision, the second program's walk, the reviewer, the views, the hold by
     urgency and the occasions all see such an organization with its own accesses only; the read of the records served
-    holds the bound again itself, in the same statement (`released_in` with `private`, `admin_records`).
+    holds the bound again itself, in the same statement (`released_in` with `private`).
 
     `note`: whether this reading is the organization's observation whose changes are logged (`_note`): only the
     readings without a device are (`admin_orgs` without a device, `admin_orgs_of`, `admin_private_of`), which count one
@@ -1002,7 +925,7 @@ def admin_orgs_by_device(
     count grows with the organizations it is over, so a union within the bound holds every device's set within it,
     and the verdict is the one the decision makes over each device's set. A union above the bound keeps every device
     with the private organization's own accesses only (each with no organization): the reads of the served records
-    over the union fail closed then anyway (`released_in` with `private`, `admin_records`, `admin_further`), so one
+    over the union fail closed then anyway (`released_in` with `private`), so one
     count of a constant cost decides what a count per distinct set - one more per set, up to one per candidate -
     decided (Review 2 of #2397 at 008f614). Empty while `on` is false (no statement) or without `devices`."""
     if not on or not devices:

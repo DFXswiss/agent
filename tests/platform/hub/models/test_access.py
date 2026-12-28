@@ -226,6 +226,11 @@ def test_the_walk_of_the_hosted_orchestrator() -> None:
     assert access.pooled(lambda _step: False, STEPS.__getitem__) == access.Outcome()
     waiting = Step(USED_UP, SHARED, "record", LATER)
     assert access.pooled(lambda _step: True, {OPERATOR: waiting}.__getitem__).releases == [(LATER, OPERATOR, waiting)]
+    # another one of the organization's is used up for a time nobody knows: its next try is a time to look again
+    beside = Step(USED_UP, SHARED, "record", LATER, again=T0)
+    found = access.pooled(lambda _step: True, {OPERATOR: beside}.__getitem__)
+    assert found.releases == [(LATER, OPERATOR, beside), (T0, OPERATOR, None)]
+    assert access.order_of(found, depth=0, credit_exhausted=False) == Order("subscription", SHARED, "record", T0, False)
 
 
 def test_the_order_of_an_outcome() -> None:
@@ -469,20 +474,22 @@ def _further(
     orgs: list[str] | None = None,
     pool: bool = False,
     forged: bool = False,
+    kind: str = "claude_subscription",
 ) -> str:
-    """A further subscription of `owner` released for the organization (or `orgs`, or the pool) with a reading whose
-    five-hour window is `used` percent full (or with `windows`; without either: never read); its record ID. The record
-    is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity, so it verifies by the
-    hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key instead. The record is
-    written now, at the hub's time, as the credential routes write it (`agent_hub.models.limits` judges a refusal by
-    that time)."""
+    """A further subscription of `owner`, of the program of `kind`, released for the organization (or `orgs`, or the
+    pool) with a reading whose five-hour window is `used` percent full (or with `windows`; without either: never read);
+    its record ID. The record is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity,
+    so it verifies by the hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key
+    instead. The record is written now, at the hub's time, as the credential routes write it (`agent_hub.models.limits`
+    judges a refusal by that time)."""
     record = uuid7()
-    header, ct, sig = _sealed(keys, record, owner, forged=forged)
+    header, ct, sig = _sealed(keys, record, owner, forged=forged, kind=kind)
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, 'user', %s, false)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'user', %s, false)",
         record,
         owner,
+        kind,
         header,
         ct,
         sig,
@@ -1266,25 +1273,6 @@ def test_the_order_between_the_kinds_with_the_owners_own_accesses(keys: Keys) ->
     keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", writer)
     assert _decide(keys, session, T0) == Order(wait_until=T0 + access.RECHECK, reason=access.UNAVAILABLE)
     assert _candidates(keys, session)[pooled]["reason"] == "not_eligible"
-
-
-def test_a_duplicate_own_subscription_serves_from_the_organizations(keys: Keys) -> None:
-    """HOT-39: the account of the owner's own subscription already is a subscription of one of the owner's
-    organizations, so the session takes that one without any crossing consent."""
-    writer = keys.bill.scene.writer.id
-    pooled = _further(keys, writer, 20)
-    _record(keys, writer, "claude_subscription")
-    session = _session(keys)
-    assert _decide(keys, session, T0) == Order("subscription", "own")
-    keys.execute(
-        "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
-        " SELECT id, owner_id, %s, %s, 'measured' FROM hub.credential WHERE owner_id = %s"
-        " AND kind = 'claude_subscription'",
-        "ab" * 32,
-        T0,
-        writer,
-    )
-    assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
 
 
 def test_dfx_access_on_the_sessions_device(keys: Keys) -> None:

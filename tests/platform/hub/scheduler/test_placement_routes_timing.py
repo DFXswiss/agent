@@ -57,6 +57,8 @@ from tests.platform.hub.scheduler.test_reach import FIRST, SECOND, by_default, c
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIES, V7, HubTime, _at_hub, _estate, _ok
 from tests.platform.hub.tasks.support import Desk
 
+pytestmark = pytest.mark.usefixtures("unsigned_records")
+"""The records of these tests are inserted by SQL, without a signature."""
 BOUND = 0.1
 """ADR-1191 section 1: every request within 100 ms, each single one."""
 STATEMENTS = 25

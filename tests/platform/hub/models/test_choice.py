@@ -225,7 +225,7 @@ def test_a_member_without_an_own_record_may_choose_the_organizations_subscriptio
 ) -> None:
     """ADR-1882 as amended on 2026-12-21: the organization's subscription of the second program serves every session of
     the organization, so a member without an own record of the family sees its models selectable on the organization's
-    pool (`choice._family_pool` with `access.org_record`); the API key stays the member's own. Another organization's
+    pool (`choice.shared_with`); the API key stays the member's own. Another organization's
     record makes nothing selectable here."""
     from tests.platform.hub.models.test_access import org_credential  # noqa: PLC0415 - that module imports this one
 

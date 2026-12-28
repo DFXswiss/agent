@@ -46,13 +46,13 @@ def test_the_question_answers_within_100_ms_while_every_device_that_opens_them_w
 
     def ask() -> None:
         with keys.hub.pool.connection() as connection:
-            asked.append(shared.takes_further(connection, desk.org))
+            asked.append(bool(shared.taking_further(connection, [desk.org])))
 
     def register() -> None:
         response = ops.register({**ops.request(session, "subagent.request"), **review})
         assert response.status_code == 200, response.text
 
-    figures = {"takes_further (300 devices with the feature, 60,000 assignments elsewhere)": _slowest(ask)}
+    figures = {"taking_further (300 devices with the feature, 60,000 assignments elsewhere)": _slowest(ask)}
     at_hub = timing.Timings()
     with monkeypatch.context() as patched:
         patched.setattr(timing, "TIMINGS", at_hub)
@@ -70,6 +70,6 @@ def test_the_question_answers_within_100_ms_while_every_device_that_opens_them_w
             (devices_elsewhere, bytes(64), keys.hub.clock()),
         )
     quiet(migrated_db, "hub.central_certificate")
-    figures["takes_further (300 central executors, 60,000 assignments elsewhere)"] = _slowest(ask)
+    figures["taking_further (300 central executors, 60,000 assignments elsewhere)"] = _slowest(ask)
     assert asked == [False] * 2 * TRIES
     _report(figures)

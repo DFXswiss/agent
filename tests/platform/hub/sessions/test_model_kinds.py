@@ -114,8 +114,6 @@ def test_a_hosted_orchestrator_accepts_the_subscription_of_its_program_whatever_
 ORG, ADMINED, POOLED, ELSEWHERE = (str(uuid4()) for _ in range(4))
 OWNER = uuid4()
 FIRST_ONLY = frozenset(FIRST_PROGRAM)
-WALKED = shared.walk_kinds()
-"""The kinds whose releases the walk of the access decision reads now."""
 
 
 class _Records:
@@ -135,10 +133,10 @@ def _rule(
     monkeypatch: pytest.MonkeyPatch,
     *releases: Release,
     admin_on: bool | None = False,
-    walk: tuple[str, ...] = KINDS,
+    unopened: tuple[UUID, ...] = (),
 ) -> list[Any]:
     """The release rule answers `releases`, the private organization `ORG` is served for `ADMINED` while the switch is
-    on; None: before the first binding. The walk reads the releases of `walk`, by default of every kind. Every read of
+    on; None: before the first binding. No device of their organizations opens the records `unopened`. Every read of
     the rule: its organizations, the platform's state and the kinds."""
     asked: list[Any] = []
 
@@ -155,7 +153,7 @@ def _rule(
     monkeypatch.setattr(model_kinds, "platform_state", lambda _connection, _key: "verified")
     monkeypatch.setattr(shared, "admin_orgs_by", admin_orgs_by)
     monkeypatch.setattr(shared, "released_in", released_in)
-    monkeypatch.setattr(shared, "walk_kinds", lambda: walk)
+    monkeypatch.setattr(shared, "unopened", lambda _connection, _releases: set(unopened))
     return asked
 
 
@@ -185,19 +183,18 @@ def test_a_further_subscription_counts_only_where_the_release_rule_gives_it(
 
 
 @each_kind()
-def test_a_released_subscription_counts_only_while_the_walk_reads_its_kind(
-    monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+@pytest.mark.parametrize("opened", [True, False])
+def test_a_released_subscription_counts_only_while_a_device_opens_it(
+    monkeypatch: pytest.MonkeyPatch, subscription_kind: str, opened: bool
 ) -> None:
-    """The rule releases both programs, the access decision takes only what `shared.walk_kinds` names: a record of
-    another kind starts nothing and costs no read."""
+    """The rule releases both programs alike; a record no device of the organization opens starts no attempt."""
     record = uuid4()
-    rule = _rule(monkeypatch, _release(record, ORG, kind=subscription_kind), walk=WALKED)
+    released = _release(record, ORG, kind=subscription_kind)
+    rule = _rule(monkeypatch, released, unopened=() if opened else (record,))
     connection: Any = _Records((record, record), kind=subscription_kind)
     found = model_kinds.released(connection, {record: _waiting(kinds=frozenset({subscription_kind}))})
-    if subscription_kind in WALKED:
-        assert (found, len(connection.asked), rule) == ({record}, 1, [([ORG], "verified", WALKED)])
-    else:
-        assert (found, len(connection.asked), rule) == (set(), 0, [])
+    assert found == ({record} if opened else set())
+    assert (len(connection.asked), rule) == (1, [([ORG], "verified", KINDS)])
 
 
 @each_kind()

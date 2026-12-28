@@ -503,7 +503,7 @@ def test_a_further_subscription_counts_only_when_it_serves_the_task(
     lacking(desk, case, first)
     desk.transition(first, "failed", case.reason)
     causes = [row["recovery_cause"] for row in mains(desk, task)]
-    if walked(case, release):
+    if walked(release):
         assert causes == [None, case.reason]
     else:
         assert causes == [None]

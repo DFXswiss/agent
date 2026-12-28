@@ -33,7 +33,8 @@ normally within a quarter of an hour; a renewal by a device keeps the login and 
   the record `subscription` of the owner, or the owner's primary record when it is None; a record that is gone is left
   alone.
 - `duplicate_owners(connection, owners, kind)`: the owners among `owners` (all owners when None) whose primary record is
-  a duplicate.
+  a duplicate. Whoever chooses a subscription asks it for the kind of the session's program: the walk of the access
+  decision, the placement, the choice of a new task's program, the model picker and a reviewer's request.
 - `same(connection, owner, ref, kind)`: an upload of the owner's primary record is a login of the account its current
   version was named with - the upload of that version named `ref` and no measurement of another account replaced
   the naming since; never for an upload that names no account, and never by a measured naming alone. A new version
@@ -53,12 +54,12 @@ import psycopg
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.errors import HubError
-from agent_hub.subscriptions.shared import OWNER_IN_ORG, RELEASABLE, walk_kinds
+from agent_hub.subscriptions.shared import OWNER_IN_ORG, RELEASABLE, unnamed_kinds
 
 Connection = psycopg.Connection[Any]
 DUPLICATE = "subscription_duplicate_account"
-FIRST = walk_kinds()[0]
-"""The kind a caller means that names none: the one the walk of the access decision reads."""
+FIRST = unnamed_kinds()[0]
+"""The kind a caller means that names none."""
 
 SETTLED = "interval '1 minute'"
 """How long after a new version of a record a reading may still come from the token of the former one: a device reads

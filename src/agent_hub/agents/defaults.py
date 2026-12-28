@@ -49,7 +49,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.shared import released_in, serving, walk_kinds
+from agent_hub.subscriptions.shared import released_in, serving
 
 Connection = psycopg.Connection[Any]
 STORED = (
@@ -77,14 +77,17 @@ def _pooled(connection: Connection, org: UUID, user: UUID, root_key: bytes, *, a
     included while the verified platform log grants it (ADR-818 section 3, the candidates of
     `agent_hub.models.access`) - for an admin's private organization also through the organizations its owner `user` is
     an active admin of (ADR-1907, `shared.serving`), as the decision places its sessions; `admin_on`: the switch
-    `admin_private_accesses` of the caller's configuration."""
+    `admin_private_accesses` of the caller's configuration. Asked for the program with DFX access, which stands beside
+    these subscriptions; those of another program take part as logins of their own (`agent_hub.agents.choice`)."""
+    from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
     from agent_hub.subscriptions import verdict  # noqa: PLC0415 - the records it reads import this module
 
     platform = platform_state(connection, root_key)
     served = serving(connection, org, user, on=admin_on)
     # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
     private = str(org) if len(served) > 1 else None
-    releases = released_in(connection, served, platform, kinds=walk_kinds(), private=private)
+    kind = access.record_kind("subscription", None)
+    releases = released_in(connection, served, platform, kinds=(kind,), private=private)
     records = [(release.id, release.owner) for release in releases]
     return bool(records) and verdict.VERIFIED in verdict.of_records(connection, records, platform).values()
 

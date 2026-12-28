@@ -14,6 +14,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.scheduler import load, reach, settings
 from agent_hub.scheduler.core import Placement
 from tests.platform.hub.device.support import org_device_scene
@@ -22,15 +23,23 @@ from tests.platform.hub.scheduler.test_core import NOW
 from tests.platform.hub.scheduler.test_reach import (
     FIRST,
     SECOND,
+    WALKS,
     both_devices,
     crossing,
+    features,
+    holds_key,
     lacking,
     own_key,
     own_record,
+    program_record,
     refuse,
+    released,
     stored,
 )
 from tests.platform.hub.tasks.support import Desk
+
+pytestmark = pytest.mark.usefixtures("unsigned_records")
+"""The records of these tests are inserted by SQL, without a signature."""
 
 
 @pytest.fixture
@@ -45,10 +54,11 @@ def desk(world: World) -> Iterator[Desk]:
     settings.unbind()
 
 
-def pooled(desk: Desk, owner: str) -> str:
-    """A further subscription of the first program that `owner` puts into the operator's pool, released for no
+def pooled(desk: Desk, owner: str, walk: reach.Walk = FIRST) -> str:
+    """A further subscription of the program of `walk` that `owner` puts into the operator's pool, released for no
     organization by name; its record ID."""
     record = stored(desk, owner)
+    desk.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", walk.own_kind, record)
     desk.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
         " VALUES (%s, %s, true, '[]'::jsonb, %s)",
@@ -64,6 +74,7 @@ def granting(org: str, *operators: str) -> Any:
     return SimpleNamespace(
         operator_subscribed=lambda asked: str(asked) == str(org),
         has_role=lambda user, role: role == "operator" and user in operators,
+        excluded=lambda _state: frozenset(),
     )
 
 
@@ -75,13 +86,45 @@ def _found(desk: Desk, walk: reach.Walk, platform: Any) -> reach.Subscriptions:
         )
 
 
-def test_the_pool_counts_on_a_platform_device_alone(desk: Desk) -> None:
+@WALKS
+def test_the_pool_counts_on_a_platform_device_alone(desk: Desk, walk: reach.Walk) -> None:
     writer, platform, other = desk.scene.writer.id, desk.scene.device.id, desk.scene.other_device.id
-    record = pooled(desk, writer)
-    found = _found(desk, FIRST, granting(desk.org, writer))
+    record = pooled(desk, writer, walk)
+    features(desk, PROGRAM_PERSONAL, platform, other)  # what a person's of the second program needs
+    found = _found(desk, walk, granting(desk.org, writer))
     assert found.released == ((record, writer),)
     assert found.served == {platform: frozenset({record}), other: frozenset()}
     assert lacking(desk, found) == {other}
+
+
+@WALKS
+@pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
+def test_a_record_counts_on_the_devices_whose_verdict_verifies_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, walk: reach.Walk, there: bool
+) -> None:
+    """The decision judges a record with the verified platform state on a platform device and without it on every other
+    one (`agent_hub.models.access.Facts.platform`), so the two may differ: the record counts only where it verifies."""
+    platform, other = desk.scene.device.id, desk.scene.other_device.id
+    if walk.program is None:
+        record = released(desk, desk.org)
+    else:
+        holds_key(desk, desk.org, platform, other)
+        features(desk, PROGRAM_RECORDS, platform, other)
+        record = program_record(desk, desk.org, "org", primary=False)
+
+    def verified(_connection: Any, records: Any, _walk: Any, state: Any) -> list[Any]:
+        return list(records) if (state is not None) is there else []
+
+    monkeypatch.setattr(reach, "_verified", verified)
+    found = _found(desk, walk, granting(desk.org))
+    assert [item for item, _owner in found.released] == [record]
+    assert found.served == {
+        platform: frozenset({record} if there else ()),
+        other: frozenset(() if there else {record}),
+    }
+    assert lacking(desk, found) == {other if there else platform}
+    # without the platform state every device is judged without it
+    assert [item for item, _owner in _found(desk, walk, None).released] == ([] if there else [record])
 
 
 @pytest.mark.parametrize("missing", ["platform-log", "grant", "role", "program"])

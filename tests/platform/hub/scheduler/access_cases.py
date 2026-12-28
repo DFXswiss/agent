@@ -13,8 +13,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.db.arrays import uuid_array
-from agent_hub.device.features import AGENT_CODEX
-from agent_hub.subscriptions.shared import walk_kinds
+from agent_hub.device.features import AGENT_CODEX, PROGRAM_PERSONAL
 from tests.platform.hub.conftest import admin_params
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
@@ -72,15 +71,20 @@ RELEASES = {"to nobody": None, "to another organization": "other", "to the task'
 WALKS = {"first program": FIRST_SUBSCRIPTION, "first program, pinned": FIRST_PINNED, "second program": SECOND}
 
 
-def walked(case: Case, release: str | None) -> bool:
-    """Whether the access decision gives a session of the case the owner's further subscription (`further`): released to
-    the task's organization and of a kind whose releases the walk reads (`walk_kinds`)."""
-    return release == "own" and case.kind in walk_kinds()
+def walked(release: str | None) -> bool:
+    """Whether the access decision gives a session the owner's further subscription (`further`), of either program:
+    released to the task's organization."""
+    return release == "own"
 
 
 def further(desk: Desk, case: Case, owner: str, at: datetime, release: str | None) -> str:
     """A further subscription of the owner of the case's program (never the owner's own access) and its release
-    (`RELEASES`)."""
+    (`RELEASES`). Every device opens a person's of the second program (`model.program_personal`)."""
+    desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE NOT %s = ANY(features)",
+        PROGRAM_PERSONAL,
+        PROGRAM_PERSONAL,
+    )
     record = new_id()
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
