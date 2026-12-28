@@ -13,8 +13,8 @@ The decision is [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-reposi
   The inventory was verified in the code of `develop` at commit `fba869415f6b9fa678c4ffb557dc899bef9898c3`, on which this branch began.
   It was completed after the merge of `develop` at commit `9daef3ca5feb79f0b975a00b053622ae95dcf36a`: every new route, migration and exit in between was read for repositories.
   Line numbers are those of the second commit.
-- **Not verified.**
-  What could not be proven from the code is listed in "What is not verified" at the end and is marked where it is used.
+- **What the code does not prove.**
+  It is listed in "Verified by a package" at the end, each point with its package and the check, and is marked where it is used.
 - **Paths.**
   `H/` stands for `src/agent_hub/`, `M/` for `src/agent_hub/db/migrations/`, `R/` for `src/agent_runner/`.
 - **Sealed and clear.**
@@ -192,9 +192,10 @@ Common to all of them today:
 - **After.**
   From RA-05 on the runner asks the hub before its first request to GitHub and does not read the sealed list any more, so an older, narrower list refuses no assigned repository.
   An older runner is refused, and the release of RA-05 waits until every device has the new one.
+  RA-05 also ends the commands `repos allow` and `repos disallow` (`src/agent_platform/wgsettings.py:386-412`): they answer with an error that names `repos assign` and `repos request`, and `repos list` reads the assignments.
   The sealed list stays unchanged as the way back until RA-10 ends the field.
 - **Package.**
-  RA-02 for the table, RA-03 for the proposal, RA-05 for the decision, RA-10 for the end of the field.
+  RA-02 for the table, RA-03 for the proposal, RA-05 for the decision and the end of the two commands, RA-10 for the end of the field.
 
 #### 2. Protected branches
 
@@ -1027,6 +1028,7 @@ Closed by RA-07.
 ### Read routes of the person
 
 Closed by RA-07.
+The routes of tasks, counters, attention and boards in this and the two tables above also select by attention: exit 32.
 
 | Route | Handler in `H/` | Reveals | Filter |
 |---|---|---|---|
@@ -1200,9 +1202,10 @@ Each entry names what leaves, who gets it today, the target rule and the package
    Package: RA-07.
 7. **Production logs queried by a session.**
    `loki.query` reads the log store with one login for a released workgroup ([ADR-775](../adr/775-production-logs-through-the-hub.md)).
-   Whether the hub's own log is in that store is not verified.
+   The repository does not tell whether the hub's own log is in that store.
    Target: the target of exit 6 covers it in either case.
-   Package: RA-07.
+   Lines written before RA-07 stay in the store as they are.
+   Package: RA-07, which verifies in the hub's log and in the store that no new line names a repository.
 8. **Telegram.**
    The hub itself sends nothing about repositories.
    The runner mirrors the texts of a person's own orchestrator session to that person's linked chats (`R/telegram/mirror.py`), and a session can write with `telegram.send`.
@@ -1227,11 +1230,15 @@ Each entry names what leaves, who gets it today, the target rule and the package
     Task frames go to readers of the workgroup.
     The frame `pulls` goes to every member of the organization and says only that something changed (`H/pulls/frames.py:3-5`).
     Its rhythm still tells that somebody works in a repository the reader does not reach.
-    Target: the frame goes only to people who reach the changed repository.
+    The frames `task`, `session`, `operation`, `attention`, `pr_watch` and `repo_overview` go only to readers of their workgroup (`H/stream/sse.py:344-373`).
+    `task` and `attention` carry the reasons for attention, and `pr_watch` the state of a link; `operation` carries the kind, the state and the error code.
+    The frames `org`, `log`, `wraps`, `metrics` and `community` carry IDs, numbers and heads of logs, and nothing about a repository.
+    Target: the frame `pulls` goes only to people who reach the changed repository.
+    `task`, `attention` and `pr_watch` follow the filter Task, and no frame is sent for a change the reader cannot see.
     Package: RA-07.
 13. **Lists and titles of tasks.**
     Titles are sealed; reasons for attention and the number of pull requests are clear.
-    Target: the filter Task.
+    Target: the filter Task, and exit 32 for what selects, groups and counts the rows.
     A title that a member wrote stays readable for the members, also after a withdrawal.
     Package: RA-07.
 14. **Whiteboards.**
@@ -1246,7 +1253,7 @@ Each entry names what leaves, who gets it today, the target rule and the package
     Package: RA-07.
 16. **Boards, timeline and overview of main agents.**
     They are made of task rows.
-    Target: the filter Task.
+    Target: the filter Task, and exit 32 for the query of a board.
     Package: RA-07.
 17. **Reports.**
     The tables `hub.report_*` hold tasks, times and numbers, and nothing about pull requests was found.
@@ -1313,9 +1320,10 @@ Each entry names what leaves, who gets it today, the target rule and the package
     Package: RA-05.
 30. **The older hub in this repository.**
     `src/agent_core` has routes of its own about pull requests (`src/agent_core/app.py:750`), which ask GitHub with the reader's own account.
-    They are outside the platform's hub, and whether an instance still runs is not verified.
-    Target: no route of it reads the platform's records.
-    Package: none; it is outside this rebuild.
+    They are outside the platform's hub, and its code imports nothing of `src/agent_hub` and reads none of its tables.
+    The repository does not tell whether an instance still runs.
+    Target: no route of it reads the platform's records, and no instance uses an App or an account of the platform.
+    Package: RA-07 verifies that before its release; the older code itself is not changed.
 31. **A person's own act at GitHub.**
     A person merges, marks ready, approves, closes, reopens, re-runs a run or starts a workflow in the browser, and the central executor writes it with that person's account (`R/github/person_act.py`).
     The order is the device request `github.person_act`, sealed for the central executor, and the hub keeps the act in the clear in `hub.person_act`.
@@ -1323,6 +1331,22 @@ Each entry names what leaves, who gets it today, the target rule and the package
     Target: the hub decides the reach of the person when the act is ordered and again when the executor asks right before the write, so a withdrawal in between stops it.
     The role in `hub.github_right` stays a condition of the act and gives no reach.
     Package: RA-06, and RA-07 for the page.
+32. **The filters over a task's attention.**
+    The attention of a task (`hub.task_attention`) comes partly from its pull requests: whether one waits for a merge, is unfinished or has a conflict (`H/attention/derive.py:287-349`).
+    The query of the task list filters by it through the fields `overview` and `situation` (`H/tasks/query_fields.py:94-99`).
+    The views of a board take the same query (`H/boards/routes.py:240`, `:276`, `:316`), and so does the condition of a rule (`H/automation/catalog.py:158-171`, `H/automation/engine.py:582`).
+    The lists and counters of tasks also take `overview`, `situation` and `work_state` as parameters of their own (`H/tasks/routes.py:606-608`, `:751-753`, `:898-900`, `:976-978`), and `GET /orgs/{org}/attention` takes the first two.
+    Hiding the reason in the row is therefore not enough: whether a task is in the answer, in which group and in which count, tells the state of a hidden pull request.
+    Target: query, boards, lists, groups and counters judge the attention within the reach of the reader, which is the attention the task has without its hidden pull requests.
+    The kept counts (`H/tasks/kept.py`) follow the same attention, and a rule has no reader, so it judges within the reach of the workgroup of the task.
+    A selection by a hidden state gives the same answer as in a database without that pull request, cursors and totals included.
+    Package: RA-07.
+33. **A vault item sent to GitHub.**
+    `web.request` sends an item its owner released to the origin that owner named, and follows no redirect (`R/vaultuse/web.py`).
+    An item can be a token or a key for GitHub, and the hub makes no decision about a repository there.
+    Target: `web.request` with a vault item is refused to every host of GitHub before anything is sent.
+    A command in the work VM can still use a released token or SSH key (`vault` and `ssh_keys` of `workvm_exec`); the platform cannot close that, and it stays the responsibility of the owner who released the item (threat model, T67).
+    Package: RA-05.
 
 ### The number itself is information
 
@@ -1354,14 +1378,56 @@ The specification carries them out; where it goes further, its section 12 names 
 14. `hub.deploy_target_release` holds one copy of a target per released workgroup, sealed with that workgroup's key and never with the key of the organization.
 15. An audit row out of the reader's reach is left out whole.
 
-## What is not verified
+## Points settled last, and what a package still verifies
 
-- Whether the hub's process log reaches the log store that `loki.query` reads (exit 7).
-- Whether an instance of the older hub still runs (exit 30).
-- Whether a session can create a deploy target.
-- Whether every frame of the live stream sent to an organization is free of names; `pulls`, `repo_overview` and `pr_watch` were read.
-- Which reason codes of `POST /device/operations`, `POST /device/outbox` and the hub's copy of GitHub tell that a repository exists.
-- Whether the query language of the task list can filter by the state of a pull request, which would be another way to learn it.
-- The columns of `hub.ci_handover` and `hub.ci_vm`, and the answers of the monitor operations.
-- How many of the hub's background jobs cost more with every workgroup.
-- Whether a rotation ever seals old contents again; no code that does so was found.
+The first list was settled by reading the code.
+The second list cannot be settled from the repository alone, so each entry has a package and the check that package makes before it is released.
+
+### Settled in the code
+
+- **Filters over a task's attention.**
+  They can select tasks by the state of a pull request: exit 32, RA-07.
+- **A session that creates a deploy target.**
+  An agent paired to a session is refused at `POST /v1/workgroups/{wg}/deploy-targets` (`H/agents/scope.py:97-98`).
+  The hosted orchestrator, and a local agent of a person with a passkey, may do it only with the person's single-use confirmation of that request, while `step_confirmation` is on (`H/agents/scope.py:39-44`).
+  A local agent of an account without a passkey, or while that feature is off, acts with the right `wg:write` of its person (`H/deploy/routes.py:142`).
+  From RA-09 on only an admin in person creates a target.
+- **Frames of the live stream.**
+  Every publisher of a frame to an organization was read: no frame names a repository in the clear.
+  Exit 12 names what the frames still tell: RA-07.
+- **Reason codes of `POST /device/operations`.**
+  `not_core`, `not_kept`, `not_own` and the reasons of the records tell a coordinated or known repository from another one (`H/operations/review_records.py`, `notice_records.py`, `release_records.py`, `local_ci_records.py`, `readying.py`, `dispatch.py`).
+  From RA-05 on the decision about the repository comes before all of them, so a repository without an assignment gets one answer.
+- **Reason codes of the hub's copy of GitHub.**
+  `scope` tells whether the installation lists the repository (`H/ghmirror/sessionread.py`).
+  The same decision comes before it: exit 4, RA-05.
+- **Reason codes of `POST /device/outbox`.**
+  The handlers refuse with general codes for the form, the order and the owner of an item, and none depends on whether a repository exists.
+  An item carries the codes `repo_not_allowed` and `repo_not_accessible` as the device reports them (`H/outbox/bodies.py:114-115`), and the row of the operation shows them to the readers of its workgroup.
+  From RA-05 on both cases have the one answer above before the device asks GitHub.
+- **`hub.ci_handover` and `hub.ci_vm`.**
+  They hold IDs, times, memory, state and exit code, and no repository (`M/0105_handed_runs.sql:35-51`, `M/20261215132200_runner_usage_hour.sql:35-41`).
+  No package is needed.
+- **Answers of the monitor operations.**
+  They hold the version, the interval, the time of a mute, and the check and its result sealed with the workgroup key (`H/monitorops/routes.py:118-218`).
+  A device outside the workgroup gets `404`, so no package is needed.
+- **A rotation and old contents.**
+  A rotation makes a new key for new contents and seals no old event or attachment again (`H/log/rotation.py`).
+  Only credentials, items of a person's vault and the one link of a pull request its session holds are sealed again (`H/credentials/records.py:1065`, `H/subscriptions/orgowned.py`, `H/contexts/store.py:833`).
+  A copy of a deploy target therefore stays under its old key until an admin's client replaces it, which RA-09 tests.
+
+### Verified by a package
+
+| Point | Package | What it verifies |
+|---|---|---|
+| hub's process log in the log store (exit 7) | RA-07 | no line written after its deployment names a repository, in the hub and in the store |
+| an instance of the older hub (exit 30) | RA-07 | none runs, or it holds no access to the platform's database and Apps |
+| all frames of the stream (exit 12) | RA-07 | for a reader without reach the frames equal those without the repository |
+| all refusals of the device routes | RA-05 | for a repository without an assignment the answer equals that for an unknown name |
+| cost of the hub's jobs per workgroup | RA-07 | time of every job at 200 workgroups against the same data in one workgroup |
+
+- **What was read about the jobs.**
+  The hub registers more than 130 background jobs.
+  The search for loops found none that runs a statement for every existing workgroup at each pass.
+  Jobs that send frames run one statement per workgroup whose links changed (`H/contexts/watch.py`, `H/pulls/linked.py:998-1003`), and `tasks.counts` compares one workgroup with its counts per check (`H/tasks/kept.py`).
+  A search does not prove the cost of each statement, so RA-07 measures it, together with its own job of section 2.17 of the specification.
