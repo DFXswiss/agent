@@ -11,8 +11,8 @@ which is why the canary scan (`plaintext_scan.py`, whose canaries include a sing
 check for content itself. The other text-like content types (`clear`, `operator`, `hardware`, `host`, `entry`) hold
 words by a recorded decision, and their values are not checked.
 Confidential content is only allowed as ciphertext (`ciphertext` category: sealed under keys the hub never holds,
-04-crypto.md section 4). This map is the complete list; ADR-046 gives the reasons where the row of a column does not
-follow from the text of section 7.
+04-crypto.md section 4). This map alone holds every column; ADR-046 gives the reasons for the category of many
+columns that section 7 does not name literally.
 
 `report(columns, bad)` builds the report from the live columns (`COLUMNS_SQL`) and the result of `values_sql(...)`.
 """
