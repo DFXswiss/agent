@@ -98,6 +98,7 @@ function Preview({
   readonly testId: string;
   readonly children?: ReactNode;
 }) {
+  const { t } = useI18n();
   const { org, wg, writer } = scope;
   const { list, items } = links;
   const named = useNamedChoices();

@@ -233,7 +233,7 @@ describe('the repository overview', () => {
     t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, async (_body, target) => {
       const query = new URLSearchParams(target.split('?')[1] ?? '');
       if (query.has('show')) await new Promise<void>((resolve) => (answer = resolve));
-      return chosen(summary(rows) as Answer, query);
+      return chosen(summary(rows) as unknown as Answer, query);
     });
     const landing = mount(t, `/o/${t.org}/repos`);
     const all = () => screen.getByTestId('repos.overview.show-all');
