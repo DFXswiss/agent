@@ -17,10 +17,11 @@ runs in a placement at all. Marked `timing`: CI runs it without coverage tracing
 
 from __future__ import annotations
 
+import gc
 import logging
 import re
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -116,6 +117,56 @@ def _statements(statements: timing.Timings, route: str) -> list[float]:
     return [item.largest * 1000 for item in statements.snapshot().statements if path in item.owner]
 
 
+def _measured(caplog: pytest.LogCaptureFixture, route: str, cold: timing.Timings, warm: timing.Timings) -> None:
+    """Prints the figures of the `TRIES` requests of `route` (the first one's statements in `cold`, the others' in
+    `warm`) and holds each request and each statement shape to the bound."""
+    hub = _at_hub(caplog, route)
+    largest = _statements(cold, route) + _statements(warm, route)
+    print(f"\nE-87 hub {route}, the placement waits on a refused model (ms, statements, db ms) {hub}")
+    print(f"\nE-87 its slowest statement shape: {max(largest, default=0.0):.1f} ms")
+    first = sorted(cold.snapshot().statements, key=lambda item: -item.seconds)[:8]
+    shapes = "; ".join(f"{item.seconds * 1000:.1f} ms x{item.count} {item.shape.text[:90]}" for item in first)
+    print(f"\nE-87 the first request's costliest statement shapes: {shapes}")
+    assert len(hub) == TRIES
+    assert all(call[0] < BOUND_MS for call in hub), hub
+    assert largest
+    assert all(value < BOUND_MS for value in largest), largest
+
+
+def _reset(keys: Keys, owner: psycopg.Connection[Any], task: str, now: datetime) -> None:
+    """Sets the orchestrator's scene back outside the measure: the open test message delivered, the placed session
+    stopped with the first transition reason `MEASURED`, and a newest switch of another cause, so the next placement's
+    read finds no `model_unavailable` there."""
+    keys.execute(
+        "UPDATE hub.monitor_message SET outcome = 'delivered', outcome_at = now(), outcome_by = %s"
+        " WHERE event = 'test' AND outcome IS NULL",
+        keys.device.id,
+    )
+    ended = keys.rows(
+        "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE task_id = %s AND depth = 0"
+        " AND state NOT IN ('stopped', 'failed') RETURNING id::text, device_id",
+        now,
+        task,
+    )
+    model = kinds.FIRST.model
+    detail = {
+        "from_access": "subscription",
+        "to_access": "subscription",
+        "from_model": model,
+        "to_model": model,
+        "cause": moves.RENEWED,
+        "until": None,
+    }
+    for session_id, device in ended:
+        owner.execute(
+            "UPDATE hub.session_transition SET reason = %s WHERE session_id = %s AND seq = 1", (MEASURED, session_id)
+        )
+        with transaction(keys.hub.pool) as connection:
+            row = lock_task(connection, UUID(task))
+            assert row is not None
+            moves._row(connection, row, moves.Session(UUID(session_id), device, model, model), detail, now)
+
+
 def _unavailable(keys: Keys, session: str) -> int:
     [(count,)] = keys.rows(
         "SELECT count(*) FROM hub.audit WHERE action = %s AND session_id = %s AND detail->>'cause' = %s",
@@ -164,11 +215,12 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
     owner.execute("ANALYZE hub.audit")
     quiet(migrated_db, "hub.audit")
     by_id = {keys.device.id: keys.device, keys.issuer.id: keys.issuer}
-    statements = timing.Timings()
-    monkeypatch.setattr(timing, "TIMINGS", statements)
+    cold, statements = timing.Timings(), timing.Timings()
+    gc.collect()  # the garbage of the seeding, as `test_autofix_timing` collects it before its loop
     caplog.clear()
-    attempts: list[tuple[str, str | None, str]] = []
-    for task, session in started:
+    attempts: list[tuple[str, str | None, str, str, bool, int]] = []
+    for number, (task, session) in enumerate(started):
+        monkeypatch.setattr(timing, "TIMINGS", cold if number == 0 else statements)
         [(device,)] = keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session)
         reporter = by_id[device]
         now = keys.hub.clock()
@@ -185,26 +237,27 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
         with contracts_after():
             assert keys.status("session_transition", body, reporter) == ("ok", None)
         notifications.wait()
-        [(attempt, placed)] = keys.rows(
-            "SELECT id::text, device_id::text FROM hub.session WHERE task_id = %s AND depth = 0 AND id <> %s",
+        [(attempt, placed, state)] = keys.rows(
+            "SELECT id::text, device_id::text, state FROM hub.session WHERE task_id = %s AND depth = 0 AND id <> %s",
             task,
             session,
         )
-        attempts.append((attempt, placed, device))
-        # the next task's session is placed while no refusal holds: its own placement writes nothing
+        waits = placed is not None and _current(keys, attempt)[4] is not None
+        attempts.append((attempt, placed, device, state, waits, _unavailable(keys, attempt)))
+        # the next task's session is placed while no refusal holds: its own placement writes nothing; the task's
+        # sessions end, so the devices keep their room for the next attempt
         keys.execute("UPDATE hub.access_limit SET ended_at = at WHERE access_key = %s AND ended_at IS NULL", key)
-    hub = _at_hub(caplog, "POST /v1/device/outbox")
-    largest = _statements(statements, "POST /v1/device/outbox")
-    print(f"\nE-87 hub POST /v1/device/outbox refusal, attempt waits on a refused model (ms, statements, db ms) {hub}")
-    print(f"\nE-87 its slowest statement shape: {max(largest, default=0.0):.1f} ms")
-    for attempt, placed, refuser in attempts:
-        assert placed is not None and placed != refuser, (attempt, placed, refuser)
-        assert _current(keys, attempt)[4] is not None  # it waits for the end of the refusal
-        assert _unavailable(keys, attempt) == 1  # the whole branch ran in the request
-    assert len(hub) == TRIES
-    assert all(call[0] < BOUND_MS for call in hub), hub
-    assert largest
-    assert all(value < BOUND_MS for value in largest), largest
+        keys.execute(
+            "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE task_id = %s"
+            " AND state NOT IN ('stopped', 'failed')",
+            now,
+            task,
+        )
+    for attempt, placed, refuser, state, waits, rows in attempts:
+        assert placed is not None and placed != refuser, (attempt, placed, refuser, state)
+        assert waits, attempt  # it waits for the end of the refusal
+        assert rows == 1, attempt  # the whole branch ran in the request
+    _measured(caplog, "POST /v1/device/outbox", cold, statements)
 
 
 def test_the_test_message_whose_orchestrator_waits_on_a_refused_model_answers_within_100_ms(
@@ -253,37 +306,6 @@ def test_the_test_message_whose_orchestrator_waits_on_a_refused_model_answers_wi
         )
         return str(new)
 
-    def reset() -> None:
-        keys.execute(
-            "UPDATE hub.monitor_message SET outcome = 'delivered', outcome_at = now(), outcome_by = %s"
-            " WHERE event = 'test' AND outcome IS NULL",
-            keys.device.id,
-        )
-        ended = keys.rows(
-            "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE task_id = %s AND depth = 0"
-            " AND state NOT IN ('stopped', 'failed') RETURNING id::text, device_id",
-            now,
-            task,
-        )
-        for session_id, device in ended:
-            owner.execute(
-                "UPDATE hub.session_transition SET reason = %s WHERE session_id = %s AND seq = 1", (MEASURED, session_id)
-            )
-            # a newest switch of another cause: the next placement's read finds no `model_unavailable` there
-            with transaction(keys.hub.pool) as connection:
-                row = lock_task(connection, UUID(task))
-                assert row is not None
-                model = kinds.FIRST.model
-                detail = {
-                    "from_access": "subscription",
-                    "to_access": "subscription",
-                    "from_model": model,
-                    "to_model": model,
-                    "cause": moves.RENEWED,
-                    "until": None,
-                }
-                moves._row(connection, row, moves.Session(UUID(session_id), device, model, model), detail, now)
-
     owner.execute("ALTER TABLE hub.session_transition DISABLE TRIGGER session_transition_no_change")
     try:
         # the first placement shows the access the orchestrator's session gets; the refusal of its model follows
@@ -293,24 +315,18 @@ def test_the_test_message_whose_orchestrator_waits_on_a_refused_model_answers_wi
         refused = {"at": now - timedelta(seconds=1), "until": now + timedelta(hours=6), "model": kinds.FIRST.model}
         _limit(keys, key, "refused_model", first, **refused)
         notifications.wait()
-        statements = timing.Timings()
-        monkeypatch.setattr(timing, "TIMINGS", statements)
+        cold, statements = timing.Timings(), timing.Timings()
+        gc.collect()  # the garbage of the seeding, as `test_autofix_timing` collects it before its loop
         caplog.clear()
-        for _ in range(TRIES):
-            reset()
+        for number in range(TRIES):
+            _reset(keys, owner, task, now)
+            monkeypatch.setattr(timing, "TIMINGS", cold if number == 0 else statements)
             placed.append(call())
             notifications.wait()
-        reset()
+        _reset(keys, owner, task, now)
     finally:
         owner.execute("ALTER TABLE hub.session_transition ENABLE ALWAYS TRIGGER session_transition_no_change")
-    hub = _at_hub(caplog, "POST /v1/me/telegram/test")
-    largest = _statements(statements, "POST /v1/me/telegram/test")
-    print(f"\nE-87 hub POST /v1/me/telegram/test, orchestrator waits on a refused model (ms, statements, db ms) {hub}")
-    print(f"\nE-87 its slowest statement shape: {max(largest, default=0.0):.1f} ms")
     for session_id in placed:
         assert _current(keys, session_id)[4] is not None  # it waits for the end of the refusal
         assert _unavailable(keys, session_id) == 1  # the whole branch ran in the request
-    assert len(hub) == TRIES
-    assert all(call_[0] < BOUND_MS for call_ in hub), hub
-    assert largest
-    assert all(value < BOUND_MS for value in largest), largest
+    _measured(caplog, "POST /v1/me/telegram/test", cold, statements)
