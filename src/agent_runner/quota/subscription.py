@@ -9,7 +9,7 @@ owner that is due:
   another device); an owner whose `claude_subscription` record is not cached here is fetched from the hub (at most
   once per `POLL_S`; `404` or a failed fetch skips the owner until then) after the desired state and the logs were
   refreshed (the owner may be ahead of the device's log copy; while the refresh fails nothing is fetched);
-- **when**: every 900 s per owner, a new record version (a new login) at once; after `429` not before
+- **when**: every 900 s per owner, a new record version (a new login) or another record at once; after `429` not before
   `max(Retry-After, 300 s)` (a `Retry-After` above 24 h counts as 24 h);
 - **how**: `GET` with `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`, `Accept:
   application/json`, 8 s timeout, no redirects (a redirect is a failure); the token is decrypted for this request
@@ -138,6 +138,8 @@ class SubscriptionPoller:
     """Owner -> (record version, `account_ref` of its token), HOT-39."""
     facts: dict[str, tuple[int, str, need.Facts]] = field(default_factory=dict)
     """Owner -> (record version, record ID, what the judgement of its need reads)."""
+    ids: dict[str, str] = field(default_factory=dict)
+    """Owner -> the ID of the record the state above belongs to: another record may carry the same version."""
     renewer: renewal.Renewer | None = None
     central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
     """Whether this installation is a central executor now, the only device that renews (module docstring)."""
@@ -187,8 +189,22 @@ class SubscriptionPoller:
                 except Exception as exc:
                     self.line(f"credential_fetch_failed owner={owner} error={type(exc).__name__}")
             if current is not None:
+                self.belongs(owner, str(current[1]["header"]["id"]))
                 polled.append((owner, current[0]))
         return polled
+
+    def belongs(self, owner: str, record_id: str) -> None:
+        """The owner's record is another one than before: nothing known of the former record holds for it, so it is
+        read at once; only a wait the usage endpoint demanded stays."""
+        known = self.ids.get(owner)
+        self.ids[owner] = record_id
+        if known is None or known == record_id:
+            return
+        self.refs.pop(owner, None)
+        self.facts.pop(owner, None)
+        former = self.owners.get(owner)
+        if former is not None:
+            self.owners[owner] = OwnerState(limited_until=former.limited_until)
 
     async def _refresh_logs(self) -> bool:
         """The desired state and the logs up to the hub's heads before an unprompted record is judged: a newly elected
@@ -214,9 +230,11 @@ class SubscriptionPoller:
             del self.owners[owner]
             self.refs.pop(owner, None)
             self.facts.pop(owner, None)
+            self.ids.pop(owner, None)
         need.watch_for(self.context, "primary").keep({known[1] for known in self.facts.values()})
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
+            state.next_at = max(state.next_at, state.limited_until)  # the wait of a `429` holds for another record too
             if await self.renew_due(owner, version, now):
                 continue  # read at the next tick, with the new token
             if state.polled_version == version or now < state.limited_until:  # else a new login: read at once
@@ -312,9 +330,19 @@ class SubscriptionPoller:
         known = self.refs.get(owner)
         return known[1] if known is not None and known[0] == version and account.api(self.desired) else None
 
+    async def _stands(self, owner: str, version: int) -> bool:
+        """The record this read began with (`ids`) is still the cached one, at `version`. An answer about any other login
+        says nothing about the one in its place, which the next tick reads at once."""
+        async with store_session(self.context.pool) as conn:
+            current = await cache.cached(conn, owner, KIND)
+        return current is not None and (str(current[1]["header"]["id"]), current[0]) == (self.ids.get(owner), version)
+
     async def answer(self, owner: str, state: OwnerState, response: httpx.Response, now: float, version: int) -> None:
         """Act on the endpoint's answer (module docstring); `version` is the record version whose token was sent."""
         status = response.status_code
+        if status != 429 and not await self._stands(owner, version):  # a demanded wait holds for every login
+            self.line(f"answer_dropped owner={owner} status={status}")
+            return
         if status in (401, 403):
             await self.refused(owner, state, status, now, version=version)
             return
@@ -344,6 +372,8 @@ class SubscriptionPoller:
     async def refused(self, owner: str, state: OwnerState, status: int, now: float, *, version: int) -> None:
         """The endpoint refused the token (`401`) or its reading (`403`; module docstring, "need" and "renewal")."""
         found = await self.renewable(owner, version) if status == 401 else None
+        if found is not None and found[0].id != self.ids.get(owner):
+            return  # replaced since `_stands`: the `401` was for the former record
         if found is not None and not await self.renewals().refused(found[0], now):
             item = found[0]
             if await self.renewals().renew(item, now, force=True):

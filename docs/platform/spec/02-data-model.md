@@ -3670,7 +3670,9 @@ wipe never changes the identity (legacy rule).
   - Columns: `id` uuid PK (the record), `renewed_version` NULL, `renewed_at` NULL, `refused_version` NULL, `refused_at` NULL (set exactly with `refused_version`), `failed_version`, `failed_blocker` and `retry_at` (all three NULL or none)
   - Notes: what a `401` of the usage endpoint already led to, for one version of a login of either program: the version the renewal after it writes, and the version whose `401` settled (`agent_runner.quota.refusals`).
     Both marks hold for 24 h; a `renewed_version` without `renewed_at` was noted by a release that does not know the time, and holds until a reading settles.
-    After a rollback such a release changes `renewed_version` alone, so a `renewed_at` noted before stays beside the new version: its mark then ends earlier, at worst with one renewal more.
+    Such a row is always from before the migration: a release that does not know `20261228005000_login_refusal_times` refuses to start on the migrated store (`migration_unknown`, §6), so there is no rollback on this store, and the comment on one in that migration file is wrong.
+    The way back is a release that goes forward, or by hand the store from before the release (`pg.before-release`, [platform-release.md](../runbooks/platform-release.md) §2.3), as long as it is still there.
+    That restore loses everything the new release recorded, also these marks and the renewals that still wait for their write: such a row is the only copy of a rotated refresh token, so that login has to be done again.
     These readings end marks, always only up to the version that was read:
     - windows end `renewed_version` and `refused_version`;
     - a `403` of a version that no `401` refused ends both as well;
