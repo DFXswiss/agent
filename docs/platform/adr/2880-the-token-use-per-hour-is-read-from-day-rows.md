@@ -101,19 +101,21 @@ Amended by PR-3672 (2026-12-28): a page from before point 9 gets its figures wit
      It is told to repeat its read (`429 rate_limited` with `Retry-After`) and leaves an order for its span; its repetition takes the made answer (`routes._unnamed`, `orders.unnamed`).
      Such a page shows the refusal as its error until its next read, a minute later, and draws the bars from then on.
    - The page repeats its read every 60 s, or on "reload", with a new `until`, while `since` and `minute` stay the same within the hour.
-     So the repetition finds the order by the user, the route, the organization, `since` and `minute`, and by an `until` at most 300 s from its own (`orders.UNNAMED_KEPT_SECONDS`); a span that differs more is another read.
+     So the repetition finds the order by the user, the route, the organization, `since` and `minute`, and by an `until` at most 300 s from its own (`orders.PAGE_KEPT_SECONDS`); a span that differs more is another read.
      The answer names its own `until`, so it stays true; each repetition that takes an answer leaves the order of its own span, so the next read gets figures of at most about a minute before.
    - Such an answer is kept 300 s after it was made, not the 60 s of point 9: a page whose timer is a little late, or whose tab is in the background, would otherwise come after it is gone, and every second read would be refused.
-     It stays for every repetition while it is the newest made one, so a page open in two tabs gets figures in both; at most 64 of them are kept beside the 64 of point 9.
-     While the newest one still waits for the disk (below), the repetition takes the newest older one whose reads are on the disk (`orders.first_durable`, one statement for all of them).
+     It stays for every repetition while it is the newest made one, so a page open in two tabs gets figures in both; at most 64 of them are kept beside the 64 of all other orders.
+     Only these orders are marked so (`orders.PAGE`); those of the agent tool's repetitions (SUB-USAGE-ORDER) are kept 60 s among the 64, as before.
+     While the newest one still waits for the disk (below), the repetition takes the newest older one whose reads are on the disk (`orders.first_durable`, from memory).
    - The membership, and for the caller's route `hours.still_shown`, are checked before such an answer is handed out, as at a fetch; an answer that fails it is no longer kept, and the request leaves a new order.
-     A failure of the work is the answer of the repetition that takes it; that repetition has left the next order before.
-   - The first answer of an order holds no figure, so its audit row commits without waiting for the disk, and the order hands out its figures only once the log is on the disk past the rows of the reads that ordered them ([ADR-063](063-audit-completeness-and-volume.md) §3, amendment of 2026-12-28).
+     A failure of the work is the answer of the one request that takes it (`orders.handed`): the order is then no longer kept, and a repetition that takes a failure leaves no order, so the next read of the page leaves one and gets its bars with its repetition.
+     A request that left an order and whose read is not recorded drops it, unless another request is about to record a read for it or has, so such an order never holds up the next read.
+   - The first answer of an order holds no figure, so its audit row commits without waiting for the disk, and the order hands out its figures only once a thread of the orders found the rows of the reads that ordered them and committed that with a commit that waited for the disk ([ADR-063](063-audit-completeness-and-volume.md) §3, amendment of 2026-12-28).
      The same holds for the summary.
      A failure of the work holds no figure and leaves at once.
-     A fetch that does not know yet whether the log is there reads its position on the disk with one short statement (`orders.first_durable`) and never waits for it; until the log is there, it answers that the order is `working`.
-     That statement runs in the same hand-over to a worker thread as the route's own check of the caller, and in none when the flushing thread (below) has already found the log on the disk (`orders.known`): under load each hand-over waits for a thread and for the interpreter.
-     A thread of the orders writes the log to the disk right after such a row is recorded (`orders._flush_off`), outside every request; without it the database's own writer of the log took a few hundred ms, and the timing tests that time a read with its fetches together went over 100 ms.
+     A fetch reads whether that is done from memory (`orders.durable`), with no statement and no hand-over to a worker thread; until it is done, it answers that the order is `working`.
+     The thread (`orders._confirm_off`) runs right after such a row is recorded, outside every request: one transaction that finds the rows by what only each of them is and commits with a record of its own, so everything it saw is on the disk when its commit returns.
+     It compares no position in the log, since a crash of the database while the hub lives on gives the positions of lost rows to new ones; a lost row drops its order, and the next request leaves a new one.
      That repairs what the seventh measurement names as not repaired: the one commit of the first request that waited for the disk.
      With every flush of the log 200 ms late, the first request of the summary took up to 845.7 ms before and no request of the three routes over 62.8 ms after, at 1,270,080 rows per source over every range of the page ([V-PR2880-b.PR3672](../hub-call-inventory/V-PR2880-b.PR3672.md)).
 

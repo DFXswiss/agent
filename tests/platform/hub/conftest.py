@@ -974,7 +974,8 @@ class SignedClient:
     """Requests of one key (or anonymous) through the hub's test client. A read of `ORDERED_PATHS` follows its order as
     the clients do and returns the answer with the figures (or the refusal), and one of `USAGE_PATH` without an order
     is repeated while the hub asks for it (`429`), as the agent tool does, as is one of the hours with `partial` and
-    without an order, as a page from before SUB-HOURS-ORDER does; with `one_answer` in the request's
+    without an order, as a page from before SUB-HOURS-ORDER does; every other `429` is returned as it is, so no test
+    hides the hub's limit of requests. With `one_answer` in the request's
     `extensions` it returns the first answer. So a time taken around it is that of all its requests together, never less
     than the slowest of them."""
 
@@ -993,15 +994,17 @@ class SignedClient:
         if method != "GET" or (kwargs.get("extensions") or {}).get("one_answer"):
             return response
         until = time.monotonic() + ORDER_WAIT_SECONDS
-        # a page of the hours that names no order is told to repeat its read as well (PR-3672)
-        repeats = url.partition("?")[0] == USAGE_PATH or ORDERED_PATHS.match(url) is not None
+        path, _mark, named = url.partition("?")
+        query = {**dict(parse_qsl(named, keep_blank_values=True)), **(kwargs.get("params") or {})}
+        # a page of the hours that names no order is told to repeat its read as well (PR-3672); every other `429` of
+        # the ordered routes, the hub's limit of requests among them, is returned as it is
+        page = ORDERED_PATHS.match(url) is not None and query.get("partial") == "true" and "order" not in query
+        repeats = path == USAGE_PATH or page
         while repeats and response.status_code == 429:
             assert time.monotonic() < until, "the figures were not made in time"
             time.sleep(0.005)
             response = self.base.request(method, url, **kwargs)
         if ORDERED_PATHS.match(url) is not None:
-            path, _mark, named = url.partition("?")
-            query = {**dict(parse_qsl(named, keep_blank_values=True)), **(kwargs.get("params") or {})}
             while response.status_code == 200 and "order" in response.json():
                 assert time.monotonic() < until, "the figures were not made in time"
                 time.sleep(0.005)

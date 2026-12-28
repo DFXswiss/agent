@@ -658,30 +658,60 @@ def test_a_repeat_of_a_recorded_read_is_counted_from_memory(hub_pool: Connection
 
 def test_a_read_without_figures_is_recorded_without_waiting_for_the_disk(hub_pool: ConnectionPool[Any]) -> None:
     """ADR-063 section 3, amendment of 2026-12-28: a lazy read's first row commits without waiting for the disk and
-    names the position after it in the log, which its repeats name as well; once the log is on the disk there, so is
-    the row. A read of the same key that is not lazy has a window and a committed row of its own."""
+    names what only that row is (`readlog.Stored`), which its repeats name as well; `present` finds it. A read of the
+    same key that is not lazy has a window and a committed row of its own."""
     log = ReadLog(hub_pool, monotonic=lambda: 0.0, clock=lambda: FIXED_NOW)
     row = AuditRow(at=FIXED_NOW, actor_kind="user", actor_id=uuid7(), action="read.org", result="ok")
     first = log.admit(row, lazy=True)
-    assert first.mark is not None
-    assert first.mark > 0
+    assert first.row is not None
+    assert first.row.seq is not None
+    assert first.row.hash is not None
     repeat = log.repeated(row, lazy=True)
     assert repeat is not None
-    assert repeat.mark == first.mark
+    assert repeat.row == first.row
     assert log.repeated(row) is None
-    assert log.admit(row).mark is None
+    assert log.admit(row).row is None
+    other = readlog.Stored(seq=first.row.seq, hash="0" * 64)
     with hub_pool.connection() as connection:
-        connection.autocommit = True
-        until = time.monotonic() + 10
-        while True:
-            ((flushed,),) = connection.execute("SELECT pg_current_wal_flush_lsn()::text").fetchall()
-            if readlog.wal_position(flushed) >= first.mark:
-                break
-            assert time.monotonic() < until, "the log never reached the disk past the row"
-            time.sleep(0.01)
+        assert readlog.present(connection, [first.row, other]) == {first.row}
         rows = [stored.row for stored in read_audit(connection)]
     assert [(item.action, item.result) for item in rows] == [("read.org", "ok"), ("read.org", "ok")]
-    assert readlog.wal_position("1/2A") == (1 << 32) + 0x2A
+
+
+def test_a_lazy_row_that_waits_for_its_place_is_found_by_its_waiting_row(
+    hub_pool: ConnectionPool[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While another transaction holds the audit lock the lazy row waits in `hub.audit_read_wait`: it is named by its
+    waiting `id`, its time and its actor, and found there also once a pass appended it to the chain."""
+    monkeypatch.setattr(readlog, "try_append_audits", lambda _connection, _rows: None)
+    log = ReadLog(hub_pool, monotonic=lambda: 0.0, clock=lambda: FIXED_NOW)
+    row = AuditRow(at=FIXED_NOW, actor_kind="user", actor_id=uuid7(), action="read.org", result="ok")
+    first = log.admit(row, lazy=True).row
+    assert first is not None
+    assert (first.seq, first.actor) == (None, row.actor_id)
+    assert first.waiting is not None
+    moved = readlog.Stored(waiting=first.waiting, at=first.at, actor=uuid7())
+    monkeypatch.undo()
+    log.flush()
+    with hub_pool.connection() as connection:
+        assert readlog.present(connection, [first, moved]) == {first}
+        assert readlog.present(connection, []) == set()
+
+
+def test_the_windows_of_a_lost_lazy_row_are_forgotten(hub_pool: ConnectionPool[Any]) -> None:
+    """A crash of the database lost a lazy first row (`ReadLog.forget`): its window goes, so the next read of the key
+    stores a row of its own and no repeat row names the lost row's place."""
+    log = ReadLog(hub_pool, monotonic=lambda: 0.0, clock=lambda: FIXED_NOW)
+    row = AuditRow(at=FIXED_NOW, actor_kind="user", actor_id=uuid7(), action="read.org", result="ok")
+    first = log.admit(row, lazy=True).row
+    assert log.repeated(row, lazy=True) is not None
+    assert first is not None
+    log.forget([first])
+    assert log.sizes() == (0, 0)
+    assert log.repeated(row, lazy=True) is None
+    second = log.admit(row, lazy=True).row
+    assert second is not None
+    assert second != first
 
 
 def test_a_repeated_read_over_http_takes_no_worker_thread(reads: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -18,10 +18,12 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http import readlog, timing
 from agent_hub.subscriptions import hours, orders, tokens
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.models.test_subscription_orders import WAIT, _Held
 from tests.platform.hub.orgs.support import Actor, insert_platform_entries
@@ -380,8 +382,34 @@ def test_a_failure_of_the_work_is_the_answer_of_the_request_that_fetches_it(
     monkeypatch.setattr(module, "answer", failed)
     order = _first(writer, path, **asked).json()["order"]["id"]
     assert _fetched(writer, path, order, **asked).json()["error"] == "unavailable"
+    # handed out once: the next request that names the order leaves a new one (PR-3672)
+    again = _first(writer, path, **asked, order=order).json()
+    assert again["order"]["id"] != order
     monkeypatch.undo()
     assert writer.browser.get(path, params=asked).json()["prepared"] is True
+
+
+@pytest.mark.parametrize("module", [hours, tokens])
+def test_a_failed_answer_of_a_page_that_names_no_order_is_handed_out_once(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, module: Any
+) -> None:
+    """PR-3672: the repetition that takes a failed answer gets the failure and leaves no order; the next read of the
+    page leaves a new one and gets its bars with its repetition, at once and not only once the failure is no longer
+    kept."""
+    writer, path = meter.scene.writer, ME if module is hours else _org(meter)
+    asked = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
+
+    def failed(*_args: Any, **_kwargs: Any) -> Any:
+        raise HubError("unavailable")
+
+    monkeypatch.setattr(module, "answer", failed)
+    taken = _repeated(writer, path, **asked)
+    assert (taken.status_code, taken.json()) == (503, {"error": "unavailable"})
+    monkeypatch.undo()
+    meter.hub.clock.advance(60)
+    later = {**asked, "until": format_time(meter.hub.clock())}
+    assert _first(writer, path, **later).status_code == 429
+    assert _figures(_repeated(writer, path, **later), ("hours",))["until"] == later["until"]
 
 
 def _repeated(actor: Actor, path: str, **params: str) -> httpx.Response:
@@ -443,7 +471,7 @@ def test_a_page_that_names_no_order_gets_its_figures(meter: Meter, monkeypatch: 
         assert current["order"]["state"] in ("waiting", "working")
     # once no answer is kept any more, the page is told to repeat again
     kept = orders.monotonic
-    monkeypatch.setattr(orders, "monotonic", lambda: kept() + orders.UNNAMED_KEPT_SECONDS + 1)
+    monkeypatch.setattr(orders, "monotonic", lambda: kept() + orders.PAGE_KEPT_SECONDS + 1)
     asked = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
     assert _first(writer, ME, **asked).status_code == 429
 
@@ -458,26 +486,47 @@ def test_a_page_that_names_no_order_is_checked_as_a_fetch(meter: Meter) -> None:
     assert (refused.status_code, refused.json()) == (404, {"error": "not_found"})
 
 
+@pytest.fixture
+def flusher() -> Iterator[threading.Event]:
+    """The flushing thread of the orders held until the event is set (`orders._flusher`, one thread): what it is given
+    waits behind it."""
+    gate = threading.Event()
+    held = orders._flusher.submit(gate.wait, WAIT)
+    yield gate
+    gate.set()
+    held.result(WAIT)
+
+
+SCOPES = {
+    ME: (orders.Scope("me.subscriptions.usage.hours"), "read.me.subscriptions.usage.hours"),
+    "org": (None, "read.org.usage.hours"),
+    SUMMARY: (orders.SUMMARY, "read.me.subscriptions.summary"),
+}
+"""The ordered reads: their scope (the workspace's names its organization) and the action of their audit row."""
+
+
+def _path_scope(meter: Meter, path: str) -> tuple[str, orders.Scope, dict[str, str]]:
+    """The route, the scope of its orders and the parameters of a first request of `path` (`SCOPES`)."""
+    if path == "org":
+        return _org(meter), orders.Scope("org.usage.hours", UUID(meter.desk.org)), _since(meter)
+    scope, _action = SCOPES[path]
+    assert scope is not None
+    return path, scope, {} if path == SUMMARY else _since(meter)
+
+
 def test_no_figure_leaves_before_the_reads_of_its_order_are_on_the_disk(
-    meter: Meter, monkeypatch: pytest.MonkeyPatch
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, flusher: threading.Event
 ) -> None:
     """ADR-063 section 3, amendment of 2026-12-28: the first request of an order commits its audit row without waiting
-    for the disk, and the made answer is handed out only once the log is on the disk past that row. While it is not,
-    the answer is that of an order being made, also for the summary and for a page that names no order."""
+    for the disk, and the made answer is handed out only once the flushing thread found that row and committed with a
+    commit that waits for the disk. While it has not, the answer is that of an order being made, also for the summary
+    and for a page that names no order, and the fetch runs no statement for it."""
     writer, hub = meter.scene.writer, meter.hub.app.state.hub
     found = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", found)
-    # the log stands still: neither the fetch nor the flushing thread finds it on the disk past a row
-    monkeypatch.setattr(orders, "FLUSHED", "SELECT '0/0'::text")
-    monkeypatch.setattr(orders, "FLUSH", "SELECT '0/0'::text")
-    scopes = {
-        ME: orders.Scope("me.subscriptions.usage.hours"),
-        _org(meter): orders.Scope("org.usage.hours", UUID(meter.desk.org)),
-        SUMMARY: orders.SUMMARY,
-    }
     placed = {}
-    for path, scope in scopes.items():
-        asked = {} if path == SUMMARY else _since(meter)
+    for name in SCOPES:
+        path, scope, asked = _path_scope(meter, name)
         order = _first(writer, path, **asked).json()["order"]["id"]
         made = orders.find(hub, UUID(writer.id), order, scope=scope)
         assert made is not None
@@ -487,10 +536,10 @@ def test_no_figure_leaves_before_the_reads_of_its_order_are_on_the_disk(
         placed[path] = (asked, order)
     shapes = {entry.shape.digest for entry in found.snapshot().statements}
     assert timing.shape_of(readlog.NO_WAIT).digest in shapes
-    assert timing.shape_of(readlog.LAZY_MARK).digest in shapes
+    assert timing.shape_of(readlog.PRESENT).digest not in shapes
     told = {**_since(meter), "until": format_time(meter.hub.clock()), "minute": "0", "partial": "true"}
     assert _first(writer, ME, **told).status_code == 429
-    monkeypatch.undo()
+    flusher.set()
     for path, (asked, order) in placed.items():
         answer = _fetched(writer, path, order, **asked)
         assert answer.status_code == 200, path
@@ -498,10 +547,9 @@ def test_no_figure_leaves_before_the_reads_of_its_order_are_on_the_disk(
     assert _repeated(writer, ME, **told).status_code == 200
 
 
-def test_the_log_is_written_to_the_disk_past_the_read_rows_outside_the_requests(meter: Meter) -> None:
-    """The flushing thread writes the log to the disk past the row of the read that left an order, without a fetch and
-    without the database's own writer of the log, so the figures leave as soon as the disk takes them; no request runs
-    its statement."""
+def test_the_read_rows_are_confirmed_on_the_disk_outside_the_requests(meter: Meter) -> None:
+    """The flushing thread finds the row of the read that left an order and commits that with a commit that waits for
+    the disk, without a fetch, so the figures leave as soon as the disk takes them; no request runs its statements."""
     writer, hub = meter.scene.writer, meter.hub.app.state.hub
     found = timing.Timings()
     with pytest.MonkeyPatch.context() as patched:
@@ -510,12 +558,85 @@ def test_the_log_is_written_to_the_disk_past_the_read_rows_outside_the_requests(
         made = orders.find(hub, UUID(writer.id), order, scope=orders.Scope("me.subscriptions.usage.hours"))
         assert made is not None
         until = time.monotonic() + WAIT
-        while not (made.marks and orders._FLUSHED_AT.get(id(hub), 0) >= max(made.marks)):
-            assert time.monotonic() < until, "the log was not written to the disk"
+        while not (made.rows and set(made.rows) <= made.confirmed):
+            assert time.monotonic() < until, "the read row was not confirmed"
             time.sleep(0.005)
-    flush = timing.shape_of(orders.FLUSH).digest
-    owners = {entry.owner for entry in found.snapshot().statements if entry.shape.digest == flush}
-    assert owners == {"thread subscription_orders.flush"}
+    for statement in (readlog.PRESENT, orders.SYNCHRONOUS):
+        digest = timing.shape_of(statement).digest
+        owners = {entry.owner for entry in found.snapshot().statements if entry.shape.digest == digest}
+        assert owners == {"thread subscription_orders.flush"}, statement
+
+
+def _crash(meter: Meter, database: HubDatabase, action: str) -> None:
+    """A double of a crash of the database between the commit of a read's row, which did not wait for the disk, and the
+    disk (PR-3672, Review 1): the test database serves every test of its worker and is not stopped, so the row and all
+    committed after it are deleted, the waiting rows' IDs are handed out again, and a new row takes the lost row's
+    place in the chain and moves the log on, as after the database's recovery."""
+    actor = meter.scene.writer.id
+    with database.admin() as admin:
+        ((seq,),) = admin.execute(
+            "SELECT max(seq) FROM hub.audit WHERE action = %s AND actor_id = %s", (action, actor)
+        ).fetchall()
+        ((waiting,),) = admin.execute(
+            "SELECT min(id) FROM hub.audit_read_wait WHERE action = %s AND actor_id = %s", (action, actor)
+        ).fetchall()
+        assert seq is not None or waiting is not None
+        admin.execute("ALTER TABLE hub.audit DISABLE TRIGGER audit_no_change")
+        admin.execute("ALTER TABLE hub.audit_read_wait DISABLE TRIGGER audit_read_wait_kept")
+        try:
+            if waiting is not None:
+                admin.execute("DELETE FROM hub.audit_read_wait WHERE id >= %s", (waiting,))
+                admin.execute(
+                    "SELECT setval(pg_get_serial_sequence('hub.audit_read_wait', 'id'), %s, false)", (waiting,)
+                )
+            if seq is not None:
+                admin.execute("UPDATE hub.audit_read_wait SET chained_seq = NULL WHERE chained_seq >= %s", (seq,))
+                admin.execute("DELETE FROM hub.audit WHERE seq >= %s", (seq,))
+        finally:
+            admin.execute("ALTER TABLE hub.audit ENABLE ALWAYS TRIGGER audit_no_change")
+            admin.execute("ALTER TABLE hub.audit_read_wait ENABLE ALWAYS TRIGGER audit_read_wait_kept")
+    other = AuditRow(
+        at=meter.hub.clock().replace(microsecond=0),
+        actor_kind="user",
+        actor_id=UUID(meter.scene.admin.id),
+        action=action,
+        result="ok",
+    )
+    with meter.hub.pool.connection() as connection, connection.transaction():
+        stored = append_audit(connection, other)
+    assert seq is None or stored.seq == seq
+
+
+@pytest.mark.parametrize("name", list(SCOPES))
+def test_no_figure_leaves_when_a_crash_of_the_database_lost_the_read_row(
+    meter: Meter, migrated_db: HubDatabase, flusher: threading.Event, name: str
+) -> None:
+    """PR-3672, Review 1: the database crashes after the read that left an order committed its row without waiting for
+    the disk and before the disk took it, while the hub lives on; the database gives the row's place to another row and
+    its log passes the lost row's end. The figures never leave for that order, before and after the flushing thread
+    looked; the next request leaves a new order with a read of its own and gets them."""
+    writer, hub = meter.scene.writer, meter.hub.app.state.hub
+    path, scope, asked = _path_scope(meter, name)
+    order = _first(writer, path, **asked).json()["order"]["id"]
+    made = orders.find(hub, UUID(writer.id), order, scope=scope)
+    assert made is not None
+    made.answer.result(WAIT)
+    _crash(meter, migrated_db, SCOPES[name][1])
+    # the database's writer of the log has passed the lost row by now, also on an idle hub
+    until = time.monotonic() + 1.0
+    while time.monotonic() < until:
+        held = _first(writer, path, **asked, order=order).json()
+        assert held.get("order") == {"id": order, "state": "working"}, held
+        time.sleep(0.05)
+    flusher.set()
+    until = time.monotonic() + WAIT
+    while (again := _first(writer, path, **asked, order=order).json()).get("order", {}).get("id") == order:
+        assert time.monotonic() < until, "the order of the lost row stays"
+        time.sleep(0.005)
+    assert "order" in again, again
+    answer = _fetched(writer, path, again["order"]["id"], **asked)
+    assert answer.status_code == 200, answer.text
+    assert "order" not in answer.json()
 
 
 def test_an_order_the_hub_does_not_keep_ends_in_figures(meter: Meter) -> None:

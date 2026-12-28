@@ -29,20 +29,30 @@ a chosen span and for every request with `order`.
   request that left the order, so it also takes an answer whose work began before it. Such an order is never shared
   with a client that names its orders.
 - **A page of the hours from before SUB-HOURS-ORDER** names no order either, but repeats its read every minute with a
-  new end (`unnamed`, PR-3672): its order is found by the start and the minute of its span, and by an end at most
-  `UNNAMED_KEPT_SECONDS` away from the one it was left for. Its answer is kept `UNNAMED_KEPT_SECONDS`, longer than such
-  a page waits between two reads, and stays for every repetition while it is the newest made one; each repetition that
-  takes it leaves the order of its own span for the next one.
+  new end (`unnamed`, PR-3672): its order is marked `PAGE` and found by the start and the minute of its span, and by an
+  end at most `PAGE_KEPT_SECONDS` away from the one it was left for. Its answer is kept `PAGE_KEPT_SECONDS`, longer
+  than such a page waits between two reads, at most `PAGE_KEPT` of them beside the others, and stays for every
+  repetition while it is the newest made one; each repetition that takes it leaves the order of its own span for the
+  next one.
 - **No figure leaves before its read is on the disk** (ADR-063 section 3 as amended on 2026-12-28). The read that
   leaves or shares an order holds no figure, so its audit row commits without waiting for the disk
-  (`agent_hub.http.readlog.Deferred`); the order counts such reads (`leaving`) and keeps, for each, the position in the
-  write-ahead log after its row (`marks`). A request hands out the order's answer only once every such read is recorded
-  and the log is on the disk up to the last of these positions (`durable`, one short read, never a wait); until then
-  the order answers like one being made. One thread of its own has the log written to the disk past such rows right
-  after they are recorded (`_flush_off`), with a commit that waits for the disk outside every request, so the figures
-  leave as soon as the disk takes them and not only when the database's writer of the log comes by.
-- A failure of the work is the answer of the request that fetches it.
-- A hub that stops waits for the order being made, before its pool closes, and drops the others (`stop`)."""
+  (`agent_hub.http.readlog.Deferred`); the order counts such reads (`leaving`) and keeps, for each, what only its row
+  is (`rows`, `agent_hub.http.readlog.Stored`). One thread of its own, outside every request (`_confirm_off`), finds
+  in one transaction every such row that waits and commits that transaction with a record of its own and a commit
+  that waits for the disk: when the commit returns, everything the transaction saw is on the disk, the rows that
+  committed without waiting included. Only then it marks these rows as durable, in memory (`confirmed`). A request
+  hands out the order's answer once every read that left or shared it is recorded and each of its rows is so marked
+  (`durable`, from memory alone: no statement and no hand-over); until then the order answers like one being made. A
+  crash of the database before the disk took a row loses it, and the database gives its position to another row: the
+  thread then finds it missing and drops its order (`dropped`), so its answer never leaves and the next request leaves
+  a new one with a read of its own. A failed transaction of the thread is tried again after `RETRY_SECONDS` while an
+  order of its rows is kept.
+- **A failure of the work** is the answer of the request that takes it, once (`handed`): the order is then no longer
+  kept, so the next request leaves a new one. A request that left or shared an order and whose read is not recorded
+  (`recording`) drops it when no other request is still about to record a read for it and none has, so a lost order
+  never holds up the next one.
+- A hub that stops waits for the order being made and for the thread's transaction, before its pool closes, and drops
+  the others (`stop`)."""
 
 from __future__ import annotations
 
@@ -60,7 +70,7 @@ from uuid import UUID
 
 from agent_hub.errors import HubError
 from agent_hub.http import timing
-from agent_hub.http.readlog import Deferred, wal_position
+from agent_hub.http.readlog import Deferred, Stored, present
 
 LOG = logging.getLogger("agent_hub.subscriptions")
 OWNER = "me.subscriptions.summary"
@@ -70,12 +80,13 @@ WORKERS = 1
 from the requests beside them."""
 KEPT_SECONDS = 60.0
 KEPT = 64
-UNNAMED_KEPT_SECONDS = 300.0
-"""How long the answer of an order of a page that names no order is kept (`unnamed`): such a page reads every 60 s, a
-little later when its timer is late and once a minute when its tab is in the background, so an answer kept only 60 s
-after it was made could be gone at the next read. It is also the farthest end of a repetition that still takes it."""
-UNNAMED_KEPT = 64
-"""The answers of such orders kept at most, beside the `KEPT` of the clients that name their orders."""
+PAGE_KEPT_SECONDS = 300.0
+"""How long the answer of an order of a page of the hours that names no order is kept (`PAGE`, `unnamed`): such a page
+reads every 60 s, a little later when its timer is late and once a minute when its tab is in the background, so an
+answer kept only 60 s after it was made could be gone at the next read. It is also the farthest end of a repetition that
+still takes it. Every other order's answer is kept `KEPT_SECONDS`."""
+PAGE_KEPT = 64
+"""The answers of such orders kept at most, beside the `KEPT` of all others."""
 WAITING = 8
 ORDER_RE = re.compile(r"^[A-Za-z0-9_-]{22}$")
 FETCH = ("order",)
@@ -100,6 +111,8 @@ SUMMARY = Scope(OWNER)
 USAGE = Scope("me.subscriptions.usage")
 UNNAMED = "unnamed"
 """Marks what a request without an order asks for (`repeated`)."""
+PAGE = "page"
+"""Marks what a page of the hours that names no order asks for (`unnamed`): the only orders kept `PAGE_KEPT_SECONDS`."""
 
 
 @dataclass(eq=False)
@@ -121,15 +134,18 @@ class Order:
     """The requests that left or shared the order whose read is not recorded yet (`place` with `leaving`)."""
     recorded: bool = False
     """A request that left or shared it has its read recorded."""
-    marks: list[int] = field(default_factory=list)
-    """The positions in the write-ahead log after the rows of those reads committed without waiting for the disk."""
-    flushed: int = 0
-    """The position up to which the log was found on the disk (`durable`)."""
+    rows: list[Stored] = field(default_factory=list)
+    """What the rows of those reads are, which committed without waiting for the disk."""
+    confirmed: set[Stored] = field(default_factory=set)
+    """The ones of `rows` the flushing thread found and committed with a commit that waited for the disk."""
+    dropped: bool = False
+    """It was dropped while a request may still hold it: a row of its reads was lost, or no read that left it was
+    recorded. Its answer never leaves."""
 
     @property
-    def unnamed(self) -> bool:
-        """Left by a client that names no order (`repeated`, `unnamed`)."""
-        return isinstance(self.asked, tuple) and bool(self.asked) and self.asked[0] == UNNAMED
+    def page(self) -> bool:
+        """Left by a page of the hours that names no order (`PAGE`, `unnamed`)."""
+        return isinstance(self.asked, tuple) and bool(self.asked) and self.asked[0] == PAGE
 
     @property
     def waiting(self) -> bool:
@@ -160,11 +176,19 @@ def _drop(order: Order) -> None:
     _ORDERS.pop(order.id, None)
 
 
+def _lose(order: Order) -> None:
+    """Under the lock: drop an order whose answer may never leave (`Order.dropped`), also one being made; nobody finds
+    it any more."""
+    order.dropped = True
+    if _ORDERS.get(order.id) is order:
+        _drop(order)
+
+
 def _tidy() -> None:
     """Under the lock: drop the answers that are no longer kept (module docstring)."""
     clock = monotonic()
-    for unnamed, seconds, most in ((False, KEPT_SECONDS, KEPT), (True, UNNAMED_KEPT_SECONDS, UNNAMED_KEPT)):
-        ended = [order for order in _ORDERS.values() if order.ended is not None and order.unnamed is unnamed]
+    for page, seconds, most in ((False, KEPT_SECONDS, KEPT), (True, PAGE_KEPT_SECONDS, PAGE_KEPT)):
+        ended = [order for order in _ORDERS.values() if order.ended is not None and order.page is page]
         for position, order in enumerate(ended):
             late = order.ended is not None and clock - order.ended > seconds
             if late or position < len(ended) - most:
@@ -271,10 +295,10 @@ def unnamed(
     context: Any, user: UUID, start: tuple[Any, ...], *, scope: Scope, fits: Callable[[Order], bool]
 ) -> list[Order]:
     """For a page of the hours that names no order (module docstring): the made answers of `user` for `scope` that a
-    request without an order left (`asked` begins with `UNNAMED` and `start`) and that `fits` the span of this request,
-    the newest first; empty while there is none. They stay kept for further repetitions: the page may be open in several
-    tabs, and each repetition that takes one leaves the order of its own span (`place` with `(UNNAMED, *start, ...)`).
-    The newest one may still wait for the disk (`first_durable`), so the older ones are named as well."""
+    page left (`asked` begins with `PAGE` and `start`) and that `fits` the span of this request, the newest first; empty
+    while there is none. They stay kept for further repetitions: the page may be open in several tabs, and each
+    repetition that takes one leaves the order of its own span (`place` with `(PAGE, *start, ...)`). The newest one may
+    still wait for the disk (`first_durable`), so the older ones are named as well."""
     with _LOCK:
         _tidy()
         made = [
@@ -282,7 +306,7 @@ def unnamed(
             for order in _ORDERS.values()
             if order.context is context
             and (order.user, order.scope) == (user, scope)
-            and order.unnamed
+            and order.page
             and isinstance(order.asked, tuple)
             and order.asked[1 : 1 + len(start)] == start
             and order.answer.done()
@@ -299,140 +323,151 @@ def forget(order: Order) -> None:
             _ORDERS.pop(order.id, None)
 
 
+def handed(order: Order) -> bytes:
+    """The made answer of `order` for the request that takes it (raised when its work failed). A failure is handed out
+    once: the order is then no longer kept, so the next request leaves a new one (module docstring)."""
+    if order.answer.exception() is not None:
+        forget(order)
+    return order.answer.result()
+
+
 def recording(order: Order, statuses: frozenset[int]) -> Deferred:
     """The read of a request that left or shared `order` (`place` with `leaving`), recorded without waiting for the disk
-    when its answer has one of `statuses`: the position after its row joins the order's `marks`. A request whose read is
-    not recorded (its answer failed, or has another status) leaves none."""
+    when its answer has one of `statuses`: what its row is joins the order's `rows`, and the flushing thread confirms it
+    (`_confirm_off`). A request whose read is not recorded (its answer failed, or has another status) leaves none, and
+    drops the order when no other request is about to record a read for it and none has (module docstring)."""
 
-    def recorded(mark: int | None) -> None:
+    def recorded(row: Stored | None) -> None:
         with _LOCK:
             order.leaving -= 1
             order.recorded = True
-            if mark is not None:
-                order.marks.append(mark)
-        if mark is not None:
-            try:
-                _want_flush(order.context, mark)
-            except Exception:  # the read is recorded; the fetch then finds the log on the disk by itself
-                LOG.warning("subscription orders: the flush of the log could not be started")
+            if row is not None:
+                order.rows.append(row)
+                _want(order, row)
 
     def abandoned() -> None:
         with _LOCK:
             order.leaving -= 1
+            if not order.leaving and not order.recorded:
+                _lose(order)
 
     return Deferred(statuses, recorded, abandoned)
 
 
-FLUSHED = "SELECT pg_catalog.pg_current_wal_flush_lsn()::text"
-"""The position up to which the write-ahead log is on the disk."""
-FLUSH = "SELECT pg_catalog.pg_logical_emit_message(true, 'agent_hub.flush', '')::text"
-"""A record that changes nothing, committed with a commit that waits for the disk (`_flush_off`): the log is on the disk
-past the position it names once the commit returns."""
+SYNCHRONOUS = (
+    "SELECT pg_catalog.set_config('synchronous_commit', 'on', true),"
+    " pg_catalog.pg_logical_emit_message(true, 'agent_hub.flush', '')::text"
+)
+"""The record of the flushing thread's own (`_confirm`): it gives the transaction an ID, so its commit writes a record
+of the commit and, with `synchronous_commit` on for this transaction alone, returns only once the log is on the disk up
+to that record. Every row the transaction saw committed before, so its commit lies before that record in the log."""
+RETRY_SECONDS = 0.5
+"""The pause after a failed transaction of the flushing thread before it tries again (`_confirm_all`)."""
+sleep = time.sleep
+"""The pause of the flushing thread (a test sets its own)."""
 _flusher = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-hub-flush")
-_WANTED: dict[int, tuple[Any, int]] = {}
-"""Per hub (`Order.context`, by its identity: a hub's context compares by value), the hub and the farthest position of
-a read row that waits for the disk (`_want_flush`)."""
-_FLUSHED_AT: dict[int, int] = {}
-"""Per hub, by its identity, the position up to which `_flush_off` found the log on the disk (`stop` drops it)."""
+_PENDING: dict[int, tuple[Any, list[tuple[Stored, Order]]]] = {}
+"""Per hub (`Order.context`, by its identity: a hub's context compares by value), the hub and the rows that wait for
+the flushing thread, each with the order whose read it records (`_want`)."""
 _flushing: list[Future[None] | None] = [None]
-"""The run of `_flush_off` while it goes."""
+"""The run of `_confirm_off` while it goes."""
 
 
-def _want_flush(context: Any, mark: int) -> None:
-    """Have the log written to the disk past `mark` outside every request (`_flush_off`), so the order's answer leaves
-    as soon as the disk takes it and not only when the database's own writer of the log comes by, a few hundred ms
-    later. Nothing here waits."""
-    with _LOCK:
-        if mark <= _FLUSHED_AT.get(id(context), 0):
-            return
-        _context, wanted = _WANTED.get(id(context), (context, 0))
-        _WANTED[id(context)] = (context, max(wanted, mark))
-        if _flushing[0] is not None:
-            return
-        _flushing[0] = _flusher.submit(_flush_off)
-
-
-def _flush_all() -> None:
-    """The flushing thread (`_flush_off`): one commit that waits for the disk per hub with rows waiting (`FLUSH`),
-    until none waits. It is the only statement of the orders that waits for the disk, and no request waits for it: a
-    fetch that comes before it is done finds the order `working` (ADR-063 section 3, amendment of 2026-12-28). A
-    failure is logged; the fetch then finds the log on the disk by itself (`first_durable`)."""
-    while True:
-        with _LOCK:
-            if not _WANTED:
-                _flushing[0] = None
-                return
-            key, (context, _mark) = _WANTED.popitem()
+def _want(order: Order, row: Stored) -> None:
+    """Under the lock: have `row` confirmed outside every request (`_confirm_off`). Nothing here waits."""
+    _context, rows = _PENDING.setdefault(id(order.context), (order.context, []))
+    rows.append((row, order))
+    if _flushing[0] is None:
         try:
-            with context.pool.connection() as connection, connection.transaction():
-                ((text,),) = connection.execute(FLUSH).fetchall()
-        except Exception:
-            LOG.warning("subscription orders: writing the log to the disk failed; the fetch finds it there by itself")
-            continue
-        with _LOCK:
-            _FLUSHED_AT[key] = max(_FLUSHED_AT.get(key, 0), wal_position(text))
+            _flushing[0] = _flusher.submit(_confirm_off)
+        except RuntimeError:  # the interpreter ends: nothing is handed out any more
+            LOG.error("subscription orders: the flushing thread could not be started")
 
 
-_flush_off = timing.owned("thread", "subscription_orders.flush", _flush_all)
-"""`_flush_all` with its statements under its own name: the thread carries no context."""
+def _confirm(context: Any, rows: Sequence[Stored]) -> set[Stored]:
+    """The flushing thread's transaction: the rows of `rows` that are there (`agent_hub.http.readlog.present`),
+    committed with `SYNCHRONOUS`, so all of them are on the disk once it returns. Two statements, each answered at once;
+    only the commit waits for the disk, and no request waits for it."""
+    with context.pool.connection() as connection, connection.transaction():
+        found = present(connection, rows)
+        connection.execute(SYNCHRONOUS)
+    return found
 
 
-def durable(connection: Any, order: Order) -> bool:
-    """Whether the order's answer may leave (module docstring): every request that left or shared it has its read
-    recorded, at least one did, and the log is on the disk past each of their rows. One short read while that is not
-    known yet, none afterwards; never a wait for the disk."""
-    return first_durable(connection, (order,)) is order
+def _confirmed(context: Any, taken: Sequence[tuple[Stored, Order]], found: set[Stored]) -> None:
+    """Mark the rows of `taken` the transaction found as durable; drop the order of each one it did not find
+    (`_lose`), and have the read log forget it (`agent_hub.http.readlog.ReadLog.forget`)."""
+    lost = [row for row, _order in taken if row not in found]
+    with _LOCK:
+        for row, order in taken:
+            if row in found:
+                order.confirmed.add(row)
+            else:
+                _lose(order)
+    if lost:
+        LOG.error("subscription orders: %d read rows are lost (a crash of the database); orders dropped", len(lost))
+        read_log = getattr(context, "read_log", None)
+        if read_log is not None:
+            read_log.forget(lost)
 
 
-def known(found: Sequence[Order]) -> tuple[Order | None, bool]:
-    """Without a statement: the first of `found` whose answer may leave as far as this process knows (`durable`), and
-    whether a read of the log's position on the disk could still decide for an order before it (`first_durable`). The
-    flushing thread has mostly found the log on the disk before the fetch comes, so a route asks the database, in a
-    hand-over to a worker thread, only when this says so."""
-    for order in found:
-        if order.answer.done() and order.answer.exception() is not None:
-            return order, False
-        with _LOCK:
-            if order.leaving or not order.recorded:
+def _confirm_all() -> None:
+    """The flushing thread (`_confirm_off`): one transaction per hub with rows waiting (`_confirm`), until none waits. A
+    failed transaction is logged and tried again after `RETRY_SECONDS` with the rows whose order is still kept; any
+    other failure ends the run, logged, and the next row that waits starts a new one. The run is marked as ended
+    (`_flushing`) on every way out, so a failure never leaves the thread marked as running."""
+    try:
+        while True:
+            with _LOCK:
+                if not _PENDING:
+                    _flushing[0] = None
+                    return
+                _key, (context, taken) = _PENDING.popitem()
+            try:
+                found = _confirm(context, [row for row, _order in taken])
+            except Exception:
+                with _LOCK:
+                    kept = [(row, order) for row, order in taken if _ORDERS.get(order.id) is order]
+                    if kept:
+                        _context, rows = _PENDING.setdefault(id(context), (context, []))
+                        rows[:0] = kept
+                LOG.warning("subscription orders: confirming %d rows failed; %d tried again", len(taken), len(kept))
+                sleep(RETRY_SECONDS)
                 continue
-            if max(order.marks, default=0) <= max(order.flushed, _FLUSHED_AT.get(id(order.context), 0)):
-                return order, False
-        return None, True
-    return None, False
+            _confirmed(context, taken, found)
+    except BaseException:
+        with _LOCK:
+            _flushing[0] = None
+        LOG.exception("subscription orders: the flushing thread ended by a failure")
+        raise
 
 
-def first_durable(connection: Any, found: Sequence[Order]) -> Order | None:
-    """The first of `found` whose answer may leave (`durable`), None while none may. A failed answer holds no figure and
-    leaves at once. At most one short read for all of them; never a wait for the disk."""
-    taken, asking = known(found)
-    if not asking:
-        return taken
-    flushed: int | None = None
-    for order in found:
-        if order.answer.done() and order.answer.exception() is not None:
-            return order
-        with _LOCK:
-            if order.leaving or not order.recorded:
-                continue
-            wanted = max(order.marks, default=0)
-            if wanted <= max(order.flushed, _FLUSHED_AT.get(id(order.context), 0)):
-                return order
-        if flushed is None:
-            ((text,),) = connection.execute(FLUSHED).fetchall()
-            flushed = wal_position(text)
-        with _LOCK:
-            order.flushed = max(order.flushed, flushed)
-        if flushed >= wanted:
-            return order
-    return None
+_confirm_off = timing.owned("thread", "subscription_orders.flush", _confirm_all)
+"""`_confirm_all` with its statements under its own name: the thread carries no context."""
+
+
+def durable(order: Order) -> bool:
+    """Whether the order's answer may leave (module docstring), from memory alone: every request that left or shared it
+    has its read recorded, at least one did, and the flushing thread confirmed each of their rows; a failed answer holds
+    no figure and leaves at once. No statement, never a wait."""
+    if order.answer.done() and order.answer.exception() is not None:
+        return True
+    with _LOCK:
+        if order.dropped or order.leaving or not order.recorded:
+            return False
+        return all(row in order.confirmed for row in order.rows)
+
+
+def first_durable(found: Sequence[Order]) -> Order | None:
+    """The first of `found` whose answer may leave (`durable`), None while none may."""
+    return next((order for order in found if durable(order)), None)
 
 
 def stop(context: Any) -> None:
-    """Drop the orders of this hub and wait for the one being made and for a flush of the log (`_flush_off`). The hub
-    calls it in its stop, before its pool closes."""
+    """Drop the orders of this hub and its rows that wait for the flushing thread, and wait for the order being made and
+    for the thread's transaction (`_confirm_off`). The hub calls it in its stop, before its pool closes."""
     with _LOCK:
-        _WANTED.pop(id(context), None)
-        _FLUSHED_AT.pop(id(context), None)
+        _PENDING.pop(id(context), None)
         flushing = _flushing[0]
         made: list[Future[Any]] = [] if flushing is None else [flushing]
         for order in [order for order in _ORDERS.values() if order.context is context]:
@@ -442,5 +477,3 @@ def stop(context: Any) -> None:
             else:
                 _drop(order)
     wait(made)
-    with _LOCK:
-        _FLUSHED_AT.pop(id(context), None)

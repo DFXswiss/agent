@@ -755,6 +755,8 @@ def together(bench: Bench) -> None:
                 bench.row(f"one reader of the summary, {word}", route, "90 d", 1 if route == SUMMARY else readers, case)
 
 
+FLUSHING = "thread subscription_orders.flush"
+"""The owner of the statements of the orders' flushing thread (`agent_hub.subscriptions.orders._confirm_off`)."""
 RANGES = {
     "1 h": timedelta(hours=1),
     "5 h": timedelta(hours=5),
@@ -829,6 +831,7 @@ def orders_apart(bench: Bench) -> None:
         return max((kept.largest for kept in snapshot.statements if kept.owner == owner), default=0.0) * 1000
 
     command = [sys.executable, "-I", str(Path(__file__).resolve()), "client", str(bench.live.port)]
+    flushing: dict[str, tuple[int, float]] = {}
     for route, (owner, work_owner) in OWNERS.items():
         for span in RANGES:
             for count in (1, 10):
@@ -863,6 +866,15 @@ def orders_apart(bench: Bench) -> None:
                     f"| {route} | {span} | {count} | {first[0]:.1f} / {first[1]:.1f} | {fetch[0]:.1f} / {fetch[1]:.1f}"
                     f" | {work:.1f} | {waited:.0f} / {longest:.0f} | {figures:.0f} |{over}"
                 )
+                for kept in (*first_snapshot.statements, *fetch_snapshot.statements):
+                    if kept.owner == FLUSHING:
+                        text, (number, largest) = kept.shape.text, flushing.get(kept.shape.text, (0, 0.0))
+                        flushing[text] = (number + kept.count, max(largest, kept.largest * 1000))
+    # the statements of the orders' flushing thread (PR-3672), outside every request: each within the bound, but for
+    # its commit, which waits for the disk
+    for text, (number, largest) in sorted(flushing.items()):
+        over = " OVER" if largest > 100 else ""
+        say(f"flushing thread: {number} x `{' '.join(text.split())[:90]}` at most {largest:.1f} ms{over}")
 
 
 LOOPS: list[Any] = []

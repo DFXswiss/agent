@@ -25,7 +25,8 @@ checks the membership in every request, and the caller's own, before it hands ou
 see all it shows. A page of the hours from before SUB-HOURS-ORDER, which names no order but `partial`, is told to repeat
 its request (`429 rate_limited`) and gets the figures with its repetition (`_unnamed`, PR-3672). None of these three
 reads waits for the disk: an answer holds no figure whose read is not on the disk yet, so its audit row commits without
-waiting (`ANSWERED`, ADR-063 section 3 as amended on 2026-12-28).
+waiting (`ANSWERED`, ADR-063 section 3 as amended on 2026-12-28), and whether an order's reads are on the disk is known
+from memory (`orders.durable`).
 While the switch `multi_agent` is on, the summary also has a row of the caller's own subscription login of the second
 agent program (`summary.program_rows`); switched off it is not read.
 
@@ -469,7 +470,7 @@ async def get_subscriptions_usage(
     if found is None or found.asked != asked:  # an order answers the parameters it was left for, and no others
         found = orders.place(context, user, asked, leave(), scope=orders.USAGE)
     elif found.answer.done():
-        return Response(found.answer.result(), media_type="application/json")
+        return Response(orders.handed(found), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
     return Response(
         _json({"period": period, "subscriptions": None, "people": None, "people_total": None, "order": placed}),
@@ -567,8 +568,8 @@ class Asked:
 
     def key(self) -> tuple[str | None, ...]:
         """What its order is left for (`orders.place`): the span as named, by a page that names no order behind
-        `orders.UNNAMED` (`_unnamed`)."""
-        return self.named if self.unnamed is None else (orders.UNNAMED, *_start(self.named), self.named[1])
+        `orders.PAGE` (`_unnamed`)."""
+        return self.named if self.unnamed is None else (orders.PAGE, *_start(self.named), self.named[1])
 
 
 def _start(named: tuple[str | None, ...]) -> tuple[str | None, str | None]:
@@ -579,12 +580,12 @@ def _start(named: tuple[str | None, ...]) -> tuple[str | None, str | None]:
 
 def _near(kept: Kept, query: hours.Query) -> bool:
     """Whether an order of a page that names no order answers a request of the span `query` (`_unnamed`): both end now,
-    or both name an end and these lie at most `orders.UNNAMED_KEPT_SECONDS` apart. The start and the minute are the same
+    or both name an end and these lie at most `orders.PAGE_KEPT_SECONDS` apart. The start and the minute are the same
     (`orders.unnamed`); a span that differs more is another read."""
     before = kept.query
     if before.opened or query.opened:
         return before.opened == query.opened
-    return abs((query.until - before.until).total_seconds()) <= orders.UNNAMED_KEPT_SECONDS
+    return abs((query.until - before.until).total_seconds()) <= orders.PAGE_KEPT_SECONDS
 
 
 def _unnamed(
@@ -623,23 +624,16 @@ async def _settled(
     context: HubContext, asked: Asked, check: Callable[[Any, Asked], Asked], *, always: bool = False
 ) -> Asked:
     """The read with the made answer it may take now: the one it names, or for a page that names no order the newest of
-    its answers, once the reads of that order are on the disk (`orders.known`, `orders.first_durable`); while none is,
-    the read of an answer not made yet. Then the route's `check` that the caller may see that answer, on every request
-    with `always`, else only when it takes one; it may give the read with an order of its own (`Asked.anew`). Both run
-    in at most one hand-over to a worker thread, none when there is nothing to read: under load each hand-over waits for
-    a thread and for the interpreter (PR-3672)."""
-    candidates = () if asked.order is None or not asked.made else (asked.order, *asked.others)
-    taken, asking = orders.known(candidates)
-    if candidates and not asking:
-        asked = _took(asked, taken)
-    if not asking and not (always or asked.made):
+    its answers, once the reads of that order are on the disk (`orders.first_durable`, from memory alone); while none
+    is, the read of an answer not made yet. Then the route's `check` that the caller may see that answer, on every
+    request with `always`, else only when it takes one; it may give the read with an order of its own (`Asked.anew`).
+    The check runs in one hand-over to a worker thread, none when there is nothing to check: under load each hand-over
+    waits for a thread and for the interpreter (PR-3672)."""
+    if asked.order is not None and asked.made:
+        asked = _took(asked, orders.first_durable((asked.order, *asked.others)))
+    if not (always or asked.made):
         return asked
-
-    def run(connection: Any) -> Asked:
-        found = _took(asked, orders.first_durable(connection, candidates)) if asking else asked
-        return check(connection, found)
-
-    return await _checked(context, run)
+    return await _checked(context, lambda connection: check(connection, asked))
 
 
 def _asked(
@@ -694,16 +688,17 @@ async def _hours(
     route has checked in this request that the caller may see the answer. The figures are those of the time the work
     begins, so also a request that shares a waiting order gets none older than itself. A page that names no order
     (`Asked.unnamed`) gets `429 rate_limited` instead of the state, and with an answer it takes, the order of its own
-    span is left for its next read. No answer of these holds a figure whose read is not on the disk, so none waits for
-    the disk (`ANSWERED`)."""
+    span is left for its next read. A failed answer is handed out once (`orders.handed`) and leaves no order: the next
+    read leaves one. No answer of these holds a figure whose read is not on the disk, so none waits for the disk
+    (`ANSWERED`)."""
     found, kept = asked.order, asked.kept
     if found is not None and asked.made:
-        if asked.unnamed is not None:
+        if asked.unnamed is not None and found.answer.exception() is None:
             # the next read of the page takes the answer of this one's span
             _defer(request, orders.recording(_leave(context, user, asked, asked.unnamed, read), asked.statuses))
         else:
             _defer(request, Deferred(asked.statuses))
-        return Response(found.answer.result(), media_type="application/json")
+        return Response(orders.handed(found), media_type="application/json")
     if found is None:
         found = _leave(context, user, asked, kept, read)
         _defer(request, orders.recording(found, asked.statuses))
@@ -803,13 +798,11 @@ async def get_subscriptions_summary(
         found = _ordered(context, user, summary.checked(params, now), (*params.values(), list), one=one)
         _defer(request, orders.recording(found, ANSWERED))
     else:
-        # the answer is handed out once the reads of its order are on the disk; until then it is one being made
+        # the answer is handed out once the reads of its order are on the disk, as this process knows from memory;
+        # until then it is one being made
         _defer(request, Deferred(ANSWERED))
-        taken, asking = orders.known((found,)) if found.answer.done() else (None, False)
-        if asking:  # a hand-over to a worker thread only when the position of the log on the disk is not known yet
-            taken = await _checked(context, lambda c: orders.first_durable(c, (found,)))
-        if taken is found:
-            return Response(found.answer.result(), media_type="application/json")
+        if found.answer.done() and orders.durable(found):
+            return Response(orders.handed(found), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
     return Response(
         _json({"at": format_time(now), "general": None, "fable": None, "order": placed}), media_type="application/json"

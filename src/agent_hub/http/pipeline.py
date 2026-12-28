@@ -577,7 +577,7 @@ class HubPipeline:
     async def _admit_read(self, context: HubContext, scope: Scope, spec: RouteSpec, status: int) -> None:
         """Record the read before its answer leaves the hub (`ReadNotRecorded` when that fails). A read its route
         deferred (`readlog.Deferred`) with an answer of one of its statuses commits its row without waiting for the
-        disk and hands the position after it to the route's `Deferred`."""
+        disk and hands what only that row is (`readlog.Stored`) to the route's `Deferred`."""
         principal = scope.get(PRINCIPAL_KEY)
         if spec.read_resource is None or not isinstance(principal, Principal) or principal.kind == "anonymous":
             return
@@ -603,7 +603,7 @@ class HubPipeline:
         except Exception as exc:
             raise ReadNotRecorded from exc
         if isinstance(deferred, Deferred):
-            deferred.recorded(recorded.mark)
+            deferred.recorded(recorded.row)
 
     async def _websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
         context: HubContext = self.hub.state.hub
