@@ -1108,6 +1108,88 @@ def test_an_intent_whose_state_ended_within_the_hour_is_explained(
     assert _judged("ready", done) == [("unexplained", "nothing_followed")]
 
 
+def _seen(*texts: tuple[float, str]) -> Rows:
+    return {"intents": tuple(Intent("status", A, _at(m), detail={"description": text}) for m, text in texts)}
+
+
+def _others(name: str) -> list[str]:
+    """What may stand between two equal statuses that allow the step without an end of the time it was allowed: no
+    assessment, and every other status that allows it. The rows of the heavy runs are another step (`_for_rows`)."""
+    allowing = [text for text in parity.STATUSES if parity.PLANNED[name][text] in (parity.PLANS, parity.BY_STATE)]
+    return [plan.PENDING, *(text for text in allowing if text != plan.HEAVY_ROWS)]
+
+
+@pytest.mark.parametrize("name", [name for name in KINDS if name != "ci_cancel"])
+def test_a_step_stays_allowed_across_every_status_that_does_not_refuse_it(name: str) -> None:
+    """Refused after half an hour and allowed again ten minutes later, but never for more than forty minutes under one
+    status: only a status that refuses the step, or the departure from the head, ends the time it was allowed."""
+    saw, refused = KINDS[name].saw, "review1_missing" if name == "draft_hold" else "held:label"
+    for other in _others(name):
+        for end, expected in (
+            (100, ("explained", "state_ended")),
+            (101, ("unexplained", "nothing_followed")),
+            (610, ("unexplained", "nothing_followed")),
+        ):
+            between = [(m + n, text) for m in range(80, end, 40) for n, text in enumerate((other, saw))]
+            left: Rows = {"changes": (Change("head", _at(end), A, B),)}
+            for more, ends in product((between, [(50, other)]), (left, _seen((end, refused)))):
+                seen = _seen((30, refused), (40, saw), *more)
+                assert _judged(name, _history(name, _intent(name), seen, ends)) == [expected], (other, end, more)
+
+
+REFUSING = {"ready": ("review1_missing", "conflict"), "draft_hold": ("review1_missing", "conflict")}
+REFUSING["merge_request"] = ("review2_defects", "conflict")
+
+
+@pytest.mark.parametrize("name", parity.RELEASE_KINDS)
+def test_a_step_stays_refused_across_every_status_that_does_not_allow_it(name: str) -> None:
+    """The refusal had stood for far longer than a pass, whatever its newest status is; without an assessment at the
+    time of the step nothing says that it still did."""
+    first, second = REFUSING[name]
+    for other in (second, plan.PENDING):
+        seen = _seen((1, first), (89, other), (89.5, first))
+        found = _judged(name, _history(name, _intent(name), seen, KINDS[name].fact(90, A)))
+        assert found == [("explained", "state_ended"), ("unexplained", "no_intent")], other
+    seen = _seen((1, first), (89.5, plan.PENDING))
+    found = _judged(name, _history(name, _intent(name), seen, KINDS[name].fact(90, A)))
+    assert found == [("not_judged", "between_passes")]
+
+
+@pytest.mark.parametrize("name", [*parity.ORDERS, "ci_dispatch", *parity.RELEASE_KINDS])
+def test_the_planner_had_a_pass_across_every_status_that_says_the_same(name: str) -> None:
+    """A step without an intent whose state three statuses of half a minute show. The time without an assessment before
+    and after them is none in which the planner could record the step."""
+    step = name in parity.RELEASE_KINDS
+    refused = plan.PENDING if step else "held:label"
+    saw, others = (REFUSING[name][0], [REFUSING[name][1], plan.PENDING]) if step else (KINDS[name].saw, _others(name))
+    fact = KINDS[name].fact(5, A)
+    for other in others:
+        seen = _seen((3, saw), (3.5, other), (4, saw), (4.5, refused))
+        assert _judged(name, _history(name, seen, fact, saw=refused)) == [("unexplained", "no_intent")], other
+    for seen in (
+        _seen((3, plan.PENDING), (4, saw), (4.5, refused)),
+        _seen((3, saw), (3.5, plan.PENDING), (5, refused)),
+    ):
+        assert _judged(name, _history(name, seen, fact, saw=refused)) == [("not_judged", "between_passes")]
+
+
+@pytest.mark.parametrize("unkept", [{"platform_runs": True}, {"runs": None}, {"light": ()}])
+@pytest.mark.parametrize("status", [status for status, ends in parity.LIFTS.items() if ends == (parity.RAN,)])
+@pytest.mark.parametrize("name", ["ready", "merge_request"])
+def test_the_end_of_a_light_status_is_not_kept_where_no_light_run_is(
+    name: str, status: str, unkept: dict[str, Any]
+) -> None:
+    """The checks may have turned green right before the step, which nothing kept says; a missing review says it."""
+    fact = KINDS[name].fact(5, A)
+    assert _judged(name, _history(name, fact, saw=status, **unkept)) == [("not_judged", "between_passes")]
+    turned = _history(name, _intent(name), _seen((1, status)), KINDS[name].fact(90, A), **unkept)
+    assert _judged(name, turned) == [("not_judged", "between_passes")]
+    assert _judged(name, _history(name, fact, saw=status)) == [("unexplained", "no_intent")]
+    assert _judged(name, _history(name, fact, saw="review1_missing", **unkept)) == [("unexplained", "no_intent")]
+    hold = _history("draft_hold", KINDS["draft_hold"].fact(5, A), saw=status, **unkept)
+    assert _judged("draft_hold", hold) == [("unexplained", "no_intent")]
+
+
 Away = tuple[timedelta, timedelta]
 """When the pull request left the head and when it was back, after the first intent."""
 AWAY: dict[str, Away] = {
@@ -1308,7 +1390,8 @@ REPEATED = ("explained", "start_repeated")
 
 def _late(minutes: float, step: int, files: int = 2, **more: Any) -> Rows:
     """The runs of a start `step` seconds from `minutes`."""
-    return {"runs": tuple(replace(run, **more) for run in _both(minutes + step / 60, 700, 80, dispatched=True)[:files])}
+    runs = _both(minutes + step / 60, 700, first=80, dispatched=True)[:files]
+    return {"runs": tuple(replace(run, **more) for run in runs)}
 
 
 def test_a_refused_start_and_the_one_given_again_are_one_case() -> None:

@@ -476,7 +476,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The state of Review 2 begins with the last of the clean Review 1, the green light checks and the rows of the heavy runs (ADR-3478), that of a fix of red checks with the last of the clean Review 1, the red check and the recorded retry.
   - A Ready, a draft hold or a merge answers no earlier intent once the planner's status refused the step for a pass.
     That holds for `review2_defects` where Review 2 follows the merge as well: the executor reads the same conditions right before it merges and refuses it (`automerge.conditions.review2_holds`).
-    An intent whose status turned that way within the hour it could run is explained (`state_ended`).
+    An intent whose status turned that way within the hour it could run is explained (`state_ended`), unless a later status allowed the step again for more than an hour.
+    How long a step was allowed or refused is the time of the whole period (`parity._periods`): another status that says the same and one that decides nothing, such as `assessment_pending`, do not end it.
   - The planner records a review, a fix, a conflict, a re-run and a merge request once per head (a fix once for each run of the review, and one of red checks apart from one for missing rows; an invalid review is a missing one to it and brings no second record), also when the pull request is closed and reopened, returns to the head or goes back to draft.
     So no record of another time at the head stands for such a later step, and the step without a record of its own is no difference either: it is not judged (`recorded_once`).
     A start and a cancel are recorded anew in every open cycle and for every departure.
@@ -532,13 +533,16 @@ Since #3542 it also lists since when, until when and after which wait the planne
   A row of the coordinator of an ended pull request is looked for with the task responsible for it.
   The hub keeps no end of `not_admin` and `summary_missing`, so a Ready or a merge within a pass after one reads as a difference.
   Nor does it keep when the rows of the heavy runs came, which happens by itself at the same head: a Ready or a merge right after `heavy_test_rows` is not judged.
+  The same holds after a status of the light checks where no light run is kept, since they may have turned green right before it.
   Of a re-run the hub sends itself, the time it was sent is not kept, so the fix of red checks counts as due only after the hour it can be sent in and the wait.
   A pass that takes longer than its minute can leave a state unseen that lasted just over it.
 - The statuses are read for the heads the compared day can name or be judged by (`parity_store.touched`), so the heads a long-lived pull request left earlier do not make it `unread`.
   A bound by time alone would lose the status that stood at the begin of the day, since one stands until the next of its head.
+  A cancelled run without an intent is judged by the head that followed its own, so that head is read as well for every run that ended since then.
 - `tests/platform/hub/prflow/test_parity_simulation.py` runs the real assessor and the real planner once a minute over invented pull requests of a repository with its own re-run and of one without.
   Where another path follows every intent, no case is `unexplained`; without one of the intents, nothing agrees in its place.
   Since the second review of #3400 it also plays the hub's own starts, re-runs, cancels and Readies with stale, refused and partly sent ones, closes of seconds, and runs of two pull requests; every intent is one case, a removed intent or fact never leaves an agreement, and the days a history is cut into have together the cases of the whole.
+  It also interrupts the planner's statuses, and plays worlds in which nobody carries out one kind of step: there an intent is explained only by a departure or a status that really ended its time.
   It plays no draft hold by the hub and no recovery of a start; it shows that the comparison follows the planner, not that production does.
 
 ## Consequences

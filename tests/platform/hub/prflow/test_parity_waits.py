@@ -139,7 +139,7 @@ def test_every_reason_the_coordinator_can_write_is_in_the_table() -> None:
         for held in (always, *in_step.values()):
             assert held.orders | held.unsure <= {*parity.ORDERS, parity_waits.OWN}
             assert not held.orders & held.unsure
-    assert {**machine._BY_STEP, machine.QUICK: machine.QUICK_RUNNING} == dict(parity_waits.DELIVERED)
+    assert dict(parity_waits.DELIVERED) == {**machine._BY_STEP, machine.QUICK: machine.QUICK_RUNNING}
     assert parity_waits.NOT_SAID in parity.NOT_JUDGED
 
 

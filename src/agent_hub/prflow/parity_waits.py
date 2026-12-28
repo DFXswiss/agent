@@ -304,7 +304,6 @@ def _joined(spans: Iterable[tuple[datetime, datetime | None]]) -> list[tuple[dat
     """The `spans` in their order, those without a gap between them as one."""
     found: list[tuple[datetime, datetime | None]] = []
     for began, end in spans:
-        if found and found[-1][1] == began:
-            began = found.pop()[0]
-        found.append((began, end))
+        joins = bool(found) and found[-1][1] == began
+        found.append((found.pop()[0] if joins else began, end))
     return found

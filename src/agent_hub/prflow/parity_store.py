@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Callable, Container, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, NamedTuple, cast
@@ -331,19 +331,21 @@ def _runs(
 
 
 def touched(history: parity.History, since: datetime) -> list[str]:
-    """The heads a case from `since` on can name or be judged by: those the pull request had since then, and those of
-    each row since then."""
+    """The heads a case from `since` on can name or be judged by: those the pull request had since then, those of
+    each row since then, and the one that followed the head of each run that ended since then."""
     moves = [change for change in history.changes if change.kind == "head" and change.at >= since]
     heads = {history.head, parity.head_at(history, since)}
     heads |= {value for move in moves for value in (move.old, move.new) if value is not None}
     heads |= {intent.head for intent in history.intents if intent.at >= since}
     heads |= {review.head for review in history.reviews if review.at >= since}
     heads |= {head for _, head, at in history.jobs if at >= since}
-    heads |= {run.head for run in history.runs or () if run.ended >= since}
+    ended = [run for run in history.runs or () if run.ended >= since]
+    heads |= {run.head for run in ended}
+    heads |= {head for run in ended if (head := parity.followed(history, run)) is not None}
     return sorted(heads)
 
 
-def _begin(history: parity.History, since: datetime) -> datetime:
+def _judged_from(history: parity.History, since: datetime) -> datetime:
     """Since when the rows of the coordinator decide a case from `since` on: the begin of the first stay at one of the
     heads such a case can name (`touched`), since the orders of a head are judged over all of its stays."""
     begins = [stay.since for head in touched(history, since) for stay in parity._stays(history, head)]
@@ -351,12 +353,13 @@ def _begin(history: parity.History, since: datetime) -> datetime:
 
 
 def _driven(
-    connection: Any, repo: Repo, task: UUID, number: int, heads: Container[str], since: datetime
+    connection: Any, pull: tuple[UUID, int], task: UUID, heads: Collection[str], since: datetime
 ) -> tuple[list[tuple[str, str, datetime]], parity_waits.Drive]:
     """The jobs of the pull request the coordinator of the task gave from `since` on, and what it did with it then. The
     rows are read page by page back to `since`, and at most `BEFORE_PAGES` further for the one that stood then; before
     its link to the task there is none."""
-    links = _all(connection, LINKS, (repo.id, task))
+    repo_id, number = pull
+    links = _all(connection, LINKS, (repo_id, task))
     linked = min((link[1] for link in links if link[0] == number and link[2]), default=None)
     if linked is None:
         return [], parity_waits.Drive()
@@ -442,8 +445,8 @@ def read(
         requests=tuple((str(row[0]), str(row[1])) for row in merged),
         lifted=tuple(lifted),
     )
-    begin = _begin(history, since - parity.LEFT_WITHIN)
-    driven = [_driven(connection, repo, task, number, heads, begin) for task in sorted(tasks)]
+    begin = _judged_from(history, since - parity.LEFT_WITHIN)
+    driven = [_driven(connection, pull, task, heads, begin) for task in sorted(tasks)]
     jobs = [job for given, _ in driven for job in given]
     history = replace(history, jobs=(*jobs, *orders), drives=tuple(drive for _, drive in driven))
     seen = _all(connection, STATUSES, (*pull, touched(history, since - parity.LEFT_WITHIN)))
