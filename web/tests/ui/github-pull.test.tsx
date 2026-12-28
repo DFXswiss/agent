@@ -182,6 +182,10 @@ describe('registration', () => {
       '/github/:owner/:repo/pull/:number/all',
       '/github/:owner/:repo/pull/:number/ci-starts/:wg',
       '/github/:owner/:repo/pull/:number/notes/:org',
+      '/github/:owner/:repo/pull/:number/merge-history/:org/:wg',
+      '/github/:owner/:repo/pull/:number/release/:org/:wg',
+      '/github/:owner/:repo/pull/:number/release-steps/:org/:wg',
+      '/github/:owner/:repo/pull/:number/release-sign/:org/:wg',
     ]);
     expect(DEEP_LINK_ROUTE).toBe(routes[0]!.path);
   });

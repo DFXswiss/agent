@@ -845,13 +845,6 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
   return openSubscriptions(context, await listSubscriptions(context));
 }
 
-/** The subscriptions that ask their owner to act ("Needs your decision" of the home page): the rows the hub names in
- *  `asking` (`ownerAsks`), the longest waiting first. */
-export function ownerRequests(rows: readonly SubscriptionRow[], asking: readonly string[] | null): SubscriptionRow[] {
-  const since = (row: SubscriptionRow): number => row.need?.since ?? 0;
-  return rows.filter(ownerAsks(asking)).sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key));
-}
-
 /** The search parameter of the list `/subscriptions/all` that starts the login of one subscription at once. */
 export const LOGIN_PARAM = 'login';
 

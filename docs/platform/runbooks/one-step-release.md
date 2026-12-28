@@ -39,25 +39,25 @@ Each point holds for exactly the newest commit of `staging`; a further merge int
 5. A person re-runs the newest run of the gate, once points 1 to 4 hold: GitHub, "Actions", "release gate", the newest run, "Re-run all jobs".
    No comment and no other run starts it again ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13).
    The 72 hours are judged at that moment, so a release long after it needs one more re-run.
-6. The status `release gate` of the commit is green, and the page offers "Approve with your passkey" within a minute.
+6. The status `release gate` of the commit is green, and the page offers "Check the release request and approve" within a minute.
 
 ## 3. Before the approval, the administrator's exception
 
 An administrator of the organization on the platform may release although checks did not pass, in place of points 1 to 5 ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
 
-- The page names every check that failed, is missing or still runs, `release gate` among them, and shows one box "Release anyway".
-  The administrator reads the names, ticks the box and approves; the names and the decision are logged.
+- "Check the open checks" leads to a page that names every check that failed, is missing or still runs, `release gate` among them, with one button "Release anyway".
+  The administrator reads the names, presses the button and approves on the page it leads back to; the names and the decision are logged.
 - It needs no further step: neither the reviews nor their comments nor a re-run of the gate.
   The exception then covers that the reviews are missing, so it is a decision, not a shortcut for every release.
 - It covers checks only.
   A draft, a conflict with `main`, a requested change, a failing migration check or a rule of the workgroup still holds.
 - It is not possible for a check GitHub itself requires on `main`, nor for one the hub cannot name; the page says so.
-- A person who is no administrator sees no box: "only an admin of this organization on the platform may release anyway".
+- A person who is no administrator gets no such button: "only an admin of this organization on the platform may release anyway".
 
 ## 4. The one approval
 
 1. Open the page of the pull request and read the section "Release to production": the commit, its pull requests, its checks, its migrations and its switches.
-2. Press "Approve with your passkey" and confirm with the passkey you sign in with; the operator must have allowlisted that key once ([release-gate-trust.md](release-gate-trust.md)).
+2. Press "Check the release request and approve", read every line of the release request on the page it opens, press "Approve with your passkey" there and confirm with the passkey you sign in with; the operator must have allowlisted that key once ([release-gate-trust.md](release-gate-trust.md)).
 3. The approval also gives your review at GitHub, the hub merges, and the target deploys exactly that merge.
    The page shows each step until production runs the commit.
 
@@ -73,7 +73,7 @@ The page names one reason at a time; each entry begins with the words of the pag
 - "The hub has not read the checks of this commit yet" for longer than two minutes: the hub's reader is behind; its log names the pull request (`pulls.facts` late), and an operator looks at the reader.
 - "Checks of this commit did not pass; only an admin of this organization on the platform may release anyway": what a person who is no administrator reads for every check that is not green, also for one that still runs or has not run.
   The list of checks above it names each; for `release gate` see the table below.
-- "Checks of this commit did not pass; tick the box that names them to release anyway": an administrator reads it when a check failed.
+- "Checks of this commit did not pass; look at each open one and confirm them to release anyway": an administrator reads it when a check failed.
   Either its cause is removed, or section 3 applies.
 - "Checks of this commit are still running": an administrator reads it while a check runs, or while `release gate` waits.
 - "A check this commit needs has not run": an administrator reads it when a check is missing.
