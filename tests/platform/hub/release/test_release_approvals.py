@@ -65,11 +65,12 @@ def test_two_distinct_keys_of_one_person_order_exactly_one_merge(checkpoints: Ch
     status, one = approve(checkpoints, writer, device, first, release, seq=seq, proposal_sig=signed)
     assert status == 200, one
     assert (one["pull"], one["count"], one["state"], one["merge_request"]) == (NUMBER, 1, "open", None)
+    assert one["own_act"] is False
     assert one["request_id"] == text.request_id(release)
     assert _merge_requests(checkpoints) == []
     status, two = approve(checkpoints, writer, device, second, release, seq=seq, proposal_sig=signed)
     assert status == 200, two
-    assert (two["count"], two["state"]) == (2, "ordered")
+    assert (two["count"], two["state"], two["own_act"]) == (2, "ordered", False)
     assert len({item["fingerprint"] for item in two["approvals"]}) == 2
     assert {item["person_id"] for item in two["approvals"]} == {writer.id}
     merge = two["merge_request"]

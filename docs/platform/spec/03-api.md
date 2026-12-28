@@ -855,6 +855,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     The passkey, the proposal, the mailbox entry and the allowlisted key stay necessary in both cases; audit `pr.person_act` beside `pr.release_approval`.
     A merge request of the caller's own act ends `merged` once the hub's own facts show the merge, else `refused` with the outcome of the act, `act_unanswered` or `act_unconfirmed`; after each of these refusals the same text may be approved again.
     `github_approval` `{state, reason, at}` is the state of that GitHub approval: `waiting`, `given`, or `refused` with the central executor's outcome or `review_unanswered`; null when the approval that ordered the present merge request released none.
+    `own_act` is true when the present merge request is the approving person's own act (`act`), so it waits for no GitHub approval; false otherwise, absent from an older hub.
     The merge request waits for that approval, or one given at GitHub by hand, `queued` with the reason `github_approval_pending` for at most 30 minutes (2 more once it is given, also while the hub's facts of the head are built anew); a conflict, a check that did not pass and is not excepted, or another protection refuses it at once.
     While the hub's facts of the release itself are missing (none, older than 180 seconds, or no merge GitHub computed yet) and nothing else refuses it, it waits within the same limit with the reason `facts_pending`.
     Facts that did not come in that time refuse it with `review_facts_missing`, and a rule of `main` whose type the hub does not know with `rule_` and the type.
@@ -886,8 +887,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Every page of `checks` also carries `checks_state`, `open`, `exception`, `lock` and `own`, whole whatever `limit` says: the approval and its exception are confirmed there.
 - Endpoint: `GET /v1/orgs/{org}/person-acts?repo=&number=` / `POST /v1/orgs/{org}/person-acts` **(new, ADR-3726, contracts/changes/ADR-3726.md)**
   - Right: org:member / org:member, a person in the browser only (no agent, `agents.scope.EXCEPTIONS`; a session `403 mode_needs_instruction`)
-  - Request → Response: → `{repo, number, state, draft, base, head_sha, right, acts, release_wg, newest}` / `{act, repo, number, base, head_sha, method, run_id, workflow, branch, passed_over, request}` → `{act}`: what a person may do on GitHub through their own account, also past the platform's conditions (`agent_hub.personacts.store`).
+  - Request → Response: → `{repo, number, state, draft, base, head, head_sha, right, acts, release_wg, newest}` / `{act, repo, number, base, head_sha, method, run_id, workflow, branch, passed_over, request}` → `{act}`: what a person may do on GitHub through their own account, also past the platform's conditions (`agent_hub.personacts.store`).
     The hub reads its own tables only; `404 not_found` for a pull request the organization does not hold; read audit `read.org.person_acts`.
+    `base` and `head` are the branches, `head_sha` the commit the acts pin.
     `right` is `{account_id, role, read_at, reason}`: the right GitHub gives the caller's account in the repository as the hub read it at most 15 minutes ago; `role` null with `reason` `account_unknown` (no account named) or `right_unread` while the hub knows none.
     `acts` names `merge`, `ready`, `approve`, `close` and `reopen`, each with `refusal` and `conditions`.
     `refusal` is what GitHub would refuse too, and nothing lifts it:

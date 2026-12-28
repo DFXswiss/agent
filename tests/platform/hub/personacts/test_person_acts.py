@@ -61,12 +61,13 @@ def test_the_page_names_every_act_with_what_holds_it(checkpoints: Checkpoints) -
     freeze(checkpoints)
     status, body = acts.page()
     assert status == 200
-    assert {key: body[key] for key in ("repo", "number", "state", "draft", "base", "head_sha")} == {
+    assert {key: body[key] for key in ("repo", "number", "state", "draft", "base", "head", "head_sha")} == {
         "repo": KEPT,
         "number": NUMBER,
         "state": "open",
         "draft": True,
         "base": "develop",
+        "head": "feature",
         "head_sha": HEAD,
     }
     assert (body["right"]["account_id"], body["right"]["role"], body["right"]["reason"]) == (ACCOUNT, "write", None)

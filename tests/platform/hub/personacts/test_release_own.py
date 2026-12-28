@@ -104,6 +104,7 @@ class Release:
         envelope = self.sealed()
         status, body = self.approve(*over, sealed=envelope)
         assert (status, body["state"], body["merge_request"]["state"]) == (200, "ordered", "queued"), body
+        assert body["own_act"] is True
         return str(envelope["header"]["id"])
 
     def may(self, request: str) -> tuple[int, Any]:
@@ -201,6 +202,7 @@ def test_the_release_is_merged_by_the_person_and_the_merge_executor_never_writes
     release.merged_on_github()
     assert release.settle() == ("merged", None, MERGED)
     shown = release.shown()
+    assert shown["own_act"] is True
     assert (shown["state"], shown["merge_request"]["state"], shown["merge_request"]["merge_sha"]) == (
         "ordered",
         "merged",
@@ -467,7 +469,7 @@ def test_a_merge_on_github_while_the_platforms_merge_was_refused_is_rolled_out(c
     release.merged_on_github()
     signature = release.key.approve(release.text)
     status, body = release.approve("merged_on_github", rollout=True, signature=signature)
-    assert (status, body["merge_request"]["state"]) == (200, "merged"), body
+    assert (status, body["merge_request"]["state"], body["own_act"]) == (200, "merged", True), body
 
 
 def test_a_merge_on_github_after_a_cancelled_order_is_rolled_out(checkpoints: Checkpoints) -> None:
