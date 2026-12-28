@@ -131,7 +131,9 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   Without a claim the provider is not asked, and nothing is reported of the login.
   Towards a hub without claims the runner reads its state anew right before the request and renews only while that answer names it.
 - **Nothing between the answer and the store** (added by #3714): from the provider's answer to the row nothing runs that may fail but the storing itself, for both agent programs.
-  The key is read before the request, and the mark of a renewal after a `401` follows in a transaction of its own; the storing ends also when the daemon stops meanwhile.
+  The key is read before the request, and the mark of a renewal after a `401` follows in a transaction of its own.
+- **A stop of the daemon cancels no renewal under way**: the request and the storing of its answer go on for as long as the stop lasts (`agent_runner.lifecycle.SUPERVISOR_STOP_S`, 7 s), and no request begins while the daemon stops.
+  An answer that comes later than that is lost with the process, because a stop ends within 10 s (05-runner.md section 1.1).
 - **Never** is a login of another computer read, copied or renewed: the runner renews only records created by a
   login on a platform device (kind `oauth_login`).
 

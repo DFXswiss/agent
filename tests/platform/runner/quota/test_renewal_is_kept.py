@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -92,8 +94,62 @@ def test_a_key_that_is_missing_is_found_before_the_provider_is_asked(
     run(store_dsn, kind, owner, body)
 
 
+@EVERY_LOGIN
+def test_a_stop_during_the_request_keeps_the_new_login(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    asked, answers = asyncio.Event(), asyncio.Event()
+
+    def waiting(provider: Provider) -> httpx.AsyncClient:
+        async def handler(request: httpx.Request) -> httpx.Response:
+            if request.method != "GET":
+                asked.set()
+                await answers.wait()
+            return provider.handler(request)
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(Provider, "client", waiting)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        task = asyncio.create_task(scene.tick(NOW))
+        await asked.wait()
+        task.cancel()
+        await asyncio.wait([task], timeout=0.05)
+        assert not task.done()
+        answers.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert provider.asked == 1
+        scene.start()
+        await rounds(scene, 30, SOON)
+        assert provider.asked == 1
+        stored = scene.hub.opened(scene.id)
+        assert (stored["token"], stored["refresh_token"]) == ("access-1", "refresh-1")
+        assert provider.reads[-1] == "access-1"
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_no_request_begins_while_the_daemon_stops(store_dsn: str, kind: str, owner: str) -> None:
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.env.context.stopping = asyncio.Event()
+        scene.env.context.stopping.set()
+        await scene.tick(NOW)
+        assert provider.asked == 0
+        assert "reason=stopping" in scene.env.log()
+        scene.env.context.stopping.clear()
+        await rounds(scene, 30, SOON)
+        assert (provider.asked, provider.reads[-1]) == (1, "access-1")
+
+    run(store_dsn, kind, owner, body)
+
+
 @pytest.mark.parametrize("fails", [False, True])
 def test_the_storing_ends_although_its_task_is_cancelled(fails: bool) -> None:
+    log = io.StringIO()
+
     async def main() -> None:
         begun, goes_on = asyncio.Event(), asyncio.Event()
         stored: list[bool] = []
@@ -105,14 +161,15 @@ def test_the_storing_ends_although_its_task_is_cancelled(fails: bool) -> None:
                 raise RuntimeError("store")
             stored.append(True)
 
-        task = asyncio.create_task(renewal.to_end(storing()))
+        task = asyncio.create_task(renewal.to_end(SimpleNamespace(log=log), storing()))
         await begun.wait()
         task.cancel()
         await asyncio.sleep(0)
         assert not task.done()
         goes_on.set()
-        with pytest.raises(RuntimeError if fails else asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
             await task
         assert stored == ([] if fails else [True])
+        assert ("renewal_failed_at_stop error=RuntimeError" in log.getvalue()) is fails
 
     asyncio.run(main())

@@ -15,10 +15,12 @@ from agent_runner.credentials import cache
 from agent_runner.crypto.ids import uuid7
 from agent_runner.quota import unopened
 from agent_runner.quota.subscription import SubscriptionPoller
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 from tests.platform.contracts.harness import Contracts
 
 from ..credentials.kit import ALICE, make_record
-from .test_passing_renewal_failures import EVERY_LOGIN, NOW, Provider, Scene, login_of, run
+from ..credentials.subscription_kit import PROGRAM_KIND
+from .test_passing_renewal_failures import EVERY_LOGIN, NOW, PRIMARY, Provider, Scene, login_of, run
 from .test_program_quota import quota_items
 
 STEP = 60
@@ -163,6 +165,39 @@ def test_a_refused_record_of_an_owner_the_hub_names_another_device_for_is_not_co
         assert (await reported(scene), unopened._failing(scene.env.context)) == ([], {})
 
     run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND])
+def test_a_cached_login_is_read_while_the_logs_are_not_reached(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The newer version was refused; the older one, which opens here, is read whether the newer one can be judged again
+    or not."""
+
+    async def not_reached(_poller: SubscriptionPoller) -> bool:
+        return False
+
+    monkeypatch.setattr(SubscriptionPoller, "_refresh_logs", not_reached)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        await scene.notice()
+        scene.store_login(login_of(kind, "1"), 2)
+        refuse(scene, "signature_invalid")
+        with pytest.raises(cache.RecordRefused):
+            await scene.notice()
+        await scene.tick(NOW)
+        assert provider.reads == ["access-0"]
+
+    run(store_dsn, kind, ALICE, body)
+
+
+@pytest.mark.parametrize("kind", cache.KINDS)
+def test_only_a_refused_subscription_login_is_counted(kind: str) -> None:
+    context = type("Context", (), {})()
+    cache.refused(context)[ALICE, kind] = cache.Refusal(ALICE, "r", 2)
+    asyncio.run(unopened.refused(context, None, {ALICE}, NOW))
+    assert ("r" in unopened._failing(context)) is (kind in SUBSCRIPTION_KINDS)
 
 
 @pytest.mark.parametrize(

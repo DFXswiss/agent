@@ -742,25 +742,31 @@ class ProgramRenewer(OwnLogins):
             "refresh_token": body["refresh_token"],
         }
         answer: dict[str, Any] = {}
-        found: dict[str, Any] | None = None
-        try:
+
+        async def asked() -> tuple[int, Pending | None]:
             async with self.client() as client:
                 response = await client.post(url, json=request, timeout=renewal.TIMEOUT_S)
-                answer = _answer(response)
+                answer.update(_answer(response))
                 found = renewed(body, answer, now) if response.status_code == 200 else None
-                if found is not None:  # store first: the row is the only copy of the new login
-                    item = Pending(slot, version, record, seal(found))
-                    await renewal.to_end(_keep(self.context, item))
-            if found is not None:
+                if found is None:
+                    return response.status_code, None
+                stored = Pending(slot, version, record, seal(found))
+                found.clear()
+                await _keep(self.context, stored)  # store first: the row is the only copy of the new login
+                return response.status_code, stored
+
+        try:
+            status, item = await renewal.to_end(self.context, asked())
+            if item is not None:
                 _line(self.context, f"program_renewal_stored {slot} base={version}")
                 if forced:
                     await renewal.noted(self.context, item.id, item.writes, now)
                 return await self._flush(item, now)
-            if response.status_code in (400, 401) and answer.get("error") == "invalid_grant":
+            if status in (400, 401) and answer.get("error") == "invalid_grant":
                 return await self._refused(slot, login[0], body["refresh_token"], now)
-            _line(self.context, f"program_renew_failed {slot} status={response.status_code}")
+            _line(self.context, f"program_renew_failed {slot} status={status}")
             self._hold(slot, now, login)
-            if response.status_code in renewal.REFUSALS:
+            if status in renewal.REFUSALS:
                 self.denied[slot.key] = (login, self.retry_at[slot.key])
             return False
         except httpx.HTTPError as exc:
@@ -770,8 +776,6 @@ class ProgramRenewer(OwnLogins):
         finally:
             request.clear()
             answer.clear()
-            if found is not None:
-                found.clear()
 
     async def _resealed(self, item: Pending) -> dict[str, Any]:
         """The pending record sealed again under the newest `CK` epoch this device holds, as `quota.renewal.flush`

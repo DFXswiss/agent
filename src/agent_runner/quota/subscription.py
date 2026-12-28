@@ -189,13 +189,12 @@ class SubscriptionPoller:
             if unread and now - self.fetched.get(owner, -POLL_S) >= POLL_S:
                 if refreshed is None:
                     refreshed = await self._refresh_logs()
-                if not refreshed:
-                    continue
-                self.fetched[owner] = now
-                try:
-                    current = await cache.again(self.context, owner, KIND)
-                except Exception as exc:
-                    self.line(f"credential_fetch_failed owner={owner} error={type(exc).__name__}")
+                if refreshed:  # else fetched at the next tick; a version cached here is read meanwhile
+                    self.fetched[owner] = now
+                    try:
+                        current = await cache.again(self.context, owner, KIND)
+                    except Exception as exc:
+                        self.line(f"credential_fetch_failed owner={owner} error={type(exc).__name__}")
             if current is not None:
                 polled.append((owner, current[0]))
         return polled
