@@ -17,7 +17,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import choice, combinations, defaults, pinning, review2_fallback
+from agent_hub.agents import choice, combinations, defaults, review2_fallback
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import (
     CAPACITY_MOVE,

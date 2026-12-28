@@ -217,6 +217,7 @@ def test_a_child_goes_to_the_freer_device_through_device_for(monkeypatch: pytest
     monkeypatch.setattr(placement, "with_room", lambda connection, items, now: list(items))
     monkeypatch.setattr(load, "inputs", lambda *args, **kwargs: None)
     monkeypatch.setattr(load, "task_model", lambda *args: False)
+    monkeypatch.setattr(load, "runtime_of", lambda *args: None)
     monkeypatch.setattr(load, "for_model", lambda *args: SimpleNamespace(candidates=list(found)))
     monkeypatch.setattr(load, "with_runtime", lambda connection, candidates, runtime: candidates)
     monkeypatch.setattr(load, "refreshed", lambda connection, candidates, **kwargs: candidates)

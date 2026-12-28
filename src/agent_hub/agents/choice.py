@@ -63,29 +63,37 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import subscription_kinds
 from agent_hub.agents import combinations, defaults, programs
 from agent_hub.agents.combinations import Combination
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.device import runner_version
-from agent_hub.device.features import AGENT_CODEX, PROGRAM_RECORDS, PROGRAM_SESSIONS
+from agent_hub.device.features import PROGRAM_RECORDS, PROGRAM_SESSIONS
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load, settings
 from agent_hub.subscriptions import shared
 from agent_hub.subscriptions.accounts import duplicate_owners
-from agent_hub.subscriptions.store import reading_of, readings_of
+from agent_hub.subscriptions.store import readings_for, readings_of
 from agent_hub.subscriptions.verdict import VERIFIED
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
-FIRST, SECOND = combinations.CLAUDE_CODE, combinations.CODEX
-SUBSCRIPTIONS = {FIRST: "claude_subscription", SECOND: "openai_subscription"}
-API_KEYS = {FIRST: "anthropic_api_key", SECOND: "openai_api_key"}
-"""The kinds of the records of each program: its subscription and its API key."""
-FAMILY = {FIRST: combinations.CLAUDE, SECOND: combinations.OPENAI}
-KEY_FAMILY = {FIRST: None, SECOND: combinations.OPENAI}
+FAMILY = {entry.program: entry.family for entry in subscription_kinds.SUBSCRIPTIONS}
+SUBSCRIPTIONS = {entry.program: entry.kind for entry in subscription_kinds.SUBSCRIPTIONS}
+API_KEYS = {entry.program: entry.api_key_kind for entry in subscription_kinds.SUBSCRIPTIONS}
+"""The provider family and the kinds of the records of each program (`agent_hub.subscription_kinds`)."""
+DEFAULT = next(item.program for item in combinations.ALLOWED if item.kind == combinations.PLATFORM)
+"""The program with DFX access, which every device runs: a task without any access that takes part gets it."""
+KEY_FAMILY = {
+    item.program: item.family if item.further else None
+    for item in combinations.ALLOWED
+    if item.kind == combinations.SUBSCRIPTION and item.program in FAMILY
+}
 """The family in the key an own access of the program keeps its limits under (`limits.own_key`)."""
+LOGINS = [kind for program, kind in SUBSCRIPTIONS.items() if KEY_FAMILY[program] is not None]
+"""The kinds of the subscriptions an organization holds as a login of a further program (`shared.ORG_PROGRAM`)."""
 NOBODY = UUID(int=0)
 """The session the placements are counted for: none yet, so no session is left out."""
 UNUSABLE, REFUSED = "unusable", "refused"
@@ -114,7 +122,7 @@ access names no key, so `access.placements` counts none of them."""
 
 
 DEVICES = (
-    "SELECT d.id::text, %(second)s::text[] <@ d.features, %(records)s = ANY(d.features),"
+    "SELECT d.id::text, ARRAY(SELECT f FROM unnest(d.features) f WHERE f = ANY(%(features)s::text[])),"
     " p.disconnected_at IS NULL AND COALESCE(p.last_heartbeat_at > %(after)s, false)"
     " AND d.placement_paused_at IS NULL AND "
     + runner_version.meets_sql("d")
@@ -163,8 +171,8 @@ class Device:
     """A device of the workgroup a session can run on."""
 
     id: str
-    second: bool
-    """It runs the second program (`AGENT_CODEX`; for a window with its terminal, `PROGRAM_SESSIONS`)."""
+    programs: frozenset[str]
+    """The programs it runs (`combinations.RUNTIME_FEATURES`; for a window with their terminal, `PROGRAM_SESSIONS`)."""
     records: bool
     """It opens an organization's further logins of the second program (`PROGRAM_RECORDS`, ADR-1882)."""
     online: bool
@@ -187,7 +195,7 @@ class Access:
 
     def runs_on(self, device: Device) -> bool:
         """The device runs the program and takes this record's kind; whether it opens it is `Seen.opened`'s."""
-        return self.program == FIRST or (device.second and (device.records or not self.further))
+        return self.program in device.programs and (device.records or not self.further)
 
 
 @dataclass(frozen=True)
@@ -211,8 +219,7 @@ class Seen:
         if not self.devices:
             return dict(held)
         on = [device for device in self.devices if str(owner) in self.opened.get(device.id, ())]
-        opens = {FIRST: bool(on), SECOND: any(device.second for device in on)}
-        return {program: record for program, record in held.items() if opens[program]}
+        return {program: record for program, record in held.items() if any(program in device.programs for device in on)}
 
 
 @dataclass(frozen=True)
@@ -249,8 +256,8 @@ def programs_for(model: str | None, allowed: frozenset[str] | None) -> frozenset
     both = combinations.FULL_PROGRAMS if allowed is None else combinations.FULL_PROGRAMS & allowed
     if model is None:
         return both
-    second = programs.allows(combinations.OPENAI, model)
-    return frozenset({SECOND}) if second and SECOND in both else frozenset({FIRST})
+    named = frozenset(program for program in both if programs.allows(FAMILY[program], model))
+    return named or frozenset({DEFAULT})
 
 
 def decide(connection: Connection, asked: Asked, among: frozenset[str]) -> Combination:
@@ -262,12 +269,12 @@ def decide(connection: Connection, asked: Asked, among: frozenset[str]) -> Combi
         return replace(_of(choice.program, kind), by_hub=True)
     facts = _facts(connection.execute(FACTS, _asking(asked)))
     preference = asked.kind or facts.preference
-    if among == {SECOND}:
-        # the model named the program: it has no DFX access, so that preference asks for whatever the creator holds
-        held = combinations.API_KEY if facts.own(API_KEYS).get(SECOND) else combinations.SUBSCRIPTION
-        auto = combinations.SUBSCRIPTION if facts.own(SUBSCRIPTIONS).get(SECOND) else held
-        return _of(SECOND, preference if preference in (combinations.SUBSCRIPTION, combinations.API_KEY) else auto)
-    return _of(FIRST, _first_kind(connection, asked, facts, preference))
+    program = next(iter(among), DEFAULT)
+    if program == DEFAULT:
+        return _of(program, _first_kind(connection, asked, facts, preference))
+    # the model named the program: it has no DFX access, so that preference asks for whatever the creator holds
+    held = _held_kind(program in facts.own(SUBSCRIPTIONS), program in facts.own(API_KEYS)) or combinations.SUBSCRIPTION
+    return _of(program, preference if preference in (combinations.SUBSCRIPTION, combinations.API_KEY) else held)
 
 
 def for_child(connection: Connection, asked: Asked, pinned: Combination) -> Combination | None:
@@ -279,7 +286,7 @@ def for_child(connection: Connection, asked: Asked, pinned: Combination) -> Comb
         return None
     asked = replace(asked, kind=pinned.kind)
     # a task of the first program needs no look at it: that program without a rival is the one the child runs anyway
-    alone = pinned.program == FIRST
+    alone = pinned.program == DEFAULT
     kind, choice = _chosen(connection, asked, _ahead(connection, asked), pinned.kind, alone=alone)
     if choice.program == pinned.program or not choice.free:
         return None
@@ -308,16 +315,15 @@ def _ahead(connection: Connection, asked: Asked) -> Ahead:
     pipeline of their own, or in the one the caller's registration opened."""
     values = {
         "wg": asked.wg,
-        "second": [AGENT_CODEX, PROGRAM_SESSIONS] if asked.window else [AGENT_CODEX],
-        "records": PROGRAM_RECORDS,
+        "features": [*combinations.RUNTIME_FEATURES.values(), PROGRAM_SESSIONS, PROGRAM_RECORDS],
         "after": load.online_after(asked.now, binding.online_window()),
     }
     with nullcontext() if connection.pgconn.pipeline_status else connection.pipeline():
         facts = connection.execute(FACTS, _asking(asked))
-        logins = connection.execute(shared.ORG_PROGRAM, ([asked.org], [SUBSCRIPTIONS[SECOND]]))
+        logins = connection.execute(shared.ORG_PROGRAM, ([asked.org], LOGINS))
         devices = connection.execute(DEVICES, values)
-    held = [_login(UUID(str(row[0])), UUID(str(row[1])), bool(row[3])) for row in logins.fetchall()]
-    return Ahead(_facts(facts), held, _devices(devices.fetchall()))
+    held = [_login(UUID(str(row[0])), UUID(str(row[1])), row[2], bool(row[3])) for row in logins.fetchall()]
+    return Ahead(_facts(facts), held, _devices(devices.fetchall(), window=asked.window))
 
 
 def _asking(asked: Asked) -> dict[str, Any]:
@@ -335,7 +341,7 @@ def _first_kind(connection: Connection, asked: Asked, facts: Facts, preference: 
     """The access kind of the first program alone (`_kind`). An own access of the second program serves no task of the
     first one, but it bars DFX access without the crossing like one of the first program does."""
     own, keys = facts.own(SUBSCRIPTIONS), facts.own(API_KEYS)
-    held = _held_kind(FIRST in own, FIRST in keys)
+    held = _held_kind(DEFAULT in own, DEFAULT in keys)
     barred = bool(own or keys) and not facts.crossing
     return _kind(connection, asked, preference, own=held, logins=False, dfx=facts.dfx_key and not barred)
 
@@ -383,7 +389,7 @@ def _chosen(
     """The access kind and the program chosen among both (module docstring). `alone`: with no access of the second
     program left the first one is the answer without a look at what is free there; False for a subagent of a task of the
     second program, which leaves its task's program only for one that has something free (`for_child`)."""
-    first, facts = Choice(FIRST, True), ahead.facts
+    first, facts = Choice(DEFAULT, True), ahead.facts
     if preference == combinations.PLATFORM:
         return preference, first
     own, keys = facts.own(SUBSCRIPTIONS), facts.own(API_KEYS)
@@ -402,7 +408,7 @@ def _chosen(
     if kind == combinations.API_KEY:
         opened = seen.opening(keys, asked.user)
         return kind, Choice(_api_key(connection, asked.user, opened or keys), bool(opened))
-    if kind == combinations.PLATFORM or (alone and not logins and SECOND not in own):
+    if kind == combinations.PLATFORM or (alone and not logins and own.keys() <= {DEFAULT}):
         return kind, first
     return kind, _subscription(connection, asked, facts, own, Shared(served, logins, seen))
 
@@ -411,7 +417,7 @@ def _api_key(connection: Connection, user: UUID, keys: Mapping[str, UUID]) -> st
     """The program of the own API key a task takes: of two the one with fewer live sessions, on a tie the one with the
     smaller ID (module docstring); without any the first program."""
     if len(keys) < len(API_KEYS):
-        return next(iter(keys), FIRST)
+        return next(iter(keys), DEFAULT)
     live = _own_live(connection, user)
 
     def order(program: str) -> tuple[int, str]:
@@ -429,22 +435,32 @@ def _admin_logins(connection: Connection, asked: Asked, admin: list[str]) -> lis
     (`shared.serving`; their records within the volume bound of ADR-1907 section 7a), without their readings."""
     if not admin:
         return []
-    kind = SUBSCRIPTIONS[SECOND]
-    held = shared.admin_records(connection, asked.org, admin, kind)
-    more = shared.admin_further(connection, asked.org, admin, kind)
-    found = [_login(record, UUID(org), True) for org, record in held.items()]
-    return found + [_login(record, UUID(org), False) for org, records in more.items() for record in records]
+    found: list[Access] = []
+    for kind in LOGINS:
+        held = shared.admin_records(connection, asked.org, admin, kind)
+        more = shared.admin_further(connection, asked.org, admin, kind)
+        found += [_login(record, UUID(org), kind, True) for org, record in held.items()]
+        found += [_login(record, UUID(org), kind, False) for org, records in more.items() for record in records]
+    return found
 
 
-def _login(record: UUID, org: UUID, primary: bool) -> Access:
-    marks = (limits.own_key(org, combinations.OPENAI),) if primary else ()
-    return Access(SECOND, str(record), org, record, None, marks, further=not primary)
+def _login(record: UUID, org: UUID, kind: str, primary: bool) -> Access:
+    entry = subscription_kinds.BY_KIND[kind]
+    marks = (limits.own_key(org, entry.family),) if primary else ()
+    return Access(entry.program, str(record), org, record, None, marks, further=not primary)
 
 
-def _devices(rows: Iterable[Sequence[Any]]) -> list[Device]:
+def _runs(features: Sequence[str], *, window: bool) -> frozenset[str]:
+    """The programs a device with `features` runs a session of, or with `window` a window of the agent tool."""
+    announced = features if not window or PROGRAM_SESSIONS in features else ()
+    needed = {program: combinations.RUNTIME_FEATURES.get(program) for program in FAMILY}
+    return frozenset(program for program, feature in needed.items() if feature is None or feature in announced)
+
+
+def _devices(rows: Iterable[Sequence[Any]], *, window: bool) -> list[Device]:
     """The devices of `DEVICES` a session could run on: the online ones that take new sessions, or all of them while
     there is none - the task waits then for whichever comes back first."""
-    found = [Device(row[0], bool(row[1]), bool(row[2]), bool(row[3])) for row in rows]
+    found = [Device(row[0], _runs(row[1], window=window), PROGRAM_RECORDS in row[1], bool(row[2])) for row in rows]
     return [device for device in found if device.online] or found
 
 
@@ -485,7 +501,7 @@ def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mappi
         for program, item in (*mine, *theirs)
         if item.reason in WAITS or item.source == access.OWN
     ]
-    return Choice(min(waiting)[4] if waiting else FIRST, False)
+    return Choice(min(waiting)[4] if waiting else DEFAULT, False)
 
 
 def _best(judged: Iterable[tuple[str, access.Candidate]]) -> tuple[str, access.Candidate] | None:
@@ -499,15 +515,16 @@ def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID]) -> list[
     """The creator's own subscriptions; one whose account is a subscription of an organization of theirs serves from
     there (`accounts.duplicate_owners`, which compares the accounts of the first program: the hub learns no account of
     the second one)."""
-    found = []
-    if FIRST in own and asked.user not in duplicate_owners(connection, [asked.user]):
-        reading = reading_of(connection, own[FIRST], asked.user, True)
-        found.append(Access(FIRST, limits.own_key(asked.user), asked.user, own[FIRST], reading, own=True))
-    if SECOND in own:
-        reading = readings_of(connection, [own[SECOND]]).get(own[SECOND])
-        key = limits.own_key(asked.user, combinations.OPENAI)
-        found.append(Access(SECOND, key, asked.user, own[SECOND], reading, own=True))
-    return found
+    held = dict(own)
+    if DEFAULT in held and asked.user in duplicate_owners(connection, [asked.user]):
+        del held[DEFAULT]
+    asks = [(record, asked.user, SUBSCRIPTIONS[program], True) for program, record in held.items()]
+    readings = readings_for(connection, asks)
+    keys = {program: limits.own_key(asked.user, KEY_FAMILY[program]) for program in held}
+    return [
+        Access(program, keys[program], asked.user, record, readings.get(record), own=True)
+        for program, record in held.items()
+    ]
 
 
 def _organization(
@@ -524,7 +541,7 @@ def _organization(
     else:
         prepared = candidate_rows.read(connection, asked.org, platform, asked.now, key, needs=False, store=False)
     released = [
-        Access(FIRST, str(release.id), release.owner, release.id, prepared.readings.get(release.id))
+        Access(DEFAULT, str(release.id), release.owner, release.id, prepared.readings.get(release.id))
         for release, verdict in zip(prepared.releases, prepared.verdicts, strict=True)
         if verdict == VERIFIED
     ]
@@ -569,9 +586,8 @@ def _ranked(
         reason, until, tried = draft.reason, draft.until, live[draft.key].tried
         if reason is None and tried is not None and tried + limits.PROBATION_SPACING > now:
             reason, until = limits.DEFERRED, tried + limits.PROBATION_SPACING
-        # a week of Fable is a window of the first program alone
-        measured = None if reason is not None else draft.windows
-        free = access.product(measured, now, fable=fable and draft.program == FIRST)
+        # a reading without a week of Fable has the same figure either way
+        free = access.product(None if reason is not None else draft.windows, now, fable=fable)
         judged.append((draft, reason, until, free, None if free is None else draft.read_at))
     counts = access.counted(connection, NOBODY, live, [(draft.key, at) for draft, _reason, _until, _free, at in judged])
     return [
@@ -604,9 +620,10 @@ def _state(
     if any(limit.kind == limits.BLOCKED for limit in marks):
         return REFUSED, None
     windows = [] if item.reading is None else list(item.reading["windows"])
-    if item.own and item.program == FIRST:
-        # with the limit its measuring device reported (`quotas.own_release`), as the access decision reads it
-        release = quotas.own_release(connection, asked.user, windows, now, blocked=False, held=marks)
+    if item.own:
+        # by the rule of the access decision (`access.own_step`), with what a measuring device reported besides
+        family = KEY_FAMILY[item.program]
+        release = quotas.own_release(connection, asked.user, windows, now, blocked=False, held=marks, program=family)
     else:
         ends = [limit.until for limit in marks if limit.kind == limits.EXHAUSTED]
         release = quotas.subscription_state(windows, now, limited=bool(ends), until=_last(ends))

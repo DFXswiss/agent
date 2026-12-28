@@ -68,6 +68,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import subscription_kinds
 from agent_hub.agents import combinations, review2_fallback
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.review2_fallback import Fallback
@@ -147,7 +148,7 @@ def base_models() -> frozenset[str]:
 def _named(connection: Connection, owner: UUID, held: Combination | None, model: str) -> Combination | None:
     """The own combination of a reviewer that asks for a base's `review2_model` itself beside a task of another program
     (`_first`); None for every other model and for a first-program task, whose pin allows it."""
-    if held is None or held.program not in FAMILY_OF or model not in base_models():
+    if held is None or not held.further or held.relayed or model not in base_models():
         return None
     return _first(connection, owner, held)
 
@@ -159,7 +160,7 @@ def _first(connection: Connection, owner: UUID, held: Combination) -> Combinatio
     turn into a paid one."""
     from agent_hub.models import access  # noqa: PLC0415 - the access module imports this package
 
-    key = access.CREDENTIAL[combinations.API_KEY]
+    key = subscription_kinds.BY_PROGRAM[combinations.CLAUDE_CODE].api_key_kind
     own_key = held.kind == combinations.API_KEY and access.has_record(connection, owner, key)
     kind = combinations.API_KEY if own_key else combinations.SUBSCRIPTION
     return combinations.find(combinations.CLAUDE_CODE, combinations.CLAUDE, kind)

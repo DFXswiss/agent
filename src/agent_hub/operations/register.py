@@ -729,7 +729,7 @@ def _child_program(connection: Connection, child: UUID, *, with_model: bool) -> 
     of that program, which the family's list decides and no default model of the first program
     (`programs.session_model`). Empty for a child of the first program, which the runner starts without a name."""
     program, family, models = _one(connection, CHILD_PROGRAM_SQL, (child,))
-    if program not in programs.PROGRAM_TOOLS:
+    if programs.PROGRAM_TOOLS.get(program) is None:
         return {}
     decision = programs.state_entry(program, family, *models)
     found: dict[str, Any] = {"child_program": {"agent_program": program, "program": decision}}
