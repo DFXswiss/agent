@@ -15,6 +15,9 @@
   "open": "a count of things people or sessions create that is still a fixed value: to become a setting (KONZEPT A14; listed in the report of KOR-45)"
  },
  "constants": {
+  "src/agent_runner/credentials/addresses.py": {
+   "MAX_WRITE": "answer"
+  },
   "src/agent_hub/jobs/runner.py": {
    "JOB_WORKERS_MAX": "rate"
   },
@@ -3262,6 +3265,7 @@
    "MAX_RUNS": "answer"
   },
   "src/agent_hub/crypto/subaddress.py": {
+   "TOKEN_PART_MAX": "size",
    "EMAIL_MAX": "size",
    "MAX_EPOCH": "integer"
   },
@@ -3269,6 +3273,7 @@
    "MAX_WRITE": "answer"
   },
   "src/agent_runner/crypto/subaddress.py": {
+   "TOKEN_PART_MAX": "size",
    "EMAIL_MAX": "size",
    "MAX_EPOCH": "integer"
   },
@@ -3355,6 +3360,9 @@
   "src/agent_hub/orchestration/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/credentials/given.py": {
+   "MAX_ADDRESSES": "answer"
+  },
   "src/agent_hub/contexts/ci_runs.py": {
    "EVENTS_MAX": "page",
    "PAGE_MAX": "page"
@@ -3389,6 +3397,9 @@
   "src/agent_hub/prflow/cistatus.py": {
    "_CODE.sub('_', error.code.lower())[:40]": "size",
    "said[:140]": "external"
+  },
+  "src/agent_hub/coordinator/nextstep.py": {
+   "str(self.step)[:64]": "size"
   },
   "src/agent_hub/prflow/dispatch.py": {
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
@@ -3588,6 +3599,9 @@
   "src/agent_runner/ci/placed.py": {
    "hashlib.sha256(key.encode('utf-8') + b'\\x00' + nonce.encode('utf-8')).hexdigest()[:32]": "integer"
   },
+  "src/agent_hub/prflow/parity_store.py": {
+   "type(error).__name__[:64]": "size"
+  },
   "src/agent_hub/tasks/kept.py": {
    "type(error).__name__[:64]": "size"
   }
@@ -3697,7 +3711,8 @@
    "/properties/items/maxItems": "answer"
   },
   "contracts/api/org-subscription-transfer-item.request.json": {
-   "/properties/use/properties/orgs/maxItems": "open"
+   "/properties/use/properties/orgs/maxItems": "open",
+   "/properties/addresses/maxItems": "answer"
   },
   "contracts/api/org-subscription-transfer-get.response.json": {
    "/$defs/transfer/properties/done/maximum": "integer",
@@ -3721,6 +3736,9 @@
    "/properties/subscriptions/anyOf/1/maxItems": "open",
    "/properties/unchecked/properties/count/maximum": "open",
    "/properties/unchecked/properties/subscriptions/maxItems": "open"
+  },
+  "contracts/audit/pr.parity.json": {
+   "/properties/led_seconds/maximum": "time"
   },
   "contracts/audit/subscription.transfer_item.json": {
    "/properties/version/maximum": "integer"
@@ -4724,7 +4742,8 @@
    "/properties/total/maximum": "page"
   },
   "contracts/api/subscription-put.request.json": {
-   "/properties/use/properties/orgs/maxItems": "open"
+   "/properties/use/properties/orgs/maxItems": "open",
+   "/properties/addresses/maxItems": "answer"
   },
   "contracts/api/subscriptions-list.response.json": {
    "/properties/own_addresses/maxItems": "open",
@@ -6692,6 +6711,17 @@
    "/properties/job/properties/marked/maximum": "answer",
    "/properties/workgroups/maxItems": "answer"
   },
+  "contracts/api/device-subscription-addresses.request.json": {
+   "/properties/addresses/maxItems": "answer",
+   "/properties/version/maximum": "integer"
+  },
+  "contracts/api/device-subscription-addresses.response.json": {
+   "/properties/unchanged/maximum": "answer",
+   "/properties/written/maximum": "answer"
+  },
+  "contracts/api/device-subscription-addresses-list.response.json": {
+   "/properties/addresses/maxItems": "answer"
+  },
   "contracts/api/subscription-addresses.request.json": {
    "/properties/addresses/maxItems": "answer",
    "/properties/version/maximum": "integer"
@@ -6845,6 +6875,16 @@
   "contracts/audit/orchestration.pass.json": {
    "/properties/events/maximum": "answer",
    "/properties/led/maximum": "answer"
+  },
+  "contracts/api/device-credential-put.request.json": {
+   "/oneOf/0/properties/addresses/maxItems": "answer",
+   "/oneOf/1/properties/addresses/maxItems": "answer"
+  },
+  "contracts/api/device-subscription-put.request.json": {
+   "/properties/addresses/maxItems": "answer"
+  },
+  "contracts/api/me-credential-put.request.json": {
+   "/properties/addresses/maxItems": "answer"
   },
   "contracts/api/task-charges-people.response.json": {
    "/properties/people/maxItems": "page",

@@ -21,13 +21,13 @@
     },
     "agent_runner.quota.renewal": {
       "EARLY_RETRY_S": "MQ-47",
+      "REFUSED_AGAIN_S": "MQ-47",
       "RENEW_BEFORE_S": "MQ-51",
       "RETRY_S": "MQ-51"
     },
     "agent_runner.quota.subscription": {
       "POLL_S": "MQ-47",
-      "SubscriptionPoller.eligible": "MQ-47",
-      "UNAVAILABLE_S": "MQ-47"
+      "SubscriptionPoller.eligible": "MQ-47"
     },
     "agent_runner.quota.tasks": {
       "TICK_S": "MQ-47"

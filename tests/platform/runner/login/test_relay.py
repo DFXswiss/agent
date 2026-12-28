@@ -21,10 +21,10 @@ from agent_runner.login import requests as login_requests
 from agent_runner.login.relay import LoginSession
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
-from ..credentials.kit import ALICE, WALL, seal_request
+from ..credentials.kit import ALICE, WALL, opened_addresses, seal_request
 from .conftest import FAST, Login, Run, cli_argv, code_for, run_request, script_argv
 
-MANUAL = {"mode": "manual"}
+MANUAL = {"mode": "manual", "email": "owner@example.com"}
 
 
 def test_relay_stores_the_subscription_and_removes_the_temporary_directory(
@@ -50,9 +50,11 @@ def test_relay_stores_the_subscription_and_removes_the_temporary_directory(
         async with cache.opened(run.env.context, ALICE, "claude_subscription") as body:
             stored = dict(body)
         token = codes.access_token(codes.DEFAULT_SEED, 1)
-        assert stored == {"token": token, "email": None, "kind": "setup_token"}
+        assert stored == {"token": token, "email": "owner@example.com", "kind": "setup_token"}
+        # the address went with the record in the one write, sealed for its owner (ADR-1892 section 6e)
+        assert [opened_addresses(body) for body in run.env.hub.writes] == [("owner@example.com", {})]
         assert not workdir.exists()
-        run.secrets_absent(token, pasted, pasted.split("#")[0])
+        run.secrets_absent(token, pasted, pasted.split("#")[0], "owner@example.com")
         assert f"runner.login done request_id={run.root}" in run.env.log()
         assert login.auth.state()["failures"] == []
 
@@ -218,6 +220,21 @@ def test_a_malformed_root_is_answered_upstream_error_without_starting_the_cli(
         assert not run.tmp_dir.exists()
 
     run_request(store_dsn, tmp_path, "claude.login", body, check)
+
+
+def test_a_setup_token_without_its_accounts_address_is_refused_before_the_cli_starts(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """The provider names a setup token's account to nobody, so the login would end without an address: refused up
+    front, with the reason in the log (ADR-1892 section 6e)."""
+
+    async def check(run: Run) -> None:
+        await run.settle()
+        assert run.bodies() == [{"step": "failed", "code": "upstream_error"}]
+        assert f"runner.login refused reason=no_address request_id={run.root}" in run.env.log()
+        assert (run.tmp_dir.exists(), run.env.hub.writes) == (False, [])
+
+    run_request(store_dsn, tmp_path, "claude.login", {"mode": "manual"}, check)
 
 
 def test_no_authorize_url_in_time_ends_timeout(store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]) -> None:
@@ -424,6 +441,8 @@ def test_without_the_owners_credential_key_the_login_ends_credential_missing(sto
     ("error", "code"),
     [
         (cache.CredentialUnavailable("refused", "forbidden"), "upstream_error"),
+        (cache.CredentialUnavailable("no_address"), "token_invalid"),
+        (cache.CredentialUnavailable("address_unread"), "upstream_unreachable"),
         (HubRefusal(500, "internal"), "upstream_error"),
         (HubTransportError("hub_unreachable"), "upstream_unreachable"),
     ],

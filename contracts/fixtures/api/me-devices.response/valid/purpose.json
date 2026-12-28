@@ -13,6 +13,7 @@
         "github.device_flow",
         "github.ways",
         "subscriptions",
+        "subscriptions.addresses",
         "subscriptions.parallel"
       ],
       "can": [

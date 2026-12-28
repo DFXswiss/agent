@@ -491,10 +491,12 @@ def operating(connection: Connection, task_id: UUID) -> bool:
     return bool(row is not None and row[0])
 
 
-_CHECKING = (
+CHECK_RUNS = (
     "SELECT coalesce(bool_or(status <> 'completed'), false), max(completed_at) FROM hub.core_check"
-    " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run'"
+    " WHERE repo_id = {repo} AND head_sha = {head} AND kind = 'check_run'"
 )
+"""The check runs of one head (`_CHECKING`); `nextstep` reads them for the heads of a page."""
+_CHECKING = CHECK_RUNS.format(repo="%s", head="%s")
 """Whether a check run of the head has not ended, and when the newest one ended, through the unique key `(repo_id,
 head_sha, kind, workflow, name)` (`checking`). A commit status is no run: nothing works while it is pending."""
 
@@ -559,8 +561,9 @@ def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
 WRITING_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts")
 """The links of a session to a pull request whose head it wrote (`hub.core_pull_task.role`)."""
 _WORK = (
-    "SELECT o.session_id, o.created_at, CASE WHEN o.state = ANY(%(pending)s) THEN NULL ELSE o.finished_at END, o.type"
-    " FROM hub.operation o WHERE o.task_id = %(task)s AND (o.state = ANY(%(pending)s) OR o.finished_at >= %(since)s)"
+    "SELECT o.session_id, o.created_at, CASE WHEN o.state = ANY(%(pending)s) THEN NULL ELSE o.finished_at END, o.type,"
+    " o.id FROM hub.operation o"
+    " WHERE o.task_id = %(task)s AND (o.state = ANY(%(pending)s) OR o.finished_at >= %(since)s)"
 )
 """The operations of the task that have not ended (NULL) or ended since `since`, through the index `operation_task`."""
 _SUBAGENTS = (
@@ -576,11 +579,13 @@ ELSEWHERE = ""
 """The work of a subagent that is no review and has written no pull request yet: it holds none (`Touches.on`)."""
 LINKS_MAX = 1000
 """The most links of a task one read of `_WRITTEN` takes; a read that reached it may miss earlier ones (`_cut`)."""
-_WRITTEN = (
+LINKS = (
     "SELECT ct.session_id, r.full_name, ct.number, ct.at FROM hub.core_pull_task ct"
-    " JOIN hub.core_repo r ON r.id = ct.repo_id WHERE ct.task_id = %s AND ct.role = ANY(%s)"
+    " JOIN hub.core_repo r ON r.id = ct.repo_id WHERE ct.task_id = {task} AND ct.role = ANY({roles})"
     f" ORDER BY ct.at DESC, ct.id DESC LIMIT {LINKS_MAX}"
 )
+"""The newest links of one task (`_WRITTEN`); `nextstep` reads them for the tasks of a page."""
+_WRITTEN = LINKS.format(task="%s", roles="%s")
 """The pull requests the task's sessions wrote to, the newest first, through the index `core_pull_task_task`."""
 READING_ROLES = ("read", "reviewed")
 """The links of a session to a pull request it read or gave a review of: they tell what a review without a job works on
@@ -624,6 +629,8 @@ class Work:
     """As `busy_since`, without a review the hub ties to no pull request."""
     may_work: bool = False
     """Other work of the task may be for the pull request's delivered job (`_may_work`)."""
+    may_until: datetime | None = None
+    """Until when that work counts once it ended; None while it runs, and without any."""
 
 
 CHECK_WAITS = ("test.run", "github.get_checks")
@@ -773,7 +780,7 @@ class Item:
     """An operation (`ended` None: not ended) or a subagent (`subagent`; whether it is a review, `reviews`) of the
     task, and the pull request it works on (None: the hub cannot tell); one item for each of several
     (`Touches.every`). `subagent` is also the subagent whose operation it is when `began`, the start of an operation, is
-    set."""
+    set. `id` names the operation or the subagent, `kind` the operation's type."""
 
     pull: str | None
     ended: datetime | None = None
@@ -784,6 +791,10 @@ class Item:
     """An operation of `CHECK_WAITS` that has not ended and started after the newest push to the pull request."""
     session: UUID | None = None
     """The session that works: the subagent, or whoever started the operation."""
+    id: UUID | None = None
+    """The operation, or the subagent's session."""
+    kind: str | None = None
+    """The type of the operation."""
 
 
 @dataclass(frozen=True)
@@ -803,11 +814,8 @@ class Working:
 
 
 def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
-    """The operations and subagents of the task, each with its pull request, read only while the hub leads and once for
-    the task's other open pull requests together (`others`). The parameters of an operation are sealed for the hub, so
-    a test run names no pull request: it belongs to the one its session worked on when it started (`Touches.every`). A
-    write of a head that runs may go to any pull request. A read of links that reached its bound is never taken for
-    complete: the reads of a review whose earlier links may be missing are left out, so it holds every pull request."""
+    """The operations and subagents of the task, each with its pull request (`attributed`), read only while the hub
+    leads and once for the task's other open pull requests together (`others`)."""
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
 
     subagents = {
@@ -822,31 +830,51 @@ def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     driver = connection.execute(
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s", (task_id, MODE)
     ).fetchone()
-    found = [Touch(session, key_of(str(repo), int(number)), at) for session, repo, number, at in written]
-    read: dict[UUID, set[str]] = {}
+    links: list[tuple[Any, ...]] = []
     if any(subagent.reviews for subagent in subagents.values()):
         links = connection.execute(_WRITTEN, (task_id, list(READING_ROLES))).fetchall()
-        cuts = [cut for cut in (_cut(written), _cut(links)) if cut is not None]
-        known = {session for session, subagent in subagents.items() if all(subagent.at > cut for cut in cuts)}
-        for session, repo, number, _when in links:
-            if session in known:
-                read.setdefault(session, set()).add(key_of(str(repo), int(number)))
-    touches = Touches(found + _given(None if driver is None else driver[0]), subagents, read, _cut(written))
+    return attributed(subagents, operations, written, links, None if driver is None else driver[0], now=now)
+
+
+def attributed(
+    subagents: Mapping[UUID, Subagent],
+    operations: Sequence[tuple[Any, ...]],
+    written: list[tuple[Any, ...]],
+    links: list[tuple[Any, ...]],
+    stored: dict[str, Any] | None,
+    *,
+    now: datetime,
+) -> Working:
+    """The work of a task from the rows of its `operations` (`_WORK`), of what its sessions `written` (`WRITING_ROLES`)
+    and of what they read (`links`, `READING_ROLES`), and its driver state `stored`. The parameters of an operation are
+    sealed for the hub, so a test run names no pull request: it belongs to the one its session worked on when it started
+    (`Touches.every`). A write of a head that runs may go to any pull request. A read of links that reached its bound is
+    never taken for complete: the reads of a review whose earlier links may be missing are left out, so it holds every
+    pull request."""
+    found = [Touch(session, key_of(str(repo), int(number)), at) for session, repo, number, at in written]
+    cuts = [cut for cut in (_cut(written), _cut(links)) if cut is not None]
+    known = {session for session, subagent in subagents.items() if all(subagent.at > cut for cut in cuts)}
+    read: dict[UUID, set[str]] = {}
+    for session, repo, number, _when in links:
+        if session in known:
+            read.setdefault(session, set()).add(key_of(str(repo), int(number)))
+    touches = Touches(found + _given(stored), subagents, read, _cut(written))
     items = [
-        Item(pull, subagent=subagent, reviews=touches.reviews(session), session=session)
+        Item(pull, subagent=subagent, reviews=touches.reviews(session), session=session, id=session)
         for session, subagent in subagents.items()
         for pull in touches.every(session, None)
     ]
     pushed: dict[str | None, datetime] = {}  # the newest push of each pull request: `found` holds the newest first
     for touch in found:
         pushed.setdefault(touch.pull, touch.at)
-    for session, at, ended, kind in operations:
+    for session, at, ended, kind, ident in operations:
         unknown = ended is None and kind in HEAD_WRITES
+        helper = subagents.get(session)
         for pull in [None] if unknown else touches.every(session, at):
             waits = ended is None and kind in CHECK_WAITS and pull in pushed and at >= pushed[pull]
-            helper = subagents.get(session)
-            items.append(Item(pull, ended=ended, subagent=helper, began=at, waits=waits, session=session))
-    return Working(items, touches, now, _taken(None if driver is None else driver[0]))
+            work = Item(pull, ended=ended, subagent=helper, began=at, waits=waits, session=session, id=ident, kind=kind)
+            items.append(work)
+    return Working(items, touches, now, _taken(stored))
 
 
 def work_on(working: Working, pull: str, main: Newest = None) -> Work:
@@ -867,6 +895,7 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
         unsure = on is None and main[1] not in QUIET
         if on in (None, pull):
             moved.append(main[3])
+    may_work, may_until = _may_work(working, pull, main)
     return Work(
         writing=any(not item.reviews and item.session not in waiting for item in running),
         testing=main is not None and main[0] in waiting,
@@ -876,14 +905,16 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
         helping=any(helper.runs for helper, _reviews in helpers),
         busy_since=max((helper.at for helper, reviews in helpers if reviews and helper.runs), default=None),
         quiet_since=max((at for at in moved if at is not None), default=None),
-        may_work=_may_work(working, pull, main),
+        may_work=may_work,
+        may_until=may_until,
     )
 
 
-def _may_work(working: Working, pull: str, main: Newest) -> bool:
+def _may_work(working: Working, pull: str, main: Newest) -> tuple[bool, datetime | None]:
     """Whether work of the task that `work_on` ties to another pull request, or to none, may be for the delivered job of
-    `pull` (ADR-3364). Only a push tells what a session writes, so until the job's own push the hub ties its work to an
-    earlier one. It counts while it goes on and `DELIVERY_BOUND` after its end:
+    `pull` (ADR-3364), and until when once it ended (`Work.may_until`). Only a push tells what a session writes, so
+    until the job's own push the hub ties its work to an earlier one. It counts while it goes on and `DELIVERY_BOUND`
+    after its end:
 
     - a subagent without the profile `review`, whenever its turn began: it may get the job while that turn runs;
     - an operation, whenever it began, but not one of a subagent with that profile: the session may have started it for
@@ -891,22 +922,26 @@ def _may_work(working: Working, pull: str, main: Newest) -> bool:
     - the last turn of the main session, while the job is the newest one the task got, or one given within
       `DELIVERY_BOUND` of it (ADR-3486: the hub cannot tell which of them that turn is on, `_last`)."""
     if all(touch.pull != pull for touch in working.touches.jobs):
-        return False
-    recent = working.now - DELIVERY_BOUND
+        return False, None
     given = working.touches.jobs[-1].at - DELIVERY_BOUND
-    newest = any(touch.pull == pull and touch.at >= given for touch in working.touches.jobs)
-    if newest and main is not None and (main[1] not in QUIET or (main[3] is not None and main[3] >= recent)):
-        return True
+    ends: list[datetime | None] = []
+    if main is not None and any(touch.pull == pull and touch.at >= given for touch in working.touches.jobs):
+        if main[1] not in QUIET:
+            return True, None
+        ends.append(main[3])
     for item in working.items:
         helper = item.subagent
         if helper is not None and helper.reviews:
             continue
         if item.began is not None:
-            if item.ended is None or item.ended >= recent:
-                return True
-        elif helper is not None and (helper.runs or (helper.moved is not None and helper.moved >= recent)):
-            return True
-    return False
+            runs, end = item.ended is None, item.ended
+        else:
+            runs, end = helper is not None and helper.runs, None if helper is None else helper.moved
+        if runs:
+            return True, None
+        ends.append(end)
+    until = max((at + DELIVERY_BOUND for at in ends if at is not None), default=None)
+    return (False, None) if until is None or until < working.now else (True, until)
 
 
 def timed_out_of(

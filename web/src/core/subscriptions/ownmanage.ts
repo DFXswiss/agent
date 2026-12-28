@@ -4,6 +4,8 @@
 // - Every row is handed on as soon as it is read (`Reading.onPart`), and a failure stays where it is: a listed record
 //   that cannot be read is its row's (`unchecked`), and when the list or the keys cannot be read, the rows shown before
 //   stay and the list says that it is not whole (`failed`).
+// - The hub lists a subscription once its first measurement has an outcome (ADR-1892 section 6d), and one whose record
+//   names no address and for which the hub holds none is in no list (section 6e).
 // - No part is whole before the read has ended, also when the list is read again: the rows shown before stay, but
 //   nobody knows yet whether they still hold. A row whose read failed before loses that failure until its next answer.
 // - What the own login of the second provider needs an older hub says later than the list (`needIn` of `onelist.ts`):

@@ -22,8 +22,10 @@ them:
   B, A, C), or closes on (A, B, A, closed), gets a new cancel.
 - `conflict`: GitHub reports a merge conflict for exactly the head (`View.conflict`): the base merge job of the
   coordinator (ADR-1417, ADR-1469), once per head; nothing else is planned for that head.
-- `draft_hold`: a Ready pull request whose assessment holds it (`Assessment.holds`) goes back to draft, as the guard
-  returns a pull request to draft on a blocking failure today. A recorded hold is not repeated while the view has not
+- `draft_hold`: a Ready pull request whose assessment holds it (`Assessment.holds`) would go back to draft, as the guard
+  returns a pull request to draft on a blocking failure today. It is only ever a record (`RECORDED`): nothing GitHub
+  offers binds the write to the Ready it was judged on (`prflow.live`), so the hold keeps the pull request from Ready
+  and the merge and leaves it where it is. A recorded hold is not repeated while the view has not
   shown its draft yet (`Done.transition_shown`); once it has, a bot or app that takes the same held head out of draft
   gets the next attempt. A person's Ready ends the hold. One is planned only while the assessment says that the pull
   request goes back (`Assessment.send_back`): a bot or app took it out of draft after the hold, or the hub did without
@@ -98,9 +100,8 @@ GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm.
   last one is spent, whatever became of it, and what follows a write that did not help follows it.
 - The other lost attempts of `ci_dispatch`, `ci_recover`, `ci_cancel` and `ci_approve` end after `TRIES`, those of a
   `ci_rerun` after `RERUN_TRIES`, after which the red head is fixed.
-- Each `status` and `draft_hold` has an attempt of its own (`Done.status_writes`, `Done.transitions`), which `TRIES`
-  does not bound: `STATUS_LIMIT` bounds the statuses of a head, and a `draft_hold` follows another only once that one
-  was shown or lost - an expired one after `LIVE_WINDOW` -, so a head never has two under way.
+- Each `status` has an attempt of its own (`Done.status_writes`), which `TRIES` does not bound: `STATUS_LIMIT` bounds
+  the statuses of a head.
 
 A marked start (`hub_starts`) keeps its plain key, and only one that surely never left the hub - expired without a run,
 `stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not
@@ -173,12 +174,15 @@ WRITES: frozenset[IntentKind] = frozenset(
     {"ci_cancel", "draft_hold", "status", "ci_dispatch", "ci_recover", "ci_rerun", "ready", "ci_approve"}
 )
 """The intents that are a GitHub write of the hub; review orders, session jobs, asks and merge requests are not."""
-CARRIED: frozenset[IntentKind] = WRITES - {"ready"}
+RECORDED: frozenset[IntentKind] = frozenset({"ready", "draft_hold"})
+"""The writes the planner only ever records (`store.record_new`): Ready has a path of its own, a draft hold is never
+written (`prflow.live`)."""
+CARRIED: frozenset[IntentKind] = WRITES - RECORDED
 """The writes `prflow.live` carries out (`live.KINDS`)."""
 TRIES = 24
 """The most attempts of one write that expired or were `stale`: a day of attempts that expired. Those of `Done.lost`
 that never left the hub (`Done.unsent`) or that GitHub's rate limit refused (`Done.rate_refused`, `LIMITED_TRIES`) are
-not counted. Not for a `status` or a `draft_hold` (module docstring)."""
+not counted. Not for a `status` (module docstring)."""
 RERUN_TRIES = 3
 """As `TRIES` for a re-run, after which the planner orders the fix instead."""
 AGAIN_TRIES = 3
@@ -261,9 +265,9 @@ class Assessment:
     """Review 2 follows the merge: while it is not there it holds neither Ready nor the merge, one with defects holds
     both (`review2_holds`, `agent_hub.automerge.selfmerge`); its run and the fix of its findings are ordered."""
     send_back: bool | None = True
-    """Whether a pull request out of draft goes back to it for what `holds` names (`facts.send_back`): only True plans
-    or writes a `draft_hold`; False makes a recorded one `stale`, None - the facts do not say who took the pull request
-    out of draft, or miss an event - leaves it waiting."""
+    """Whether a pull request out of draft would go back to it for what `holds` names (`facts.send_back`): only True
+    plans a `draft_hold`, not False and not None - the facts do not say who took the pull request out of draft, or miss
+    an event."""
     waits: str | None = None
     """What the pull request waits for, `waits_for` or `earlier_open` (`agent_hub.automerge.holds`): the hub sets no
     Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of `holds`, which send a
@@ -342,7 +346,8 @@ class Done:
     """Until when the next attempt of a kind on a head waits, `(head, kind)`, after the last ones never left the hub or
     are repeated (`unsent_wait`)."""
     status_unsent: int = 0
-    """How many of `status_writes` never left the hub: GitHub has none of them (`STATUS_LIMIT`)."""
+    """How many of `status_writes` never left the hub, also as outdated or expired: GitHub has none of them
+    (`STATUS_LIMIT`)."""
     records: bool = False
     """The review records decide (switch `records_decide`): the start of the light checks is planned with the mark
     `RECORDS`, and `dispatched_at` and `recovered` name only the marked dispatches (`store.read_done`)."""

@@ -120,5 +120,5 @@ person) and E-19 (the class, not the single case).
 16. **`model_access_unavailable` (finding 8):** the hub already starts the task again by itself once the owner stores
     model access (ADR-079, also for tasks on an own device: the attempt is placed like any other).
     The tool now gives
-    `next` in `task show` and `task follow` for a failed task (`diagnose.FAILED`: `claude connect` or
-    `credentials set-api-key`) and for a waiting one (`diagnose.WAITING`).
+    `next` in `task show` and `task follow` for a failed task (`diagnose.ACCESS`: `claude connect`,
+    `credentials set-api-key` or either, by the model access its owner chose) and for a waiting one (`diagnose.WAITING`).

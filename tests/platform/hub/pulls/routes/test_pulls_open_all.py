@@ -6,16 +6,20 @@ the hub's filters, orders and keyset pages; a route only while the feature `pull
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
-from agent_hub.pulls import every
+from agent_hub.pulls import every, frames
 from agent_hub.tasks import people
+from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
@@ -268,6 +272,307 @@ def test_the_responsible_task_and_person_of_a_readable_workgroup(desk: Desk, see
     assert read(desk, person=str(desk.scene.stranger.id))["total"] == 0
     # `none`: the open pull requests without any responsible task
     assert [(item["repo"], item["number"]) for item in read(desk, person="none")["pulls"]] == [("example-org/app", 4)]
+
+
+def work_world(desk: Desk, seed: Seed) -> dict[str, str]:
+    """Eight open pull requests: 1, 2, 3 and 8 of the led task, whose main session has the job of 3; 4 of a task without
+    the mode, 5 of a task of a workgroup the reader does not read, 6 and 7 of none, 7 with the decision that a person
+    merges it. The ids of the repository, the two tasks and the main session."""
+    now, writer = seed.now, str(desk.scene.writer.id)
+    app = seed.repo("example-org/app", read_at=now, reconciled_at=now, coordinated=True)
+    hidden = seed.id()
+    seed.run(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%(id)s, %(org)s, false, 0)",
+        {"id": hidden, "org": seed.org},
+    )
+    seed.run(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq, inherited)"
+        " VALUES (%(wg)s, %(user)s, 'read', 0, true)",
+        {"wg": hidden, "user": str(desk.scene.admin.id)},
+    )
+    led, secret = seed.task(desk.scene.wg, writer), seed.task(hidden, writer, session="idle")
+    # every link is older than the job of number 3, so the session works on that one (`store.Touches.on`)
+    made = now - timedelta(minutes=10)
+    plain = seed.task(desk.scene.wg, writer, session="idle")
+    main = str(desk.fleet.rows("SELECT id FROM hub.session WHERE task_id = %s", led)[0][0])
+    tasks = {1: led, 2: led, 3: led, 4: plain, 5: secret, 8: led}
+    for number in range(1, 9):
+        seed.pull(app, number, changed_at=now, author=f"author-{number}")
+        if number in tasks:
+            row = {"id": seed.id(), "org_id": seed.org, "repo_id": app, "number": number, "task_id": tasks[number]}
+            link = {"operation_id": seed.id(), "role": "created", "source": "operation", "at": made, "session_id": main}
+            seed.insert("core_pull_task", {**row, **(link if tasks[number] == led else {**link, "session_id": None})})
+
+    def kept(number: int, step: str, **values: Any) -> Json:
+        since = format_time(now - timedelta(minutes=5))
+        return {"step": step, "repo": "example-org/app", "number": number, "head": SHA_A, "since": since, **values}
+
+    given = format_time(now - timedelta(minutes=5))
+    order = {"id": seed.id(), "kind": "review_1", "at": given, "delivered_at": given, "session_id": main}
+    states = {
+        **kept(3, "review_1", order=order),
+        "others": {
+            "example-org/app#1": kept(1, "checks", wait_reason="checks_pending"),
+            "example-org/app#2": kept(2, "observe", wait_reason="new_wait"),
+        },
+    }
+    for task, state in ((led, states), (secret, kept(5, "checks", wait_reason="checks_pending"))):
+        seed.run(
+            "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+            " VALUES (%(task)s, 'coordinator', 1, 'on', %(by)s, 'web', %(now)s, %(state)s)",
+            {"task": task, "by": writer, "now": now, "state": json.dumps(state)},
+        )
+    decision = {"repo_id": app, "org_id": seed.org, "head_sha": SHA_A, "assessed_sha": SHA_A, "rule_version": "1"}
+    seed.insert(
+        "core_pull_decision",
+        {**decision, "number": 7, "verdict": "person", "assessed_at": now, "source_changed_at": now},
+    )
+    # a decision on an earlier state of the pull request counts for nothing
+    earlier = now - timedelta(minutes=1)
+    seed.insert(
+        "core_pull_decision",
+        {**decision, "number": 6, "verdict": "person", "assessed_at": earlier, "source_changed_at": earlier},
+    )
+    leads = {"wg_id": desk.scene.wg, "org_id": seed.org, "enabled": True, "set_by": writer, "set_at": now}
+    seed.insert("wg_hub_leads", leads)
+    put(desk, ["example-org/app"])
+    return {"app": app, "led": led, "plain": plain, "main": main}
+
+
+def store(desk: Desk) -> int:
+    """One pass of the job `coordinator.next_steps`; the number of answers that changed."""
+    return nextstore.run_job(desk.hub.app.state.hub)
+
+
+def works(desk: Desk, actor: Any = None, *, stored: bool = True) -> dict[int, Json]:
+    """The field `work` of every row by its number, after a pass of the job that stores it (`stored`)."""
+    if stored:
+        store(desk)
+    return {item["number"]: item["work"] for item in read(desk, actor=actor)["pulls"]}
+
+
+def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> None:
+    """The field `work` (ADR-3368) of the task's newest pull request and of its others, of a task without the mode, of a
+    word the hub does not know, of no task, of the owner's merge, and of a task of a hidden workgroup."""
+    main, now = work_world(desk, seed)["main"], seed.now
+    found = works(desk)
+    by = {"kind": "session", "id": main}
+    assert (found[3]["kind"], found[3]["step"], found[3]["by"]) == ("running", "review_1", by)
+    assert found[3]["until"] == format_time(now - timedelta(minutes=5) + timedelta(hours=4))
+    assert (found[1]["kind"], found[1]["step"], found[1]["by"]["kind"]) == ("waiting", "checks_pending", "checks")
+    assert (found[2]["kind"], found[2]["step"], found[2]["unknown"]) == ("idle", "unknown", "new_wait")
+    assert (found[8]["kind"], found[8]["step"]) == ("idle", "not_seen")
+    assert found[5] == {
+        "kind": "hidden",
+        "step": None,
+        "unknown": None,
+        "by": None,
+        "since": None,
+        "until": None,
+        "overdue": False,
+    }
+    assert works(desk, desk.scene.admin)[5]["step"] == "checks_pending"
+    assert (found[4]["kind"], found[4]["step"]) == ("idle", "not_led")
+    assert (found[6]["kind"], found[6]["step"]) == ("idle", "no_task")
+    assert (found[7]["kind"], found[7]["step"], found[7]["by"]) == ("owner", "merge", {"kind": "owner", "id": None})
+
+
+def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-101: the row says so while the hub has no answer yet, shows the stored one, and follows a change only
+    with the next pass. Red before: the request worked the field out itself. Only a changed answer is written, and the
+    browsers are told of it."""
+    world = work_world(desk, seed)
+    told: list[Any] = []
+    monkeypatch.setattr(frames, "send", told.extend)
+    assert set(works(desk, stored=False).values()) == {None}
+    assert store(desk) == 8
+    assert {str(org) for org in told} == {seed.org}
+    before = works(desk, stored=False)
+    assert (before[3]["kind"], before[4]["step"], before[5]["kind"]) == ("running", "not_led", "hidden")
+    times = desk.fleet.rows("SELECT max(changed_at) FROM hub.core_pull_next")
+    desk.hub.clock.advance(10)
+    told.clear()
+    assert (store(desk), told) == (0, [])
+    assert desk.fleet.rows("SELECT max(changed_at) FROM hub.core_pull_next") == times
+    desk.fleet.rows("UPDATE hub.session SET state = 'working' WHERE task_id = %s RETURNING id", world["plain"])
+    assert works(desk, stored=False) == before
+    assert store(desk) == 1
+    assert works(desk, stored=False)[4]["kind"] == "running"
+
+
+def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    work_world(desk, seed)
+    [(broken,)] = desk.fleet.rows("SELECT id FROM hub.core_pull WHERE number = 2")
+    real = nextstep.read
+
+    def read_but_one(connection: Any, pulls: Any, now: Any) -> Any:
+        if broken in pulls:
+            raise ValueError("invented")
+        return real(connection, pulls, now)
+
+    monkeypatch.setattr(nextstep, "read", read_but_one)
+    assert store(desk) == 7
+    found = works(desk, stored=False)
+    assert [number for number, work in found.items() if work is None] == [2]
+    assert f"coordinator.next_steps failed for 1 pull requests from {broken} on" in caplog.text
+
+    def lost(*_args: Any) -> Any:
+        raise psycopg.OperationalError("invented")
+
+    # without the database a pass ends at its first page: the next one tries again
+    monkeypatch.setattr(nextstep, "read", lost)
+    with pytest.raises(psycopg.OperationalError):
+        store(desk)
+
+
+def test_a_merge_of_a_hidden_workgroup_is_hidden_and_the_owners_merge_is_not(desk: Desk, seed: Seed) -> None:
+    """The answer for a caller who does not read a workgroup of the full one: no word of its merge request, but a merge
+    that lies with the owner is shown to everybody."""
+    now = seed.now
+    work_world(desk, seed)
+    [(hidden,)] = desk.fleet.rows(
+        "SELECT t.wg_id FROM hub.core_pull_task c JOIN hub.task t ON t.id = c.task_id WHERE c.number = 5"
+    )
+    merge = {"org_id": seed.org, "wg_id": str(hidden), "repo": "example-org/app", "base": "develop"}
+    made_by = {"actor_kind": "hub", "origin": "coordinator", "state": "queued", "created_at": now, "updated_at": now}
+    for number in (6, 7):
+        key = {"id": seed.id(), "number": number, "head_sha": SHA_A, "idempotency_key": f"hidden-{number}"}
+        seed.insert("merge_request", {**merge, **made_by, **key})
+    found = works(desk)
+    assert (found[6]["kind"], found[6]["step"]) == ("hidden", None)
+    assert (found[7]["kind"], found[7]["step"]) == ("owner", "merge")
+    whole = works(desk, desk.scene.admin, stored=False)
+    assert {whole[number]["step"] for number in (6, 7)} == {"merge_queued"}
+
+
+def test_the_next_step_follows_the_work_and_the_merge_of_the_hub(desk: Desk, seed: Seed) -> None:
+    """The field `work` while the session of a task without the mode, a test run and a review work, after all of it
+    ended, and with the merge in the hub's queue."""
+    world = work_world(desk, seed)
+    now, led, plain, main = seed.now, world["led"], world["plain"], world["main"]
+    session = desk.fleet.rows("UPDATE hub.session SET state = 'working' WHERE task_id = %s RETURNING id", plain)[0][0]
+    found = works(desk)[4]
+    assert (found["kind"], found["by"]) == ("running", {"kind": "session", "id": str(session)})
+    # a test run the session waits for goes before its session
+    operation = seed.id()
+    seed.insert(
+        "operation",
+        {
+            "id": operation,
+            "org_id": seed.org,
+            "wg_id": desk.scene.wg,
+            "task_id": led,
+            "session_id": main,
+            "device_id": seed.id(),
+            "actor_id": str(desk.scene.writer.id),
+            "type": "test.run",
+            "state": "executing",
+            "created_at": now,
+        },
+    )
+    assert works(desk)[3]["by"] == {"kind": "test_run", "id": operation}
+    # a review created before the job works on the pull request it read; one created after it belongs to the job
+    review = seed.id()
+    profile = json.dumps({"name": "review", "operations": [], "reads": "all"})
+    seed.run(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at,"
+        " agent_profile) SELECT %(id)s, task_id, org_id, wg_id, owner_id, id, 1, 'working', %(at)s, %(profile)s::jsonb"
+        " FROM hub.session WHERE id = %(main)s",
+        {"id": review, "at": now - timedelta(minutes=7), "profile": profile, "main": main},
+    )
+    read_link = {"operation_id": seed.id(), "role": "read", "source": "operation", "at": now, "session_id": review}
+    row = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 2, "task_id": led}
+    seed.insert("core_pull_task", {**row, **read_link})
+    found = works(desk)[2]
+    assert (found["kind"], found["by"]) == ("running", {"kind": "review", "id": review})
+    # nothing runs any more: the delivered job rests
+    desk.fleet.rows("UPDATE hub.operation SET state = 'succeeded' WHERE id = %s RETURNING id", operation)
+    desk.fleet.rows("UPDATE hub.session SET state = 'stopped' WHERE task_id = %s RETURNING id", led)
+    desk.fleet.rows("UPDATE hub.session SET state = 'idle' WHERE task_id = %s RETURNING id", plain)
+    found = works(desk)[3]
+    assert (found["kind"], found["step"], found["by"]) == ("idle", "review_1", None)
+    # the hub has the merge of a pull request in its queue, also one no task works on
+    merge = {"org_id": seed.org, "wg_id": desk.scene.wg, "repo": "example-org/app", "number": 6, "base": "develop"}
+    made_by = {"actor_kind": "hub", "origin": "coordinator", "idempotency_key": "next-step-1"}
+    times = {"state": "queued", "created_at": now, "updated_at": now}
+    seed.insert("merge_request", {"id": seed.id(), "head_sha": SHA_A, **merge, **made_by, **times})
+    queued = works(desk)[6]
+    assert (queued["kind"], queued["step"], queued["by"]) == ("waiting", "merge_queued", {"kind": "hub", "id": None})
+    assert (queued["since"], queued["until"]) == (format_time(now), None)
+
+
+def test_a_delivered_job_shows_what_the_machine_counts_for_it(desk: Desk, seed: Seed) -> None:
+    """The field `work` of a delivered fix job (ADR-3364, ADR-3368): the time the machine orders it again at, later with
+    a check run that ended after the delivery; until then a running check run of the head, or a subagent at work on
+    another pull request of the task, is what it waits for."""
+    world = work_world(desk, seed)
+    given, repeat = seed.now - timedelta(minutes=5), timedelta(minutes=30)
+    times = {"at": format_time(given), "delivered_at": format_time(given)}
+    order = {"id": seed.id(), "kind": "fix_review", **times, "session_id": world["main"], "rested": 1}
+    state = {"step": "fixing", "repo": "example-org/app", "number": 3, "head": SHA_A, "since": times["at"]}
+    seed.run(
+        "UPDATE hub.task_mode SET driver_state = %(state)s WHERE task_id = %(task)s",
+        {"state": json.dumps({**state, "order": order}), "task": world["led"]},
+    )
+    # the session began its turn on the job right after the delivery, and rests now
+    seed.run(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+        " SELECT %(id)s, coalesce(max(seq), 0) + 1, 'working', %(at)s, %(received)s FROM hub.session_transition"
+        " WHERE session_id = %(id)s",
+        {"id": world["main"], "at": given, "received": given + timedelta(seconds=1)},
+    )
+    seed.run("UPDATE hub.session SET state = 'idle' WHERE id = %(id)s", {"id": world["main"]})
+    resting = {"kind": "idle", "step": "fix_review", "unknown": None, "by": None, "since": times["at"]}
+    assert works(desk)[3] == {**resting, "until": format_time(given + repeat), "overdue": False}
+    # a check run of the head runs, then it ended: the machine counts from that end
+    check = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "head_sha": SHA_A, "github_id": 1}
+    run = {"kind": "check_run", "name": "tests", "status": "in_progress", "read_at": seed.now}
+    seed.insert("core_check", {**check, **run})
+    found = works(desk)[3]
+    assert (found["kind"], found["step"], found["by"]) == ("waiting", "checks_pending", {"kind": "checks", "id": None})
+    ended = seed.now - timedelta(minutes=1)
+    seed.run("UPDATE hub.core_check SET status = 'completed', completed_at = %(at)s", {"at": ended})
+    assert works(desk)[3] == {**resting, "until": format_time(ended + repeat), "overdue": False}
+    # only a push tells what a subagent writes, so its work on number 8 may be for this job
+    seed.child(world["led"], desk.scene.wg, str(desk.scene.writer.id), "working")
+    helper = str(desk.fleet.rows("SELECT id FROM hub.session WHERE task_id = %s AND depth = 1", world["led"])[0][0])
+    row = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 8, "task_id": world["led"]}
+    link = {"operation_id": seed.id(), "role": "pushed", "source": "operation", "at": seed.now, "session_id": helper}
+    seed.insert("core_pull_task", {**row, **link})
+    rows = works(desk)
+    by = {"kind": "session", "id": helper}
+    assert (rows[3]["kind"], rows[3]["step"], rows[3]["by"]) == ("waiting", "work_running", by)
+    assert (rows[8]["kind"], rows[8]["by"]) == ("running", by)
+
+
+def test_a_pull_request_that_waits_for_a_person_says_so_until_a_person_ends_it(desk: Desk, seed: Seed) -> None:
+    """The wait is the row of the hub (`agent_hub.personwaits`), no label, and holds a finished pull request only; after
+    it the hub has its time for the merge, counted from the newest end of a check run of the head too."""
+    world = work_world(desk, seed)
+    person_waits.wait(desk.fleet, number=8)
+    assert works(desk)[8]["step"] == "not_seen"
+    since, ended = seed.now - timedelta(minutes=20), seed.now - timedelta(minutes=2)
+    state = {"step": "done", "repo": "example-org/app", "number": 8, "head": SHA_A, "since": format_time(since)}
+    seed.run(
+        "UPDATE hub.task_mode SET driver_state = %(state)s WHERE task_id = %(task)s",
+        {
+            "state": json.dumps({**state, "wait_reason": "merge_pending", "hub_since": format_time(since)}),
+            "task": world["led"],
+        },
+    )
+    check = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "head_sha": SHA_A, "github_id": 1}
+    run = {"kind": "check_run", "name": "tests", "status": "completed", "completed_at": ended, "read_at": seed.now}
+    seed.insert("core_check", {**check, **run})
+    found = works(desk)[8]
+    assert (found["kind"], found["step"], found["by"], found["until"]) == ("idle", "person_wait", None, None)
+    person_waits.end(desk.fleet, number=8)
+    found = works(desk)[8]
+    assert (found["kind"], found["step"], found["since"]) == ("waiting", "merge_pending", format_time(since))
+    assert found["until"] == format_time(ended + timedelta(hours=1))
 
 
 def test_the_person_of_the_list_is_the_rule_of_the_task_list() -> None:
