@@ -829,7 +829,7 @@ def test_every_route_answers_while_another_transaction_holds_the_audit_lock(
             "SELECT DISTINCT detail->>'route' FROM hub.audit_read_wait WHERE action = 'request.write'"
         )
     assert {route for (route,) in waited} == {route for _method, route in readwait.CI_PLACEMENT_ROUTES}
-    readwait.chain_all(scene.desk.hub.pool)
+    scene.desk.hub.flush_read_log()  # after a pass of the sweeper that may run now, which holds the audit lock
     with scene.desk.hub.pool.connection() as connection:
         assert readwait.status(connection)["waiting"] == 0
         assert verify_chain(connection).ok
