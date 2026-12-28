@@ -1,10 +1,11 @@
 // The rows of `/subscriptions/all` before the figures of an older hub are there, or when they fail (`unfigured`): such a
 // hub may take up to a minute for its summary, so the page shows at once what the list and the opened records say - the
 // name, the provider, what a subscription needs and its actions - and no figure. The rows with the figures
-// (`SubscriptionRows.tsx`) take their place as soon as the summary is there.
+// (`SubscriptionRows.tsx`) take their place as soon as the summary is there. One that is new since the figures shown
+// stands among those rows in the same form (`UnfiguredRow`).
 import { Link } from 'react-router-dom';
 import { searchMatches } from '../../core/calm/query';
-import { rowAction } from '../../core/subscriptions/overview-view';
+import { alphabetical, rowAction } from '../../core/subscriptions/overview-view';
 import {
   loginPath,
   onAccessPage,
@@ -24,19 +25,27 @@ const PAGE_ROWS = 25;
 const MAX_ROWS = 200;
 const LINK = 'inline-flex min-h-11 items-center text-xs text-blue-800 underline';
 
-interface Item {
+export interface UnfiguredItem {
   readonly row: SubscriptionRow;
   readonly now: number;
   readonly onLogin: OnLogin;
 }
 
-const keyOf = (item: Item): string => item.row.key;
-const attributesOf = (item: Item) => ({ 'data-key': item.row.key });
-const same = (a: Item, b: Item): boolean => a.row === b.row && a.now === b.now && a.onLogin === b.onLogin;
+const keyOf = (item: UnfiguredItem): string => item.row.key;
+export const unfiguredAttributes = (item: UnfiguredItem) => ({ 'data-key': item.row.key });
+export const sameUnfigured = (a: UnfiguredItem, b: UnfiguredItem): boolean =>
+  a.row === b.row && a.now === b.now && a.onLogin === b.onLogin;
 
-function Row({ item }: RowProps<Item>) {
+/** What a row says about its use before its figures, in a word. */
+export function useUnfiguredState(): (row: SubscriptionRow) => string {
+  const { t, statusText } = useTexts();
+  return (row) => (row.status === 'measured' ? t('subscription-login.state.unchecked') : statusText(row));
+}
+
+export function UnfiguredRow({ item }: RowProps<UnfiguredItem>) {
   const { row, now, onLogin } = item;
-  const { t, title, detail, statusText } = useTexts();
+  const { t, title, detail } = useTexts();
+  const stateText = useUnfiguredState();
   const name = title(row);
   const more = detail(row);
   return (
@@ -52,13 +61,14 @@ function Row({ item }: RowProps<Item>) {
             {name}
           </span>
           <span className="text-gray-600">
-            {more !== null && more !== name && ` ${more}`} · {providerName(row.provider)}
+            {more !== null && more !== name && ` ${more}`} ·{' '}
+            {row.provider === null ? t('subscription-login.org.provider.unknown') : providerName(row.provider)}
           </span>
         </span>
         <NeedLine row={row} now={now} onLogin={onLogin} />
         {row.need === null && (
           <span className="text-gray-700" data-testid="subscriptions.unfigured.state">
-            {row.status === 'measured' ? t('subscription-login.state.unchecked') : statusText(row)}
+            {stateText(row)}
           </span>
         )}
         <UnverifiableLine row={row} />
@@ -100,8 +110,9 @@ function Row({ item }: RowProps<Item>) {
   );
 }
 
-/** `rows` in their own order, by name. `only`: the ones whose status asks their owner; how many wait only the figures
- *  say, so that is named as not known. A chosen `category` is the hub's word too: no row is listed for it before. */
+/** `rows` by name in the order of the list (`alphabetical`). `only`: the ones whose status asks their owner; how many
+ *  wait only the figures say, so that is named as not known. A chosen `category` is the hub's word too: no row is listed
+ *  for it before, nor for a chosen `provider` one whose provider the hub does not name. */
 export function UnfiguredList({
   rows,
   now,
@@ -129,7 +140,10 @@ export function UnfiguredList({
         (provider === '' || row.provider === provider) &&
         (query === '' || searchMatches(fullName(row), query, locale)),
     )
-    .map((row): Item => ({ row, now, onLogin }));
+    .sort(alphabetical)
+    .map((row): UnfiguredItem => ({ row, now, onLogin }));
+  // a row the choice leaves out only because the hub has not said (yet) what it asks for may still match it
+  const open = category !== '' || (provider !== '' && rows.some((row) => row.provider === null));
   return (
     <>
       {only && (
@@ -142,9 +156,9 @@ export function UnfiguredList({
           listId="subscriptions.all"
           items={items}
           getKey={keyOf}
-          Row={Row}
-          same={same}
-          rowAttributes={attributesOf}
+          Row={UnfiguredRow}
+          same={sameUnfigured}
+          rowAttributes={unfiguredAttributes}
           newest="start"
           page={PAGE_ROWS}
           maxRows={MAX_ROWS}
@@ -154,9 +168,9 @@ export function UnfiguredList({
           rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=menu])]:[content-visibility:visible]"
         />
       )}
-      {items.length === 0 && query !== '' && (
+      {items.length === 0 && (query !== '' || provider !== '' || category !== '') && (
         <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.unfigured.none">
-          {t('calm.list.none')}
+          {t(open ? 'calm.list.none.loaded' : 'calm.list.none')}
         </p>
       )}
     </>

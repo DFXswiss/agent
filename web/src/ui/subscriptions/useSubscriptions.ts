@@ -40,6 +40,8 @@ export interface SubscriptionsState {
   /** Null until the list is there; the rows the list names (`opening`) until the records of the first load are
    *  opened. */
   readonly rows: readonly SubscriptionRow[] | null;
+  /** An older hub answered the newest list, whose figures may come late (`figuresLate`): the rows stand without them. */
+  readonly late: boolean;
   readonly error: string | null;
   readonly reload: () => void;
   /** What became of the members' addresses the newest load wrote (`syncOwnAddresses`), shown with `AddressOutcomes`. */
@@ -87,7 +89,8 @@ export function useSubscriptions(holds = false): SubscriptionsState {
   // the records of the newest list are opened while `hold` is off, as a part of the read that brought it
   const list = held.value?.list ?? null;
   const { valued } = held;
-  const hold = holds && (list === null || !figuresLate(list));
+  const late = list !== null && figuresLate(list);
+  const hold = holds && !late;
   useEffect(() => {
     if (list === null || hold) return;
     let live = true;
@@ -124,7 +127,7 @@ export function useSubscriptions(holds = false): SubscriptionsState {
       live = false;
     };
   }, [app, list, valued, hold, reload, at]);
-  return { rows: held.value?.rows ?? null, error: held.error, reload, addresses };
+  return { rows: held.value?.rows ?? null, late, error: held.error, reload, addresses };
 }
 
 export interface SummaryState {
