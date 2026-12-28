@@ -2,16 +2,29 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-list.response.json",
   "title": "GET /v1/me/subscriptions response",
-  "description": "Every Claude subscription of the caller, newest change first, each with its newest reading (03-api.md section 4.8, ADR-090), and the subscriptions of other owners the caller's sessions may use (ADR-703).",
+  "description": "Every subscription of the caller's first provider, newest change first, each with its newest reading (03-api.md section 4.8, ADR-090), with list=one those of both providers in one shape (PR-3381), and the subscriptions of other owners the caller's sessions may use (ADR-703).",
   "type": "object",
   "properties": {
     "subscriptions": {
-      "type": "array",
-      "items": {
-        "$ref": "objects.json#/$defs/subscription_row"
-      },
-      "minItems": 0,
-      "maxItems": 200
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/subscription_row"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        {
+          "type": "array",
+          "description": "only with the query list=one (PR-3381): every subscription of the owner, of both providers, newest change first, at most 200 further ones of each and one primary record",
+          "items": {
+            "$ref": "objects.json#/$defs/one_subscription"
+          },
+          "minItems": 0,
+          "maxItems": 401
+        }
+      ]
     },
     "shared": {
       "type": "array",
@@ -60,7 +73,7 @@
         "$ref": "objects.json#/$defs/own_subscription_address"
       },
       "minItems": 0,
-      "maxItems": 201
+      "maxItems": 401
     },
     "subscriptions_total": {
       "type": "integer",

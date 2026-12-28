@@ -44,6 +44,11 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{22}\\.(0|[1-9][0-9]{0,6})$"
     },
+    "list": {
+      "description": "PR-3381: `one` names the caller's subscriptions of both providers as rows of the source `record`, as GET /v1/me/subscriptions?list=one lists them; without it the second provider's own one is a row of the source `program`, as an older client knows it.",
+      "type": "string",
+      "enum": ["one"]
+    },
     "order": {
       "description": "SUB-SUMMARY-ORDER: the `order.id` of the answer before, sent with the same other parameters: the figures once they are made, else the order again. The hub starts a new order from the other parameters for one it does not keep: of another user, from before a restart, one whose answer was made more than 60 seconds ago or is not among the 64 newest, or the oldest of more than eight orders of the user that have not begun.",
       "type": "string",

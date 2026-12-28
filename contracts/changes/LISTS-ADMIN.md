@@ -43,6 +43,7 @@ A request without the new parameters gets the answer of before; only the monitor
 - `need`, `state`, `sort`, `provider` and `via` go with `limit` or `part` only, and a total counts the rows they leave.
 - `sort=name` and `q` of the platform's devices know the host name and the hardware name, never a label: labels are sealed.
 - `images` in an answer to `limit` or `part=vms` holds only the images of its VMs, and `assignment.image` is the place in that list.
+- `list=one` of the two lists of subscriptions (PR-3381) goes with neither `limit` nor `part`: `400 request_invalid` at `/list`, since the one list is whole; the summary takes them together.
 - `shared` with `limit` or `part=shared` comes by ID, ascending; the page's rows alone are read, whatever the number of the subscriptions.
 - The platform's devices come by ID, descending, without `sort`, and its VMs by kind and then ID; the hub reads both from the index stored with the answer.
 - `held` in `preview` and `ahead` of a subscriptions summary with `limit` names at most that many subscriptions per reason; its `count` is the number of all.

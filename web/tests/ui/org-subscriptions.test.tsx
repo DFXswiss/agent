@@ -16,7 +16,7 @@ import { setProfile } from '../../src/core/store/slices/me';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
 import type { AddressOutcome } from '../../src/core/subscriptions/addresses';
-import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { KIND } from '../../src/core/credentials/subscriptions';
 import { OrgSubscriptionsScreen } from '../../src/ui/screens/subscriptions/OrgSubscriptionsScreen';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { AddressOutcomes, issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
@@ -124,7 +124,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(d.sent).toHaveLength(2);
   });
 
-  it('logs a waiting one of the second program in, which has no mailbox of its own', async () => {
+  it('logs a waiting one of the second provider in, which has no mailbox of its own', async () => {
     const world = await orgWorld();
     const { t } = world;
     const { plain, named, shut } = await orgPrograms(world);
@@ -434,6 +434,18 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(provider(C)).toHaveTextContent('Claude');
     expect(provider(GONE)).toHaveTextContent('ChatGPT');
     expect(provider(other)).toHaveTextContent('Provider not reported');
+  });
+
+  it('names no provider for a waiting one whose provider this version does not know, unless its record opens', async () => {
+    const { t, answer } = await orgWorld();
+    const further = (item: { id: string }) => ({ ...item, provider: 'further' });
+    t.client.on(list(t), () => ({ ...answer, subscriptions: answer.subscriptions.map(further) }));
+    open(t);
+    await waitFor(() => expect(keys()).toEqual([B, A, C]));
+    // `C` does not open here; the signed kind of the others names their provider
+    const shown = screen.getAllByTestId('orgsubs.row.provider').map((item) => item.textContent);
+    expect(shown).toEqual(['Claude', 'Claude', 'Provider not reported']);
+    expect(within(row(C)).queryByTestId('orgsubs.row.login')).toBeNull();
   });
 
   it('keeps the summary at ten lines at most, the further reasons of the hub counted on the last', () => {
