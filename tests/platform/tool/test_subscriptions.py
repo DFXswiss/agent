@@ -1266,9 +1266,7 @@ def test_use_seals_the_choice_and_sends_its_mirror(tool: Tool, hub: HubFake, acc
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_the_first_record_gets_its_use_like_every_other_one(
-    tool: Tool, hub: HubFake, account: User, kind: str
-) -> None:
+def test_the_first_record_gets_its_use_like_every_other_one(tool: Tool, hub: HubFake, account: User, kind: str) -> None:
     """No record of a person is excepted from its use (ADR-1882, amendment of 2026-12-28): the one stored first is
     written by its ID with the use, keeps its login and is one like any other after it."""
     login = login_of(kind)

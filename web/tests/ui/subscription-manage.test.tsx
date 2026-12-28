@@ -241,7 +241,7 @@ describe.each([
   });
 
   it('gets its use here, and is a subscription like any other after it', async () => {
-    const { t } = await page('/subscriptions/manage', ownSessions(provider, false));
+    const { t, hub } = await page('/subscriptions/manage', ownSessions(provider, false));
     const own = () => within(screen.getByTestId(`subcard.${id(0)}`));
     await counted(2);
     fireEvent.click(own().getByTestId('subcard.actions.more'));
@@ -254,6 +254,12 @@ describe.each([
     fireEvent.click(own().getByTestId('subuse.shared'));
     expect(own().queryByTestId('subuse.own')).toBeNull();
     fireEvent.click(own().getByTestId(`subuse.org.${t.org}`));
+    // a device renews the login just now: the hub stores nothing, the form says when to try again and keeps the choice
+    hub.failPut.push(new HubError('conflict', 409, { reason: 'in_use' }));
+    fireEvent.click(own().getByTestId('subuse.save'));
+    const failed = await own().findByTestId('subuse.failed');
+    expect(failed).toHaveAttribute('data-code', 'in_use');
+    expect(failed).toHaveTextContent('The login is being renewed right now.');
     fireEvent.click(own().getByTestId('subuse.save'));
     expect(await screen.findByTestId('subuse.saved')).toBeVisible();
     await waitFor(() => expect(own().getByTestId('subcard.use-kind')).toHaveTextContent('shared with sessions'));

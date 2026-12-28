@@ -65,6 +65,7 @@
   "use.shared": "Für Sessions von …",
   "use.pool": "Gemeinsamer Pool von DFX",
   "use.save": "Verwendung speichern",
+  "use.renewing": "Die Anmeldung wird gerade erneuert. Es wurde nichts gespeichert. Versuche es in etwa 15 Minuten erneut.",
   "use.too-many": "Höchstens {max} Organisationen können ein Abo nutzen, mitgezählt die, die ein anderes Gerät inzwischen hinzugefügt hat. Es wurde nichts gespeichert. Schliesse die Verwendung, öffne sie erneut und wähle weniger aus.",
   "title": "Claude- und ChatGPT-Abos",
   "automatic": "Über mein Postfach anmelden (kein Code einzufügen)",
