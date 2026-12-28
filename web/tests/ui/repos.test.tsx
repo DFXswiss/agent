@@ -3,7 +3,7 @@
 // with the note of a red develop, the reader's state in plain words, the table with the total row (the one place of
 // the totals) and the link to a repository; a repository's pull requests with the filters the route offers, pages,
 // tasks and the user's own ignore list; the live reload on the frame `pulls`; failures as readable texts.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { matchRoutes, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -171,7 +171,7 @@ describe('the repository overview', () => {
     await waitFor(() => expect(state.reads).toBe(before + 1));
     state.fail = true;
     act(() => frames.pulls(t.store, { org_id: t.org }));
-    const failed = await screen.findByTestId('repos.failed');
+    const failed = await screen.findByTestId('repos.error');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(failed).toHaveTextContent('The overview could not be read: Service unavailable');
   });
@@ -386,42 +386,12 @@ describe('the repository overview', () => {
     expect(within(rows[1]!).queryByRole('link')).toBeNull();
   });
 
-  it('orders every repository by its name and by its open pull requests', async () => {
-    const t = await taskWorld();
-    const open = [3, 9, 5];
-    serveSummary(t, () =>
-      summary(
-        ['c', 'a', 'b'].map((name, index) =>
-          summaryRepo({
-            id: `0190f000-0000-7000-8000-00000000a00${index}`,
-            repo: `dfxswiss/${name}`,
-            counts: { ...ZERO, open: open[index]!, open_issues: null },
-          }),
-        ),
-      ),
-    );
-    const shown = async (sort: string) => {
-      mount(t, `/o/${t.org}/repos/all${sort}`);
-      const rows = await screen.findAllByTestId('repos.all.row');
-      const names = rows.map((row) => within(row).getByRole('link').textContent);
-      cleanup();
-      return names;
-    };
-    expect(await shown('')).toEqual(['dfxswiss/c', 'dfxswiss/a', 'dfxswiss/b']);
-    expect(await shown('?sort=name')).toEqual(['dfxswiss/a', 'dfxswiss/b', 'dfxswiss/c']);
-    expect(await shown('?sort=open')).toEqual(['dfxswiss/a', 'dfxswiss/b', 'dfxswiss/c']);
-  });
-
   it('says why the sub-page cannot be read', async () => {
     const t = await taskWorld();
     const state = serveSummary(t);
     state.fail = true;
     mount(t, `/o/${t.org}/repos/all`);
-    expect(await screen.findByTestId('repos.failed')).toHaveAttribute('data-code', 'unavailable');
-    state.fail = false;
-    fireEvent.click(screen.getByTestId('repos.reload'));
-    expect(await screen.findAllByTestId('repos.all.row')).not.toHaveLength(0);
-    expect(screen.queryByTestId('repos.failed')).toBeNull();
+    expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'unavailable');
   });
 });
 
@@ -658,7 +628,7 @@ describe('a repository', () => {
       held.fail!();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(screen.queryByTestId('repos.failed')).toBeNull();
+    expect(screen.queryByTestId('repos.error')).toBeNull();
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
   });
 
@@ -942,7 +912,7 @@ describe('a repository', () => {
     expect(tasks[1]).toHaveAttribute('data-living', 'false');
     fail = true;
     act(() => frames.pulls(t.store, { org_id: t.org }));
-    expect(await screen.findByTestId('repos.failed')).toHaveAttribute('data-code', 'not_found');
+    expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'not_found');
     // the failed read is no read in progress: no loading text stays next to the error
     expect(screen.queryByText('Reading the pull requests…')).toBeNull();
     expect(screen.queryByTestId('repos.repo.empty')).toBeNull();

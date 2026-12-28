@@ -12,7 +12,6 @@ import {
   type RepoRow,
   type RepoSummary,
 } from '../../../core/repos/overview';
-import { ReadState as HubReadState } from '../../calm/ReadState';
 import { type Column, ROW_HIT, type TableFooter } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -233,27 +232,29 @@ export function useTotalFooter(summary: RepoSummary): TableFooter {
   };
 }
 
-/** The state of a read: "reading", or why it failed and "Reload" (`calm/ReadState.tsx`). */
+/** The state of a read: "reading", or why it failed (the error catalog's title of the code). */
 export function Status({
   status,
-  reload,
 }: {
   readonly status:
     { readonly kind: 'loading' } | { readonly kind: 'error'; readonly code: string } | { readonly kind: 'ready' };
-  readonly reload: () => void;
 }) {
-  return (
-    <HubReadState
-      read={{
-        answer: status.kind === 'ready' ? status : null,
-        error: status.kind === 'error' ? status.code : null,
-        reload,
-      }}
-      failed="repos.failed"
-      loading="repos.loading"
-      testId="repos"
-    />
-  );
+  const { t, error } = useI18n();
+  if (status.kind === 'loading') {
+    return (
+      <p className="text-sm text-gray-600" data-testid="repos.loading">
+        {t('repos.loading')}
+      </p>
+    );
+  }
+  if (status.kind === 'error') {
+    return (
+      <p role="alert" className="text-sm text-red-800" data-testid="repos.error" data-code={status.code}>
+        {t('repos.failed', { error: error(status.code).title })}
+      </p>
+    );
+  }
+  return null;
 }
 
 /** The note of the repositories whose `develop` or `staging` is red: it blocks every merge there. The hub names the

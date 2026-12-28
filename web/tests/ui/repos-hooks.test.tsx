@@ -70,9 +70,9 @@ describe('the read of the summary', () => {
     act(() => frames.pulls(t.store, { org_id: t.org }));
     expect(summaries).toHaveLength(2);
     await settle(() => summaries[1]!.resolve(EMPTY));
-    expect(result.current.status).toEqual({ kind: 'ready', summary: EMPTY, narrowed: false });
+    expect(result.current).toEqual({ kind: 'ready', summary: EMPTY, narrowed: false });
     await settle(() => finish(summaries[0]!));
-    expect(result.current.status).toEqual({ kind: 'ready', summary: EMPTY, narrowed: false });
+    expect(result.current).toEqual({ kind: 'ready', summary: EMPTY, narrowed: false });
   });
 });
 

@@ -1,4 +1,4 @@
-// What the page of one core repository (`RepoScreen`, its first five pull requests) and the list page of all of them
+// What the page of one core repository (`RepoScreen`, its first ten pull requests) and the list page of all of them
 // (`RepoListScreen`) share (ADR-1035 section 7 as ADR-1137 section 9 keeps it): one pull request with its task and the
 // user's own "Ignore", the filters of the address, which are the hub's, and the two switches for the release and the
 // ignored pull requests.

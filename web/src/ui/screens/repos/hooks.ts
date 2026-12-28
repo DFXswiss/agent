@@ -34,15 +34,10 @@ export function useChanges(org: string): number {
 }
 
 /** The summary of `org` with the repositories `view` asks for, read again on every live frame and when `view`
- *  changes; the answer shown stays until the new one is there. `reload` reads it again after a read that failed. */
-export function useSummary(
-  org: string,
-  view: SummaryView = {},
-): { readonly status: SummaryStatus; readonly reload: () => void } {
+ *  changes; the answer shown stays until the new one is there. */
+export function useSummary(org: string, view: SummaryView = {}): SummaryStatus {
   const { app } = useAppEnv();
   const changes = useChanges(org);
-  // how often the reader read it again
-  const [turn, setTurn] = useState(0);
   const [status, setStatus] = useState<SummaryStatus>({ kind: 'loading' });
   const { show, repo, sort, limit } = view;
   const read = useCallback(() => {
@@ -59,12 +54,8 @@ export function useSummary(
       current = false;
     };
   }, [app, org, show, repo, sort, limit]);
-  useEffect(() => read(), [read, changes, turn]);
-  const reload = useCallback(() => {
-    setStatus({ kind: 'loading' });
-    setTurn((value) => value + 1);
-  }, []);
-  return { status, reload };
+  useEffect(() => read(), [read, changes]);
+  return status;
 }
 
 export type PullsStatus =
