@@ -1439,7 +1439,7 @@ class Facts:
     preference: str
     model: str | None
     """The model the access is decided for (`DECIDED_MODEL`); for a session of a further agent program the one the hub
-    sends to its device (`facts_of`, `PROGRAM_MODEL`)."""
+    sends to its device (`facts_of`, `PROGRAM_MODELS`)."""
     required: bool
     settings: Settings
     platform_device: bool
@@ -1567,10 +1567,17 @@ PINNED_JOIN = (
 attempt, a subagent - reads the same row; and, read first, the own combination of a subagent that has one (`sc`): a
 review subagent of the accepted second program (ADR-1882, `agent_hub.agents.review_child`), or one the hub chose the
 other program for (`agent_hub.agents.choice.for_child`)."""
-PROGRAM_MODEL = "COALESCE(sc.model_id, t.model_id)"
-"""SQL over `PINNED_JOIN`: the model named for a session of a further agent program, as the device state reads it
-(`agent_hub.sessions.device_state.SESSIONS_SQL`) - its own combination's, else the task's, never the owner's default.
-The session runs it, or its family's default (`programs.session_model`)."""
+PROGRAM_MODELS = (
+    "ARRAY[s.requested_model, "
+    + SETTING_MODEL
+    + ", CASE WHEN "
+    + OWN_PROGRAM
+    + " THEN sc.model_id ELSE t.model_id END]"
+)
+"""SQL over `PINNED_JOIN`: the models named for a session of a further agent program, the first one first: its
+request's, that of its owner's setting for subagents, and its own combination's or - only without one (`OWN_PROGRAM`) -
+its task's; never the owner's default. The device state reads the same (`agent_hub.sessions.device_state.SESSIONS_SQL`).
+The session runs the first one of its family, else the family's default (`programs.session_model`)."""
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
@@ -1580,7 +1587,7 @@ SESSION = (
     " c.provider_family), COALESCE(sc.access_kind, c.access_kind),"
     " COALESCE(s.agent_profile, t.agent_profile) IS NOT NULL,"
     " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency, %s = ANY(d.features),"
-    " " + PROGRAM_MODEL + ""
+    " " + PROGRAM_MODELS + ""
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
 )
@@ -1705,9 +1712,9 @@ def facts_of(
         depth=row[3],
         # a pinned task's access kind and family hold whatever the owner's preference says (ADR-1027)
         preference=row[4] if pinned is None else pinned.kind,
-        # a further program's session runs what the device state names, whatever model a setting named: a limit of a
+        # a further program's session runs what the device state names, never the owner's default model: a limit of a
         # refused model is kept under that name
-        model=row[5] if pinned is None or not pinned.further else programs.session_model(pinned.family, row[25]),
+        model=row[5] if pinned is None or not pinned.further else programs.session_model(pinned.family, *row[25]),
         required=bool(row[6]),
         settings=Settings(own_to_dfx=row[7], operator_to_platform=row[8], consent=row[9]),
         platform_device=bool(row[10]),

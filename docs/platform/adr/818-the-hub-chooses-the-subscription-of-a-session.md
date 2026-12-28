@@ -170,7 +170,9 @@ It supersedes every sentence above, and every sentence of another ADR, that give
   The migration `20261227164741_session_access_crossed` marks these orders (`hub.session_access.crossed`), and an order for another subscription drops the mark.
   The migration `20261228100237_session_access_crossed_held` marks the ones the hold by urgency paused at that moment as well: not an order that waits for a used-up quota, and none decided later.
   A hold by urgency ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md)) pauses such a session on its record and never takes the record from it (`access._waiting`).
-- A limit of a refused model counts for the model the hub sends to the session's device (`access.Facts.model`): for the second program the model of the session's own combination or of its task, else the family's default - never the owner's default model, which such a session does not run.
+- A limit of a refused model counts for the model the hub sends to the session's device (`access.Facts.model`).
+  For the second program that is the first model of its family among the session's request, its owner's setting for subagents and its own combination or, only without one, its task (`access.PROGRAM_MODELS`), else the family's default.
+  It is never the owner's default model, which such a session does not run.
 - What still differs for the second program is this.
   The rule of a duplicate account is not asked for it yet, although the hub keeps the accounts of both programs since #3378; the hub has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 

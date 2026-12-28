@@ -353,17 +353,23 @@ DEFAULT = programs.FAMILY_DEFAULTS[FAMILY]
 
 @pytest.mark.parametrize("of", ["own", "organization"])
 @pytest.mark.parametrize(
-    ("setting", "task", "ran"),
-    [(None, None, DEFAULT), (kinds.SECOND.model, None, DEFAULT), (None, kinds.SECOND.model, kinds.SECOND.model)],
-    ids=["no-model", "the-owners-default", "the-tasks-model"],
+    ("named", "setting", "task", "ran"),
+    [
+        ({}, None, None, DEFAULT),
+        ({}, kinds.SECOND.model, None, DEFAULT),
+        ({}, None, kinds.SECOND.model, kinds.SECOND.model),
+        ({"requested_model": kinds.SECOND.model}, None, DEFAULT, kinds.SECOND.model),
+        ({"subagent_setting_model": kinds.SECOND.model}, None, DEFAULT, kinds.SECOND.model),
+    ],
+    ids=["no-model", "the-owners-default", "the-tasks-model", "the-requests-model", "the-setting-for-subagents"],
 )
 def test_a_refused_model_is_judged_by_the_model_the_device_runs(
-    keys: Keys, setting: str | None, task: str | None, ran: str, *, of: str
+    keys: Keys, named: dict[str, str], setting: str | None, task: str | None, *, ran: str, of: str
 ) -> None:
     """A `refused_model` limit names the model the session ran, so the decision reads it for the model the hub sends to
-    the device (`programs.session_model`): the task's, else the family's default, never the owner's default model. A
-    limit of that model takes the own subscription - or the organization's - out for the session, and one of another
-    model does not."""
+    the device (`access.PROGRAM_MODELS`, `programs.session_model`): the one its request or its owner's setting for
+    subagents names, else the task's, else the family's default, never the owner's default model. A limit of that model
+    takes the own subscription - or the organization's - out for the session, and one of another model does not."""
     if of == "own":
         _record(keys, "subscription")
         key, order = _keys(keys)[1], Order("subscription", "own")
@@ -371,7 +377,7 @@ def test_a_refused_model_is_judged_by_the_model_the_device_runs(
         key = kinds.SECOND.shared(keys)
         order = Order("subscription", SHARED, key)
     _settings(keys, "auto", setting)
-    session = kinds.SECOND.session(keys)
+    session = kinds.SECOND.session(keys, **named)
     _task(keys, session, model_id=task)
     now = _now(keys)
     assert _decide(keys, session, now, applied=True) == order

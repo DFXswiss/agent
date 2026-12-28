@@ -458,6 +458,7 @@ def _hosted(
     owner: UUID | str,
     walk: Walk,
     devices: Sequence[str],
+    *,
     platform: PlatformState | None,
 ) -> tuple[list[_Record], dict[str, frozenset[str]]]:
     """What serves a hosted orchestrator of `owner` in `org` (module docstring): the records, and by device of `devices`
@@ -549,7 +550,7 @@ def subscriptions(
     session_of = _Session(str(org), owner, private, task, session, platform)
     if wanted is None or not walk.hosted:
         return _ordinary(connection, session_of, walk, wanted, now)
-    records, served = _hosted(connection, session_of.org, owner, walk.serving(), wanted, platform)
+    records, served = _hosted(connection, session_of.org, owner, walk.serving(), wanted, platform=platform)
     rest = [device for device in wanted if device not in served]
     judged = walk.kind in SUBSCRIPTION_KINDS
     if not served:
