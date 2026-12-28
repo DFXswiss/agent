@@ -460,7 +460,7 @@ def test_a_missing_access_starts_a_session_only_with_the_credential_that_serves_
 def test_a_further_subscription_starts_a_session_only_when_it_serves_the_task(
     checkpoints: Checkpoints, case: access_cases.Case, release: str | None
 ) -> None:
-    """The watch counts what the platform's own attempt counts (`model_kinds.usable`): a further subscription of the
+    """The watch counts what the platform's own attempt counts (`recovery._applies`): a further subscription of the
     owner only when it is released to the task's organization and of the task's program."""
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)

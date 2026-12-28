@@ -10,21 +10,22 @@ serve the session (`serving`), so a login never starts a hopeless attempt of a t
 - `agent_hub.sessions.recovery` (ADR-371) and `agent_hub.contexts.watch`: whether the owner holds such a credential, so
   the failure is one of the platform.
 
-A kind alone does not serve: a record of the owner counts only when a session of the task may run on it (`usable`), as
-the walk of the access decision takes it (`agent_hub.models.access`) - as the owner's own access
-(`agent_hub.subscriptions.shared.OWN_RECORD`; an API key always is one), or as a further subscription the one release
-rule gives the task's organization (`shared.released_in`, ADR-788, for an admin's private organization also through the
-organizations it is served for, ADR-1907). A further subscription released to nobody, or only to another organization,
-starts no attempt: that task waits for a login.
+Of these kinds a subscription counts only while it serves its owner's own sessions (`SERVES`).
 
 The rule: a pinned task takes exactly the kind of its pin, as `agent_hub.agents.pinning.effective` holds it now; a task
 without an effective pin takes the first program's own kinds its owner's preference walks (`agent_hub.models.access
 .plan`). `combination_unavailable` with any other detail (`device_runtime`, `relay`, `feature_off`, ...) is not
-answered by a credential, and neither is a pin without a record a runner opens (DFX access, a relayed family)."""
+answered by a credential, and neither is a pin without a record a runner opens (DFX access, a relayed family).
+
+Beside the own access the walk of a task (`agent_hub.models.access`) takes the subscriptions the one release rule gives
+the task's organization (`agent_hub.subscriptions.shared.released_in`, ADR-788; for an admin's private organization also
+those of the organizations it is served for, ADR-1907). So a further subscription of the owner counts for a task exactly
+where that rule releases it (`released`): one released to nobody, or only to another organization, starts no attempt,
+and the task waits for a login."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -49,6 +50,9 @@ MODEL_KINDS = FIRST_KINDS + tuple(
 )
 """Every credential kind that gives a session model access (05-runner.md section 10.1), of both agent programs."""
 NO_KINDS: frozenset[str] = frozenset()
+SERVES = f"({shared.OWN_RECORD.format(owner='c.owner_id')} OR NOT {shared.SERVING_KIND})"
+"""SQL over a credential `c` of a person: it gives the person's own sessions access - a subscription while it is the
+person's own one (`shared.OWN_RECORD`), an API key always."""
 
 FACTS = (
     "pg_catalog.jsonb_build_object('reason', s.state_reason,"
@@ -60,14 +64,6 @@ FACTS = (
 """SQL over a session `s` (`id`, `state_reason`) of a task `t` (`id`, `owner_id`): what `serving` decides on, one
 column, each fact one read by a primary key. A read selects it instead of filtering by it, so it stops at its limit."""
 OF_SESSION = "SELECT " + FACTS + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
-HELD = (
-    "SELECT DISTINCT pg_catalog.jsonb_build_array(c.kind, CASE WHEN NOT"
-    f" ({shared.OWN_RECORD.format(owner='c.owner_id')} OR NOT {shared.SERVING_KIND}) THEN c.id END)"
-    " FROM hub.credential c WHERE c.owner_id = <owner> AND c.kind = ANY(%(model_kinds)s)"
-)
-"""SQL over an owner (in place of `<owner>`): the records of `model_kinds` the owner holds, as `Holding.held`."""
-_HELD_BY = HELD.replace("<owner>", "%(owner)s")
-_HELD_SINCE = _HELD_BY + " AND c.updated_at > (SELECT s.created_at FROM hub.session s WHERE s.id = %(session)s)"
 
 
 def serving(facts: Mapping[str, Any]) -> frozenset[str]:
@@ -100,53 +96,50 @@ def of_session(connection: Connection, session_id: UUID, reason: str | None) -> 
 
 
 @dataclass(frozen=True)
-class Holding:
-    """What the owner of a task without an access holds: the task's organization, its owner, the kinds that serve its
-    session (`serving`) and the owner's records (`HELD`) as `[kind, id]`, the ID None for the owner's own access of that
-    kind."""
+class Waiting:
+    """A session without an access: its task's organization and owner, and the kinds that serve it (`serving`)."""
 
     org: UUID
     owner: UUID
     kinds: frozenset[str]
-    held: Sequence[Sequence[str | None]]
 
 
-def usable(connection: Connection, holdings: Mapping[UUID, Holding]) -> set[UUID]:
-    """The keys of `holdings` whose owner holds a record that serves the session (module docstring). The releases are
-    read once for all of them, and only when one holds nothing but further subscriptions of a kind that serves it."""
-    found: set[UUID] = set()
-    asked: dict[UUID, tuple[str, set[str]]] = {}
-    for key, item in holdings.items():
-        records = {record for kind, record in item.held if kind in item.kinds}
-        if None in records:
-            found.add(key)
-        elif records:
-            asked[key] = (str(item.org), {str(record) for record in records})
+FURTHER = (
+    "SELECT k.id, c.id FROM unnest(%s::uuid[], %s::uuid[]) k(id, owner) JOIN hub.session s ON s.id = k.id"
+    f" JOIN hub.credential c ON c.owner_id = k.owner AND c.kind = '{shared.FIRST_PROGRAM}'"
+    " WHERE NOT %s OR c.updated_at > s.created_at"
+)
+"""Of each session with its task's owner the owner's records of the kind the rule releases; with the last value true
+only those stored after the session was created."""
+
+
+def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_start: bool = False) -> set[UUID]:
+    """The sessions of `waiting` whose task's owner holds a subscription that the release rule gives the task's
+    organization (module docstring); with `since_start` one stored after the session was created. A few statements for
+    all of them, one while no owner holds such a record, none while no session takes one."""
+    asked = {session: item for session, item in waiting.items() if shared.FIRST_PROGRAM in item.kinds}
     if not asked:
-        return found
+        return set()
+    owners = [item.owner for item in asked.values()]
+    held = connection.execute(FURTHER, (list(asked), owners, since_start)).fetchall()
+    if not held:
+        return set()
     known = settings.access()
     admin_on = known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES)
-    served = {org: [org] for org, _records in asked.values()}
+    served = {str(item.org): [str(item.org)] for item in asked.values()}
     for private, orgs in shared.admin_orgs_by(connection, sorted(served), on=admin_on).items():
         served[private] += orgs
     platform = None if known is None else platform_state(connection, known.root_key)
     releases = shared.released_in(connection, sorted({org for orgs in served.values() for org in orgs}), platform)
-    released = {str(release.id): release.orgs() for release in releases}
-    for key, (org, records) in asked.items():
-        if any(not set(served[org]).isdisjoint(released.get(record, ())) for record in records):
-            found.add(key)
-    return found
+    to = {release.id: release.orgs() for release in releases}
+    return {
+        session for session, record in held if not set(served[str(asked[session].org)]).isdisjoint(to.get(record, ()))
+    }
 
 
-def holds(
+def released_to(
     connection: Connection, task: TaskRow, session_id: UUID, reason: str | None, *, since_start: bool = False
 ) -> bool:
-    """The task's owner holds a record that gives the session, which fails with `reason`, its access (`of_session`,
-    `usable`); with `since_start` one stored after the session was created."""
-    kinds = of_session(connection, session_id, reason)
-    if not kinds:
-        return False
-    names = {"owner": task.owner_id, "model_kinds": sorted(kinds), "session": session_id}
-    rows = connection.execute(_HELD_SINCE if since_start else _HELD_BY, names).fetchall()
-    held = [row[0] for row in rows]
-    return bool(usable(connection, {session_id: Holding(task.org_id, task.owner_id, kinds, held)}))
+    """`released` for the session of the task that fails with `reason`."""
+    waiting = Waiting(task.org_id, task.owner_id, of_session(connection, session_id, reason))
+    return bool(released(connection, {session_id: waiting}, since_start=since_start))

@@ -99,7 +99,7 @@ What existed (and is reused, not duplicated):
   `model_access_unavailable` or, for a pinned task of either agent program, `combination_unavailable` with the detail
   `credential` **when the owner holds a model credential that serves the task** (a lost or unreadable
   sign-in; without one the owner must connect one first and ADR-079's attempt applies).
-  A credential serves the task when its sessions may run on it: the owner's own access, or a further subscription released to the task's organization (`agent_hub.sessions.model_kinds.usable`, the release rule of ADR-788).
+  A credential serves the task when its sessions may run on it: the owner's own access, or a further subscription released to the task's organization (`agent_hub.sessions.model_kinds`, the release rule of ADR-788).
   A further subscription released to nobody or only to another organization starts no attempt.
   Not: what a person or the
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,

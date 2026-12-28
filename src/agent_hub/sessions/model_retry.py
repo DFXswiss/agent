@@ -108,13 +108,28 @@ def lock_owner(connection: Connection, owner: UUID) -> None:
     )
 
 
+def _credential_after(connection: Connection, owner: UUID, kinds: frozenset[str], session_id: UUID) -> bool:
+    """The owner stored a credential of `kinds` that serves the owner's sessions after the session was created."""
+    found = connection.execute(
+        f"SELECT 1 FROM hub.credential c WHERE c.owner_id = %s AND c.kind = ANY(%s) AND {model_kinds.SERVES}"
+        " AND c.updated_at > (SELECT s.created_at FROM hub.session s WHERE s.id = %s) LIMIT 1",
+        (owner, sorted(kinds), session_id),
+    ).fetchone()
+    return found is not None
+
+
 def planned(
     connection: Connection, task: TaskRow, session_id: UUID, reason: str, now: datetime
 ) -> retry.Attempt | None:
     """The attempt (its creation time and the author of the first prompt it takes over) after `session_id` of the
     locked task failed with `reason` for want of an access, None when no credential that serves the session
-    (`model_kinds.holds`) arrived after it was created or the capacity rules give none."""
-    if not model_kinds.holds(connection, task, session_id, reason, since_start=True):
+    (`model_kinds.of_session`; the owner's own access or a subscription released to the task's organization) arrived
+    after it was created or the capacity rules give none."""
+    kinds = model_kinds.of_session(connection, session_id, reason)
+    if not kinds or not (
+        _credential_after(connection, task.owner_id, kinds, session_id)
+        or model_kinds.released_to(connection, task, session_id, reason, since_start=True)
+    ):
         return None
     return retry.planned(connection, task, session_id, now)
 
