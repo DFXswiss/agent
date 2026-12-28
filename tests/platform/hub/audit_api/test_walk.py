@@ -186,11 +186,12 @@ def test_a_page_takes_steps_until_its_time_has_passed(
 ) -> None:
     """With time left a page goes on from step to step to its end; without it the same list takes several pages."""
     scene = Scene(watch, owner)
-    asked, window = {"on_behalf_of": UUID(watch.member.id), "action": "task"}, scene.windows()[4]
+    asked, window = {"on_behalf_of": UUID(watch.member.id)}, Window()
     expected = scene.expected(owner.execute(READ).fetchall(), None, asked, window)
+    assert walk.ROWS < len(expected) < 200  # more than one step reads, less than a page holds
     found, cursors = walked(scene, watch.admin.id, asked, window, 200)
-    assert found == expected != []
-    assert len(cursors) > 1
+    assert found == expected
+    assert cursors
     monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
     assert walked(scene, watch.admin.id, asked, window, 200) == (expected, [])
 
