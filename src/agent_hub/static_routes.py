@@ -53,6 +53,7 @@ SPA_ROUTES = (
     "/o/{org}/people",
     "/o/{org}/people/{person}",
     "/o/{org}/deploys",
+    "/o/{org}/github-quota",
     "/o/{org}/tasks",
     "/o/{org}/tasks/all",
     "/o/{org}/w/{wg}",

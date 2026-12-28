@@ -358,8 +358,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # GitHub owner with how much each ignores (ADR-3234); and the list pages of the administration, the account and the
     # settings (06-web.md section 12.3c); and the list pages of a task, of the versions of a whiteboard entry and of the
     # muted users, each every entry of a list another page shows ten of (06-web.md section 12.3c C3), with the two of a
-    # released task that its conversation in the support area leads to (ADR-096)
-    assert len(SPA_ROUTES) == 211
+    # released task that its conversation in the support area leads to (ADR-096); and the full list of the platform's
+    # GitHub identities with their free share (06-web.md section 4.0)
+    assert len(SPA_ROUTES) == 212
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",
@@ -509,6 +510,7 @@ def test_spa_routes_have_the_list_pages_behind_ten_entries() -> None:
     assert {
         "/o/{org}/situation/organizations",
         "/o/{org}/people/{person}",
+        "/o/{org}/github-quota",
         "/o/{org}/pulls/open",
         "/o/{org}/repos/{owner}/{name}/pulls",
         # the merge section of a workgroup's settings, its deploy targets and the people to ask of one
@@ -713,9 +715,10 @@ LIST_PAGES = (
     RELEASE,
     RELEASE_STEPS,
     RELEASE_SIGN,
+    "/o/0193002d-0000-7000-8000-000000000001/github-quota",
 )
 """The list pages behind the first ten entries of another page (06-web.md section 12.3c), the ones of
-`test_spa_routes_have_the_list_pages_behind_ten_entries`."""
+`test_spa_routes_have_the_list_pages_behind_ten_entries` (the last one: M-PR3813)."""
 
 
 @pytest.mark.timing

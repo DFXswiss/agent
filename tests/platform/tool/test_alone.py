@@ -375,7 +375,10 @@ def accepting(user: list[str]) -> Answer:
     return answer
 
 
-def test_a_lost_answer_is_asked_again_with_the_identical_body(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("code", ["hub_unreachable", "hub_timeout"])
+def test_a_lost_answer_is_asked_again_with_the_identical_body(
+    home: Home, monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
     bodies: list[Any] = []
     answer_of = accepting([])
 
@@ -383,7 +386,7 @@ def test_a_lost_answer_is_asked_again_with_the_identical_body(home: Home, monkey
         if path == "/v1/agent-accounts":
             bodies.append(body)
             if len(bodies) == 1:
-                raise PlatformError("hub_unreachable")
+                raise PlatformError(code)
         return answer_of(method, path, body)
 
     script(monkeypatch, lossy)

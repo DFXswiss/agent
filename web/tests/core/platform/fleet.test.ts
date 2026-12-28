@@ -597,8 +597,12 @@ describe('parseFleet', () => {
     expect(overviewTarget({ state: 'paused', kind: 'org', sort: { column: 'state', direction: 'asc' } })).toBe(
       '/v1/platform/fleet?part=overview&limit=10&state=paused&kind=org&sort=status&dir=asc',
     );
-    expect(overviewTarget({ state: '', kind: '', sort: { column: 'load', direction: 'desc' } })).toBe(
+    // the least free first is the hub's most used first
+    expect(overviewTarget({ state: '', kind: '', sort: { column: 'load', direction: 'asc' } })).toBe(
       '/v1/platform/fleet?part=overview&limit=10&sort=load&dir=desc',
+    );
+    expect(overviewTarget({ state: '', kind: '', sort: { column: 'load', direction: 'desc' } })).toBe(
+      '/v1/platform/fleet?part=overview&limit=10&sort=load&dir=asc',
     );
     expect(deviceTarget('d-1', '', 3)).toBe('/v1/platform/fleet?part=device&device=d-1&limit=3');
     const calls: string[] = [];

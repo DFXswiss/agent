@@ -757,6 +757,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read / org:admin
   - Request → Response: → `{enabled, set_by, set_at}` / `{enabled:bool}` → the same: whether the hub leads the pull requests of the workgroup (`hub.wg_hub_leads`; without a row `enabled` false and the rest null).
     Only an admin of its organization switches it, not on an archived workgroup (`403 forbidden`), never an agent that acts as a session (`403 mode_needs_instruction`); the same value again changes nothing (an `unchanged` repeat without a row `workgroup.hub_leads`); audit `workgroup.hub_leads {enabled}`; read audit `read.workgroup.hub_leads`
+    The change never waits for an append to the organization's log, which holds the row of `hub.org`: a refusal and the same value again lock nothing, and only a new value takes the global audit lock, under which it reads the admin right, the archived state and the stored value again before it writes (`agent_hub.coordinator.hubleads.put`).
 - Endpoint: `GET /v1/workgroups/{wg}/merge-orders` / `POST …/merge-orders` / `POST …/merge-orders/{order}/end` **(ADR-1433)**
   - Right: wg:read / org:admin / org:admin
   - Request → Response: → `{orders:[merge_order], cut}` / `{person_id, repo, base?, until?}` → `merge_order` / → `merge_order`: the merge orders of a person (`hub.auto_merge_order`, `objects.json#/$defs/merge_order`); the hub merges every covered pull request once the mechanical conditions of auto-merge hold, without a class.
@@ -860,6 +861,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `request` is the sealed device request `github.person_act` (§4.10): the central executor merges the pull request with the caller's own account, and the merge executor never claims that merge request.
     What refuses it is `409 conflict` with `refusal` of `own`, and a right that is unknown or not enough `403 forbidden` with `account_unknown`, `right_unread` or `right_missing`.
     `request` null is the rollout of a release that was merged on GitHub: the text's head must be the one GitHub merged (`not_merged`, `stale_head`, `facts_missing`, `stale_tree`), nothing is written there, and the merge request is stored as `merged`.
+    Its act is `done` with the order.
     A person without a release grant needs for it an account the central executor confirmed (`403 forbidden` reason `account_unconfirmed`).
     The passkey, the proposal, the mailbox entry and the allowlisted key stay necessary in both cases; audit `pr.person_act` beside `pr.release_approval`.
     A request whose merge request is such an act answers `own_act` true: no GitHub approval is waited for.
@@ -883,10 +885,10 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `github_behind`, `github_blocked` (a rule of GitHub the hub cannot name),
     `release_reviews` (the approval policy asks for clean reviews of the head), `release_head` (the policy names another head of `main`), `fork`, `merge_method` (GitHub allows no merge method the hub orders), `release_blocked` (another rule), one of the workgroup's own merge constraints as the merge executor judges them
     (`merge_criteria`, `branch_protected`, `merge_verdicts_unread`, `separate_duties_unread`, `facts_unread`, `checks_not_green`; ADR-1316 D-7), `checks_running`, `checks_missing`, `checks_unclear` or `checks_red`; a missing approving review is none, since the approval gives it; read audit `read.workgroup.release_overview`
-    `own` is what the asking person may do with their own GitHub account, whatever `lock` says (ADR-3726): `{act, refusal, conditions, right}`.
+    `own` is what the asking person may do with their own GitHub account, whatever `lock` says (ADR-3726): `{act, refusal, conditions, right, node_id}`.
     `act` is `merge` while the pull request is open, else `rollout`, the approval of a release that was merged on GitHub; `refusal` is why it is refused, null when it is not; `conditions` (at most 80) are what the person passes over with it, a check that did not pass as `<state>: <name>`.
     `right` is the account's right as in `GET /v1/orgs/{org}/person-acts`.
-    `refusal` of a merge is `not_open`, `facts_missing`, `not_mergeable`, `github_unclear`, `account_unknown`, `right_unread` or `right_missing`; what GitHub's own rules hold needs the role `admin`.
+    `refusal` of a merge is `not_open`, `facts_missing`, `not_mergeable`, `github_unclear`, `account_unknown`, `right_unread` or `right_missing`; what GitHub's own rules hold is a condition, and GitHub judges it at the write.
     `refusal` of a rollout is `not_merged`, `facts_missing`, `request_ordered` (the release of this head was ordered already) or, without a release grant, the missing right or `account_unconfirmed`.
     With `limit` (1 to 200) alone (contracts/changes/LISTS-RELEASE.md) `pulls`, `migrations` (both series together), `switches`, `checks`, `open` and the names in `exception` hold at most that many entries, and the totals are `pulls_total`, `migrations_total` over both series beside the `total` of each, `switches_total`, `checks_total`, `open_total` and `checks_total` in `exception`.
     `checks` then begins with the ones that did not pass, followed by those `open` names, by the release gate and the ones GitHub requires on `main` and by the others; `checks_not_passed` counts the failed, missing and running ones.
@@ -896,20 +898,20 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Every page of `checks` also carries `checks_state`, `open`, `exception`, `lock` and `own`, whole whatever `limit` says: the approval and its exception are confirmed there.
 - Endpoint: `GET /v1/orgs/{org}/person-acts?repo=&number=` / `POST /v1/orgs/{org}/person-acts` **(new, ADR-3726, contracts/changes/ADR-3726.md)**
   - Right: org:member / org:member, a person in the browser only (no agent, `agents.scope.EXCEPTIONS`; a session `403 mode_needs_instruction`)
-  - Request → Response: → `{repo, number, state, draft, base, head_sha, right, acts, release_wg, newest}` / `{act, repo, number, base, head_sha, method, run_id, workflow, branch, passed_over, request}` → `{act}`: what a person may do on GitHub through their own account, also past the platform's conditions (`agent_hub.personacts.store`).
+  - Request → Response: → `{repo, number, state, draft, base, head, head_sha, node_id, right, acts, release_wg, newest}` / `{act, repo, number, base, head_sha, method, run_id, workflow, branch, passed_over, request}` → `{act}`: what a person may do on GitHub through their own account, also past the platform's conditions (`agent_hub.personacts.store`).
     The hub reads its own tables only; `404 not_found` for a pull request the organization does not hold; read audit `read.org.person_acts`.
     `right` is `{account_id, role, read_at, reason}`: the right GitHub gives the caller's account in the repository as the hub read it at most 15 minutes ago; `role` null with `reason` `account_unknown` (no account named) or `right_unread` while the hub knows none.
     `acts` names `merge`, `ready`, `approve`, `close` and `reopen`, each with `refusal` and `conditions`.
     `refusal` is what GitHub would refuse too, and nothing lifts it:
     `not_open`, `not_closed`, `not_draft`, `not_mergeable`, `facts_missing`, `own_pull` (nobody approves their own pull request), `account_unknown`, `right_unread` or `right_missing` (GitHub asks `read` for an approval, `triage` for closing and reopening, `write` for the rest; the author needs no role to mark ready, close and reopen).
-    `conditions` (at most 80) are the platform's own codes that hold the act, and `github_blocked` and `github_behind`, which only the role `admin` passes.
+    `conditions` (at most 80) are the platform's own codes that hold the act, and `github_blocked` and `github_behind`, which GitHub judges at the write.
     `merge` of a release of DFXswiss/agent has the refusal `release_approval_required`: it goes with `act` of the release approval, in the workgroup `release_wg` (null where the caller may not write in it).
     `newest` are the newest 10 acts on the pull request `{id, act, person_id, head_sha, passed_over, role, created_at, state, outcome, outcome_at}`, `state` `waiting`, `done` or `failed`; an act without an outcome for 16 minutes is `failed` with `act_unanswered`.
     The `POST` also takes `rerun` (`run_id`) and `dispatch` (`workflow`, `branch`), which name no pull request; a pull request act pins `base` and `head_sha`, a merge names its `method`; every field that is not of the act is left out or null (`400 request_invalid`).
     Refusals: `403 forbidden` reason `release_approval_required`; `409 conflict` with a `refusal` above, `pull_unknown`, `base_mismatch`, `stale_head`, `run_unknown` or `run_active`;
     `409 conflict` reason `conditions_changed` with the present conditions in `detail.open_conditions` when `passed_over` leaves one out, because the person decided on something else.
-    One open check among them covers every check of the head in every state, and once the act is ordered no check holds it.
-    `request` is the sealed device request `github.person_act` (§4.10), stored in the same transaction, one per act (`id_conflict` for a used one); audit `pr.person_act {event, act, pull, head, count, passed_over, part, parts, role, role_read_at, outcome}`, `event` `ordered` or `ended`
+    One open check among them covers every check of the head in every state, except `checks_unread`, which has to be named itself, and once the act is ordered neither holds it.
+    `request` is the sealed device request `github.person_act` (§4.10), stored in the same transaction, one per act (`id_conflict` for a used one); a second order of the same act on the same thing replaces the open one, different acts run side by side; audit `pr.person_act {event, act, pull, head, count, passed_over, part, parts, role, role_read_at, outcome}`, `event` `ordered` or `ended`
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: org:member / org:member and a live merge manager
   - Request → Response: → `{frozen, set_by, set_at, can_manage}` / `{frozen}` → `merge_freeze`: the emergency stop of every merge of the organization (`hub.merge_freeze`), set only by a live merge manager (anyone else `403 forbidden` reason `not_merge_manager`), never by a session; it holds no text; audit `org.merge_freeze {frozen}`; read audit `read.org.merge_freeze`
@@ -3873,6 +3875,7 @@ With `limit` (1 to 200, contracts/changes/LISTS-ADMIN.md) a page of that size an
 Read log `read.subscription.limits` |
 | `PUT /v1/subscriptions/{id}` | user | `{record,expected_version,use?:{pool,orgs},address?:{epoch,sealed},addresses?:[{org_id,epoch,sealed}]}` (0 = create) → `{version}` (`use`: the plaintext mirror of the sealed use, ADR-090 §3; absent: the mirror stays): an own further subscription sealed under the caller's `CK`, author the caller or its own-identity agent; a new record is never primary;
 `address` (the account's address sealed under the owner's credential key, 04-crypto.md §4.4d) is required for a new record, and `addresses` for the owning organization of a new one and every organization `use` newly names (ADR-1892 §6e): a missing one is `400 request_invalid` at `/address` or `/addresses` with `detail.reason` `address_required`, and nothing is stored;
+the optional `expected_sig` is the signature of the stored record the caller opened: another record of the same version is `409 version_conflict` like another version;
 the primary record is `403 forbidden` (it is written through `PUT /v1/me/credentials/{kind}`); at most 200 records per user of each agent program, the primary one included (`size_exceeded`; 40 until 2026-12-04).
 While the switch `org_subscriptions` is on (ADR-1892) an active admin writes a subscription of the organization the same way, sealed under the organization's current credential epoch, and creates one with `org_id`.
 All of this holds for `openai_subscription` records alike, a person's and an organization's, `use` included (ADR-1882 as amended on 2026-12-27); an organization's primary one is written here too, and a new one of an organization needs the switch `org_program_subscriptions` (`400 request_invalid`, `/record/header/kind`).
@@ -3880,6 +3883,7 @@ A record of the second program an organization owns without `use` and without a 
 One of the first program is then measured only, because a runner from before 2026-12-27 refuses a body that names no use; the clients seal and name the organization's use in a new or moved one, and `PUT /v1/device/subscriptions/{id}` mirrors it for a new record of a runner that announced `model.program_personal`.
 An organization holds at most 200 subscriptions of each agent program, the primary one included, counted apart (`size_exceeded` with `detail.reason` `first_program_full` or `second_program_full`, the program that is full) |
 | `DELETE /v1/subscriptions/{id}` | user | → `{kind}`, the kind of the removed record (one that is gone already is `404 not_found`): deletes the live rows of an own subscription record (also the primary one) and its reading; their metadata and readings stay in `row_history`, never `ct` (E-66).
+With the query parameters `version` and `sig` (both or neither, else `400 request_invalid`), the version of the signed header and the signature of the record the caller opened, only that record goes: any other state of it is `409 version_conflict` with `detail.expected`, judged under the owner's lock, and nothing is deleted.
 An active admin deletes every subscription of the organization, its primary `openai_subscription` record included, also while `multi_agent` or `org_program_subscriptions` is off; so does a person the own one (PR-3381) |
 | `PUT /v1/subscriptions/{id}/addresses` **(ADR-1892 §6c)** | user | `{version,sig,address?,addresses:[{org_id,epoch,sealed}]}` (at most 50, empty only with `address`) → `{written,unchanged}`: the e-mail address of a subscription record sealed for the members of each named organization (04-crypto.md §4.4d), appended to `hub.subscription_address` in one statement.
 The record is a `claude_subscription` or a login of the second program; the newest row of a record and organization is its current address.
@@ -4209,7 +4213,7 @@ and status only and not retried; the notification stays in the app.
   - Right: user (device must be in `GET /v1/me/devices`)
   - Request → Response: `{envelope,org_id?,slot?}` (`04-crypto.md` §4.5) → `{request_id,state}`; `header.user` = the user or the user's own-identity agent (signed with its key; the request belongs to the user; follow-ups compare through the user; the device's response names the requester, ADR-082);
     `org_id` (KOR-47): a `github.connect` for a company account of that organization, only by its active admins (`403 forbidden` otherwise, or for another kind);
-    `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side;
+    `slot` (KOR-73, ADR-100 §2): the root's subject (for `claude.login` and `program.login` the subscription record it fills) – an active root is replaced only by a new root of the same user, device, kind and slot (no slot is a slot of its own), so logins of different subscriptions run side by side;
     the one exception is `telegram.link` (ADR-706 §3): one open request per user on any device - its slot is the user, so a new link replaces an open one also on another device,
     and it goes only to the device of the newest main session with a device of the user's hosted orchestrator (`403 device_not_assigned` otherwise) whose runner announced the feature `telegram` (`409 peer_outdated` with `detail.devices` otherwise)
 - Endpoint: `GET /v1/device-requests/{id}`
@@ -4313,8 +4317,8 @@ The central executor answers once, `done` with the `outcome` and `final`, and po
 (`outcome` of `POST /v1/device/requests/{id}/responses`), since the hub cannot open it.
 The hub keeps it in `hub.release_review`; `given` moves the pull request's `changed_at`, so its facts are read anew.
 
-A `github.person_act {act, repo, number, base, head_sha, method, run_id, workflow, branch, approval}` (ADR-3726) is one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
-Every field that is not of the act is null; `approval {text, signature, key}` goes only with the merge of a release of DFXswiss/agent and is verified as in `github.release_review`.
+A `github.person_act {act, repo, number, base, head_sha, method, run_id, workflow, branch, node_id, approval}` (ADR-3726) is one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
+Every field that is not of the act is null; `node_id`, the pull request's GraphQL ID as the page showed it, goes only with a merge and `ready` and is the one draft the executor may mark ready; `approval {text, signature, key}` goes only with the merge of a release of DFXswiss/agent and is verified as in `github.release_review`.
 `POST /v1/device-requests` never takes it (`400 header_invalid`): it comes only as `request` of `POST /v1/orgs/{org}/person-acts` or of `act` of a release approval, sealed to the preferred device of the purpose `person_act`.
 It goes to a valid central executor only, under the rules of `github.release_review` with the feature `github.person_act`, and only a request the person's own identity signed is carried out, never one of an agent or a session.
 Before its one write the central executor names the account of the record it opened and asks the hub (`POST /v1/device/requests/{id}/person-act`); it writes only the act the hub names, which must equal the sealed one, and reads nothing at GitHub.
@@ -4414,7 +4418,11 @@ Follow-up requests
 - Endpoint: `GET /v1/orgs/{org}/audit`
   - Right: org:admin (all), org:member (rows of wgs with wg:read and own actions)
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&target=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
-    a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; indexes of migration `0084_audit_time_window`);
+    a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; found by the UTC day through the index `audit_org_day`);
+    a request reads a bounded part of the audit whatever its filters (`agent_hub.audit.walk`), so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on, and `next_before` null is the end;
+    for an admin a page of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
+    a workgroup, a task, a session, an actor or a person the organization does not know is looked for among the organization's own rows, so its pages may be empty with `next_before` set, for one of another organization as for an unknown one;
+    a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization;
     `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (the indexes of migration `20261218203702_audit_target_action`);
     with `target` a request reads at most 250 of the target's newest rows, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
     a page (`before` or `limit`) of `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, also names `total`, every row of that history the reader may read;
@@ -4424,6 +4432,7 @@ Follow-up requests
     Such a request reads the newest 250 rows of the task, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
     `total` is absent when the task has 250 rows or more and these hold at most 200 of those asked for: a client then shows no number.
     For a reader who is no admin only the rows this reader may read count as rows of the task, for the 250 as well: a task the reader cannot read answers like an unknown one, apart from the reader's own actions.
+    Such a task is looked for among the reader's own actions and the rows of the readable workgroups, a bounded part per request: `total` is absent while the search is not at its end.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
@@ -4482,7 +4491,7 @@ row a reader does not see.
   - Right: platform:admin
   - Request → Response:
     →
-    `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,load_use?,status?,name_hint?,host_name?,latest,stale,cpu_share,group_counts,active:{sessions,vms},vm_queue}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,task_id,assignment,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,paused,states?:{online,paused,restricted,offline},vms,memory_alarms,active_vms,active_sessions},hardware_total:{devices,cpus,cpus_devices,memory_total_mib,memory_devices,pool_ready},work_state:{queued,waiting_for_vm,queues_unknown,vms},images,assignment_cap,hub_starts?,ci_pulls:[{vm_id,session_id,sha,repo,number}],built_at?,outdated?,devices_truncated?,vms_truncated?,orgs_truncated?}`
+    `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,load_use?,free_shares?:{cpu,memory,disk},status?,name_hint?,host_name?,latest,stale,cpu_share,group_counts,active:{sessions,vms},vm_queue}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,task_id,assignment,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,paused,states?:{online,paused,restricted,offline},vms,memory_alarms,active_vms,active_sessions,usable?},free?:{pct,ts,devices,measured,cores}|null,hardware_total:{devices,cpus,cpus_devices,memory_total_mib,memory_devices,pool_ready},work_state:{queued,waiting_for_vm,queues_unknown,vms},images,assignment_cap,hub_starts?,ci_pulls:[{vm_id,session_id,sha,repo,number}],built_at?,outdated?,devices_truncated?,vms_truncated?,orgs_truncated?}`
     (`group` of a VM: `broken`, `stopped` for a stopping or stopped one, else its kind; `group_counts` the device's listed VMs per group; `cpu_share` the `cpu_ratio` of the device's newest sample over its CPUs and a VM's `memory_share` the `mem_used_bytes` of its newest sample over its `size.memory_bytes`, each null without both or above 100 % (`agent_hub.monitoring.read.share`);
     every sample with the figures of `GET /v1/monitoring/overview`; `summary` counted over the whole platform before any cap; `agent_hub.platform.fleet`):
     every device that is not removed - a retired device is removed, ADR-1006 - (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min;
@@ -4501,8 +4510,15 @@ row a reader does not see.
     `summary.capacity_low` counts the devices whose `capacity_low` is true, whatever their state, and `summary.test_vms_total` the test VMs of both kinds together (contracts/changes/FLEET-SUMMARY-TOTALS.md); both over the whole platform before any cap, a device beyond the bound of the list from the same row as its state.
     In an answer that cuts the device list, the hub classifies each device beyond the limit exactly like a listed one, with every reason (`agent_hub.platform.fleet.unlisted_states`, ADR-3035 point 2).
     It reads those devices' rows page by page of at most `DEVICES_MAX` keys, each page in the bounded parts of the device read, so every statement stays as bounded as the device read of the answer.
-    One load figure per device: `load_use:{pct,binding,measured_at,fresh}` or null, `pct` = 100 less the free figure the hub stored with the newest load measurement (`load.free`, ADR-2020 D-2020-15), rounded up to a whole percent, `binding` the resource that binds it (`cpu`, `memory`, `disk`).
+    One figure of the free capacity per device: `load_use:{pct,free_pct?,binding,measured_at,fresh}` or null, `pct`, the use, = 100 less the free figure the hub stored with the newest load measurement (`load.free`, ADR-2020 D-2020-15), rounded up to a whole percent, `binding` the resource that binds it (`cpu`, `memory`, `disk`).
     `load_use` is null while the device never reported a measurement or the measurement has no free figure: a device that reports no disk figures or no container size has none, and the hub never falls back to the CPU and memory alone.
+    What is free (contracts/changes/FLEET-FREE-CAPACITY.md): `load_use.free_pct` = 100 less `load_use.pct`, so it is the stored free figure rounded down to a whole percent.
+    `free_shares` holds the free parts 0 to 1 of the CPU, memory and disk of the device, each 1 less the share of the use the row carries (`cpu_share`, else the CPU of `load`; `mem_share`; `disk_share`), null without that share (`agent_hub.platform.fleet.free_shares`).
+    `free` is the free capacity of the whole platform: `pct` with one decimal place, the start `ts` of its step, the `devices` that reported in it, those `measured` and their `cores`.
+    It is the newest computed 300-s step of `GET /v1/platform/fleet/series`, with the same `free_pct` (`agent_hub.platform.fleet_series.newest_free`), so the figure and the end of the chart are one value.
+    `free.pct` is null while no device was measured in that step, and `free` is null while no step is computed or the newest one ended more than 15 minutes before the build: never 0 or 100 % in place of a measurement.
+    The background build reads `free`; no request computes it.
+    `summary.usable` counts, over the whole platform before any cap, the devices that take new work: those `online`, and those `restricted` by `capacity_low` alone, which is a warning (`agent_hub.platform.fleet_state.usable`).
     `hardware_total` sums the hardware of the listed devices, after the cap (`agent_hub.platform.fleet.hardware_total`): `devices` the listed devices, `cpus` the logical CPUs (`capacity.cpus`) of the `cpus_devices` that reported a count above zero, `memory_total_mib` the installed RAM (`capacity.memory_total_mib`) of the `memory_devices` that reported it.
     `hardware_total` also sums the disk (contracts/changes/FLEET-HARDWARE.md): `disk_total_bytes`, the volume sizes (`disk_limit_bytes` of the newest sample), and `disk_free_bytes`, the free space, both over the `disk_devices`, the listed devices that are online, whose newest sample is not stale and whose `disk_free_bytes` is not null; an offline device or an old sample adds nothing to them.
     Every device carries `disk_free_bytes`, its newest sample's `disk_limit_bytes` less its `disk_used_bytes`, null exactly when that sample's `disk_share` is null (`agent_hub.platform.fleet.disk_free`).
@@ -4551,19 +4567,21 @@ row a reader does not see.
     A parameter its part does not take is `400 request_invalid` at that parameter.
 - Endpoint: `GET /v1/platform/fleet/series`
   - Right: platform:admin
-  - Request → Response: `?range=` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`; missing or other `400 request_invalid` at `/range`) → `{range,from,to,step,computed_through,points:[{ts,computed,load_pct,devices,measured,cores,core_hours}]}` (contracts/changes/FLEET-STATE.md, ADR-3035, `agent_hub.platform.fleet_series`).
+  - Request → Response: `?range=` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`; missing or other `400 request_invalid` at `/range`) → `{range,from,to,step,computed_through,points:[{ts,computed,load_pct,free_pct?,devices,measured,cores,core_hours}]}` (contracts/changes/FLEET-STATE.md, ADR-3035, `agent_hub.platform.fleet_series`).
     The window is that of the capacity charts (as `GET /v1/monitoring/capacity`, steps of 300, 1800, 7200 or 21600 s, at most 360 points), one point per step, `ts` its start.
     `load_pct` is the load figure of the runner devices (`load_use`; each measurement's rounded up to a whole percent as `load_use.pct` is, then averaged exactly) averaged over the step per device and weighted by its CPU cores over the devices with a figure and known cores (`measured`, with their `cores`).
-    It is null only while no such device was measured; `devices` counts every runner device with a measurement in the step, so a device without a figure is told and never makes the line null.
+    `free_pct`, the platform's free capacity, is 100 less `load_pct` (`agent_hub.platform.fleet_series.free_pct`, the one definition the head figure `free` uses as well).
+    Both are null only while no such device was measured; `devices` counts every runner device with a measurement in the step, so a device without a figure is told and never makes the line null.
     `core_hours` is the work the platform carried: the CPU core-hours the sessions and work VMs measured in the step (the term of the runner usage, ADR-477), null when none measured CPU.
     The request reads only the steps the hub's background pass stored (`hub.fleet_platform_step`, job `monitoring.fleet_steps`); a step that starts at or after `computed_through` or before the back-fill reached it is `computed: false` with null figures and 0 counts.
     The central executors' hosts, also one removed since, are no devices here; every read is in the audit (`read.platform.fleet_series`).
 - Endpoint: `GET /v1/platform/fleet/{device}/series`
   - Right: platform:admin
-  - Request → Response: `?range=` as above → `{device_id,range,from,to,step,computed_through,points:[{ts,computed,measurements,figures,cpu_pct,memory_pct,disk_pct,load_pct}]}` (`agent_hub.platform.fleet_series`).
+  - Request → Response: `?range=` as above → `{device_id,range,from,to,step,computed_through,points:[{ts,computed,measurements,figures,cpu_pct,memory_pct,disk_pct,load_pct,free_pct?,free_cpu_pct?,free_memory_pct?,free_disk_pct?}]}` (`agent_hub.platform.fleet_series`).
     Every figure comes from the device's load measurements (`hub.device_load`): `cpu_pct` and `memory_pct` the averaged CPU and memory use of the whole device, `disk_pct` the averaged use of the room a new VM may be promised on its disk (100 less the disk share of the free figure), `load_pct` the averaged load figure.
     Each measurement's load figure is rounded up to a whole percent as `load_use.pct` of `GET /v1/platform/fleet` is (a steady free figure of 0.399 reads 61 in both).
     `cpu_pct` and `memory_pct` are null without a measurement, `disk_pct` and `load_pct` without a figure.
+    `free_pct`, `free_cpu_pct`, `free_memory_pct` and `free_disk_pct` are 100 less these figures, null exactly where they are.
     The request reads only the stored steps (`hub.fleet_device_step`); a device that is no runner device of the fleet (removed or unknown, or a central executor's host) is `404 not_found`; every read is in the audit (`read.platform.fleet_device_series`).
 - Endpoint: `PUT /v1/platform/devices/{device}/pause`
   - Right: platform:operator
@@ -5551,15 +5569,19 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     Defaults: `resource` `core`, `hours` 24, `top` 10; another value is `400 request_invalid` (read resource `platform.github_capacity_breakdown`; the agent tool's `github capacity --identity <id>` prints it)
 - Method and path: `GET /v1/platform/github-quota?range=<1h|5h|24h|7d|30d|90d>&after=<identity>&to=<time>` **(new, the owner's order of 2026-12-27)**
   - Auth, right: browser, `platform:admin`
-  - Answer: `{range, from, to, step, resource, held, scarcest, times, lines:[{identity, kind, app, account, now, held, values}], next_after}`: the share of the hourly `core` quota left over time, one line per GitHub identity with a report in the window (`agent_hub.github_budgets.quota`, read resource `platform.github_quota`).
+  - Answer: `{range, from, to, step, resource, held, scarcest, free, times, lines:[{identity, kind, app, account, now, held, values}], next_after}`: the share of the hourly `core` quota left over time, one line per GitHub identity with a report in the window (`agent_hub.github_budgets.quota`, read resource `platform.github_quota`).
     `values` is the lowest share left in each step of `times`, in percent; null in a step without a live word of GitHub, and 0 only when nothing was left (a smaller share than 0.1 % reads as 0.1).
     The steps are 60 seconds for `1h`, 300 for `5h` and `24h` (from `hub.github_budget_count`), 3600 for `7d`, 7200 for `30d` and 21600 for `90d` (from `hub.github_budget_hour`).
     A minute has the lowest share of the words whose window had not ended, so an idle executor's word of an ended window names no consumption; in an hour without a live minute of the identity each step takes the lowest share the hub's own clients saw in the hour (`hub_share_min`), and without a word of theirs it is null while an idle executor repeats such a word.
     An hour names the lowest share left in it, also when GitHub changed the limit within the hour.
     `now` is `{limit, remaining, percent, reset_at}` of the executors' merged view or of the hub's own newest word, whichever shows more used, or null, `scarcest` the identity with the smallest current share before rounding, `held` the requests held for the quota in the window, all lanes, the hub's own included.
+    `free` is `{limit, remaining, percent, usable, live, reset_at}` of all identities with a live word together, or null while none has one.
+    `limit` and `remaining` are the sums over those identities, `percent` the free share of them (rounded as `values`), `live` their number and `reset_at` the reset of the scarcest one.
+    `usable` counts those with something left and not below the floor under which a read is held (`view.floors`).
     A page has at most 16 identities in their order, those with a live word or a held request in the window; `next_after` is the `after` of the next page and null on the last one, so none is left out.
-    `held` and `scarcest` are those of all identities on every page, so a client adds and compares nothing.
-    The hub keeps both outside the request (`hub.github_held_total`, `hub.github_quota_scarcest`), so `held` follows a report within seconds and `scarcest` within ten, and `scarcest` is null from the reset of its window to the next pass of the job `github_budgets.quota`.
+    `held`, `scarcest` and `free` are those of all identities on every page, so a client adds and compares nothing.
+    The hub keeps them outside the request (`hub.github_held_total`, `hub.github_quota_scarcest`), so `held` follows a report within seconds and the other two within ten.
+    `scarcest` is null from the reset of its window to the next pass of the job `github_budgets.quota`; `free` lasts to that pass and is null once no pass wrote it for 60 seconds.
     The web client and the agent tool read every page and show the lines together.
     The next page is asked for with the `to` of the first one, so every page has the same window also when a step begins between them; a `to` that is no end of a step, lies ahead or is older than an hour (or a step, when that is longer) is `400 request_invalid`.
     `kind` is `installation`, `app`, `account` or `key`; `app` is the slug of the App and `account` the login of the GitHub account, both from the hub's own tables and null when it does not know them; nothing is read at GitHub.
@@ -6340,7 +6362,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → envelope / `{envelope,outcome?}` → `{}`; `outcome` only with the final response to a `github.release_review` or a `github.person_act` (§4.10), each with its own codes, `400 request_invalid` at `/outcome` otherwise
 - Endpoint: `POST /v1/device/requests/{id}/picture` **(ADR-100 amendment of 2026-12-12)**
   - Right: device addressed
-  - Request → Response: `{envelope}` → `{}`: the picture of a check for humans of a `claude.login` root (another kind or a follow-up `403 forbidden`, an ended request `403`), a response envelope sealed to the requester with `seq` = its frame (1-100) and `final` false (`400 header_invalid` otherwise);
+  - Request → Response: `{envelope}` → `{}`: the picture of a check for humans of a `claude.login` or `program.login` root (another kind or a follow-up `403 forbidden`, an ended request `403`), a response envelope sealed to the requester with `seq` = its frame (1-100) and `final` false (`400 header_invalid` otherwise);
     the hub never stores it: it relays the newest one per request in the unlogged `hub.request_picture` (an older or equal frame is answered and dropped) until the next response after that frame's `verify`, the request's end or, at the latest, the next `requests.expire` pass after its expiry; no audit row, no stream frame (the `verify` response that follows tells the browsers)
 - Endpoint: `POST /v1/device/requests/{id}/release-review` **(ADR-1821 section 7)**
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.release_review` (`403 forbidden` otherwise)
@@ -6355,7 +6377,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.person_act` (`403 forbidden` otherwise)
   - Request → Response: `{account_id}` → `{state, reason, act, node_id}`: whether it may write the act now, judged again from the hub's database alone for the account of the record it opened, which takes the place of the named one (`hub.github_account.confirmed_at`)
     - `state` `write`: exactly one write of `act`, recorded in `hub.person_act.written_at` before the answer; `node_id` is the pull request's GraphQL ID while it is a draft that a merge or `ready` marks ready first
-    - `state` `ended`: nothing is written any more, for `reason`: `written` (the one permission was given), `replaced`, `conditions_changed`, a refusal of `POST /v1/orgs/{org}/person-acts`, and for a release `cancelled`, `expired` or the fact that moved (`stale_head`, `stale_base`, `stale_tree`)
+    - `state` `ended`: nothing is written any more, for `reason`: `written` (the one permission was given), `replaced`, `conditions_changed`, a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
+      For a release also `cancelled`, `expired`, the fact that moved (`stale_head`, `stale_base`, `stale_tree`) or what the merge executor refuses before its own merge (`release_unapproved`, `release_untrusted`, `release_expired`, `release_stale`, `review_facts_missing`)
     - no audit row of its own
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:session

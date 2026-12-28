@@ -78,6 +78,7 @@ export async function manageWorld(options: ManageOptions = {}) {
     features: { org_subscriptions: options.on ?? true, multi_agent: options.multiAgent ?? true },
   } as unknown as PlatformConfig);
   hub.rows.clear();
+  hub.older = older;
   const me = t.me.id;
   const needs = new Map<string, unknown>();
   /** The failures of the newest measurements by record ID, without a reading or beside one (none: an older hub). */
@@ -136,7 +137,13 @@ export async function manageWorld(options: ManageOptions = {}) {
   };
   const byId: typeof hub.handle = (method, id, sent) => {
     const known = hub.rows.get(id);
-    if (method === 'PUT' && known !== undefined && hub.failPut.length === 0 && known.version !== sent.expected_version)
+    if (method === 'PUT' && 'expected_sig' in sent) {
+      // a field an older hub does not know: it points at the body
+      if (older) throw new HubError('request_invalid', 400, { pointers: [''] });
+      if (known !== undefined && (known.record as Sealed).sig !== sent.expected_sig)
+        throw new HubError('version_conflict', 409);
+    }
+    if (method === 'PUT' && hub.failPut.length === 0 && (known?.version ?? 0) !== sent.expected_version)
       throw new HubError('version_conflict', 409);
     const found = handle(method, id, sent);
     if (method === 'PUT' && known !== undefined)

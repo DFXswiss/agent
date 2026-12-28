@@ -74,6 +74,8 @@ export interface FleetCounts {
   readonly capacityLow: number | null;
   /** FLEET-SUMMARY-TOTALS: the hub's test VMs of both kinds together; null from an older hub, never added up here. */
   readonly testVmsTotal: number | null;
+  /** FLEET-FREE-CAPACITY: the hub's devices that take new work; null from an older hub, never counted from the rows. */
+  readonly usable: number | null;
 }
 
 export function fleetCounts(fleet: Fleet): FleetCounts {
@@ -90,6 +92,7 @@ export function fleetCounts(fleet: Fleet): FleetCounts {
     states: fleet.summary.states ?? null,
     capacityLow: fleet.summary.capacity_low ?? null,
     testVmsTotal: fleet.summary.test_vms_total ?? null,
+    usable: fleet.summary.usable ?? null,
   };
 }
 
@@ -238,9 +241,9 @@ export const FULL_LIST_SORTS = [
 ] as const;
 export type DeviceSort = (typeof FULL_LIST_SORTS)[number];
 
-/** The columns that hold a number: a person orders them with the most first. */
+/** The columns that hold a number a person orders with the most first. The free capacity (`load`) is none of them: its
+ *  first order is the least free first, the devices that were the most loaded. */
 export const NUMERIC_SORTS: readonly DeviceSort[] = [
-  'load',
   'active',
   'vms',
   'cores',
@@ -260,7 +263,7 @@ const modelOf = (device: FleetDevice): string => {
 
 /** The ascending order of the devices by a column: by name as the page shows it, by the hub's state in the hub's
  *  precedence (offline, paused, restricted, online; a device whose state an older hub did not send after every
- *  other), by the hub's load figure (a device without one before every other), by the hub's active work (its
+ *  other), by the hub's figure of the free capacity (a device without one after every other), by the hub's active work (its
  *  sessions, then its VMs; a device whose work the hub did not send before every other) and by their VMs; on the full
  *  list also by the parts of the hardware name (a device without the part before every other; the chips by their
  *  number, "M3" before "M10"; the model as `modelOf`), by the hardware's figures (a device without the figure before
@@ -286,7 +289,8 @@ export function deviceOrder(
     // numeric: the shown names carry numbers ("· no. 2" before "· no. 10")
     name: (a, b) => text(name(a), name(b)),
     state: (a, b) => statePlace(a.status) - statePlace(b.status),
-    load: (a, b) => (a.load_use?.pct ?? -1) - (b.load_use?.pct ?? -1),
+    // 101: above every percentage, so a device without a figure is never among the least free ones
+    load: (a, b) => (a.load_use?.free_pct ?? 101) - (b.load_use?.free_pct ?? 101),
     active,
     vms: (a, b) => vmCount(a) - vmCount(b),
     type: part('type'),

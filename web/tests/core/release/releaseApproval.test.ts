@@ -600,7 +600,7 @@ describe('one approval', () => {
 
   it("sends the person's own act in place of an exception and a GitHub approval, and never without it", async () => {
     const { client, hub, context, proposal: shown, auth, first } = await ready();
-    const own = { act: 'merge', conditions: ['checks_red'] } as const;
+    const own = { act: 'merge', conditions: ['checks_red'], node_id: null } as const;
     const signed = await sign(context, auth.credentials, {
       wg: WG,
       proposal: shown,
@@ -624,7 +624,7 @@ describe('one approval', () => {
     expect(body.act).toEqual({ passed_over: ['checks_red'], request: { header: { id: '1' } } });
     expect('review' in body || 'exception' in body).toBe(false);
     // a rollout writes nothing on GitHub
-    const rollout = { ...signed, own: { act: 'rollout', conditions: ['merged_on_github'] } } as const;
+    const rollout = { ...signed, own: { act: 'rollout', conditions: ['merged_on_github'], node_id: null } } as const;
     await send(context, rollout, async () => null);
     expect((client.of(route)[1]!.body as Record<string, unknown>).act).toEqual({
       passed_over: ['merged_on_github'],

@@ -288,6 +288,21 @@ describe('audit view', () => {
     expect(screen.getByTestId('audit.empty')).toBeInTheDocument();
   });
 
+  it('goes on from a page without a row that names a next one, and never calls it empty', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, (_body, target) =>
+      target.includes('before=')
+        ? { rows: rowsOf(w, wg).slice(3), next_before: null }
+        : { rows: [], next_before: 'c1' },
+    );
+    mountScreen(w);
+    await screen.findByTestId('audit.rows.older');
+    expect(screen.queryByTestId('audit.empty')).toBeNull();
+    readOn('audit.rows');
+    expect(await screen.findAllByTestId('audit.row')).toHaveLength(2);
+    expect(screen.queryByTestId('audit.more')).toBeNull();
+  });
+
   it('windows many rows, pages with the cursor and pulls each task title once (ADR-086 section 1)', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
@@ -865,6 +880,15 @@ describe('the link of the task tab', () => {
     expect(link).toHaveTextContent(/^Show all$/);
     expect(link).toHaveAttribute('href', `/o/${w.org}/audit?action=event&task=${TASK}`);
     expect(screen.queryByTestId('audit.more')).toBeNull();
+  });
+
+  it('never calls a first page without a row empty that names a next one, and still leads to the list page', async () => {
+    const { w } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: [], next_before: 'c1' }));
+    const element = <AuditTab orgId={w.org} taskId={TASK} />;
+    mount(w, [{ path: '/o/:org/t/:task', element }], `/o/${w.org}/t/${TASK}?tab=audit`);
+    expect(await screen.findByTestId('audit.newest.show-all')).toBeInTheDocument();
+    expect(screen.queryByTestId('audit.empty')).toBeNull();
   });
 });
 

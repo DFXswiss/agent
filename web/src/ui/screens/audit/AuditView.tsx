@@ -913,8 +913,9 @@ export function useAuditView(org: string, task: string | null, limit?: number) {
         {t('audit.failed', { code: view.code! })}
       </p>
     ),
-    /** What stands in place of the rows while there is none. */
-    none: (
+    /** What stands in place of the rows while there is none; nothing where a page without a row names a next one
+     *  (03-api.md, `GET /v1/orgs/{org}/audit`): the list is not empty then. */
+    none: (loading || view.next === null) && (
       <p className="text-sm text-gray-600" {...(loading && { role: 'status' })} data-testid={none}>
         {t(none)}
       </p>

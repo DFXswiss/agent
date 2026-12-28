@@ -6,6 +6,7 @@
   "resource": "core",
   "held": 180,
   "scarcest": "installation:31",
+  "free": null,
   "times": [
     1798362000,
     1798365600

@@ -31,6 +31,8 @@ export const UNSEEDABLE: Readonly<Record<string, string>> = {
     'an open confirmation needs a request of an agent of the member and ends after minutes (ADR-1750), so none waits',
   'list:subscriptions.paused':
     'the volume data set has no readings of a quota below a threshold, so no task is held by its urgency (ADR-1148)',
+  'list:home.github-quota':
+    'the volume data set holds no quota of a GitHub identity (executors report it), so the list of the identities is empty',
   'list:subscriptions.org-waiting':
     'the volume data set holds no subscription owned by an organization (ADR-1892), so the list of the waiting ones of an organization is empty',
 };

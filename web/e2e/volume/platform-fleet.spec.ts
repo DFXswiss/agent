@@ -53,7 +53,7 @@ test('route:/platform/fleet', async ({ volume }, info) => {
   const charts = volume.page.getByTestId('platform-fleet.charts');
   await expect(drawn(charts)).toHaveCount(2);
   await expect(charts.getByTestId('monitoring.chart.empty')).toHaveCount(0);
-  // what the load figure is (Review 2 of #3035): from `md` behind the (i) beside the head of its column; at a phone's
+  // what the free capacity is (Review 2 of #3035): from `md` behind the (i) beside the head of its column; at a phone's
   // width, where the table has no head row, behind the (i) beside the heading of the devices instead
   const page = volume.page;
   const phone = (page.viewportSize()?.width ?? 1280) < 768;

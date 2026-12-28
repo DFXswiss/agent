@@ -212,6 +212,8 @@ describe('the figures of the page', () => {
       // nor the devices low on capacity and the test VMs together (FLEET-SUMMARY-TOTALS): not known, never counted
       capacityLow: null,
       testVmsTotal: null,
+      // nor the devices that take new work (FLEET-FREE-CAPACITY)
+      usable: null,
     });
     // a hub that counts the devices per state: its counts as they came
     const counted = parseFleet({
@@ -228,6 +230,8 @@ describe('the figures of the page', () => {
       capacityLow: null,
       testVmsTotal: null,
     });
+    // the hub's devices that take new work, as it counts them
+    expect(totals({ usable: 4 }).usable).toBe(4);
     // an older hub counts no paused devices, no active work and no test VMs: not known, never zero
     expect(fleetCounts(parseFleet(EMPTY))).toEqual({
       devices: 0,
@@ -241,6 +245,7 @@ describe('the figures of the page', () => {
       states: null,
       capacityLow: null,
       testVmsTotal: null,
+      usable: null,
     });
     expect(fleet.devices.map(vmCount)).toEqual([4, 2, 0]);
   });
@@ -289,17 +294,17 @@ describe('the orders of the devices', () => {
   const order = (column: (typeof DEVICE_SORTS)[number]) =>
     [...fleet.devices].sort(deviceOrder(column, name, 'en')).map((device) => device.device_id);
 
-  it("are ascending: by name, by the hub's state in its precedence, by VMs and by the hub's load figure", () => {
+  it("are ascending: by name, by the hub's state in its precedence, by VMs and by the hub's free capacity", () => {
     expect(order('name')).toEqual([OTHER, DEVICE, THIRD]);
     // the offline host first; the device with a VM set aside and a VM's memory alarm is online like the device that is
     // fine (08-monitoring.md section 1.2), both in the hub's order
     expect(order('state')).toEqual([OTHER, DEVICE, THIRD]);
     expect(order('vms')).toEqual([THIRD, OTHER, DEVICE]);
-    // a device without a load figure before every other; the shares of CPU and memory order nothing any more
-    expect(order('load')).toEqual([OTHER, THIRD, DEVICE]);
-    expect(first.load_use?.pct).toBe(75);
+    // the least free first, a device without a figure after every other; the shares of CPU and memory order nothing
+    expect(order('load')).toEqual([DEVICE, THIRD, OTHER]);
+    expect(first.load_use?.free_pct).toBe(25);
     expect(second.load_use).toBeNull();
-    expect(third.load_use).toMatchObject({ pct: 20, binding: 'cpu' });
+    expect(third.load_use).toMatchObject({ free_pct: 80, binding: 'cpu' });
   });
 
   it('orders by the state in the precedence offline, paused, restricted, online, an unknown state last', () => {
@@ -345,7 +350,8 @@ describe('the orders of the devices', () => {
       'memory',
       'disk_use',
     ]);
-    expect(NUMERIC_SORTS).toEqual(['load', 'active', 'vms', 'cores', 'ram', 'disk', 'cpu', 'memory', 'disk_use']);
+    // the most first; the free capacity (`load`) is ascending: the least free first
+    expect(NUMERIC_SORTS).toEqual(['active', 'vms', 'cores', 'ram', 'disk', 'cpu', 'memory', 'disk_use']);
   });
 
   it('orders the full list by the hardware and by the use of CPU, memory and disk, a device without the value first', () => {

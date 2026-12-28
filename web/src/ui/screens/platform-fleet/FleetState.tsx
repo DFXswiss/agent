@@ -1,4 +1,4 @@
-// The one state and the one load figure of a device of the platform overview (06-web.md section 7.6,
+// The one state and the one figure of the free capacity of a device of the platform overview (06-web.md section 7.6,
 // `core/platform/fleet-status.ts`), as the rows of the landing page and the full list and the page of one device show
 // them:
 //
@@ -10,8 +10,9 @@
 // - the starts that did not come up (`StartsInfo`, `StartsText`): a detail of the scheduling, never a reason of the
 //   state (08-monitoring.md section 1.2), so they stand apart from it, in the row's active work and on the page of one
 //   device;
-// - the load (`LoadOf`): the hub's `load_use` as one percentage with one bar, the resource that binds in its hint,
-//   greyed as the last report while the measurement is not current or the device is offline (as the host values are).
+// - the free capacity (`FreeOf`): the free share of the hub's `load_use` as one percentage with one bar ("38% free",
+//   the bar the free part), the resource that binds in its hint, greyed as the last report while the measurement is not
+//   current or the device is offline (as the host values are).
 //
 // An older hub that sends neither reads "Not known" and a dash, never a state or a figure of the page's own (rule E-58).
 import '../../../core/i18n/lazy/device-card';
@@ -20,6 +21,7 @@ import type { ReactNode } from 'react';
 import { logTime } from '../../../core/calm/time';
 import { localTimeZone } from '../../../core/i18n';
 import { freshness } from '../../../core/monitoring/overview';
+import { formatPercent } from '../../../core/monitoring/units';
 import type { DeviceStartFailures } from '../../../core/org/start-failures';
 import type { FleetDevice } from '../../../core/platform/fleet';
 import type { DeviceState, DeviceStatus, LoadUse, StateReason } from '../../../core/platform/fleet-status';
@@ -246,7 +248,8 @@ export function HostValue(props: {
   );
 }
 
-/** Whether the load figure is the last report: its measurement is no longer current or the device is offline. */
+/** Whether the figure of the free capacity is the last report: its measurement is no longer current or the device is
+ *  offline. */
 export const loadIsOld = (device: FleetDevice, load: LoadUse): boolean =>
   !load.fresh || !device.online || device.status?.state === 'offline';
 
@@ -282,10 +285,18 @@ export function useLoadHint(): (load: LoadUse) => string {
     });
 }
 
-/** The load of a device in a row: one percentage with one bar, what binds in its hint; a dash without a figure. */
-export function LoadOf({ device, name }: { readonly device: FleetDevice; readonly name: string }) {
+/** The words of a free share in percent (0-100): "38% free". */
+export function useFreeText(): (percent: number) => string {
+  const { t, locale } = useI18n();
+  return (percent) => t('platform-fleet.free', { percent: formatPercent(percent / 100, locale) });
+}
+
+/** The free capacity of a device in a row: one percentage with one bar, what binds in its hint; a dash without a
+ *  figure. */
+export function FreeOf({ device, name }: { readonly device: FleetDevice; readonly name: string }) {
   const { t } = useI18n();
   const hint = useLoadHint();
+  const freeText = useFreeText();
   const load = device.load_use ?? null;
   if (load === null) return <span data-testid="platform-fleet.device.load-use">–</span>;
   const words = hint(load);
@@ -295,12 +306,13 @@ export function LoadOf({ device, name }: { readonly device: FleetDevice; readonl
       title={words}
       data-testid="platform-fleet.device.load-use"
       data-binding={load.binding}
-      data-pct={load.pct}
+      data-free={load.free_pct}
     >
       <LastReport old={loadIsOld(device, load)}>
         <Meter
-          value={Math.round(load.pct)}
+          value={load.free_pct}
           max={100}
+          free={freeText(load.free_pct)}
           label={t('platform-fleet.bar.load', { name })}
           testId="platform-fleet.device.load-use.bar"
         />

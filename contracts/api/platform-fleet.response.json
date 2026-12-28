@@ -276,6 +276,10 @@
           "$ref": "../common.json#/$defs/count",
           "description": "contracts/changes/FLEET-SUMMARY-TOTALS.md: the devices whose capacity_low is true, whatever their state (no count of restricted, which also counts the other restrictions); absent from an older hub"
         },
+        "usable": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the devices that take new work: online, or restricted by capacity_low alone, which is a warning; never one that is offline, paused, below the minimum version, not active or not reachable; absent from an older hub"
+        },
         "vms": {
           "$ref": "../common.json#/$defs/count"
         },
@@ -649,6 +653,17 @@
         }
       ],
       "description": "FLEET-ASSIGNMENT: the hub's cap of the cores of an ordinary work VM (work_vm_one_core) and the roles it holds for - the restriction of every listed VM of such a role, stated once; null while the switch is off. Absent from an older hub"
+    },
+    "free": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/platform_free"
+        }
+      ],
+      "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the free capacity of the whole platform now, the newest computed 300-s step of GET /v1/platform/fleet/series (agent_hub.platform.fleet_series.newest_free); null while no step is computed or the newest one ended more than 15 minutes before the answer was built; absent from an older hub"
     },
     "hub_starts": {
       "description": "the hub's own starts, counted from the memory of the hub process when the answer is made (agent_hub.health.restarts, contracts/changes/FLEET-HUB-STARTS.md): last_start the time this process recorded its start, starts_1h and starts_24h the starts of the last hour and 24 hours with this one, unclean_24h those of the 24 hours whose process before ended without its orderly stop (a kill for memory among them), oom_kill the processes the kernel killed for memory in the hub's container since its cgroup was created (cgroup v2 memory.events; null where the hub cannot read it); null until the process recorded its start. Absent from an older hub",
@@ -1127,6 +1142,10 @@
           ],
           "description": "contracts/changes/FLEET-STATE.md: the one load figure of the device (agent_hub.scheduler.load.load_use_json): 100 less the free figure the hub stored with the newest load measurement (load.free), so the use of the tightest of CPU, memory and disk; null while the device never reported a measurement or its newest measurement has no free figure (no disk figures or no container size reported); absent from an older hub"
         },
+        "free_shares": {
+          "$ref": "#/$defs/free_shares",
+          "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the free part of the device's CPU, memory and disk (agent_hub.platform.fleet.free_shares); absent from an older hub"
+        },
         "group_counts": {
           "type": "object",
           "description": "the listed VMs of the device per group (the group of each VM)",
@@ -1378,6 +1397,7 @@
             "disk_free_bytes": {},
             "status": {},
             "load_use": {},
+            "free_shares": {},
             "group_counts": {},
             "active": {},
             "work_starts": {},
@@ -1417,6 +1437,7 @@
             "disk_free_bytes": {},
             "status": {},
             "load_use": {},
+            "free_shares": {},
             "group_counts": {},
             "active": {},
             "work_starts": {},
@@ -1491,6 +1512,12 @@
           "minimum": 0,
           "maximum": 100
         },
+        "free_pct": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "FLEET-FREE-CAPACITY: the free capacity of the device, 100 less pct; absent from an older hub"
+        },
         "binding": {
           "type": "string",
           "enum": [
@@ -1513,6 +1540,77 @@
         "fresh"
       ],
       "additionalProperties": false
+    },
+    "platform_free": {
+      "type": "object",
+      "description": "FLEET-FREE-CAPACITY: one step of the platform's series: pct = 100 less its load_pct (the load of the devices weighted by their CPU cores), null while no device was measured in it; ts its start; devices the runner devices that reported in it, measured those that count for the figure, cores the CPU cores of those",
+      "properties": {
+        "pct": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ts": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "devices": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "measured": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cores": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "pct",
+        "ts",
+        "devices",
+        "measured",
+        "cores"
+      ],
+      "additionalProperties": false
+    },
+    "free_shares": {
+      "type": "object",
+      "description": "FLEET-FREE-CAPACITY: the free parts 0 to 1 of a device: 1 less cpu_share and less mem_share and disk_share of its newest sample, null with each; cpu is 1 less load.cpu_pct / 100 while the newest sample measured no CPU",
+      "properties": {
+        "cpu": {
+          "$ref": "#/$defs/free_share"
+        },
+        "memory": {
+          "$ref": "#/$defs/free_share"
+        },
+        "disk": {
+          "$ref": "#/$defs/free_share"
+        }
+      },
+      "required": [
+        "cpu",
+        "memory",
+        "disk"
+      ],
+      "additionalProperties": false
+    },
+    "free_share": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "state_counts": {
       "type": "object",
@@ -1666,6 +1764,7 @@
         "ci_pulls": {},
         "images": {},
         "assignment_cap": {},
+        "free": {},
         "hub_starts": {},
         "built_at": {},
         "outdated": {},
@@ -1764,6 +1863,7 @@
         "hardware_total": {},
         "work_state": {},
         "assignment_cap": {},
+        "free": {},
         "hub_starts": {},
         "devices_total": {},
         "low_total": {},

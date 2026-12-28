@@ -434,3 +434,9 @@ def test_security_page(tool: Tool, hub: HubFake, account: User, monkeypatch: pyt
 
     monkeypatch.setattr(httpx.Client, "get", unreachable)
     assert tool.run("security")[1]["error"] == "hub_unreachable"
+
+    def late(*args: Any, **kwargs: Any) -> Any:
+        raise httpx.ReadTimeout("late")
+
+    monkeypatch.setattr(httpx.Client, "get", late)
+    assert tool.run("security")[1]["error"] == "hub_timeout"

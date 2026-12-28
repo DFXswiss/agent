@@ -279,11 +279,16 @@ def test_a_wrong_secret_and_a_lost_claim_fail_the_pairing(orch: Tool, hub: HubFa
     assert handover(orch, text)[1]["reason"] == "claim_lost"
 
 
-def test_a_transient_failure_keeps_the_pending_pairing(orch: Tool, hub: HubFake, relay_fake: RelayFake) -> None:
+@pytest.mark.parametrize("error", ["hub_unreachable", "timeout"])
+def test_a_transient_failure_keeps_the_pending_pairing(
+    orch: Tool, hub: HubFake, relay_fake: RelayFake, error: str
+) -> None:
+    """Also the guest's `timeout` (the runner did not answer it) is `hub_unreachable`: whether the request reached the
+    hub is not known in a session."""
     user = hub.add_user()
     started = start(orch, hub)
     text = approve(hub, user, started)
-    relay_fake.answer = lambda message: b'{"id":1,"ok":false,"error":"hub_unreachable"}\n'
+    relay_fake.answer = lambda message: (json.dumps({"id": 1, "ok": False, "error": error}) + "\n").encode()
     assert handover(orch, text)[1]["error"] == "hub_unreachable"
     assert (orch.home / "pending.json").exists()
     relay_fake.answer = None

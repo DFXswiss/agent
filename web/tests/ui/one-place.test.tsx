@@ -1330,6 +1330,11 @@ const SUB_PAGES: Readonly<
     // every open deploy request that waits for the user (ADR-849 section 7): the rows Home shows the first ten of
     module: 'src/ui/screens/home/DeploysScreen.tsx',
   },
+  '/o/:org/github-quota': {
+    landing: '/o/:org',
+    // every GitHub identity with its free share: the rows of the section "GitHub quota", which shows the first ten
+    module: 'src/ui/screens/home/GitHubQuotaScreen.tsx',
+  },
   '/o/:org/people': {
     landing: '/o/:org',
     // every person with open main agents: the rows of the start page's view "By person", searched and ordered. While

@@ -529,6 +529,18 @@ describe('Meter', () => {
     mount(<Meter value={0} max={0} />);
     expect(screen.getByRole('img', { name: '0 %' })).toHaveAttribute('data-tone', 'ok');
   });
+
+  it('of what is still free fills with the free part and warns from the other side', () => {
+    // the limits of the use read from the other side: a warning from 20 % free down, the accent at nothing free
+    expect(meterFill(38, 100, true)).toEqual({ px: 36, tone: 'ok' });
+    expect(meterFill(21, 100, true).tone).toBe('ok');
+    expect(meterFill(20, 100, true).tone).toBe('warn');
+    expect(meterFill(0, 100, true)).toEqual({ px: 0, tone: 'full' });
+    mount(<Meter value={20} max={100} label="Free capacity of Ada" free="20% free" />);
+    const meter = screen.getByRole('img', { name: 'Free capacity of Ada: 20% free' });
+    expect(meter).toHaveTextContent(/^20% free$/);
+    expect(meter).toHaveAttribute('data-tone', 'warn');
+  });
 });
 
 describe('Sheet', () => {
