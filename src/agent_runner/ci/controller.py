@@ -1843,7 +1843,8 @@ class Controller:
 
     def _load_starts(self, starts: object) -> None:
         """The hub's starts whose end the hub had not confirmed when the last start stopped (`_starts`): their end is
-        asked again, except a refusal of a start of unknown origin (`start_intent_of`); an entry that does not fit, or names a repository no longer served, is left out."""
+        asked again, except a refusal of a start of unknown origin (`start_intent_of`); an entry that does not fit, or
+        names a repository no longer served, is left out."""
         for entry in starts if isinstance(starts, list) else []:
             found = start_intent_of(entry)
             if found is not None and self.config.repository(found[1].repo) is not None:
