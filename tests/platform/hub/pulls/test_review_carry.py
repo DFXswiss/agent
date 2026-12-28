@@ -520,7 +520,7 @@ def test_a_cut_patch_counts_as_none(app: App, cut: str, count: str) -> None:
         app.blobs(("src/a.py", ref, digit))
         app.content("src/a.py", ref, "a\nb\nend\n")
     assert judge(app).proof == "patch"
-    app.compared(cut, {OTHER: OLD_BASE, HEAD: MAIN}[cut], file(**{count: 2}))
+    app.compared(cut, {OTHER: OLD_BASE, HEAD: MAIN}[cut], file() | {count: 2})
     assert judge(app).reason == "own_change"
     app.blobs(("src/a.py", HEAD, "2"))  # the same blob at both heads needs no patch
     assert judge(app).proof == "patch"
