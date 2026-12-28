@@ -10,12 +10,11 @@ The hub's reader builds auto-merge's facts of a head (`agent_hub.automerge.hubfa
   (`agent_hub.prflow.start`); `{}` without the file. The facts are built only when the file reads (`hubfacts.Unbuilt`
   `config_invalid`), so a kept `config` is always the trusted one of the build.
 - `release_gate`: the state on the head of every check a release into the base needs (`gate_state`;
-  `assess.RELEASE_GATE_STATES`), which closes ADR-1658 D-6: the release gates the hub ships (`DECLARED_GATES`, such as
-  `release gate` of `main`), the one the organization's setting names for the base (`agent_hub.automerge.mergerules`,
-  `release_gate`) and every context the rulesets of the base require (`required_contexts`). The declaration and the
-  setting are the trusted sources: a ruleset that does not name such a gate - removed, disabled or never set - never
-  makes it `none` (Review 2 of #1688 at d71606b). Null when the rules of the base (every page of them) or the checks
-  of the head did not read completely.
+  `assess.RELEASE_GATE_STATES`), which closes ADR-1658 D-6: the release gate (`GATE_STATUS`) of a base the
+  organization's setting names (`agent_hub.automerge.mergerules`, `release_gate`) and every context the rulesets of the
+  base require (`required_contexts`). The setting is the trusted source of the gate: a ruleset that does not name it -
+  removed, disabled or never set - never makes it `none` (Review 2 of #1688 at d71606b). Null when the rules of the
+  base (every page of them) or the checks of the head did not read completely.
 
 Paths, names of people and texts are not kept, only branch names, workflow paths of the trusted file and words (E-67).
 A failure of the budget (`rules.read.HOLDING`) is raised like every other read of the build.
@@ -45,18 +44,10 @@ LIGHT_WORKFLOWS = "light_workflows"
 CONDITIONAL_WORKFLOWS = "conditional_workflows"
 """The lifecycle's key of the workflows a base or a label requires, kept only where the trusted file names one: the
 start of the light checks on facts of an earlier head must not read such a base as requiring none (`prflow.start`)."""
-DECLARED_GATES: Mapping[tuple[str, str], tuple[str, ...]] = {
-    ("dfxswiss/agent", "main"): ("release gate",),
-    ("dfxswiss/app", "main"): ("release gate",),
-    ("dfxswiss/wallet-api", "main"): ("release gate",),
-}
-"""The release gates of the first repositories with one, by repository (lower case) and base: the overall commit status
-of each repository's own release gate workflow (`platform-release-gate.yml` of agent, `release-gate-main.yml` of app and
-wallet-api; ADR-1065, CONTRIBUTING.md "Merge"). It takes no further one: which other repository's releases wait for
-their gate is the organization's setting (`agent_hub.automerge.mergerules`, `release_gate`; ADR-1153, amendments of
-2026-12-26 and 2026-12-27), today that of packages."""
 GATE_STATUS = "release gate"
-"""The overall commit status of a release gate, which a base with the setting `release_gate` waits for."""
+"""The overall commit status of a repository's own release gate workflow (ADR-1065, CONTRIBUTING.md "Merge"), which a
+base with the setting `release_gate` waits for. Which repositories' releases wait for it is that setting alone, never a
+constant here (`agent_hub.automerge.mergerules`; ADR-1153, amendments of 2026-12-26 and 2026-12-28)."""
 
 
 def enabled(switches: Switches | None) -> bool:
@@ -154,25 +145,20 @@ def gate_state(
     return _worst({_one(context, runs, statuses, context in gates) for context in contexts})
 
 
-def declared(repo: str, base_ref: str) -> tuple[str, ...]:
-    """The release gates the hub ships for `base_ref` of `repo` (`DECLARED_GATES`)."""
-    return DECLARED_GATES.get((repo.lower(), base_ref), ())
-
-
 def _swallow(error: GitHubAppError) -> None:
     if is_holding(error):
         raise error
 
 
 async def release_gate(read: Any, repo: str, base_ref: str, head: str, *, gated: Collection[str] = ()) -> str | None:
-    """The state on `head` of the declared gates of `base_ref`, of the gate of a base the setting names (`gated`) and of
-    every check its rulesets require (module docstring); None when an answer does not read."""
+    """The state on `head` of the release gate of `base_ref` where the setting names it (`gated`) and of every check its
+    rulesets require (module docstring); None when an answer does not read."""
     from agent_hub.automerge.hubfacts import check_lists  # noqa: PLC0415 - hubfacts imports this module
 
     try:
         # every page of the rules: a list GitHub would cut beyond `RULE_PAGES` is `invalid_answer`, so not read
         rules = await read.items(f"/repos/{repo}/rules/branches/{base_ref}", max_pages=RULE_PAGES)
-        gates = {*declared(repo, base_ref), *((GATE_STATUS,) if base_ref in gated else ())}
+        gates = {GATE_STATUS} if base_ref in gated else set()
         contexts = tuple(sorted({*gates, *required_contexts(rules)}))
     except GitHubAppError as error:
         _swallow(error)

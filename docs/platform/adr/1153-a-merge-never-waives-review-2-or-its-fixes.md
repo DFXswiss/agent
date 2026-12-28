@@ -11,6 +11,7 @@ Since 2026-12-27 that holds too when the merge conflicted in nothing but CSV fil
 Amended on 2026-12-27 (decision of the owner): a merge blocker any review recorded at the head holds every merge, there as well ([amendment](#amendment-2026-12-27-a-recorded-merge-blocker-holds-every-merge)).
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the setting of a repository and target branch also says whether an ignored test run must name its repair (`repair_ignores`).
 Amended on 2026-12-27: the setting also names the bases `main` whose releases wait for their release gate ([amendment](#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).
+Amended on 2026-12-28: only the setting names them, no constant of the code ([amendment](#amendment-2026-12-28-no-constant-names-a-release-gate)).
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
@@ -232,15 +233,31 @@ That the hub waits for it is a rule about a repository, so by the amendment of 2
 - **It only adds a condition.**
   `main` still takes no `review1`, and `staging` takes no rule at all.
   `both` takes the rule of `main` back.
-  A gate the constant names or a ruleset requires holds whatever the setting says.
+  A gate a ruleset requires holds whatever the setting says.
 - **When it counts.**
   The hub's reader takes the rule into the facts of a head beside the state of the gate, so a change counts with the next build of these facts and not at once; the hub builds the facts of a candidate again within minutes, and a changed rule is never skipped as unchanged.
 - **The value of 2026-12-27.**
   The migration writes `release_gate` for `main` of DFXswiss/packages.
-  The three entries of the constant stay until the owner decides on the constants #2951 lists.
+  The three entries of the constant stayed until the [amendment of 2026-12-28](#amendment-2026-12-28-no-constant-names-a-release-gate).
 - **Why not a ruleset of GitHub.**
   A required status on `main` of DFXswiss/packages would also refuse the version commit its stable release pushes there.
 - Contract: `contracts/changes/ADR-1153-merge-rules.md`.
+
+## Amendment (2026-12-28): no constant names a release gate
+
+The decision of 2026-12-26 says that a rule about a repository is a setting.
+The constant `inputs.DECLARED_GATES` still named `main` of agent, app and wallet-api, beside the setting that names packages since the amendment of 2026-12-27.
+
+- **The constant is gone.**
+  Migration `20261227235950_release_gates_of_the_constant` writes `release_gate` for `main` of the three repositories, also in place of a stored `both`, which had no effect beside the constant, so no release loses its gate.
+- **What changes for an admin.**
+  `both` now takes the gate of these three back as well, as it does for every other repository.
+  The approval of the platform's own release then names no missing release gate either ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
+- **What is no rule about a repository.**
+  Which pull request is the platform's own release is part of the signed release text of ADR-1821 (`agent_hub.release.text.governs`); `automerge.release_hold` now asks that text and keeps no second list.
+- **What stays on the owner's list of #2951.**
+  `declared.LAYOUTS` says in which files DFXswiss/app keeps its feature switches ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), addendum of 2026-12-21).
+  It only finds the class of a change, and while the hub merges by itself (`hub_self_merge`) no merge needs a class, so it is no condition of a merge.
 
 ## Amendment (2026-12-27): a recorded merge blocker holds every merge
 
