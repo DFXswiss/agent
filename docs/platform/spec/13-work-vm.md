@@ -24,7 +24,7 @@
 > VM alone to another eligible device, without moving its session.
 > A test VM (`test.run`) is placed that way since ADR-1776 (§2 capacity, the kind `run`, and §12.2a) while the
 > feature `placed_test_runs` is on; for it this ends the deviation of E-78 that ML-19 names.
-> The switch ships off in `dev`, `stg` and `prd`; while it is off the test VM stays on the session's device and the
+> The switch's environments are in `src/agent_hub/features.json`; while it is off the test VM stays on the session's device and the
 > deviation stays open.
 > Where this chapter puts a work or browser VM on its session's device (§2 capacity, the mirror, §13.2), it describes
 > today's state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
