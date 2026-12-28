@@ -181,10 +181,17 @@ def _devices(keys: Keys) -> None:
     """Both scene devices run the second program, carry the access orders out and are online with room; the refusing
     one is not counted free until its next heartbeat, so the attempt goes to the other one
     (`agent_hub.sessions.retry`)."""
-    desk = keys.bill.meter.desk
     features = [MODEL_ACCESS_ORDER, AGENT_CODEX, CAPACITY_MOVE, PROGRAM_RECORDS]
     for device in (keys.device, keys.issuer):
         keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", features, device.id)
+    _heartbeats(keys)
+
+
+def _heartbeats(keys: Keys) -> None:
+    """A heartbeat of both scene devices, with room: a device that refused a session counts as free again after it
+    (`agent_hub.scheduler.load`)."""
+    desk = keys.bill.meter.desk
+    for device in (keys.device, keys.issuer):
         desk.online(device, ROOM)
         desk.set_capacity(device, ROOM)
 
@@ -245,7 +252,7 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
         waits = placed is not None and _current(keys, attempt)[4] is not None
         attempts.append((attempt, placed, device, state, waits, _unavailable(keys, attempt)))
         # the next task's session is placed while no refusal holds: its own placement writes nothing; the task's
-        # sessions end, so the devices keep their room for the next attempt
+        # sessions end and both devices report again, so each is free for the next attempt (`agent_hub.scheduler.load`)
         keys.execute("UPDATE hub.access_limit SET ended_at = at WHERE access_key = %s AND ended_at IS NULL", key)
         keys.execute(
             "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE task_id = %s"
@@ -253,8 +260,10 @@ def test_the_refusal_whose_attempt_waits_on_a_refused_model_answers_within_100_m
             now,
             task,
         )
+        _heartbeats(keys)
     for attempt, placed, refuser, state, waits, rows in attempts:
-        assert placed is not None and placed != refuser, (attempt, placed, refuser, state)
+        assert placed is not None, (attempt, state)
+        assert placed != refuser, attempt
         assert waits, attempt  # it waits for the end of the refusal
         assert rows == 1, attempt  # the whole branch ran in the request
     _measured(caplog, "POST /v1/device/outbox", cold, statements)
