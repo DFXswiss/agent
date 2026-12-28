@@ -1841,6 +1841,12 @@ _MOVED = "(f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha)"
 _REVIEWED = "(p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure')"
 """A clean Review 1 of exactly the current head and no failed check: what may be merged where Review 2 follows the
 merge, and what waits for its Review 2 elsewhere."""
+_REDDENED = (
+    "(p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci = 'failure'"
+    " AND (f.facts ->> 'checks') IS DISTINCT FROM 'failure')"
+)
+"""A check of a reviewed head failed and the kept facts do not say so yet: until they do, a decision still finds them
+without a failed check. Once they say it, a further event of the head waits for the reader like any change."""
 _RANK = (
     f"(CASE WHEN {_FAILED} THEN 6 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
     f" WHEN {_MOVED} THEN 2 WHEN {_REVIEWED} AND {_CHANGED} THEN 2.5"
@@ -1901,12 +1907,14 @@ _TOLD_RANK = _RANK.replace(
     1,
 ).replace(
     f" WHEN ({_FINISHED}",
-    f" WHEN {_TOLD} AND {_CHANGED} AND ({_REVIEWED} OR {_READIED} OR {_MOVED}) THEN 0.5 WHEN ({_FINISHED}",
+    f" WHEN {_TOLD} AND {_CHANGED} AND ({_REVIEWED} OR {_REDDENED} OR {_READIED} OR {_MOVED})"
+    f" THEN 0.5 WHEN ({_FINISHED}",
     1,
 )
 """`_RANK` with the pull requests an event just named (`agent_hub.pulls.told`) right after the live merge requests, as
 far as a merge may wait for them: after a push to a base every pull request of it changed, and the one whose last check
-just passed never waits behind those; beside them the ones to build once more (`_ASKED`)."""
+just passed never waits behind those, nor the reviewed one a check of which just failed (`_REDDENED`), so its decision
+names the failed check at once; beside them the ones to build once more (`_ASKED`)."""
 _TOLD_RENEWAL_RANK = _TOLD_RANK.replace(
     f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} THEN {READY_RANK} WHEN {_CHANGED} THEN 3", 1
 )
