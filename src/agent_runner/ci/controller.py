@@ -3057,9 +3057,11 @@ class Controller:
                     run.state == "queued"
                     and run.check_id is None
                     and not run.attempt
+                    and not run.unsure
                     and runs_again(run.check, head.orders)
                 ):
-                    # queued under its first key, perhaps after a restart: the runner may still keep an end of that key
+                    # queued under its first key, perhaps after a restart: the runner may still keep an end of that key.
+                    # One whose start got no answer (`Run.unsure`) keeps the key: the runner may run it, and joins it
                     run.attempt = 1
         known = {run.check.name for run in head.runs}
         wanted = [
