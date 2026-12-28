@@ -379,7 +379,7 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         "states": fleet_state.counts_of(found["devices"]),
         # FLEET-SUMMARY-TOTALS: the listed devices the hub flags as low on capacity
         "capacity_low": sum(1 for item in found["devices"] if item["capacity_low"]),
-        # FLEET-FREE-CAPACITY: the listed devices that take new work
+        # FLEET-FREE-CAPACITY: the listed devices usable by their state
         "usable": fleet_state.usable_of(found["devices"]),
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
@@ -1696,9 +1696,10 @@ def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
     # FLEET-SUMMARY-TOTALS: the devices low on capacity are counted beyond the bound as well, never only the listed
     assert found["summary"]["capacity_low"] == whole["summary"]["capacity_low"]
     assert whole["summary"]["capacity_low"] == fleet_state.capacity_low_of(whole["devices"]) >= 1
-    # FLEET-FREE-CAPACITY: so are the devices that take new work: the one low on capacity alone is one, the one its
-    # newest sample calls unreachable is none
+    # FLEET-FREE-CAPACITY: so are the devices usable by their state: the one low on capacity alone and the one whose
+    # starts keep failing are, the one its newest sample calls unreachable is not
     assert found["summary"]["usable"] == whole["summary"]["usable"] == fleet_state.usable_of(whole["devices"])
+    assert fleet_state.usable(devices[low.id]["status"]) is True
     assert fleet_state.usable(devices[failing.id]["status"]) is True
     assert fleet_state.usable(devices[unreachable.id]["status"]) is False
 

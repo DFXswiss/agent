@@ -4625,8 +4625,11 @@ all still shown, in these places:
   **The free capacity** opens the card of the tiles, before every tile (contracts/changes/FLEET-FREE-CAPACITY.md): the hub's `free.pct` as "38.1% free" / "38,1 % frei" with a short bar whose fill is the free part.
   It has the look of the head figure of "Model availability" (`ui/calm/FreeShare.tsx`, one component for both), and it is no tile (C14).
   Beside it stands "10 of 14 devices usable" / "10 von 14 Geräten nutzbar", the hub's `summary.usable` of `summary.devices`; an older hub without `usable` leaves it out.
-  The i symbol says what the figure means: for each device the resource it has least of left counts, weighted by its CPU cores, and a device is usable while it takes new work; below it the time of the step and the number of measured devices.
-  The figure is the last computed point of the chart "Free capacity of the platform", never a figure of the page's own.
+  On a phone the figure and the count stand on one line with the bar below them in the full width, and the tiles stand 8 px apart, so the page keeps within the calm-page height (C2).
+  The i symbol of the card's heading says what the figure means: for each device the resource it has least of left counts, weighted by its CPU cores; below it stand the time of the step and the number of measured devices.
+  It also says what counts as usable, which the state alone decides: a device that is online or restricted by low capacity alone, even if starts on it keep failing.
+  The figure is the newest computed 300-second step of the chart "Free capacity of the platform", never a figure of the page's own.
+  It therefore equals the last computed point of the chart in the ranges 1h, 5h and 24h (the default); the last point of 7d, 30d and 90d averages a longer step and may differ.
   Without a current measurement (`free` or `free.pct` null, or an older hub) the page says "There is no measurement of the free capacity right now." with no bar, no 0 % and no older value.
   The tiles are the four states of the hub's `summary.states` (offline, paused, restricted, online), then active sessions and VMs: six figures (C14).
   The four state counts are the hub's and add up to its `summary.devices`, which stands once below the first of them ("of 9 devices"); the page counts no state of its own (E-58).
@@ -4744,10 +4747,10 @@ all still shown, in these places:
 - **One device** `/platform/fleet/:device`: below its name its one state, then the region "Free capacity and resources", the charts, its values and its VMs in the seven groups.
   Below the name, apart from the state, it says "Differs from the other devices" with the features, as in its row (rule E-78); that is no state.
   The region "Free capacity and resources" lists the reasons of the state in words, each with since when, and shows the free capacity (`load_use.free_pct`) with the resource that binds and the time of its measurement.
-  Beside it stand CPU as cores used of the CPUs present, memory and disk as used of present, each with the hub's free share (`free_shares`, "6.0 GiB of 8.0 GiB (25% free)"), and the time of the measurement.
+  Beside it stand CPU as cores used of the CPUs present, memory and disk as used of present, each with the hub's free share in the small line below it (`free_shares`, "6.0 GiB of 8.0 GiB" and "25% free"), and the time of the measurement.
   Where the sample has no CPU, the CPU is what the hub's load measurement leaves (`free_shares.cpu`): "83% of the whole device free" with "from its capacity measurement, 08:00" (the time of that measurement) in the small line below, greyed with "(last report)" while `load.fresh` is false or the device is offline.
   On a wide screen these values stand in five columns: the ones with a second line (free capacity, CPU, memory, disk, reachability) in the first row, the time of the sample and the hardware in the second, so the page keeps within the calm-page height (C2).
-  Below the disk stands its free space from the same sample (`disk_free_bytes`, "90 GiB free").
+  The small line of the disk also names its free space from the same sample (`disk_free_bytes`, "90 GiB free (90%)").
   "Reachability" is a value of the sample, not a second state: "Reachable", or "Unreachable" in red while current, each with the time of the sample; "Not known" without a sample; an old report is greyed with "(last report)" and no longer red.
   The reason `not_reachable` of the state stays.
   It also shows the hardware: the hardware model, the logical CPU cores (`capacity.cpus`), the installed memory (`capacity.memory_total_mib`) and the size of the VM volume (`disk_limit_bytes` of the newest sample); a value the device did not report is a dash.

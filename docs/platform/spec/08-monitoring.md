@@ -1303,7 +1303,8 @@ Every device has one load figure (`load_use.pct`): 100 less the free figure the 
 The pages show what is free, never the use: `load_use.free_pct` = 100 less that figure per device, and `free` for the whole platform.
 `free` is the newest computed 300-s step of the platform's chart: per device the averaged figure of the resource it has least of left (CPU, memory or disk), weighted by its CPU cores, taken from 100 (`agent_hub.platform.fleet_series.free_pct`, the one definition of the head figure and both charts).
 The background build of the stored answer reads it (`agent_hub.platform.fleet_series.newest_free`); it is null while the newest step ended more than 15 minutes before, so a pass that stands still shows as no measurement, never as 0 % free or as an older value.
-`summary.usable` counts the devices that take new work: the `online` ones and those `restricted` by `capacity_low` alone (`agent_hub.platform.fleet_state.usable`).
+`summary.usable` counts the devices usable by their state alone: the `online` ones and those `restricted` by `capacity_low` alone (`agent_hub.platform.fleet_state.usable`).
+A device whose starts keep failing still counts, since failed starts are no reason of a state.
 The CPU, memory and disk figures of a device, its hardware sizes, the charts of what is free of it and of its CPU, memory and disk and its VMs in their groups belong to its own page.
 The overview shows per device its state, its free capacity, its last contact, its active work and the count of its VMs per group, and above the devices the free capacity and the charts of the whole platform.
 The charts read only stored steps: the job `monitoring.fleet_steps` (every 300 s, `agent_hub.platform.fleet_steps`) sums each runner device's load measurements per step of 300, 1800, 7200 and 21600 s (`hub.fleet_device_step`) and the platform's per step (`hub.fleet_platform_step`).

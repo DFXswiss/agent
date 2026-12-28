@@ -372,6 +372,15 @@ def test_the_free_capacity_now_is_the_newest_computed_step_of_the_series(watch: 
     (point,) = [point for point in series["points"] if point["ts"] == format_time(step)]
     assert (point["free_pct"], point["load_pct"]) == (71.8, 28.2)
     assert [item["computed"] for item in series["points"]][-2:] == [True, False]  # the newest computed one
+    # so it equals the last computed point in every range with 300-s steps, the page's default 24h among them; a longer
+    # range averages longer steps and is no part of the statement (Review 1 of #3811, point 2)
+    short = [range_id for range_id, (_, length) in capacity.RANGES.items() if length == 300]
+    assert short == ["1h", "5h", "24h"]
+    for range_id in short:
+        with watch.hub.pool.connection() as connection:
+            series = fleet_series.platform_series(connection, range_id, capacity.parse_window(range_id, now))
+        last = [point for point in series["points"] if point["computed"]][-1]
+        assert {"pct": last["free_pct"], **{name: last[name] for name in found if name != "pct"}} == found
     # as long as the pass may be late, and no longer: an old figure is never shown as the capacity now
     end = step + timedelta(seconds=300)
     assert newest_free(watch, end + fleet_series.FREE_CURRENT) == found

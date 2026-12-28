@@ -73,7 +73,7 @@ export interface FleetCounts {
   readonly capacityLow: number | null;
   /** FLEET-SUMMARY-TOTALS: the hub's test VMs of both kinds together; null from an older hub, never added up here. */
   readonly testVmsTotal: number | null;
-  /** FLEET-FREE-CAPACITY: the hub's devices that take new work; null from an older hub, never counted from the rows. */
+  /** FLEET-FREE-CAPACITY: the hub's devices usable by their state; null from an older hub, never counted from the rows. */
   readonly usable: number | null;
 }
 

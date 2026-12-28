@@ -124,14 +124,20 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 The pages of the fleet state what is still free, not how much is in use (contracts/changes/FLEET-FREE-CAPACITY.md).
 
 - The overview opens with the free capacity of the whole platform as one large figure with a short bar, in the look of "Model availability", and beside it how many devices are usable.
-- The figure is 100 less the platform's load of point 4, read from the newest computed 300-s step (`agent_hub.platform.fleet_series.newest_free`), so it equals the end of the chart; one function takes every such figure from 100 (`fleet_series.free_pct`).
+- The figure is 100 less the platform's load of point 4, read from the newest computed 300-s step (`agent_hub.platform.fleet_series.newest_free`); one function takes every such figure from 100 (`fleet_series.free_pct`).
+  It equals the last computed point of the chart in the ranges with 300-s steps (1h, 5h and the default 24h); the last point of 7d, 30d and 90d averages a longer step and may differ.
 - The background build of the stored answer reads it, so no request gains a statement.
 - A step that ended more than 15 minutes before the build is no current measurement: the hub sends null and the page says so in words, never 0 % free.
-- A device is usable while it takes new work: `online`, or `restricted` by `capacity_low` alone, since a low capacity is a warning and closes no device.
+- Whether a device is usable follows from its state alone, as every state on the page: `online`, or `restricted` by `capacity_low` alone, since a low capacity is a warning and closes no device.
+  A device whose starts keep failing still counts: failed starts are no reason of a state (08-monitoring.md section 1.2), though the scheduler passes it over while another device can take the work.
 - The one figure per device is its free share (`load_use.free_pct`), ordered with the least free first, which is the order of the highest load before; a device without a figure comes last.
 - The meter warns from 20 % free down and is red at 0 %: the thresholds stay, read from the free side, and "Restricted" keeps its meaning.
-- The charts of the platform and of one device draw the free shares, for one device also those of its CPU, memory and disk, so no page holds percentages of both directions.
+- The charts of the platform and of one device draw the free shares, for one device also those of its CPU, memory and disk, so every percentage of a device and of the platform points the same way.
+  The lines of the VMs on a device's page keep the memory in use of the VM, as the monitoring of VMs shows it.
 - "Work carried" stays, since core hours are no share.
 - The fields of the use stay in every answer for older clients, the new ones are optional, and `fleet_store.FORM` stays 2.
 - No feature switch: the change is on wherever it is deployed.
-- The head figure adds 40 px to the overview on the desktop and 74 px on the phone (measured in a rig of the screens at 1 470 × 923 and 390 × 844); the desktop falls under the accepted exception of ADR-3757 point 9, the phone stays within C2.
+- The head figure adds 40 px to the overview on the desktop, which falls under the accepted exception of ADR-3757 point 9.
+  On the phone it adds 50 px (72 px without a measurement), of which the tiles standing 8 px apart instead of 16 px give 16 px back: 34 px (56 px) more than before, both measured in a rig of the screens at 1 470 × 923 and 390 × 844.
+  On the 2 385 px of `tr-8fd0cb603556` that is about 2 419 px (2 441 px), within the 2 532 px of C2.
+- The page of one device keeps its height: the small line of the free share stands in a row of values that has a second line already.

@@ -3,8 +3,8 @@
 // AI subscriptions, `ModelAvailability.tsx`) and the platform's devices (`FreeCapacity.tsx`). The page formats the text
 // and names what the figure stands for; without a figure it shows its own words in place of this one, never 0 %.
 
-/** The row the head figure opens: the figure, its bar and what the page says beside them. */
-export const FREE_ROW = 'flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700';
+/** The row the head figure opens: the figure, its bar and what the page says beside them (on a phone the bar below). */
+export const FREE_ROW = 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-700 md:gap-x-4';
 
 export function FreeShare({
   text,
@@ -23,9 +23,10 @@ export function FreeShare({
       <strong className="text-[26px] font-bold leading-8 tracking-tight text-gray-900" data-testid={testId}>
         {text}
       </strong>
-      {/* the share bar of the prototype (`PROTO.shareBar`): the free part of a thin track */}
+      {/* the share bar of the prototype (`PROTO.shareBar`): the free part of a thin track; on a phone, where 240 px do
+          not fit beside the figure, it closes the row in the full width, so the text stands beside the figure there too */}
       <span
-        className="inline-flex h-1.5 w-60 max-w-full overflow-hidden rounded bg-gray-200"
+        className="order-last inline-flex h-1.5 w-full overflow-hidden rounded bg-gray-200 md:order-none md:w-60"
         aria-hidden="true"
         data-testid={`${testId}.bar`}
       >

@@ -208,7 +208,7 @@ describe('the figures of the page', () => {
       // nor the devices low on capacity and the test VMs together (FLEET-SUMMARY-TOTALS): not known, never counted
       capacityLow: null,
       testVmsTotal: null,
-      // nor the devices that take new work (FLEET-FREE-CAPACITY)
+      // nor the devices usable by their state (FLEET-FREE-CAPACITY)
       usable: null,
     });
     // a hub that counts the devices per state: its counts as they came
@@ -226,7 +226,7 @@ describe('the figures of the page', () => {
       capacityLow: null,
       testVmsTotal: null,
     });
-    // the hub's devices that take new work, as it counts them
+    // the hub's devices usable by their state, as it counts them
     expect(totals({ usable: 4 }).usable).toBe(4);
     // an older hub counts no paused devices, no active work and no test VMs: not known, never zero
     expect(fleetCounts(parseFleet(EMPTY))).toEqual({

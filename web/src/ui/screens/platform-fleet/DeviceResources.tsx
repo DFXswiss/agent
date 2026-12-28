@@ -25,22 +25,54 @@ import {
   useMeasuredTime,
 } from './FleetState';
 
-/** A value "used of total" with the hub's free share of the resource where it gave one ("4 of 8 GiB (50% free)"). */
-function useWithFree() {
+/** A value "4 of 8 GiB" and below it what is free of the resource where the hub said it ("50% free"): a small line of its
+ *  own, so the value stays one line in a fifth of the width (the calm-page height C2 of ADR-796). */
+function UsedAndFree({
+  value,
+  free,
+  testId,
+}: {
+  readonly value: string;
+  readonly free: string | null;
+  readonly testId: string;
+}) {
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span>{value}</span>
+      {free !== null && (
+        <span className="text-xs" data-testid={testId}>
+          {free}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** What is free of a device's CPU, memory and disk in words, null where the hub gave no share; the disk also with its free
+ *  space of the same sample (FLEET-HARDWARE): "90 GiB free (90%)". */
+function useFreeParts(device: FleetDevice) {
   const { t } = useI18n();
   const units = useUnits();
-  return (value: string, free: number | null): string =>
-    free === null ? value : t('platform-fleet.share.free', { value, percent: units.percent(free) });
+  // the free parts as the hub sends them; an older hub sends none: the absolute values stand without a share
+  const shares = device.free_shares ?? { cpu: null, memory: null, disk: null };
+  const part = (share: number | null) =>
+    share === null ? null : t('platform-fleet.free', { percent: units.percent(share) });
+  const space = device.disk_free_bytes === null ? null : units.bytes(device.disk_free_bytes);
+  const disk =
+    space === null
+      ? part(shares.disk)
+      : shares.disk === null
+        ? t('platform-fleet.disk.free', { free: space })
+        : t('platform-fleet.disk.free.share', { free: space, percent: units.percent(shares.disk) });
+  return { cpuShare: shares.cpu, cpu: part(shares.cpu), memory: part(shares.memory), disk };
 }
 
 export function DeviceResources({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   const timeOf = useMeasuredTime();
-  // the free parts as the hub sends them; an older hub sends none: the absolute values stand without a share
-  const shares = device.free_shares ?? { cpu: null, memory: null, disk: null };
+  const parts = useFreeParts(device);
   const offline = device.status?.state === 'offline';
   const units = useUnits();
-  const withFree = useWithFree();
   const freeText = useFreeText();
   const loadHint = useLoadHint();
   const headingId = useId();
@@ -88,12 +120,12 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
           )}
         </Metric>
         <Metric label={t('monitoring.cpu')} testId="platform-fleet.device.cpu">
-          {latest?.cpu_ratio == null && shares.cpu !== null && device.load != null ? (
+          {latest?.cpu_ratio == null && parts.cpuShare !== null && device.load != null ? (
             // the sample has no CPU: the hub's free share is that of its load measurement, with its own time, greyed
             // while that measurement is not current or the device is offline
             <HostValue device={device} shown sampled={false} stale={!device.load.fresh || offline}>
               <span className="flex min-w-0 flex-col" data-testid="platform-fleet.device.cpu.load">
-                <span>{t('platform-fleet.cpu.of-load', { percent: units.percent(shares.cpu) })}</span>
+                <span>{t('platform-fleet.cpu.of-load', { percent: units.percent(parts.cpuShare) })}</span>
                 {/* the source in the small line with the time, so the value stays one line in a fifth of the width */}
                 <span className="text-xs" data-testid="platform-fleet.device.cpu.load.at">
                   {t('platform-fleet.cpu.of-load.at', { at: timeOf(device.load.measured_at) })}
@@ -102,41 +134,33 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
             </HostValue>
           ) : (
             <HostValue device={device} shown={latest?.cpu_ratio != null}>
-              {withFree(cpu, shares.cpu)}
+              <UsedAndFree value={cpu} free={parts.cpu} testId="platform-fleet.device.cpu.free" />
             </HostValue>
           )}
         </Metric>
         <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
           {/* a total without the bytes in use is a value of the sample as well */}
           <HostValue device={device} shown={latest?.mem_used_bytes != null || latest?.mem_limit_bytes != null}>
-            {withFree(
-              t('platform-fleet.memory.value', {
+            <UsedAndFree
+              value={t('platform-fleet.memory.value', {
                 used: orNone(latest?.mem_used_bytes ?? null, units.bytes),
                 total: orNone(latest?.mem_limit_bytes ?? null, units.bytes),
-              }),
-              shares.memory,
-            )}
+              })}
+              free={parts.memory}
+              testId="platform-fleet.device.memory.free"
+            />
           </HostValue>
         </Metric>
         <Metric label={t('monitoring.disk')} testId="platform-fleet.device.disk">
           <HostValue device={device} shown={latest?.disk_used_bytes != null || latest?.disk_limit_bytes != null}>
-            <span className="flex min-w-0 flex-col">
-              <span>
-                {withFree(
-                  t('platform-fleet.memory.value', {
-                    used: orNone(latest?.disk_used_bytes ?? null, units.bytes),
-                    total: orNone(latest?.disk_limit_bytes ?? null, units.bytes),
-                  }),
-                  shares.disk,
-                )}
-              </span>
-              {/* the hub's free space of the same sample (FLEET-HARDWARE) */}
-              {device.disk_free_bytes !== null && (
-                <span className="text-xs" data-testid="platform-fleet.device.disk.free">
-                  {t('platform-fleet.disk.free', { free: units.bytes(device.disk_free_bytes) })}
-                </span>
-              )}
-            </span>
+            <UsedAndFree
+              value={t('platform-fleet.memory.value', {
+                used: orNone(latest?.disk_used_bytes ?? null, units.bytes),
+                total: orNone(latest?.disk_limit_bytes ?? null, units.bytes),
+              })}
+              free={parts.disk}
+              testId="platform-fleet.device.disk.free"
+            />
           </HostValue>
         </Metric>
         {/* a value of the newest sample, not a second state (the state's reason `not_reachable` says it as well): red

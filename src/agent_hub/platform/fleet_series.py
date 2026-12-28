@@ -33,8 +33,10 @@ is `404 not_found`.
 use its free counterpart, `free_pct` beside `load_pct` in both series and `free_cpu_pct`, `free_memory_pct` and
 `free_disk_pct` in a device's, each 100 less the figure as served and null with it. `free_pct` (the function) is the one
 definition. The platform's free capacity now is the newest computed 300-s step of that same series (`newest_free`): the
-background build of `GET /v1/platform/fleet` reads it (`agent_hub.platform.fleet.overview`), so the figure of the page
-and the last point of its chart are one value, and no request reads or computes it.
+background build of `GET /v1/platform/fleet` reads it (`agent_hub.platform.fleet.overview`), and no request reads
+or computes it. The figure of the page and the last computed point of its chart are therefore one value in the ranges
+with 300-s steps (`1h`, `5h` and the page's default `24h`); the last point of `7d`, `30d` and `90d` averages a longer
+step and may differ.
 """
 
 from __future__ import annotations

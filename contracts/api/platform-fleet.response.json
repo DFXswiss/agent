@@ -755,7 +755,7 @@
         },
         "usable": {
           "$ref": "../common.json#/$defs/count",
-          "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the devices that take new work: online, or restricted by capacity_low alone, which is a warning; never one that is offline, paused, below the minimum version, not active or not reachable; absent from an older hub"
+          "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the devices usable by their state alone: online, or restricted by capacity_low alone, which is a warning; never one that is offline, paused, below the minimum version, not active or not reachable; a device whose starts keep failing still counts, since failed starts are no reason of a state; absent from an older hub"
         },
         "vms": {
           "$ref": "../common.json#/$defs/count"

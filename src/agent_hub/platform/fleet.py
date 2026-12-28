@@ -97,8 +97,9 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
 - `free` (`agent_hub.platform.fleet_series.newest_free`, contracts/changes/FLEET-FREE-CAPACITY.md): the platform's free
   capacity now, the newest computed 300-s step of `GET /v1/platform/fleet/series` - `pct`, 100 less the platform's load
   of that step (null while no device was measured in it), its start `ts`, the `devices` that reported, those `measured`
-  and their `cores` -, null while no current step is computed. Beside it `summary.usable` counts the devices that take
-  new work (`agent_hub.platform.fleet_state.usable`).
+  and their `cores` -, null while no current step is computed. Beside it `summary.usable` counts the devices usable by
+  their state alone, `online` or `restricted` by `capacity_low` alone, also one whose starts keep failing
+  (`agent_hub.platform.fleet_state.usable`).
 
 Every device also carries `free_shares` (`free_shares`): the free part of its CPU, memory and disk of its newest sample,
 1 less the shares of the use the row carries. Every device also carries `disk_free_bytes` (`disk_free`): the free space
@@ -786,7 +787,8 @@ def unlisted_states(
     parts of `device_rows`, so every statement stays as bounded as the device read of the answer. Each device counts
     in exactly one state, so with the listed devices' states the four add up to `summary.devices`. Read from the same
     rows, the second value counts the devices the hub flags as low on capacity (`summary.capacity_low`,
-    `fleet_state.capacity_low_of`), the third those that take new work (`summary.usable`, `fleet_state.usable_of`)."""
+    `fleet_state.capacity_low_of`), the third those usable by their state (`summary.usable`,
+    `fleet_state.usable_of`)."""
     found = dict.fromkeys(fleet_state.STATES, 0)
     low = usable = 0
     after = NO_KEY
@@ -886,7 +888,7 @@ def _summary(
         "states": states,
         # FLEET-SUMMARY-TOTALS: the devices the hub flags as low on capacity, whatever their state
         "capacity_low": low,
-        # FLEET-FREE-CAPACITY: the devices that take new work
+        # FLEET-FREE-CAPACITY: the devices usable by their state
         "usable": fleet_state.usable_of(listed) + unlisted_usable,
         "vms": int(counted[0]),
         "memory_alarms": int(counted[1]),
@@ -1299,7 +1301,7 @@ def figures_after(
     counted them, less those of the `devices` and `vms` that left it (a retired device leaves with its VMs), and with
     each `changed` device (its row before and now) counted as it stands now. Each figure is a sum over devices or VMs,
     so what is left is what the lists count then (`summary_of`, `hardware_total`, `work_state_of`); a changed `Marks`
-    moves only the `summary`, its `paused` and its `states`."""
+    moves only the `summary`, its `paused`, its `states` and its `usable`."""
     before = [*devices, *(row for row, _ in changed)]
     now = [row for _, row in changed]
     summary = _less(figures["summary"], _less(summary_of(before, vms), summary_of(now, [])))
