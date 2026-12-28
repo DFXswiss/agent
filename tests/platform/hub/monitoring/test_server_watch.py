@@ -62,18 +62,21 @@ def test_a_watch_that_cannot_look_says_so_and_raises_nothing(server: ServerWatch
 def test_a_write_shows_its_wal_in_the_totals_once_the_flush_is_committed(
     server: ServerWatch, migrated_db: HubDatabase
 ) -> None:
-    with migrated_db.admin(autocommit=False) as connection:
+    """`TOTALS` are of the whole server, where other tests write at the same time, so they only have a lower bound here.
+    When the connection's counters arrive is told by the rows of its own table, which are added together with them."""
+    counted = "SELECT n_tup_ins FROM pg_catalog.pg_stat_user_tables WHERE relname = 'written'"
+    with migrated_db.admin(autocommit=False) as connection, migrated_db.admin() as beside:
         connection.execute("CREATE TABLE public.written (n integer)")
         connection.commit()
         before = server.totals()
         connection.execute("INSERT INTO public.written SELECT generate_series(1, 20000)")
         connection.execute(FLUSH)
-        still_open = server.totals()
+        still_open = beside.execute(counted).fetchall()
         connection.commit()
+        committed = beside.execute(counted).fetchall()
         after = server.totals()
-    # over 1 MiB for the 20,000 rows; what other processes of the server write meanwhile is far less
-    assert still_open["WAL KiB"][0] - before["WAL KiB"][0] < 500
-    assert after["WAL KiB"][0] - before["WAL KiB"][0] > 500
+    assert (still_open, committed) == ([(0,)], [(20_000,)])
+    assert after["WAL KiB"][0] - before["WAL KiB"][0] > 1_000  # the 20,000 rows take 1,152 KiB
     assert "WAL KiB " in difference(before, after)
 
 
