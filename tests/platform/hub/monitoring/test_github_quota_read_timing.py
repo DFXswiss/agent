@@ -73,6 +73,10 @@ KEPT = (
     " sum(held_write + held_read + held_background) FROM hub.github_budget_hour GROUP BY 1, 3",
     "INSERT INTO hub.github_held_total (resource, seconds, start, held) SELECT resource, 60, minute,"
     " sum(held_write + held_read + held_background) FROM hub.github_budget_count GROUP BY 1, 3",
+    # an hour never holds less than its minutes: the fold writes both in one transaction
+    "INSERT INTO hub.github_held_total AS t (resource, seconds, start, held) SELECT resource, 3600,"
+    " date_trunc('hour', minute, 'UTC'), sum(held_write + held_read + held_background) FROM hub.github_budget_count"
+    " GROUP BY 1, 3 ON CONFLICT (resource, seconds, start) DO UPDATE SET held = GREATEST(t.held, EXCLUDED.held)",
     "INSERT INTO hub.github_quota_identity (resource, identity, last_hour) SELECT resource, identity, max(hour)"
     " FROM hub.github_budget_hour GROUP BY 1, 2",
 )
@@ -189,7 +193,8 @@ def _many(watch: Watch, database: HubDatabase) -> None:
     assert {"ORDERS_REMOVED", "PAGES_REMOVED", "PAGES_INSERT", "ROWS_UPSERT", "SEEN"} <= seconds.keys()
     with database.admin() as connection:
         kept = connection.execute("SELECT count(*) FROM hub.github_quota_order").fetchone()
-    assert kept is not None and kept[0] < PASSES
+    assert kept is not None
+    assert kept[0] < PASSES
     quiet(database, "hub.github_quota_row", "hub.github_quota_page")
 
 
@@ -248,6 +253,7 @@ def _full_list(reader: Any, hub_time: HubTime) -> None:
 
 
 @pytest.mark.timing
+@pytest.mark.timeout(900)
 def test_every_request_of_every_period_holds_the_bound(
     watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:

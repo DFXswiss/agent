@@ -89,8 +89,8 @@ account by its login, both from what the hub holds already (`hub.github_app`, `h
 hub cannot name stays null and the client writes the kind with the ID. Nothing is read at GitHub. The job looks them up
 with the current figures, no request does.
 
-Every statement reaches its rows through a primary key, so the read of 90 days costs the hours of `core` and not those of
-every resource (ADR-1191: the request and each statement within 100 ms). The job's statements name at most `CHUNK`
+Every statement reaches its rows through a primary key, so the read of 90 days costs the hours of `core` and not those
+of every resource (ADR-1191: the request and each statement within 100 ms). The job's statements name at most `CHUNK`
 identities or `SLICES` slices each, so more identities make a pass longer and no statement of it.
 """
 
@@ -180,9 +180,7 @@ ROWS_UPSERT = (
 NO_WINDOW = 2.0
 """Where an identity without a live window stands by what is left: after every share, 0 to 1."""
 
-NEWEST = (
-    "SELECT generation, digest FROM hub.github_quota_order WHERE resource = %s ORDER BY generation DESC LIMIT 1"
-)
+NEWEST = "SELECT generation, digest FROM hub.github_quota_order WHERE resource = %s ORDER BY generation DESC LIMIT 1"
 """The newest generation of the kept order."""
 PINNED = "SELECT generation FROM hub.github_quota_order WHERE resource = %s AND generation = %s"
 """The generation a page names, none when it is gone."""
@@ -707,9 +705,7 @@ def _shown_in(
     return found
 
 
-def _keep_rows(
-    connection: Any, listed: Mapping[str, frozenset[str]], current: Mapping[str, Word]
-) -> Iterable[_Member]:
+def _keep_rows(connection: Any, listed: Mapping[str, frozenset[str]], current: Mapping[str, Word]) -> Iterable[_Member]:
     """The rows of `listed` as the pass found them, and their places in both orders."""
     named = names(connection, listed)
     rows: list[tuple[object, ...]] = []

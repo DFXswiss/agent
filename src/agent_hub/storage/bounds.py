@@ -1288,7 +1288,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "per kept order twelve lists of the GitHub identities, a row per 100 of them (ADR-1914)",
         ),
         "github_quota_phase": ("latest", "at most three rows per resource the quota chart shows (ADR-1914)"),
-        "github_quota_row": ("latest","one row per GitHub identity and resource, today core alone (ADR-1914)"),
+        "github_quota_row": ("latest", "one row per GitHub identity and resource, today core alone (ADR-1914)"),
         "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
         "github_held_total": (
             "record",

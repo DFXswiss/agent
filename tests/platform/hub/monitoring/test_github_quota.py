@@ -442,7 +442,7 @@ def test_an_order_is_kept_for_the_reads_that_began_with_it_and_then_removed(
     assert (watch.desk.rows(generations), watch.desk.rows(slices)) == ([(2,)], [(2,)])
     query = {"after": begun["next_after"], **({"to": begun["to"]} if path == QUOTA else {})}
     watch.hub.clock.advance(quota.GENERATION_KEPT.total_seconds())
-    jobs.keep_quota(watch.hub)
+    words(1, 0)  # again: an executor's word older than two minutes is none, and without one the order changes
     assert admin(watch).browser.get(path, params=query).status_code == 200
     watch.hub.clock.advance(1)
     jobs.keep_quota(watch.hub)
@@ -627,11 +627,18 @@ def test_no_request_computes_a_figure_or_an_order_of_the_identities(watch: Watch
         " WHERE github_quota_row.identity = k.identity",
         watch.now() + timedelta(minutes=5),
     )
+    # the hub writes these two anew and never changes a row of them
+    watch.desk.execute("DELETE FROM hub.github_quota_page WHERE sort = 'scarcest'")
     watch.desk.execute(
-        "UPDATE hub.github_quota_page SET identities = '{account:8,installation:31}' WHERE sort = 'scarcest'"
+        "INSERT INTO hub.github_quota_page (resource, generation, range_id, sort, page, identities)"
+        " SELECT resource, generation, range_id, 'scarcest', page, '{account:8,installation:31}'"
+        " FROM hub.github_quota_page WHERE sort = 'name'"
     )
     until = watch.now() + timedelta(seconds=7)
-    watch.desk.execute("UPDATE hub.github_quota_phase SET ends_at = %s WHERE state = 'current'", until)
+    watch.desk.execute("DELETE FROM hub.github_quota_phase WHERE state = 'current'")
+    watch.desk.execute(
+        "INSERT INTO hub.github_quota_phase (resource, state, ends_at) VALUES ('core', 'current', %s)", until
+    )
     found = admin(watch).browser.get(QUOTA).json()
     rows = [(row["identity"], row["account"], row["now"]["percent"]) for row in found["overview"]["identities"]]
     assert rows == [("account:8", "kept", 45.6), ("installation:31", "kept", 12.3)]
