@@ -545,9 +545,7 @@ def _family_models(
     for family, items in programs.FAMILY_MODELS.items():
         accesses = _family_access(connection, user, family, root_key, org, admin=admin, now=now)
         listed.extend(
-            _family_model(
-                connection, family, item, accesses=accesses, crossing=crossing, catalog=catalog, now=now
-            )
+            _family_model(connection, family, item, accesses=accesses, crossing=crossing, catalog=catalog, now=now)
             for item in items
         )
     return listed
