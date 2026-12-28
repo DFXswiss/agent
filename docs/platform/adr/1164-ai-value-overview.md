@@ -1,6 +1,6 @@
 # ADR-1164: AI value overview - the token consumption as subscription value and as API value
 
-Status: Proposed (2026-12-14); extends [ADR-1010](1010-cost-monitoring.md) (cost monitoring)
+Status: Proposed (2026-12-14); extends [ADR-1010](1010-cost-monitoring.md) (cost monitoring); amended 2026-12-27 (section 3a: the subscriptions of both agent programs)
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -23,7 +23,7 @@ Four facts of the stored data decide the design:
    Before `recorded_since` the hours are an even spread of each session's totals.
 2. The value of a token row is the `cost_micro_usd` of its `usage` items: the provider's reported cost (`provider`), else the model catalog's list price (`list_price`), or the same list price as a subscription equivalent (`subscription_equivalent`, `agent_runner.model.usage`).
    It holds no work-VM compute: that is a separate source of `cost_hour`.
-3. A subscription is a `claude_subscription` record (`hub.credential`, ADR-090) with `created_at`; its plan (`subscription_type`, `rate_limit_tier`) is sealed inside the record's ciphertext (`contracts/credentials/claude_subscription.json`), so the hub cannot read it.
+3. A subscription is a `claude_subscription` or an `openai_subscription` record (`hub.credential`, ADR-090; section 3a) with `created_at`; its plan is sealed inside the record's ciphertext (for example `subscription_type` and `rate_limit_tier` of `contracts/credentials/claude_subscription.json`), so the hub cannot read it.
    The plaintext the hub holds of a subscription:
    - its owner, `is_primary` and `created_at` (`hub.credential`);
    - the organizations and the pool its use names (`hub.subscription_use.orgs`, `pool`, `set_at`);
@@ -68,17 +68,18 @@ The parts are rounded each on its own, so a list of parts may differ from the to
 ### 3. The subscription records
 
 **Which subscriptions an organization counts.**
-A live `claude_subscription` record counts for organization `o` in the span when
+A live subscription record of either kind (section 3a) counts for organization `o` in the span when
 
+- `o` owns it (`owner_kind` `org`, ADR-1892 and ADR-1882), or
 - the one rule of the shared subscriptions releases it for `o` now (`agent_hub.subscriptions.shared.released_in`, ADR-788 section 1), or
 - it served a session of `o` in the span (a `subscription_usage` row with `org_id` `o` and a slot in the span).
 
-The rule is the one the list of shared subscriptions, the placement and the model picker use; the overview adds no condition of its own.
+The rule is the one the list of shared subscriptions, the placement and the model picker use; the overview adds only the ownership to it.
 It releases a further record (not its owner's primary one) for `o` when its use mirror names `o` (`subscription_use.orgs` holds `o`) and its owner is an active member of `o` (`OWNER_IN_ORG`).
 It also releases a further record that its use mirror puts into the operator's pool (`subscription_use.pool`) while its owner holds the platform role `operator` and the verified platform log grants `o` the operator's subscriptions (ADR-079).
 The use mirror is written by the owner's client and may name any organization; a mirror that names `o` while its owner is no active member of `o` (never was, or left) therefore adds nothing, and such a record counts only for the spans in which it served a session of `o`.
 A member's own primary record, and a pool record the rule does not release for `o`, likewise count only for the spans in which they served a session of `o`.
-The token files of platform devices (the operator's pool read per device, `hub.operator_sample`) are no records and are not counted (`pool_token_files_not_counted`).
+The token files of platform devices, no subscriptions since 2026-12-27 (ADR-538 section 5a), were no records and are not counted for the time before either (`pool_token_files_not_counted`).
 
 **The active time.**
 A counted subscription is active from its record's `created_at`, or the start of the span when it is older, to the end of the span, or the hub's clock when the span reaches into the future.
@@ -90,8 +91,35 @@ The hub cannot read a subscription's plan (Context, fact 3), so the tier of a su
 The newest assignment applies to the whole span (`tier_assigned_by_admin`).
 A counted subscription without a tier is listed as "without a tier", left out of the subscription cost and named (`subscriptions_without_tier`, `unassigned`).
 
-The tiers are a closed list of the subscription plans a session can run on: `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium`, `enterprise`.
+The tiers are a closed list of the subscription plans a session can run on: `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium`, `enterprise` of the one provider and the eight plans of the other one (section 3a).
 The clients translate the keys; the hub sends no plan name.
+
+### 3a. The subscriptions of both agent programs (amendment of 2026-12-27)
+
+The owner ordered on 2026-12-27 that an `openai_subscription` record and a `claude_subscription` record are treated the same in every part of the platform.
+Until then this overview counted `claude_subscription` records only.
+
+- **One list of the counted kinds.**
+  `agent_hub.costs.value.PLANS` names each counted kind with the plans of its provider; every statement and rule of the overview and its settings takes the kinds from there, and a registry of the subscription kinds replaces it when there is one.
+- **The plans of the second provider.**
+  `openai_plus`, `openai_pro_100`, `openai_pro_200`, `openai_pro_500`, `openai_business_standard`, `openai_business_premium`, `openai_enterprise` and `openai_edu`, after the six tiers in the order of the list.
+  They carry the prefix `openai_`, because `pro` and `enterprise` are taken; the six keep their names, so every stored price and assignment keeps its meaning.
+  They are the plans the provider's price page (`https://chatgpt.com/pricing/`) and its page of the program's prices (`https://learn.chatgpt.com/docs/pricing`) named on 2026-12-27; its plans Free and Go are left out, because the program's sessions do not run on them.
+  No price is preset for either provider: an admin enters them.
+- **A plan belongs to one provider.**
+  An assignment takes a plan of the record's provider or none; a plan of the other provider is `400 request_invalid` with the pointer `/assignments/<i>/tier`, for either kind.
+  `offered_tiers` of each entry of `subscriptions` lists the plans of its record's provider, so a client offers only what the hub takes.
+- **What the organization owns.**
+  A record of an organization counts by its ownership, for either kind, with `counted_by` `use`: the use mirror the rule of the shared subscriptions reads exists for `claude_subscription` records only.
+  Its `owner_id` is the organization's own ID, and both clients name the organization as the owner.
+- **What still counts for one kind only.**
+  The rule of the shared subscriptions (`released_in`) names `claude_subscription` records only, so a further `openai_subscription` record of a person and one in the operator's pool count only for the spans in which they served a session of the organization, until that rule covers both kinds.
+  The overview then counts them without a change of its own.
+- **The schema.**
+  Hub migration `20261227164258_ai_value_second_program_tiers` widens the CHECK of `tier` (text) in both settings tables; it changes no row, and older hub code runs on it unchanged.
+- **Mixed versions.**
+  A web page loaded before the change leaves out rows with a new tier until it is reloaded, while the sums stay the hub's; an older agent tool prints the tiers as they come; an older hub refuses a new tier with `400 request_invalid` and sends no `offered_tiers`, for which the web client offers the first six.
+  Its overview never carries a new tier, but its settings answers return a stored assignment to one, because it reads every stored assignment; they leave out the prices of the new tiers.
 
 ### 4. The settings of the organization
 
@@ -116,7 +144,7 @@ It answers the newest row of every tier that has a price row (`prices`) and the 
 
 `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`) takes `prices` (per tier a monthly price or null) and `assignments` (per subscription a tier or null, at most 500 in one write), at least one entry, each tier and each subscription at most once.
 It reads the newest row of every named tier and subscription and inserts every changed row in one statement per table, so the number of statements does not grow with the entries (ADR-1191 section 4).
-An assignment names a subscription the organization counts in some span: a live `claude_subscription` record the rule of section 3 releases for the organization at the time of the write, or that served one of its sessions (`subscription_usage`); another ID is `400 request_invalid` with the pointer of the entry.
+An assignment names a subscription the organization counts in some span: a live record of either kind that the organization owns, that the rule of section 3 releases for it at the time of the write, or that served one of its sessions (`subscription_usage`); another ID is `400 request_invalid` with the pointer of the entry.
 A record whose use mirror names the organization while its owner is no active member of it is such another ID unless it served one of its sessions.
 A write that changes nothing (the same price or tier as the newest row) adds no row.
 The form of the body is checked first (`400 request_invalid`); then the write rule of 03-api.md section 1: a caller who is no admin of a known organization (a member or not) gets `403 forbidden`, an unknown or malformed organization `404 not_found` (`agent_hub.orgs.rights.require` with `write`), as `PUT /v1/orgs/{org}/task-handling`; the feature switched off answers like an unknown path.
@@ -143,8 +171,13 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
   `unassigned` holds the number of counted subscriptions without a tier and their active days (`subscriptions`, `active_days`).
   A subscription with a tier but no price of it in force at any time of its active time is left out of the cost and named (`tiers_without_price`); a price cleared inside the span is no such case, since the price before it values the time it was in force, although the tier's price at the end of the span is null.
 - **The subscriptions themselves** (`subscriptions`, most cost first, at most 1 000) go only to an organization admin, the one who assigns the tiers; every other member gets the tier sums only, and the field is absent, not empty.
-  Each names `subscription_id`, `provider` (since 2026-12-27, [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), `tier`, `created_at` of the record, `active_days`, `cost_micro_usd`, `counted_by` (`use` when the rule of section 3 releases it, `served`, or `both`), `owner_id` and `pool`.
-  `owner_id` is the record's owner while the owner is an active member of the organization, else null whenever its owner is no active member of the organization, and in the settings answers also for a record that no longer exists.
+  Each names `subscription_id`, `provider` (since 2026-12-27, [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), `tier`, `created_at` of the record, `active_days`, `cost_micro_usd`, `counted_by`, `owner_id` and `pool`.
+  `counted_by` is `use` when the organization owns the record (section 3a) or the rule of section 3 releases it, `served` when it served a session of the organization in the span, and `both` when it is counted for both reasons.
+  The web client names the ownership as a reason of its own: where `owner_id` is the organization's ID it says that the subscription belongs to the organization, also when it served its sessions, and only for a released record that it is assigned.
+  The ownership is named alone, whether or not a use of the record also names the organization: an owned record counts without a use, and an owned `claude_subscription` record can have one, which changes no value of the answer.
+  The two fields already tell the ownership and the assignment apart, so `counted_by` gets no further value, which an older client would not know.
+  `owner_id` is the organization's ID when the organization itself holds the record (section 3a), and the record's owner while the owner is an active member of the organization.
+  It is null whenever the owner is neither, and in the settings answers also for a record that no longer exists.
   Such an owner is for example an operator whose pool reaches the organization, or the owner of a record that served its sessions and who never was a member or left (also an operator whose pool no longer reaches it).
   `pool` is whether the operator's pool reaches the organization through it under the rule of section 3.
   A record counted because its use mirror names the organization always has its `owner_id`: the rule of section 3 counts it only while its owner is an active member.
@@ -160,8 +193,8 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
 **Who sees what.**
 Every active member sees every figure of the organization, as ADR-1010 section 5; a task of a workgroup the caller does not read is listed with `readable: false`.
 The hub sends user and subscription IDs, never names; both clients name people from the member list.
-The web client names a subscription by its owner from the member list (`owner_id`), as "Operator pool" (`pool`) or as "No active member of the organization", and shows no part of its ID: the copy control gives the ID on request only.
-The agent tool prints each subscription with its `label` (`shared-` and the last eight characters of its ID, as ADR-703) and its owner's member name (`owner_name`, null without an owner).
+The web client names a subscription by its owner, a member of the member list or the organization itself (`owner_id`), as "Operator pool" (`pool`) or as "No active member of the organization", and shows no part of its ID: the copy control gives the ID on request only.
+The agent tool prints each subscription with its `label` (`shared-` and the last eight characters of its ID, as ADR-703) and its owner's name (`owner_name`: the member's or the organization's, null without an owner).
 The monthly prices per tier are shown to every member: they are the assumptions the subscription value rests on.
 
 ### 6. The feature switch

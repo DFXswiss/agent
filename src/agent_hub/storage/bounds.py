@@ -160,6 +160,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261226213000_fleet_steps), kept by decision (E-66); every read is bounded by one step length and a"
             " window of at most 360 steps",
         ),
+        "fleet_work_mark": (
+            "record",
+            "one row per 21600-s step whose work a rollup pass changed, its marks counted up and marked done, kept by"
+            " decision (E-66), never deleted: at most four rows a day (20261228004001_fleet_work_mark); a read takes at"
+            " most eight open rows by the index fleet_work_mark_open",
+        ),
         "runner_usage_entity": (
             "entity",
             "one row per session or work VM that measured CPU (monitoring rollup pass, 20261215032233_runner_usage),"
@@ -233,8 +239,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_sample": (
             "retention",
-            "one reading per token file and 5-minute bucket, 90 days, the newest of each file a device lists whatever"
-            " its age (subscriptions.prune_history); pruned and replaced readings are kept in row_history",
+            "the readings of the token files of earlier, 90 days (subscriptions.prune_history), written no more since"
+            " 20261227165119_no_token_files; pruned readings are kept in row_history",
         ),
         "subscription_step": (
             "retention",
@@ -245,8 +251,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step": (
             "retention",
-            "one row per device, token file, step length and step, kept as subscription_step"
-            " (20261224091001_subscription_step)",
+            "empty since 20261227165119_no_token_files and used by no code of this release (a token file is no"
+            " subscription); written only by the previous hub code after a rollback",
         ),
         "subscription_course": (
             "retention",
@@ -257,8 +263,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_course": (
             "retention",
-            "one row per device, token file and step length, kept as subscription_course"
-            " (20261226203500_subscription_course)",
+            "empty since 20261227165119_no_token_files, as operator_step",
         ),
         "subscription_step_gap": (
             "retention",
@@ -268,7 +273,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step_gap": (
             "retention",
-            "the same per device's sample of a token file (20261226092037_subscription_step_gap)",
+            "empty since 20261227165119_no_token_files, as operator_step",
         ),
         "subscription_newest": (
             "entity",
@@ -278,8 +283,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_newest": (
             "entity",
-            "at most two rows per device and token file: the figures of its newest sample read and never read; they go"
-            " with those samples (subscriptions.prune_history, 20261224221700_subscription_newest)",
+            "empty since 20261227165119_no_token_files, as operator_step",
         ),
         "ceremony": (
             "retention",
@@ -493,7 +497,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "quota_snapshot": ("latest", "the newest quota reading per owner"),
         "quota_unreadable": ("latest", "the newest unreadable quota per owner"),
         "quota_limit": ("latest", "the limit per owner"),
-        "operator_quota": ("latest", "the newest operator quota per device"),
+        "operator_quota": (
+            "latest",
+            "empty since 20261227165119_no_token_files, its last rows kept in row_history: a token file is no"
+            " subscription; written only by the previous hub code after a rollback, one row per device",
+        ),
         "subscription_quota": ("latest", "the newest reading per subscription"),
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),
@@ -1257,6 +1265,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " the ledger compares",
         ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
+        "github_hub_word": ("latest", "one row per GitHub identity and resource the hub's own clients use (ADR-1914)"),
+        "github_quota_identity": ("latest", "one row per GitHub identity and resource with an hour (ADR-1914)"),
+        "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
+        "github_held_total": (
+            "record",
+            "the held GitHub requests of all identities: one row per resource and hour or minute with one - at most 24"
+            " and 1 440 rows a day per resource, whatever the number of identities, kept (ADR-1914, E-66)",
+        ),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
         "github_budget_count": (

@@ -1,0 +1,2 @@
+d6debd50,2026-12-27T23:39:13.505Z,9.4,,PUT /v1/device/credentials/{owner}/{kind}
+d6debd50,2026-12-27T23:39:27.707Z,17.3,,PUT /v1/me/credentials/{kind}

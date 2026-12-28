@@ -46,7 +46,7 @@ from agent_hub.mergepolicy.profile import profile_of
 from agent_hub.merging import executor, requests
 from agent_hub.merging.policy import FACTS_PENDING, OUTSIDE, Pinned
 from agent_hub.operations import limits
-from agent_hub.records import outside_merge, outside_read
+from agent_hub.records import outside_merge, outside_read, store
 from tests.platform.feature_switches import without
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
@@ -177,6 +177,16 @@ def holds_audited(ops: Ops) -> list[tuple[Any, ...]]:
     row = str(ops.desk.rows("SELECT id FROM hub.pull_record_pull WHERE number = %s", NUMBER)[0][0])
     assert {(kind, target, detail["number"]) for kind, _actor, target, detail in rows} <= {("hub", row, NUMBER)}
     return [(detail["reason"], detail["merged_by"]) for *_who, detail in rows]
+
+
+def shown(ops: Ops) -> tuple[Any, Any] | None:
+    """The hold the first page of the records names (`store.Outside.api`): its reason and who can merge."""
+    org = UUID(str(ops.desk.org))
+    with ops.hub.pool.connection() as connection:
+        row = store.outside_of(connection, org, REPO.lower(), NUMBER)
+        assert row is not None
+        hold = row.api(outside_merge.merger_of(connection, org, row))["hold"]
+    return None if hold is None else (hold["reason"], hold["merged_by"])
 
 
 def pinned(ops: Ops) -> Pinned:
@@ -912,6 +922,94 @@ def test_each_new_reason_of_a_hold_is_audited_with_who_can_merge(ops: Ops, answe
     assert holds_audited(ops) == [("pr_text", "hub"), ("protected_path", "person"), ("pr_text", "hub")]
 
 
+@pytest.mark.parametrize(
+    ("case", "hold"),
+    [
+        ((guardless(wording=False), BASE, True), ("pr_text", "hub")),
+        ((guardless(wording=False), "main", True), ("pr_text", "person")),
+        ((guardless(wording=False), BASE, False), ("pr_text", "person")),
+        ((guardless(wording=False, protected=True), BASE, True), ("pr_text", "person")),
+        ((guardless(wording=False, fork=True), BASE, True), ("pr_text", "person")),
+        ((guardless(), BASE, False), ("not_admin", "person")),
+    ],
+    ids=["hub", "release-base", "no-admin", "protected", "fork", "only-the-admin"],
+)
+def test_who_can_merge_does_not_follow_from_the_first_open_condition(
+    ops: Ops, answered: dict[str, Any], case: tuple[Any, str, bool], hold: tuple[str, str]
+) -> None:
+    """Red before: with a text to repair the page and the audit named the hub also where the hub never merges."""
+    facts, base, admin = case
+    kept(ops, admin=admin)
+    read(ops, {**READ, "base_ref": base})
+    answered.update(facts=facts, base=base)
+    assert build(ops) == 1
+    assert shown(ops) == hold
+    assert holds_audited(ops) == [hold]
+
+
+@pytest.mark.parametrize(
+    ("guard_file", "config", "merger"),
+    [(False, NO_FILE, "person"), (True, None, "hub")],
+    ids=["off-the-path", "file-unread"],
+)
+def test_a_pair_of_branches_off_the_path_is_left_to_a_person(
+    ops: Ops, guard_file: bool, config: Any, merger: str
+) -> None:
+    """A profile that names the pair off its path decides it; one whose file did not read decides nothing yet."""
+    ready(ops, seen={**READ, "head_ref": "staging", "guard_file": guard_file}, config=config)
+    assert merged(ops) == {"stage": 1}
+    assert shown(ops) == ("stage", merger)
+    assert holds_audited(ops) == [("stage", merger)]
+
+
+@pytest.mark.parametrize("known", [{"fork": True}, {"protected": True}], ids=["fork", "protected"])
+def test_a_fork_or_a_protected_path_is_left_to_a_person_while_the_file_does_not_read(
+    ops: Ops, known: dict[str, bool]
+) -> None:
+    """Red before: the stage alone was judged without the file, so the hub was named for a head of a fork."""
+    ready(ops, guardless(**known), seen={**READ, "guard_file": True}, config=None)
+    assert merged(ops) == {"stage": 1}
+    assert shown(ops) == ("stage", "person")
+    assert holds_audited(ops) == [("stage", "person")]
+
+
+@pytest.mark.parametrize(("admin", "merger"), [(True, "hub"), (False, "person")], ids=["admin", "no-admin"])
+@pytest.mark.parametrize("facts", [{}, {"head_at": "yesterday"}], ids=["empty", "time"])
+def test_a_build_whose_facts_do_not_read_still_names_who_can_merge(
+    ops: Ops, facts: dict[str, Any], admin: bool, merger: str
+) -> None:
+    """Red before: a time of another form is an error of its own kind, and the page of the records failed."""
+    kept(ops, admin=admin)
+    read(ops, READ)
+    built(ops)
+    whole = {**stored(guardless(), config=NO_FILE), **facts} if facts else {}
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_facts = %s, merge_failure = 'held:pr_text'", Jsonb(whole))
+    assert shown(ops) == ("pr_text", merger)
+
+
+def test_a_hold_the_job_kept_while_github_answered_is_audited_once(
+    ops: Ops, answered: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the hold before a rebuild was read before its requests, so the one the job kept meanwhile was
+    audited a second time."""
+    ready(ops, guardless(wording=False))
+    ops.desk.execute("UPDATE hub.pull_record_pull SET updated_at = %s", ops.hub.clock())
+    ops.hub.clock.advance(1)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_built_at = updated_at - interval '1 second'")
+    answered["facts"] = guardless(wording=False)
+    whole = hubfacts.build
+
+    async def meanwhile(*args: Any, **named: Any) -> hubfacts.Built:
+        built(ops, guardless(wording=False))
+        assert merged(ops) == {"pr_text": 1}
+        return await whole(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", meanwhile)
+    assert build(ops) == 1
+    assert marks(ops) == [(None, "held:pr_text")]
+    assert holds_audited(ops) == [("pr_text", "hub")]
+
+
 def test_a_judgement_that_fails_keeps_the_build_for_the_job(
     ops: Ops, answered: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -949,6 +1047,9 @@ def test_a_head_asked_before_is_left_to_a_person_once_its_request_ended(ops: Ops
     _ended(ops)
     assert build(ops) == 1
     assert marks(ops) == [(HEAD, "held:changes_requested")]
+    # the hub asks for a head once, so a person merges it, whatever is open now
+    assert shown(ops) == ("changes_requested", "person")
+    assert holds_audited(ops) == [("changes_requested", "person")]
     answered["facts"] = guardless()
     assert build(ops) == 0
     _stale(ops)

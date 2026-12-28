@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-access-entries.response.json",
+  "title": "GET /v1/orgs/{org}/access/{user}/entries response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/access/{user}/entries (03-api.md section 4.3, admins, LISTS-ADMIN): one page of the member's sign-in passkeys, active agent pairings or valid browser sessions. Passkeys and agents come in the order of their `number`, sessions newest first. No key, credential, session or pairing ID; for every member but the reader the times are null and `restricted` names `times`. A disabled account has no entries.",
+  "type": "object",
+  "properties": {
+    "user_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "passkey",
+        "agent",
+        "session"
+      ]
+    },
+    "restricted": {
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "const": "times"
+      }
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/passkey"
+          },
+          {
+            "$ref": "#/$defs/agent"
+          },
+          {
+            "$ref": "#/$defs/session"
+          }
+        ]
+      }
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "every entry of this kind, whatever the page holds, exact"
+    }
+  },
+  "required": [
+    "user_id",
+    "kind",
+    "restricted",
+    "entries",
+    "next_before",
+    "total"
+  ],
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the entries of the kind `passkey`",
+      "properties": {
+        "user_id": {},
+        "kind": {
+          "const": "passkey"
+        },
+        "restricted": {},
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/passkey"
+          }
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "the entries of the kind `agent`",
+      "properties": {
+        "user_id": {},
+        "kind": {
+          "const": "agent"
+        },
+        "restricted": {},
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          }
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "the entries of the kind `session`",
+      "properties": {
+        "user_id": {},
+        "kind": {
+          "const": "session"
+        },
+        "restricted": {},
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/session"
+          }
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "maybe_time": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "passkey": {
+      "type": "object",
+      "description": "an active sign-in passkey as api/org-access.response.json names it; its valid sessions by number alone (they are the list `session`)",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "last_used_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "sessions": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "number",
+        "created_at",
+        "last_used_at",
+        "sessions"
+      ],
+      "additionalProperties": false
+    },
+    "agent": {
+      "type": "object",
+      "description": "an active agent pairing as api/org-access.response.json names it",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "local",
+            "remote",
+            "hosted"
+          ]
+        },
+        "created_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "activated_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "last_used_at": {
+          "$ref": "#/$defs/maybe_time"
+        }
+      },
+      "required": [
+        "number",
+        "kind",
+        "created_at",
+        "activated_at",
+        "last_used_at"
+      ],
+      "additionalProperties": false
+    },
+    "session": {
+      "type": "object",
+      "description": "a valid browser session",
+      "properties": {
+        "passkey": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "the `number` of the passkey it was signed in with"
+        },
+        "started_at": {
+          "$ref": "#/$defs/maybe_time"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/maybe_time"
+        }
+      },
+      "required": [
+        "passkey",
+        "started_at",
+        "expires_at"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -91,16 +91,26 @@ def test_a_member_reads_that_the_hub_switched_the_mode_on(ops: Ops) -> None:
     assert '"way":"hub"' in found.text.replace(" ", "")
 
 
-def test_a_person_s_own_choice_and_a_wait_for_a_person_stay(ops: Ops) -> None:
+def test_a_person_s_own_choice_stays(ops: Ops) -> None:
     task, _session_id = _on(ops)
-    repo = _pull(ops, task)
+    _pull(ops, task)
     _off(ops, task)  # a person took the task out of the hub's hands
     assert _enrol(ops) == 0
     ops.desk.execute("UPDATE hub.task_mode SET reason = 'chooser_left' WHERE task_id = %s", task)
-    person_waits.wait(ops.desk, repo_id=repo)
-    assert _enrol(ops) == 0
-    person_waits.end(ops.desk, repo_id=repo)
     assert _enrol(ops) == 1  # an end nobody chose is no choice
+
+
+def test_a_pull_request_that_waits_for_a_person_is_led_up_to_its_merge(ops: Ops) -> None:
+    """ADR-3398: the wait holds Ready and the merge alone. Red on the old state: its task was never enrolled, and one
+    in the mode got no job."""
+    task, session = ops.session()
+    person_waits.wait(ops.desk, repo_id=_pull(ops, task))
+    _session(ops, session, "idle")
+    _sweep(ops, _now(ops))
+    assert _modes(ops, task) == [("coordinator", "on", "hub")]
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.kind == "review_1"
 
 
 @pytest.mark.parametrize("case", ["closed_task", "closed_pull", "not_core", "unlisted"])
@@ -204,6 +214,11 @@ def _test_run(ops: Ops, session: str, at: datetime, kind: str = "test.run") -> N
     )
 
 
+def _unchanged(ops: Ops, number: int) -> None:
+    """The pull request adds nothing to its base yet, so it gets no job."""
+    ops.desk.execute("UPDATE hub.core_pull SET changed_files = 0 WHERE number = %s", number)
+
+
 def _two_pulls(ops: Ops, now: datetime) -> tuple[str, str]:
     """A task whose session pushed the older pull request `NUMBER`, then the newest one: `(task, session)`."""
     task, session = ops.session()
@@ -220,7 +235,7 @@ def test_a_test_run_of_a_job_belongs_to_its_pull_request(ops: Ops) -> None:
     session pushed the other one last; it holds no job, but keeps the delivered one from counting as left."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
-    person_waits.wait(ops.desk, number=NUMBER + 1)
+    _unchanged(ops, NUMBER + 1)
     _sweep(ops, now)
     [job] = _jobs(ops)
     _post(ops, job["id"], session)
@@ -305,7 +320,7 @@ def test_a_review_of_a_job_stays_on_its_pull_request_whatever_it_reads(ops: Ops)
     the reviewed one counted as having no work, and the same review was ordered beside the running one."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
-    person_waits.wait(ops.desk, number=NUMBER + 1)
+    _unchanged(ops, NUMBER + 1)
     _sweep(ops, now)
     [job] = _jobs(ops)
     _post(ops, job["id"], session)
@@ -372,7 +387,7 @@ def test_a_read_of_links_that_reached_its_bound_is_not_taken_for_complete(ops: O
     second read counted, and the pull request it reviews had no work."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
-    person_waits.wait(ops.desk, number=NUMBER + 1)
+    _unchanged(ops, NUMBER + 1)
     _sweep(ops, now)
     [job] = _jobs(ops)
     _post(ops, job["id"], session)
@@ -415,7 +430,7 @@ def test_a_conflict_is_not_ordered_again_beside_the_fix_that_runs(ops: Ops, case
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
-    person_waits.wait(ops.desk, number=NUMBER + 1)
+    _unchanged(ops, NUMBER + 1)
     ops.desk.execute("UPDATE hub.core_pull SET mergeable = 'conflict' WHERE number = %s", NUMBER)
     if case == "own_earlier_run":
         _test_run(ops, session, now - timedelta(minutes=1))  # after its push of the other one
@@ -656,14 +671,15 @@ def test_a_draft_without_a_change_is_led_from_its_first_push_on(ops: Ops) -> Non
 
 
 def test_auto_fix_keeps_the_conflicts_the_machine_gives_no_job_for(ops: Ops) -> None:
-    """Both reviews of #2620: a pull request that waits for a person, and a head on which the machine asked the person
-    for a reason a conflict does not end (`no_push`, `rounds`), as the task's pull request and as one of its others."""
+    """Both reviews of #2620: a head on which the machine asked the person for a reason a conflict does not end
+    (`no_push`, `rounds`), as the task's pull request and as one of its others. A pull request that waits for a person
+    gets its conflict job from the machine (ADR-3398)."""
     task, _session_id = ops.session()
     repo = _pull(ops, task)
     _sweep(ops, _now(ops))
     assert _leading(ops, task, repo)
     person_waits.wait(ops.desk, repo_id=repo)
-    assert not _leading(ops, task, repo)
+    assert _leading(ops, task, repo)
     person_waits.end(ops.desk, repo_id=repo)
     kept = {"repo": REPO, "number": NUMBER, "head": HEAD, "step": "asked"}
     for reason, led in (("no_push", False), ("rounds", False), ("no_verdict", True), ("checks", True)):
@@ -721,18 +737,19 @@ def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> No
 
 
 def test_auto_fix_never_orders_a_conflict_the_machine_ordered(ops: Ops) -> None:
-    """Review 1 of #2659: the wait came, or the machine asked, after the conflict was ordered on this head."""
+    """Review 1 of #2659: the machine asked, or the head lost its change, after the conflict was ordered on it."""
     task, _session_id = ops.session()
     repo = _pull(ops, task, mergeable="conflict")
     _sweep(ops, _now(ops))
     assert _driver(ops, task)["order"]["kind"] == "conflict"
-    person_waits.wait(ops.desk, repo_id=repo)
+    _set(ops, repo, changed_files=0)
     assert _leading(ops, task, repo)
     asked = {"repo": REPO, "number": NUMBER, "head": HEAD, "step": "asked", "conflict_given": True}
     kept = {**asked, "order": {"reason": "no_push"}}
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(kept), task)
     assert _leading(ops, task, repo)
-    _set(ops, repo, head_sha="d" * 40)  # another head: the wait holds it, so auto-fix orders its conflict
+    # another head without a change: the machine gives it no job, so auto-fix orders its conflict
+    _set(ops, repo, head_sha="d" * 40, changed_files_head="d" * 40)
     assert not _leading(ops, task, repo)
 
 

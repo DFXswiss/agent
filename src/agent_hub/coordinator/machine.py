@@ -54,9 +54,13 @@ light checks (`State.lit`), and a review whose subagent a `rerun` or `fix_checks
 from the start of its wait, never ordered a second time (`State.running`); the job `rerun` names it.
 
 **Review 2 waits for the light checks** (ADR-3478): after a clean Review 1 the machine orders no Review 2 while the
-light checks of the head have no result (`_light_open`); it waits in `checks` as in point 6, at most `CHECKS_WAIT`. A
-red light check gives the job of point 6 instead of Review 2, and so do missing rows of the heavy runs once every light
-check passed (`ROWS_OPEN`): the job is then `fix_checks`, whose step 1c starts the runs, and their rows make a new head.
+light checks of the head have no result (`_light_open`), queued or running alike, also where a gate holds the head
+until they are green (`checks_pending`, not `checks_held`: `store.wait_of`); it waits in `checks` as in point 6, at most
+`CHECKS_WAIT`. A red light check gives the job of point 6 instead of Review 2, and so do missing rows of the heavy runs
+once every light check passed (`ROWS_OPEN`): the job is then `fix_checks`, whose step 1c starts the runs, and their rows
+make a new head. While nobody has judged the rows yet, the head waits as for a check that runs.
+That job is given once per head: when the checks of the head are pending again meanwhile, because its heavy runs show
+there or a read failed, the job stays the head's and no round is counted (`_checking`).
 Missing rows never come before Review 1 or the fix of its findings (`_ends_wait`). A Review 2 that has its job keeps it.
 Three heads do not wait, because nothing would end the wait: a fork's whose light checks nobody started; one whose
 checks are held without a red or running one (`checks_held`), unless its rows are open; and, by review comments, a
@@ -114,6 +118,16 @@ first after `REVIEW_IDLE`, then after twice the time, at most `FIX_WAIT`, withou
 request runs or whose pull request waits for a person (`Facts.held`) waits longer; a job of another pull request does
 not hold it (ADR-3486). So none of them ends in the job `ask` for a missing head, and `asked` is no last step: when
 what its job came for is there by now the head's steps go on (`_cause_over`).
+
+**A finished pull request** (ADR-3371, while the hub leads): the step `done` waits for the hub's own Ready and merge,
+and reads what keeps the hub from them (`Facts.hold`, `agent_hub.coordinator.finish`). What a session can remove
+(`SESSION_HOLDS`) is ordered at once as a job `ask` with that reason (`_finished`). What only a person ends
+(`PERSON_HOLDS`) is the wait `person_merge`, an earlier pull request that is still open the wait `earlier_open`, and
+the quiet time of a link (`QUIET_TIME`) stays `merge_pending`. When nothing holds it, the hub has `HUB_WAIT` for its own
+step from the finish and from the end of the head's newest check run, at most `CHECKS_WAIT` while one never ends; then
+the session gets the job `ask` with the reason `not_merged`. The same holds while the hub cannot read what holds it
+(ADR-3398). Only the reviewer takes back a request for changes, so that job comes once per request
+(`State.changes_asked`), again at most `REOFFERS` times; then a person's step is what is left.
 
 Auto-fix (ADR-1088) has `AUTO_FIX_WAIT` for a conflict; then the session gets the conflict job (point 4).
 
@@ -197,9 +211,9 @@ decision is the one above):
 - The first job of a finished head is `review_1`, at once (ADR-3486): no job comes before it, and no test run, check or
   test VM holds it. Only the head's own author does: the main session while its turn runs and it wrote this pull request
   last (`Facts.turn_ended`), or a subagent that wrote it (`Facts.writing`, the reason `work_running`). An author that
-  waits for a test run or the checks of the pushed head (`Facts.testing`) has finished it, and so has one that pushed
-  nothing for `AUTHOR_WAIT`. Work of the task for another pull request, and work the hub can tie to none, never holds it
-  (`store.work_on`). A stored job `quick_checks` of before is dropped, or counts as done once it was delivered.
+  itself waits for a test run or the checks of the pushed head (`Facts.testing`) has finished it, and so has one that
+  pushed nothing for `AUTHOR_WAIT`. Work of the task for another pull request, and work the hub can tie to none, never
+  holds it (`store.work_on`). A stored job `quick_checks` of before is dropped, or counts as done once it was delivered.
 - The jobs of a task's pull requests are given side by side (`store._one_job`), each at once, also while the session's
   turn runs on another one. A job that writes the head waits for the end of the session's own turn on this pull request
   (`Order.parked`); a review never does.
@@ -215,13 +229,14 @@ decision is the one above):
 - A red light check of the head ends the wait for Review 1 also without the light checks on push (`_ends_wait`).
 - A light run that only its time limit ended (`Facts.timed_out`) is started once more by the hub after a clean Review 1
   (`agent_hub.prflow.plan`): the machine waits `RERUN_WAIT` for it before it orders a fix (`State.limited`).
-- A pull request the hub keeps as waiting for a person (`Facts.held`) gets no new job.
+- A pull request that waits for a person (`Facts.held`) gets every job before Ready and the merge; only those two wait
+  for the person (ADR-3398): the finished head rests in `done` with the reason `person_wait`.
 - Every wait has a named reason (`_named`): the turn, a review, a fix, the person, Ready, the merge. A wait without one
   is an error after `SILENT_AFTER` (`SILENT`, `State.silent_since`), which `store.step` logs and audits.
 - A late start is an error (`_lateness`, addendum of 2026-12-26): a head without its review job that waits only for the
-  hub's own knowledge (`LATE_WAITS`), or whose light checks have no run after its clean Review 1 (`Facts.light_absent`),
-  for more than `LATE_AFTER`. `State.late` names the cause, `store.step` logs and audits it once, and the pull request
-  page and the task show it.
+  hub's own knowledge (`LATE_WAITS`), or whose light checks have no run after its clean Review 1 - where the platform
+  runs them itself: have not begun, or stopped (`Facts.light_absent`) - for more than `LATE_AFTER`. `State.late` names
+  the cause, `store.step` logs and audits it once, and the pull request page and the task show it.
 """
 
 from __future__ import annotations
@@ -277,12 +292,41 @@ STEP_OF = {
     HAND_BACK: HANDED_BACK,
 }
 ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON = "rounds", "no_verdict", "no_push", "checks"
-REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
-"""Why the machine stopped at the head (`Order.reason` of the job `ask`)."""
+PR_TEXT, SUMMARY_MISSING, MIGRATIONS = "pr_text", "summary_missing", "migrations"
+CHANGES_REQUESTED, NOT_MERGED = "changes_requested", "not_merged"
+SESSION_HOLDS = (PR_TEXT, SUMMARY_MISSING, MIGRATIONS, CHANGES_REQUESTED)
+"""What holds a finished head that a session can remove (`agent_hub.automerge.conditions.SESSION_ENDS`)."""
+REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON, *SESSION_HOLDS, NOT_MERGED)
+"""Why the machine stopped at the head (`Order.reason` of the job `ask`); from `SESSION_HOLDS` on that of a finished one
+(module docstring, "A finished pull request")."""
+PERSON_HOLDS = frozenset(
+    {
+        "not_admin",
+        "not_eligible",
+        "fork",
+        "release_base",
+        "base_not_allowed",
+        "draft_hold",
+        "protected_path",
+        "merge_method",
+        "approvals",
+        "named_checks",
+        "set_off",
+        "no_merge_account",
+        "frozen",
+        "constraints_unjudged",
+        "executor_unavailable",
+    }
+)
+"""What holds a finished head that only a person ends (`agent_hub.coordinator.finish`): auto-merge's reasons, a link a
+person set `off`, a workgroup without a merge account, and what keeps every merge from the hub's executor."""
+QUIET_TIME = "quiet_time"
+"""The quiet time a person set for a link: it ends by itself, and a new head would start it again, so no job comes for
+it and the hub's own time starts after it."""
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
 ROWS_OPEN = "rows_open"
-"""`Facts.ci` of a head whose every light check passed while the check of the rows of its heavy runs is not green
+"""`Facts.ci` of a head whose every light check passed while the check of the rows of its heavy runs is red
 (`agent_hub.automerge.rules.checks.HEAVY_ROWS`, ADR-3478)."""
 FORK_HEAD = "fork_head"
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
@@ -293,6 +337,7 @@ QUICK_RUNNING, WORK_RUNNING, FIX_RUNNING, OTHER_JOB = "quick_running", "work_run
 PERSON_ASKED, PERSON_WAIT, READY_PENDING = "person_asked", "person_wait", "ready_pending"
 MERGE_PENDING, CHANGE_UNREAD, CARRY_PENDING = "merge_pending", "change_unread", "carry_pending"
 REVIEW2_UNREAD, SILENT = "review2_unread", "silent"
+PERSON_MERGE, EARLIER_OPEN = "person_merge", "earlier_open"
 NAMED = (
     QUICK_RUNNING,
     WORK_RUNNING,
@@ -306,16 +351,20 @@ NAMED = (
     CARRY_PENDING,
     REVIEW2_UNREAD,
     SILENT,
+    PERSON_MERGE,
+    EARLIER_OPEN,
 )
 """The reasons of a wait only a hub that leads names (module docstring, "The hub leads"; `_named` derives them anew in
 every decision): `quick_running` - the job `quick_checks` of before ADR-3486 (only in the audit); `work_running` - a
 subagent that writes the head before its first job or, also without `leads`, work on it after a fix job's `FIX_WAIT`
 (`_unpushed`); `fix_running` - a delivered fix or conflict job whose new head has not come; and only for a `hand_back`:
 `other_job` - another pull request of the task has the task's one job (`store._one_job`); `person_asked` - the machine
-asked the person; `person_wait` - the wait for a person the hub keeps; `ready_pending`, `merge_pending` - a finished
-head that is still a draft, or not merged yet; `change_unread` - the reader has not counted the head's changed files;
+asked the person; `person_wait` - a finished head that waits for a person (`Facts.held`); `ready_pending`,
+`merge_pending` - a finished head that is still a draft, or not merged yet; `change_unread` - the reader has not counted
+the head's changed files;
 `carry_pending` - the judgement of a carry-over or the scope; `review2_unread` - the model of the head's Review 2 is not
-read; `silent` - no reason for `SILENT_AFTER`, an error."""
+read; `silent` - no reason for `SILENT_AFTER`, an error; `person_merge` - a finished head only a person makes Ready or
+merges (`PERSON_HOLDS`); `earlier_open` - a finished head whose line `Merge order` names an open pull request."""
 SILENT_AFTER = timedelta(minutes=2)
 """How long a wait may go without a named reason before it is an error (the owner's order of 2026-12-24)."""
 CLEAN, UNKNOWN = "clean", "unknown"
@@ -401,6 +450,9 @@ TAKE_WAIT = 4 * DELIVERY_BOUND
 """How long a session may rest beside its undelivered job before the hub replaces it (`untaken.replaced`): one hour, the
 time ADR-1517 leaves between two orders of a head, by which the device was told of the job three times. A session the
 hub started for the job rests at least as long as `start_wait` says, up to two hours."""
+HUB_WAIT = 4 * DELIVERY_BOUND
+"""How long the hub has for its own Ready and merge of a finished head that nothing holds (module docstring, "A finished
+pull request"): one hour, as `TAKE_WAIT`; the hub decides both every few seconds."""
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
 it give the job `fix_checks`."""
@@ -603,7 +655,7 @@ class Facts:
     carry_on: bool = False
     """The switch `coordinator_review_carry` is on: only then does a judgement `carried` count (ADR-1468)."""
     rows_open: bool = False
-    """The check of the rows of the heavy runs is on the head and not green, whatever the light checks say
+    """The check of the rows of the heavy runs is red or not judged yet, whatever the light checks say
     (`checks.LIGHT_ALONE`, ADR-3478)."""
     light_ran: bool = False
     """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
@@ -688,14 +740,17 @@ class Facts:
     """A subagent that works on this pull request runs, a review or not (`store.work_on`), read only while the hub
     leads."""
     writing: bool = False
-    """A subagent that wrote this pull request runs (`store.work_on`), read only while the hub leads: the first Review 1
-    of the head waits for it (`_authored`)."""
+    """A subagent that wrote this pull request runs and does not only wait for a test run or the checks of the pushed
+    head (`store.work_on`), read only while the hub leads: the first Review 1 of the head waits for it (`_authored`)."""
     mixed: bool = False
-    """The main session's turn runs on several jobs given together, one of them of this pull request
-    (`store.Touches.among`), read only while the hub leads: a job that writes the head waits for its end (`_parked`)."""
+    """The main session's turn runs on several jobs given together, one of them of this pull request, or began with a
+    job of it that another one replaced since (`store.Working.mixed`), read only while the hub leads: a job that writes
+    the head waits for its end (`_parked`)."""
+    rested: datetime | None = None
+    """Since when the task's newest main session rests, None while its turn runs or may go on (`State.taken`)."""
     testing: bool = False
-    """A test run or a wait for the checks that started after the newest push to this pull request has not ended
-    (`store.work_on`), read only while the hub leads: its author finished the head."""
+    """The main session waits for a test run or the checks it started after the newest push to this pull request
+    (`store.work_on`), read only while the hub leads: it finished the head."""
     reviewing_since: datetime | None = None
     """As `helper_busy_since`, but only of a review the hub ties to this pull request (`store.work_on`), read only while
     the hub leads: only such a review holds the first job of a run (`_review_running`)."""
@@ -722,8 +777,8 @@ class Facts:
     may be for the delivered job of this one (`store._may_work`), read only while the hub leads. Only `_idle` reads it:
     no review and no first job waits for it."""
     held: bool = False
-    """The pull request waits for a person (`agent_hub.personwaits`, ADR-1517), read only while the hub
-    leads."""
+    """The pull request waits for a person (`agent_hub.personwaits`, ADR-1517), read only while the hub leads: its Ready
+    and its merge wait, nothing before them (ADR-3398)."""
     timed_out: tuple[int, ...] = ()
     """The red check runs of the head that only their time limit ended, when no other check of it is red
     (`store.timed_out_of`); empty while the hub does not lead."""
@@ -737,8 +792,15 @@ class Facts:
     """The hub's reader cannot read the repository now (throttled, not configured or a failed read): a fresh answer of
     GitHub may not come for long, so the machine does not wait for one (point 4a)."""
     light_absent: bool = False
-    """The hub knows that the light checks of the head have no run (`store.light_absent`); False while it does not
-    know. Read only while the hub leads."""
+    """The hub knows that the light checks of the head have no run (`store.light_absent`) or, where the platform runs
+    them itself (`light.PLATFORM`), that they have not begun since the clean Review 1 or stopped (`light_begun`); False
+    while it does not know. Read only while the hub leads."""
+    hold_read: bool = False
+    """The hub read what holds the head from its Ready or its merge (`finish.hold_of`); only while the hub leads and the
+    checks of the head are green."""
+    hold: str | None = None
+    """What holds it: one of `SESSION_HOLDS` or `PERSON_HOLDS` or `EARLIER_OPEN` or `QUIET_TIME`; None when
+    nothing does but the hub's own next step."""
 
     @property
     def labelled(self) -> bool:
@@ -807,9 +869,11 @@ class Order:
     """How many main sessions the hub started for this job before `woken`; each more waits longer (`start_wait`)."""
     able_since: datetime | None = None
     """Since when the resting session could have taken the undelivered job without a break, in the last minutes before
-    it is replaced (`untaken.able`, ADR-3370); kept only while it is known."""
+    it is replaced (`untaken.able`, ADR-3370); a short outage of its device and a resume keep it. Kept only while it is
+    known."""
     able_seen: datetime | None = None
-    """The newest contact of the session's device a pass saw since `able_since`; kept only with it."""
+    """The newest contact of the session's device a pass saw since `able_since`, in rest and during a resume, up to
+    `untaken.SEEN_STEP` behind while the device stays online; kept only with it."""
     involved: tuple[tuple[str, str], ...] = ()
     """The task's involvement rows of the pull request a `hand_back` job names, as `(row ID, role)`: the row ID of a
     device's row is the ID of its operation, by which the session finds the pull request the hub cannot name."""
@@ -830,6 +894,8 @@ class Order:
     parked: bool = False
     """No session gets the job while its turn runs: that turn is on this pull request, and the job writes the head
     (`_parked`); kept only while it holds."""
+    waited: bool = False
+    """The job was `parked` once: a session at rest got it, however its turn before ended (`store.delivered`)."""
     mid: bool = False
     """The job reached a session whose turn on other work ran already (`store.delivered`): the session hands it over and
     goes on with that work, so the job does not turn it to this pull request (`store.Touch.mid`)."""
@@ -837,6 +903,7 @@ class Order:
     def json(self) -> dict[str, Any]:
         return {
             **({"parked": True} if self.parked else {}),
+            **({"waited": True} if self.waited else {}),
             **({"mid": True} if self.mid else {}),
             **_overlap_json(self),
             **({"reviewed": list(self.reviewed)} if self.reviewed is not None else {}),
@@ -924,7 +991,8 @@ class Order:
             session_id=None if session is None else UUID(session),
             carried=(carried[0], carried[1]),
             scope=None if scope is None else Scope.of(scope),
-            parked=value.get("parked") is True,  # neither in a job written before ADR-3486
+            parked=value.get("parked") is True,  # none of these in a job written before ADR-3486
+            waited=value.get("waited") is True,
             mid=value.get("mid") is True,
             **_overlap_of(value),
         )
@@ -1115,6 +1183,14 @@ class State:
     late: str | None = None
     """The start is late (module docstring, "A late start is an error"): its cause, one of `LATE_CAUSES`; None while it
     is not."""
+    hub_since: datetime | None = None
+    """Since when the finished head waits for the hub's own Ready or merge with nothing that holds it (`_finished`)."""
+    changes_asked: bool = False
+    """The job for the changes a person requested was ordered; it stays over a new head until the request is gone."""
+    taken: tuple[UUID, datetime] | None = None
+    """The session whose turn the newest delivered job of the pull request began (not one handed into a turn,
+    `Order.mid`), and when: kept until a pass sees that session at rest after it, also when a further job or a new head
+    took the job's place in that turn (`store.Working.mixed`)."""
     fork_wait: bool = False
     """`checks` waits for light checks the hub never starts (module docstring, "A branch in a fork"), whatever
     `wait_reason` a later pass named; a run of them or a new head clears it."""
@@ -1160,7 +1236,10 @@ class State:
             **({"conflict_given": True} if self.conflict_given else {}),
             **({"late_since": format_time(self.late_since)} if self.late_since is not None else {}),
             **({"late": self.late} if self.late is not None else {}),
+            **({"hub_since": format_time(self.hub_since)} if self.hub_since is not None else {}),
+            **({"changes_asked": True} if self.changes_asked else {}),
             **({"fork_wait": True} if self.fork_wait else {}),
+            **({} if self.taken is None else {"taken": [str(self.taken[0]), format_time(self.taken[1])]}),
             "step": self.step,
             "at": format_time(now),
             "repo": self.repo,
@@ -1215,6 +1294,9 @@ class State:
             conflict_given=value.get("conflict_given") is True,
             late_since=None if value.get("late_since") is None else parse_time(value["late_since"]),
             late=value.get("late"),
+            hub_since=None if value.get("hub_since") is None else parse_time(value["hub_since"]),
+            changes_asked=value.get("changes_asked") is True,  # neither in a state stored before ADR-3371
+            taken=(UUID(value["taken"][0]), parse_time(value["taken"][1])) if value.get("taken") else None,
             # a state stored before the field has the wait where `checks` names it
             fork_wait=value.get("fork_wait") is True
             or (value["step"] == CHECKS and value.get("wait_reason") == FORK_HEAD),
@@ -1264,6 +1346,8 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     decision ends that error, so it never stays after the hub stopped leading the head."""
     if state.waiting and cast(Order, state.order).kind == QUICK:
         state = _anew(_withdrawn(state), now)  # ordered before ADR-3486: Review 1 waits for no quick checks
+    if facts is not None and facts.rested is not None and state.taken is not None and facts.rested > state.taken[1]:
+        state = replace(state, taken=None)  # the turn the job began is over
     if facts is None or not facts.leads or not facts.open:
         return replace(_decide(facts, state, now, make_id, why), late_since=None, late=None)
     earlier = state.order
@@ -1300,7 +1384,9 @@ def _parked(state: State, may_write: bool) -> State:
     if order is None or order.delivered_at is not None:
         return state
     parked = may_write and order.kind not in (REVIEW_1, REVIEW_2)
-    return state if order.parked == parked else replace(state, order=replace(order, parked=parked))
+    if order.parked == parked:
+        return state
+    return replace(state, order=replace(order, parked=parked, waited=order.waited or parked))
 
 
 def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, why: Why) -> State:
@@ -1322,8 +1408,7 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
         state = _waiting(state, (TURN_OPEN, None, ()))
     if state.waiting and _overtakes(facts, state):
         return _head(facts, _withdrawn(state), now, make_id)  # the conflict never waits behind the head's own job
-    # a pull request that waits for a person by the hub's row gets no new job (`_named` says so)
-    if state.waiting or (facts.leads and facts.held) or not (facts.turn_ended or _urgent(facts, state)):
+    if state.waiting or not (facts.turn_ended or _urgent(facts, state)):
         return state
     if state.step == ASKED and not (_asked_out(facts, state) or _cause_over(facts, state)):
         return _rested(facts, state, now, make_id) or state
@@ -1335,7 +1420,7 @@ def _started(state: State, why: Why) -> State:
     reason, code, read = why
     if state.step == START and (state.start_reason, state.start_code) == (reason, code):
         return state if state.start_read == read else replace(state, start_read=read)
-    return State(rounds=state.rounds, start_reason=reason, start_code=code, start_read=read)
+    return State(rounds=state.rounds, taken=state.taken, start_reason=reason, start_code=code, start_read=read)
 
 
 def _closed(state: State, now: datetime) -> State:
@@ -1359,12 +1444,14 @@ def _closed(state: State, now: datetime) -> State:
 def _observed(facts: Facts, state: State, now: datetime) -> State:
     """The state of the open pull request's current head (module docstring, points 1, 2 and 4a)."""
     if state.step == CLOSED:
-        state = State()  # reopened: the machine starts over
+        state = State(taken=state.taken)  # reopened: the machine starts over
     if facts.head != state.head or facts.repo != state.repo or facts.number != state.number:
         # a head pushed out of the quick checks counts a round as well: they would otherwise repeat without a bound
         pushed = state.step == QUICK and not state.waiting
         rounds = 0 if state.step == ASKED else state.rounds + pushed
-        state = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
+        changes = state.changes_asked and (facts.repo, facts.number) == (state.repo, state.number)
+        fresh = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
+        state = replace(fresh, changes_asked=changes, taken=state.taken)
     if facts.stale > state.stale:
         state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
     if facts.mergeable == CLEAN and state.conflict_given:
@@ -1392,10 +1479,10 @@ def _urgent(facts: Facts, state: State) -> bool:
 def _overtakes(facts: Facts, state: State) -> bool:
     """While the hub leads, a conflict that has no job yet takes the place of the head's own job no session got yet
     (module docstring, "The hub leads"): the merge of the base brings a new head, which that job would not be for. Not
-    while a person holds the pull request or auto-fix repairs the conflict, which give no conflict job."""
+    while auto-fix repairs the conflict or the head has no change, which give no conflict job."""
     if not facts.leads or facts.mergeable != "conflict":
         return False
-    return not (facts.held or facts.unchanged or facts.fix_open) and _urgent(facts, state)
+    return not (facts.unchanged or facts.fix_open) and _urgent(facts, state)
 
 
 def _withdrawn(state: State) -> State:
@@ -1424,19 +1511,29 @@ def _asked_out(facts: Facts, state: State) -> bool:
     return facts.leads and facts.mergeable == "conflict" and reason in _CONFLICT_ENDS
 
 
-_CONFLICT_ENDS = (NO_VERDICT, CHECKS_REASON)
+_CONFLICT_ENDS = (NO_VERDICT, CHECKS_REASON, *SESSION_HOLDS, NOT_MERGED)
 """The reasons of a question to the person that a conflict ends (`_asked_out`)."""
 
 
 def _cause_over(facts: Facts, state: State) -> bool:
     """While the hub leads, what the job `ask` came for is there by now, without a new head: the checks of the head
-    ended, or the review run has a valid result. The head's steps go on with it. Only these two reasons end so: after
-    any other (`rounds`, `no_push`) the job comes again until there is a new head (`_rested`)."""
+    ended, also with rows of the heavy runs still open (`ROWS_OPEN`), or the review run has a valid result. The head's
+    steps go on with it. The job of a finished head is over when something else holds it now, when a check went red or a
+    review found a defect, or when the changes a person requested were ordered often enough (`REOFFERS`): then the
+    reviewer's word is missing. After any other reason (`rounds`, `no_push`) the job comes again until there is a new
+    head (`_rested`)."""
     order = state.order
     if not facts.leads or order is None:
         return False
+    if order.reason in (*SESSION_HOLDS, NOT_MERGED):
+        if order.reason == CHANGES_REQUESTED and order.rested >= REOFFERS:
+            return True
+        now_held = facts.hold_read and facts.hold != (None if order.reason == NOT_MERGED else order.reason)
+        waits = order.reason == NOT_MERGED and facts.held  # the hub's own step waits for the person now
+        defects = any(found is not None and found.result == DEFECTS for found in (facts.review1, facts.review2))
+        return now_held or waits or defects or facts.ci == "failure"
     if order.reason == CHECKS_REASON:
-        return facts.ci in ("success", "failure")
+        return facts.ci in ("success", "failure", ROWS_OPEN)
     review = {1: facts.review1, 2: facts.review2}.get(order.run or 0)
     return order.reason == NO_VERDICT and review is not None and review.result != INVALID
 
@@ -1512,7 +1609,7 @@ def _named(facts: Facts, state: State, now: datetime) -> State:
     (`_reason`); without any since `SILENT_AFTER`, `SILENT`."""
     if state.waiting:
         return replace(_waiting(state, NO_WHY), silent_since=None)
-    if state.wait_reason is not None and not facts.held:
+    if state.wait_reason is not None:
         return replace(state, silent_since=None)
     reason = _reason(facts, state, now)
     if reason is not None:
@@ -1524,10 +1621,10 @@ def _named(facts: Facts, state: State, now: datetime) -> State:
 
 def _reason(facts: Facts, state: State, now: datetime) -> str | None:
     """The reason of a wait the decision named none for (`_named`); None when there is none, which is an error."""
-    if facts.held or not facts.turn_ended:
-        return PERSON_WAIT if facts.held else TURN_OPEN
+    if not facts.turn_ended:
+        return TURN_OPEN
     if state.step == DONE:
-        return READY_PENDING if facts.draft else MERGE_PENDING
+        return _done_reason(facts)
     if state.step == OBSERVE and _without_change(facts, state, now):
         return NO_CHANGE_YET if facts.unchanged else CHANGE_UNREAD
     reviewed = facts.review2 is None and _awaits_reviewed(facts, state, {1: facts.review1, 2: None}, now)
@@ -1536,6 +1633,17 @@ def _reason(facts: Facts, state: State, now: datetime) -> str | None:
     if facts.review2_unread and facts.review2 is None and state.step not in HELD_STEPS:
         return REVIEW2_UNREAD
     return _BY_STEP.get(state.step)
+
+
+def _done_reason(facts: Facts) -> str:
+    """Why a finished head waits (module docstring, "A finished pull request")."""
+    if facts.held:
+        return PERSON_WAIT
+    if facts.hold == EARLIER_OPEN:
+        return EARLIER_OPEN
+    if facts.hold in PERSON_HOLDS or facts.hold == CHANGES_REQUESTED:  # asked for already (`_finished`)
+        return PERSON_MERGE
+    return READY_PENDING if facts.draft else MERGE_PENDING
 
 
 def _lateness(facts: Facts, state: State, now: datetime) -> State:
@@ -1547,7 +1655,7 @@ def _lateness(facts: Facts, state: State, now: datetime) -> State:
         since = state.late_since or now
         return replace(state, late_since=since, late=state.wait_reason if now - since > LATE_AFTER else None)
     first = facts.review1
-    absent = facts.light_absent and not facts.held and facts.mergeable != "conflict"
+    absent = facts.light_absent and facts.mergeable != "conflict"
     late = absent and first is not None and first.result == NO_DEFECT and now - first.at > LATE_AFTER
     return replace(state, late_since=None, late=LIGHT_MISSING if late else None)
 
@@ -1614,16 +1722,23 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
 
 
 def _offered(facts: Facts, state: State, order: Order, now: datetime, make_id: MakeId) -> State:
-    """The state with its delivered job offered again as a new, undelivered one; `order` that job with its new count
-    (`_interrupted`, `_rested`)."""
-    again = replace(
-        _renewed(facts, order),
+    """The state with its delivered job `order` offered again as a new, undelivered one (`_interrupted`, `_rested`)."""
+    again = repeated(_renewed(facts, order), now, make_id)
+    return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())
+
+
+def repeated(order: Order, now: datetime, make_id: MakeId) -> Order:
+    """The delivered job `order` as a new, undelivered one (`_offered`, `store.hand_backs`)."""
+    return replace(
+        order,
         id=make_id(),
         at=now,
         delivered_at=None,
         session_id=None,
         woken=None,
         overdue=False,
+        parked=False,
+        waited=False,  # the turn the job before waited for says nothing of the one this job reaches
         mid=False,
         told=0,
         starts=0,
@@ -1631,7 +1746,6 @@ def _offered(facts: Facts, state: State, order: Order, now: datetime, make_id: M
         able_seen=None,
         light=(),  # the light step reads only this; the base names a review's prompt and Review 2's model
     )
-    return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())
 
 
 def outdated(order: Order) -> bool:
@@ -1723,8 +1837,8 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
     the head counts (`_reviews_of`)."""
     for run in (1, 2):
         review = reviews[run]
-        # a Review 2 of the head whose model the reader has not read yet: no job on unread data
-        unread = run == 2 and facts.review2_unread
+        # a Review 2 of the head whose model the reader has not read yet: no job on unread data, for `FIX_WAIT`
+        unread = run == 2 and facts.review2_unread and not _unread_long(state, now)
         awaited = _awaits_carry(facts, state, run, now) or _awaits_reviewed(facts, state, reviews, now)
         if review is None and (unread or awaited):
             return state
@@ -1738,6 +1852,13 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
             records = facts.records  # the findings are those of the review record, not of a comment
             return _round(state, FIX_REVIEW, now, make_id, run=run, comment_id=review.comment_id, records=records)
     return _checks(facts, state, now, make_id, reviews)
+
+
+def _unread_long(state: State, now: datetime) -> bool:
+    """The hub's reader has not read the model of the head's Review 2 for `FIX_WAIT` (`State.late_since`, kept only
+    while the hub leads): the run is ordered as if there were none, so an unread row holds no pull request for ever
+    (ADR-3398)."""
+    return state.late_since is not None and now - state.late_since > FIX_WAIT
 
 
 def _reviews_of(facts: Facts, state: State, now: datetime) -> tuple[State, dict[int, Review | None]]:
@@ -1945,9 +2066,8 @@ def _first_review(
 
 def _authored(facts: Facts, state: State, now: datetime) -> bool:
     """While the hub leads, a subagent that wrote the head still works on it (`Facts.writing`), so the head is not
-    finished (module docstring, "The hub leads"): not once it waits for a test run or the checks of the pushed head, and
-    at most `AUTHOR_WAIT` after the step began."""
-    if not facts.leads or not facts.writing or facts.testing:
+    finished (module docstring, "The hub leads"), at most `AUTHOR_WAIT` after the step began."""
+    if not facts.leads or not facts.writing:
         return False
     return now - cast(datetime, state.since) <= AUTHOR_WAIT
 
@@ -2144,7 +2264,7 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
     """Both reviews of the head are clean (module docstring, point 6)."""
     if facts.ci == "success":
         if state.closed_head:
-            return state if state.step == DONE else _step(state, DONE, now)
+            return _finished(facts, state if state.step == DONE else _step(state, DONE, now), now, make_id)
         review1, review2 = cast(Review, reviews[1]), cast(Review, reviews[2])
         named: dict[str, Any] = {
             "comments": (review1.comment_id, review2.comment_id),
@@ -2167,7 +2287,12 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
 
 def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """The wait for the checks of the head, at most `CHECKS_WAIT`; none of that limit on a fork's head whose light
-    checks nobody started (module docstring, "A branch in a fork")."""
+    checks nobody started (module docstring, "A branch in a fork"). A delivered job `fix_checks` of the head stays its
+    job meanwhile, so the same red check gives no second one; after that limit its own wait goes on (`_unpushed`)."""
+    if state.step == FIXING and state.order is not None and state.order.kind == FIX_CHECKS:
+        if now - _began(state) <= CHECKS_WAIT:
+            return _waiting(state, facts.wait)
+        return _unpushed(facts, state, now, make_id)
     entered = state.step != CHECKS
     if entered:
         state = _step(state, CHECKS, now)
@@ -2178,6 +2303,25 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     elif not (entered or state.fork_wait):
         state = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
     return _waiting(state, facts.wait) if state.step == CHECKS else state
+
+
+def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """The step `done` while the hub leads (module docstring, "A finished pull request"): the job for what a session can
+    remove, the wait for a person or an earlier pull request, or the hub's own next step within `HUB_WAIT`."""
+    if not facts.leads:
+        return state
+    hold = facts.hold  # none while the hub could not read it: its own time counts then as well
+    if hold in SESSION_HOLDS and not (hold == CHANGES_REQUESTED and state.changes_asked):
+        asked = _ask(state, now, make_id, hold)
+        return replace(asked, hub_since=None, changes_asked=state.changes_asked or hold == CHANGES_REQUESTED)
+    changes = hold == CHANGES_REQUESTED if facts.hold_read else state.changes_asked
+    if hold is not None or facts.held:
+        return replace(state, hub_since=None, changes_asked=changes)
+    since = state.hub_since or now
+    checked = not facts.checking or now - since > CHECKS_WAIT
+    if checked and now - max(since, facts.checked_at or since) > HUB_WAIT:
+        return replace(_ask(state, now, make_id, NOT_MERGED), hub_since=None, changes_asked=changes)
+    return replace(state, hub_since=since, changes_asked=changes)
 
 
 def _red(

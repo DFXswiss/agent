@@ -51,6 +51,7 @@ export function useLoaded<T>(load: (reading: Reading<T>) => Promise<T>): {
     load({
       shown: shown.current,
       onPart: (found) => show({ kind: 'loading', found }),
+      live: () => current,
     }).then(
       (found) => show({ kind: 'ready', found }),
       (error: unknown) => show({ kind: 'error', found: shown.current, code: requestErrorCode(error) }),

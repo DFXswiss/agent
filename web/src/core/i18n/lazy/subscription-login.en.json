@@ -143,6 +143,7 @@
   "refusal.transfer_pending": "Another move of this subscription is not finished. The person who started it finishes it, or it ends by itself after an hour.",
   "refusal.in_use": "A login of this subscription is running. Try again once it has ended.",
   "refusal.not_moved_by_you": "Only the person who moved this subscription to the organization can move it back.",
+  "refusal.removal_hub_outdated": "The hub must be updated first: before that it could remove another login than this one. Nothing was removed. Until then you can log the subscription out.",
   "refusal.org_key_missing": "This browser does not have the organization's current key yet. An admin who has it opens the page or rotates the key.",
   "refusal.org_readers_unknown": "The organization's log is not loaded completely. Try again shortly."
 }

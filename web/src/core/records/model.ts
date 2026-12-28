@@ -325,11 +325,11 @@ export interface PullCounts {
   readonly todos_left: number;
 }
 
-/** Who can merge a pull request outside the core repositories the hub holds (`agent_hub.attention.pulls.merged_by`). */
+/** Who can merge a pull request outside the core repositories the hub holds (`agent_hub.records.outside_merge.merger`). */
 export const MERGERS = ['person', 'hub'] as const;
 
 /** Why the hub does not merge the head of a pull request outside the core repositories, and who can: a person, or the
- *  hub once what the reason names no longer holds; `at` is the hub's build that says so. */
+ *  hub once nothing is open any more; `at` is the hub's build that says so. */
 export interface PullHold {
   readonly reason: string;
   readonly merged_by: (typeof MERGERS)[number];

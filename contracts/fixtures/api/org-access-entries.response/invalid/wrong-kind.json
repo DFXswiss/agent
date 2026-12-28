@@ -1,0 +1,17 @@
+{
+  "user_id": "019b76a3-b980-77c2-8fed-5568f16a1a1e",
+  "kind": "agent",
+  "restricted": [
+    "times"
+  ],
+  "entries": [
+    {
+      "number": 11,
+      "created_at": null,
+      "last_used_at": null,
+      "sessions": 3
+    }
+  ],
+  "next_before": "WzExXQ",
+  "total": 21
+}

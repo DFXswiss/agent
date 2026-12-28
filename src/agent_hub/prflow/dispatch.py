@@ -28,9 +28,18 @@ refused before its first request (`refused:unsent_<code>`: the rate guard held i
 connection was made, `ready_writer.refusal`) - is not carried out (`store.read_done`): the planner records the next one
 under a key of its own while the head still wants it (`plan.standing_key`). Before, it counted as carried out; the start
 of #3218 of DFXswiss/agent on 2026-12-27, planned while the quota was used up, was so spent, and since that repository
-gets no recovery (`light.manual_retry`) the head stayed without light checks until a person started them. A start of
-which one request was sent, or that GitHub answered, is never repeated so: its recovery is `ci_recover`. Nor is one
-refused for a lasting reason before any request (`not_found`, `cross_tenant`): the next would be refused as well.
+gets no recovery (`light.manual_retry`) the head stayed without light checks until a person started them.
+
+A start GitHub answered with its own rate limit (`403` or `429` with the headers or the text of one, as the provider
+recognizes it) began no run either: `refused:limited_<code>` (`store.LIMITED`). The provider holds every further start
+until the reset GitHub names (`throttled`), and the planner records the next one, at most `plan.LIMITED_TRIES` times per
+head, open cycle and reason, a budget beside `plan.TRIES`. It counts only when no workflow of the start was accepted,
+refused otherwise or left without an answer (`live.GitHubWriter._each`), so no workflow starts twice. Any
+other start of which one request was sent, a `403` for a missing permission and a lost answer among them, is never
+repeated so: its recovery is `ci_recover`.
+Nor is one refused for a lasting reason before any request (`not_found`, `cross_tenant`): the next would be refused as
+well.
+
 The planner counts a start without a record as lost once `store.LIVE_WINDOW` passed since it was recorded. So this job
 claims nothing in the last minute of that window (`live.MARGIN`), as `prflow.live`, and judges each start by its own
 time (`run_pass`, `clock`), once more right before its claim is written (`live._claim`): neither a slow pass nor a slow

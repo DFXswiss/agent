@@ -57,6 +57,14 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
   '/github/:owner/:repo/pull/:number/notes/:org':
     'every note of tasks about that pull request in one organization, below its notes card: "Show all {n} notes"',
+  '/github/:owner/:repo/pull/:number/merge-history/:org/:wg':
+    'every transition of its newest merge in one workgroup, below its card "Merge by the hub": "Show all"',
+  '/github/:owner/:repo/pull/:number/release/:org/:wg':
+    'everything a release brings in one workgroup, below its release section: "Show all {n}" of each part',
+  '/github/:owner/:repo/pull/:number/release-steps/:org/:wg':
+    'every step of the rollout of that release, below the same section: "Show all {n}"',
+  '/github/:owner/:repo/pull/:number/release-sign/:org/:wg':
+    'the page a release is approved on, below the same section: every line of its text, and as steps the open checks',
   '/github/:owner':
     'the overview page of a GitHub owner, reached by its address: that of the owner on GitHub with this host',
   '/github/:owner/tests': 'the test runs behind the figures of that page',
@@ -91,7 +99,6 @@ const VIEWS: Readonly<Record<string, string>> = {
   OrgManager: 'src/ui/subscriptions/SubscriptionManager.tsx',
   AddOrgSubscription: 'src/ui/subscriptions/OrgManager.tsx',
   AddSeveral: 'src/ui/subscriptions/SubscriptionManager.tsx',
-  SubscriptionRequests: 'src/ui/screens/home/HomeScreen.tsx',
   // the user's Telegram bot (its state, the linked accounts, the link and the notice): the section "Telegram" on
   // "Connections" only; the chat shows at most the mark "via Telegram" of a prompt, no view of the bot
   TelegramView: 'src/ui/settings/sections/telegram/index.tsx',
@@ -121,9 +128,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"
   OpenPullsScreen: 'src/ui/screens/open-pulls/routes.tsx',
   // ADR-1516 section 9 (the owner's order of 2026-12-21, the feature `pulls_one_page`): the one complete page "Pull
-  // Requests" at the address of the entry, in place of the overview while the feature is on; the workgroup pages and
-  // their sub-pages lead there then, so every view of the pull requests has this one place
+  // Requests" at the address of the entry, in place of the overview while the feature is on; the workgroup pages lead
+  // there then, and their sub-pages are the list pages of its previews (section 12)
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
+  // ADR-1516 section 12: every open pull request, the list page of the one page
+  EveryOpenScreen: 'src/ui/screens/open-pulls/routes.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
   MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
@@ -250,6 +259,13 @@ const ROWS: Readonly<Record<string, string>> = {
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  // the frame of one provider's plans on the assumptions page of the AI value overview (ADR-1164)
+  ProviderGroup: {
+    modules: ['src/ui/screens/costs/value/parts.tsx', 'src/ui/screens/costs/value/prices.tsx'],
+    reason:
+      "the heading of one provider around the tiers of the period and around an admin's price fields: a frame of two " +
+      'different lists on one page, no figure of its own',
+  },
   // the to-do list of a task (switch task_todos, pull-request-records.md "The to-do list of a task")
   TodoList: {
     modules: ['src/ui/records/PullRecords.tsx', 'src/ui/records/TaskTodos.tsx'],
@@ -391,15 +407,10 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   // the open deploy requests that wait for the user (ADR-849 section 7, `screens/home/DeployApprovals.tsx`)
   DeployApprovalList: {
-    modules: [
-      'src/ui/screens/home/HomeScreen.tsx',
-      'src/ui/screens/home/NetFreeScreen.tsx',
-      'src/ui/screens/tasks/OverviewScreen.tsx',
-    ],
+    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
     reason:
       'the first ten open deploy requests of the user, shown like a decision of a task: on Home (in either form the ' +
-      'hub switch `start_net_free` chooses) and at the head of ' +
-      'the lists "Needs a decision" and "Waiting for me" (as `SubscriptionRequests` leads the first) - the beginning ' +
+      'hub switch `start_net_free` chooses) - the beginning ' +
       'of the one full list `/o/:org/deploys`, never a second form of it',
   },
   // the open steps of the reader across every organization (ADR-2911, `screens/home/OpenSteps.tsx`)
@@ -418,13 +429,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the organization with the five task states as its tiles (the prototype of DFX Work): on the start page of ' +
       'either form the hub switch chooses (`start_net_free`, ADR-1189) - one component with the same counters, never ' +
       'both at once',
-  },
-  ElsewhereList: {
-    modules: ['src/ui/screens/home/Overview.tsx', 'src/ui/screens/home/people/PeopleScreen.tsx'],
-    reason:
-      "the other organizations with tasks of a situation and the hub's number of each, beside the tiles of the " +
-      'situations on their sub-page; likewise the other organizations with open tasks on the sub-page of every ' +
-      'person - one component, the same counters, never both on one page',
   },
   // the answer form of an attention record (`screens/home/Actions.tsx`): the controls of the next step of a task
   Actions: {
@@ -538,7 +542,7 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     modules: ['src/ui/screens/home/AttentionItem.tsx'],
     reason:
       'the state of an entry\'s pull requests with "Fix conflicts" where the situation view decides the next step ' +
-      '(at most three, "N more" leads to the tab "Pull requests", the task\'s list of them)',
+      '(at most three, "Show all" leads to the tab "Pull requests", the task\'s list of them)',
   },
   SessionTree: {
     modules: ['src/ui/screens/home/AttentionItem.tsx', 'src/ui/screens/home/people/AgentItem.tsx'],
@@ -609,15 +613,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       'the question of the agent above its answer form (`Actions`), and alone for a reader of the task below the head ' +
       'of the task page, who may not answer - the same component and the same record, never both on one page',
-  },
-  // a row of "The organization's subscriptions" in "Model access and quotas"
-  Subscription: {
-    modules: ['src/ui/settings/sections/model-quotas/index.tsx'],
-    reason:
-      'the pool of operator subscriptions the active organization may draw on, for every member; the list ' +
-      '`/subscriptions/all` holds the token files only for a holder of the role `operator`, as the subscriptions they ' +
-      "keep across their organizations (the pool's subscription records it shows every member, ADR-703; token files " +
-      'have no record ID)',
   },
 };
 
@@ -792,21 +787,26 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org?show=': ['src/ui/subscriptions/UrgencyHolds.tsx'],
   // the situations and every task of one of them (their one place, rule E-61): "Situations" of Home in either form
   // (`HomeScreen.tsx`, `NetFreeScreen.tsx`) and Home's redirect of an address of before (`?show=`), and the other
-  // organizations of their overview (`Overview.tsx`); the landing page of the tasks links no situation. The open steps
+  // organizations of their overview (`Elsewhere.tsx`); the landing page of the tasks links no situation. The open steps
   // of the reader have their full list there as well (`OpenSteps.tsx`, ADR-2911)
   '/o/:org/situation': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
     'src/ui/screens/home/OpenSteps.tsx',
-    'src/ui/screens/home/Overview.tsx',
+    'src/ui/screens/home/Elsewhere.tsx',
+    // the way back of the list of the other organizations
+    'src/ui/screens/home/ElsewhereScreen.tsx',
   ],
   // every person with open main agents: "By person" of the situations and Home's redirect of `?by=person`
-  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`), the other organizations of its own sub-page (`PeopleScreen.tsx`), and,
-  // while the start page of net free is on (ADR-1189), the link "By person" of the Tasks page
+  // (`HomeScreen.tsx`, `NetFreeScreen.tsx`), the other organizations of its own sub-page (`Elsewhere.tsx`), and, while
+  // the start page of net free is on (ADR-1189), the link "By person" of the Tasks page
   '/o/:org/people': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
-    'src/ui/screens/home/people/PeopleScreen.tsx',
+    'src/ui/screens/home/Elsewhere.tsx',
+    // the ways back of the list of the other organizations and of a person's agents
+    'src/ui/screens/home/ElsewhereScreen.tsx',
+    'src/ui/screens/home/people/PersonAgentsScreen.tsx',
     'src/ui/screens/tasks/OverviewScreen.tsx',
   ],
 };
@@ -1030,6 +1030,17 @@ const SUB_PAGES: Readonly<
     module: 'src/ui/screens/home/HomeScreen.tsx',
     view: 'src/ui/screens/home/OpenSteps.tsx',
   },
+  // the other organizations with tasks of a situation, or with open tasks by person: the one link "In other
+  // organizations" with their number leads here (`ElsewhereLink`)
+  '/o/:org/situation/organizations': {
+    landing: '/o/:org/situation',
+    module: 'src/ui/screens/home/ElsewhereScreen.tsx',
+  },
+  // every open main agent of one person: the rows the person's opened row shows the first ten of
+  '/o/:org/people/:person': {
+    landing: '/o/:org/people',
+    module: 'src/ui/screens/home/people/PersonAgentsScreen.tsx',
+  },
   '/o/:org/deploys': {
     landing: '/o/:org',
     // every open deploy request that waits for the user (ADR-849 section 7): the rows Home shows the first ten of
@@ -1056,7 +1067,12 @@ const SUB_PAGES: Readonly<
   },
   // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters; the
   // default workgroup's former addresses below `/o/:org/pulls` lead to these (owner decision of 2026-12-19)
-  '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  '/o/:org/w/:wg/pulls/all': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/PullsAllScreen.tsx',
+    // the same three addresses while the hub has `pulls_one_page` on
+    view: 'src/ui/screens/pulls/PullsHubLists.tsx',
+  },
   // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
   '/o/:org/w/:wg/pulls/people': {
     landing: '/o/:org/w/:wg/pulls',
@@ -1106,6 +1122,48 @@ const SUB_PAGES: Readonly<
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/records/PullNotesAll.tsx',
   },
+  // every transition of its newest merge by the hub in one workgroup (ADR-1660): the card "Merge by the hub" on the
+  // overview shows the newest ten
+  '/github/:owner/:repo/pull/:number/merge-history/:org/:wg': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/merges/MergeHistoryAll.tsx',
+  },
+  // everything a release brings and every step of its rollout in one workgroup (ADR-1821): the release section on the
+  // overview shows the first ten of each part and the newest ten steps
+  '/github/:owner/:repo/pull/:number/release/:org/:wg': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/release/ReleaseListAll.tsx',
+  },
+  '/github/:owner/:repo/pull/:number/release-steps/:org/:wg': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/release/RolloutStepsAll.tsx',
+  },
+  // the page a release is approved on (ADR-1821 section 4): the release section shows the first ten lines of the text;
+  // the open checks, the checks GitHub requires and the approvals given are steps of the page, one list each
+  '/github/:owner/:repo/pull/:number/release-sign/:org/:wg': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/release/ReleaseSign.tsx',
+  },
+  // the deploy targets of a workgroup (ADR-849 section 4): its settings show the newest ten, each target the first ten
+  // people to ask
+  '/o/:org/w/:wg/settings/deploy-targets': {
+    landing: '/o/:org/w/:wg/settings',
+    module: 'src/ui/release/DeployTargetsAll.tsx',
+  },
+  '/o/:org/w/:wg/settings/deploy-targets/:target/people': {
+    landing: '/o/:org/w/:wg/settings/deploy-targets',
+    module: 'src/ui/release/DeployTargetPeople.tsx',
+  },
+  // the merge grants of a workgroup and the merge managers of its organization (ADR-1660): the merge section of the
+  // workgroup's settings shows the newest ten that hold now
+  '/o/:org/w/:wg/settings/merge-grants': {
+    landing: '/o/:org/w/:wg/settings',
+    module: 'src/ui/merges/MergeGrantsAll.tsx',
+  },
+  '/o/:org/w/:wg/settings/merge-managers': {
+    landing: '/o/:org/w/:wg/settings',
+    module: 'src/ui/merges/MergeManagersAll.tsx',
+  },
   // the rows behind the figures of a GitHub owner's page (ADR-2895)
   '/github/:owner/tests': {
     landing: '/github/:owner',
@@ -1129,17 +1187,28 @@ const SUB_PAGES: Readonly<
     landing: '/deploy/:target/:request',
     module: 'src/ui/screens/deploy/DeployApprovalScreen.tsx',
   },
-  // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
+  // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository, one repository's first pull requests
+  // and all of them
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
   // every measuring run of the organization (ADR-2852)
   '/o/:org/repos/measuring/runs/all': {
     landing: '/o/:org/repos/measuring',
     module: 'src/ui/screens/repos/AllMeasuringScreen.tsx',
   },
-  '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
+  '/o/:org/repos/:owner/:name': {
+    landing: '/o/:org/repos',
+    module: 'src/ui/screens/repos/RepoScreen.tsx',
+    own: 'the page of one repository: its facts and its first ten pull requests',
+  },
+  '/o/:org/repos/:owner/:name/pulls': {
+    landing: '/o/:org/repos/:owner/:name',
+    module: 'src/ui/screens/repos/RepoListScreen.tsx',
+  },
   // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
   // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests
   '/o/:org/pulls/repos': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
+  // every open pull request of these repositories, below the ten of the one page (ADR-1516 section 12)
+  '/o/:org/pulls/open': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/EveryOpenScreen.tsx' },
   '/o/:org/pulls/repos/:owner/:name': {
     landing: '/o/:org/pulls',
     module: 'src/ui/screens/open-pulls/RepoPullsScreen.tsx',

@@ -3,6 +3,7 @@
 // each step with its state, device, times and cause, a stop and a record that is not readable in words, more than ten
 // steps, a failed read, and the repeated read while the rollout has not finished.
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sealEntry } from '../../src/core/deploy/mailbox';
 import { NS_STATUS } from '../../src/core/deploy/sshsig';
@@ -79,7 +80,9 @@ async function setup(locale: 'en' | 'de' = 'en') {
   const page = (refresh = '0') => (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://agent.dfx.swiss' }}>
       <I18nProvider value={createI18n(locale)}>
-        <RolloutSteps org={t.org} wg={t.wg} number={2274} refresh={refresh} />
+        <MemoryRouter>
+          <RolloutSteps org={t.org} wg={t.wg} number={2274} refresh={refresh} />
+        </MemoryRouter>
       </I18nProvider>
     </AppEnvProvider>
   );
@@ -143,7 +146,7 @@ describe('the rollout steps', () => {
     expect(end).toHaveTextContent(cause);
   });
 
-  it('shows a record it cannot read as such and folds the earlier of more than ten steps', async () => {
+  it('shows a record it cannot read as such, and ten of more steps with the link to all of them', async () => {
     const made = await setup();
     made.order();
     const many = Array.from({ length: 20 }, (_, index) =>
@@ -153,11 +156,10 @@ describe('the rollout steps', () => {
     render(made.page());
     await says('unclear');
     expect(screen.getAllByTestId('release.rollout.step')).toHaveLength(10);
-    // ten to a fold, so that no list of the page is longer
-    const folds = screen.getAllByTestId('release.rollout.earlier').map((fold) => fold.textContent);
-    expect(folds).toHaveLength(2);
-    expect(folds[0]).toContain('Earlier steps: 1–10');
-    expect(folds[1]).toMatch(/Earlier steps: 11$/);
+    expect(screen.getAllByTestId('release.rollout.step').map((row) => row.dataset.n)[0]).toBe('12');
+    const all = screen.getByTestId('release.rollout.newest.show-all');
+    expect(all).toHaveAttribute('data-total', '21');
+    expect(all).toHaveAttribute('href', `/github/DFXswiss/agent/pull/2274/release-steps/${made.t.org}/${made.t.wg}`);
     expect(flow()).toHaveTextContent('21. Record not readable');
     expect(screen.getByTestId('release.rollout.lost')).toHaveAttribute('data-count', '1');
   });

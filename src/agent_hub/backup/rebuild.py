@@ -100,6 +100,8 @@ NOT_PROJECTED = frozenset(
         "audit_prefix_count",
         "audit_read_wait",
         "gh_delivery_gap",
+        "github_held_total",
+        "github_quota_identity",
         "operation_count",
         "operation_count_delta",
         "session_figure",
@@ -136,7 +138,9 @@ cursor `audit_count_cursor` (the job `audit.counts`, migrations `20261226113000_
 `20261227073011_audit_count_closed`), derived from the append-only `hub.audit` by the owner's functions.
 The same holds for the numbers of the operations `operation_count` and `operation_count_delta` (the triggers of
 `hub.operation` and the fold of the job `analysis.operation_counts`, migration
-`20261226160742_operation_counts`).
+`20261226160742_operation_counts`), and for the held requests and the newest hour of the GitHub identities
+`github_held_total` and `github_quota_identity` (the trigger of `hub.github_budget_hour`, migration
+`20261227150750_github_quota_shares`), which no rebuilder reads or writes.
 And the gaps of GitHub's list of deliveries `gh_delivery_gap`, which only the
 job `deliveryledger.compare` writes (`agent_hub.deliveryledger`, migration `20261222182000_github_delivery_ledger`):
 the writer may insert a gap and set its `closed_at` and `closed_by` once, a column grant that is no right to lock the

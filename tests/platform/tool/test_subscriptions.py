@@ -214,7 +214,7 @@ def test_list_names_a_subscription_the_provider_refuses_as_login_needed(
     state_of(hub).needs.clear()
     answer = json.loads(json.dumps(ANSWER))
     state_of(hub).summary = answer
-    beside(hub, account, answer, grant=False)
+    beside(hub, account, answer)
     assert_hub_order(answer, hub, account)
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
@@ -783,6 +783,116 @@ def test_list_holds_the_own_subscriptions_of_both_providers_with_the_same_fields
     assert (row["status"], row["address_missing"]) == ("unverifiable", "unverifiable")
 
 
+def _figures(record_id: str, need: Json | None) -> Json:
+    """An older hub's figures with what the own login of the second provider needs."""
+    row = {"key": record_id, "source": "program", "provider": "openai", "program": {"need": need}}
+    return {"at": now_ms_text(), "general": {"subscriptions": [row]}, "fable": None}
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_a_refused_login_of_either_provider_asks_for_a_login(
+    tool: Tool, hub: HubFake, account: User, *, form: str, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub's need shows whatever the provider; an older hub names the second one's in its figures alone, which it
+    may first order."""
+    monkeypatch.setattr(subsummary, "SLEEP", lambda _seconds: None)
+    found = state_of(hub)
+    found.older = form == "older-hub"
+    first = kind == KIND
+    rid = add(hub, account.id, sealed(hub, account, body(name="Team"))) if first else second(hub, account, GPT)
+    need = {"cause": "provider_refused", "blocker": "manual", "since": now_ms_text()}
+    found.needs[rid] = need
+    apart = found.older and kind == PROGRAM_KIND
+    if apart:
+        found.summary = _figures(rid, need)
+        found.summary_orders = [{"id": "o1"}]
+    reader = Account.open(Home.from_env(tool.env))
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
+    assert (entry["status"], entry["since"]) == ("login_needed", need["since"])
+    assert entry["need"] == {"cause": "provider_refused", "blocker": "manual"}
+    assert entry["next"] == f"agent-platform subscriptions login --id {rid}"
+    assert found.summary_queries == ([{}, {"order": "o1"}] if apart else [])
+
+
+def test_a_need_that_cannot_be_read_is_no_verdict(tool: Tool, hub: HubFake, account: User) -> None:
+    """At an older hub whose figures do not come the login is never shown as logged in; a logged-out one needs no
+    word."""
+    state_of(hub).older = True
+    rid = second(hub, account, GPT)
+    state_of(hub).summary = {"general": None, "fable": None}
+    reader = Account.open(Home.from_env(tool.env))
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
+    assert (entry["status"], entry["code"], entry["email"]) == ("unchecked", "response_invalid", "gpt@example.com")
+    assert "next" not in entry
+    second(hub, account, {"relogin": "logged_out", "email": "gpt@example.com"}, record_id=rid)
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
+    assert (entry["status"], "code" in entry) == ("not_logged_in", False)
+
+
+@pytest.mark.parametrize("failure", ["malformed", "refused", "never-made"])
+@pytest.mark.parametrize("token", [True, False], ids=["with-token", "logged-out"])
+def test_the_list_comes_back_whole_while_an_older_hubs_figures_fail(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, failure: str, token: bool
+) -> None:
+    """`subscriptions list` to its end, with figures that fail on every request: both logins are listed, the second
+    provider's without a verdict, and the figures are waited for once."""
+    clock = [0.0]
+    monkeypatch.setattr(subsummary, "SLEEP", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr(subsummary, "ELAPSED", lambda: clock[0])
+    found = state_of(hub)
+    found.older = True
+    first = add(hub, account.id, sealed(hub, account, body(name="Team")))
+    other = second(hub, account, GPT if token else {"relogin": "logged_out", "email": "gpt@example.com"})
+    asked: list[Json] = []
+
+    def fails(_body: Any, request: Any) -> tuple[int, Any]:
+        if request.query.get("list") == "one":
+            return 400, {"error": "request_invalid"}
+        asked.append(dict(request.query))
+        if failure == "refused":
+            return 403, {"error": "forbidden"}
+        figures: Json = {"at": now_ms_text(), "general": None, "fable": None}
+        return 200, {**figures, "order": {"id": "o1"}} if failure == "never-made" else figures
+
+    hub.hooks[("GET", subsummary.ROUTE)] = fails
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    why = {"malformed": "response_invalid", "refused": "forbidden", "never-made": "summary_waiting"}[failure]
+    assert (listed["summary"], listed["summary_code"]) == (None, why)
+    assert listed["summary_counts"] == subscriptions.SUMMARY_COUNTS
+    assert listed["providers"] == {"claude": 1, "openai": 1}
+    rows = {item["id"]: (item["status"], item.get("code")) for item in listed["subscriptions"]}
+    assert rows == {first: ("logged_in", None), other: ("unchecked", why) if token else ("not_logged_in", None)}
+    # the figures were ordered once, not a second time for the lines of the summary
+    assert asked.count({}) == 1
+    assert clock[0] < subsummary.ORDER_SECONDS + 1
+
+
+def test_only_a_command_that_shows_the_need_waits_for_the_figures(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older hub makes its figures slowly: `list` waits for them, whoever takes only names, addresses or mailboxes
+    from the list does not ask for them."""
+    pauses: list[float] = []
+    monkeypatch.setattr(subsummary, "SLEEP", pauses.append)
+    found = state_of(hub)
+    found.older = True
+    rid = second(hub, account, GPT)
+    found.summary = _figures(rid, None)
+    found.summary_orders = [{"id": "o1"}, {"id": "o1"}]
+    reader = Account.open(Home.from_env(tool.env))
+    versions: dict[str, tuple[int, str]] = {}
+    [entry] = subscriptions.overview(reader, named=False, versions=versions)["subscriptions"]
+    assert (entry["email"], set(versions)) == ("gpt@example.com", {rid})
+    assert subscriptions.OwnNames(reader).get(rid)["email"] == "gpt@example.com"
+    assert (found.summary_queries, pauses) == ([], [])
+    [entry] = subscriptions.overview(reader, needs=True)["subscriptions"]
+    assert entry["status"] == "logged_in"
+    assert found.summary_queries == [{}, {"order": "o1"}, {"order": "o1"}]
+    assert len(pauses) == 2
+
+
 @pytest.mark.parametrize("form", onelist.FORMS)
 def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     tool: Tool, hub: HubFake, account: User, form: str
@@ -807,7 +917,14 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     # a use and a mailbox are the first provider's
     assert tool.run("subscriptions", "use", "--id", rid, "--measure")[1]["reason"] == "first_program_only"
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
-    assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
+    if form == "older-hub":
+        # it would remove whatever login is there: refused with the way until its update, and nothing is removed
+        assert (removed["error"], removed["reason"]) == ("hub_refused", "removal_hub_outdated")
+        assert "updated first" in removed["next"]
+        assert _held(hub, account)["name"] == "Seat"
+        del hub.credentials[(account.id, PROGRAM_KIND)]
+    else:
+        assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
     assert (account.id, PROGRAM_KIND) not in hub.credentials
     again = tool.run("subscriptions", "remove", "--id", rid)[1]
     assert (again["status"], "revoke_at" in again) == ("removed", False)

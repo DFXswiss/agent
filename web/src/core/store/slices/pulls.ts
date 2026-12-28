@@ -100,6 +100,8 @@ export function parseObligation(value: unknown): PullObligation | null | undefin
 export interface StalePerson {
   readonly person: string;
   readonly count: number;
+  /** How many of them are older than 24 hours: only in `openPeople` of a read of the first persons (`people`). */
+  readonly stale?: number;
 }
 
 /** The hub's figures over every open pull request of a workgroup, its counted link only (PR-AGE-RESPONSIBLE,
@@ -422,6 +424,10 @@ export interface LinkList {
   /** The hub's open pull requests per responsible person, from the same first page (contracts/changes/PULLS-ONE-PAGE.md);
    *  absent while the hub has the feature `pulls_one_page` off and from a hub before it. */
   readonly openPeople?: readonly StalePerson[];
+  /** How many persons `openPeople` has in all, only from a read of the first ones (LISTS-LINKED-PULLS). */
+  readonly openPeopleTotal?: number;
+  /** The hub's total of the whole filtered list, only from a read that asked for it (LISTS-LINKED-PULLS). */
+  readonly total?: number;
 }
 
 export type PullStatus =
