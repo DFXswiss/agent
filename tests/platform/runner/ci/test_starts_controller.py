@@ -245,9 +245,13 @@ def test_a_check_made_heavy_after_the_start_was_taken_does_not_start(tmp_path: P
     assert (_started(link), _started(relink)) == ([], [])
 
 
-def test_an_order_an_older_controller_saved_with_names_starts_the_light_checks_alone(tmp_path: Path) -> None:
+@pytest.mark.parametrize("failed", [0, 3], ids=["read", "first reads failed"])
+def test_an_order_an_older_controller_saved_with_names_starts_the_light_checks_alone(
+    tmp_path: Path, failed: int
+) -> None:
     """The ledger of a controller from before the list `automatic` holds the hub's own order with check names and no end
-    asked; the base made `lint` heavy meanwhile. Red on the old state: the saved names stayed, so `lint` started."""
+    asked; the base made `lint` heavy meanwhile. Red on the old state: the saved names stayed, so `lint` started - and,
+    until the reads after the restart had to succeed first, still when those failed."""
     control, link, github, clock, logs = _setup(tmp_path, definition=MIXED)
     github.open = [Pull(7, SHA, "develop", draft=True)]
     saved = {"id": START, "repo": REPO.lower(), "number": 7, "sha": SHA, "names": ["lint", "unit"]}
@@ -255,6 +259,9 @@ def test_an_order_an_older_controller_saved_with_names_starts_the_light_checks_a
     ledger = {"heads": [], "cancels": {}, "starts": [saved]}
     (tmp_path / "spool" / LEDGER).write_text(json.dumps(ledger), encoding="utf-8")
     link.hub.starts[START] = own_start()
+    link.fail["starts"] = [LinkDown("x") for _read in range(failed)]
+    _ticks(control, clock, failed)
+    assert (link.ops("start_end"), _started(link)) == ([], [])
     _ticks(control, clock, 3)
     link.finish("ck-000000000001")
     _ticks(control, clock, 2)
@@ -444,14 +451,42 @@ def test_an_intent_the_hub_no_longer_lists_is_dropped_before_its_end_is_asked(tm
     assert _started(link) == []
 
 
-def test_a_failed_read_keeps_the_intents_and_settles_them(tmp_path: Path) -> None:
+def test_a_failed_read_keeps_the_intents_until_a_read_succeeds(tmp_path: Path) -> None:
+    """Red on the old state: the end was asked while the read failed, so with what the ledger said of the start."""
     control, link, _github, clock, _logs = _setup(tmp_path)
     link.hub.starts[START] = start()
     _ticks(control, clock, 1)
     link.fail["starts"] = [LinkDown("x"), LinkRefused("hub_unavailable")]
     _ticks(control, clock, 2)
+    assert (link.ops("start_end"), set(control.start_intents)) == ([], {START})
+    _ticks(control, clock, 1)
     assert link.ops("start_end") == [TAKEN]
     _both_run(control, link, clock)
+
+
+def test_a_failed_read_does_not_hold_an_end_that_was_asked(tmp_path: Path) -> None:
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    link.lose = 1
+    _ticks(control, clock, 2)
+    assert control.start_intents[START].end == "taken"
+    link.fail["starts"] = [LinkDown("x")]
+    _ticks(control, clock, 1)
+    assert link.ops("start_end") == [TAKEN, TAKEN]
+    _ticks(control, clock, 1)
+    _both_run(control, link, clock)
+
+
+def test_a_start_that_expired_while_the_read_failed_is_dropped(tmp_path: Path) -> None:
+    """The hub's expiry bounds the wait: the first read that succeeds no longer lists the start."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[START] = start()
+    _ticks(control, clock, 1)
+    link.fail["starts"] = [LinkDown("x")]
+    _ticks(control, clock, 1)
+    link.hub.hidden = {START}
+    _ticks(control, clock, 1)
+    assert (control.start_intents, link.ops("start_end"), _started(link)) == ({}, [], [])
 
 
 def test_a_start_that_does_not_fit_is_left_out(tmp_path: Path) -> None:
